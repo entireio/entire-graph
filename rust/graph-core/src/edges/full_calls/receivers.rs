@@ -726,6 +726,27 @@ impl<'a> Calls<'a> {
         let commonjs = |name: &str| js(&from.language) && self.commonjs_object(idx, name).is_some();
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
+        let cpp_sites = (from.language == "C++")
+            .then(|| crate::syntax::namespaces::sites(self.source))
+            .flatten();
+        let cpp_variable = |name: &str, open: usize| {
+            let sites = cpp_sites?;
+            let pos = offset + open;
+            let mut visible = sites
+                .variables
+                .get(name)?
+                .iter()
+                .rev()
+                .filter(|v| v.span.contains(&pos));
+            let inner = visible.next()?;
+            // A file can use qualified parameter types from a header
+            // without containing a namespace declaration of its own.
+            (sites.named
+                || !sites.using.is_empty()
+                || inner.path.as_ref().is_some_and(|path| path.contains('.'))
+                || visible.any(|v| v.path.as_ref().is_some_and(|path| path.contains('.'))))
+            .then_some(inner)
+        };
         let pattern = if javascript {
             js_receiver_calls()
         } else if from.language == "C++"
@@ -904,6 +925,9 @@ impl<'a> Calls<'a> {
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
+                    || cpp_sites.is_some_and(|sites| {
+                        sites.variables.get(receiver).is_some_and(|v| v.len() > 1)
+                    })
                     || first((receiver, method, capture(open)), &c))
             {
                 calls.push(Site {
@@ -1035,6 +1059,10 @@ impl<'a> Calls<'a> {
         // static methods whose receiver also names a type.
         for call in &mut calls {
             if commonjs(call.receiver)
+                || call
+                    .arg_open
+                    .and_then(|open| cpp_variable(call.receiver, open))
+                    .is_some()
                 || matches!(from.language.as_str(), "Java" | "C++" | "Kotlin")
                     && call
                         .arg_open
@@ -1144,20 +1172,14 @@ impl<'a> Calls<'a> {
             let name = call.receiver;
             // Keep the qualified type as parsed, including a leading ::.
             // The generic parameter scanner may only have the leaf name.
-            let declared = if from.language == "C++" {
-                call.arg_open.and_then(|open| {
-                    let pos = offset + open;
-                    let sites = crate::syntax::namespaces::sites(self.source)?;
-                    sites
-                        .variables
-                        .get(name)?
-                        .iter()
-                        .rev()
-                        .find(|v| v.span.contains(&pos))
-                        .filter(|v| sites.named || !sites.using.is_empty() || v.path.contains('.'))
-                })
-            } else {
-                None
+            let declared = match call.arg_open.and_then(|open| cpp_variable(name, open)) {
+                Some(v) => {
+                    let Some(path) = v.path.as_deref() else {
+                        continue;
+                    };
+                    Some((v, path))
+                }
+                None => None,
             };
             let mut protocol = false;
             let base = matches!(
@@ -1191,9 +1213,9 @@ impl<'a> Calls<'a> {
                         Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
                             .filter(|(_, source)| matches!(source, Source::Property)),
                         open => declared
-                            .map(|v| {
+                            .map(|(v, path)| {
                                 (
-                                    v.path.as_str(),
+                                    path,
                                     if v.parameter {
                                         Source::Parameter
                                     } else {
@@ -1213,19 +1235,20 @@ impl<'a> Calls<'a> {
                 } else {
                     from
                 };
-                let owner = if let Some(decl) = declared.filter(|v| v.path == ty) {
+                let owner = if let Some((decl, _)) = declared {
                     let candidates = self
-                        .named(hierarchy::last_segment(&decl.path))
-                        .filter(|s| is_type(s));
+                        .named(hierarchy::last_segment(ty))
+                        .filter(|s| is_type(s) || decl.deduced && s.kind == "function");
                     type_imports::cpp::choose(
                         &self.type_imports.cpp,
                         self.source,
                         Some(from),
                         decl.span.start,
-                        &decl.path,
+                        ty,
                         candidates,
                     )
                     .or_else(|| self.receiver_owner(idx, origin, ty, Some(call.method)))
+                    .filter(|s| is_type(s))
                 } else {
                     self.receiver_owner(idx, origin, ty, Some(call.method))
                 };

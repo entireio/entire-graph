@@ -32,6 +32,14 @@ pub(crate) struct Index<'a> {
     by_name: HashMap<&'a str, Bucket<'a>>,
 }
 
+// Borrow the resolved bases for this file only. The call index can
+// release per-file state between scans without copying the hierarchy.
+#[derive(Clone, Copy)]
+pub(super) struct Resolver<'a> {
+    index: &'a Index<'a>,
+    supers: &'a HashMap<&'a str, Vec<&'a str>>,
+}
+
 pub(crate) fn compatible(lang: &str, to: &Symbol) -> bool {
     match to.language.as_str() {
         "C" => true,
@@ -139,6 +147,72 @@ impl<'a> Index<'a> {
         }
     }
 
+    pub(super) fn resolver<'s>(&'s self, calls: &'s super::full_calls::Index<'_>) -> Resolver<'s> {
+        Resolver {
+            index: self,
+            supers: &calls.supers,
+        }
+    }
+
+    // An out-of-line definition is a function symbol. Recover its class
+    // from the matching declaration, never from a short class name.
+    fn class_owner<'s>(&'s self, from: &'s Symbol) -> Option<&'s str> {
+        if from.kind == "method" {
+            return Some(&from.container_id);
+        }
+        if from.cpp.as_ref()?.definition_name.is_empty() {
+            return None;
+        }
+        let mut owners = self
+            .by_name
+            .get(from.name.as_str())?
+            .all()
+            .iter()
+            .filter(|s| s.kind == "method" && definition(s, &[from]).is_some())
+            .map(|s| s.container_id.as_str());
+        let owner = owners.next()?;
+        owners.all(|other| other == owner).then_some(owner)
+    }
+}
+
+impl<'a> Resolver<'a> {
+    // Stop on the first declaring class on each inheritance path. Two
+    // different declaring bases hide the namespace name but are ambiguous.
+    fn member(
+        &self,
+        from: &Symbol,
+        candidates: impl Iterator<Item = &'a Symbol> + Clone,
+    ) -> Option<Choice<'a>> {
+        let owner = self.index.class_owner(from)?;
+        let methods = candidates.clone().filter(|s| s.kind == "method");
+        methods.clone().next()?;
+        let declared = |id: &str| {
+            let method = methods.clone().find(|s| s.container_id == id)?;
+            // A constructor does not hide its class name.
+            (!candidates.clone().any(|s| is_type(s) && s.id == id)).then_some(method)
+        };
+        if let Some(local) = declared(owner) {
+            return Some(Choice::Bound(local));
+        }
+        let mut pending = self.supers.get(owner)?.clone();
+        let mut seen = HashSet::new();
+        let mut found = None;
+        while let Some(base) = pending.pop() {
+            if !seen.insert(base) {
+                continue;
+            }
+            if let Some(method) = declared(base) {
+                if found.is_some() {
+                    return Some(Choice::Blocked);
+                }
+                found = Some(Choice::Bound(method));
+            } else if let Some(parents) = self.supers.get(base) {
+                pending.extend(parents);
+            }
+        }
+        found
+    }
+
     fn resolve(
         &self,
         from: &Symbol,
@@ -147,7 +221,7 @@ impl<'a> Index<'a> {
         calls: &[&namespaces::Call],
         emit: &mut dyn FnMut(Relation, Option<usize>),
     ) {
-        let Some(bucket) = self.by_name.get(name) else {
+        let Some(bucket) = self.index.by_name.get(name) else {
             return;
         };
         let all = bucket.all();
@@ -189,6 +263,7 @@ impl<'a> Index<'a> {
         // A cached declaration can outlive a failed site reparse. Retain
         // ordinary call resolution and the recorded timeout in that case.
         if let Some((file, sites)) = self
+            .index
             .cpp
             .get(&from.file_path)
             .and_then(|file| Some((file, namespaces::sites(file)?)))
@@ -202,7 +277,7 @@ impl<'a> Index<'a> {
                 // A direct static call on a global class, including its
                 // out-of-line definition, keeps the existing resolution.
                 if sites.using.is_empty()
-                    && self.cpp.imports(file).is_empty()
+                    && self.index.cpp.imports(file).is_empty()
                     && call.path.matches('.').count() == 1
                     && candidates
                         .clone()
@@ -217,7 +292,19 @@ impl<'a> Index<'a> {
                     continue;
                 }
                 let qualified = call.path.contains('.');
-                if !qualified && free.clone().next().is_none() {
+                let member = if !qualified
+                    && !call.construction
+                    && !sites.using.iter().any(|u| {
+                        !u.open
+                            && u.block_start.is_some()
+                            && u.span.contains(&call.at)
+                            && u.path.rsplit('.').next() == Some(name)
+                    }) {
+                    self.member(from, candidates.clone())
+                } else {
+                    None
+                };
+                if member.is_none() && !qualified && free.clone().next().is_none() {
                     continue;
                 }
                 // One representative per overload set lets lookup decide
@@ -234,11 +321,23 @@ impl<'a> Index<'a> {
                                 s.bodyless,
                             )))
                 });
-                let choice = cpp::choose(self.cpp, file, Some(from), call.at, &call.path, options);
+                let choice = member.unwrap_or_else(|| {
+                    cpp::choose(
+                        self.index.cpp,
+                        file,
+                        Some(from),
+                        call.at,
+                        &call.path,
+                        options,
+                    )
+                });
                 match choice {
                     Choice::Bound(to) => {
                         if matches!(to.kind.as_str(), "method" | "function") {
                             let group = candidates.clone().filter(|s| {
+                                if !qualified && to.kind == "method" {
+                                    return s.kind == "method" && s.container_id == to.container_id;
+                                }
                                 s.bodyless == to.bodyless
                                     && s.kind == to.kind
                                     && s.qualified_name == to.qualified_name
@@ -249,7 +348,11 @@ impl<'a> Index<'a> {
                                     send(
                                         member,
                                         0.62,
-                                        "C++ call matched an overload set in the selected namespace",
+                                        if !qualified && to.kind == "method" {
+                                            "C++ call matched an overload set in the selected class"
+                                        } else {
+                                            "C++ call matched an overload set in the selected namespace"
+                                        },
                                         "module",
                                         "name_only",
                                         Some(call.at),
@@ -276,14 +379,29 @@ impl<'a> Index<'a> {
                                 );
                             }
                         }
-                        send(
-                            to,
-                            0.86,
-                            "C++ call resolved through namespace",
-                            "module",
-                            "import_resolved",
-                            Some(call.at),
-                        );
+                        if !qualified && to.kind == "method" {
+                            send(
+                                to,
+                                0.9,
+                                "C++ call resolved through the enclosing class or its bases",
+                                if to.file_path == from.file_path {
+                                    "file"
+                                } else {
+                                    "module"
+                                },
+                                "type_inferred",
+                                Some(call.at),
+                            );
+                        } else {
+                            send(
+                                to,
+                                0.86,
+                                "C++ call resolved through namespace",
+                                "module",
+                                "import_resolved",
+                                Some(call.at),
+                            );
+                        }
                         constrained = true;
                     }
                     Choice::Blocked => constrained = true,
@@ -369,6 +487,7 @@ impl<'a> Index<'a> {
         let mut out = vec![];
         let mut calls = Vec::new();
         if let Some(sites) = self
+            .index
             .cpp
             .get(from.file_path.as_str())
             .and_then(|file| namespaces::sites(file))
@@ -412,7 +531,7 @@ impl<'a> Index<'a> {
         };
         let fields = from.language == "C"
             && matches!(from.kind.as_str(), "function" | "method")
-            && !self.members.is_empty()
+            && !self.index.members.is_empty()
             && (block.contains('.') || block.contains("->"))
             && (!from.container_id.is_empty()
                 || block.as_bytes().iter().any(u8::is_ascii_uppercase)
@@ -454,7 +573,7 @@ impl<'a> Index<'a> {
                 // Supplement the ordinary scanner only for namespace
                 // lookup. Other bare calls keep their existing exclusions.
                 if invocations.iter().any(|call| call.path.contains('.'))
-                    || self.by_name.get(name).is_some_and(|bucket| {
+                    || self.index.by_name.get(name).is_some_and(|bucket| {
                         bucket
                             .all()
                             .iter()
@@ -522,7 +641,8 @@ impl<'a> Index<'a> {
                     &stripped,
                     &types,
                     |ty| {
-                        self.by_name
+                        self.index
+                            .by_name
                             .get(ty)?
                             .all()
                             .iter()
@@ -531,7 +651,8 @@ impl<'a> Index<'a> {
                             .min_by_key(|s| super::full_calls::rank(&s.file_path, &from.file_path))
                     },
                     |id, name| {
-                        self.members
+                        self.index
+                            .members
                             .get(id)?
                             .iter()
                             .rev()

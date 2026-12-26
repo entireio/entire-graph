@@ -4,11 +4,14 @@ Imports select the matching class for signatures and calls, including
 C++ imports from local headers. C++ lookup follows out-of-line definitions,
 inline namespaces and qualified template types. C++ also resolves calls to
 qualified function templates and follows chains of namespace-level
-`using` declarations. A using directive takes effect in the nearest
+`using` declarations. Unqualified calls prefer class and inherited methods
+over namespace functions. Inner `auto` declarations shadow outer receivers
+until their block ends. A using directive takes effect in the nearest
 namespace enclosing both sides. Header lookup agrees
 with `IMPORTS`, and includes inside declarations leave nearby members intact.
 The PHP and C++ revisions advance for qualified IDs. The C++ revision also
-covers the corrected type and call bindings, include parsing and cache recovery.
+covers class lookup, receiver scopes, type bindings, include parsing and
+cache recovery.
 Headers with named C++ namespaces use C++ in every profile. If that probe
 times out, the original reader still supplies declarations. These changes
 to shared header handling advance the core revision and invalidate all caches.

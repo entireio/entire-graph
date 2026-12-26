@@ -95,8 +95,10 @@ impl Call {
 #[derive(Debug)]
 pub(crate) struct Variable {
     pub span: Range<usize>,
-    pub path: String,
+    // An unknown initializer still hides an outer declaration.
+    pub path: Option<String>,
     pub parameter: bool,
+    pub deduced: bool,
 }
 
 #[derive(Debug, Default)]
@@ -361,6 +363,57 @@ impl Sites {
         }) else {
             return;
         };
+        if n.ty() == b"declaration" {
+            // Fields and externs have separate visibility rules. Locals
+            // expire at the end of the block that declares them.
+            let Some(block) = n.parent().filter(|p| p.ty() == b"compound_statement") else {
+                return;
+            };
+            if n.children().iter().any(|child| {
+                child.ty() == b"storage_class_specifier" && child.text(src) == b"extern"
+            }) {
+                return;
+            }
+            let declared = cpp_path(ty, src);
+            let deduced = matches!(ty.ty(), b"placeholder_type_specifier" | b"auto");
+            for decl in c_family::declarators(n) {
+                let Some(var) = cpp_binding(decl, src) else {
+                    continue;
+                };
+                // Leave ordinary untyped locals to receiver inference. A
+                // shadow needs a scope even when its type is unknown.
+                if declared.is_none()
+                    && !self.variables.get(&var).is_some_and(|outer| {
+                        outer.iter().rev().any(|v| v.span.contains(&decl.start()))
+                    })
+                {
+                    continue;
+                }
+                let path = if deduced {
+                    // A call may construct a type or invoke a factory. Keep
+                    // the entire callee path for lookup at the declaration.
+                    decl.field(b"value").and_then(|value| {
+                        let ty = match value.ty() {
+                            b"call_expression" => value.field(b"function"),
+                            b"new_expression" | b"compound_literal_expression" => {
+                                value.field(b"type")
+                            }
+                            _ => None,
+                        }?;
+                        cpp_path(ty, src)
+                    })
+                } else {
+                    declared.clone()
+                };
+                self.variables.entry(var).or_default().push(Variable {
+                    span: decl.start()..block.end(),
+                    path,
+                    parameter: false,
+                    deduced,
+                });
+            }
+            return;
+        }
         let Some(name) = cpp_path(ty, src) else {
             return;
         };
@@ -421,31 +474,18 @@ impl Sites {
                     .push((param, name.clone()));
             }
         }
-        // Fields and externs have separate visibility rules. Local bindings
-        // expire at the end of the block that declares them.
-        let end = if param {
-            owner.end()
-        } else if n.ty() == b"declaration" {
-            let Some(block) = n.parent().filter(|p| p.ty() == b"compound_statement") else {
-                return;
-            };
-            if n.children().iter().any(|child| {
-                child.ty() == b"storage_class_specifier" && child.text(src) == b"extern"
-            }) {
-                return;
-            }
-            block.end()
-        } else {
+        if !param {
             return;
-        };
+        }
         for decl in c_family::declarators(n) {
             let Some(var) = cpp_binding(decl, src) else {
                 continue;
             };
             self.variables.entry(var).or_default().push(Variable {
-                span: decl.start()..end,
-                path: name.clone(),
-                parameter: param,
+                span: decl.start()..owner.end(),
+                path: Some(name.clone()),
+                parameter: true,
+                deduced: false,
             });
         }
     }

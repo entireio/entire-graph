@@ -622,7 +622,9 @@ pub(crate) fn resolve_masked_with_sites(
         }
         let c = c
             .as_ref()
-            .filter(|_| matches!(f.language.as_str(), "C" | "C++"));
+            .filter(|_| matches!(f.language.as_str(), "C" | "C++"))
+            .zip(extra.as_ref())
+            .map(|(index, calls)| index.resolver(calls));
         let go = go.as_ref().filter(|_| f.language == "Go");
         if let Some(index) = go {
             index.values(f, &source, emit, sites);

@@ -4258,6 +4258,135 @@ int charge() { return shop::Desk::tax(3); }
 }
 
 #[test]
+fn cpp_class_members_hide_namespace_functions_at_each_call_site() {
+    let source = r#"
+namespace other { int read() { return 0; } }
+namespace yard {
+int read() { return 1; }
+struct Meter {
+    int read() { return 2; }
+    int local() { return read(); }
+    int qualified() { return yard::read(); }
+    int imported() { using other::read; return read(); }
+};
+int outside() { return read(); }
+}
+"#;
+    let rows = fixture(true, &[("meter.cpp", "C++", source)]);
+    targets(
+        &rows,
+        ":method:yard.Meter.local",
+        "CALLS",
+        ":method:yard.Meter.read",
+    );
+    targets(
+        &rows,
+        ":method:yard.Meter.qualified",
+        "CALLS",
+        ":function:yard.read",
+    );
+    targets(
+        &rows,
+        ":method:yard.Meter.imported",
+        "CALLS",
+        ":function:other.read",
+    );
+    targets(
+        &rows,
+        ":function:yard.outside",
+        "CALLS",
+        ":function:yard.read",
+    );
+    let returned: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "DATA_FLOWS" && r.to_id.ends_with(":method:yard.Meter.local"))
+        .map(|r| r.from_id.as_str())
+        .collect();
+    assert_eq!(returned, [":C++:meter.cpp:method:yard.Meter.read"]);
+}
+
+#[test]
+fn cpp_inherited_members_hide_namespace_functions_without_guessing_between_bases() {
+    let source = r#"
+namespace yard {
+void signal() {}
+struct Base { void signal() {} };
+struct Relay : Base {};
+struct Child : Relay { void send() { signal(); } void repeat(); };
+void Child::repeat() { signal(); }
+struct Local : Base { void signal() {} void send() { signal(); } };
+struct Other { void signal() {} };
+struct Mixed : Base, Other { void send() { signal(); } };
+}
+"#;
+    let rows = fixture(true, &[("signal.cpp", "C++", source)]);
+    for caller in [":method:yard.Child.send", ":function:yard.Child.repeat"] {
+        targets(&rows, caller, "CALLS", ":method:yard.Base.signal");
+    }
+    targets(
+        &rows,
+        ":method:yard.Local.send",
+        "CALLS",
+        ":method:yard.Local.signal",
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":method:yard.Mixed.send")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn cpp_deduced_shadow_keeps_its_qualified_type_until_the_block_ends() {
+    let source = r#"
+namespace first { struct Bill { void pay() {} }; }
+namespace second { struct Bill { void pay() {} }; }
+void inner(first::Bill& b) { { auto b = second::Bill(); b.pay(); } }
+void local() { first::Bill b; { auto b = second::Bill{}; b.pay(); } }
+void both(first::Bill& b) { { auto b = second::Bill(); b.pay(); } b.pay(); }
+void nested(first::Bill& b) {
+    { auto b = second::Bill(); { first::Bill b; b.pay(); } }
+}
+"#;
+    let rows = fixture(true, &[("bill.cpp", "C++", source)]);
+    targets(&rows, ":function:inner", "CALLS", ":method:second.Bill.pay");
+    targets(&rows, ":function:local", "CALLS", ":method:second.Bill.pay");
+    targets(&rows, ":function:nested", "CALLS", ":method:first.Bill.pay");
+    let mut calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:both"))
+        .map(|r| r.to_id.as_str())
+        .collect();
+    calls.sort_unstable();
+    assert_eq!(
+        calls,
+        [
+            ":C++:bill.cpp:method:first.Bill.pay",
+            ":C++:bill.cpp:method:second.Bill.pay"
+        ]
+    );
+}
+
+#[test]
+fn cpp_unknown_shadow_cannot_borrow_an_outer_receiver() {
+    let source = r#"
+namespace shop { struct Bill { void pay() {} }; }
+struct Other { void pay() {} };
+Other factory();
+void run(shop::Bill& b) { { auto b = factory(); b.pay(); } }
+void copy(shop::Bill& b, Other& other) { { auto b = other; b.pay(); } }
+"#;
+    let rows = fixture(true, &[("bill.cpp", "C++", source)]);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id.ends_with(":method:shop.Bill.pay")),
+        "{rows:?}"
+    );
+}
+
+#[test]
 fn cpp_local_shadowing_applies_to_every_declarator() {
     let source = r#"
 namespace first { struct Bill { void pay() {} }; }
