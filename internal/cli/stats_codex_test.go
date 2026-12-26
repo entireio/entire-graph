@@ -123,73 +123,85 @@ func TestStatsCodexCommands(t *testing.T) {
 	}{
 		{"entire graph query --query 'a; rg x' | head; cat x 2>/dev/null\nrg foo | tail", []string{"entire graph query --query 'a; rg x'", "cat x 2>/dev/null", "rg foo"}},
 		{"false && entire graph impact; true || rg foo; for i in a b; do cat x; done; if test x; then rg x; fi", nil},
-		{"cat <<'END' >out\nentire graph def x; rg foo\nEND\nsed -i 's/foo/bar/' x; echo 'rg x'; cat y > z; rg x > log", []string{"rg x > log"}},
-		{"bash -lc 'entire graph def x; grep x y'; x=$(entire graph neighbors)", []string{"entire graph def x", "grep x y", "entire graph neighbors"}},
-		{"set -e; rg x; entire graph query", []string{"rg x"}},
-		{"set -o errexit; true; entire graph query; cat file", []string{"entire graph query"}},
-		{"set -e; set +e; rg x; entire graph query", []string{"rg x", "entire graph query"}},
+		{"cat <<'END' >out\nentire graph def x; rg foo\nEND\nsed -i 's/foo/bar/' x; echo 'rg x'; cat y > z; rg x > log", nil},
+		{"bash -lc 'entire graph def x; grep x y'; x=$(entire graph neighbors)", []string{"entire graph def x", "grep x y"}},
+		{"set -e; rg x; entire graph query", nil},
+		{"set -o errexit; true; entire graph query; cat file", nil},
+		{"set -e; set +e; rg x; entire graph query", nil},
 		{"echo x | grep foo; go test ./... | tail -40", nil},
-		{"cat <<'END'\nif n > 0 { x -> y }\nEND\nentire graph query", []string{"entire graph query"}},
+		{"cat <<'END'\nif n > 0 { x -> y }\nEND\nentire graph query", nil},
 		{"entire graph query > q.json; cat q.json", []string{"entire graph query > q.json", "cat q.json"}},
-		{"set -euo pipefail; rg -q x | head -1; entire graph query", []string{"rg -q x"}},
-		{"set -e; rg -q x 2>/dev/null; entire graph query", []string{"rg -q x 2>/dev/null"}},
+		{"set -euo pipefail; rg -q x | head -1; entire graph query", nil},
+		{"set -e; rg -q x 2>/dev/null; entire graph query", nil},
 		{"cd sub 2>/dev/null; entire graph query --repo .", []string{"cd sub; entire graph query --repo ."}},
-		{"(cd sub; entire graph query --repo .)", []string{"pushd; entire graph query --repo ."}},
-		{"! rg -n TODO x.go; entire graph query", []string{"rg -n TODO x.go", "entire graph query"}},
+		{"(cd sub; entire graph query --repo .)", nil},
+		{"! rg -n TODO x.go; entire graph query", nil},
 		{"set -e; cd sub; entire graph query --repo . | head", nil},
-		{"set -e; rg x; (entire graph query)", []string{"rg x"}},
-		{"set -e; rg x; entire graph query | head", []string{"rg x"}},
-		{"set -e; (rg x; entire graph query); cat y", []string{"rg x"}},
-		{"set -e; { rg x | head; }; entire graph query", []string{"rg x"}},
-		{"set -e; ! rg x; rg y || true; entire graph query", []string{"rg x", "rg y", "entire graph query"}},
+		{"set -e; rg x; (entire graph query)", nil},
+		{"set -e; rg x; entire graph query | head", nil},
+		{"set -e; (rg x; entire graph query); cat y", nil},
+		{"set -e; { rg x | head; }; entire graph query", nil},
+		{"set -e; ! rg x; rg y || true; entire graph query", nil},
 		{"set -e; cd repo && rg TODO; entire graph query", nil},
-		{"set -e; rg x && rg y; entire graph query", []string{"rg x"}},
-		{"set -e; files=$(rg -l TODO); entire graph query", []string{"rg -l TODO"}},
-		{"set -e; export files=$(rg -l TODO); entire graph query", []string{"rg -l TODO", "entire graph query"}},
+		{"set -e; rg x && rg y; entire graph query", nil},
+		{"set -e; files=$(rg -l TODO); entire graph query", nil},
+		{"set -e; export files=$(rg -l TODO); entire graph query", nil},
 		{"set -e; if [ -d sub ]; then cd sub; fi; entire graph query", nil},
 		{"set -e; for f in a b; do rg x $f; done; entire graph query", nil},
-		{"if [ -d sub ]; then cd sub; fi; entire graph query", []string{"pushd; entire graph query"}},
-		{"rg x && cd sub; entire graph query --repo .", []string{"rg x", "pushd; entire graph query --repo ."}},
+		{"if [ -d sub ]; then cd sub; fi; entire graph query", nil},
+		{"rg x && cd sub; entire graph query --repo .", []string{"rg x"}},
 		{"{ set -e; false; }; entire graph query", nil},
-		{"{ set -e; }; rg x; entire graph query", []string{"rg x"}},
-		{"rg x && set -e; false; entire graph query", []string{"rg x"}},
-		{"set -e; true || set +e; rg x; entire graph query; false; cat y", []string{"rg x"}},
-		{"(set -e; false; rg x); entire graph query", []string{"entire graph query"}},
-		{"set -e; (set +e; false; rg x); entire graph query", []string{"rg x"}},
+		{"{ set -e; }; rg x; entire graph query", nil},
+		{"rg x && set -e; false; entire graph query", nil},
+		{"set -e; true || set +e; rg x; entire graph query; false; cat y", nil},
+		{"(set -e; false; rg x); entire graph query", nil},
+		{"set -e; (set +e; false; rg x); entire graph query", nil},
 		{"set -e; ( (false); rg x ); entire graph query", nil},
-		{"(set -e; (false) || true; rg x); entire graph query", []string{"rg x", "entire graph query"}},
-		{"{ rg x || exit 1; } || true; entire graph query", []string{"rg x"}},
-		{"set -e; rg x && true | false; entire graph query", []string{"rg x"}},
+		{"(set -e; (false) || true; rg x); entire graph query", nil},
+		{"{ rg x || exit 1; } || true; entire graph query", nil},
+		{"set -e; rg x && true | false; entire graph query", nil},
 		{"set -e; (false && true); entire graph query", nil},
-		{"set -e; rg x && true; entire graph query", []string{"rg x", "entire graph query"}},
-		{"set -e; rg x && (true\nfalse); entire graph query", []string{"rg x"}},
+		{"set -e; rg x && true; entire graph query", nil},
+		{"set -e; rg x && (true\nfalse); entire graph query", nil},
 		{"set -o pipefail -e; false; entire graph query", nil},
-		{"cd sub & entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
-		{"exit 1 & entire graph query", []string{"entire graph query"}},
+		{"cd sub & entire graph query --repo .", nil},
+		{"exit 1 & entire graph query", nil},
 		{"exec rg x; entire graph query", nil},
-		{"exec >log; entire graph query", []string{"entire graph query"}},
+		{"exec >log; entire graph query", nil},
 		{"builtin set -e; false; entire graph query", nil},
 		{"command exit 1; entire graph query", nil},
 		{"f() { exit 3; }; f; entire graph query", nil},
-		{"f() { cd sub; }; f; entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
-		{"f() { return 1; }; f; entire graph query", []string{"entire graph query"}},
+		{"f() { cd sub; }; f; entire graph query --repo .", nil},
+		{"f() { return 1; }; f; entire graph query", nil},
 		{"set -e; { false; }; entire graph query", nil},
 		{"{ exit 1; }; entire graph query", nil},
 		{"set -e; cd sub || exit 1; entire graph query", nil},
-		{"set -e; rg -q x f || false; entire graph query", []string{"rg -q x f"}},
+		{"set -e; rg -q x f || false; entire graph query", nil},
 		{"cd sub || exit 1; entire graph query", nil},
 		{"if [ ! -d sub ]; then exit 1; fi; entire graph query", nil},
-		{"(rg x; exit 0); entire graph query", []string{"rg x", "entire graph query"}},
-		{"(rg x; exit 0; entire graph query); cat y", []string{"rg x", "cat y"}},
-		{"(rg x || exit 1; entire graph query); cat y", []string{"rg x", "cat y"}},
-		{"set -e; (rg x || exit 1; rg y); entire graph query", []string{"rg x"}},
-		{"rg x || (exit 1); entire graph query", []string{"rg x", "entire graph query"}},
+		{"(rg x; exit 0); entire graph query", nil},
+		{"(rg x; exit 0; entire graph query); cat y", nil},
+		{"(rg x || exit 1; entire graph query); cat y", nil},
+		{"set -e; (rg x || exit 1; rg y); entire graph query", nil},
+		{"rg x || (exit 1); entire graph query", nil},
+		{"die() { exit 1; }; entire graph query --query Q", nil},
+		{"entire graph query | xargs cat", nil},
+		{"entire graph query | sed -i s/a/b/ f", nil},
+		// Allowed shapes.
+		{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null | head -5", []string{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null"}},
+		{"cd sub && entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
+		{"echo start >&2; export A=1; true; : x && entire graph query", []string{"entire graph query"}},
+		{"entire graph query || true; rg x", []string{"entire graph query", "rg x"}},
 	}
 	for _, tt := range cases {
 		var batch codexBatch
 		batch.shellBatch(t.Context(), tt.cmd, 0)
 		if got := batch.commands; !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%q got %#v want %#v", tt.cmd, got, tt.want)
+		}
+		// A lookup outside the allowed shapes is unattributed, never dropped.
+		if tt.want == nil && strings.Contains(tt.cmd, "entire graph") && !strings.HasPrefix(tt.cmd, "cat <<") && !batch.conditional {
+			t.Errorf("%q: lookup neither counted nor unconfirmed", tt.cmd)
 		}
 	}
 
@@ -426,7 +438,8 @@ func TestStatsCodexSubstitutionAndHeredoc(t *testing.T) {
 		codexExec("exit", "exit 0; entire graph query; cat x.go"),
 		codexExec("fail", "set -e; false; entire graph query; cat x.go"))
 	r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json")
-	if r.GraphCalls != 2 || r.ExplorationCalls != 1 || r.CreditedGraphCalls != 0 || r.AmbiguousCalls != 3 || r.UnattributedReturnedBytes != 9 || r.IncompleteCalls != 0 {
+	// None of these shapes is allowed, so every lookup is unconfirmed.
+	if r.GraphCalls != 0 || r.ExplorationCalls != 0 || r.UnconfirmedBatches != 4 || r.AmbiguousCalls != 0 || r.UnattributedReturnedBytes != 9 || r.IncompleteCalls != 0 {
 		t.Fatalf("mixed/unreachable shell: %+v", r)
 	}
 }
@@ -494,10 +507,10 @@ func TestStatsCodexDroppedLookupLeavesOutputUnattributed(t *testing.T) {
 		codexExec("b", "rg y && entire graph impact"), codexOutput("b", "y.go:2"),
 		// The echo may run, so its line is not the lookup's result.
 		codexExec("c", "set -e; entire graph query --query Q; echo src/extra.go:9"), codexOutput("c", "q.go:1 Q\nsrc/extra.go:9"),
-		// The cd may fail, so the pipeline after it is unconfirmed.
+		// set is outside the allowed shapes, so the pipeline is unconfirmed.
 		codexExec("d", "set -e; cd sub; entire graph query --repo . --query Q | head"), codexOutput("d", "q.go:1 Q"))
 	r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json")
-	if r.ExplorationCalls != 2 || r.GraphCalls != 1 || r.GraphReturnedBytes != 0 || r.ExplorationReturnedBytes != 0 || r.AmbiguousCalls != 3 || r.UnattributedReturnedBytes != 47 || r.UnconfirmedBatches != 1 {
+	if r.ExplorationCalls != 0 || r.GraphCalls != 0 || r.GraphReturnedBytes != 0 || r.ExplorationReturnedBytes != 0 || r.AmbiguousCalls != 0 || r.UnattributedReturnedBytes != 47 || r.UnconfirmedBatches != 4 {
 		t.Fatalf("dropped lookup: %+v", r)
 	}
 }
@@ -509,7 +522,7 @@ func TestStatsCodexRedirectedOutputIsUnattributed(t *testing.T) {
 		codexExec("a", "cat <<'END'\nif n > 0 { x -> y }\nEND\nentire graph query --query foo"), codexOutput("a", "if n > 0 { x -> y }\nx.go:3"),
 		codexExec("b", "entire graph query --query foo > q.json; cat q.json"), codexOutput("b", "x.go:1"))
 	r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json")
-	if r.GraphCalls != 2 || r.ExplorationCalls != 1 || r.GraphReturnedBytes != 0 || r.ExplorationReturnedBytes != 0 || r.AmbiguousCalls != 3 || r.UnattributedReturnedBytes != 32 {
+	if r.GraphCalls != 1 || r.ExplorationCalls != 1 || r.GraphReturnedBytes != 0 || r.ExplorationReturnedBytes != 0 || r.AmbiguousCalls != 2 || r.UnconfirmedBatches != 1 || r.UnattributedReturnedBytes != 32 {
 		t.Fatalf("redirected output: %+v", r)
 	}
 }
@@ -558,7 +571,8 @@ func TestStatsCodexConditionalAndWorkingDirectory(t *testing.T) {
 		codexExec("b", "cd $UNKNOWN; entire graph query --repo ."), codexOutput("b", "x.go:2"),
 		codexExec("c", "cd sub && entire graph query --repo ."), codexOutput("c", "x.go:3"))
 	r := runStatsJSON(t, "--repo", repo, "--sessions-dir", dir, "--since", "all", "--format", "json")
-	if r.GraphCalls != 2 || r.GrossCoveredBytes != 94 || r.UnconfirmedBatches != 1 || r.UnattributedReturnedBytes != 6 || r.GraphReturnedBytes != 12 {
+	// After cd in a list the root is unknown, so only the first call covers bytes.
+	if r.GraphCalls != 3 || r.GrossCoveredBytes != 94 || r.UnconfirmedBatches != 0 || r.UnattributedReturnedBytes != 0 || r.GraphReturnedBytes != 18 {
 		t.Fatalf("cwd attribution: %+v", r)
 	}
 }

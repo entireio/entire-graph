@@ -438,47 +438,46 @@ Calls belong to the window in which they were issued.
 
 Stats inspects literal shell commands, including direct `exec_command` calls and
 literal commands in JavaScript wrappers. It never executes transcript text.
-It counts separate unconditional commands in a batch and examines the leading
-stage of each pipeline. Writes, uncalled function bodies, loops, conditional
-branches and dynamically constructed commands can be absent from the counts.
-The scanner stops at simple top-level exits and an explicit `false` under
-`set -e`. After `set -e`, a command other than `set`, `true` or `:` might fail
-and end its shell when it is not tested: not before `&&` or `||`, not after
-`!`, not in a declaration such as `export x=$(cmd)`, not in a condition and
-not in a background job. This includes the last command of a list, a bare
-`x=$(cmd)`, a command in a group, a subshell, a branch or loop body, and the
-head of a pipeline. A list in a subshell can fail even when its last command
-is `true`. An `exit`, a `return` or an `exec` of a command in a list, group,
-branch, loop body or called function may end its shell without `set -e` too.
-`set -e` and `set +e` apply from where they run, in groups as well, and in a
-subshell only until it ends. A set that may not have run leaves errexit
-unknown. Every command after such a stop, at any depth, is unconfirmed, as
-in a conditional batch; a stop inside a subshell reaches past the subshell
-only when the shell around it may run under `set -e`:
-`set -euo pipefail; cd repo; entire graph query | head` counts no call, and
-`(set -e; false); entire graph query` counts the lookup. A `cd` that may not
-have run, or runs in a group, subshell, background job or function, leaves
-the root of later lookups unknown.
-If such a command could print, the delivered output is unattributed, so
-`set -e; entire graph query; echo note` prices nothing as the lookup's result.
-It cannot
-predict arbitrary exit statuses or JavaScript data flow. Redirects are read
-from the parsed command, so a here-document body is data. A command whose
-standard output goes to a file is counted, but the delivered output is
-unattributed because none of it is that command's result.
+It does not model what the shell does. Attribution is an allow-list of shapes,
+decided from the parsed command: a graph lookup or exploration command is
+counted, and its output priced, only when it is a simple command of literal
+words and simple variables such as `$X` or `${X}`, with its own environment
+assignments and redirects, optionally piped into read or search filters such
+as `head` or `grep`. It must be reached at the top level of the script through
+nothing but statements separated by `;` or newlines and `&&` or `||` lists.
+Every other member of such a list must be one of `cd`, `pushd`, `popd`,
+`echo` or `printf` with a redirect, `true` or `:`, and the members before the
+command must be joined by `&&`. Every statement before it must be one of
+those, `export NAME=literal`, or itself a counted command in an allowed shape.
+
+Everything else leaves the command unconfirmed, without a list of its own: a
+function definition, `set`, `trap`, `exec`, `eval`, `source` or `.`, `exit`,
+`return`, `alias`, `shopt` or a coprocess anywhere in the script; a branch,
+loop, `case`, group, subshell, background job, negation, command or process
+substitution around the command; an expansion other than a literal or a simple
+variable in its words; any other command before it; and a script that does not
+parse. So `die() { exit 1; }; entire graph query` and `set -e; entire graph
+query` count no call, while `cd sub && entire graph query` and
+`entire graph query --query Q | head` do. When no command of a batch is
+confirmed, stats records an `unconfirmed_batches` entry and adds the output to
+`unattributed_returned_bytes` without counting the possible call. In the test
+transcripts of this repository, 51 of 98 distinct commands changed bucket when
+the earlier model of the shell gave way to this rule: 44 from counted to
+unconfirmed, 6 from not counted to unconfirmed and 1, `cd sub && entire graph
+query`, from unconfirmed to counted.
+
+Redirects are read from the parsed command, so a here-document body is data. A
+command whose standard output goes to a file is counted, but the delivered
+output is unattributed because none of it is that command's result. If any
+other command could print, the delivered output is unattributed too.
 A batch occupies one follow-up slot. The window starts after the final
 delivery, excluding already-issued calls, waits and polls. When a Codex item
 has only a completion record, its first observable call is at completion.
 
 A literal `cd sub; entire graph query --repo .` prices files under `sub`, as
 does a literal `workdir` on a wrapped `exec_command`. A dynamic directory such
-as `cd "$TARGET"`, or a `cd` inside a list, group, subshell or pipeline, leaves
-the root of later lookups unknown, so their results contribute no gross covered
-bytes. For a conditional batch like
-`cd sub && entire graph query`, stats cannot tell whether the shell reached
-the lookup. When no lookup or exploration command is confirmed, it records
-an `unconfirmed_batches` entry and adds the output to
-`unattributed_returned_bytes` without counting the possible call.
+as `cd "$TARGET"`, or a `cd` inside a list, leaves the root of later lookups
+unknown, so their results contribute no gross covered bytes.
 
 Complete attributable results include all their delivered chunks. For Codex,
 JSON reports `incomplete_calls` and `partial_returned_bytes` for commands

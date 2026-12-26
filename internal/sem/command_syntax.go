@@ -13,8 +13,17 @@ import (
 // Restrict traversal to unconditional syntax. In particular, neither
 // branches, loop bodies nor function definitions prove that a tool ran.
 func commandSyntax(ctx context.Context, script string, lang *sitter.Language, visit func(*sitter.Node, []byte) bool) {
-	if ctx.Err() != nil || script == "" {
+	tree, source := parseScript(ctx, script, lang)
+	if tree == nil {
 		return
+	}
+	defer tree.Close()
+	walkCommandSyntax(ctx, tree.RootNode(), source, visit)
+}
+
+func parseScript(ctx context.Context, script string, lang *sitter.Language) (*sitter.Tree, []byte) {
+	if ctx.Err() != nil || script == "" {
+		return nil, nil
 	}
 	parser := sitter.NewParser()
 	defer parser.Close()
@@ -22,10 +31,9 @@ func commandSyntax(ctx context.Context, script string, lang *sitter.Language, vi
 	source := []byte(script)
 	tree, err := parser.ParseCtx(ctx, nil, source)
 	if err != nil {
-		return
+		return nil, nil
 	}
-	defer tree.Close()
-	walkCommandSyntax(ctx, tree.RootNode(), source, visit)
+	return tree, source
 }
 
 func walkCommandSyntax(ctx context.Context, root *sitter.Node, source []byte, visit func(*sitter.Node, []byte) bool) {
@@ -42,226 +50,249 @@ func walkCommandSyntax(ctx context.Context, root *sitter.Node, source []byte, vi
 	}
 }
 
-// ShellStage is one leading pipeline stage. Outer masks command substitutions
-// which the walk visits separately, so the consumer can classify each once.
+// ShellStage is a simple command of a shell script.
 type ShellStage struct {
-	Source string
-	Outer  string
-	// Command is the command without its redirects or heredoc bodies.
-	Command string
-	// Name is a simple command's name after any builtin or command prefix,
-	// and Args are its words other than redirects. Both are empty for a
-	// compound stage.
+	// Source is the command with its own redirects and Command the command
+	// without them.
+	Source, Command string
+	// Name is the command name after any builtin or command prefix, and Args
+	// are its words other than redirects.
 	Name string
 	Args []string
-	// TopLevel is a statement of the script itself, redirected or not, and
-	// not run in the background.
-	TopLevel bool
-	// PipelineHead leads a pipeline that is itself a statement of the script.
-	PipelineHead bool
-	// Fallible stops the shell it runs in under errexit when the command
-	// fails, which also holds for a pipeline head under pipefail: no
-	// short-circuit list, negation, substitution or background job guards
-	// it on the way up to the script.
-	Fallible bool
-	// Start is the stage's first byte. End is the last byte of the pipeline
-	// or statement it leads: a stage starting at or after it runs only when
-	// that statement did not stop its shell.
-	Start, End uint32
+	// Pipe holds the later stages of a pipeline the stage leads.
+	Pipe []ShellStage
 	// StdoutRedirected sends standard output to a file rather than to the
 	// agent, through this command's own redirect or an enclosing one.
 	StdoutRedirected bool
 	// Heredoc feeds the command a here-document.
-	Heredoc     bool
-	Conditional bool // right side of a short-circuit list, execution unconfirmed
-	// Unvisited is a branch, loop or function definition whose commands the
-	// walk does not visit.
-	Unvisited bool
-	// Exits reports an exit, return or exec of a command in a conditional or
-	// unvisited stage that would end the shell the stage runs in; for a
-	// function definition, an exit or exec its calls would run.
-	Exits bool
-	// SetsErrexit reports a set command in a conditional or unvisited stage
-	// that may switch errexit on or off in the shell the stage runs in.
-	// ChangesDir reports a cd, pushd or popd there.
-	SetsErrexit, ChangesDir bool
-	// ShellEnd is the last byte of the innermost subshell, pipeline,
-	// substitution or background job around the stage, where a set or cd
-	// stops applying. Zero is the script's own shell.
-	ShellEnd uint32
+	Heredoc bool
+	// TopLevel is a statement of the script itself, outside any list or
+	// pipeline, so a directory change applies to the statements after it.
+	TopLevel bool
+	// Attributed is a stage of an allowed shape (see WalkShellStages): it
+	// runs whenever the script runs.
+	Attributed bool
+	redirected bool
 }
 
-// WalkShellStages visits pipeline heads and flags conditional branches.
-// Redirects are read from the syntax tree, so a heredoc body is data even
-// when it contains a ">". Returning false from visit skips nested
-// substitutions. The result flags ambiguous output sources.
+// shellStateCommands can change whether, where or how later commands run.
+var shellStateCommands = map[string]bool{
+	"set": true, "trap": true, "exec": true, "eval": true, "source": true, ".": true,
+	"exit": true, "return": true, "alias": true, "shopt": true, "coproc": true,
+}
+
+// WalkShellStages visits the simple commands of a script in order and
+// decides from an allow-list of shapes which ones certainly ran, instead of
+// modelling what the shell does. A stage is Attributed when it is a simple
+// command of plain words (literals and simple variables) with its own
+// redirects, optionally piped into more such commands, that is a statement
+// of the script or a member of a list at the top level. Every other list
+// member must be neutral, those before it joined by &&, and every statement
+// before it neutral or a stage that visit accepted by returning true.
+// Neutral are cd, pushd and popd, echo and printf with a redirect, true and
+// :, and as a statement of its own an export of plain values. A parse
+// error, a function definition or a shell-state command anywhere leaves
+// every stage unattributed, as does
+// any other statement before it. Unattributed stages are visited too, also
+// in compound commands, function bodies and substitutions. The result flags
+// output that may come from a command no attributed stage stands for.
 func WalkShellStages(ctx context.Context, script string, visit func(ShellStage) bool) (ambiguous bool) {
-	commandSyntax(ctx, script, bash.GetLanguage(), func(n *sitter.Node, src []byte) bool {
-		parent := n.Parent()
-		if parent != nil && n.PrevNamedSibling() != nil {
-			switch parent.Type() {
-			case "pipeline":
-				return false
-			case "list":
-				// Only the last command of the whole list can stop the script.
-				stage := unvisitedStage(n, src)
-				stage.Conditional, stage.End = true, parent.EndByte()
-				if n.Type() == "command" {
-					stage.Name, stage.Args = commandWords(n, src)
-				}
-				if n.NextNamedSibling() == nil {
-					stage.Fallible = unguarded(parent)
-				}
-				visit(stage)
-				return false
-			}
-		}
-		switch n.Type() {
-		case "list":
-			ambiguous = true
-			return true
-		case "if_statement", "case_statement", "for_statement", "while_statement", "c_style_for_statement":
-			// A command in a body that ran may still stop the script.
-			ambiguous = true
-			stage := unvisitedStage(n, src)
-			stage.Unvisited = true
-			stage.Fallible = unguarded(n)
-			visit(stage)
-			return false
-		case "function_definition":
-			// A call may run the body later. Its return ends only the call.
-			body := n.ChildByFieldName("body")
-			if body == nil {
-				return false
-			}
-			stage := unvisitedStage(body, src)
-			stage.Source, stage.Start, stage.End, stage.Unvisited = n.Content(src), n.StartByte(), n.EndByte(), true
-			stage.Exits = scriptCommand(body, src, func(name string, args []string) bool {
-				return name != "return" && exitCommand(name, args)
-			})
-			visit(stage)
-			return false
-		case "redirected_statement", "negated_command":
-			return true
-		case "command_substitution":
-			// These bytes go to the outer shell, not directly to the agent.
-			ambiguous = true
-			return true
-		case "program":
-			ambiguous = ambiguous || n.HasError()
-			return true
-		case "pipeline", "subshell", "compound_statement", "variable_assignment", "declaration_command", "string":
-			return true
-		case "command":
-			if n.HasError() {
-				return false
-			}
-			stage := ShellStage{Command: n.Content(src)}
-			stage.Name, stage.Args = commandWords(n, src)
-			statement := n
-			if parent != nil && parent.Type() == "redirected_statement" {
-				statement = parent
-				stage.Heredoc = hasChildType(parent, "heredoc_redirect")
-			}
-			stage.Source, stage.Outer = statement.Content(src), maskCommandSubstitutions(ctx, statement, src)
-			stage.StdoutRedirected = stdoutRedirected(statement, src)
-			unit := statement
-			if up := statement.Parent(); up != nil {
-				stage.TopLevel = up.Type() == "program" && !background(statement)
-				if up.Type() == "pipeline" {
-					if outer := up.Parent(); outer != nil && outer.Type() == "redirected_statement" {
-						up = outer
-					}
-					unit = up
-					stage.PipelineHead = up.Parent() != nil && up.Parent().Type() == "program"
-				}
-			}
-			stage.Start, stage.End = n.StartByte(), unit.EndByte()
-			stage.Fallible = unguarded(unit)
-			stage.ShellEnd = shellEnd(statement)
-			return visit(stage)
-		}
+	tree, src := parseScript(ctx, script, bash.GetLanguage())
+	if tree == nil {
 		return false
-	})
+	}
+	defer tree.Close()
+	root := tree.RootNode()
+	clean := !root.HasError() && !shellState(ctx, root, src)
+	for i := 0; i < int(root.NamedChildCount()) && ctx.Err() == nil; i++ {
+		n := root.NamedChild(i)
+		if n.Type() == "comment" {
+			continue
+		}
+		if clean && !background(n) {
+			if keep, ok := attributedStatement(n, src, visit); ok {
+				clean = keep
+				continue
+			}
+		}
+		clean, ambiguous = false, true
+		walkCommandSyntax(ctx, n, src, func(node *sitter.Node, src []byte) bool {
+			if node.Type() == "command" && !pipeTail(node) {
+				visit(shellStage(node, src))
+			}
+			return true
+		})
+	}
 	return ambiguous
 }
 
-// unguarded reports whether a failing statement stops the script under
-// errexit: every enclosing node up to the script is a group, a subshell, a
-// redirect, the head of a pipeline or the substitution of a bare assignment.
-// Lists, negations, commands and declarations test or replace the status,
-// and nothing waits for a background job.
-func unguarded(n *sitter.Node) bool {
-	for up := n.Parent(); up != nil; n, up = up, up.Parent() {
-		if background(n) {
-			return false
+// attributedStatement visits a top-level statement of an allowed shape. ok
+// is false, with nothing visited, for any other shape. keep reports that
+// the statements after it stay attributable.
+func attributedStatement(n *sitter.Node, src []byte, visit func(ShellStage) bool) (keep, ok bool) {
+	switch n.Type() {
+	case "declaration_command":
+		ok = n.ChildCount() > 1 && n.Child(0).Type() == "export"
+		for i := 0; i < int(n.NamedChildCount()) && ok; i++ {
+			ok = n.NamedChild(i).Type() == "variable_assignment" && plainWords(n.NamedChild(i))
 		}
-		switch up.Type() {
-		case "program":
-			return true
-		case "compound_statement", "redirected_statement", "subshell":
-		case "pipeline":
-			if up.NamedChild(0).StartByte() != n.StartByte() {
-				return false
+		return ok, ok
+	case "list":
+		var stages []ShellStage
+		var ands []bool
+		for m := n; ; m = m.NamedChild(0) {
+			if m.Type() != "list" {
+				stage, ok := simpleStage(m, src)
+				if !ok {
+					return false, false
+				}
+				stages = append(stages, stage)
+				break
 			}
-		case "command_substitution":
-			for up.Parent() != nil && up.Parent().Type() == "string" {
-				up = up.Parent()
+			stage, ok := simpleStage(m.NamedChild(1), src)
+			if !ok || m.NamedChildCount() != 2 {
+				return false, false
 			}
-			if up.Parent() == nil || up.Parent().Type() != "variable_assignment" {
-				return false
-			}
-			up = up.Parent()
-		default:
-			return false
+			stages, ands = append(stages, stage), append(ands, m.Child(1).Type() == "&&")
 		}
+		// Every member but one must be neutral.
+		others := 0
+		for _, stage := range stages {
+			if !neutral(stage) {
+				others++
+			}
+		}
+		keep, reached := true, others <= 1
+		for i := len(stages) - 1; i >= 0; i-- {
+			stage := stages[i]
+			stage.Attributed = reached
+			accepted := visit(stage)
+			switch {
+			case neutral(stage) && (stage.Attributed || !directoryCommand(stage.Name)):
+			case stage.Attributed && accepted:
+				reached = false
+			default:
+				keep, reached = false, false
+			}
+			if i > 0 && !ands[i-1] {
+				reached = false
+			}
+		}
+		return keep, true
 	}
-	return false
-}
-
-func unvisitedStage(n *sitter.Node, src []byte) ShellStage {
-	return ShellStage{
-		Source:      n.Content(src),
-		Start:       n.StartByte(),
-		End:         n.EndByte(),
-		Exits:       scriptCommand(n, src, exitCommand),
-		SetsErrexit: scriptCommand(n, src, errexitCommand),
-		ChangesDir:  scriptCommand(n, src, directoryCommand),
-		ShellEnd:    shellEnd(n),
+	stage, ok := simpleStage(n, src)
+	if !ok {
+		return false, false
 	}
+	stage.Attributed, stage.TopLevel = true, len(stage.Pipe) == 0
+	accepted := visit(stage)
+	return neutral(stage) || accepted, true
 }
 
-// An exec with a command replaces the shell. Without one it only redirects.
-func exitCommand(name string, args []string) bool {
-	return name == "exit" || name == "return" || (name == "exec" && len(args) > 0)
-}
-
-func errexitCommand(name string, args []string) bool {
-	_, ok := ErrexitOption(append([]string{name}, args...))
-	return ok
-}
-
-func directoryCommand(name string, _ []string) bool {
+func directoryCommand(name string) bool {
 	return name == "cd" || name == "pushd" || name == "popd"
 }
 
-// shellEnd is the last byte of the innermost subshell, pipeline,
-// substitution or background job around n, or zero in the script's own
-// shell.
-func shellEnd(n *sitter.Node) uint32 {
-	if background(n) {
-		return n.EndByte()
+// neutral commands cannot change whether a later command runs or what it
+// prints, apart from the directory, which the caller follows.
+func neutral(s ShellStage) bool {
+	if len(s.Pipe) != 0 {
+		return false
 	}
-	for up := n.Parent(); up != nil; up = up.Parent() {
-		switch up.Type() {
-		case "subshell", "pipeline", "command_substitution", "process_substitution":
-			return up.EndByte()
+	switch s.Name {
+	case "true", ":":
+		return true
+	case "echo", "printf":
+		return s.redirected
+	}
+	return directoryCommand(s.Name)
+}
+
+// simpleStage is a command with its own redirects, or a pipeline of them,
+// made of plain words only.
+func simpleStage(n *sitter.Node, src []byte) (ShellStage, bool) {
+	var commands []*sitter.Node
+	if n.Type() == "pipeline" {
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			commands = append(commands, n.NamedChild(i))
 		}
-		if background(up) {
-			return up.EndByte()
+	} else {
+		commands = []*sitter.Node{n}
+	}
+	var stages []ShellStage
+	for _, c := range commands {
+		statement := c
+		if c.Type() == "redirected_statement" {
+			c = c.ChildByFieldName("body")
+		}
+		if c == nil || c.Type() != "command" || !plainWords(statement) {
+			return ShellStage{}, false
+		}
+		stages = append(stages, shellStage(c, src))
+	}
+	stages[0].Pipe = stages[1:]
+	if len(stages[0].Pipe) == 0 {
+		stages[0].Pipe = nil
+	}
+	return stages[0], true
+}
+
+// plainWords accepts literals, simple variables and redirects, and nothing
+// that runs or computes: no substitution, arithmetic or parameter operator.
+func plainWords(n *sitter.Node) bool {
+	switch n.Type() {
+	case "expansion":
+		return n.NamedChildCount() == 1 && strings.HasSuffix(n.NamedChild(0).Type(), "variable_name")
+	case "pipeline", "redirected_statement", "command", "command_name", "word", "number",
+		"raw_string", "string", "string_content", "ansi_c_string", "concatenation",
+		"simple_expansion", "variable_name", "special_variable_name", "variable_assignment",
+		"file_redirect", "file_descriptor", "heredoc_redirect", "heredoc_start",
+		"heredoc_body", "heredoc_content", "heredoc_end", "herestring_redirect":
+	default:
+		return false
+	}
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		if !plainWords(n.NamedChild(i)) {
+			return false
 		}
 	}
-	return 0
+	return true
+}
+
+func shellStage(n *sitter.Node, src []byte) ShellStage {
+	stage := ShellStage{Source: n.Content(src), Command: n.Content(src)}
+	stage.Name, stage.Args = commandWords(n, src)
+	if parent := n.Parent(); parent != nil && parent.Type() == "redirected_statement" {
+		stage.Source, stage.redirected = parent.Content(src), true
+		stage.Heredoc = hasChildType(parent, "heredoc_redirect")
+	}
+	stage.StdoutRedirected = stdoutRedirected(n, src)
+	return stage
+}
+
+// pipeTail reports a command after the first stage of its pipeline, which
+// only reshapes the output of the stage before it.
+func pipeTail(n *sitter.Node) bool {
+	if up := n.Parent(); up != nil && up.Type() == "redirected_statement" {
+		n = up
+	}
+	up := n.Parent()
+	return up != nil && up.Type() == "pipeline" && up.NamedChild(0).StartByte() != n.StartByte()
+}
+
+// shellState reports a function definition or a shell-state command.
+func shellState(ctx context.Context, root *sitter.Node, src []byte) (found bool) {
+	walkCommandSyntax(ctx, root, src, func(n *sitter.Node, src []byte) bool {
+		switch n.Type() {
+		case "function_definition":
+			found = true
+		case "command":
+			name, _ := commandWords(n, src)
+			found = found || shellStateCommands[name]
+		}
+		return !found
+	})
+	return found
 }
 
 // background reports a statement terminated by &, which runs in a subshell.
@@ -289,50 +320,6 @@ func commandWords(n *sitter.Node, src []byte) (string, []string) {
 		word, words = words[0], words[1:]
 	}
 	return word, words
-}
-
-// scriptCommand reports a command under n outside any subshell, pipeline,
-// substitution or function body, which runs in the shell of n itself, that
-// match accepts. A builtin or command prefix is skipped.
-func scriptCommand(n *sitter.Node, src []byte, match func(name string, args []string) bool) bool {
-	switch n.Type() {
-	case "subshell", "pipeline", "command_substitution", "process_substitution", "function_definition":
-		return false
-	case "command":
-		name, words := commandWords(n, src)
-		return name != "" && match(name, words)
-	}
-	for i := 0; i < int(n.NamedChildCount()); i++ {
-		if scriptCommand(n.NamedChild(i), src, match) {
-			return true
-		}
-	}
-	return false
-}
-
-// ErrexitOption reads the words of a set command: ok when it switches
-// errexit, on when it switches it on. An o among the flags takes the next
-// word as an option name.
-func ErrexitOption(words []string) (on, ok bool) {
-	if len(words) == 0 || words[0] != "set" {
-		return false, false
-	}
-	for i := 1; i < len(words); i++ {
-		opt := words[i]
-		if len(opt) < 2 || (opt[0] != '-' && opt[0] != '+') || opt == "--" {
-			break
-		}
-		if strings.Contains(opt[1:], "e") {
-			on, ok = opt[0] == '-', true
-		}
-		if strings.Contains(opt[1:], "o") && i+1 < len(words) {
-			i++
-			if words[i] == "errexit" {
-				on, ok = opt[0] == '-', true
-			}
-		}
-	}
-	return on, ok
 }
 
 func hasChildType(n *sitter.Node, kind string) bool {
@@ -378,28 +365,6 @@ func stdoutRedirected(n *sitter.Node, src []byte) bool {
 		}
 	}
 	return false
-}
-
-// Use syntax ranges rather than replacing matching strings, which could
-// also occur in quoted arguments. The main walk visits each substitution.
-func maskCommandSubstitutions(ctx context.Context, n *sitter.Node, src []byte) string {
-	stage := n.Content(src)
-	if !strings.Contains(stage, "$(") && !strings.ContainsRune(stage, '`') {
-		return stage
-	}
-	var out strings.Builder
-	start := n.StartByte()
-	walkCommandSyntax(ctx, n, src, func(node *sitter.Node, src []byte) bool {
-		if node.Type() != "command_substitution" {
-			return true
-		}
-		out.Write(src[start:node.StartByte()])
-		out.WriteString("_")
-		start = node.EndByte()
-		return false
-	})
-	out.Write(src[start:n.EndByte()])
-	return out.String()
 }
 
 // WrappedScript is one literal exec_command input of a JavaScript wrapper.
