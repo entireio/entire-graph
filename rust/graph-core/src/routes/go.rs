@@ -1733,7 +1733,7 @@ impl<'a> Resolver<'a> {
             let parent = self.resolve_receiver(recv);
             let mut b = Binding::unknown(true, "", depth);
             if let Some((pb, pbid)) = parent {
-                if pb.kind == BindingKind::Known {
+                if matches!(pb.kind, BindingKind::Known | BindingKind::Untracked) {
                     if let Some(seg) = self.eval_string(arg) {
                         if seg.starts_with('/')
                             && pb.prefix.len().saturating_add(seg.len()) <= MAX_PREFIX_BYTES
@@ -1825,7 +1825,7 @@ impl<'a> Resolver<'a> {
         if segs.is_empty() {
             return Some((base, pbid));
         }
-        if base.kind != BindingKind::Known {
+        if !matches!(base.kind, BindingKind::Known | BindingKind::Untracked) {
             return None;
         }
         let mut prefix = base.prefix;
@@ -2546,6 +2546,10 @@ impl<'a> Resolver<'a> {
     }
 
     fn step_call(&mut self, node: Node, stack: &mut Vec<WalkTask>) -> bool {
+        // Charge lexical scope-chain lookups for receiver and handler (mirrors Go's lookup() cost).
+        if !charge(&mut self.budget, 2 * self.scopes.len() + 1) {
+            return false;
+        }
         let Some(fun) = node.field(b"function").map(unparen) else {
             return true;
         };
