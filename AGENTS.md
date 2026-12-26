@@ -288,7 +288,8 @@ mise run test:focus -- ./internal/sem TestRev2FinderLanguages   # one package an
 mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
-mise run check   # fmt + vet + the Go tests CI runs + Rust tests + build
+mise run check   # fmt + vet + the Go tests CI runs + Rust tests and lints + build
+mise run compare:merge-base   # corpus records of the working tree vs its merge base with origin/main
 ```
 
 `check` runs the Go tests CI runs and no more: the plain suite (`test`), the
@@ -308,6 +309,14 @@ timeout, keep the log and rerun just the unfinished or failed cases. A partial
 run cannot satisfy the full gate. Check docs-only work against the affected
 documents.
 
+Before pushing a parser or resolver change, run `mise run compare:merge-base`.
+It builds the merge base with `origin/main` and the working tree, replays the
+fixture corpus through both in every profile, and fails on a symbol or
+relation the merge base records and the working tree drops. CI runs the same
+check as `merge-base compare` on every pull request. A removal you intend goes
+into `tools/mergebasecompare/intended-removals.txt` with its reason, in the
+same change; see `tools/mergebasecompare/README.md`.
+
 Select by behavior. Go tests cover CLI output, caching, Git and the maintained
 Rust engine as well as explicit Go rollback. For a language change, include
 the affected fixtures and a control from another language. Review golden
@@ -326,6 +335,19 @@ For C++ member functions declared without a body, the ID includes a hash of
 the emitted `signature` even for a lone declaration. Inserting or reordering
 distinct overloads preserves existing IDs. Changing the emitted `signature`
 changes that declaration’s ID.
+
+### Changelog entries
+
+Do not edit `CHANGELOG.md`. A user-visible change adds one file,
+`changelog.d/<section>/<name>.md`, where `<section>` is `removed`, `added`,
+`changed`, `deprecated`, `fixed`, `security` or `documentation` and `<name>`
+starts with the trail or pull request number. The file holds the entry text
+without the leading `- `, wrapped as it should appear. `python3
+scripts/changelog.py check` validates it. A change users cannot see instead
+puts a line `Changelog: none` in the pull request description. The
+`changelog` check enforces both; `mise run changelog:release <version>`
+assembles the fragments at a release. Details are in
+[`changelog.d/README.md`](changelog.d/README.md).
 
 ### Analyze every PR locally with Graph
 

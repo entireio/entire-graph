@@ -32,6 +32,7 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	"E_MINIFIED":                     true,
 	"E_PARSE_DEPTH_EXCEEDED":         true,
 	"E_PARSE_ERROR":                  true,
+	ProtoTypeBudgetCode:              true,
 	"E_PARSE_TIMEOUT":                true,
 	"E_TEMPLATE":                     true,
 	"E_UNSUPPORTED_LANGUAGE":         true,

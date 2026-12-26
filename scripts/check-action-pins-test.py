@@ -218,6 +218,21 @@ jobs:
 jobs:
   a:
     container: ${{ inputs.image }}
+"""),    ("pass", "composite action pinned", f"""
+runs:
+  using: composite
+  steps:
+    - uses: {PINNED}
+    - uses: ./.github/actions/other
+"""),
+    ("fail", "composite action on a tag", """
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+"""),
+    ("fail", "neither workflow nor action", """
+name: nothing
 """),
 ]
 
@@ -235,6 +250,16 @@ def main():
                 failures += 1
                 print(f"check-action-pins test: {name}: expected {expected}, got {got}\n"
                       f"{result.stderr}", file=sys.stderr)
+        # A pattern is expanded by the script, as Windows cmd passes it on as is.
+        (Path(tmp) / "g").mkdir()
+        (Path(tmp) / "g" / "ok.yml").write_text(f"on: push\njobs:\n  a:\n    steps:\n      - uses: {PINNED}\n")
+        (Path(tmp) / "g" / "bad.yml").write_text("on: push\njobs:\n  a:\n    steps:\n      - uses: actions/cache@v6\n")
+        for pattern, expected in ((f"{tmp}/g/ok*.yml", 0), (f"{tmp}/g/*.yml", 1), (f"{tmp}/g/none*.yml", 1)):
+            result = subprocess.run([sys.executable, str(SCRIPT), pattern], capture_output=True, text=True)
+            if (result.returncode != 0) != bool(expected):
+                failures += 1
+                print(f"check-action-pins test: glob {pattern}: exit {result.returncode}\n{result.stderr}",
+                      file=sys.stderr)
     if failures:
         sys.exit(1)
     print(f"check-action-pins test: all {len(CASES)} cases passed")

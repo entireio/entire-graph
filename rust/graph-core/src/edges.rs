@@ -85,6 +85,7 @@ mod modules;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
+mod references;
 pub(crate) mod routes;
 mod ruby;
 pub(crate) mod scip;
@@ -301,10 +302,9 @@ pub(crate) fn resolve_masked_with_sites(
         }
         let aliases = inv.full
             && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
-            && source.contains("this")
-            && (re!(r"\bconst\s+[\w$]+\s*(?::\s*[\w$]+\s*)?=\s*this\s*(?:[;,}/\n]|$)")
-                .is_match(source)
-                || source.contains("class") && source.contains("function"));
+            && (source.contains("class") && (source.contains("this") || source.contains("static"))
+                || re!(r"\bconst\s+[\w$]+\s*(?::\s*[\w$]+\s*)?=\s*this\s*(?:[;,}/\n]|$)")
+                    .is_match(source));
         // Components are resolved against byte-preserving script masks,
         // including separate views for module and instance code in Svelte.
         let mut validation = (site_sink.is_some()
@@ -1170,6 +1170,9 @@ pub(crate) fn resolve_masked_with_sites(
         failures.extend(index.failures());
     }
     failures.extend(scope_failures.into_inner().into_values());
+    // After the ordinary scans: an edge they already emit keeps their row,
+    // and this pass adds only what they do not resolve.
+    failures.extend(references::resolve(inv, emit));
     failures
 }
 

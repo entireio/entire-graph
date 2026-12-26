@@ -21,7 +21,7 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(marker, []byte("started"), 0o600)
 		os.Exit(23)
 	}
-	os.Exit(m.Run())
+	os.Exit(checkStreamExpectationsSeen(m.Run()))
 }
 
 func installFakeGitMarker(t *testing.T) string {
