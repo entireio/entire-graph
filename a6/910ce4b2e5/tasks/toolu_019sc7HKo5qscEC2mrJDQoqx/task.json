@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_019sc7HKo5qscEC2mrJDQoqx",
+  "agent_id": "a2a6a5f62cd4a7e77",
+  "task_description": "Cold review of trail 3639 fix",
+  "token_usage": {
+    "input_tokens": 11,
+    "cache_creation_tokens": 76709,
+    "cache_read_tokens": 243244,
+    "output_tokens": 16326,
+    "api_call_count": 6
+  },
+  "started_at": "2026-12-26T02:03:42.599114-08:00",
+  "completed_at": "2026-12-26T02:06:30.000792-08:00"
+}
