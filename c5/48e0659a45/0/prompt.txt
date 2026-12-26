@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bpht104kg</task-id>
+<tool-use-id>toolu_01Rz5nRKP7jvDGF4cMjGtHQZ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/a90ed390-eddf-426a-a1f5-cce550e0bcc2/tasks/bpht104kg.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait until hang probe run completes" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3o22q8s4</task-id>
+<tool-use-id>toolu_019W1Niv3yE65HwRSo7hrXcm</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/a90ed390-eddf-426a-a1f5-cce550e0bcc2/tasks/b3o22q8s4.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for hang probe run to finish" completed (exit code 0)</summary>
+</task-notification>
