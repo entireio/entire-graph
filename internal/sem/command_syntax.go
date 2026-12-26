@@ -690,6 +690,7 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 		case "call_expression":
 			fn, args := n.ChildByFieldName("function"), n.ChildByFieldName("arguments")
 			if fn == nil || args == nil || n.HasError() {
+				hidden = append(hidden, hiddenCalls(ctx, n, src)...)
 				return false
 			}
 			switch fn.Content(src) {
@@ -702,9 +703,14 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 			case "tools.exec_command", "functions.exec_command", "exec_command":
 				if cmd, ok := wrappedCommand(args, src); ok {
 					scripts, ends = append(scripts, cmd), append(ends, n.EndByte())
+				} else if cmd, ok := possibleCommand(args, src); ok {
+					ambiguous, hidden = true, append(hidden, cmd)
 				} else {
 					ambiguous = true
 				}
+				// A command in the options, or in a call not taken up,
+				// may run too.
+				hidden = append(hidden, hiddenCalls(ctx, args, src)...)
 				return false
 			default:
 				ambiguous = true
@@ -733,6 +739,8 @@ func hiddenCalls(ctx context.Context, n *sitter.Node, src []byte) (calls []Wrapp
 		case "tools.exec_command", "functions.exec_command", "exec_command":
 			if cmd, ok := wrappedCommand(args, src); ok {
 				cmd.Unattributed = true
+				calls = append(calls, cmd)
+			} else if cmd, ok := possibleCommand(args, src); ok {
 				calls = append(calls, cmd)
 			}
 		}
@@ -809,6 +817,24 @@ func wrapperValue(n *sitter.Node, src []byte) (uint32, bool) {
 		return 0, false
 	}
 	return wrapperCall(n, src)
+}
+
+// possibleCommand is the literal cmd of a call wrappedCommand does not take
+// up, such as one with a computed working directory, as unattributed.
+func possibleCommand(args *sitter.Node, src []byte) (WrappedScript, bool) {
+	if args.NamedChildCount() == 0 || args.NamedChild(0).Type() != "object" {
+		return WrappedScript{}, false
+	}
+	obj := args.NamedChild(0)
+	for i := 0; i < int(obj.NamedChildCount()); i++ {
+		key, value := obj.NamedChild(i).ChildByFieldName("key"), obj.NamedChild(i).ChildByFieldName("value")
+		if key != nil && value != nil && strings.Trim(key.Content(src), "'\"") == "cmd" {
+			if script := literalCommand(value, src); script != "" {
+				return WrappedScript{Script: script, Unattributed: true}, true
+			}
+		}
+	}
+	return WrappedScript{}, false
 }
 
 // literalValue reports a string, number, boolean, null, a template without

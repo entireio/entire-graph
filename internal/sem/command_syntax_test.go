@@ -72,6 +72,10 @@ func TestWrappedShellScriptsLaterExpression(t *testing.T) {
 	if !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x"}, {Script: "rg y", Unattributed: true}}) {
 		t.Errorf("computed initialiser: %+v", got)
 	}
+	got, _ = WrappedShellScripts(t.Context(), "await tools.exec_command({cmd:'rg x', timeout: tools.exec_command({cmd:'rg y'})}); text(tools.exec_command({cmd:'rg z', workdir: d}, tools.exec_command({cmd:'rg w'})))")
+	if !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Unattributed: true}, {Script: "rg y", Unattributed: true}, {Script: "rg z", Unattributed: true}, {Script: "rg w", Unattributed: true}}) {
+		t.Errorf("nested commands: %+v", got)
+	}
 	got, _ = WrappedShellScripts(t.Context(), "await tools.exec_command({cmd:'rg x'}); let tools = 1")
 	if !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Unattributed: true}}) {
 		t.Errorf("later wrapper name: %+v", got)
@@ -228,7 +232,8 @@ func TestWrappedShellScriptsWorkdir(t *testing.T) {
 	if ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Workdir: "/repo/sub"}}) {
 		t.Fatalf("scripts %+v ambiguous=%v", got, ambiguous)
 	}
-	if got, ambiguous := WrappedShellScripts(t.Context(), "tools.exec_command({cmd:'rg x', workdir:dir})"); !ambiguous || len(got) != 0 {
+	// The call may run, so it is reported, but unattributed: its root is unknown.
+	if got, ambiguous := WrappedShellScripts(t.Context(), "tools.exec_command({cmd:'rg x', workdir:dir})"); !ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Unattributed: true}}) {
 		t.Fatalf("computed workdir: %+v ambiguous=%v", got, ambiguous)
 	}
 }
