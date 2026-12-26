@@ -580,17 +580,13 @@ The lookup gives one of three answers for a path, each with one consequence:
   `usingnamespace` there brings in: no edge.
 - Outside: the root certainly names something outside the repository: no
   edge, never a local function or type of the same last name. That is a path
-  rooted in `@import("builtin")`, or in `@import("std")` where the repository
-  holds no standard library of its own (no `std/std.zig`), so
-  `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never bind to a
-  local `eql`, `init` or `ArenaAllocator`, and a parameter of type
+  rooted in `@import("builtin")`, or in `@import("std")` where the files read
+  hold none in a directory named `std` (a standard library of the repository
+  itself), so `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never
+  bind to a local `eql`, `init` or `ArenaAllocator`, and a parameter of type
   `std.mem.Allocator` never to a local `Allocator`; a file path that climbs
-  above the repository's root; a path through `@import("name")` of a package
-  or module that no build step of the repository may declare, where the
-  repository has a `build.zig`, every Zig file was read whole and every build
-  step names its modules by string literals; and a member a container could
-  only bring in through a `usingnamespace` of such a path, as
-  `usingnamespace std.mem;`.
+  above the repository's root; and a member a container could only bring in
+  through a `usingnamespace` of such a path, as `usingnamespace std.mem;`.
 - Unknown: every other path the lookup cannot resolve; the general rules
   decide as before. That is a path rooted in a value (a variable, parameter
   or field, as in `list.append()` or `self.helper()`) or in a call
@@ -599,14 +595,11 @@ The lookup gives one of three answers for a path, each with one consequence:
   repository that names no Zig file the inventory read (a generated file, a
   skipped one, a `.zon` file, a spelling that differs only in case), a
   committed link to a Zig file in another directory (a link beside its
-  target names the target), a module a build step in any file of the
-  repository declares (`b.addModule("mylib", ...)`, `addImport`,
-  `addOptions`, an entry put into a module table, or `.name = "mylib"`; any
-  module when one of these names a module by anything but a string literal,
-  when a Zig file was skipped, could not be parsed or was cut off by the walk
-  limit, or when the repository has no `build.zig`) or `@import("root")`, the
-  build's root source file, two equally near declarations of the name, and a
-  path past a walk limit, also in a file the walk limit cut off.
+  target names the target), a package or module (`@import("mylib")`), since
+  the build step that maps it to a file of the repository may be anywhere,
+  `@import("root")`, the build's root source file, two equally near
+  declarations of the name, and a path past a walk limit, also in a file the
+  walk limit cut off.
 
 A bare call such as `eql(...)` still binds to the local `eql`.
 

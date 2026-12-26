@@ -4,9 +4,8 @@
 //! std.mem;`, `const util = @import("util.zig");`, `const Self = @This();`)
 //! with the scope that declares them, the values (`var` declarations and
 //! container fields) each scope declares, the types a function's parameters
-//! and return type name, the span of every test declaration, and the module
-//! names a build file declares. Call and signature resolution read these to
-//! bind a path only to what it names.
+//! and return type name, and the span of every test declaration. Call and
+//! signature resolution read these to bind a path only to what it names.
 use super::*;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -92,15 +91,6 @@ pub(crate) struct Facts {
     /// The types each function declaration's signature names, by the bytes
     /// of the declaration, in source order.
     pub(crate) signatures: Vec<(Range<usize>, Vec<TypeUse>)>,
-    /// The module names a build step gives a module (`b.addModule("name",
-    /// ...)`, `m.addImport("name", ...)`, `m.addOptions("name", ...)`, an
-    /// entry put into a module table, or `.name = "name"` in an
-    /// initializer), read in every file, since a build file may call helpers
-    /// in others.
-    pub(crate) modules: Vec<String>,
-    /// Whether such a step or `.name` initializer names a module by
-    /// anything but a string literal, so that any name may be declared.
-    pub(crate) any_module: bool,
     /// Whether the walk limit cut off part of the file, so that declarations
     /// may be missing.
     pub(crate) cut: bool,
@@ -355,40 +345,6 @@ fn type_paths(n: Node, src: &[u8], returned: bool, out: &mut Vec<TypeUse>) {
     }
 }
 
-// Whether the call `x.member(...)` whose callee is `callee` gives a module
-// its name in a build file: a build step, or an entry put into a module
-// table (`b.modules.put("name", m)`, `m.import_table.put("name", d)`).
-fn names_module(callee: Node, member: Node, src: &[u8]) -> bool {
-    let table = || {
-        callee
-            .field(b"object")
-            .filter(|o| o.ty() == b"field_expression")
-            .and_then(|o| o.field(b"member"))
-            .is_some_and(|m| matches!(m.text(src), b"modules" | b"import_table"))
-    };
-    match member.text(src) {
-        b"addModule"
-        | b"addImport"
-        | b"addAnonymousImport"
-        | b"addAnonymousModule"
-        | b"addPackagePath"
-        | b"addOptions" => true,
-        b"put" | b"putNoClobber" | b"putAssumeCapacity" | b"putAssumeCapacityNoClobber" => table(),
-        _ => false,
-    }
-}
-
-// The text of a string literal.
-fn string(n: Node, src: &[u8]) -> Option<String> {
-    (n.ty() == b"string").then(|| {
-        n.children()
-            .into_iter()
-            .find(|c| c.ty() == b"string_content")
-            .map(|c| text(c, src))
-            .unwrap_or_default()
-    })
-}
-
 /// `None` when the file cannot be parsed.
 pub(crate) fn read(src: &[u8]) -> Option<Facts> {
     let mut parser = Parser::new(unsafe { tree_sitter_zig() });
@@ -411,34 +367,6 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                 {
                     if let Some(member) = callee.field(b"member") {
                         facts.calls.insert(member.start(), path(callee, src));
-                        if names_module(callee, member, src) {
-                            // The name is the first argument.
-                            match n
-                                .children()
-                                .into_iter()
-                                .find(|c| !matches!(c.ty(), b"field_expression" | b"("))
-                                .and_then(|a| string(a, src))
-                            {
-                                Some(name) => facts.modules.push(name),
-                                None => facts.any_module = true,
-                            }
-                        }
-                    }
-                }
-            }
-            b"assignment_expression" => {
-                // `.name = "..."` in an initializer.
-                let kids = n.all_children();
-                if let [field, eq, value] = kids.as_slice() {
-                    let field = field.all_children();
-                    if matches!(field.as_slice(), [dot, name] if dot.ty() == b"." && name.text(src) == b"name")
-                        && eq.ty() == b"="
-                    {
-                        match string(*value, src) {
-                            Some(name) => facts.modules.push(name),
-                            // Any other value may name any module.
-                            None => facts.any_module = true,
-                        }
                     }
                 }
             }
@@ -752,10 +680,9 @@ const A = struct {
         assert_eq!(names, ["f"]);
     }
 
-    // The values a scope declares directly, and the module names a build
-    // step gives.
+    // The values a scope declares directly.
     #[test]
-    fn values_and_build_modules() {
+    fn values_each_scope_declares() {
         let src = r#"const N = struct {
     var cache = Cache{};
     x: u8,
@@ -763,13 +690,8 @@ const A = struct {
 };
 pub var registry: Reg = .{};
 pub fn build(b: *B) void {
-    const m = b.addModule("one", .{ .root_source_file = b.path("src/one.zig") });
-    exe.root_module.addImport("two", m);
-    _ = b.createModule(.{ .imports = &.{.{ .name = "three", .module = m }} });
+    const m = b.addModule("one", .{});
     _ = m;
-}
-pub fn named(b: *B, name: []const u8) void {
-    _ = b.addModule(name, .{});
 }
 "#;
         let facts = read(src.as_bytes()).unwrap();
@@ -782,23 +704,9 @@ pub fn named(b: *B, name: []const u8) void {
         // A constant is in `constants`, `_ = m` declares nothing.
         assert!(!facts.values.contains_key("k"));
         assert!(!facts.values.contains_key("_"));
-        assert_eq!(facts.modules, ["one", "two", "three"]);
-        // `addModule(name, ...)` may declare any name.
-        assert!(facts.any_module);
         assert!(!facts.cut);
         let plain = read(b"const x = struct {};\n").unwrap();
-        assert!(!plain.any_module && !plain.cut);
-        // A module table entry and build options name a module too; a
-        // `.name` initialized by anything but a string literal may name any.
-        let steps = read(
-            b"fn f(b: *B) void {\n    b.modules.put(\"four\", m) catch {};\n    m.addOptions(\"five\", o);\n    list.put(\"six\", x);\n}\n",
-        )
-        .unwrap();
-        assert_eq!(steps.modules, ["four", "five"]);
-        assert!(!steps.any_module);
-        let named =
-            read(b"const n = \"mylib\";\nconst i = .{ .name = n, .module = m };\n").unwrap();
-        assert!(named.modules.is_empty() && named.any_module);
+        assert!(!plain.cut);
         // Past the walk limit, declarations may be missing.
         let deep = format!(
             "{}{}",

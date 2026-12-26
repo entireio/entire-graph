@@ -4066,11 +4066,10 @@ test "eql" {
         if !full {
             continue;
         }
-        // A module the build file declares may be in the repository: the
-        // general rules decide (Unknown). One no build file declares is a
-        // package outside it, never the same-file `eql` (Outside).
+        // A module may be in the repository whether or not a build file of
+        // the inventory declares it: the general rules decide (Unknown).
         assert_eq!(of("package"), [call("name_only", "mylib.parse")]);
-        assert_eq!(of("undeclared"), []);
+        assert_eq!(of("undeclared"), [call("exact", "eql")]);
         // `@import("root")` is the build's root source file: the general
         // rules decide. A member a file brings in through `usingnamespace`
         // of another file of the workspace is that file's.
@@ -4775,12 +4774,13 @@ fn viaState() void {
         .collect();
     want.sort_unstable();
     assert_eq!(wrapped("wrap.zig", line_of(&wrap, "fn rw(")), want);
-    // Outside: `std` through a `usingnamespace`, and a package no build file
-    // declares, never name a same-file function.
+    // Outside: `std` through a `usingnamespace` never names a same-file
+    // function.
     assert_eq!(from("viaStd"), []);
-    assert_eq!(from("viaOther"), []);
-    // Unknown: a module a build file declares, a variable of a container
-    // and a variable of an imported file keep the edges of the general rules.
+    // Unknown: a package or module, declared by a build file or not, a
+    // variable of a container and a variable of an imported file keep the
+    // edges of the general rules.
+    assert_eq!(from("viaOther"), [call("// eql")]);
     assert_eq!(from("viaDeclared"), [call("// eql")]);
     assert_eq!(
         from("local"),
@@ -4804,40 +4804,9 @@ fn viaState() void {
     );
     let from = |name: &str| of("a.zig", line(&format!("fn {name}(")));
     assert_eq!(from("viaStd"), []);
-    assert_eq!(from("viaOther"), []);
+    assert_eq!(from("viaOther"), [call("// eql")]);
     assert_eq!(from("viaDeclared"), [call("// eql")]);
     assert_eq!(from("local"), []);
-    // Unknown: a module a build step in any file declares, also one named by
-    // anything but a string literal, which may declare any name.
-    let caller = "const core = @import(\"core\");\nfn eql() void {} // eql\nfn f() void {\n    core.eql();\n}\n";
-    let helper = "pub fn add(m: *M, d: *M) void {\n    m.addImport(\"core\", d);\n}\n";
-    let named = "pub fn add(b: *B, name: []const u8) void {\n    _ = b.addModule(name, .{});\n}\n";
-    for (deps, edge) in [(helper, true), (named, true), ("", false)] {
-        for full in [true, false] {
-            let of = zig_edges(
-                full,
-                &[
-                    ("a.zig", caller),
-                    ("src/deps.zig", deps),
-                    ("build.zig", "pub fn build(b: *B) void {\n    _ = b;\n}\n"),
-                ],
-            );
-            let want = if edge {
-                vec![(
-                    "CALLS".to_owned(),
-                    "exact".to_owned(),
-                    ("a.zig".to_owned(), line_of(caller, "// eql")),
-                )]
-            } else {
-                vec![]
-            };
-            assert_eq!(
-                of("a.zig", line_of(caller, "fn f(")),
-                want,
-                "{deps} full={full}"
-            );
-        }
-    }
 }
 
 // A container declared in a function body is found from the innermost block
@@ -5021,8 +4990,7 @@ fn zig_outside_only_where_the_repository_cannot_hold_the_path() {
             &link("sub/link.zig", "lib/real.zig"),
         );
         assert_eq!(away, local(), "full={full}");
-        // A file the inventory skipped has no syntax facts: Unknown, and it
-        // may hold a build step that declares any module.
+        // A file the inventory skipped has no syntax facts: Unknown.
         let skip = |inv: &mut Inventory| {
             for f in inv.files.iter_mut().filter(|f| f.path == "sub/big.zig") {
                 f.skip = true;
@@ -5039,11 +5007,6 @@ fn zig_outside_only_where_the_repository_cannot_hold_the_path() {
             local(),
             "full={full}"
         );
-        assert_eq!(
-            edges("@import(\"core\").eql();", &big, full, &skip),
-            local(),
-            "full={full}"
-        );
         // So does a `usingnamespace` of such a file.
         let using = "const U = struct {\n    pub usingnamespace @import(\"missing.zig\");\n};\n";
         let got = edges(
@@ -5053,70 +5016,41 @@ fn zig_outside_only_where_the_repository_cannot_hold_the_path() {
             &none,
         );
         assert_eq!(got, local(), "full={full}");
-        // `std`: Outside, unless the repository holds a standard library
-        // of its own. `builtin` is always the compiler's.
-        let std_root = [
-            ("build.zig", build),
-            ("lib/std/std.zig", "pub const mem = struct {};\n"),
-        ];
+        // `std`: Outside, unless the workspace holds a file of a standard
+        // library of its own, in a directory named `std`, which a call into
+        // it could bind. `builtin` is always the compiler's.
+        let std_lib =
+            |file: &'static str| [("build.zig", build), (file, "pub const mem = struct {};\n")];
         assert_eq!(
             edges(
                 "@import(\"std\").mem.eql();",
-                &[("build.zig", build)],
+                &[("build.zig", build), ("stdx.zig", "")],
                 full,
                 &none
             ),
             [],
             "full={full}"
         );
-        assert_eq!(
-            edges("@import(\"std\").mem.eql();", &std_root, full, &none),
-            local(),
-            "full={full}"
-        );
-        assert_eq!(
-            edges("@import(\"builtin\").eql();", &std_root, full, &none),
-            [],
-            "full={full}"
-        );
-        // A package: Outside only where the workspace has a build file,
-        // every Zig file was read whole, and no build step names a module
-        // but by a string literal, nor this one.
+        for file in ["lib/std/std.zig", "lib/std/mem.zig", "std/os/linux.zig"] {
+            let got = edges("@import(\"std\").mem.eql();", &std_lib(file), full, &none);
+            assert_eq!(got, local(), "{file} full={full}");
+        }
         assert_eq!(
             edges(
-                "@import(\"core\").eql();",
-                &[("build.zig", build)],
+                "@import(\"builtin\").eql();",
+                &std_lib("lib/std/std.zig"),
                 full,
                 &none
             ),
             [],
             "full={full}"
         );
-        assert_eq!(
-            edges("@import(\"core\").eql();", &[], full, &none),
-            local(),
-            "full={full}"
-        );
-        for step in [
-            "const dep_name = \"core\";\npub fn build(b: *B) void {\n    _ = b.createModule(.{ .imports = &.{.{ .name = dep_name, .module = b.dep }} });\n}\n",
-            "pub fn build(b: *B) void {\n    b.exe.root_module.addOptions(\"core\", b.opts);\n}\n",
-            "pub fn build(b: *B) void {\n    b.modules.put(\"core\", b.m) catch {};\n}\n",
-            "pub fn build(b: *B) void {\n    b.m.import_table.put(b.name, b.d) catch {};\n}\n",
-        ] {
-            let got = edges("@import(\"core\").eql();", &[("build.zig", step)], full, &none);
-            assert_eq!(got, local(), "{step} full={full}");
+        // A package or module: Unknown, whether or not a build file of the
+        // inventory declares it, since the step that maps it to a file of
+        // the repository may be in a file the inventory left out.
+        for files in [&[][..], &[("build.zig", build)][..]] {
+            let got = edges("@import(\"core\").eql();", files, full, &none);
+            assert_eq!(got, local(), "full={full}");
         }
-        let deep = format!(
-            "{}{}",
-            "const S = struct {\n".repeat(3_000),
-            "};\n".repeat(3_000)
-        );
-        let got = edges(
-            "@import(\"core\").eql();",
-            &[("build.zig", build), ("deep.zig", &deep)],
-            full,
-            &none,
-        );
-        assert_eq!(got, local(), "full={full}");
     }
 }

@@ -7,9 +7,9 @@
 //!   is bound; or the tree shows that it names none, such as a member that a
 //!   container and everything its `usingnamespace` brings in lack: no edge.
 //! - Outside: the root certainly names something outside the repository
-//!   (`std` where the repository holds no standard library, `builtin`, a
-//!   file path that climbs above the repository's root, a package that no
-//!   build file of the repository may declare, a `usingnamespace` of such):
+//!   (`std` where the workspace holds no file of a standard library,
+//!   `builtin`, a file path that climbs above the repository's root, a
+//!   `usingnamespace` of such):
 //!   no edge, never a same-file function or type of the last name. Any other
 //!   path the lookup cannot resolve is Unknown.
 //! - Unknown: anything the tree cannot decide (a root that is a value or a
@@ -219,24 +219,17 @@ impl<'a, 's> Paths<'a, 's> {
                 }
             }
             // `builtin` is the module the compiler generates for each
-            // compilation, `std` its standard library, unless the
-            // repository holds one of its own. The compiler reserves both
-            // names, and `root`, the build's root source file, which is in
-            // the repository but not known here.
+            // compilation, `std` its standard library, unless the workspace
+            // may hold one of its own. The compiler reserves both names.
             Root::Import(spec) if spec == "builtin" || (spec == "std" && !self.types.zig_std()) => {
                 Named::Outside
             }
-            // Any other name is a package or a module a build declares:
-            // outside the repository only when the workspace's build files
-            // were read whole, name no module but by string literals, and
-            // none of them names this one, which may map it to a file of
-            // the repository.
-            Root::Import(spec)
-                if spec == "std" || spec == "root" || self.types.zig_module(spec) =>
-            {
-                Named::Unknown
-            }
-            Root::Import(_) => Named::Outside,
+            // Any other name is `std` of the workspace, `root`, the build's
+            // root source file, or a package or module a build declares,
+            // which may map it to a file of the repository; the build step
+            // that does may be anywhere, also in a file the inventory left
+            // out, or on a compiler command line: unknown.
+            Root::Import(_) => Named::Unknown,
             Root::Unknown => Named::Unknown,
             // `@This()` is the innermost container enclosing it in the
             // syntax tree, or the file outside every container. An

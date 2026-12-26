@@ -11,13 +11,12 @@ path into a package outside the repository, such as `std.mem.eql(...)`,
 `mem.eql(...)` after `const mem = std.mem;` or
 `std.heap.ArenaAllocator.init(...)`, no longer binds to a local function or
 type of the same last name, while a bare `eql(...)` still binds to the local
-`eql`. Neither does a path through a `usingnamespace` of such a package, or
-through `@import` of a package no build step of the repository may declare. A
+`eql`. Neither does a path through a `usingnamespace` of such a package. A
 path the lookup cannot resolve, such as a call through a variable a container
 declares (`N.cache.clear()`), through a generic type (`Gen(u8).Inner.init()`),
-through `@import` of a file the inventory does not hold or of a module named
-by anything but a string literal, keeps the edges it had; an `@import` of a
-committed link beside its target names the target. The
+through `@import` of a package or module, or of a file the inventory does not
+hold, keeps the edges it had; an `@import` of a committed link beside its
+target names the target. The
 declaration of a function in a container declared in a function body is no
 longer a call of a file-level function of the same name.
 The Zig identity revision is raised, so cached Zig results from before this

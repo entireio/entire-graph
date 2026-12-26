@@ -13,14 +13,8 @@ pub(super) struct Index<'a> {
     csharp_types: HashSet<String>,
     // The name paths of each Zig file, read from its syntax tree.
     zig: HashMap<&'a str, (&'a File, crate::syntax::zig_paths::Facts)>,
-    // The module names the Zig build steps of the workspace declare, and
-    // whether any name may be declared: a step names a module by anything
-    // but a string literal, or a Zig file was not read whole.
-    zig_modules: HashSet<String>,
-    zig_any_module: bool,
-    // Whether the workspace holds a `build.zig`, and a `std/std.zig`, the
-    // root of a standard library of its own.
-    zig_build: bool,
+    // Whether the workspace holds a Zig file in a directory named `std`,
+    // which may be part of a standard library of its own.
     zig_std: bool,
     // Each committed symlink to a Zig file of the workspace in the same
     // directory: link -> target.
@@ -35,14 +29,10 @@ fn zig_dir(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
-// Whether `path` is a Zig build file.
-fn zig_build_file(path: &str) -> bool {
-    path == "build.zig" || path.ends_with("/build.zig")
-}
-
-// Whether `path` is the root file of a Zig standard library.
-fn zig_std_root(path: &str) -> bool {
-    path == "std/std.zig" || path.ends_with("/std/std.zig")
+// Whether `path` lies in a directory named `std`, as every file of a Zig
+// standard library does (`std/std.zig`, `std/mem.zig`, `std/os/linux.zig`).
+fn zig_std_file(path: &str) -> bool {
+    path.starts_with("std/") || path.contains("/std/")
 }
 
 struct PythonModule<'a> {
@@ -889,8 +879,7 @@ impl<'a> Index<'a> {
         // link beside its target names it.
         for (link, target) in &inv.aliases {
             if let Some(&(file, _)) = this.zig.get(target.as_str()) {
-                this.zig_build |= zig_build_file(link);
-                this.zig_std |= zig_std_root(link);
+                this.zig_std |= zig_std_file(link);
                 if zig_dir(link) == zig_dir(target) {
                     this.zig_links.insert(link, &file.path);
                 }
@@ -1000,18 +989,14 @@ impl<'a> Index<'a> {
     // that span for each type; a type with no entry is declared at file level.
     // Tests come from the syntax tree, which also has those in a container.
     fn zig_owners(&mut self, file: &'a File) {
-        self.zig_build |= zig_build_file(&file.path);
-        self.zig_std |= zig_std_root(&file.path);
-        // A file not read whole may hold a build step that declares any
-        // module. A file the inventory skipped has no syntax facts: what a
-        // path into it names is unknown.
+        self.zig_std |= zig_std_file(&file.path);
+        // A file the inventory skipped has no syntax facts: what a path into
+        // it names is unknown.
         if file.skip {
-            self.zig_any_module = true;
             return;
         }
         // The file's own bytes, which symbol byte ranges count.
         let facts = crate::syntax::zig_paths::read(&file.content);
-        self.zig_any_module |= facts.as_ref().is_none_or(|f| f.cut);
         let tests = facts
             .iter()
             .flat_map(|f| &f.tests)
@@ -1043,8 +1028,6 @@ impl<'a> Index<'a> {
             spans.sort_by_key(|(_, span)| span.start);
             self.zig_signatures
                 .extend(facts.signature_table(&spans, &mut 0));
-            self.zig_modules.extend(facts.modules.iter().cloned());
-            self.zig_any_module |= facts.any_module;
             self.zig.insert(&file.path, (file, facts));
         }
     }
@@ -1056,16 +1039,9 @@ impl<'a> Index<'a> {
         Some(uses)
     }
 
-    // Whether a module `name` may be declared in the workspace: a Zig build
-    // step declares it or may declare any name, or the workspace holds no
-    // `build.zig`, so that its modules are declared elsewhere, such as on a
-    // compiler command line.
-    pub(super) fn zig_module(&self, name: &str) -> bool {
-        self.zig_any_module || !self.zig_build || self.zig_modules.contains(name)
-    }
-
-    // Whether the workspace holds a standard library of its own, which
-    // `@import("std")` may name.
+    // Whether the workspace may hold a standard library of its own, which
+    // `@import("std")` may name: a call into it can bind only to a file the
+    // workspace holds, so one in a directory named `std` decides.
     pub(super) fn zig_std(&self) -> bool {
         self.zig_std
     }

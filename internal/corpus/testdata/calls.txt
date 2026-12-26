@@ -97,7 +97,6 @@ cases/zig-qualified-calls A Zig call through a path binds only to what the path 
 + Zig:using.zig:function:viaTwoLevels -> Zig:using.zig:method:Base.based
 - Zig:using.zig:function:viaPackage -> Zig:using.zig:function:zap
 - Zig:using.zig:function:viaMissing -> Zig:using.zig:function:nothere
-- Zig:answers.zig:function:viaOther -> Zig:answers.zig:function:eql
 + Zig:answers.zig:function:viaValue -> Zig:answers.zig:method:Cache.clear
 + Lua:control.lua:function:run -> Lua:control.lua:function:eql
 
