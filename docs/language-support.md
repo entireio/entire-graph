@@ -500,11 +500,13 @@ functions, C++ classes and members, and Objective-C interfaces,
 implementations and methods. A syntax error adds a file-level partial
 failure. Declarations the parsers recovered remain available.
 
-The fast and full profiles resolve direct calls and C++ calls with a known
-owner in the file. The full profile also follows Objective-C messages and
-links a declared function to a unique external definition in another `.mm`
-file when the parsed parameter types match. Ambiguous overloads and unknown
-receivers get no call edge.
+The syntax-only profile emits no calls. Fast and full report direct calls
+to file-scope functions defined in the same file. Only full follows
+Objective-C messages and C++ calls with a known receiver or qualified
+owner, including static calls. Full can also link a declared function to
+a unique external definition in another `.mm` file when the parsed
+parameter types match. Ambiguous overloads and unknown receivers get no
+call edge.
 
 ## Objective-C methods and messages
 

@@ -40,29 +40,116 @@ fn blank(bytes: &mut [u8]) {
     }
 }
 
-// Preserve a raw literal as a single expression. A C++ scope operator
-// inside a message argument must not turn into two selector colons.
-// Read both tokens from the C++ tree, including inside recovered nodes.
-fn objc_source(root: Node, src: &[u8]) -> Vec<u8> {
+// The two trees share byte offsets. Method headers and block literals
+// belong to the Objective-C tree, qualified type names to the C++ tree.
+#[derive(Default)]
+struct Embedded {
+    bodies: HashMap<usize, Node>,
+    qualified: HashMap<usize, String>,
+}
+
+impl Embedded {
+    fn type_name(&self, name: Node, src: &[u8]) -> String {
+        self.qualified
+            .get(&name.start())
+            .cloned()
+            .unwrap_or_else(|| text(name, src).into())
+    }
+}
+
+fn objc_source(root: Node, src: &[u8], embedded: &mut Embedded) -> Vec<u8> {
     let mut out = src.to_vec();
     let mut stack = vec![root];
+    let mut previous: Option<Node> = None;
+    let mut separator: Option<Node> = None;
     while let Some(n) = stack.pop() {
-        if n.ty() == b"raw_string_literal" && n.start() < n.end() {
-            blank(&mut out[n.start()..n.end()]);
-            out[n.start()] = b'0';
-        } else {
-            if n.ty() == b"qualified_identifier" {
-                for token in n.all_children() {
-                    if token.ty() == b"::" && token.start() < token.end() {
-                        blank(&mut out[token.start()..token.end()]);
-                        out[token.start()] = b'.';
+        // The Objective-C grammar treats brackets inside a C struct as
+        // array declarators. Expose the C++ member bodies in a block in
+        // this view only. The native parse still checks the whole struct.
+        if n.ty() == b"struct_specifier" {
+            if let Some(body) = n.field(b"body").filter(|b| b.has_error()) {
+                blank(&mut out[n.start()..body.start()]);
+                stack.push(body);
+                continue;
+            }
+        }
+        match n.ty() {
+            b"comment" => continue,
+            b"raw_string_literal" if n.start() < n.end() => {
+                blank(&mut out[n.start()..n.end()]);
+                out[n.start()] = b'0';
+            }
+            // In a recovered method header, :: and both identifiers
+            // can be siblings under ERROR. Read the parsed tokens in order.
+            // Leave a dangling :: intact so it still produces a diagnostic.
+            b"::" => {
+                separator = Some(n);
+                continue;
+            }
+            b"identifier" | b"type_identifier" | b"namespace_identifier" | b"field_identifier"
+                if n.start() < n.end() =>
+            {
+                if let Some(op) = separator.take() {
+                    blank(&mut out[op.start()..op.end()]);
+                    if let Some(part) = previous {
+                        // Show the last name to the Objective-C grammar.
+                        // Trivia between components is not part of the type.
+                        blank(&mut out[part.start()..part.end()]);
+                        let mut path = embedded
+                            .qualified
+                            .remove(&part.start())
+                            .unwrap_or_else(|| text(part, src).into());
+                        path.push_str("::");
+                        path.push_str(text(n, src));
+                        embedded.qualified.insert(n.start(), path);
                     }
                 }
+                previous = Some(n);
+                continue;
             }
-            stack.extend(n.children());
+            _ => {
+                let children = n.all_children();
+                if !children.is_empty() {
+                    stack.extend(children.into_iter().rev());
+                    continue;
+                }
+            }
         }
+        previous = None;
+        separator = None;
     }
     out
+}
+
+// The Objective-C grammar recovers a C++ reference as a trailing error
+// in a method type. Accept only one parsed reference token after a complete
+// type. Reparse the view so any other errors still reach the diagnostic.
+fn project_references(root: Node, view: &mut [u8]) -> bool {
+    let mut changed = false;
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if !n.has_error() {
+            continue;
+        }
+        if n.ty() != b"method_type" {
+            stack.extend(n.children());
+            continue;
+        }
+        let mut parts = n.children();
+        parts.retain(|c| c.ty() != b"comment");
+        let [ty, error] = parts.as_slice() else {
+            continue;
+        };
+        if ty.ty() == b"type_name"
+            && !ty.has_error()
+            && error.ty() == b"ERROR"
+            && matches!(error.all_children().as_slice(), [t] if matches!(t.ty(), b"&" | b"&&"))
+        {
+            blank(&mut view[error.start()..error.end()]);
+            changed = true;
+        }
+    }
+    changed
 }
 
 // [receiver a:x b:y] becomes (receiver  ,x  ,y). Keeping the receiver
@@ -97,7 +184,7 @@ fn project(
     src: &[u8],
     objc_view: &[u8],
     out: &mut [u8],
-    blocks: &mut HashMap<usize, Node>,
+    embedded: &mut HashMap<usize, Node>,
 ) -> Option<Node> {
     let mut bad = None;
     let mut stack = vec![(root, false)];
@@ -118,6 +205,15 @@ fn project(
                 blank(&mut out[n.start()..n.end()]);
                 hidden = true;
             }
+            b"method_definition" if hidden => {
+                if let Some(body) = n
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"compound_statement")
+                {
+                    embedded.insert(body.start(), n);
+                }
+            }
             b"compound_statement" | b"function_definition" if hidden => {
                 out[n.start()..n.end()].copy_from_slice(n.text(src));
                 hidden = false;
@@ -132,7 +228,7 @@ fn project(
             // surroundings. Walk the original block at that expression's
             // position. Leave any masked C++ syntax to the native parser.
             b"block_literal" if !n.has_error() && n.text(src) == n.text(objc_view) => {
-                blocks.insert(n.start(), n);
+                embedded.insert(n.start(), n);
                 blank(&mut out[n.start()..n.end()]);
                 out[n.start()] = b'0';
                 continue;
@@ -226,6 +322,7 @@ fn project(
 fn objc_declarations(
     root: Node,
     src: &[u8],
+    embedded: &Embedded,
     facts: &mut Facts,
     entities: &mut Vec<Entity>,
     recover: bool,
@@ -307,7 +404,7 @@ fn objc_declarations(
                             .ivars
                             .entry(e.name.clone())
                             .or_default()
-                            .insert(name, text(*ty, src).into());
+                            .insert(name, embedded.type_name(*ty, src));
                     }
                 }
             }
@@ -340,14 +437,24 @@ pub(crate) fn parse(file: &File) -> Parsed {
     };
     let first = unsafe { ts_tree_root_node(tree.0) };
     let mut objc_tree = None;
-    let mut blocks = HashMap::new();
+    let mut embedded = Embedded::default();
     if first.has_error() {
-        let masked = objc_source(first, src);
-        objc_tree = Parser::new(unsafe { tree_sitter_objc() }).parse(&masked);
+        let mut masked = objc_source(first, src, &mut embedded);
+        let mut parser = Parser::new(unsafe { tree_sitter_objc() });
+        objc_tree = parser.parse(&masked);
+        if let Some(tree) = &objc_tree {
+            if project_references(unsafe { ts_tree_root_node(tree.0) }, &mut masked) {
+                if let Some(reparsed) = parser.parse(&masked) {
+                    objc_tree = Some(reparsed);
+                } else {
+                    parsed.failures.push(timeout());
+                }
+            }
+        }
         if let Some(objc_tree) = &objc_tree {
             let objc = unsafe { ts_tree_root_node(objc_tree.0) };
             let mut view = src.clone();
-            if let Some(error) = project(objc, src, &masked, &mut view, &mut blocks) {
+            if let Some(error) = project(objc, src, &masked, &mut view, &mut embedded.bodies) {
                 parsed.failures.push(diagnostic(
                     &file.path,
                     "E_PARSE_ERROR",
@@ -368,20 +475,21 @@ pub(crate) fn parse(file: &File) -> Parsed {
     }
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut exceeded = walk(root, src, true, &mut parsed.entities);
-    // Block nodes used by native_calls borrow the Objective-C tree.
+    // Block and method nodes used by native_calls borrow the Objective-C tree.
     if let Some(tree) = &objc_tree {
         let objc = unsafe { ts_tree_root_node(tree.0) };
         facts.objc = objc::facts_from_tree(objc, &String::from_utf8_lossy(src), false);
         exceeded |= objc_declarations(
             objc,
             src,
+            &embedded,
             &mut facts,
             &mut parsed.entities,
             root.has_error(),
         );
     }
     order::sort(&mut parsed.entities);
-    native_calls(root, src, &blocks, &mut facts);
+    native_calls(root, src, &embedded, &mut facts);
     parsed.objcpp = Some(Box::new(facts));
     if root.has_error() && parsed.failures.is_empty() {
         parsed.failures.push(diagnostic(

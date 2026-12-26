@@ -405,6 +405,54 @@ func TestObjectiveCppLanguageTier(t *testing.T) {
 	}
 }
 
+// The public profile filter runs after native resolution. Checking only the
+// engine's call candidates would miss a change to what fast actually emits.
+func TestObjectiveCppCallProfiles(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	const source = `static int tick() { return 1; }
+struct Dial {
+    int read() { return tick(); }
+    static int count() { return 2; }
+};
+@implementation Panel
+- (int)poll { Dial d; return d.read() + Dial::count(); }
+@end
+`
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "Panel.mm"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			opts := ProviderSnapshotOptions{Worktree: true, Profile: profile}
+			snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", opts)
+			if err != nil || len(snap.Header.PartialFailures) != 0 {
+				t.Fatalf("snapshot error %v, failures %v", err, snap.Header.PartialFailures)
+			}
+			names := make(map[string]string)
+			for _, s := range snap.Symbols {
+				names[s.ID] = s.QualifiedName
+			}
+			var got, want []string
+			for _, r := range snap.Relations {
+				if r.Type == "CALLS" {
+					got = append(got, names[r.FromID]+" -> "+names[r.ToID]+" "+r.Resolution)
+				}
+			}
+			if profile != ProfileSyntaxOnly {
+				want = append(want, "Dial.read -> tick exact")
+			}
+			if profile == ProfileFull {
+				want = append(want, "Panel.poll -> Dial.count type_inferred", "Panel.poll -> Dial.read type_inferred")
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, want) {
+				t.Fatalf("calls = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestObjectiveCppChangeParser(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	p, err := newChangeParser(t.Context(), time.Time{})

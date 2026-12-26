@@ -648,3 +648,198 @@ Root *meter;
         ]
     );
 }
+
+#[test]
+fn relative_owners_select_the_declared_type_before_looking_up_the_member() {
+    let global = "struct Motor { int run() { return 0; } static int count() { return 1; } };\n";
+    let local = r#"namespace bench {
+struct Motor { int run() { return 2; } static int count() { return 3; } };
+int use() { Motor m; return m.run() + Motor::count(); }
+}
+"#;
+    for (before, after, line) in [(global, "", 3), ("", global, 2), ("", "", 2)] {
+        let inv = inventory(&format!("{before}{local}{after}"), false, true);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["use -> Motor.count", "use -> Motor.run"]);
+        assert_eq!(target_lines(&inv), [line, line]);
+    }
+
+    // A nearer type with no directly declared run must not license a
+    // fallback to the unrelated global Motor.run.
+    let inv = inventory(
+        &format!(
+            "{global}namespace bench {{
+struct Base {{ int run() {{ return 4; }} }};
+struct Motor : Base {{}};
+int use() {{ Motor m; return m.run(); }}
+}}"
+        ),
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(calls(&inv).is_empty());
+
+    for alias in [
+        "using Motor = Base;",
+        "typedef Base Motor;",
+        "using inner::Motor;",
+    ] {
+        let inv = inventory(
+            &format!(
+                "{global}namespace bench {{
+struct Base {{ int run() {{ return 2; }} static int count() {{ return 3; }} }};
+namespace inner {{ using Motor = Base; }}
+{alias}
+int use() {{ Motor m; return m.run() + Motor::count(); }}
+}}"
+            ),
+            false,
+            true,
+        );
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(calls(&inv).is_empty(), "{alias}");
+    }
+}
+
+#[test]
+fn callback_fields_hide_free_functions_throughout_the_class() {
+    let field = "int (*signal)() = other;";
+    for (before, after) in [(field, ""), ("", field)] {
+        let src = format!(
+            "int signal() {{ return 1; }}
+int other() {{ return 2; }}
+class Switch {{
+public:
+    {before}
+    int press() {{ return signal(); }}
+    int direct() {{ return ::signal(); }}
+    {after}
+}};
+struct Button {{ int press() {{ return signal(); }} }};"
+        );
+        for full in [false, true] {
+            let inv = inventory(&src, false, full);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            assert_eq!(
+                calls(&inv),
+                ["Button.press -> signal", "Switch.direct -> signal"]
+            );
+        }
+    }
+}
+
+#[test]
+fn member_values_shadow_file_values_but_not_parameters_or_locals() {
+    let inv = inventory(
+        r#"struct Outer { int read() { return 1; } };
+struct Inner { int read() { return 2; } };
+Outer sensor;
+struct Rack {
+    int poll() { return sensor.read(); }
+    int local() { Outer sensor; return sensor.read(); }
+    int param(Outer &sensor) { return sensor.read(); }
+    int external();
+    Inner sensor;
+};
+int Rack::external() { return sensor.read(); }
+int outside() { return sensor.read(); }
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        [
+            "Rack.local -> Outer.read",
+            "Rack.param -> Outer.read",
+            "Rack.poll -> Inner.read",
+            "external -> Inner.read",
+            "outside -> Outer.read"
+        ]
+    );
+}
+
+#[test]
+fn inline_methods_in_structs_and_classes_keep_typed_messages() {
+    for head in [
+        "struct Reader {",
+        "struct Reader { public:",
+        "class Reader { public:",
+    ] {
+        let src = format!(
+            r#"@interface Lamp
+- (int)level;
+@end
+@implementation Lamp
+- (int)level {{ return 4; }}
+@end
+{head}
+    int read(Lamp *lamp) {{ return [lamp level]; }}
+}};
+"#
+        );
+        let inv = inventory(&src, false, true);
+        assert!(inv.failures.is_empty(), "{head} {:?}", inv.failures);
+        assert_eq!(calls(&inv), ["Reader.read -> Lamp.level"]);
+        let bad = inventory(&src.replace("[lamp level]", "[lamp level"), false, true);
+        assert!(bad.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
+        assert!(calls(&bad).is_empty());
+    }
+}
+
+#[test]
+fn native_method_parameters_and_qualified_ivars_keep_their_owners() {
+    let src = r#"struct Lens { int adjust() const { return 1; } };
+namespace kit { struct Lens { int adjust() const { return 2; } }; }
+@interface Camera { kit::Lens lens; }
+- (int)sample;
+- (int)copy:(Lens)lens;
+- (int)ref:(const Lens &)lens;
+- (int)pointer:(Lens *)lens;
+@end
+@implementation Camera
+- (int)sample { return lens.adjust(); }
+- (int)copy:(Lens)lens { return lens.adjust(); }
+- (int)ref:(const Lens &)lens { return lens.adjust(); }
+- (int)pointer:(Lens *)lens { return lens->adjust(); }
+@end
+"#;
+    let inv = inventory(src, false, true);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        [
+            "Camera.copy: -> Lens.adjust",
+            "Camera.pointer: -> Lens.adjust",
+            "Camera.ref: -> Lens.adjust",
+            "Camera.sample -> Lens.adjust"
+        ]
+    );
+    assert_eq!(target_lines(&inv), [1, 1, 1, 2]);
+}
+
+#[test]
+fn qualified_reference_parameters_keep_each_selector_part_and_reject_incomplete_types() {
+    let src = r#"struct Lens { int adjust() const { return 1; } };
+namespace kit { struct Lens { int adjust() const { return 2; } }; }
+@interface Camera
+- (int)read:(kit :: Lens /* source */ &)a also:(::Lens *)b;
+@end
+@implementation Camera
+- (int)read:(kit :: Lens /* source */ &)a also:(::Lens *)b { return a.adjust() + b->adjust(); }
+@end
+"#;
+    let inv = inventory(src, false, true);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(calls(&inv), ["Camera.read:also: -> Lens.adjust"; 2]);
+    assert_eq!(target_lines(&inv), [1, 2]);
+    for bad in ["kit::", "Lens & &"] {
+        let damaged = inventory(&src.replace("kit :: Lens /* source */ &", bad), false, true);
+        assert!(
+            damaged.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+            "{bad}"
+        );
+    }
+}

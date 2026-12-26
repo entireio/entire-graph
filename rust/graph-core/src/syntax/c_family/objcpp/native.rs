@@ -3,11 +3,59 @@
 use super::*;
 use std::ops::Range;
 
-struct Binding<'a> {
+struct Binding {
     name: String,
-    ty: Option<&'a str>,
+    ty: Option<String>,
     visible: Range<usize>,
     global: bool,
+}
+
+// A type or namespace is significant even when it has no matching member:
+// it hides the same name in an outer scope. A field with no known type
+// likewise hides a file-level object or function.
+#[derive(Default)]
+struct Names<'a> {
+    fields: HashMap<String, HashMap<String, Option<&'a str>>>,
+    values: Vec<Binding>,
+}
+
+impl<'a> Names<'a> {
+    fn owner(&self, mut scope: &str, name: &str) -> String {
+        if let Some(absolute) = name.strip_prefix("::") {
+            return absolute.to_owned();
+        }
+        let first = name.split_once("::").map_or(name, |p| p.0);
+        while !scope.is_empty() {
+            if self.fields.contains_key(&format!("{scope}::{first}")) {
+                return format!("{scope}::{name}");
+            }
+            scope = scope.rsplit_once("::").map_or("", |p| p.0);
+        }
+        name.to_owned()
+    }
+
+    fn enter(&mut self, scope: &str, n: Node, src: &'a [u8]) {
+        let fields = self.fields.entry(scope.to_owned()).or_default();
+        // Member function bodies see the whole class, including later
+        // fields. Keep these names for out-of-line definitions as well.
+        let Some(body) = n
+            .field(b"body")
+            .filter(|b| b.ty() == b"field_declaration_list")
+        else {
+            return;
+        };
+        for field in body
+            .children()
+            .into_iter()
+            .filter(|c| c.ty() == b"field_declaration")
+        {
+            for d in declarators(field) {
+                if let Some((name, false)) = binding(d, src, false) {
+                    fields.insert(name, declared_type(field, src));
+                }
+            }
+        }
+    }
 }
 
 /// A conservative equality check for pairing a declaration with a
@@ -76,21 +124,23 @@ fn parameters(mut d: Node, src: &[u8]) -> Option<Parameters> {
     Some(Parameters { types, qualifiers })
 }
 
-fn bindings<'a>(n: Node, end: usize, global: bool, src: &'a [u8], out: &mut Vec<Binding<'a>>) {
-    let ty = n
-        .field(b"type")
+fn declared_type(n: Node, src: &[u8]) -> Option<&str> {
+    n.field(b"type")
         .filter(|c| {
             !c.has_error() && matches!(c.ty(), b"type_identifier" | b"qualified_identifier")
         })
-        .map(|c| text(c, src));
+        .map(|c| text(c, src))
+}
+
+fn bindings(n: Node, end: usize, global: bool, src: &[u8], scope: &str, names: &mut Names<'_>) {
     for d in declarators(n) {
         // The inner declarator distinguishes a callback variable (which
         // shadows a free function) from a prototype for that function.
         if let Some((name, false)) = binding(d, src, false) {
             let name_end = d.field(b"declarator").unwrap_or(d).end();
-            out.push(Binding {
+            names.values.push(Binding {
                 name,
-                ty,
+                ty: declared_type(n, src).map(|ty| names.owner(scope, ty)),
                 visible: name_end..end,
                 global,
             });
@@ -98,10 +148,46 @@ fn bindings<'a>(n: Node, end: usize, global: bool, src: &'a [u8], out: &mut Vec<
     }
 }
 
+// The native tree contains the body but not its Objective-C header. Carry
+// the method's declared C++ values and references into that same block.
+fn method_bindings(
+    method: Node,
+    body: Node,
+    src: &[u8],
+    embedded: &Embedded,
+    values: &mut Vec<Binding>,
+) {
+    for param in method
+        .children()
+        .into_iter()
+        .filter(|p| p.ty() == b"method_parameter")
+    {
+        let parts = param.children();
+        let Some(name) = parts.iter().rev().find(|c| c.ty() == b"identifier") else {
+            continue;
+        };
+        let ty = parts
+            .iter()
+            .find(|c| c.ty() == b"method_type" && !c.has_error())
+            .and_then(|t| t.children().into_iter().find(|c| c.ty() == b"type_name"))
+            .and_then(|t| {
+                t.children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"type_identifier")
+            });
+        values.push(Binding {
+            name: text(*name, src).into(),
+            ty: ty.map(|t| embedded.type_name(t, src)),
+            visible: body.start()..body.end(),
+            global: false,
+        });
+    }
+}
+
 fn call(
     n: Node,
     src: &[u8],
-    values: &[Binding<'_>],
+    names: &Names<'_>,
     facts: &Facts,
     scope: &str,
     initializer: bool,
@@ -111,15 +197,20 @@ fn call(
         return None;
     }
     let visible = |name: &str| {
-        values
+        names
+            .values
             .iter()
             .rev()
             .find(|v| v.name == name && v.visible.contains(&n.start()))
     };
+    let member = |name: &str| names.fields.get(scope)?.get(name).copied();
     let (token, owner) = match callee.ty() {
         b"identifier" => {
             let name = text(callee, src);
-            if visible(name).is_some() || facts.objc.binding(name, n.start()).is_some() {
+            if visible(name).is_some()
+                || member(name).is_some()
+                || facts.objc.binding(name, n.start()).is_some()
+            {
                 return None;
             }
             (callee, None)
@@ -130,16 +221,26 @@ fn call(
             let mut name = callee;
             let mut owners = Vec::new();
             while name.ty() == b"qualified_identifier" {
-                let owner = name.field(b"scope")?;
-                owners.push(text(owner, src));
+                if let Some(owner) = name.field(b"scope") {
+                    owners.push(text(owner, src));
+                } else if owners.is_empty() && name.all_children().first()?.ty() == b"::" {
+                    owners.push("");
+                } else {
+                    return None;
+                }
                 name = name.field(b"name")?;
             }
-            (name, Some(owners.join("::")))
+            let path = owners.join("::");
+            (name, Some(names.owner(scope, &path)))
         }
         b"field_expression" => {
             let receiver = callee.field(b"argument")?;
             let ty = match receiver.ty() {
-                b"this" if !scope.is_empty() => scope,
+                b"this" if !scope.is_empty() => scope.to_owned(),
+                b"field_expression" if receiver.field(b"argument")?.ty() == b"this" => {
+                    let field = text(receiver.field(b"field")?, src);
+                    names.owner(scope, member(field).flatten()?)
+                }
                 b"identifier" => {
                     let name = text(receiver, src);
                     // The two trees share a lexical scope. A C++ local
@@ -148,9 +249,11 @@ fn call(
                     let native = visible(name);
                     let objc = facts.objc.binding(name, n.start());
                     if let Some(local) = native.filter(|v| !v.global) {
-                        local.ty?
+                        local.ty.clone()?
+                    } else if let Some(field) = member(name) {
+                        names.owner(scope, field?)
                     } else if let Some((class, true)) = objc {
-                        class?
+                        class?.to_owned()
                     } else {
                         let field = facts
                             .objc
@@ -159,13 +262,14 @@ fn call(
                             .and_then(|(class, _)| facts.ivars.get(class)?.get(name));
                         field
                             .map(String::as_str)
-                            .or_else(|| native?.ty)
+                            .or_else(|| native?.ty.as_deref())
                             .or_else(|| objc?.0)?
+                            .to_owned()
                     }
                 }
                 _ => return None,
             };
-            (callee.field(b"field")?, Some(ty.to_owned()))
+            (callee.field(b"field")?, Some(ty))
         }
         _ => return None,
     };
@@ -180,28 +284,29 @@ fn call(
     })
 }
 
-pub(super) fn native_calls(
-    root: Node,
-    src: &[u8],
-    blocks: &HashMap<usize, Node>,
-    facts: &mut Facts,
-) {
+pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &mut Facts) {
     let source = String::from_utf8_lossy(src);
-    let mut values: Vec<Binding<'_>> = Vec::new();
+    let mut names = Names::default();
     let mut stack = vec![(root, root.end(), std::rc::Rc::<str>::from(""), false, true)];
     while let Some((n, mut end, mut scope, mut initializer, mut global)) = stack.pop() {
-        while values.last().is_some_and(|v| v.visible.end <= n.start()) {
-            values.pop();
+        while names
+            .values
+            .last()
+            .is_some_and(|v| v.visible.end <= n.start())
+        {
+            names.values.pop();
         }
         let n = if n.ty() == b"number_literal" {
-            blocks.get(&n.start()).copied().unwrap_or(n)
+            embedded.bodies.get(&n.start()).copied().unwrap_or(n)
         } else {
             n
         };
         match n.ty() {
             b"namespace_definition" | b"class_specifier" | b"struct_specifier" => {
                 end = n.end();
-                global = false; // An unnamed namespace has internal linkage too.
+                // Namespace objects, like file-level objects, are hidden by
+                // fields. Anonymous namespaces still have internal linkage.
+                global &= n.ty() == b"namespace_definition" && n.field(b"name").is_some();
                 if let Some(name) = n.field(b"name") {
                     let name = text(name, src);
                     scope = if scope.is_empty() {
@@ -209,6 +314,31 @@ pub(super) fn native_calls(
                     } else {
                         format!("{scope}::{name}").into()
                     };
+                    names.enter(&scope, n, src);
+                }
+            }
+            // A namespace can introduce a type without defining it. Stop
+            // at that name too. Following an alias by spelling alone could
+            // select an unrelated definition in an outer namespace.
+            b"alias_declaration" | b"type_definition" | b"using_declaration"
+                if global && !scope.is_empty() =>
+            {
+                let alias = match n.ty() {
+                    b"alias_declaration" => n.field(b"name"),
+                    b"type_definition" => n.field(b"declarator"),
+                    _ => n
+                        .children()
+                        .into_iter()
+                        .find(|c| c.ty() == b"qualified_identifier")
+                        .and_then(|c| c.field(b"name")),
+                };
+                if let Some(id) =
+                    alias.filter(|t| matches!(t.ty(), b"type_identifier" | b"identifier"))
+                {
+                    names
+                        .fields
+                        .entry(format!("{scope}::{}", text(id, src)))
+                        .or_default();
                 }
             }
             b"function_definition" => {
@@ -238,11 +368,20 @@ pub(super) fn native_calls(
             | b"catch_clause"
             | b"if_statement"
             | b"lambda_expression" => {
+                if n.ty() == b"compound_statement" {
+                    if let Some(&method) = embedded.bodies.get(&n.start()) {
+                        method_bindings(method, n, src, embedded, &mut names.values);
+                    }
+                }
                 global = false;
                 end = n.end()
             }
-            b"declaration" | b"parameter_declaration" => {
-                if n.ty() == b"declaration" && global && !internal_linkage(n, src) {
+            b"declaration" | b"parameter_declaration" | b"optional_parameter_declaration" => {
+                if n.ty() == b"declaration"
+                    && global
+                    && scope.is_empty()
+                    && !internal_linkage(n, src)
+                {
                     for d in declarators(n) {
                         if let Some((name, true)) = binding(d, src, false) {
                             let key = parameters(d, src);
@@ -258,7 +397,7 @@ pub(super) fn native_calls(
                         }
                     }
                 }
-                bindings(n, end, global, src, &mut values);
+                bindings(n, end, global, src, &scope, &mut names);
                 // Parameters inside a prototype are local to that declaration.
                 end = n.end();
             }
@@ -273,7 +412,7 @@ pub(super) fn native_calls(
             }
             b"init_declarator" => initializer = true,
             b"call_expression" => {
-                if let Some(c) = call(n, src, &values, facts, &scope, initializer) {
+                if let Some(c) = call(n, src, &names, facts, &scope, initializer) {
                     facts.calls.push(c);
                 }
             }

@@ -35,6 +35,9 @@ impl Calls<'_> {
                 enclosing = enclosing.rsplit_once("::")?.0;
             }
         });
+        // An explicit leading :: with no owner selects file scope even
+        // when a field or method in the enclosing class has the same name.
+        let owner = owner.filter(|o| !o.is_empty());
         let local = native.filter(|s| scope(s) == owner);
         // Prefer a sole definition to its declaration. Do not break an
         // overload tie by order, distance, or the first matching spelling.
