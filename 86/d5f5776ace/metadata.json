@@ -2,8 +2,7 @@
   "cli_version": "0.14.1",
   "checkpoint_id": "86d5f5776ace",
   "strategy": "manual-commit",
-  "branch": "graph/3653-identity-revision-per-language",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "AGENTS.md",
     "changelog.d/changed/3653-identity-revision-per-language.md",
@@ -28,27 +27,35 @@
       "compact_transcript": "/86/d5f5776ace/0/transcript.jsonl",
       "content_hash": "/86/d5f5776ace/0/content_hash.txt",
       "prompt": "/86/d5f5776ace/0/prompt.txt"
+    },
+    {
+      "metadata": "/86/d5f5776ace/1/metadata.json",
+      "transcript": "/86/d5f5776ace/1/full.jsonl",
+      "compact_transcript": "/86/d5f5776ace/1/transcript.jsonl",
+      "content_hash": "/86/d5f5776ace/1/content_hash.txt",
+      "prompt": "/86/d5f5776ace/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 200,
-    "cache_creation_tokens": 183269,
-    "cache_read_tokens": 13236747,
-    "output_tokens": 63602,
-    "api_call_count": 99
+    "input_tokens": 330,
+    "cache_creation_tokens": 305211,
+    "cache_read_tokens": 19319343,
+    "output_tokens": 103162,
+    "api_call_count": 164
   },
   "redaction": {
-    "replacements": 23,
+    "replacements": 33,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 23,
+      "entropy": 33,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
     }
-  }
+  },
+  "has_review": true
 }
