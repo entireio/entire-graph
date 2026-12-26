@@ -47,9 +47,11 @@ pub(crate) enum Invocation {
     Call(String),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct ModuleImport {
     pub path: String,
+    // Paths in a using directive are relative to the declaring script.
+    pub using: bool,
     pub prefix: String,
     pub global: Option<bool>,
     // None means all functions. An empty set keeps only the IMPORTS edge.
@@ -121,6 +123,88 @@ fn manifest(body: Node, src: &[u8], script: &mut Script, exports: &mut Option<Ve
     }
 }
 
+fn arguments(command: Node) -> impl Iterator<Item = Node> {
+    command
+        .field(b"command_elements")
+        .into_iter()
+        .flat_map(Node::children)
+        .filter(|arg| !matches!(arg.ty(), b"command_argument_sep" | b"comment"))
+}
+
+// A single bare word or quoted string can name a module. A variable,
+// splat, list, hashtable or computed expression cannot supply a static name.
+fn module_path(arg: Node, src: &[u8]) -> Option<&str> {
+    if arg.has_error() {
+        return None;
+    }
+    match arg.ty() {
+        b"generic_token" => {}
+        b"array_literal_expression" => {
+            let string = arg.child(b"unary_expression")?.child(b"string_literal")?;
+            if string.start() != arg.start() || string.end() != arg.end() {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    std::str::from_utf8(arg.text(src)).ok()
+}
+
+// The grammar represents using directives as commands. Consume only the
+// initial standalone directives in the file's statement list.
+fn using_directives(statements: &[Node], src: &[u8], script: &mut Script) -> usize {
+    for (i, &statement) in statements.iter().enumerate() {
+        if matches!(statement.ty(), b"comment" | b"empty_statement") {
+            continue;
+        }
+        if statement.ty() != b"pipeline" || statement.has_error() {
+            return i;
+        }
+        let commands = statement.children();
+        let [command] = commands.as_slice() else {
+            return i;
+        };
+        if !command.field(b"command_name").is_some_and(|n| {
+            n.ty() == b"command_name" && n.text(src).eq_ignore_ascii_case(b"using")
+        }) {
+            return i;
+        }
+        let mut args = arguments(*command);
+        let Some(keyword) = args.next() else {
+            return i;
+        };
+        let keyword = keyword.text(src);
+        if keyword.eq_ignore_ascii_case(b"namespace") || keyword.eq_ignore_ascii_case(b"assembly") {
+            continue;
+        }
+        if !keyword.eq_ignore_ascii_case(b"module") {
+            return i;
+        }
+        let (Some(arg), None) = (args.next(), args.next()) else {
+            continue;
+        };
+        let Some(path) = module_path(arg, src) else {
+            continue;
+        };
+        // Directives are processed before variables are available.
+        if path.contains('$') {
+            continue;
+        }
+        script.commands.push(Command {
+            scope: None,
+            owner: None,
+            line: unsafe { ts_node_start_point(*command).row as usize + 1 },
+            kind: Invocation::Module(Box::new(ModuleImport {
+                path: path.into(),
+                using: true,
+                ..Default::default()
+            })),
+            selector: None,
+        });
+    }
+    statements.len()
+}
+
 fn invocation(node: Node, src: &[u8], exports: &mut Option<Vec<String>>) -> Option<Invocation> {
     let name = node.field(b"command_name")?;
     let text = std::str::from_utf8(name.text(src)).ok()?;
@@ -137,18 +221,12 @@ fn invocation(node: Node, src: &[u8], exports: &mut Option<Vec<String>>) -> Opti
             .map_or(text, |(_, bare)| &text[text.len() - bare.len()..]);
         return Some(Invocation::Call(bare.to_lowercase()));
     }
+    let args = arguments(node);
     if export {
         exports.get_or_insert_with(Vec::new);
-    }
-    let args = node
-        .field(b"command_elements")?
-        .children()
-        .into_iter()
-        .filter(|arg| !matches!(arg.ty(), b"command_argument_sep" | b"comment"))
-        .filter_map(|arg| std::str::from_utf8(arg.text(src)).ok());
-    if export {
         let mut functions = true;
-        for token in args {
+        for arg in args {
+            let token = std::str::from_utf8(arg.text(src)).ok()?;
             if token.starts_with('-') {
                 functions = token.eq_ignore_ascii_case("-Function");
             } else if functions {
@@ -158,27 +236,30 @@ fn invocation(node: Node, src: &[u8], exports: &mut Option<Vec<String>>) -> Opti
         return None;
     }
 
-    module_import(args).map(|module| Invocation::Module(Box::new(module)))
+    module_import(args, src).map(|module| Invocation::Module(Box::new(module)))
 }
 
 // -Name and the positional module path can both precede binding options.
-fn module_import<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<ModuleImport> {
+fn module_import(mut args: impl Iterator<Item = Node>, src: &[u8]) -> Option<ModuleImport> {
+    let text = |arg: Node| std::str::from_utf8(arg.text(src)).ok();
     let mut path = None;
+    let mut positional = true;
     let mut prefix = None;
     let mut functions = None;
     let mut bind = true;
     let mut global = None;
-    while let Some(token) = args.next() {
+    while let Some(arg) = args.next() {
+        let token = text(arg)?;
         match token.to_ascii_lowercase().as_str() {
             "-name" => path = Some(args.next()?),
             "-prefix" => {
-                if prefix.replace(args.next()?).is_some() {
+                if prefix.replace(text(args.next()?)?).is_some() {
                     bind = false;
                 }
             }
             "-function" => {
                 let mut patterns = Vec::new();
-                add_exports(args.next()?, &mut patterns);
+                add_exports(text(args.next()?)?, &mut patterns);
                 functions = Some(
                     regex::RegexSet::new(patterns).unwrap_or_else(|_| regex::RegexSet::empty()),
                 );
@@ -192,8 +273,7 @@ fn module_import<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<ModuleIm
                 let requested = if token.eq_ignore_ascii_case("-global") {
                     true
                 } else {
-                    match args
-                        .next()?
+                    match text(args.next()?)?
                         .trim_matches(['\'', '"'])
                         .to_ascii_lowercase()
                         .as_str()
@@ -220,9 +300,9 @@ fn module_import<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<ModuleIm
                 // Unknown options may consume a positional value. Retain
                 // only a path already known or supplied explicitly by -Name.
                 bind = false;
-                path.get_or_insert("");
+                positional = false;
             }
-            _ if path.is_none() => path = Some(token),
+            _ if positional && path.is_none() => path = Some(arg),
             _ => bind = false,
         }
     }
@@ -230,7 +310,8 @@ fn module_import<'a>(mut args: impl Iterator<Item = &'a str>) -> Option<ModuleIm
         functions = Some(regex::RegexSet::empty());
     }
     Some(ModuleImport {
-        path: path?.into(),
+        path: module_path(path?, src)?.into(),
+        using: false,
         global,
         prefix: prefix.unwrap_or_default().into(),
         functions,
@@ -304,6 +385,11 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             continue;
         }
         let children = node.children();
+        let directives = if depth == 1 && node.ty() == b"statement_list" {
+            using_directives(&children, src, &mut script)
+        } else {
+            0
+        };
         let declaration = match node.ty() {
             b"function_statement" => Some((Kind::Function, b"function_name".as_slice())),
             b"class_statement" => Some((Kind::Class, b"simple_name".as_slice())),
@@ -370,6 +456,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         stack.extend(
             children
                 .into_iter()
+                .skip(directives)
                 .rev()
                 .map(|n| (n, depth + 1, owner, scope, in_block)),
         );

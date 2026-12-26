@@ -502,12 +502,22 @@ call, `script:` and `global:` look the name up at file scope (`global:`
 only finds a function declared `global:`), and `local:` and `private:`
 look only in the current scope.
 Drive-qualified names such as `function:` keep their written name.
-Fast and full profiles resolve static dot-sourcing and
-`Import-Module` within the repository, including `$PSScriptRoot` paths.
-Graph assumes the working directory is the repository root throughout
-execution. Relative paths such as `./helpers.ps1` use this directory even
-inside a dot-sourced script. `$PSScriptRoot` uses the directory of the
-script containing the reference. Runtime directory changes are not modeled.
+
+The fast and full profiles record `Import-Module ./Rates.psm1`, a leading
+`using module ./Rates.psm1` directive and dot-sourcing (`. ./helpers.ps1`)
+as `IMPORTS` edges to repository files. A call to a visible function in
+an imported file gets a `CALLS` edge with `import_resolved` resolution.
+If a literal module name or path has no unique repository target, Graph
+records a `name_only` import to `external:import:<specifier>` without
+binding any calls to that module.
+
+Relative paths in `using module` use the declaring script's directory.
+For `Import-Module` and dot-sourcing, Graph assumes the working directory
+is the repository root, even inside a dot-sourced script. In those two
+forms, `$PSScriptRoot` uses the directory of the script containing the
+reference. Graph skips variable expressions in `using module` and does
+not model runtime directory changes.
+
 For a manifest import, the import edge targets the `.psd1` file. Graph
 follows a literal `RootModule` or `ModuleToProcess` to find functions.
 Without either key, Graph records the import without inferring a script.
@@ -515,9 +525,9 @@ It follows top-level dot-sources transitively and applies static
 `Export-ModuleMember -Function` and `FunctionsToExport` restrictions to
 module imports. Dot-sourced scripts share their caller's scope. Lookup
 walks enclosing functions before file scope and compares command names
-case-insensitively. Graph skips external
-cmdlets, dynamic invocations and ambiguous targets. It never runs
-PowerShell or loads installed modules.
+case-insensitively. Graph skips external cmdlets, dynamic invocations
+and ambiguous call targets. It never runs PowerShell or loads installed
+modules.
 
 ## Templates
 
