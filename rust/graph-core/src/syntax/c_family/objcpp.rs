@@ -29,7 +29,8 @@ pub(crate) struct Call {
     pub at: usize,
     pub name: String,
     pub owner: Option<String>,
-    pub initializer: bool,
+    // File-level initializers have no caller symbol to supply a lexical scope.
+    pub initializer_scope: Option<String>,
 }
 
 fn blank(bytes: &mut [u8]) {
@@ -430,8 +431,12 @@ pub(crate) fn parse(file: &File) -> Parsed {
             "tree-sitter parse exceeded 5s".into(),
         )
     };
-    let mut cpp = Parser::new(unsafe { tree_sitter_cpp() });
-    let Some(mut tree) = cpp.parse(src) else {
+    // Preserve the original bytes for positions and signatures. Both views,
+    // including method bodies restored by project, must see the same branches.
+    let mut native = mask::mask(&crate::syntax::mask::objc(src), true);
+    let grammar = unsafe { tree_sitter_cpp() };
+    let mut cpp = Parser::new(grammar);
+    let Some(mut tree) = cpp.parse(&native) else {
         parsed.failures.push(timeout());
         return parsed;
     };
@@ -439,11 +444,37 @@ pub(crate) fn parse(file: &File) -> Parsed {
     let mut objc_tree = None;
     let mut embedded = Embedded::default();
     if first.has_error() {
-        let mut masked = objc_source(first, src, &mut embedded);
-        let mut parser = Parser::new(unsafe { tree_sitter_objc() });
+        let mut masked = objc_source(first, &native, &mut embedded);
+        let objc_grammar = unsafe { tree_sitter_objc() };
+        let mut parser = Parser::new(objc_grammar);
         objc_tree = parser.parse(&masked);
+        let mut recovered_types = false;
         if let Some(tree) = &objc_tree {
-            if project_references(unsafe { ts_tree_root_node(tree.0) }, &mut masked) {
+            let objc = unsafe { ts_tree_root_node(tree.0) };
+            // A declaration macro with a pointer argument may be an error
+            // around a function declarator in C++, but a whole call in
+            // Objective-C. Prove its type positions from the original
+            // directives, then replace the same ranges in both views.
+            if native != *src && src.contains(&b'#') {
+                if let Some(raw) = Parser::new(grammar).parse(src) {
+                    let directives = Some((unsafe { ts_tree_root_node(raw.0) }, src.as_slice()));
+                    let mut types = macros::type_arguments(first, &native, grammar, directives);
+                    if objc.has_error() {
+                        types.extend(macros::type_arguments(
+                            objc,
+                            &masked,
+                            objc_grammar,
+                            directives,
+                        ));
+                    }
+                    if !types.is_empty() {
+                        macros::apply(&mut native, &types);
+                        macros::apply(&mut masked, &types);
+                        recovered_types = true;
+                    }
+                }
+            }
+            if project_references(objc, &mut masked) || recovered_types {
                 if let Some(reparsed) = parser.parse(&masked) {
                     objc_tree = Some(reparsed);
                 } else {
@@ -453,15 +484,15 @@ pub(crate) fn parse(file: &File) -> Parsed {
         }
         if let Some(objc_tree) = &objc_tree {
             let objc = unsafe { ts_tree_root_node(objc_tree.0) };
-            let mut view = src.clone();
-            if let Some(error) = project(objc, src, &masked, &mut view, &mut embedded.bodies) {
+            let mut view = native.clone();
+            if let Some(error) = project(objc, &native, &masked, &mut view, &mut embedded.bodies) {
                 parsed.failures.push(diagnostic(
                     &file.path,
                     "E_PARSE_ERROR",
                     syntax_errors(error, src, 0),
                 ));
             }
-            if view != *src {
+            if recovered_types || view != native {
                 if let Some(projected) = cpp.parse(&view) {
                     tree = projected;
                 } else {
@@ -497,12 +528,21 @@ pub(crate) fn parse(file: &File) -> Parsed {
             "E_PARSE_ERROR",
             syntax_errors(root, src, 0),
         ));
-    } else if exceeded {
-        parsed.failures.push(diagnostic(
-            &file.path,
-            "E_PARSE_DEPTH_EXCEEDED",
-            format!("AST nesting exceeded the {LIMIT}-level walk limit"),
-        ));
+    }
+    if exceeded {
+        if let Some(error) = parsed
+            .failures
+            .iter_mut()
+            .find(|f| f.code == "E_PARSE_ERROR")
+        {
+            error.detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"));
+        } else {
+            parsed.failures.push(diagnostic(
+                &file.path,
+                "E_PARSE_DEPTH_EXCEEDED",
+                format!("AST nesting exceeded the {LIMIT}-level walk limit; declarations nested deeper than that were not extracted"),
+            ));
+        }
     }
     parsed
 }

@@ -1,20 +1,20 @@
 stats files=1 parsed=1 symbols=6 relations=10 partial_failures=0 completeness=ok
 languages Objective-C++=semantic
 file "Mix.mm" Objective-C++
-symbol Objective-C++:Mix.mm:function:step 1-1 "static int step(int x)"
-symbol Objective-C++:Mix.mm:class:Dial 2-5 "class Dial"
-symbol Objective-C++:Mix.mm:method:Dial.value 4-4 "int value()" qualified "Dial.value" in Objective-C++:Mix.mm:class:Dial
-symbol Objective-C++:Mix.mm:class:Panel#sig:1db334d3b30b099f 6-8 "@interface Panel - (int)show; @end"
-symbol Objective-C++:Mix.mm:class:Panel#sig:07102327c581b96e 9-14 "@implementation Panel - (int)show { Dial knob; return knob.value(); } @end"
-symbol Objective-C++:Mix.mm:method:Panel.show 10-13 "- (int)show" qualified "Panel.show" in Objective-C++:Mix.mm:class:Panel#sig:07102327c581b96e
+symbol Objective-C++:Mix.mm:function:step 2-2 "static int step(int x)"
+symbol Objective-C++:Mix.mm:class:Dial 3-6 "class Dial"
+symbol Objective-C++:Mix.mm:method:Dial.value 5-5 "int value()" qualified "Dial.value" in Objective-C++:Mix.mm:class:Dial
+symbol Objective-C++:Mix.mm:class:Panel#sig:1db334d3b30b099f 9-11 "@interface Panel - (int)show; @end"
+symbol Objective-C++:Mix.mm:class:Panel#sig:25a1553c1c7bdd87 14-23 "@implementation Panel - (int)show { Dial knob; #if 0 return step(0); #else return knob.value(); #endif } @end"
+symbol Objective-C++:Mix.mm:method:Panel.show 15-22 "- (int)show" qualified "Panel.show" in Objective-C++:Mix.mm:class:Panel#sig:25a1553c1c7bdd87
 CALLS Objective-C++:Mix.mm:method:Dial.value -> Objective-C++:Mix.mm:function:step exact 0.92 file/symbol
 CALLS Objective-C++:Mix.mm:method:Panel.show -> Objective-C++:Mix.mm:method:Dial.value type_inferred 0.85 file/symbol
 CONTAINS Objective-C++:Mix.mm:class:Dial -> Objective-C++:Mix.mm:method:Dial.value exact 1 file/symbol
-CONTAINS Objective-C++:Mix.mm:class:Panel#sig:07102327c581b96e -> Objective-C++:Mix.mm:method:Panel.show exact 1 file/symbol
+CONTAINS Objective-C++:Mix.mm:class:Panel#sig:25a1553c1c7bdd87 -> Objective-C++:Mix.mm:method:Panel.show exact 1 file/symbol
 DEFINES file:Mix.mm -> Objective-C++:Mix.mm:class:Dial exact 1 file/symbol
-DEFINES file:Mix.mm -> Objective-C++:Mix.mm:class:Panel#sig:07102327c581b96e exact 1 file/symbol
 DEFINES file:Mix.mm -> Objective-C++:Mix.mm:class:Panel#sig:1db334d3b30b099f exact 1 file/symbol
+DEFINES file:Mix.mm -> Objective-C++:Mix.mm:class:Panel#sig:25a1553c1c7bdd87 exact 1 file/symbol
 DEFINES file:Mix.mm -> Objective-C++:Mix.mm:function:step exact 1 file/symbol
 DEFINES file:Mix.mm -> Objective-C++:Mix.mm:method:Dial.value exact 1 file/symbol
 DEFINES file:Mix.mm -> Objective-C++:Mix.mm:method:Panel.show exact 1 file/symbol
-records sha256 44ae057c5eedfe1a91f5ccd987d66ab2b49f78ec0388dab12dca81522b66bd0a
+records sha256 1cfba3e95a61c646cfb09a5fa1797e571bd385cfbf7bb673bcd5f3cf46b993f4

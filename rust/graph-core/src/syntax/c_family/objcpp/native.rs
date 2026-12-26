@@ -280,7 +280,7 @@ fn call(
         at: token.start(),
         name: text(token, src).into(),
         owner,
-        initializer,
+        initializer_scope: initializer.then(|| scope.to_owned()),
     })
 }
 

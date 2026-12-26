@@ -843,3 +843,151 @@ namespace kit { struct Lens { int adjust() const { return 2; } }; }
         );
     }
 }
+
+#[test]
+fn audit_macros_keep_interfaces_extensions_and_message_sites() {
+    let src = r#"#import "Sensor.h"
+NS_ASSUME_NONNULL_BEGIN
+@interface Sensor
+- (int)read;
+@end
+NS_ASSUME_NONNULL_END
+NS_HEADER_AUDIT_BEGIN(nullability, sendability)
+@interface Sensor ()
+- (int)level;
+@end
+NS_HEADER_AUDIT_END(nullability, sendability)
+@implementation Sensor
+- (int)level { return 3; }
+- (int)read { return [self level]; }
+@end
+"#;
+    let control = inventory(src, true, true);
+    let mixed = inventory(src, false, true);
+    assert!(control.failures.is_empty(), "{:?}", control.failures);
+    assert!(mixed.failures.is_empty(), "{:?}", mixed.failures);
+    assert_eq!(symbols(&mixed), symbols(&control));
+    assert_eq!(mixed.files[0].symbols.len(), 5);
+    assert_eq!(calls(&mixed), ["Sensor.read -> Sensor.level"]);
+    assert_eq!(target_lines(&mixed), [13]);
+}
+
+#[test]
+fn preprocessing_keeps_only_live_calls_in_projected_method_bodies() {
+    let src = r#"#define RESERVE(name, type) static type *name
+RESERVE(buffer, int *);
+#if 0
+int disabled() { return 2; }
+#else
+int enabled() { return 1; }
+#endif
+@implementation Screen
+- (int)read {
+#if 0
+    return disabled();
+#else
+    return enabled();
+#endif
+}
+@end
+"#;
+    let inv = inventory(src, false, true);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(!symbols(&inv).iter().any(|s| s.1 == "disabled"));
+    assert_eq!(calls(&inv), ["Screen.read -> enabled"]);
+    assert_eq!(target_lines(&inv), [6]);
+    let broken = inventory(&src.replace("enabled();", "enabled(;"), false, true);
+    assert!(broken.failures.iter().any(|f| f.code == "E_PARSE_ERROR"));
+    let value = inventory(
+        &src.replace("static type *name", "int name = type"),
+        false,
+        true,
+    );
+    assert!(value.failures.iter().any(|f| f.code == "E_PARSE_ERROR"));
+}
+
+#[test]
+fn namespace_initializers_search_outwards_and_honor_explicit_global_scope() {
+    for (expression, line) in [("pick()", 3), ("::pick()", 1), ("fallback()", 2)] {
+        let src = format!(
+            "int pick() {{ return 1; }}\nint fallback() {{ return 2; }}\n\
+             namespace tray {{ int pick(int x = 3) {{ return x; }}\n\
+             namespace inner {{ int value = {expression}; }} }}"
+        );
+        let inv = inventory(&src, false, true);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(target_lines(&inv), [line], "{expression}");
+    }
+    let inv = inventory(
+        "int pick() { return 0; } namespace tray {
+            int pick(int x = 1) { return x; }
+            int pick(double x = 2) { return x; }
+            int value = pick();
+        }",
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(calls(&inv).is_empty());
+}
+
+#[test]
+fn local_class_messages_belong_only_to_the_innermost_callable() {
+    let inv = inventory(
+        r#"@implementation Light
+- (int)before { return 1; }
+- (int)level { return 2; }
+- (int)after { return 3; }
+@end
+int outer(Light *light) {
+    int n = [light before];
+    struct Local { int get(Light *lamp) { return [lamp level]; } };
+    return n + [light after];
+}
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        [
+            "Local.get -> Light.level",
+            "outer -> Light.after",
+            "outer -> Light.before"
+        ]
+    );
+}
+
+#[test]
+fn depth_diagnostics_preserve_syntax_errors_from_either_grammar() {
+    // Only a tree past the actual walk limit exercises both diagnostics.
+    // A return makes the innermost braces a statement block. Empty nested
+    // braces can parse as an initializer with a missing semicolon.
+    let depth = super::LIMIT as usize;
+    let prefix = format!(
+        "int safe() {{ return 7; }}\nvoid deep() {{ {} return;{} }}\n",
+        "{\n".repeat(depth),
+        "}\n".repeat(depth)
+    );
+    for suffix in ["", "int damaged( {", "@interface Damaged\n- (int)read;"] {
+        let inv = inventory(&format!("{prefix}{suffix}"), false, true);
+        assert!(symbols(&inv).iter().any(|s| s.1 == "safe"));
+        let [failure] = inv.failures.as_slice() else {
+            panic!("{:?}", inv.failures);
+        };
+        if suffix.is_empty() {
+            assert_eq!(failure.code, "E_PARSE_DEPTH_EXCEEDED");
+            assert_eq!(failure.detail, format!("AST nesting exceeded the {depth}-level walk limit; declarations nested deeper than that were not extracted"));
+        } else {
+            assert_eq!(failure.code, "E_PARSE_ERROR");
+            let line = 2 * depth + if suffix.starts_with('@') { 4 } else { 3 };
+            assert!(
+                failure.detail.contains(&format!("line {line} column ")),
+                "{}",
+                failure.detail
+            );
+            assert!(failure.detail.ends_with(&format!("; AST nesting also exceeded the {depth}-level walk limit, so declarations nested deeper than that were not extracted")));
+        }
+    }
+}

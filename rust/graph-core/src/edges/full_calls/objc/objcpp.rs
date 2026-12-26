@@ -24,10 +24,10 @@ impl Calls<'_> {
                     && !facts.objc_starts.contains(&s.source_start_byte)
             });
         let scope = |s: &Symbol| facts.scopes.get(&s.source_start_byte).map(String::as_str);
-        // A bare call in a method can name a function in an enclosing
-        // namespace. Search from the innermost scope out to the file.
+        // Search outwards for a bare call. A namespace initializer has
+        // a lexical scope even though the edge starts at the file.
         let owner = site.owner.as_deref().or_else(|| {
-            let mut enclosing = from.and_then(scope)?;
+            let mut enclosing = from.and_then(scope).or(site.initializer_scope.as_deref())?;
             loop {
                 if native.clone().any(|s| scope(s) == Some(enclosing)) {
                     return Some(enclosing);
@@ -96,28 +96,33 @@ impl Calls<'_> {
             .filter(|s| matches!(s.kind.as_str(), "method" | "function") && !s.bodyless)
             .collect();
         callers.sort_by_key(|s| s.source_start_byte);
+        // Both lists are in source order. Walk the nesting stack once per
+        // list so a local class method owns its sites even inside a function.
+        let caller_at = || {
+            let mut remaining = callers.iter().copied().peekable();
+            let mut active = Vec::new();
+            move |at| {
+                while let Some(s) = remaining.next_if(|s| s.source_start_byte <= at) {
+                    active.push(s);
+                }
+                while active.last().is_some_and(|s| s.source_end_byte <= at) {
+                    active.pop();
+                }
+                active.last().copied()
+            }
+        };
         if let Some(index) = full {
-            for &from in &callers {
-                self.objc_messages(
-                    index,
-                    from,
-                    from.source_start_byte..from.source_end_byte,
-                    emit,
-                );
+            let mut caller = caller_at();
+            for send in &facts.objc.sends {
+                if let Some(from) = caller(send.first.start) {
+                    self.objc_messages(index, from, send.first.clone(), emit);
+                }
             }
         }
-        // Associate each site with its innermost callable exactly once.
-        let mut callers = callers.into_iter().peekable();
-        let mut active = Vec::new();
+        let mut caller = caller_at();
         for site in &facts.calls {
-            while let Some(s) = callers.next_if(|s| s.source_start_byte <= site.at) {
-                active.push(s);
-            }
-            while active.last().is_some_and(|s| s.source_end_byte <= site.at) {
-                active.pop();
-            }
-            let from = active.last().copied();
-            if from.is_none() && (!site.initializer || full.is_none()) {
+            let from = caller(site.at);
+            if from.is_none() && (site.initializer_scope.is_none() || full.is_none()) {
                 continue;
             }
             let Some(to) = self.native_target(facts, from, site, full) else {
