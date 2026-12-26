@@ -327,6 +327,19 @@ the emitted `signature` even for a lone declaration. Inserting or reordering
 distinct overloads preserves existing IDs. Changing the emitted `signature`
 changes that declaration’s ID.
 
+### Changelog entries
+
+Do not edit `CHANGELOG.md`. A user-visible change adds one file,
+`changelog.d/<section>/<name>.md`, where `<section>` is `removed`, `added`,
+`changed`, `deprecated`, `fixed`, `security` or `documentation` and `<name>`
+starts with the trail or pull request number. The file holds the entry text
+without the leading `- `, wrapped as it should appear. `python3
+scripts/changelog.py check` validates it. A change users cannot see instead
+puts a line `Changelog: none` in the pull request description. The
+`changelog` check enforces both; `mise run changelog:release <version>`
+assembles the fragments at a release. Details are in
+[`changelog.d/README.md`](changelog.d/README.md).
+
 ### Analyze every PR locally with Graph
 
 **Run and analyze a local Graph semantic diff for every PR review**, even
