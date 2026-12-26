@@ -3,6 +3,7 @@
 use super::*;
 mod linkage;
 mod mask;
+pub(crate) mod objcpp;
 mod order;
 use regex::Regex;
 use std::sync::LazyLock;

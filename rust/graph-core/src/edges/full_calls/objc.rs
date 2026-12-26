@@ -8,12 +8,20 @@
 //! gets no edge.
 use super::*;
 use crate::syntax::objc::{Facts, Receiver};
+mod objcpp;
+
+type ExternalFunction<'a> = (
+    &'a Symbol,
+    Option<&'a crate::syntax::c_family::objcpp::Parameters>,
+);
 
 /// Objective-C methods by qualified name (`Class.selector`), the class names,
 /// and each class's superclasses.
 #[derive(Default)]
 pub(super) struct Methods<'a> {
     methods: HashMap<&'a str, Vec<&'a Symbol>>,
+    // Externally visible Objective-C++ functions for callers with a prototype.
+    functions: HashMap<&'a str, Vec<ExternalFunction<'a>>>,
     // `@objc` Swift methods by `Class.selector`, with the Objective-C
     // selector and side their syntax tree gives.
     swift: HashMap<String, Vec<(&'a Symbol, bool)>>,
@@ -31,7 +39,10 @@ impl<'a> Methods<'a> {
     pub(super) fn new(inv: &'a Inventory, parent: &HashMap<&'a str, &'a str>) -> Self {
         let mut out = Self::default();
         let mut names = HashMap::new();
-        let objc = inv.files.iter().any(|f| f.language == "Objective-C");
+        let objc = inv
+            .files
+            .iter()
+            .any(|f| f.language == "Objective-C" || f.objcpp.is_some());
         for f in inv.files.iter().filter(|f| objc && f.language == "Swift") {
             let span = |s: &Symbol| {
                 f.content
@@ -74,8 +85,32 @@ impl<'a> Methods<'a> {
                 }
             }
         }
-        for f in inv.files.iter().filter(|f| f.language == "Objective-C") {
+        for f in inv
+            .files
+            .iter()
+            .filter(|f| f.language == "Objective-C" || f.objcpp.is_some())
+        {
+            if let Some(facts) = &f.objcpp {
+                for (child, base) in &facts.superclasses {
+                    out.supers.entry(child).or_default().push(base);
+                }
+            }
             for s in &f.symbols {
+                if let Some(facts) = &f.objcpp {
+                    if !s.local
+                        && s.kind == "function"
+                        && facts.exported.contains(&s.source_start_byte)
+                    {
+                        let parameters = facts.parameters.get(&s.source_start_byte);
+                        out.functions
+                            .entry(&s.name)
+                            .or_default()
+                            .push((s, parameters));
+                    }
+                    if !facts.objc_starts.contains(&s.source_start_byte) {
+                        continue;
+                    }
+                }
                 match s.kind.as_str() {
                     "class" => {
                         out.classes.insert(s.name.as_str());
@@ -100,6 +135,7 @@ impl<'a> Methods<'a> {
         }
         for supers in out.supers.values_mut() {
             supers.sort_unstable();
+            supers.dedup();
         }
         out
     }
@@ -170,6 +206,9 @@ impl Calls<'_> {
     /// when the file cannot be parsed in time: its sends then get no edge and
     /// the parse failure is recorded.
     fn objc_facts(&self) -> Option<&Facts> {
+        if let Some(facts) = &self.source.objcpp {
+            return Some(&facts.objc);
+        }
         self.objc
             .get_or_init(|| {
                 let source = String::from_utf8_lossy(&self.source.content);

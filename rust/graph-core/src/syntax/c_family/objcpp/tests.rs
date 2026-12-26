@@ -1,0 +1,650 @@
+use crate::model::{File, Inventory};
+
+fn inventory(src: &str, control: bool, full: bool) -> Inventory {
+    let mut inv = Inventory {
+        key: "local/unit".into(),
+        full,
+        files: vec![File {
+            id: "file:sample".into(),
+            path: if control { "Sample.m" } else { "Sample.mm" }.into(),
+            language: if control {
+                "Objective-C"
+            } else {
+                "Objective-C++"
+            }
+            .into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    inv
+}
+
+fn symbols(inv: &Inventory) -> Vec<(&str, &str, &str, usize, usize)> {
+    inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| {
+            (
+                s.kind.as_str(),
+                s.name.as_str(),
+                s.qualified_name.as_str(),
+                s.start_line,
+                s.end_line,
+            )
+        })
+        .collect()
+}
+
+fn calls(inv: &Inventory) -> Vec<String> {
+    let name = |id: &str| {
+        inv.files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .find(|s| s.id == id)
+            .map_or(id.to_owned(), |s| s.qualified_name.clone())
+    };
+    let mut out = Vec::new();
+    crate::edges::resolve(inv, &mut |r| {
+        if r.kind == "CALLS" {
+            out.push(format!("{} -> {}", name(&r.from_id), name(&r.to_id)));
+        }
+    });
+    out.sort();
+    out
+}
+
+// Distinguish same-named targets by resolving the actual destination IDs.
+fn target_lines(inv: &Inventory) -> Vec<usize> {
+    let mut lines = Vec::new();
+    crate::edges::resolve(inv, &mut |r| {
+        if r.kind == "CALLS" {
+            lines.extend(
+                inv.files
+                    .iter()
+                    .flat_map(|f| &f.symbols)
+                    .filter(|s| s.id == r.to_id)
+                    .map(|s| s.start_line),
+            );
+        }
+    });
+    lines.sort_unstable();
+    lines
+}
+
+#[test]
+fn matching_objective_c_source_has_the_same_symbols_and_calls() {
+    let src = r#"
+static int bump(int x) { return x + 1; }
+int after(int x) { return bump(x); }
+@interface Counter
+- (int)read:(int)x plus:(int)y;
+@end
+@implementation Counter
+- (int)read:(int)x plus:(int)y { return after(x + y); }
+- (int)run { return [self read:bump(1) plus:2]; }
+@end
+"#;
+    for full in [false, true] {
+        let control = inventory(src, true, full);
+        let mixed = inventory(src, false, full);
+        assert!(mixed.failures.is_empty(), "{:?}", mixed.failures);
+        assert_eq!(symbols(&mixed), symbols(&control));
+        assert_eq!(calls(&mixed), calls(&control));
+        if full {
+            assert_eq!(
+                calls(&mixed),
+                [
+                    "Counter.read:plus: -> after",
+                    "Counter.run -> Counter.read:plus:",
+                    "Counter.run -> bump",
+                    "after -> bump"
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn mixed_calls_use_the_declared_receiver_and_survive_cached_declarations() {
+    let mut inv = inventory(
+        r#"
+static int step() { return 3; }
+class Dial {
+public:
+    int value() { return step(); }
+};
+class Other { public: int value() { return 0; } };
+@implementation Display
+- (int)show { Dial dial; return dial.value(); }
+- (int)step { return [self show]; }
+@end
+class Reader {
+public:
+    int read(Display *panel) { return [panel step]; }
+};
+int use(Reader *reader, Display *panel) { return reader->read(panel); }
+"#,
+        false,
+        true,
+    );
+    let expected = [
+        "Dial.value -> step",
+        "Display.show -> Dial.value",
+        "Display.step -> Display.show",
+        "Reader.read -> Display.step",
+        "use -> Reader.read",
+    ];
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(calls(&inv), expected);
+    inv.files[0].cached = true;
+    inv.files[0].objcpp = None;
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(calls(&inv), expected);
+}
+
+#[test]
+fn qualified_cpp_calls_inside_message_arguments_keep_both_edges() {
+    let inv = inventory(
+        r#"
+class Scale { public: static int apply(int n) { return n + 1; } };
+@implementation View
+- (int)draw:(int)n { return n; }
+- (int)redraw { return [self draw:Scale::apply(1)]; }
+@end
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        ["View.redraw -> Scale.apply", "View.redraw -> View.draw:"]
+    );
+}
+
+#[test]
+fn native_literals_declarations_and_unknown_receivers_are_not_call_sites() {
+    let inv = inventory(
+        r##"
+class Empty {};
+class Item { public: int read() { return 7; } };
+static int hidden() { return 9; }
+const char *note = R"note(
+@implementation Ghost
+- (int)run { return hidden(); }
+@end
+class Lost {};
+)note";
+@implementation View
+- (int)show {
+    // hidden();
+    const char *s = "hidden()";
+    int hidden();
+    return unknown.read();
+}
+@end
+"##,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        symbols(&inv).iter().map(|s| s.2).collect::<Vec<_>>(),
+        ["Empty", "Item", "Item.read", "hidden", "View", "View.show"]
+    );
+    assert!(calls(&inv).is_empty(), "{:?}", calls(&inv));
+}
+
+#[test]
+fn damaged_input_keeps_readable_declarations_and_reports_the_file() {
+    for broken in [
+        "int broken( {",
+        "@interface Bad\n- (int)read;\n",
+        "@implementation Bad\n- (int)read { return ;\n@end",
+        "@implementation Bad\n- (int)show { return [self read:]; }\n@end",
+    ] {
+        let src = format!("int good() {{ return 4; }}\n@implementation View\n- (int)show {{ return good(); }}\n@end\n{broken}\n");
+        let inv = inventory(&src, false, true);
+        assert!(
+            inv.failures
+                .iter()
+                .any(|d| d.code == "E_PARSE_ERROR" && d.file_path == "Sample.mm"),
+            "{broken}: {:?}",
+            inv.failures
+        );
+        assert!(symbols(&inv).iter().any(|s| s.2 == "View.show"));
+        assert_eq!(calls(&inv), ["View.show -> good"]);
+    }
+}
+
+#[test]
+fn native_scope_distinguishes_a_callback_a_member_and_a_namespace() {
+    let inv = inventory(
+        r#"
+int start() { return 1; }
+int via(int (*start)()) { return start(); }
+int seed = start();
+class Dial {
+public:
+    int start() { return 2; }
+    int read() { return start(); }
+    int poll() { return this->start(); }
+};
+namespace steps { int next() { return 3; } }
+@implementation View
+- (int)show { return steps::next() + start(); }
+@end
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        [
+            "Dial.poll -> Dial.start",
+            "Dial.read -> Dial.start",
+            "View.show -> next",
+            "View.show -> start",
+            "file:sample -> start",
+        ]
+    );
+}
+
+#[test]
+fn other_files_require_an_external_definition_and_a_local_declaration() {
+    let mut inv = inventory(
+        r#"
+int declared();
+int mismatch(int);
+int valid(int p);
+int hidden();
+int private_value();
+@implementation Panel
+- (int)read { return declared() + hidden() + private_value() + unknown() + [Meter tick] + mismatch(2) + valid(1); }
+@end
+"#,
+        false,
+        true,
+    );
+    inv.files.push(File {
+        id: "file:other".into(),
+        path: "Other.mm".into(),
+        language: "Objective-C++".into(),
+        content: br#"
+int declared() { return 1; }
+int mismatch(double v) { return 2; }
+int valid(int a) { return a; }
+static int hidden() { return 2; }
+namespace { int private_value() { return 4; } }
+int unknown() { return 3; }
+@implementation Meter
++ (int)tick { return hidden(); }
+@end
+"#
+        .to_vec(),
+        ..Default::default()
+    });
+    inv.files[0].cached = true;
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        [
+            "Meter.tick -> hidden",
+            "Panel.read -> Meter.tick",
+            "Panel.read -> declared",
+            "Panel.read -> valid"
+        ]
+    );
+}
+
+#[test]
+fn boxed_collection_arguments_keep_calls_but_literals_are_opaque() {
+    let inv = inventory(
+        r#"
+int count() { return 1; }
+@implementation View
+- (id)items { return @[ @"count()", @(count()), @12 ]; }
+- (id)dict { return @{ @"size": @(count()) }; }
+- (id)text { return @"count()"; }
+@end
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(calls(&inv), ["View.dict -> count", "View.items -> count"]);
+}
+
+#[test]
+fn instance_variables_and_parameters_respect_their_declared_scope() {
+    let inv = inventory(
+        r#"
+class Dial { public: int value() { return 7; } };
+class Other { public: int value() { return 5; } };
+@interface Display { Dial dial; }
+@end
+@implementation Display
+- (int)show { return dial.value(); }
+- (int)read:(Other *)dial { return dial->value(); }
++ (int)unbound { return dial.value(); }
+@end
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        ["Display.read: -> Other.value", "Display.show -> Dial.value"]
+    );
+}
+
+#[test]
+fn overloads_do_not_compete_with_a_unique_out_of_line_definition() {
+    let inv = inventory(
+        r#"
+class Dial {
+public:
+    int read();
+    int pick(int x);
+    int pick(double x);
+};
+int Dial::read() { return 1; }
+int Dial::pick(int x) { return x; }
+@implementation Screen
+- (int)show { Dial d; return d.read() + d.pick(1.5); }
+@end
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(calls(&inv), ["Screen.show -> read"]);
+    let declared: Vec<_> = inv.files[0].symbols.iter().filter(|s| s.bodyless).collect();
+    assert_eq!(declared.len(), 3);
+    assert!(declared.iter().all(|s| s.id.contains("#sig:")));
+}
+
+#[test]
+fn only_compatible_declarations_can_be_paired_with_definitions() {
+    let inv = inventory(
+        r#"
+struct Step {
+    int pick(int);
+    int pick() { return 2; }
+    int offset(int);
+};
+int Step::offset(int n) { return n; }
+int read(Step *s) { return s->pick(1) + s->offset(1); }
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(calls(&inv), ["read -> offset"]);
+    crate::edges::resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" {
+            assert!(inv.files[0]
+                .symbols
+                .iter()
+                .any(|s| s.id == r.to_id && !s.bodyless && s.start_line == 7));
+        }
+    });
+}
+
+#[test]
+fn pools_and_inherited_messages_match_the_objective_c_control() {
+    let src = r#"
+int initial() { return 8; }
+@interface Base
+- (int)size;
+@end
+@implementation Base
+- (int)size { return initial(); }
+@end
+@interface Child : Base
+@end
+@implementation Child
+- (int)read { return [self size]; }
+@end
+int use(Child *child) { @autoreleasepool { return [child read]; } }
+int run(void) { @autoreleasepool { return initial(); } }
+"#;
+    let control = inventory(src, true, true);
+    let inv = inventory(src, false, true);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(symbols(&inv), symbols(&control));
+    assert_eq!(calls(&inv), calls(&control));
+    assert_eq!(
+        calls(&inv),
+        [
+            "Base.size -> initial",
+            "Child.read -> Base.size",
+            "run -> initial",
+            "use -> Child.read"
+        ]
+    );
+}
+
+#[test]
+fn synchronized_statements_keep_their_bodies_and_lock_expressions() {
+    let inv = inventory(
+        r#"
+int item() { return 1; }
+@implementation Lock
+- (id)handle { return self; }
+- (int)value { @synchronized([self handle]) { @autoreleasepool { return item(); } } }
+@end
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        ["Lock.value -> Lock.handle", "Lock.value -> item"]
+    );
+}
+
+#[test]
+fn objective_c_block_parameters_keep_their_signature_and_calls() {
+    let inv = inventory(
+        r#"
+int tick(void) { return 1; }
+int block(int n) { return n; }
+int start(int (^block)(int)) { __block int value = tick(); return block(value); }
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(inv.files[0]
+        .symbols
+        .iter()
+        .any(|s| s.name == "start" && s.signature.contains("(^block)")));
+    assert_eq!(calls(&inv), ["start -> tick"]);
+}
+
+#[test]
+fn block_literals_keep_calls_and_bindings_at_the_original_sites() {
+    let src = r#"
+int tick(void) { return 1; }
+int twice(int n) { return n * 2; }
+void invoke(void) { }
+@implementation View
+- (int)read { return tick(); }
+- (void)run:(void (^)(void))work { work(); }
+- (void)show {
+    void (^invoke)(void) = ^{ [self read]; };
+    invoke();
+    [self run:^{ twice(tick()); }];
+}
+@end
+int (^make(void))(void) { return ^{ return tick(); }; }
+"#;
+    let inv = inventory(src, false, true);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        [
+            "View.read -> tick",
+            "View.show -> View.read",
+            "View.show -> View.run:",
+            "View.show -> tick",
+            "View.show -> twice",
+            "make -> tick"
+        ]
+    );
+    let broken = inventory(
+        "int good() { return 1; }\nvoid run() { void (^bad)() = ^{ good(; }; }",
+        false,
+        true,
+    );
+    assert!(broken.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
+}
+
+#[test]
+fn complete_objective_c_functions_survive_partial_cpp_recovery() {
+    let inv = inventory(
+        r#"
+class Empty {};
+int tick(void) { return 1; }
+int start(int (^block)(int)) { return block(tick()); }
+int broken( {
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
+    assert_eq!(
+        symbols(&inv).iter().map(|s| (s.0, s.2)).collect::<Vec<_>>(),
+        [
+            ("class", "Empty"),
+            ("function", "tick"),
+            ("function", "start")
+        ]
+    );
+    assert_eq!(calls(&inv), ["start -> tick"]);
+}
+
+#[test]
+fn control_flow_constructs_keep_calls_inside_each_block() {
+    let src = r#"
+int left() { return 1; }
+int right() { return 2; }
+int cleanup() { return 3; }
+int step(id items) {
+    @try {
+        for (id item in items) {
+            if (@available(macOS 10.15, *)) { return left(); }
+            @throw item;
+        }
+    } @catch (id error) { return right(); }
+    @finally { cleanup(); }
+    return 0;
+}
+int other() { @try { return left(); } @finally { cleanup(); } }
+"#;
+    let inv = inventory(src, false, true);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        [
+            "other -> cleanup",
+            "other -> left",
+            "step -> cleanup",
+            "step -> left",
+            "step -> right"
+        ]
+    );
+}
+
+#[test]
+fn member_lookup_stops_at_the_enclosing_namespace_before_the_global_scope() {
+    let inv = inventory(
+        r#"int scale() { return 6; }
+namespace ruler {
+    int scale() { return 8; }
+    struct Step {
+        int apply() { return scale(); }
+    };
+}
+@implementation Label
+- (int)read { return ruler::scale(); }
+@end
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        target_lines(&inv),
+        [3, 3],
+        "the two scale functions have the same public name"
+    );
+}
+
+#[test]
+fn nested_owners_bind_both_static_calls_and_locally_typed_receivers() {
+    let inv = inventory(
+        r#"namespace gauge {
+    class Dial {
+    public:
+        static int count() { return 7; }
+        int step() { return count(); }
+    };
+}
+class Dial { public: static int count() { return 3; } };
+@implementation Marker
+- (int)read { return gauge::Dial::count(); }
+- (int)second { gauge::Dial value; return value.step(); }
+@end
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        [
+            "Dial.step -> Dial.count",
+            "Marker.read -> Dial.count",
+            "Marker.second -> Dial.step"
+        ]
+    );
+    assert_eq!(target_lines(&inv), [4, 4, 5]);
+}
+
+#[test]
+fn local_values_shadow_parameters_which_shadow_file_values() {
+    let inv = inventory(
+        r#"
+class Root { public: int read() { return 1; } };
+class Param { public: int read() { return 2; } };
+class Local { public: int read() { return 3; } };
+Root *meter;
+@implementation Board
+- (int)read:(Param *)meter { return meter->read(); }
+- (int)local:(Param *)meter { { Local other; Local *meter = &other; return meter->read(); } }
+- (int)outer { return meter->read(); }
+@end
+"#,
+        false,
+        true,
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(
+        calls(&inv),
+        [
+            "Board.local: -> Local.read",
+            "Board.outer -> Root.read",
+            "Board.read: -> Param.read"
+        ]
+    );
+}

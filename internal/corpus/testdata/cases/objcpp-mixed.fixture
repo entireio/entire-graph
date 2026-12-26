@@ -1,0 +1,16 @@
+fixture-archive v1
+file "Mix.mm" 218
+static int step(int x) { return x + 2; }
+class Dial {
+public:
+    int value() { return step(7); }
+};
+@interface Panel
+- (int)show;
+@end
+@implementation Panel
+- (int)show {
+    Dial knob;
+    return knob.value();
+}
+@end

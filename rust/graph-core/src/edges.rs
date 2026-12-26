@@ -144,6 +144,7 @@ fn scans(language: &str) -> bool {
             | "Kotlin"
             | "Lua"
             | "Objective-C"
+            | "Objective-C++"
             | "OCaml"
             | "Perl"
             | "PHP"
@@ -708,6 +709,13 @@ pub(crate) fn resolve_masked_with_sites(
                 })
             }),
         };
+        if f.language == "Objective-C++" {
+            calls.objcpp_calls(extra.as_ref(), emit);
+            if let Some((sites, sink)) = positions.zip(sink) {
+                sites.flush(sink);
+            }
+            continue;
+        }
         let mut renders = js_scans
             .get(f.path.as_str())
             .map(|scan| jsx::Renders::new(f, &scan.renders, &global, &modules, sites))

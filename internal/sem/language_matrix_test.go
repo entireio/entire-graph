@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // languageFixture pins what one semantic language must extract from a minimal
@@ -146,7 +147,7 @@ var languageMatrixLanguages = map[string]string{
 	"cpp": "C++", "csharp": "C#", "cue": "CUE", "dart": "Dart", "elixir": "Elixir",
 	"erlang": "Erlang", "fsharp": "F#", "go": "Go", "groovy": "Groovy", "haskell": "Haskell",
 	"hcl": "HCL", "java": "Java", "javascript": "JavaScript", "julia": "Julia",
-	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "ocaml": "OCaml",
+	"kotlin": "Kotlin", "lua": "Lua", "markdown": "Markdown", "objc": "Objective-C", "objcpp": "Objective-C++", "ocaml": "OCaml",
 	"pascal": "Pascal", "perl": "Perl", "php": "PHP", "powershell": "PowerShell", "protobuf": "Protocol Buffers", "python": "Python",
 	"r": "R", "ruby": "Ruby", "rust": "Rust", "scala": "Scala", "solidity": "Solidity", "sql": "SQL",
 	"swift": "Swift", "typescript": "TypeScript", "vue": "Vue", "yaml": "YAML", "zig": "Zig",
@@ -159,6 +160,9 @@ var languageMatrixLanguages = map[string]string{
 func engineLanguageMatrix() []languageFixture {
 	if RustEngineEnabled() {
 		return append(slices.Clone(languageMatrix), languageFixture{
+			dir: "objcpp", symbols: []string{"class:Scale", "method:apply", "class:Display", "method:render", "method:refresh", "function:increment"},
+			relations: []string{"DEFINES", "CONTAINS", "CALLS"},
+		}, languageFixture{
 			dir: "vbnet", symbols: []string{"module:Runner", "method:Run", "class:Worker", "interface:IWorker", "struct:Item", "enum:State", "property:Count"},
 			relations: []string{"DEFINES", "IMPORTS", "CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS"},
 		}, languageFixture{
@@ -376,6 +380,61 @@ func TestLanguageMatrixCoversEverySemanticLanguage(t *testing.T) {
 	}
 }
 
+func TestObjectiveCppLanguageTier(t *testing.T) {
+	const language = "Objective-C++"
+	for _, engine := range []string{"rust", "go"} {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			semantic := engine == "rust"
+			report := Capabilities()
+			if slices.Contains(report.SemanticLanguages, language) != semantic ||
+				slices.Contains(report.InventoryOnlyLanguages, language) == semantic ||
+				slices.Contains(report.RelationSupportByLanguage[language], "CALLS") != semantic ||
+				InventoryOnlyLanguage(language) == semantic {
+				t.Fatalf("%s reports inconsistent %s coverage", engine, language)
+			}
+			tiers := languageTiersForEngine(map[string]struct{}{language: {}}, semantic)
+			want := "inventory-only"
+			if semantic {
+				want = "semantic"
+			}
+			if tiers[language] != want {
+				t.Fatalf("tier = %q, want %q", tiers[language], want)
+			}
+		})
+	}
+}
+
+func TestObjectiveCppChangeParser(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	p, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	source, err := os.ReadFile(filepath.Join("testdata", "langmatrix", "objcpp", "Scale.mm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "int broken( {"} {
+		entities, language, status, err := p.parse(t.Context(), "Scale.mm", string(source)+suffix)
+		if err != nil || language != "Objective-C++" || status.ParseError != (suffix != "") ||
+			(status.ParseError && status.Code != "E_PARSE_ERROR") {
+			t.Fatalf("language=%q status=%+v err=%v", language, status, err)
+		}
+		var names []string
+		for _, e := range entities {
+			names = append(names, e.Kind+":"+e.Name)
+		}
+		if !slices.Equal(names, []string{"function:increment", "class:Scale", "method:Scale.apply", "class:Display", "method:Display.render:", "method:Display.refresh"}) {
+			t.Fatalf("unexpected declarations with suffix %q: %v", suffix, names)
+		}
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGoModuleRoutingAndCapabilities(t *testing.T) {
 	for _, engine := range []string{"", "go", "rust"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
@@ -432,6 +491,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Astro")
 				delete(documented, "Svelte")
 				delete(documented, "Markdown")
+				delete(documented, "Objective-C++")
 				delete(documented, "Verilog")
 				delete(documented, "SystemVerilog")
 				delete(documented, "Apex")
@@ -449,6 +509,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				documented["Astro"], documented["Svelte"] = true, true
 				documented["COBOL"] = true
 				documented["Markdown"] = true
+				documented["Objective-C++"] = true
 				documented["Solidity"] = true
 				documented["Pascal"] = true
 				documented["Common Lisp"], documented["GDScript"], documented["DM"] = true, true, true

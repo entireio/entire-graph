@@ -7,7 +7,7 @@ use std::io::{self, Write};
 /// The identity revision the standalone stream header reports. It must equal
 /// IdentityRevision in internal/sem/provider.go;
 /// TestRustStreamIdentityRevisionMatchesProvider checks both.
-pub(crate) const IDENTITY_REVISION: &str = "60";
+pub(crate) const IDENTITY_REVISION: &str = "61";
 
 pub struct Stream<W> {
     out: W,
@@ -445,6 +445,7 @@ fn tier(l: &str) -> &'static str {
             | "Bash"
             | "Perl"
             | "Objective-C"
+            | "Objective-C++"
             | "Lua"
             | "Java"
             | "Ruby"

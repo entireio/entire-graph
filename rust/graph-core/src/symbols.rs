@@ -115,7 +115,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         }
         id.push_str(&e.name);
         let [defs, decls] = counts[&(e.kind.as_str(), e.name.as_str())];
-        if defs > 1 || e.bodyless && (defs + decls > 1 || lang == "C++") {
+        if defs > 1
+            || e.bodyless && (defs + decls > 1 || matches!(lang.as_str(), "C++" | "Objective-C++"))
+        {
             id.push_str("#sig:");
             // Rendered Markdown titles preserve multiple spaces for links.
             // Compound IDs still use their normalized signature.
@@ -226,7 +228,13 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             // An Objective-C method is qualified by its full selector and
             // named by its first part, so `moveLayout` finds every selector
             // that starts with it.
-            let name = if lang == "Objective-C" && e.kind == "method" {
+            let name = if e.kind == "method"
+                && (lang == "Objective-C"
+                    || file
+                        .objcpp
+                        .as_ref()
+                        .is_some_and(|facts| facts.objc_starts.contains(&e.source_start_byte)))
+            {
                 name.split(':')
                     .next()
                     .filter(|first| !first.is_empty())

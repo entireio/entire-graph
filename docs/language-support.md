@@ -14,10 +14,11 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 192 languages and filetypes, including
-58 semantic and 134 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, COBOL, Common Lisp, GDScript, Markdown, MSBuild Project, Pascal,
-Razor, Solidity, Svelte and Visual Basic .NET move to inventory-only coverage.
+The default Rust engine supports 197 languages and filetypes, including
+59 semantic and 138 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, COBOL, Common Lisp, GDScript, Markdown, MSBuild Project,
+Objective-C++, Pascal, Razor, Solidity, Svelte and Visual Basic .NET move to
+inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
 and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
 SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
@@ -58,6 +59,7 @@ for the Go engine.
 - Markdown
 - OCaml
 - Objective-C
+- Objective-C++
 - PHP
 - Pascal
 - Perl
@@ -490,6 +492,20 @@ Delphi and Lazarus forms (`.dfm`, `.lfm`) reference their class via
 reported as partial failures. The scanner assumes no conditional symbols
 are defined and does not expand include files or evaluate compiler expressions.
 
+## Objective-C++ source files
+
+The default Rust engine indexes `.mm` files at the semantic tier. Snapshots
+and health reports label them Objective-C++. The index includes C and C++
+functions, C++ classes and members, and Objective-C interfaces,
+implementations and methods. A syntax error adds a file-level partial
+failure. Declarations the parsers recovered remain available.
+
+The fast and full profiles resolve direct calls and C++ calls with a known
+owner in the file. The full profile also follows Objective-C messages and
+links a declared function to a unique external definition in another `.mm`
+file when the parsed parameter types match. Ambiguous overloads and unknown
+receivers get no call edge.
+
 ## Objective-C methods and messages
 
 The default Rust engine qualifies an Objective-C method by its class and full
@@ -667,7 +683,6 @@ extension's language.
 - Nim
 - Nix
 - Nu
-- Objective-C++
 - OpenSCAD
 - PLSQL
 - Patch

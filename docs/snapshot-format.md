@@ -419,11 +419,13 @@ remains heuristic. The position locates the spelling in the source and
 does not increase confidence in the chosen target.
 
 Direct calls are covered in Go, Rust, Java, C#, Kotlin, Scala, Groovy, Swift,
-Zig, Lua, R, Perl, Ruby, Elixir, Objective-C, JavaScript, TypeScript, Vue,
-Svelte, Astro, C, C++, Python, F#, Dart, SQL, Bash, Zsh, Clojure,
+Zig, Lua, R, Perl, Ruby, Elixir, Objective-C, Objective-C++, JavaScript,
+TypeScript, Vue, Svelte, Astro, C, C++, Python, F#, Dart, SQL, Bash, Zsh, Clojure,
 ClojureScript and PHP. Coverage varies by syntax and resolver. Additional
 measured forms include the following.
 
+- Objective-C++ member calls and messages use the member name or the first
+  selector component at its original position in the `.mm` file.
 - Go receiver and interface calls, including qualified calls to local and
   external packages. An interface call can refer to more than one target at
   the same location. In `log.Print()` with `log` bound to `fmt`, the range

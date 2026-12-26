@@ -77,6 +77,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     pub legacy: Option<Box<crate::legacy::References>>,
     pub call_exclusions: crate::syntax::call_sites::Exclusions,
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
@@ -152,6 +153,8 @@ pub struct File {
     pub(crate) resolution: Option<Box<crate::incremental::Resolution>>,
     #[serde(skip)]
     pub(crate) facts: Option<Box<LocalFacts>>,
+    #[serde(skip)]
+    pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     #[serde(skip)]
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
     #[serde(skip)]
