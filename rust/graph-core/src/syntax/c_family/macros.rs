@@ -130,11 +130,12 @@ fn tokens(root: Node, src: &[u8], grammar: *const c_void, directives: bool, out:
                 let undef = n
                     .field(b"directive")
                     .is_some_and(|d| d.text(src).trim_ascii() == b"#undef");
-                if let Some(name) = n.field(b"argument").filter(|_| directives && undef) {
-                    out.push(Token::Undefine(
-                        n.start(),
-                        name.text(src).trim_ascii().to_vec(),
-                    ));
+                if let Some(name) = n
+                    .field(b"argument")
+                    .filter(|_| directives && undef)
+                    .and_then(|arg| first_identifier(arg.text(src), grammar))
+                {
+                    out.push(Token::Undefine(n.start(), name.to_vec()));
                 }
                 continue;
             }
@@ -188,6 +189,25 @@ fn tokens(root: Node, src: &[u8], grammar: *const c_void, directives: bool, out:
                 .filter(|c| !test.contains(&c.start()) && !disabled(n, *c, src)),
         );
     }
+}
+
+// The name a directive argument the grammar reads as one text node starts
+// with: the argument parsed alone, its first token past comments and line
+// continuations, when that token is an identifier.
+fn first_identifier(arg: &[u8], grammar: *const c_void) -> Option<&[u8]> {
+    let tree = Parser::new(grammar).parse(arg)?;
+    let mut n = unsafe { ts_tree_root_node(tree.0) };
+    for _ in 0..LIMIT {
+        let children = n.all_children();
+        if children.is_empty() {
+            return matches!(n.ty(), b"identifier" | b"type_identifier")
+                .then(|| &arg[n.start()..n.end()]);
+        }
+        n = children
+            .into_iter()
+            .find(|c| c.ty() != b"comment" && c.end() > c.start())?;
+    }
+    None
 }
 
 fn parse_clean(grammar: *const c_void, snippet: &[u8]) -> Option<Tree> {

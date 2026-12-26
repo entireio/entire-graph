@@ -1245,6 +1245,37 @@ mod tests {
                 &format!("{VAR}#ifdef A\n#undef VAR\n#endif\nVAR(p, int *);\n"),
                 [false, false],
             ),
+            // An #undef names the first identifier of its argument.
+            (
+                "#undef, line comment",
+                &format!("{TYPE}#undef D // done\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, block comment",
+                &format!("{TYPE}#undef D /* done */\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, comment first",
+                &format!("{TYPE}#undef /* done */ D\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, trailing spaces",
+                &format!("{TYPE}#undef D   \n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, continued line",
+                &format!("{TYPE}#undef \\\nD\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef of another name, commented",
+                &format!("{TYPE}#undef E // D\n{USE}"),
+                [true, true],
+            ),
         ]);
     }
 
