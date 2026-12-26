@@ -1,0 +1,1897 @@
+gpt-6.3-astra (launcher) must be the exact first line of your initial update and your final report. The launcher is authoritative. No model lookup, substitutions, subagents or further helpers.
+
+Cold, read-only review. Read trail #3491 using installed Entire help (entire agent-help trail and entire trail show --help, then --project gh/entireio and --repo gh/entireio/entire-graph, respecting project vs repository numbering). Review the diff below against that trail's intent and Done when. Look for gaps in intent or tests, lost edges, text shortcuts, stale docs or comments, dead code and unexplained expectations. State specific findings with file and line references and observable behavior, or state no findings and residual limitations. Report your own session ID and whether you verified Entire recording using installed help. Finish all background work before reporting.
+
+Same worker limits. Keep sandbox, automatic approvals and hooks enabled. No global config changes or secrets. One read-only review in this worktree. Never write to checkout or mutate Git, trail, sessions, reviews, checkpoints or remote state. No pushes, sync, merges, approvals, readiness, force or messages. Do not touch setup or agent host files. Use only this repo, the supplied diff, your own temporary files and the trail as task context. No other projects or outside examples, searches, data or private fixture sets. Only self-written test data. Describe behavior only. No access to other workers, sessions, prior reviews or scratch files. Do not attach any session. Read current repo instructions. Use installed help before commands. No full local suite or mise run check. No build is needed for review. All builds and tests if undertaken must use ~/.cache/graph-orch/heavy.sh with scratch outputs outside the repo. For any code location or relationship questions use the Brain and Graph workflow, including query, def, neighbors --direction in, impact --depth all, context --task, noting wrong or empty answers and inspecting focused source. Use only the verified shared main binaries in ~/.cache/graph-orch/main/$(git rev-parse origin/main)/ with ENTIRE_GRAPH_RUST_BINARY pointing at its standalone-graph. Leave main and all other checkouts alone. Read the supplied diff directly. Do not fetch, edit, run a job beyond this review, or request human action.
+
+diff --git a/changelog.d/added/3491-import-cycles.md b/changelog.d/added/3491-import-cycles.md
+new file mode 100644
+index 000000000..221f04bbf
+--- /dev/null
++++ b/changelog.d/added/3491-import-cycles.md
+@@ -0,0 +1,3 @@
++`entire graph cycles` lists file import cycles and marks imports inside
++functions or under `TYPE_CHECKING` as breakable. `--condensed` shows every
++component and highlights pairs connected by a single import.
+diff --git a/docs/commands.md b/docs/commands.md
+index 9c923b7dd..1094073be 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -16,7 +16,7 @@ Flags accept `--flag value` or `--flag=value` and may come in any order with
+ positional arguments. A flag that takes one value may be given once; only
+ flags documented as repeatable, such as `--ignore-file`, may repeat.
+ Every command that reads a repository's graph (`query`, `neighbors`, `impact`,
+-`def`, `explain`, `file`, `path`, `entry-points`, `symbols`,
++`def`, `explain`, `file`, `path`, `entry-points`, `cycles`, `symbols`,
+ `edges`, `snapshot`, `index`, `context`, `store`, `health`, `diff`, `commit`,
+ `checkpoint`, `relation-diff` and `risk`) takes the same repeatable
+ `--ignore-file` and `--include-file` inputs, so a command reads the index that
+@@ -28,7 +28,7 @@ was built with the same policy.
+ 
+ | Code | Meaning |
+ | --- | --- |
+-| 0 | The command succeeded and found what it was asked for. |
++| 0 | The command succeeded. This includes `cycles` finding no cycles. |
+ | 1 | Error: bad arguments, no repository, no commits, a failed build. |
+ | 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, and `entry-points` no entry point. |
+ | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
+@@ -105,14 +105,38 @@ and the reason.
+ 
+ These read the full graph of the working tree by default, or the committed
+ tree with `--head`, through the same cache as `neighbors`. Each takes
+-`--format text|json` (default text), `--limit` (except `path`, bounded by `--max-depth`), `--profile`, `--cache-dir`,
+-`--no-cache` and the policy files.
++`--format text|json` (default text), `--profile`, `--cache-dir`, `--no-cache`
++and the policy files. `file` and `entry-points` accept `--limit`, and `path`
++accepts `--max-depth`. `cycles` needs the full profile for import evidence.
+ 
+ | Command | What it does |
+ | --- | --- |
+ | `file <path>...` | What a file defines (with nesting), what it imports (internal targets first, with resolution and confidence), and which files import it. A unique path suffix names a file. Exit 2 when no indexed file matches. |
+ | `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`; `--undirected` crosses relations either way. Exit 2 when no path is recorded within `--max-depth` (default 8). |
+ | `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`, and file-based routes such as Next.js `src/app/**/route.ts`) with their handlers, tools (`HANDLES_TOOL` and tool symbols), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
++| `cycles` | File import cycles, grouped by strongly connected component. `--condensed` shows every component and highlights pairs joined by a single edge. |
++
++Run `entire graph cycles --repo .` to see which files can reach one another
++through recorded `IMPORTS`. A group lists every internal file edge, so loops
++that share a file appear together. A single file qualifies only if it imports
++itself. External targets are excluded. With no cycles the command prints
++`No import cycles recorded.` and exits 0. JSON returns an empty `cycles` array.
++
++A `breakable` label identifies a possible place to split a cycle. The engine
++recognizes imports inside Python functions, imports in the positive branch
++of a Python `TYPE_CHECKING` guard, and JavaScript and TypeScript loaders
++inside functions. The full snapshot appends `breakable_import` evidence to
++resolved imports with this context. It keeps the original import spelling
++and adds a reason and source line. An eager import between the same files
++keeps the edge unmarked. An unmarked edge can also mean that the engine
++lacks scope evidence. The report reflects recorded imports and can be
++incomplete.
++
++Run `entire graph cycles --repo . --condensed --json` to see `components`
++and directed `links` between them. Each indexed file appears in one component,
++including isolated files. Each link's `edge_count` counts distinct importing
++and imported file pairs. When it is one, `single_edge` identifies the exact
++import to inspect. In text this link carries the label `[single edge]`.
+ 
+ For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
+ including every card and body. A positive budget smaller than the number of names
+diff --git a/internal/cli/argnorm.go b/internal/cli/argnorm.go
+index eb7858662..57f7fb08c 100644
+--- a/internal/cli/argnorm.go
++++ b/internal/cli/argnorm.go
+@@ -105,6 +105,11 @@ var commandArgSpecs = map[string]commandArgSpec{
+ 		repeatable: append([]string{"--kind"}, policyFlags...),
+ 		json:       jsonViaFormat,
+ 	},
++	"cycles": {
++		values:     []string{"--repo", "--format", "--profile", "--cache-dir", "--ignore-file", "--include-file"},
++		repeatable: policyFlags,
++		json:       jsonViaFormat,
++	},
+ 	"relation-diff": {
+ 		values:     append([]string{"--base", "--head", "--relation", "--file"}, graphLookupValueFlags...),
+ 		repeatable: append([]string{"--relation", "--file"}, policyFlags...),
+diff --git a/internal/cli/cycles.go b/internal/cli/cycles.go
+new file mode 100644
+index 000000000..f18d86bee
+--- /dev/null
++++ b/internal/cli/cycles.go
+@@ -0,0 +1,310 @@
++package cli
++
++import (
++	"bufio"
++	"cmp"
++	"context"
++	"fmt"
++	"io"
++	"slices"
++
++	"github.com/entireio/entire-graph/internal/sem"
++	"github.com/entireio/entire-graph/internal/termsafe"
++)
++
++type cycleImport struct {
++	From      string `json:"from"`
++	To        string `json:"to"`
++	Breakable bool   `json:"breakable"`
++	Reason    string `json:"reason,omitempty"`
++	Line      int    `json:"line,omitempty"`
++}
++
++type importComponent struct {
++	ID     int           `json:"id"`
++	Files  []string      `json:"files"`
++	Cyclic bool          `json:"cyclic"`
++	Edges  []cycleImport `json:"edges,omitempty"`
++}
++
++type componentLink struct {
++	From   int          `json:"from"`
++	To     int          `json:"to"`
++	Count  int          `json:"edge_count"`
++	Single *cycleImport `json:"single_edge,omitempty"`
++}
++
++type cyclesResponse struct {
++	Cycles          []importComponent     `json:"cycles,omitzero"`
++	Components      []importComponent     `json:"components,omitzero"`
++	Links           []componentLink       `json:"links,omitzero"`
++	PartialFailures []sem.PartialFailure  `json:"partial_failures"`
++	Warnings        []sem.ProviderWarning `json:"warnings,omitempty"`
++	NextSteps       []nextStep            `json:"next_steps,omitempty"`
++}
++
++func runCycles(ctx context.Context, opts Options, args []string) error {
++	flags := newGraphLookupFlags(0)
++	condensed := false
++	for i := 0; i < len(args); i++ {
++		if args[i] == "--condensed" {
++			condensed = true
++			continue
++		}
++		next, ok, err := flags.parseShared(args, i)
++		if err != nil {
++			return err
++		}
++		if !ok || args[i] == "--limit" {
++			return fmt.Errorf("cycles received unexpected argument %q", args[i])
++		}
++		i = next
++	}
++	if err := flags.validateFormat("cycles"); err != nil {
++		return err
++	}
++	if flags.Profile != "full" {
++		return fmt.Errorf("cycles requires --profile full for import evidence")
++	}
++	snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, flags)
++	if err != nil {
++		return err
++	}
++	response := buildCycles(snapshot, condensed)
++	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), lookupWarnings(snapshot), func() []string {
++		var paths []string
++		for _, file := range snapshot.Files {
++			paths = append(paths, file.Path)
++		}
++		return paths
++	})
++	if flags.Format == "json" {
++		args := []string{"cycles"}
++		reason := "list imports within cyclic components"
++		if !condensed {
++			args = append(args, "--condensed")
++			reason = "find single edges between components"
++		}
++		response.NextSteps = []nextStep{newNextStep(reason, append(args, flags.view().args()...)...)}
++		return writeLookupJSON(opts.Stdout, response)
++	}
++	return writeCyclesText(termsafe.NewWriter(opts.Stdout), response)
++}
++
++// Project only recorded IMPORTS onto indexed files. Several imports may
++// collapse to the same file pair. One eager site keeps that pair eager.
++func fileImports(snapshot sem.ProviderSnapshot) ([]string, []cycleImport) {
++	type endpoint struct {
++		path     string
++		callable bool
++	}
++	paths := make([]string, 0, len(snapshot.Files))
++	files := make(map[string]endpoint, len(snapshot.Files))
++	indexed := make(map[string]bool, len(snapshot.Files))
++	for _, f := range snapshot.Files {
++		files[f.ID] = endpoint{path: f.Path}
++		indexed[f.Path] = true
++		paths = append(paths, f.Path)
++	}
++	for _, symbol := range snapshot.Symbols {
++		if indexed[symbol.FilePath] {
++			files[symbol.ID] = endpoint{path: symbol.FilePath, callable: symbol.Kind == "function" || symbol.Kind == "method"}
++		}
++	}
++	seen := make(map[[2]string]int)
++	var edges []cycleImport
++	for _, r := range snapshot.Relations {
++		if r.Type != "IMPORTS" {
++			continue
++		}
++		source := files[r.FromID]
++		from, to := source.path, files[r.ToID].path
++		if from == "" || to == "" {
++			continue
++		}
++		edge := cycleImport{From: from, To: to}
++		if source.callable {
++			edge.Breakable, edge.Reason = true, "function"
++		}
++		for _, evidence := range r.Evidence {
++			if evidence.Kind == "breakable_import" {
++				edge.Breakable, edge.Reason, edge.Line = true, evidence.Detail, evidence.StartLine
++			}
++		}
++		key := [2]string{from, to}
++		if i, ok := seen[key]; ok {
++			old := edges[i]
++			if old.Breakable && (!edge.Breakable || edge.Line < old.Line || edge.Line == old.Line && edge.Reason < old.Reason) {
++				edges[i] = edge
++			}
++			continue
++		}
++		seen[key] = len(edges)
++		edges = append(edges, edge)
++	}
++	slices.Sort(paths)
++	slices.SortFunc(edges, func(a, b cycleImport) int {
++		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
++	})
++	return paths, edges
++}
++
++// Kosaraju's two passes use explicit stacks so a long chain needs no
++// recursion. Sorting the members and then the components makes their IDs
++// independent of the provider's traversal order.
++func importComponents(paths []string, edges []cycleImport) []importComponent {
++	out, in := map[string][]string{}, map[string][]string{}
++	for _, e := range edges {
++		out[e.From] = append(out[e.From], e.To)
++		in[e.To] = append(in[e.To], e.From)
++	}
++	seen := make(map[string]bool, len(paths))
++	order := make([]string, 0, len(paths))
++	var stack []string
++	for _, start := range paths {
++		if seen[start] {
++			continue
++		}
++		seen[start] = true
++		stack = append(stack, start)
++		for len(stack) > 0 {
++			last := len(stack) - 1
++			v := stack[last]
++			if len(out[v]) == 0 {
++				order = append(order, v)
++				stack = stack[:last]
++				continue
++			}
++			next := out[v][0]
++			out[v] = out[v][1:]
++			if !seen[next] {
++				seen[next] = true
++				stack = append(stack, next)
++			}
++		}
++	}
++	var components []importComponent
++	for _, start := range slices.Backward(order) {
++		if !seen[start] {
++			continue
++		}
++		delete(seen, start)
++		stack = append(stack, start)
++		var members []string
++		for len(stack) > 0 {
++			last := len(stack) - 1
++			v := stack[last]
++			stack = stack[:last]
++			members = append(members, v)
++			for _, next := range in[v] {
++				if seen[next] {
++					delete(seen, next)
++					stack = append(stack, next)
++				}
++			}
++		}
++		slices.Sort(members)
++		components = append(components, importComponent{Files: members})
++	}
++	slices.SortFunc(components, func(a, b importComponent) int { return cmp.Compare(a.Files[0], b.Files[0]) })
++	return components
++}
++
++func buildCycles(snapshot sem.ProviderSnapshot, condensed bool) cyclesResponse {
++	paths, edges := fileImports(snapshot)
++	components := importComponents(paths, edges)
++	owner := make(map[string]int, len(paths))
++	for i, c := range components {
++		components[i].ID = i + 1
++		for _, path := range c.Files {
++			owner[path] = i
++		}
++	}
++	result := cyclesResponse{PartialFailures: append([]sem.PartialFailure{}, snapshot.Header.PartialFailures...)}
++	links := map[[2]int]int{}
++	if condensed {
++		result.Links = []componentLink{}
++	}
++	for i, edge := range edges {
++		from, to := owner[edge.From], owner[edge.To]
++		if from == to {
++			// This includes a singleton only when it really imports itself.
++			components[from].Cyclic = true
++			if !condensed {
++				components[from].Edges = append(components[from].Edges, edge)
++			}
++		} else if condensed {
++			key := [2]int{from, to}
++			if j, ok := links[key]; ok {
++				result.Links[j].Count++
++				result.Links[j].Single = nil
++			} else {
++				links[key] = len(result.Links)
++				result.Links = append(result.Links, componentLink{From: from + 1, To: to + 1, Count: 1, Single: &edges[i]})
++			}
++		}
++	}
++	if condensed {
++		result.Components = append([]importComponent{}, components...)
++		slices.SortFunc(result.Links, func(a, b componentLink) int {
++			return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
++		})
++	} else {
++		result.Cycles = []importComponent{}
++		for _, c := range components {
++			if c.Cyclic {
++				result.Cycles = append(result.Cycles, c)
++			}
++		}
++	}
++	return result
++}
++
++func writeCyclesText(out io.Writer, response cyclesResponse) error {
++	w := bufio.NewWriter(out)
++	writeEdge := func(edge cycleImport) {
++		fmt.Fprintf(w, "%s -> %s", termsafe.Line(edge.From), termsafe.Line(edge.To))
++		if edge.Breakable {
++			fmt.Fprintf(w, " [breakable: %s", termsafe.Line(edge.Reason))
++			if edge.Line > 0 {
++				fmt.Fprintf(w, ", line %d", edge.Line)
++			}
++			fmt.Fprint(w, "]")
++		}
++		fmt.Fprintln(w)
++	}
++	if response.Cycles != nil && len(response.Cycles) == 0 {
++		fmt.Fprintln(w, "No import cycles recorded.")
++	}
++	for _, c := range response.Cycles {
++		fmt.Fprintf(w, "Cycle %d\n", c.ID)
++		for _, edge := range c.Edges {
++			fmt.Fprint(w, "  ")
++			writeEdge(edge)
++		}
++	}
++	for _, c := range response.Components {
++		fmt.Fprintf(w, "Component %d", c.ID)
++		if c.Cyclic {
++			fmt.Fprint(w, " [cyclic]")
++		}
++		fmt.Fprintln(w)
++		for _, path := range c.Files {
++			fmt.Fprintf(w, "  %s\n", termsafe.Line(path))
++		}
++	}
++	for _, link := range response.Links {
++		fmt.Fprintf(w, "%d -> %d  ", link.From, link.To)
++		if link.Single != nil {
++			fmt.Fprint(w, "[single edge] ")
++			writeEdge(*link.Single)
++		} else {
++			fmt.Fprintf(w, "%d edges\n", link.Count)
++		}
++	}
++	for _, failure := range response.PartialFailures {
++		fmt.Fprintf(w, "Partial: %s %s\n", termsafe.Line(failure.Code), termsafe.Line(failure.FilePath))
++	}
++	appendLookupWarnings(w, response.Warnings)
++	return w.Flush()
++}
+diff --git a/internal/cli/cycles_test.go b/internal/cli/cycles_test.go
+new file mode 100644
+index 000000000..931962d67
+--- /dev/null
++++ b/internal/cli/cycles_test.go
+@@ -0,0 +1,180 @@
++package cli
++
++import (
++	"bytes"
++	"os"
++	"path/filepath"
++	"reflect"
++	"slices"
++	"strings"
++	"testing"
++
++	"github.com/entireio/entire-graph/internal/corpus"
++	"github.com/entireio/entire-graph/internal/sem"
++)
++
++func cycleFixture(t *testing.T, name string) string {
++	t.Helper()
++	data, err := os.ReadFile(filepath.Join("..", "corpus", "testdata", "cases", name+".fixture"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	files, err := corpus.Parse(data)
++	if err != nil {
++		t.Fatal(err)
++	}
++	contents := map[string]string{}
++	for _, f := range files {
++		contents[f.Path] = string(f.Data)
++	}
++	return newRiskScopeRepo(t, contents)
++}
++
++func TestCyclesListsBothComponentsAndBreakableSites(t *testing.T) {
++	repo := cycleFixture(t, "import-cycles")
++	want := `Cycle 1
++  ash.py -> birch.py
++  birch.py -> ash.py [breakable: function, line 2]
++Cycle 2
++  cedar.py -> dune.py
++  dune.py -> cedar.py [breakable: TYPE_CHECKING, line 3]
++`
++	if got := mustLookup(t, repo, "cycles"); got != want {
++		t.Fatalf("cycles:\n%s\nwant:\n%s", got, want)
++	}
++	response := decodeLookup[cyclesResponse](t, mustLookup(t, repo, "cycles", "--format=json", "--head"))
++	expected := []importComponent{
++		{ID: 1, Files: []string{"ash.py", "birch.py"}, Cyclic: true, Edges: []cycleImport{
++			{From: "ash.py", To: "birch.py"},
++			{From: "birch.py", To: "ash.py", Breakable: true, Reason: "function", Line: 2},
++		}},
++		{ID: 2, Files: []string{"cedar.py", "dune.py"}, Cyclic: true, Edges: []cycleImport{
++			{From: "cedar.py", To: "dune.py"},
++			{From: "dune.py", To: "cedar.py", Breakable: true, Reason: "TYPE_CHECKING", Line: 3},
++		}},
++	}
++	if !reflect.DeepEqual(response.Cycles, expected) || response.Components != nil || response.Links != nil {
++		t.Fatalf("unexpected report: %+v", response)
++	}
++	if len(response.NextSteps) != 1 || !slices.Equal(response.NextSteps[0].Args, []string{"cycles", "--condensed", "--head"}) {
++		t.Fatalf("committed next step: %+v", response.NextSteps)
++	}
++	write(t, repo, "birch.py", "def load():\n    return 1\n")
++	if got := mustLookup(t, repo, "cycles"); strings.Contains(got, "ash.py") || !strings.Contains(got, "cedar.py -> dune.py") {
++		t.Fatalf("working tree: %s", got)
++	}
++	if got := mustLookup(t, repo, "cycles", "--head"); !strings.HasPrefix(got, want) || !strings.Contains(got, "W_HEAD_WORKTREE_DIFFERS: birch.py") {
++		t.Fatalf("committed tree: %s", got)
++	}
++}
++
++func TestCyclesCondensedCountsDistinctFilePairs(t *testing.T) {
++	repo := cycleFixture(t, "import-cycles")
++	want := `Component 1 [cyclic]
++  ash.py
++  birch.py
++Component 2 [cyclic]
++  cedar.py
++  dune.py
++1 -> 2  [single edge] ash.py -> cedar.py
++`
++	if got := mustLookup(t, repo, "cycles", "--condensed"); got != want {
++		t.Fatalf("condensed:\n%s\nwant:\n%s", got, want)
++	}
++	read := func() cyclesResponse {
++		return decodeLookup[cyclesResponse](t, mustLookup(t, repo, "cycles", "--condensed", "--json"))
++	}
++	result := read()
++	if len(result.NextSteps) != 1 || !slices.Equal(result.NextSteps[0].Args, []string{"cycles"}) {
++		t.Fatalf("working tree next step: %+v", result.NextSteps)
++	}
++	if result.Cycles != nil || len(result.Components) != 2 || len(result.Links) != 1 || result.Links[0].Single == nil ||
++		*result.Links[0].Single != (cycleImport{From: "ash.py", To: "cedar.py"}) || result.Links[0].Count != 1 {
++		t.Fatalf("single link: %+v", result)
++	}
++	write(t, repo, "ash.py", "import birch\nimport cedar\nimport cedar as again\nimport dune\n")
++	result = read()
++	if len(result.Links) != 1 || result.Links[0] != (componentLink{From: 1, To: 2, Count: 2}) {
++		t.Fatalf("parallel links: %+v", result)
++	}
++	if got := mustLookup(t, repo, "cycles", "--condensed"); !strings.Contains(got, "1 -> 2  2 edges") || strings.Contains(got, "single edge") {
++		t.Fatalf("multiple links: %s", got)
++	}
++}
++
++func TestCyclesAcyclicSucceeds(t *testing.T) {
++	repo := cycleFixture(t, "import-acyclic")
++	if got, code := runLookup(t, repo, "cycles"); code != 0 || got != "No import cycles recorded.\n" {
++		t.Fatalf("cycles exit %d: %q", code, got)
++	}
++	got := decodeLookup[cyclesResponse](t, mustLookup(t, repo, "cycles", "--json"))
++	if got.Cycles == nil || len(got.Cycles) != 0 || len(got.PartialFailures) != 0 {
++		t.Fatalf("acyclic: %+v", got)
++	}
++	got = decodeLookup[cyclesResponse](t, mustLookup(t, repo, "cycles", "--condensed", "--json"))
++	if len(got.Components) != 2 || got.Components[0].Cyclic || got.Components[1].Cyclic || len(got.Links) != 1 ||
++		got.Links[0].From != 2 || got.Links[0].To != 1 {
++		t.Fatalf("condensed acyclic: %+v", got)
++	}
++}
++
++func TestCyclesPreservesOverlappingLoopsAndRejectsNonImports(t *testing.T) {
++	// Deliberately unsorted. The two loops share b. A file and one of
++	// its functions import the same target, so the eager edge wins.
++	snapshot := sem.ProviderSnapshot{
++		Files:   []sem.FileRecord{{ID: "c", Path: "c"}, {ID: "a", Path: "a"}, {ID: "isolated", Path: "isolated"}, {ID: "b", Path: "b"}, {ID: "self", Path: "self"}},
++		Symbols: []sem.SymbolRecord{{ID: "f", FilePath: "a", Kind: "function"}, {ID: "method", FilePath: "b", Kind: "method"}},
++		Relations: []sem.RelationRecord{
++			{Type: "IMPORTS", FromID: "f", ToID: "b"},
++			{Type: "IMPORTS", FromID: "b", ToID: "c"},
++			{Type: "IMPORTS", FromID: "a", ToID: "b"},
++			{Type: "IMPORTS", FromID: "c", ToID: "method"},
++			{Type: "IMPORTS", FromID: "method", ToID: "a"},
++			{Type: "IMPORTS", FromID: "a", ToID: "external"},
++			{Type: "IMPORTS", FromID: "external", ToID: "a"},
++			{Type: "CALLS", FromID: "isolated", ToID: "isolated"},
++			{Type: "IMPORTS", FromID: "self", ToID: "self"},
++		},
++	}
++	got := buildCycles(snapshot, false)
++	if len(got.Cycles) != 2 || !slices.Equal(got.Cycles[0].Files, []string{"a", "b", "c"}) ||
++		!slices.Equal(got.Cycles[0].Edges, []cycleImport{
++			{From: "a", To: "b"}, {From: "b", To: "a", Breakable: true, Reason: "function"},
++			{From: "b", To: "c"}, {From: "c", To: "b"},
++		}) || !slices.Equal(got.Cycles[1].Edges, []cycleImport{{From: "self", To: "self"}}) {
++		t.Fatalf("cycles: %+v", got)
++	}
++	slices.Reverse(snapshot.Relations)
++	slices.Reverse(snapshot.Files)
++	if again := buildCycles(snapshot, false); !reflect.DeepEqual(got, again) {
++		t.Fatalf("input order changed the answer: %+v", again)
++	}
++	view := buildCycles(snapshot, true)
++	if len(view.Components) != 3 || !slices.Equal(view.Components[1].Files, []string{"isolated"}) || view.Components[1].Cyclic || len(view.Links) != 0 {
++		t.Fatalf("condensed: %+v", view)
++	}
++}
++
++func TestCyclesInputAndOutputChecks(t *testing.T) {
++	for _, args := range [][]string{
++		{"--format", "ndjson"}, {"--profile", "syntax-only"}, {"--profile", "fast"}, {"--limit", "2"}, {"--bogus"}, {"--repo", "a", "--repo", "b"},
++	} {
++		if err := Run(t.Context(), Options{}, append([]string{"cycles"}, args...)); err == nil {
++			t.Errorf("accepted %v", args)
++		}
++	}
++	snapshot := sem.ProviderSnapshot{}
++	snapshot.Header.PartialFailures = []sem.PartialFailure{{Code: "E_PARSE_ERROR", FilePath: "missing.py"}}
++	response := buildCycles(snapshot, false)
++	var out bytes.Buffer
++	if err := writeCyclesText(&out, response); err != nil || !strings.Contains(out.String(), "E_PARSE_ERROR missing.py") {
++		t.Fatalf("partial output: %q %v", out.String(), err)
++	}
++	t.Setenv("ENTIRE_GRAPH_MAX_FILES", "1")
++	repo := cycleFixture(t, "import-cycles")
++	for _, format := range []string{"text", "json"} {
++		if got := mustLookup(t, repo, "cycles", "--format", format); !strings.Contains(got, "W_FILE_LIMIT") {
++			t.Fatalf("%s omitted the inventory warning: %s", format, got)
++		}
++	}
++}
+diff --git a/internal/cli/help.go b/internal/cli/help.go
+index 527632e99..307f13d23 100644
+--- a/internal/cli/help.go
++++ b/internal/cli/help.go
+@@ -363,6 +363,17 @@ var commandDocs = []commandDoc{
+ 		}, graphLookupFlagDocs...),
+ 		examples: []string{"entire graph entry-points --repo .", "entire graph entry-points --repo . --kind route --format json"},
+ 	},
++	{
++		name:    "cycles",
++		group:   groupInspect,
++		summary: "File import cycles and single edges between components",
++		usage:   []string{"entire graph cycles --repo . [--condensed] [--format text|json] [--head]"},
++		long:    "Lists each cyclic strongly connected component and its internal file imports. Breakable marks imports recorded inside functions or under TYPE_CHECKING. The condensed view groups all indexed files and highlights component pairs joined by one file edge. Reads the working tree by default. Uses the full profile for import evidence. Finding no cycles is a successful result. JSON answers carry next_steps.",
++		flags: append([]flagDoc{
++			{name: "--condensed", desc: "Show every component once and count imports between components"},
++		}, graphLookupDocs("full")...),
++		examples: []string{"entire graph cycles --repo .", "entire graph cycles --head --condensed --format json"},
++	},
+ 	{
+ 		name:    "def",
+ 		group:   groupInspect,
+@@ -662,15 +673,19 @@ var commandDocs = []commandDoc{
+ 
+ // graphLookupFlagDocs are the flags the whole-graph lookups share
+ // (graphLookupFlags).
+-var graphLookupFlagDocs = []flagDoc{
+-	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+-	{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
+-	{name: "--head", desc: "Query the committed tree (cached)"},
+-	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
+-	{name: "--cache-dir", arg: "path", desc: "Override the shared index cache directory"},
+-	{name: "--no-cache", desc: "Do not read or write the index cache"},
+-	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+-	{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
++var graphLookupFlagDocs = graphLookupDocs("syntax-only|fast|full")
++
++func graphLookupDocs(profiles string) []flagDoc {
++	return []flagDoc{
++		{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
++		{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
++		{name: "--head", desc: "Query the committed tree (cached)"},
++		{name: "--profile", arg: profiles, def: "full", desc: "Parsing depth"},
++		{name: "--cache-dir", arg: "path", desc: "Override the shared index cache directory"},
++		{name: "--no-cache", desc: "Do not read or write the index cache"},
++		{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
++		{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
++	}
+ }
+ 
+ // providerFlagDocs are shared by the snapshot/symbols/edges bulk-stream commands.
+diff --git a/internal/cli/help_test.go b/internal/cli/help_test.go
+index 355c1abec..48ceab50d 100644
+--- a/internal/cli/help_test.go
++++ b/internal/cli/help_test.go
+@@ -16,7 +16,7 @@ import (
+ var dispatchCommands = []string{
+ 	"diff", "commit", "checkpoint", "analyze", "doctor", "cache", "capabilities",
+ 	"snapshot", "snapshot-query", "symbols", "edges", "query", "search", "context", "store", "index", "health", "def",
+-	"explain", "neighbors", "impact", "file", "path", "entry-points", "relation-diff",
++	"explain", "neighbors", "impact", "file", "path", "entry-points", "cycles", "relation-diff",
+ 	"risk", "stats", "statusline", "agent-guide",
+ 	"setup", "hook", "version", "help",
+ }
+diff --git a/internal/cli/lookup_common.go b/internal/cli/lookup_common.go
+index 85695f67c..5b034055a 100644
+--- a/internal/cli/lookup_common.go
++++ b/internal/cli/lookup_common.go
+@@ -14,7 +14,7 @@ import (
+ 	"github.com/entireio/entire-graph/internal/termsafe"
+ )
+ 
+-// The whole-graph lookups (file, path, entry-points) share one
++// The whole-graph lookups (file, path, entry-points, cycles) share one
+ // flag set and one load: each reads every relation of some family, so none of
+ // them can be served by a focused subgraph, and each answers from the full
+ // snapshot a cached lookup already keeps.
+diff --git a/internal/cli/root.go b/internal/cli/root.go
+index 506a19ab9..ac36090f8 100644
+--- a/internal/cli/root.go
++++ b/internal/cli/root.go
+@@ -418,6 +418,8 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
+ 		budgeted = runPath
+ 	case "entry-points":
+ 		budgeted = runEntryPoints
++	case "cycles":
++		budgeted = runCycles
+ 	case "relation-diff":
+ 		budgeted = runRelationDiff
+ 	case "risk":
+diff --git a/internal/cli/stats.go b/internal/cli/stats.go
+index 3d1c204ab..5b2117324 100644
+--- a/internal/cli/stats.go
++++ b/internal/cli/stats.go
+@@ -105,7 +105,7 @@ var graphVerbs = map[string]bool{
+ 	"snapshot": true, "snapshot-query": true, "symbols": true, "edges": true, "index": true,
+ 	"stats": true, "statusline": true, "def": true, "explain": true, "health": true, "risk": true,
+ 	"agent-guide": true, "setup": true, "hook": true, "version": true, "help": true,
+-	"file": true, "path": true, "entry-points": true, "relation-diff": true,
++	"file": true, "path": true, "entry-points": true, "cycles": true, "relation-diff": true,
+ }
+ 
+ // semGraphVerbs are the `entire sem` subcommands that answer the same structural question the
+diff --git a/internal/cli/stats_displacement.go b/internal/cli/stats_displacement.go
+index 856d041b3..22a0f5b76 100644
+--- a/internal/cli/stats_displacement.go
++++ b/internal/cli/stats_displacement.go
+@@ -74,7 +74,7 @@ var graphLookupVerbs = map[string]bool{
+ 	"query": true, "search": true, "neighbors": true, "impact": true, "def": true, "explain": true,
+ 	"symbols": true, "edges": true,
+ 	"snapshot": true, "snapshot-query": true,
+-	"file": true, "path": true, "entry-points": true,
++	"file": true, "path": true, "entry-points": true, "cycles": true,
+ }
+ 
+ // shellSearchCommands / shellReadCommands split bashExploreCommands into "asks again" and "opens a
+diff --git a/internal/corpus/corpus_test.go b/internal/corpus/corpus_test.go
+index 23529f1e0..922bbb879 100644
+--- a/internal/corpus/corpus_test.go
++++ b/internal/corpus/corpus_test.go
+@@ -209,8 +209,8 @@ func TestCorpusInventory(t *testing.T) {
+ 			t.Errorf("alias %s names %s, which is not a stored fixture", alias, target)
+ 		}
+ 	}
+-	if total := len(fixtures) + len(aliases); total != 1815 {
+-		t.Fatalf("%d stored fixtures and %d aliases name %d fixtures, want the whole corpus of 1815", len(fixtures), len(aliases), total)
++	if total := len(fixtures) + len(aliases); total != 1817 {
++		t.Fatalf("%d stored fixtures and %d aliases name %d fixtures, want the whole corpus of 1817", len(fixtures), len(aliases), total)
+ 	}
+ }
+ 
+diff --git a/internal/corpus/testdata/cases/import-acyclic.fixture b/internal/corpus/testdata/cases/import-acyclic.fixture
+new file mode 100644
+index 000000000..b6680019d
+--- /dev/null
++++ b/internal/corpus/testdata/cases/import-acyclic.fixture
+@@ -0,0 +1,7 @@
++fixture-archive v1
++file "leaf.js" 37
++export function leaf() { return 1; }
++
++file "root.js" 75
++import { leaf } from './leaf.js';
++export function root() { return leaf(); }
+diff --git a/internal/corpus/testdata/cases/import-acyclic.golden b/internal/corpus/testdata/cases/import-acyclic.golden
+new file mode 100644
+index 000000000..ed9e547b4
+--- /dev/null
++++ b/internal/corpus/testdata/cases/import-acyclic.golden
+@@ -0,0 +1,12 @@
++stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
++languages JavaScript=semantic
++file "leaf.js" JavaScript
++file "root.js" JavaScript
++symbol JavaScript:leaf.js:function:leaf 1-1 "function leaf()"
++symbol JavaScript:root.js:function:root 2-2 "function root()"
++CALLS JavaScript:root.js:function:root -> JavaScript:leaf.js:function:leaf import_resolved 0.86 module/symbol
++DATA_FLOWS JavaScript:leaf.js:function:leaf -> JavaScript:root.js:function:root import_resolved 0.75 module/symbol
++DEFINES file:leaf.js -> JavaScript:leaf.js:function:leaf exact 1 file/symbol
++DEFINES file:root.js -> JavaScript:root.js:function:root exact 1 file/symbol
++IMPORTS file:root.js -> file:leaf.js import_resolved 0.95 module/file
++records sha256 f0b6dc7b50a33cd17e181901a4afd04aa32941d87f76262e33874a6e98088304
+diff --git a/internal/corpus/testdata/cases/import-cycles.fixture b/internal/corpus/testdata/cases/import-cycles.fixture
+new file mode 100644
+index 000000000..518bceb62
+--- /dev/null
++++ b/internal/corpus/testdata/cases/import-cycles.fixture
+@@ -0,0 +1,17 @@
++fixture-archive v1
++file "ash.py" 26
++import birch
++import cedar
++
++file "birch.py" 42
++def load():
++    import ash
++    return ash
++
++file "cedar.py" 12
++import dune
++
++file "dune.py" 67
++from typing import TYPE_CHECKING
++if TYPE_CHECKING:
++    import cedar
+diff --git a/internal/corpus/testdata/cases/import-cycles.golden b/internal/corpus/testdata/cases/import-cycles.golden
+new file mode 100644
+index 000000000..91373c7c7
+--- /dev/null
++++ b/internal/corpus/testdata/cases/import-cycles.golden
+@@ -0,0 +1,18 @@
++stats files=4 parsed=4 symbols=1 relations=8 partial_failures=0 completeness=ok
++languages Python=semantic
++file "ash.py" Python
++file "birch.py" Python
++file "cedar.py" Python
++file "dune.py" Python
++external external:import:typing import "typing"
++external external:import:typing.TYPE_CHECKING import "typing.TYPE_CHECKING"
++symbol Python:birch.py:function:load 1-3 "def load()"
++DEFINES file:birch.py -> Python:birch.py:function:load exact 1 file/symbol
++IMPORTS file:ash.py -> file:birch.py import_resolved 0.88 module/file
++IMPORTS file:ash.py -> file:cedar.py import_resolved 0.88 module/file
++IMPORTS file:birch.py -> file:ash.py import_resolved 0.88 module/file
++IMPORTS file:cedar.py -> file:dune.py import_resolved 0.88 module/file
++IMPORTS file:dune.py -> external:import:typing name_only 0.8 external/external
++IMPORTS file:dune.py -> external:import:typing.TYPE_CHECKING name_only 0.8 external/external
++IMPORTS file:dune.py -> file:cedar.py import_resolved 0.88 module/file
++records sha256 baa7628fcf9798c8d357e18115a86199efa733ff266889ad8a42abd115553e35
+diff --git a/internal/corpus/testdata/corpus/case-0153.golden b/internal/corpus/testdata/corpus/case-0153.golden
+index a6fdbf9bf..c7672aa0a 100644
+--- a/internal/corpus/testdata/corpus/case-0153.golden
++++ b/internal/corpus/testdata/corpus/case-0153.golden
+@@ -44,4 +44,4 @@ READS_FIELD TypeScript:shape.ts:function:area -> TypeScript:shape.ts:field:Shape
+ USES_TYPE Python:pkg/a.py:function:use -> Python:pkg/b.py:class:B import_resolved 0.85 module/symbol
+ USES_TYPE TypeScript:shape.ts:function:area -> TypeScript:shape.ts:interface:Shape exact 0.85 file/symbol
+ USES_TYPE TypeScript:t.ts:function:f -> TypeScript:shape.ts:interface:Shape import_resolved 0.85 module/symbol
+-records sha256 6f1e1b0332527c9e0b9c3cf10eddba3e975a4b41572be035a81d95c636ca5f2f
++records sha256 edefe4fd0df294671a4778132e433acd678926c9586c6620164f8818d37bf965
+diff --git a/internal/corpus/testdata/corpus/case-0299.golden b/internal/corpus/testdata/corpus/case-0299.golden
+index e369b87ac..d4e0514d6 100644
+--- a/internal/corpus/testdata/corpus/case-0299.golden
++++ b/internal/corpus/testdata/corpus/case-0299.golden
+@@ -13,4 +13,4 @@ DEFINES file:mod.ts -> TypeScript:mod.ts:function:m exact 1 file/symbol
+ DEFINES file:tpl.ts -> TypeScript:tpl.ts:function:t exact 1 file/symbol
+ IMPORTS file:main.ts -> file:mod.ts import_resolved 0.95 module/file
+ IMPORTS file:main.ts -> file:tpl.ts import_resolved 0.95 module/file
+-records sha256 7aea621b11c24ceecf087b5bffaf888a5d7d4c11054e50a080a349388d5b5468
++records sha256 9a9ca5d1332b7759e02f552cf411a1df2e27bd855bec42371c0ab015e2041816
+diff --git a/internal/corpus/testdata/corpus/case-0302.golden b/internal/corpus/testdata/corpus/case-0302.golden
+index 6cc90e3b4..89aef8f2a 100644
+--- a/internal/corpus/testdata/corpus/case-0302.golden
++++ b/internal/corpus/testdata/corpus/case-0302.golden
+@@ -11,4 +11,4 @@ DEFINES file:fake.ts -> TypeScript:fake.ts:function:fake exact 1 file/symbol
+ DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1 file/symbol
+ DEFINES file:real.ts -> TypeScript:real.ts:function:real exact 1 file/symbol
+ IMPORTS file:main.ts -> file:real.ts import_resolved 0.95 module/file
+-records sha256 5449115bc6fcdc79a543f6f868ee630a16e1244bd44dde06572278cbd33c064e
++records sha256 404433f33ec190873fd733f22dd64c478a8b7ee5acb0538f842637d4fabfd209
+diff --git a/internal/corpus/testdata/corpus/case-0334.golden b/internal/corpus/testdata/corpus/case-0334.golden
+index 7c48be816..c0a6ef0a3 100644
+--- a/internal/corpus/testdata/corpus/case-0334.golden
++++ b/internal/corpus/testdata/corpus/case-0334.golden
+@@ -19,4 +19,4 @@ DEFINES file:main.ts -> TypeScript:main.ts:function:loadQueue exact 1 file/symbo
+ DEFINES file:queue.ts -> TypeScript:queue.ts:function:bar exact 1 file/symbol
+ IMPORTS file:main.ts -> file:foo.ts import_resolved 0.95 module/file
+ IMPORTS file:main.ts -> file:queue.ts import_resolved 0.95 module/file
+-records sha256 6f528c610be3f9779cbe186ef3c13dbc93b027f72a43aa9cbed594f07d7db40f
++records sha256 b62a94da9199034f272e0851d15debf1a3e0d36d5defd6e962594e232d7c54f4
+diff --git a/internal/corpus/testdata/corpus/case-0335.golden b/internal/corpus/testdata/corpus/case-0335.golden
+index e23150ea8..ce3819736 100644
+--- a/internal/corpus/testdata/corpus/case-0335.golden
++++ b/internal/corpus/testdata/corpus/case-0335.golden
+@@ -22,4 +22,4 @@ DEFINES file:other.ts -> TypeScript:other.ts:function:foo exact 1 file/symbol
+ DEFINES file:queue.ts -> TypeScript:queue.ts:function:bar exact 1 file/symbol
+ IMPORTS file:main.ts -> file:foo.ts import_resolved 0.95 module/file
+ IMPORTS file:main.ts -> file:queue.ts import_resolved 0.95 module/file
+-records sha256 98674c4636481cecd90a1dc4d91793bd0cb2a20bd6b91c2289184991fc30c81c
++records sha256 a46e3cf1d12ec5f8a0bbd53211d71df5148da36bc127177df4dc8533ca1b58e9
+diff --git a/internal/corpus/testdata/corpus/case-0651.golden b/internal/corpus/testdata/corpus/case-0651.golden
+index 5f2f99b98..8cefbb1d5 100644
+--- a/internal/corpus/testdata/corpus/case-0651.golden
++++ b/internal/corpus/testdata/corpus/case-0651.golden
+@@ -13,4 +13,4 @@ DEFINES file:src/actions.ts -> TypeScript:src/actions.ts:function:lazy exact 1 f
+ DEFINES file:src/modal.ts -> TypeScript:src/modal.ts:function:openModal exact 1 file/symbol
+ IMPORTS file:src/actions.ts -> file:src/modal.ts import_resolved 0.95 module/file
+ IMPORTS file:src/modal.ts -> file:src/actions.ts import_resolved 0.95 module/file
+-records sha256 5bf86be7a2966ed6b211d9e21ea6f957c4eb70324cb6117df8578c66bc106f79
++records sha256 1b37c11d9151be3d4e768c3cab9fafbdef8ae66310dcd860ac51fc4e3268a759
+diff --git a/internal/corpus/testdata/corpus/case-0748.golden b/internal/corpus/testdata/corpus/case-0748.golden
+index b23d7626f..0897b9b71 100644
+--- a/internal/corpus/testdata/corpus/case-0748.golden
++++ b/internal/corpus/testdata/corpus/case-0748.golden
+@@ -14,4 +14,4 @@ DEFINES file:main.ts -> TypeScript:main.ts:function:go exact 1 file/symbol
+ DEFINES file:runner.ts -> TypeScript:runner.ts:function:run exact 1 file/symbol
+ IMPORTS file:ctl.ts -> file:runner.ts import_resolved 0.95 module/file
+ IMPORTS file:main.ts -> file:runner.ts import_resolved 0.95 module/file
+-records sha256 4855dad5e114e67a6eee72b72cffc4776aa5e9ba7cd5d9faaa1ef2af46dd115a
++records sha256 9467de5b1ed386bc0feb9f96db9fdb98d1b02ba88364cc2b6b02eae482de9ebc
+diff --git a/internal/corpus/testdata/corpus/case-0786.golden b/internal/corpus/testdata/corpus/case-0786.golden
+index 585b5f8c7..9e5ed5274 100644
+--- a/internal/corpus/testdata/corpus/case-0786.golden
++++ b/internal/corpus/testdata/corpus/case-0786.golden
+@@ -23,4 +23,4 @@ IMPORTS file:js/both.js -> external:import:./app.js?v=1 name_only 0.8 external/e
+ IMPORTS file:js/ctl.js -> file:js/app.js import_resolved 0.95 module/file
+ IMPORTS file:js/ctl2.js -> file:js/app.js import_resolved 0.95 module/file
+ IMPORTS file:js/stat.js -> external:import:./app.js?v=1 name_only 0.8 external/external
+-records sha256 8e95fcbbad86538253a5f03ffc1992bcaa37c27e82172dc3bd5a76a2e76d15f2
++records sha256 882e9c59a7614cb615af46feae5f3d99458ad81d43770c9b59b6fe71594e5e50
+diff --git a/internal/corpus/testdata/corpus/case-0816.golden b/internal/corpus/testdata/corpus/case-0816.golden
+index 4f8258e0f..e1977fb7a 100644
+--- a/internal/corpus/testdata/corpus/case-0816.golden
++++ b/internal/corpus/testdata/corpus/case-0816.golden
+@@ -18,4 +18,4 @@ DEFINES file:x.ts -> TypeScript:x.ts:function:heavy exact 1 file/symbol
+ IMPORTS file:lazy.ts -> file:x.ts import_resolved 0.95 module/file
+ IMPORTS file:stat.ts -> file:x.ts import_resolved 0.95 module/file
+ IMPORTS file:top.ts -> file:x.ts import_resolved 0.95 module/file
+-records sha256 abeb27656148e96357d6ba8407776477402c8ee5bfe989ab9930d66645cfdfa2
++records sha256 6efd3f75c013c248d59ceeb7299ab89fb21331b941c9b53353f04a00f4766de0
+diff --git a/internal/corpus/testdata/corpus/case-0820.golden b/internal/corpus/testdata/corpus/case-0820.golden
+index c089d15d6..4c9947702 100644
+--- a/internal/corpus/testdata/corpus/case-0820.golden
++++ b/internal/corpus/testdata/corpus/case-0820.golden
+@@ -15,4 +15,4 @@ DEFINES file:top.js -> JavaScript:top.js:function:ctl exact 1 file/symbol
+ DEFINES file:x.js -> JavaScript:x.js:function:go exact 1 file/symbol
+ IMPORTS file:lazy.js -> file:x.js import_resolved 0.95 module/file
+ IMPORTS file:top.js -> file:x.js import_resolved 0.95 module/file
+-records sha256 abb5d5131ede50d024ea42da1d9f475195a233896417d025f5edac09c5d548ce
++records sha256 532e40e962cf374212d63f8b58e9e3de2ce8ff5307480dc7687a9c16087cc265
+diff --git a/internal/corpus/testdata/corpus/case-0894.golden b/internal/corpus/testdata/corpus/case-0894.golden
+index 6b6045e9a..ec5f68a9f 100644
+--- a/internal/corpus/testdata/corpus/case-0894.golden
++++ b/internal/corpus/testdata/corpus/case-0894.golden
+@@ -30,4 +30,4 @@ IMPORTS file:main.js -> file:c.js import_resolved 0.95 module/file
+ IMPORTS file:main.js -> file:d.js import_resolved 0.95 module/file
+ IMPORTS file:main.js -> file:e.js import_resolved 0.95 module/file
+ IMPORTS file:main.js -> file:h.js import_resolved 0.95 module/file
+-records sha256 670fbb86a09d73861664ed5e80a78df062ed4a0454b2e9f93292e836d5ddb9dc
++records sha256 339002cb0c710bc09b11baee5397a3253aa65b1bf5abccde6939f5cf3cd72481
+diff --git a/internal/corpus/testdata/corpus/case-1014.golden b/internal/corpus/testdata/corpus/case-1014.golden
+index 64f06b0f3..7ef98ef55 100644
+--- a/internal/corpus/testdata/corpus/case-1014.golden
++++ b/internal/corpus/testdata/corpus/case-1014.golden
+@@ -22,4 +22,4 @@ DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:other_caller exact 1 file/
+ DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:outer exact 1 file/symbol
+ DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:target exact 1 file/symbol
+ IMPORTS file:pkg/mod.py -> file:pkg/helper.py import_resolved 0.95 module/file
+-records sha256 497c38a527ff1a1aa9f8afa1f017c466ce8e9772a9918bfc87ad9904666ea76e
++records sha256 04c9ea11c71fc1af1770145492cc3b8ef18f840297f81b32f84c7d52d82b83b2
+diff --git a/internal/corpus/testdata/corpus/case-1015.golden b/internal/corpus/testdata/corpus/case-1015.golden
+index 4db91cd37..40448378c 100644
+--- a/internal/corpus/testdata/corpus/case-1015.golden
++++ b/internal/corpus/testdata/corpus/case-1015.golden
+@@ -28,4 +28,4 @@ IMPORTS file:app.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+ IMPORTS file:app2.py -> file:pkg2/__init__.py import_resolved 0.88 module/file
+ IMPORTS file:pkg/__init__.py -> file:pkg/helper.py import_resolved 0.95 module/file
+ IMPORTS file:pkg2/__init__.py -> file:pkg2/helper.py import_resolved 0.95 module/file
+-records sha256 3fad1ab7b03a3bcc0a9bcb0c7a1b0b5a4bfcebb5632af2fb6b8fac80133af563
++records sha256 53e69d505cd8916f6e32048d6e14eb8ae0834557210efc9f1f9e61882a048c40
+diff --git a/internal/corpus/testdata/corpus/case-1148.golden b/internal/corpus/testdata/corpus/case-1148.golden
+index 77b638a6f..1dbbcee27 100644
+--- a/internal/corpus/testdata/corpus/case-1148.golden
++++ b/internal/corpus/testdata/corpus/case-1148.golden
+@@ -12,4 +12,4 @@ DEFINES file:m.ts -> TypeScript:m.ts:variable:x exact 1 file/symbol
+ DEFINES file:t.ts -> TypeScript:t.ts:function:cmp exact 1 file/symbol
+ DEFINES file:t.ts -> TypeScript:t.ts:function:ctl exact 1 file/symbol
+ IMPORTS file:t.ts -> file:m.ts import_resolved 0.95 module/file
+-records sha256 549c7d948deb76a2cff624396e15d1c4837e891bc369c8c88f114250ddeff622
++records sha256 91febf042533bb764fe9874db472a992c062698b7997aac765b3d9b6df20e92e
+diff --git a/internal/corpus/testdata/corpus/case-1149.golden b/internal/corpus/testdata/corpus/case-1149.golden
+index 025002fb1..a9bbaec47 100644
+--- a/internal/corpus/testdata/corpus/case-1149.golden
++++ b/internal/corpus/testdata/corpus/case-1149.golden
+@@ -7,4 +7,4 @@ symbol TypeScript:t.ts:function:cmp 1-4 "async function cmp(a: number, c: number
+ DEFINES file:m.ts -> TypeScript:m.ts:variable:x exact 1 file/symbol
+ DEFINES file:t.ts -> TypeScript:t.ts:function:cmp exact 1 file/symbol
+ IMPORTS file:t.ts -> file:m.ts import_resolved 0.95 module/file
+-records sha256 477866a92cfd917d2f6c33688868dbb0c756f98f6fbf76b09fe8ff1bf368850c
++records sha256 8c9ae2eb0fc26b680dc3f91e38c3db42be09d7b98f1ab2c0c3a7468cb32abf2b
+diff --git a/internal/corpus/testdata/corpus/case-1360.golden b/internal/corpus/testdata/corpus/case-1360.golden
+index 433096784..f96969349 100644
+--- a/internal/corpus/testdata/corpus/case-1360.golden
++++ b/internal/corpus/testdata/corpus/case-1360.golden
+@@ -21,4 +21,4 @@ DEFINES file:hard/shadow_other.py -> Python:hard/shadow_other.py:function:proces
+ DEFINES file:hard/shadowed.py -> Python:hard/shadowed.py:function:caller exact 1 file/symbol
+ DEFINES file:hard/shadowed.py -> Python:hard/shadowed.py:function:process exact 1 file/symbol
+ IMPORTS file:hard/conditional.py -> file:hard/shadowed.py import_resolved 0.88 module/file
+-records sha256 cb3b0c9350516bea2886892b7e7262b986a0097df6dc818ea384b60552f9a182
++records sha256 310283da752992f2a249a38833dc6559fe99b8cdcc573ea8f1a793b5532e3f69
+diff --git a/internal/corpus/testdata/corpus/case-1365.golden b/internal/corpus/testdata/corpus/case-1365.golden
+index a91f206bd..26e15a33f 100644
+--- a/internal/corpus/testdata/corpus/case-1365.golden
++++ b/internal/corpus/testdata/corpus/case-1365.golden
+@@ -243,4 +243,4 @@ PARAM_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_sh
+ SIMILAR_TO Python:hard/decorated.py:function:deco -> Python:hard/decorated.py:function:retrying pattern 0.83 workspace/symbol
+ SIMILAR_TO Python:hard/inheritance.py:method:Base.shared -> Python:hard/inheritance.py:method:Derived.shared pattern 1 workspace/symbol
+ USES_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_shadow.py:class:dict name_only 0.75 module/symbol
+-records sha256 982ec2e227f5aef1cf76ce70a1e5700498bffd13788b55644b9f9045de766c78
++records sha256 3884e809f7b47554acd7599128efd833f1ed7602fce313d8905fb5a21ffca98f
+diff --git a/internal/corpus/testdata/corpus/case-1423.golden b/internal/corpus/testdata/corpus/case-1423.golden
+index 7774f7edb..914c08c54 100644
+--- a/internal/corpus/testdata/corpus/case-1423.golden
++++ b/internal/corpus/testdata/corpus/case-1423.golden
+@@ -72,4 +72,4 @@ IMPORTS file:apps/web/src/router.ts -> file:apps/web/src/pages/ProductPage.vue i
+ IMPORTS file:packages/ui/src/PriceTag.vue -> file:packages/utils/src/index.ts import_resolved 0.89 module/file
+ IMPORTS file:packages/ui/src/index.ts -> file:packages/ui/src/PriceTag.vue import_resolved 0.95 module/file
+ IMPORTS file:packages/utils/src/index.ts -> file:packages/utils/src/money.ts import_resolved 0.95 module/file
+-records sha256 9285c408cdc859d9a31eac4e0cff94d09e9a24f372bffdd30e0cf477c5a4ffc6
++records sha256 51f60daa87956047206655cdb04d07fc5481e85413194861facf33551950915b
+diff --git a/internal/corpus/testdata/corpus/case-1424.golden b/internal/corpus/testdata/corpus/case-1424.golden
+index e9302ceb1..bdab2ab0a 100644
+--- a/internal/corpus/testdata/corpus/case-1424.golden
++++ b/internal/corpus/testdata/corpus/case-1424.golden
+@@ -73,4 +73,4 @@ IMPORTS file:apps/web/src/router.ts -> file:apps/web/src/pages/ProductPage.vue i
+ IMPORTS file:packages/ui/src/PriceTag.vue -> file:packages/utils/src/index.ts import_resolved 0.89 module/file
+ IMPORTS file:packages/ui/src/index.ts -> file:packages/ui/src/PriceTag.vue import_resolved 0.95 module/file
+ IMPORTS file:packages/utils/src/index.ts -> file:packages/utils/src/money.ts import_resolved 0.95 module/file
+-records sha256 f2c790f81200ad33139b664b0e20d15df076284071a3997a3a034fa9549f8210
++records sha256 5e5099955b225a0289af0bf80893dbb1b8a0e745d3d7eb89664d8824952900bb
+diff --git a/internal/corpus/testdata/corpus/case-1494.golden b/internal/corpus/testdata/corpus/case-1494.golden
+index 566fe531c..69a386fb5 100644
+--- a/internal/corpus/testdata/corpus/case-1494.golden
++++ b/internal/corpus/testdata/corpus/case-1494.golden
+@@ -44,4 +44,4 @@ IMPORTS file:src/App.tsx -> file:src/Legacy.ts import_resolved 0.95 module/file
+ IMPORTS file:src/App.tsx -> file:src/Page.tsx import_resolved 0.95 module/file
+ IMPORTS file:src/App.tsx -> file:src/Side.ts import_resolved 0.95 module/file
+ IMPORTS file:src/App.tsx -> file:src/Types.ts import_resolved 0.95 module/file
+-records sha256 5ca3ea37e4628fc67c70b100ee5899c864e343a54c52dd7d20b3f410fbce4655
++records sha256 5066f3df49db3f57591d33e4ad076ea10df0edcf6d485d65dd02d1b3276fbbec
+diff --git a/internal/corpus/testdata/corpus/case-1617.golden b/internal/corpus/testdata/corpus/case-1617.golden
+index 4d731eacb..e272e5976 100644
+--- a/internal/corpus/testdata/corpus/case-1617.golden
++++ b/internal/corpus/testdata/corpus/case-1617.golden
+@@ -20,4 +20,4 @@ IMPORTS file:pkg/c.py -> external:import:typing name_only 0.8 external/external
+ IMPORTS file:pkg/c.py -> external:import:typing.TYPE_CHECKING name_only 0.8 external/external
+ IMPORTS file:pkg/c.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+ IMPORTS file:pkg/c.py -> file:pkg/a.py import_resolved 0.88 module/file
+-records sha256 ad9a0778c414a4333ce37ca3e2fa852045d06c41e775c46480f33083dfafd3cb
++records sha256 690229c4742a2bf51f765db9da3658ad30dd61fa345d64fb284089d022885c29
+diff --git a/internal/corpus/testdata/corpus/case-1629.golden b/internal/corpus/testdata/corpus/case-1629.golden
+index 2f31392af..4d75ba304 100644
+--- a/internal/corpus/testdata/corpus/case-1629.golden
++++ b/internal/corpus/testdata/corpus/case-1629.golden
+@@ -65,4 +65,4 @@ IMPORTS file:localimp.py -> file:second/helpers.py import_resolved 0.88 module/f
+ IMPORTS file:modalias.py -> file:first/helpers.py import_resolved 0.88 module/file
+ IMPORTS file:modalias.py -> file:second/helpers.py import_resolved 0.88 module/file
+ IMPORTS file:shadow.py -> file:first/helpers.py import_resolved 0.88 module/file
+-records sha256 406fc82c6197d6893ffaa937df63c6220ed13c230810f01b280b9c2482fcc93f
++records sha256 325265ce39c78f06988dd0548fa5adf776cec05e77d739bd1e5da7eb0cb8ba3e
+diff --git a/internal/corpus/testdata/corpus/case-1734.golden b/internal/corpus/testdata/corpus/case-1734.golden
+index bcb3156a3..9184d5db6 100644
+--- a/internal/corpus/testdata/corpus/case-1734.golden
++++ b/internal/corpus/testdata/corpus/case-1734.golden
+@@ -53,4 +53,4 @@ IMPORTS file:f_shadow.js -> file:lib/config.js import_resolved 0.95 module/file
+ IMPORTS file:h_inner.js -> file:lib/config.js import_resolved 0.95 module/file
+ IMPORTS file:server.js -> file:lib/config.js import_resolved 0.95 module/file
+ IMPORTS file:static.ts -> file:pages/Page.tsx import_resolved 0.95 module/file
+-records sha256 53ddb687e3aa2ab177e71da5d1799c0416cfac19f7d372d46942df07ffadc8bb
++records sha256 aa234ff02789416b794e9ca1a3c6ee0235c2997f0cd4829170f210a084e7ecce
+diff --git a/internal/sem/testdata/rust-vue-helpdesk.ndjson.golden b/internal/sem/testdata/rust-vue-helpdesk.ndjson.golden
+index 0306e61a8..f62841dc3 100644
+--- a/internal/sem/testdata/rust-vue-helpdesk.ndjson.golden
++++ b/internal/sem/testdata/rust-vue-helpdesk.ndjson.golden
+@@ -1370,15 +1370,15 @@
+ {"record_type":"relation","from_id":"local/fixture:JavaScript:src/mixins/slaTimerMixin.js:method:tickSla","to_id":"local/fixture:JavaScript:src/utils/sla.js:function:isBreached","type":"CALLS","confidence":0.86,"reason":"direct call expression resolved through import path","relation_scope":"module","resolution":"import_resolved","target_kind":"symbol","evidence":[{"kind":"call_site","file_path":"src/mixins/slaTimerMixin.js","start_line":33,"end_line":39,"detail":"isBreached"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:JavaScript:src/mixins/slaTimerMixin.js:method:tickSla","to_id":"external:channel:sla:breached","type":"EMITS","confidence":0.6,"reason":"event/channel name detected by emit/listen pattern","relation_scope":"external","resolution":"pattern","target_kind":"channel","evidence":[{"kind":"channel_call_site","file_path":"src/mixins/slaTimerMixin.js","start_line":33,"end_line":39,"detail":"sla:breached"}],"warning_codes":["WEAK_PATTERN"],"provenance":"INFERRED"}
+ {"record_type":"relation","from_id":"local/fixture:JavaScript:src/mixins/slaTimerMixin.js:method:slaMinutesLeft","to_id":"local/fixture:JavaScript:src/utils/sla.js:function:minutesRemaining","type":"CALLS","confidence":0.86,"reason":"direct call expression resolved through import path","relation_scope":"module","resolution":"import_resolved","target_kind":"symbol","evidence":[{"kind":"call_site","file_path":"src/mixins/slaTimerMixin.js","start_line":40,"end_line":42,"detail":"minutesRemaining"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/CustomerDetail.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"src/router/index.js","detail":"../views/CustomerDetail.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/CustomerDetail.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"src/router/index.js","detail":"../views/CustomerDetail.vue"},{"kind":"breakable_import","file_path":"src/router/index.js","start_line":37,"end_line":37,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/store/index.js","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/store"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/Customers.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/Customers.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/Customers.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/Customers.vue"},{"kind":"breakable_import","file_path":"src/router/index.js","start_line":31,"end_line":31,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/Dashboard.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/Dashboard.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/Login.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/Login.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/NotFound.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/NotFound.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/Reports.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/Reports.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/TicketDetail.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/TicketDetail.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/Tickets.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/Tickets.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/Login.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/Login.vue"},{"kind":"breakable_import","file_path":"src/router/index.js","start_line":50,"end_line":50,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/NotFound.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/NotFound.vue"},{"kind":"breakable_import","file_path":"src/router/index.js","start_line":55,"end_line":55,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/Reports.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/Reports.vue"},{"kind":"breakable_import","file_path":"src/router/index.js","start_line":44,"end_line":44,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/TicketDetail.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/TicketDetail.vue"},{"kind":"breakable_import","file_path":"src/router/index.js","start_line":24,"end_line":24,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"local/fixture:file:src/views/Tickets.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.js","detail":"@/views/Tickets.vue"},{"kind":"breakable_import","file_path":"src/router/index.js","start_line":18,"end_line":18,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"external:import:vue","type":"IMPORTS","confidence":0.8,"reason":"import declaration matched by language-specific scanner","relation_scope":"external","resolution":"name_only","target_kind":"external","evidence":[{"kind":"import_statement","file_path":"src/router/index.js","detail":"vue"}],"warning_codes":[],"provenance":"AMBIGUOUS"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/router/index.js","to_id":"external:import:vue-router","type":"IMPORTS","confidence":0.8,"reason":"import declaration matched by language-specific scanner","relation_scope":"external","resolution":"name_only","target_kind":"external","evidence":[{"kind":"import_statement","file_path":"src/router/index.js","detail":"vue-router"}],"warning_codes":[],"provenance":"AMBIGUOUS"}
+ {"record_type":"relation","from_id":"local/fixture:JavaScript:src/router/index.js:function:authGuard","to_id":"local/fixture:JavaScript:src/store/modules/auth.js:method:restoreSession","type":"CALLS","confidence":0.7,"reason":"Vuex dispatch, commit, getter or map-helper string names the store member","relation_scope":"module","resolution":"pattern","target_kind":"symbol","evidence":[{"kind":"store_call_site","file_path":"src/router/index.js","start_line":65,"end_line":83,"detail":"auth/restoreSession"}],"warning_codes":[],"provenance":"AMBIGUOUS"}
+@@ -1600,7 +1600,7 @@
+ {"record_type":"relation","from_id":"local/fixture:Vue:src/views/NotFound.vue:component:NotFound","to_id":"local/fixture:Vue:src/components/base/BaseButton.vue:component:BaseButton","type":"CALLS","confidence":0.9,"reason":"Vue opening tag resolved to component declaration","relation_scope":"module","resolution":"import_resolved","target_kind":"symbol","evidence":[{"kind":"render_site","file_path":"src/views/NotFound.vue","start_line":5,"end_line":5,"detail":"base-button"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:Vue:src/views/NotFound.vue:component:NotFound","to_id":"local/fixture:Vue:src/views/NotFound.vue:method:goBack","type":"CALLS","confidence":0.9,"reason":"Vue template invokes a script binding","relation_scope":"file","resolution":"exact","target_kind":"symbol","evidence":[{"kind":"template_call","file_path":"src/views/NotFound.vue","start_line":5,"end_line":5,"detail":"goBack"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/views/Reports.vue","to_id":"local/fixture:file:src/api/reports.js","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/views/Reports.vue","detail":"@/api/reports"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/views/Reports.vue","to_id":"local/fixture:file:src/components/reports/ReportChart.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/views/Reports.vue","detail":"@/components/reports/ReportChart.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/views/Reports.vue","to_id":"local/fixture:file:src/components/reports/ReportChart.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/views/Reports.vue","detail":"@/components/reports/ReportChart.vue"},{"kind":"breakable_import","file_path":"src/views/Reports.vue","start_line":35,"end_line":35,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/views/Reports.vue","to_id":"local/fixture:file:src/components/reports/StatCard.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/views/Reports.vue","detail":"@/components/reports/StatCard.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/views/Reports.vue","to_id":"local/fixture:file:src/utils/date.js","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/views/Reports.vue","detail":"@/utils/date"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:Vue:src/views/Reports.vue:component:Reports","to_id":"external:channel:hover","type":"LISTENS_ON","confidence":0.6,"reason":"event/channel name detected by emit/listen pattern","relation_scope":"external","resolution":"pattern","target_kind":"channel","evidence":[{"kind":"channel_call_site","file_path":"src/views/Reports.vue","start_line":1,"end_line":82,"detail":"hover"}],"warning_codes":["WEAK_PATTERN"],"provenance":"INFERRED"}
+diff --git a/internal/sem/testdata/streams/TestVueCorpusWorkerOrder/taskboard/full/full.ndjson b/internal/sem/testdata/streams/TestVueCorpusWorkerOrder/taskboard/full/full.ndjson
+index 84a2bc94e..2053c91ff 100644
+--- a/internal/sem/testdata/streams/TestVueCorpusWorkerOrder/taskboard/full/full.ndjson
++++ b/internal/sem/testdata/streams/TestVueCorpusWorkerOrder/taskboard/full/full.ndjson
+@@ -1087,7 +1087,7 @@
+ {"record_type":"relation","from_id":"local/fixture:file:src/components/TaskDetailPanel.vue","to_id":"local/fixture:Vue:src/components/TaskDetailPanel.vue:function:deleteCurrent","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/components/TaskDetailPanel.vue","to_id":"local/fixture:Vue:src/components/TaskDetailPanel.vue:function:dueText","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/components/TaskDetailPanel.vue","to_id":"local/fixture:Vue:src/components/TaskDetailPanel.vue:function:removeLabel","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/components/TaskDetailPanel.vue","to_id":"local/fixture:file:src/components/CommentList.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"src/components/TaskDetailPanel.vue","detail":"./CommentList.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/components/TaskDetailPanel.vue","to_id":"local/fixture:file:src/components/CommentList.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"src/components/TaskDetailPanel.vue","detail":"./CommentList.vue"},{"kind":"breakable_import","file_path":"src/components/TaskDetailPanel.vue","start_line":8,"end_line":8,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/components/TaskDetailPanel.vue","to_id":"local/fixture:file:src/components/LabelBadge.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"src/components/TaskDetailPanel.vue","detail":"./LabelBadge.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/components/TaskDetailPanel.vue","to_id":"local/fixture:file:src/keys.ts","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/components/TaskDetailPanel.vue","detail":"@/keys"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/components/TaskDetailPanel.vue","to_id":"local/fixture:file:src/stores/tasks.ts","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/components/TaskDetailPanel.vue","detail":"@/stores/tasks"}],"warning_codes":[],"provenance":"EXTRACTED"}
+@@ -1213,12 +1213,12 @@
+ {"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:TypeScript:src/router/index.ts:function:authGuard","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:TypeScript:src/router/index.ts:function:isPublicRoute","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/stores/auth.ts","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.ts","detail":"@/stores/auth"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/BoardView.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.ts","detail":"@/views/BoardView.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/BoardView.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.ts","detail":"@/views/BoardView.vue"},{"kind":"breakable_import","file_path":"src/router/index.ts","start_line":11,"end_line":11,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/LoginView.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.ts","detail":"@/views/LoginView.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/NotFoundView.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.ts","detail":"@/views/NotFoundView.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/ProjectsView.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.ts","detail":"@/views/ProjectsView.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/SettingsView.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"src/router/index.ts","detail":"../views/SettingsView.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/TaskView.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.ts","detail":"@/views/TaskView.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/NotFoundView.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.ts","detail":"@/views/NotFoundView.vue"},{"kind":"breakable_import","file_path":"src/router/index.ts","start_line":19,"end_line":19,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/ProjectsView.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.ts","detail":"@/views/ProjectsView.vue"},{"kind":"breakable_import","file_path":"src/router/index.ts","start_line":7,"end_line":7,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/SettingsView.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"src/router/index.ts","detail":"../views/SettingsView.vue"},{"kind":"breakable_import","file_path":"src/router/index.ts","start_line":15,"end_line":15,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/router/index.ts","to_id":"local/fixture:file:src/views/TaskView.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through tsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/router/index.ts","detail":"@/views/TaskView.vue"},{"kind":"breakable_import","file_path":"src/router/index.ts","start_line":14,"end_line":14,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/stores/auth.ts","to_id":"external:import:pinia","type":"IMPORTS","confidence":0.8,"reason":"import declaration matched by language-specific scanner","relation_scope":"external","resolution":"name_only","target_kind":"external","evidence":[{"kind":"import_statement","file_path":"src/stores/auth.ts","detail":"pinia"}],"warning_codes":[],"provenance":"AMBIGUOUS"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/stores/auth.ts","to_id":"local/fixture:JSON:package.json:dependency:pinia","type":"IMPORTS","confidence":0.85,"reason":"package import linked to the manifest dependency that declares it","relation_scope":"module","resolution":"import_resolved","target_kind":"symbol","evidence":[{"kind":"import_statement","file_path":"src/stores/auth.ts","detail":"pinia"},{"kind":"manifest_dependency","file_path":"package.json","start_line":13,"end_line":13,"detail":"dependencies: pinia ^2.1.7"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/stores/auth.ts","to_id":"local/fixture:TypeScript:src/stores/auth.ts:field:AuthState.lastError","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+diff --git a/internal/sem/testdata/streams/TestVueJSResolution/full/full.ndjson b/internal/sem/testdata/streams/TestVueJSResolution/full/full.ndjson
+index 5a3f292c5..fbf0bc8bd 100644
+--- a/internal/sem/testdata/streams/TestVueJSResolution/full/full.ndjson
++++ b/internal/sem/testdata/streams/TestVueJSResolution/full/full.ndjson
+@@ -161,12 +161,12 @@
+ {"record_type":"relation","from_id":"local/fixture:file:src/Dialog.vue","to_id":"local/fixture:Vue:src/Dialog.vue:document:Dialog","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/Options.vue","to_id":"local/fixture:Vue:src/Options.vue:component:Options","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/Options.vue","to_id":"local/fixture:Vue:src/Options.vue:document:Options","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/Options.vue","to_id":"local/fixture:file:src/Dialog.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"src/Options.vue","detail":"./Dialog.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/Options.vue","to_id":"local/fixture:file:src/Dialog.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"src/Options.vue","detail":"./Dialog.vue"},{"kind":"breakable_import","file_path":"src/Options.vue","start_line":4,"end_line":4,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/Pane.vue","to_id":"external:import:vue","type":"IMPORTS","confidence":0.8,"reason":"import declaration matched by language-specific scanner","relation_scope":"external","resolution":"name_only","target_kind":"external","evidence":[{"kind":"import_statement","file_path":"src/Pane.vue","detail":"vue"}],"warning_codes":[],"provenance":"AMBIGUOUS"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/Pane.vue","to_id":"local/fixture:Vue:src/Pane.vue:component:Pane","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/Pane.vue","to_id":"local/fixture:Vue:src/Pane.vue:document:Pane","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/Pane.vue","to_id":"local/fixture:Vue:src/Pane.vue:function:open","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/Pane.vue","to_id":"local/fixture:file:src/Dialog.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/Pane.vue","detail":"@/Dialog.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/Pane.vue","to_id":"local/fixture:file:src/Dialog.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/Pane.vue","detail":"@/Dialog.vue"},{"kind":"breakable_import","file_path":"src/Pane.vue","start_line":6,"end_line":6,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/Pane.vue","to_id":"local/fixture:file:src/api/index.js","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/Pane.vue","detail":"@/api"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/Wrapper.vue","to_id":"local/fixture:Vue:src/Wrapper.vue:component:Wrapper","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/Wrapper.vue","to_id":"local/fixture:Vue:src/Wrapper.vue:document:Wrapper","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+@@ -298,7 +298,7 @@
+ {"record_type":"relation","from_id":"local/fixture:file:src/usePages.ts","to_id":"local/fixture:TypeScript:src/usePages.ts:function:next","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/usePages.ts","to_id":"local/fixture:TypeScript:src/usePages.ts:function:unrelated","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:src/usePages.ts","to_id":"local/fixture:TypeScript:src/usePages.ts:function:usePages","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:src/usePages.ts","to_id":"local/fixture:file:src/Dialog.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/usePages.ts","detail":"@/Dialog.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:src/usePages.ts","to_id":"local/fixture:file:src/Dialog.vue","type":"IMPORTS","confidence":0.9,"reason":"JS/TS path alias resolved through jsconfig.json","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"tsconfig_paths_import","file_path":"src/usePages.ts","detail":"@/Dialog.vue"},{"kind":"breakable_import","file_path":"src/usePages.ts","start_line":12,"end_line":12,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"summary","languages":["JSON","JavaScript","TypeScript","Vue"],"language_tiers":{"JSON":"inventory-only","JavaScript":"semantic","TypeScript":"semantic","Vue":"semantic"},"warnings":[{"code":"W_WORKTREE_SNAPSHOT","severity":"warning","effect_on_semantic_completeness":"snapshot records are read from the working tree; working-tree reads are never cached, so use --head for the cacheable, committed-tree baseline","effect_scope":"snapshot"}],"partial_failures":[],"stats":{"files":39,"parsed_files":39,"symbols":107,"relations":249,"partial_failures":0,"completeness_level":"ok"},"completeness":{"languages":{"JSON":{"files":1,"symbols":1},"JavaScript":{"files":25,"symbols":77},"TypeScript":{"files":9,"symbols":19},"Vue":{"files":4,"symbols":10}},"relations":{"CALLS":51,"CONFIGURES":1,"CONTAINS":14,"DATA_FLOWS":28,"DEFINES":107,"HANDLES_ROUTE":9,"IMPORTS":36,"SIMILAR_TO":3},"health":{"source_files":38,"flagged_files":0,"flagged_percentage":0,"intentional_skipped_files":0,"threshold_percentage":5,"status":"ok","languages":{"JavaScript":{"source_files":25,"flagged_files":0,"flagged_percentage":0,"intentional_skipped_files":0},"TypeScript":{"source_files":9,"flagged_files":0,"flagged_percentage":0,"intentional_skipped_files":0},"Vue":{"source_files":4,"flagged_files":0,"flagged_percentage":0,"intentional_skipped_files":0}}}}}
+ {"record_type":"symbol","id":"local/fixture:JSON:jsconfig.json:section:compilerOptions","stable_id_version":"compound-v1","kind":"section","name":"compilerOptions","qualified_name":"compilerOptions","file_path":"jsconfig.json","start_line":2,"end_line":2,"signature":"json key compilerOptions","body_hash":"29209018359b5e15","language":"JSON"}
+ {"record_type":"symbol","id":"local/fixture:JavaScript:src/anonymous/loader.js:function:loader","stable_id_version":"compound-v1","kind":"function","name":"loader","qualified_name":"loader","file_path":"src/anonymous/loader.js","start_line":1,"end_line":1,"signature":"export default () =\u003e 1","body_hash":"79ca0caab92592df","language":"JavaScript"}
+diff --git a/internal/sem/testdata/streams/TestVueTemplateRelations/full/full.ndjson b/internal/sem/testdata/streams/TestVueTemplateRelations/full/full.ndjson
+index 2e0cdf2f6..bc334d475 100644
+--- a/internal/sem/testdata/streams/TestVueTemplateRelations/full/full.ndjson
++++ b/internal/sem/testdata/streams/TestVueTemplateRelations/full/full.ndjson
+@@ -322,7 +322,7 @@
+ {"record_type":"relation","from_id":"local/fixture:file:Async.vue","to_id":"external:import:vue","type":"IMPORTS","confidence":0.8,"reason":"import declaration matched by language-specific scanner","relation_scope":"external","resolution":"name_only","target_kind":"external","evidence":[{"kind":"import_statement","file_path":"Async.vue","detail":"vue"}],"warning_codes":[],"provenance":"AMBIGUOUS"}
+ {"record_type":"relation","from_id":"local/fixture:file:Async.vue","to_id":"local/fixture:Vue:Async.vue:component:Async","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:Async.vue","to_id":"local/fixture:Vue:Async.vue:document:Async","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:Async.vue","to_id":"local/fixture:file:Child.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"Async.vue","detail":"./Child.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:Async.vue","to_id":"local/fixture:file:Child.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"Async.vue","detail":"./Child.vue"},{"kind":"breakable_import","file_path":"Async.vue","start_line":3,"end_line":3,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:BaseTransition.vue","to_id":"local/fixture:Vue:BaseTransition.vue:component:BaseTransition","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:BaseTransition.vue","to_id":"local/fixture:Vue:BaseTransition.vue:document:BaseTransition","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:Button.vue","to_id":"local/fixture:Vue:Button.vue:component:Button","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+@@ -423,9 +423,9 @@
+ {"record_type":"relation","from_id":"local/fixture:file:Owned.vue","to_id":"local/fixture:Vue:Owned.vue:document:Owned","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:Owned.vue","to_id":"local/fixture:Vue:Owned.vue:method:data","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:Owned.vue","to_id":"local/fixture:file:Child.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"Owned.vue","detail":"./Child.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:Owned.vue","to_id":"local/fixture:file:Dialog.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"Owned.vue","detail":"./Dialog.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:Owned.vue","to_id":"local/fixture:file:Dialog.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"Owned.vue","detail":"./Dialog.vue"},{"kind":"breakable_import","file_path":"Owned.vue","start_line":13,"end_line":13,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:Owned.vue","to_id":"local/fixture:file:Panel.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"Owned.vue","detail":"./Panel.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:Owned.vue","to_id":"local/fixture:file:Unused.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"Owned.vue","detail":"./Unused.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:Owned.vue","to_id":"local/fixture:file:Unused.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"Owned.vue","detail":"./Unused.vue"},{"kind":"breakable_import","file_path":"Owned.vue","start_line":10,"end_line":10,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:Panel.vue","to_id":"local/fixture:Vue:Panel.vue:component:Panel","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:Panel.vue","to_id":"local/fixture:Vue:Panel.vue:document:Panel","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:Panel.vue","to_id":"local/fixture:Vue:Panel.vue:function:hiddenPanel","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+@@ -521,7 +521,7 @@
+ {"record_type":"relation","from_id":"local/fixture:file:SetupOwner.vue","to_id":"local/fixture:file:Child.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"SetupOwner.vue","detail":"./Child.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:SetupOwner.vue","to_id":"local/fixture:file:Dialog.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"SetupOwner.vue","detail":"./Dialog.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:SetupOwner.vue","to_id":"local/fixture:file:Panel.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"SetupOwner.vue","detail":"./Panel.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
+-{"record_type":"relation","from_id":"local/fixture:file:SetupOwner.vue","to_id":"local/fixture:file:Unused.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"SetupOwner.vue","detail":"./Unused.vue"}],"warning_codes":[],"provenance":"EXTRACTED"}
++{"record_type":"relation","from_id":"local/fixture:file:SetupOwner.vue","to_id":"local/fixture:file:Unused.vue","type":"IMPORTS","confidence":0.95,"reason":"relative import resolved to local file","relation_scope":"module","resolution":"import_resolved","target_kind":"file","evidence":[{"kind":"import_statement","file_path":"SetupOwner.vue","detail":"./Unused.vue"},{"kind":"breakable_import","file_path":"SetupOwner.vue","start_line":11,"end_line":11,"detail":"function"}],"warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:SetupRefs.vue","to_id":"external:import:vue","type":"IMPORTS","confidence":0.8,"reason":"import declaration matched by language-specific scanner","relation_scope":"external","resolution":"name_only","target_kind":"external","evidence":[{"kind":"import_statement","file_path":"SetupRefs.vue","detail":"vue"}],"warning_codes":[],"provenance":"AMBIGUOUS"}
+ {"record_type":"relation","from_id":"local/fixture:file:SetupRefs.vue","to_id":"local/fixture:Vue:SetupRefs.vue:component:SetupRefs","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+ {"record_type":"relation","from_id":"local/fixture:file:SetupRefs.vue","to_id":"local/fixture:Vue:SetupRefs.vue:document:SetupRefs","type":"DEFINES","confidence":1,"reason":"symbol parsed from file","relation_scope":"file","resolution":"exact","target_kind":"symbol","warning_codes":[],"provenance":"EXTRACTED"}
+diff --git a/rust/graph-core/src/edges/import_forms.rs b/rust/graph-core/src/edges/import_forms.rs
+index 5d3bd9592..2ac58a7ea 100644
+--- a/rust/graph-core/src/edges/import_forms.rs
++++ b/rust/graph-core/src/edges/import_forms.rs
+@@ -9,6 +9,7 @@ fn language(path: &str) -> &'static str {
+         "rs" => "Rust",
+         "dart" => "Dart",
+         "js" => "JavaScript",
++        "ts" => "TypeScript",
+         "py" => "Python",
+         "toml" => "TOML",
+         "yaml" => "YAML",
+@@ -683,6 +684,145 @@ fn rust_child_names_an_inline_module_redeclares_stay_unresolved() {
+     );
+ }
+ 
++#[test]
++fn breakable_python_imports_use_the_function_body_or_positive_guard() {
++    let source = r#"import typing
++if (typing.TYPE_CHECKING):
++    from guarded import (
++        Item as Other,
++    )
++else:
++    import fallback
++if not TYPE_CHECKING:
++    import negative
++if flags.TYPE_CHECKING:
++    import unrelated
++class Eager:
++    import immediate
++    async def load(self, value=__import__("default")):
++        import local as renamed, mixed
++        return renamed
++import mixed
++"#;
++    let mut files = vec![("source.py", source)];
++    for path in [
++        "guarded.py",
++        "fallback.py",
++        "negative.py",
++        "unrelated.py",
++        "immediate.py",
++        "default.py",
++        "local.py",
++        "mixed.py",
++    ] {
++        files.push((path, "class Item: pass\n"));
++    }
++    let rows = snapshot(&files, true);
++    for (path, _) in &files[1..] {
++        let import = edge(&rows, "IMPORTS", "file:source.py", path)
++            .unwrap_or_else(|| panic!("lost {path}: {rows:?}"));
++        assert_eq!(import.resolution, "import_resolved");
++        assert_eq!(import.evidence[0].kind, "python_module_import");
++        let markers: Vec<_> = import
++            .evidence
++            .iter()
++            .filter(|e| e.kind == "breakable_import")
++            .map(|e| (e.detail.as_str(), e.start_line))
++            .collect();
++        match *path {
++            "guarded.py" => assert_eq!(markers, [("TYPE_CHECKING", 3)]),
++            "local.py" => assert_eq!(markers, [("function", 15)]),
++            _ => assert!(markers.is_empty(), "{import:?}"),
++        }
++    }
++}
++
++#[test]
++fn breakable_loaders_keep_eager_aliases_and_ignore_lookalikes() {
++    let files = [
++        (
++            "app.js",
++            r#"import './both.js';
++import './eager.js';
++function load() {
++    require('./both');
++    obj.require('./eager.js');
++    return import('./late.js');
++}
++const open = () => require('./arrow.js');
++"#,
++        ),
++        ("late.js", "export const late = 1;"),
++        ("arrow.js", "export const arrow = 1;"),
++        ("both.js", "export const both = 1;"),
++        ("eager.js", "export const eager = 1;"),
++    ];
++    let rows = snapshot(&files, true);
++    assert_eq!(
++        imports(&rows, "app.js"),
++        [
++            "file:arrow.js",
++            "file:both.js",
++            "file:eager.js",
++            "file:late.js"
++        ]
++    );
++    for import in rows.iter().filter(|r| r.kind == "IMPORTS") {
++        let site = import
++            .evidence
++            .iter()
++            .find(|e| e.kind == "breakable_import");
++        let line = match import.to_id.as_str() {
++            "file:late.js" => Some(6),
++            "file:arrow.js" => Some(8),
++            _ => None,
++        };
++        assert_eq!(site.map(|e| e.start_line), line, "{import:?}");
++    }
++}
++
++#[test]
++fn breakable_imports_use_resolved_expressions_and_lexical_loader_scope() {
++    let rows = snapshot(&[
++        ("main.ts", r#"const early = './early';
++const late = './late';
++import(early);
++function load() {
++    import('./early');
++    return import(late);
++}
++function wrap(require) { return require('./local'); }
++function chain() { return import('./more').then(m => m.value); }
++"#),
++        ("early.ts", "export const early = 1;"),
++        ("late.ts", "export const late = 1;"),
++        ("local.ts", "export const local = 1;"),
++        ("more.ts", "export const value = 1;"),
++        ("source.py", "from importlib import import_module as load\n\ndef fetch():\n    return load('lazy')\n"),
++        ("lazy.py", "item = 1\n"),
++    ], true);
++    for (from, to, line) in [
++        ("main.ts", "early.ts", None),
++        ("main.ts", "late.ts", Some(6)),
++        ("main.ts", "more.ts", Some(9)),
++        ("source.py", "lazy.py", Some(4)),
++    ] {
++        let import = edge(&rows, "IMPORTS", from, to)
++            .unwrap_or_else(|| panic!("lost {from} -> {to}: {rows:?}"));
++        let site = import
++            .evidence
++            .iter()
++            .find(|e| e.kind == "breakable_import");
++        assert_eq!(site.map(|e| e.start_line), line, "{import:?}");
++    }
++    // Never infer a deferred loader from a shadowing parameter. The
++    // resolver may still report a file import for this spelling.
++    assert!(!rows
++        .iter()
++        .any(|r| r.to_id == "file:local.ts"
++            && r.evidence.iter().any(|e| e.kind == "breakable_import")));
++}
++
+ // The binding itself is delivered by trail #3459 (star imports bound
+ // through `__all__`, or public names without it); this is the fixture.
+ #[test]
+diff --git a/rust/graph-core/src/edges/imports.rs b/rust/graph-core/src/edges/imports.rs
+index c06a45900..3e09b3e1a 100644
+--- a/rust/graph-core/src/edges/imports.rs
++++ b/rust/graph-core/src/edges/imports.rs
+@@ -200,7 +200,7 @@ fn python_from(content: &str, mut visit: impl FnMut(&str, &str, usize)) {
+ fn python<'a>(
+     f: &File,
+     content: &str,
+-    specs: &mut BTreeSet<String>,
++    specs: &mut ImportSpecs,
+     modules: &modules::Modules<'a>,
+     bindings: &mut Bindings<'a>,
+ ) {
+@@ -276,6 +276,7 @@ fn python<'a>(
+     let mut importlib = HashSet::from(["importlib".to_owned()]);
+     let mut functions = HashSet::from(["__import__".to_owned()]);
+     for c in re!(r"(?m)^[ \t]*import\s+([^\n#]+)").captures_iter(content) {
++        let offset = c.get(0).unwrap().start();
+         for (i, item) in c[1].split(',').enumerate() {
+             let item = item.trim();
+             let Some(name) = re!(r"^[A-Za-z0-9_.]+").find(item).map(|s| s.as_str()) else {
+@@ -284,7 +285,7 @@ fn python<'a>(
+             if (i == 0 || modules.resolve(&f.path, name).is_some())
+                 && !name.trim_matches('.').is_empty()
+             {
+-                specs.insert(name.to_owned());
++                specs.record(f, name, offset);
+             }
+             let alias = item[name.len()..].trim().strip_prefix("as ").and_then(|s| {
+                 re!(r"^[A-Za-z_]\w*")
+@@ -301,7 +302,7 @@ fn python<'a>(
+                 name,
+                 Some(if alias.is_some() { name } else { first }),
+                 "",
+-                module_scope(c.get(0).unwrap().start()),
++                module_scope(offset),
+             );
+         }
+     }
+@@ -309,7 +310,7 @@ fn python<'a>(
+         let parent = modules.resolve(&f.path, module);
+         let relative = module.trim_matches('.').is_empty();
+         if !relative {
+-            specs.insert(module.into());
++            specs.record(f, module, offset);
+         }
+         for item in items
+             .lines()
+@@ -335,7 +336,7 @@ fn python<'a>(
+             }
+             let resolved_child = modules.resolve(&f.path, &child).is_some();
+             if relative || !module.contains('.') || (resolved_child && parent.is_some()) {
+-                specs.insert(child.clone());
++                specs.record(f, &child, offset);
+             }
+             let submodule =
+                 (resolved_child || modules.python_module_exists(&child)).then_some(child.as_str());
+@@ -363,14 +364,15 @@ fn python<'a>(
+         }) {
+             continue;
+         }
++        let Some(callee) = c.get(1) else { continue };
+         if let Some(lit) = re!(r#"^["']([^"']+)["']"#).captures(&c[3]) {
+-            specs.insert(lit[1].trim().to_owned());
++            specs.record(f, lit[1].trim(), callee.start());
+         }
+         if let Some(spec) =
+             routes::expression(&c[3], constants.get_or_init(|| routes::constants(content)))
+         {
+             if !spec.trim().is_empty() {
+-                specs.insert(spec.trim().to_owned());
++                specs.record(f, spec.trim(), callee.start());
+             }
+         }
+     }
+@@ -433,6 +435,22 @@ pub(super) fn template_bindings<'a>(
+ pub(super) struct ImportSpecs {
+     names: BTreeSet<String>,
+     lines: HashMap<String, usize>,
++    deferred: HashMap<String, crate::syntax::import_context::Site>,
++}
++
++impl ImportSpecs {
++    // Keep the first deferred site only if every occurrence of this
++    // specifier is deferred. An earlier static import also vetoes the label.
++    fn record(&mut self, f: &File, name: &str, offset: usize) {
++        let first = self.names.insert(name.to_owned());
++        if let Some(site) = f.deferred_imports.get(&offset) {
++            if first {
++                self.deferred.insert(name.to_owned(), *site);
++            }
++        } else {
++            self.deferred.remove(name);
++        }
++    }
+ }
+ 
+ pub(super) fn declarations<'a>(
+@@ -447,8 +465,9 @@ pub(super) fn declarations<'a>(
+         .then(|| crate::syntax::call_sites::filtered(f, content))
+         .flatten();
+     let content = code.as_deref().unwrap_or(content);
+-    let mut specs = BTreeSet::<String>::new();
+-    let mut import_lines = HashMap::new();
++    let mut imports_found = ImportSpecs::default();
++    let specs = &mut imports_found.names;
++    let import_lines = &mut imports_found.lines;
+     let mut bindings = Bindings::new();
+     let mut bind_at = |local: &str,
+                        spec: &str,
+@@ -664,7 +683,11 @@ pub(super) fn declarations<'a>(
+         | "mts" | "cts" => {
+             for line in lines.filter(|line| line.contains("import") || line.contains("require")) {
+                 if let Some(c)=re!(r#"^\s*import\s+.*?\s+from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#).captures(line){
+-                    for m in c.iter().skip(1).flatten(){specs.insert(m.as_str().trim().to_owned());}
++                    // The match is a subslice of a line of this same input.
++                    let offset = c[0].as_ptr() as usize - content.as_ptr() as usize;
++                    for m in c.iter().skip(1).flatten() {
++                        imports_found.record(f, m.as_str().trim(), offset);
++                    }
+                 }
+             }
+             // Bind static async loaders for template consumers. Router
+@@ -737,7 +760,7 @@ pub(super) fn declarations<'a>(
+                     routes::expression(arg, values.get_or_init(|| routes::constants(content)))
+                 {
+                     if !value.trim().is_empty() {
+-                        specs.insert(value.trim().to_owned());
++                        imports_found.record(f, value.trim(), call.start());
+                         if let Some(items) = destructured.get(&call.start()) {
+                             for item in items.as_str().split(',') {
+                                 let (member, local) = names(item);
+@@ -812,10 +835,14 @@ pub(super) fn declarations<'a>(
+                 }
+             }
+         }
+-        "py" | "pyi" => python(f, content, &mut specs, modules, &mut bindings),
+-        _ if f.language == "Python" => {
+-            python(f, content, &mut BTreeSet::new(), modules, &mut bindings)
+-        }
++        "py" | "pyi" => python(f, content, &mut imports_found, modules, &mut bindings),
++        _ if f.language == "Python" => python(
++            f,
++            content,
++            &mut ImportSpecs::default(),
++            modules,
++            &mut bindings,
++        ),
+         "kt" | "kts" => {
+             // IMPORTS is file-oriented. A Kotlin function can instead be
+             // declared at package scope in a differently named .kt file,
+@@ -901,15 +928,7 @@ pub(super) fn declarations<'a>(
+                 "ml" | "mli" => re!(r"^\s*open\s+([A-Za-z0-9_.]+)"),
+                 "rb" => re!(r#"^\s*require(?:_relative)?\s+['"]([^'"]+)['"]"#),
+                 "rs" => rust_use_pattern(),
+-                _ => {
+-                    return (
+-                        bindings,
+-                        ImportSpecs {
+-                            names: specs,
+-                            lines: import_lines,
+-                        },
+-                    )
+-                }
++                _ => return (bindings, imports_found),
+             };
+             for line in lines {
+                 if let Some(c) = re.captures(line) {
+@@ -918,13 +937,7 @@ pub(super) fn declarations<'a>(
+             }
+         }
+     }
+-    (
+-        bindings,
+-        ImportSpecs {
+-            names: specs,
+-            lines: import_lines,
+-        },
+-    )
++    (bindings, imports_found)
+ }
+ 
+ // A PHP include names a file by a string literal, optionally after
+@@ -1108,6 +1121,22 @@ pub(super) fn emit_specs(
+     emit: &mut dyn FnMut(Relation),
+ ) {
+     let ext = extension(&f.path).to_ascii_lowercase();
++    // Several spellings can resolve to one file. The stream coalesces
++    // identical endpoints, so an eager spelling must veto the marker before
++    // the first relation for that pair leaves the engine.
++    let mut eager = HashSet::new();
++    if !specs.deferred.is_empty() {
++        for name in specs
++            .names
++            .iter()
++            .filter(|name| !specs.deferred.contains_key(*name))
++            .chain(&f.script_sources)
++        {
++            if let Some((i, ..)) = modules.resolve(&f.path, name) {
++                eager.insert(i);
++            }
++        }
++    }
+     let mut usings = BTreeSet::new();
+     if ext == "cs" {
+         usings.extend(modules.type_imports.csharp_usings(&f.path));
+@@ -1208,6 +1237,17 @@ pub(super) fn emit_specs(
+         let line = specs.lines.get(spec).copied().unwrap_or(0);
+         r.evidence
+             .push(Evidence::new(kind, &f.path, line, line, spec));
++        if let Some((i, ..)) = found {
++            if let Some(site) = specs.deferred.get(spec).filter(|_| !eager.contains(&i)) {
++                r.evidence.push(Evidence::new(
++                    "breakable_import",
++                    &f.path,
++                    site.line,
++                    site.line,
++                    site.reason,
++                ));
++            }
++        }
+         emit(r);
+     }
+ }
+diff --git a/rust/graph-core/src/lib.rs b/rust/graph-core/src/lib.rs
+index 3d726baf4..bc256ea03 100644
+--- a/rust/graph-core/src/lib.rs
++++ b/rust/graph-core/src/lib.rs
+@@ -129,6 +129,7 @@ fn apply_declarations(
+     f.solidity = parsed.solidity;
+     f.failures.extend(parsed.failures);
+     if !syntax_only {
++        f.deferred_imports = parsed.deferred_imports;
+         f.module_sites = parsed.module_sites;
+         f.legacy = parsed.legacy;
+         syntax::js_scopes::check_truncation(f);
+@@ -180,12 +181,13 @@ fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool,
+                             f.cached = false;
+                             continue;
+                         }
+-                        // Keep cached declarations. Recover only the call-site
+-                        // information that is absent from private symbol rows.
++                        // Keep cached declarations. Recover call and import
++                        // sites that are absent from private symbol rows.
+                         if !syntax_only {
+                             if scip_sites && syntax::call_sites::needs_validation(&f.language) {
+                                 let parsed = syntax::parse_for_sites(f);
+                                 f.call_exclusions = parsed.call_exclusions;
++                                f.deferred_imports = parsed.deferred_imports;
+                                 f.module_sites = parsed.module_sites;
+                                 f.failures.extend(parsed.failures);
+                             } else {
+@@ -200,6 +202,9 @@ fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool,
+                                     f.call_exclusions = syntax::call_sites::Exclusions::Native(
+                                         state.exclusions.clone(),
+                                     );
++                                    if f.language == "Python" {
++                                        syntax::call_sites::restore(f, full);
++                                    }
+                                 } else {
+                                     syntax::call_sites::restore(f, full);
+                                 }
+diff --git a/rust/graph-core/src/model.rs b/rust/graph-core/src/model.rs
+index dc292181d..c41353cf4 100644
+--- a/rust/graph-core/src/model.rs
++++ b/rust/graph-core/src/model.rs
+@@ -78,6 +78,7 @@ pub struct Diagnostic {
+ #[derive(Default, Debug)]
+ pub struct Parsed {
+     pub legacy: Option<Box<crate::legacy::References>>,
++    pub(crate) deferred_imports: crate::syntax::import_context::Deferred,
+     pub call_exclusions: crate::syntax::call_sites::Exclusions,
+     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
+     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
+@@ -165,6 +166,8 @@ pub struct File {
+     #[serde(skip)]
+     pub content: Vec<u8>,
+     #[serde(skip)]
++    pub(crate) deferred_imports: crate::syntax::import_context::Deferred,
++    #[serde(skip)]
+     pub legacy: Option<Box<crate::legacy::References>>,
+     #[serde(skip)]
+     pub call_exclusions: crate::syntax::call_sites::Exclusions,
+diff --git a/rust/graph-core/src/syntax.rs b/rust/graph-core/src/syntax.rs
+index 5802fdf90..745f320ca 100644
+--- a/rust/graph-core/src/syntax.rs
++++ b/rust/graph-core/src/syntax.rs
+@@ -19,6 +19,7 @@ mod go_gap;
+ pub(crate) mod go_values;
+ mod groovy;
+ mod hcl;
++pub(crate) mod import_context;
+ mod js_parameters;
+ pub(crate) mod kotlin_members;
+ mod parameters;
+@@ -698,7 +699,10 @@ fn parse_tree(
+     let tsx = path.to_ascii_lowercase().ends_with(".tsx");
+     let (lang, grammar) = grammar_for(language, path, flow, tsx)
+         .unwrap_or_else(|| unreachable!("unexpected language {language}"));
+-    if mode == ParseMode::Exclusions && !call_sites::needed(lang, src) {
++    if mode == ParseMode::Exclusions
++        && !call_sites::needed(lang, src)
++        && !import_context::supported(lang)
++    {
+         return Parsed::default();
+     }
+     if lang == Language::Sql {
+@@ -869,6 +873,27 @@ fn parse_masked(
+         if pass < 4 && lang == Language::Kotlin && mask::kotlin_lost(root, masked.to_mut()) {
+             continue;
+         }
++        // TypeScript's declaration mask can hide a real loader followed by
++        // a property access, e.g. import("./part").then(...). Only the
++        // original tree can establish the scope of such a call.
++        parsed.deferred_imports = if lang == Language::TypeScript && *masked != *src {
++            match parser.parse(src) {
++                Some(raw) => {
++                    let original = unsafe { ts_tree_root_node(raw.0) };
++                    import_context::collect(original, src, lang)
++                }
++                None => {
++                    parsed.failures.push(diagnostic(
++                        path,
++                        "E_PARSE_TIMEOUT",
++                        "tree-sitter parse exceeded 5s while recovering import sites".into(),
++                    ));
++                    import_context::collect(root, src, lang)
++                }
++            }
++        } else {
++            import_context::collect(root, src, lang)
++        };
+         if let ParseMode::Scip { cached } = mode {
+             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
+             if cached {
+diff --git a/rust/graph-core/src/syntax/call_sites.rs b/rust/graph-core/src/syntax/call_sites.rs
+index a32d8b2bb..afd2767c5 100644
+--- a/rust/graph-core/src/syntax/call_sites.rs
++++ b/rust/graph-core/src/syntax/call_sites.rs
+@@ -550,13 +550,18 @@ fn go_scope_end(n: Node) -> Option<usize> {
+ pub(crate) fn restore(f: &mut File, full: bool) {
+     let parsed = match f.language.as_str() {
+         "C" if full => c_family::parse(f),
+-        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" | "Ruby" | "OCaml" => {
++        // The inline script and its language come from the component view.
++        // The cached file still contains the original markup at this point.
++        "Vue" => crate::parse(f),
++        "Python" | "JavaScript" | "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript"
++        | "Go" | "Ruby" | "OCaml" => {
+             parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
+         }
+         _ => return,
+     };
+     f.call_exclusions = parsed.call_exclusions;
+-    // The host already owns cached diagnostics. Restore only the skip ranges.
++    f.deferred_imports = parsed.deferred_imports;
++    // The host already owns cached diagnostics. Restore only transient syntax facts.
+ }
+ 
+ pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
+diff --git a/rust/graph-core/src/syntax/import_context.rs b/rust/graph-core/src/syntax/import_context.rs
+new file mode 100644
+index 000000000..e2c7913fd
+--- /dev/null
++++ b/rust/graph-core/src/syntax/import_context.rs
+@@ -0,0 +1,178 @@
++//! Import context is syntax, independent of whether a module resolves.
++//! Match the resolver's existing sites by byte offset, before deduplication.
++use super::{js_scopes::Scan, ts_node_start_point, Language, Node};
++use std::collections::BTreeMap;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) struct Site {
++    pub reason: &'static str,
++    pub line: usize,
++}
++
++pub(crate) type Deferred = BTreeMap<usize, Site>;
++
++pub(super) fn supported(lang: Language) -> bool {
++    matches!(
++        lang,
++        Language::Python | Language::JavaScript | Language::TypeScript
++    )
++}
++
++fn type_checking(mut condition: Node, src: &[u8]) -> bool {
++    while condition.ty() == b"parenthesized_expression" {
++        let Some(inner) = condition
++            .children()
++            .into_iter()
++            .find(|n| n.ty() != b"comment")
++        else {
++            return false;
++        };
++        condition = inner;
++    }
++    match condition.ty() {
++        b"identifier" => condition.text(src) == b"TYPE_CHECKING",
++        b"attribute" => {
++            condition.field(b"object").is_some_and(|n| {
++                n.ty() == b"identifier" && matches!(n.text(src), b"typing" | b"typing_extensions")
++            }) && condition
++                .field(b"attribute")
++                .is_some_and(|n| n.text(src) == b"TYPE_CHECKING")
++        }
++        _ => false,
++    }
++}
++
++// The resolver already recognizes Python loader aliases and evaluates
++// loader arguments. Capture the call's position, never guess its target.
++fn loader(node: Node, src: &[u8], shadowed: impl FnOnce() -> bool) -> bool {
++    let Some(function) = node.field(b"function") else {
++        return false;
++    };
++    match (node.ty(), function.ty()) {
++        (b"call_expression", b"import") => true,
++        (b"call_expression", b"identifier") => function.text(src) == b"require" && !shadowed(),
++        (b"call", b"identifier") => true,
++        (b"call", b"attribute") => function
++            .field(b"attribute")
++            .is_some_and(|n| n.text(src) == b"import_module"),
++        _ => false,
++    }
++}
++
++pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Deferred {
++    let mut sites = Deferred::new();
++    if !supported(lang) {
++        return sites;
++    }
++    let python = lang == Language::Python;
++    let mut shadows = None;
++    let mut stack = vec![(root, None)];
++    while let Some((node, scope)) = stack.pop() {
++        if let Some(reason) = scope {
++            let statement =
++                python && matches!(node.ty(), b"import_statement" | b"import_from_statement");
++            if statement
++                || matches!(node.ty(), b"call_expression" | b"call")
++                    && loader(node, src, || {
++                        let ranges = shadows.get_or_insert_with(|| {
++                            Scan::module_facts_from_tree(root, src)
++                                .bindings
++                                .into_iter()
++                                .filter_map(|(name, span)| (name == "require").then_some(span))
++                                .collect::<Vec<_>>()
++                        });
++                        ranges.iter().any(|r| r.contains(&node.start()))
++                    })
++            {
++                let point = unsafe { ts_node_start_point(node) };
++                // Python import statements are scanned from the beginning
++                // of the line, calls from the start of the callee.
++                let at = if statement {
++                    node.start() - point.column as usize
++                } else {
++                    node.start()
++                };
++                sites.insert(
++                    at,
++                    Site {
++                        reason,
++                        line: point.row as usize + 1,
++                    },
++                );
++            }
++        }
++        // Only the positive suite is guarded. Decorators and Python default
++        // arguments execute in the enclosing scope, outside the function body.
++        let deferred = match node.ty() {
++            b"function_definition"
++            | b"function"
++            | b"function_declaration"
++            | b"function_expression"
++            | b"generator_function"
++            | b"generator_function_declaration"
++            | b"method_definition"
++            | b"lambda"
++            | b"arrow_function" => node.field(b"body").map(|body| (body.start(), "function")),
++            b"if_statement" | b"elif_clause"
++                if python
++                    && node
++                        .field(b"condition")
++                        .is_some_and(|n| type_checking(n, src)) =>
++            {
++                node.field(b"consequence")
++                    .map(|body| (body.start(), "TYPE_CHECKING"))
++            }
++            _ => None,
++        };
++        for child in node.children() {
++            let next = deferred
++                .filter(|(start, _)| *start == child.start())
++                .map(|(_, reason)| reason)
++                .or(scope);
++            stack.push((child, next));
++        }
++    }
++    sites
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::model::File;
++
++    #[test]
++    fn import_sites_survive_cached_declaration_recovery() {
++        for (path, language, source) in [
++            (
++                "src.py",
++                "Python",
++                "if TYPE_CHECKING:\n    from . import item\n",
++            ),
++            (
++                "src.js",
++                "JavaScript",
++                "const load = () => require('./item');",
++            ),
++            (
++                "src.ts",
++                "TypeScript",
++                "function load() { return import('./item').then(pick); }",
++            ),
++            (
++                "src.vue",
++                "Vue",
++                "<script setup>\nconst load = () => import('./item');\n</script>",
++            ),
++        ] {
++            let mut file = File {
++                path: path.into(),
++                language: language.into(),
++                content: source.as_bytes().to_vec(),
++                ..Default::default()
++            };
++            let cold = crate::parse(&file).deferred_imports;
++            assert_eq!(cold.len(), 1, "{path}");
++            crate::syntax::call_sites::restore(&mut file, true);
++            assert_eq!(cold, file.deferred_imports, "{path}");
++        }
++    }
++}
+diff --git a/rust/graph-core/src/syntax/js_scopes.rs b/rust/graph-core/src/syntax/js_scopes.rs
+index d23ca8b68..d6abb2536 100644
+--- a/rust/graph-core/src/syntax/js_scopes.rs
++++ b/rust/graph-core/src/syntax/js_scopes.rs
+@@ -1761,8 +1761,15 @@ impl Scan {
+             failures.push(d);
+             return None;
+         };
+-        let root = unsafe { ts_tree_root_node(tree.0) };
+-        let src = &file.content;
++        Some(Self::module_facts_from_tree(
++            unsafe { ts_tree_root_node(tree.0) },
++            &file.content,
++        ))
++    }
++
++    // A loader site can check the same lexical bindings while the original
++    // tree is still available, without reparsing the file.
++    pub(super) fn module_facts_from_tree(root: Node, src: &[u8]) -> ModuleFacts {
+         let mut facts = ModuleFacts {
+             module: root
+                 .children()
+@@ -1962,7 +1969,7 @@ impl Scan {
+         facts.globals.sort_unstable_by_key(|r| r.start);
+         facts.hidden.sort_unstable_by_key(|r| r.start);
+         facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);
+-        Some(facts)
++        facts
+     }
+ 
+     // The scope walk and lazily resolved spec exports must see the same
