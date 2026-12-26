@@ -1,0 +1,66 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "5bfa9fc63af7",
+  "strategy": "manual-commit",
+  "branch": "rfd/reference-positions",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "bench/scip/README.md",
+    "bench/scip/compare.py",
+    "bench/scip/integrated.md",
+    "bench/scip/large.py",
+    "bench/scip/profile.md",
+    "bench/scip/sample_memory.py",
+    "bench/scip/test_compare.py",
+    "docs/adr/0006-reference-positions.md",
+    "docs/snapshot-format.md",
+    "internal/cli/scip_sites_test.go",
+    "internal/sem/compact_snapshot.go",
+    "internal/sem/provider.go",
+    "internal/sem/provider_parallel.go",
+    "internal/sem/rust_provider.go",
+    "internal/sem/scip_sites.go",
+    "internal/sem/scip_sites_test.go",
+    "rust/graph-core/src/edges/call_forms.rs",
+    "rust/graph-core/src/edges/fsharp/application.rs",
+    "rust/graph-core/src/edges/shell.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/5b/fa9fc63af7/0/metadata.json",
+      "transcript": "/5b/fa9fc63af7/0/full.jsonl",
+      "compact_transcript": "/5b/fa9fc63af7/0/transcript.jsonl",
+      "content_hash": "/5b/fa9fc63af7/0/content_hash.txt",
+      "prompt": "/5b/fa9fc63af7/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2332,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1359118,
+    "output_tokens": 532,
+    "api_call_count": 8,
+    "subagent_tokens": {
+      "input_tokens": 24979,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 3823553,
+      "output_tokens": 6597,
+      "api_call_count": 53
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1378,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1378,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

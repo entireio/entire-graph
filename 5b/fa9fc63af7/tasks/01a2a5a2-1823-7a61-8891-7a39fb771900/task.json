@@ -1,0 +1,23 @@
+{
+  "tool_use_id": "01a2a5a2-1823-7a61-8891-7a39fb771900",
+  "agent_id": "01a2a5a2-1823-7a61-8891-7a39fb771900",
+  "files": [
+    "docs/adr/0006-reference-positions.md",
+    "internal/sem/provider.go",
+    "internal/sem/provider_parallel.go",
+    "internal/sem/rust_provider.go",
+    "internal/sem/scip_sites.go",
+    "internal/cli/scip_sites_test.go",
+    "internal/sem/compact_snapshot.go",
+    "internal/sem/scip_sites_test.go",
+    "docs/snapshot-format.md"
+  ],
+  "token_usage": {
+    "input_tokens": 1479941,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 114381313,
+    "output_tokens": 137915,
+    "api_call_count": 839
+  },
+  "completed_at": "2026-12-24T19:54:03.62529-08:00"
+}
