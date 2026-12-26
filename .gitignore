@@ -8,12 +8,11 @@ __pycache__/
 # Per-run benchmark reports are local-only working data, not version-controlled.
 /bench/results/
 
-# Claude Code checks out nested worktrees of this repo here. They are untracked
-# copies of the repository itself, so leaving them visible makes the tree look
-# dirty to tools that gate on a clean worktree.
+# Keep nested Claude Code and Entire worktrees out of git status so they
+# don't make a clean checkout appear dirty.
 .claude/worktrees/
+.entire/worktrees/
 
 /standalone-graph
 /standalone-graph.exe
 /entire-graph.exe
-.entire/worktrees/
