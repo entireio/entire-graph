@@ -319,6 +319,9 @@ func TestStatsCodexShellOutputNotPriced(t *testing.T) {
 		"entire graph query --repo . --query x; cat README.md 1>&2 2>err.txt",
 		"entire graph query --query a; true | entire graph query --query b",
 		"entire graph query x; cd ~ && cd -",
+		"entire graph query --query x; cd /tmp; \"cd\" -",
+		"entire graph query --repo . --query x; env true --version",
+		"entire graph query --repo . --query x; ./true",
 		"entire graph query --repo . --query x; cat README.md >/dev/stdout",
 		"entire graph query --repo . --query x; sed -n p README.md >/dev/stderr",
 	} {
