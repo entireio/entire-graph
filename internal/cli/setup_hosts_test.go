@@ -155,10 +155,21 @@ func TestSetupHostRejectsInvalidRequests(t *testing.T) {
 			t.Errorf("%v: got %v, want %q", tc.args, err, tc.want)
 		}
 	}
+	opts := Options{Env: EntireEnv{RepoRoot: home}}
+	standard := Run(t.Context(), opts, []string{"setup"})
+	if standard == nil || !strings.Contains(standard.Error(), "home folder ("+home+")") ||
+		!strings.Contains(standard.Error(), "run setup inside a project, or supply --repo") {
+		t.Fatalf("implicit home setup: %v", standard)
+	}
 	for _, action := range []string{"install", "uninstall"} {
-		err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: home}}, []string{"setup", action, "codex"})
-		if err == nil || !strings.Contains(err.Error(), "home folder") {
-			t.Errorf("implicit home %s: %v", action, err)
+		err := Run(t.Context(), opts, []string{"setup", action, "codex"})
+		if err == nil || err.Error() != standard.Error() {
+			t.Errorf("implicit home %s: got %v, want %v", action, err, standard)
+		}
+		err = Run(t.Context(), opts, []string{"setup", action, "codex", "--repo", repo, "two words", "bad\narg"})
+		if err == nil || !strings.Contains(err.Error(), `unexpected arguments: ["two words" "bad\narg"]`) ||
+			!strings.Contains(err.Error(), "usage: entire graph setup "+action+" <host> [--repo path] [--dry-run]") {
+			t.Errorf("extra arguments for %s: %v", action, err)
 		}
 	}
 	if len(hostTree(t, repo)) != 1 || len(hostTree(t, home)) != 1 {

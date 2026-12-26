@@ -56,7 +56,7 @@ func (o hostOwnership) annotation() string {
 }
 
 func (o hostOwnership) valid() bool {
-	if o.Version != 1 || !slices.Contains(Hosts(), o.Host) {
+	if o.Version != 1 || o.Host == "" {
 		return false
 	}
 	switch o.Pointer {
@@ -277,7 +277,11 @@ func SetupHost(repo, host string, opts HostOptions) ([]HostChange, error) {
 			return nil, err
 		}
 	}
-	if opts.Uninstall && owner.Host != host {
+	// Only the requested, supported host can reuse or release this pointer.
+	if owner.Host != "" && owner.Host != host {
+		return nil, fmt.Errorf("AGENTS.md is already owned by another host")
+	}
+	if opts.Uninstall && owner.Host == "" {
 		return nil, nil
 	}
 	dir, err := hostDirectory(root)

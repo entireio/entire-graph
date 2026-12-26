@@ -351,7 +351,8 @@ If installation added Graph to a generated Brain guide, uninstall restores
 the original guide. It removes a newly created file or directory only when
 no foreign content remains. A subsequent standard setup replaces the
 annotated block and takes over the shared instructions. Without a live
-ownership comment, named uninstall leaves the files alone.
+ownership comment, named uninstall leaves the files alone. If another host
+owns the live block, installation and removal both stop without writing.
 
 Both actions refuse linked targets. Use standard setup to migrate legacy
 blocks. A named install needs a complete generated guide if one already

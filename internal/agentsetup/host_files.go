@@ -20,7 +20,7 @@ func hostDirectory(root *os.Root) (os.FileInfo, error) {
 		return nil, err
 	}
 	if !dir.IsDir() {
-		return nil, fmt.Errorf(".entire must be a directory, not a link")
+		return nil, fmt.Errorf(".entire must be a directory")
 	}
 	return dir, nil
 }
@@ -31,7 +31,7 @@ func readHostFile(root *os.Root, name string) ([]byte, os.FileInfo, error) {
 		return nil, nil, err
 	}
 	if info != nil && !info.Mode().IsRegular() {
-		return nil, nil, fmt.Errorf("%s must be a regular file, not a link", name)
+		return nil, nil, fmt.Errorf("%s must be a regular file", name)
 	}
 	if err := ensureContainedInRepo(root, name, name, false, ".entire"); err != nil {
 		return nil, nil, err

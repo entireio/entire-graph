@@ -13,9 +13,17 @@ import (
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/agentsetup"
+	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
 const agentGuide = agentsetup.GraphGuide
+
+func setupRootError(skippedHome string) error {
+	if skippedHome != "" {
+		return fmt.Errorf("the nearest repository is your home folder (%s), which setup never takes as the repository unless --repo names it; run setup inside a project, or supply --repo", termsafe.Line(skippedHome))
+	}
+	return fmt.Errorf("outside a repository; supply --repo")
+}
 
 func graphAgentCommand(ctx context.Context, opts Options, args []string, install bool) error {
 	fs := flag.NewFlagSet("agent instructions", flag.ContinueOnError)
@@ -52,11 +60,8 @@ func graphAgentCommand(ctx context.Context, opts Options, args []string, install
 	}
 	render := func() (string, error) { return agentsetup.Preview(root, "graph", agentsetup.Options{Mode: mode}) }
 	if install {
-		if root == "" && skippedHome != "" {
-			return fmt.Errorf("the nearest repository is your home folder (%s), which setup never takes as the repository unless --repo names it; run setup inside a project, or supply --repo", skippedHome)
-		}
 		if root == "" {
-			return fmt.Errorf("outside a repository; supply --repo")
+			return setupRootError(skippedHome)
 		}
 		// Name both roots when this one sits inside another repository. Writing
 		// the guide into a nested clone is silent and looks like success, and the

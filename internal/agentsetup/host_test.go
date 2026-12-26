@@ -328,6 +328,48 @@ func TestHostOwnershipPreflight(t *testing.T) {
 	}
 }
 
+func TestHostOwnershipRefusesAnotherOwner(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	owner := hostOwnership{Version: 1, Host: "other", Pointer: createFile, Guide: shareGuide}
+	block := strings.Replace(Pointer, agentPointerBegin, agentPointerBegin+owner.annotation(), 1)
+	writeFileForTest(t, filepath.Join(repo, "AGENTS.md"), block)
+	guide, _ := graphRender()
+	mkdirAllForTest(t, filepath.Join(repo, ".entire"))
+	writeFileForTest(t, filepath.Join(repo, Path), guide)
+	before := statAllForTest(t, repo, []string{Path, "AGENTS.md"})
+	for _, opts := range []HostOptions{{}, {DryRun: true}, {Uninstall: true}, {Uninstall: true, DryRun: true}} {
+		changes, err := SetupHost(repo, "codex", opts)
+		if err == nil || !strings.Contains(err.Error(), "AGENTS.md is already owned by another host") || len(changes) != 0 {
+			t.Errorf("%+v: got %v, %v", opts, changes, err)
+		}
+	}
+	requireSameInodes(t, repo, before)
+	if string(hostBytes(t, repo, "AGENTS.md")) != block || string(hostBytes(t, repo, Path)) != guide {
+		t.Fatal("changed another host's instructions")
+	}
+}
+
+func TestHostOwnershipRefusesWrongFileTypes(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{".entire", "AGENTS.md", Path} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			path := filepath.Join(repo, name)
+			want := name + " must be a regular file"
+			if name == ".entire" {
+				writeFileForTest(t, path, "local file")
+				want = ".entire must be a directory"
+			} else {
+				mkdirAllForTest(t, path)
+			}
+			if _, err := SetupHost(repo, "codex", HostOptions{}); err == nil || err.Error() != want {
+				t.Errorf("got %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestHostOwnershipRefusesAliases(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"AGENTS.md", Path, ".entire"} {

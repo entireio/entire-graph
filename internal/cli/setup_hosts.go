@@ -33,8 +33,9 @@ func runHostSetup(ctx context.Context, opts Options, args []string) error {
 		}
 		return nil
 	}
+	const usage = "usage: entire graph setup %s <host> [--repo path] [--dry-run] (list hosts with 'entire graph setup detect')"
 	if len(args) < 2 || !slices.Contains(agentsetup.Hosts(), args[1]) {
-		return fmt.Errorf("usage: entire graph setup %s <host> [--repo path] [--dry-run] (list hosts with 'entire graph setup detect')", action)
+		return fmt.Errorf(usage, action)
 	}
 	host := args[1]
 	fs := flag.NewFlagSet("setup "+action, flag.ContinueOnError)
@@ -55,17 +56,14 @@ func runHostSetup(ctx context.Context, opts Options, args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("unexpected arguments")
+		return fmt.Errorf("unexpected arguments: %q\n"+usage, fs.Args(), action)
 	}
 	root, skippedHome, err := agentsetup.ResolveRoot(repo, opts.Env.RepoRoot)
 	if err != nil {
 		return err
 	}
 	if root == "" {
-		if skippedHome != "" {
-			return fmt.Errorf("setup never selects your home folder implicitly; supply --repo")
-		}
-		return fmt.Errorf("outside a repository; supply --repo")
+		return setupRootError(skippedHome)
 	}
 	label := action + " " + host
 	if *dryRun {

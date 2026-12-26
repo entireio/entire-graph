@@ -25,12 +25,7 @@ func warnf(w io.Writer, format string, args ...any) {
 // caller's. For sites whose message carries its own multi-line layout, which
 // warnf's single-line neutralization would flatten.
 func warnPrefix(w io.Writer, prefix string) string {
-	// Run wraps stderr for cancellation. Check the underlying file for color
-	// support while keeping the actual write on the cancellable writer.
-	if wrapped, ok := w.(*contextChunkWriter); ok {
-		w = wrapped.Unwrap()
-	}
-	if sem.ShouldUseColor(w) {
+	if sem.ShouldUseColor(unwrapWriter(w)) {
 		return "\x1b[33m" + prefix + "\x1b[0m" // palette.Warning (yellow)
 	}
 	return prefix
