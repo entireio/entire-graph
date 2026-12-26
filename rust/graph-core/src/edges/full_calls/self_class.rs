@@ -33,6 +33,14 @@ pub(super) struct Classes<'a> {
     class_methods: HashSet<&'a str>,
     /// Instance method ID to the names it calls through `self.class`.
     calls: HashMap<&'a str, Vec<String>>,
+    /// Class names, without their scope, whose every class method is unknown.
+    unknown: HashSet<String>,
+    /// (class name, method name) of class methods that are unknown.
+    unknown_methods: HashSet<(String, String)>,
+    /// Lexical paths whose ancestors may supply a constant.
+    ancestored: HashSet<String>,
+    /// A Ruby file has no syntax tree, so any class may be reopened there.
+    blind: bool,
 }
 
 fn join(namespace: &str, name: &str) -> String {
@@ -75,6 +83,14 @@ impl<'a> Classes<'a> {
             }
         }
         self.namespaces.extend(facts.namespaces);
+        self.ancestored.extend(facts.ancestored);
+        self.blind |= facts.blind;
+        for (class, method) in facts.unknown {
+            match method {
+                Some(method) => self.unknown_methods.insert((class, method)),
+                None => self.unknown.insert(class),
+            };
+        }
         self.class_methods
             .extend(facts.class_methods.iter().filter_map(|m| find(m, "method")));
         for (method, name) in facts.class_calls {
@@ -84,8 +100,22 @@ impl<'a> Classes<'a> {
         }
     }
 
+    /// Whether the class method `name` of the class at `path` may be defined,
+    /// changed or hidden where the syntax tree cannot place it.
+    fn uncertain(&self, path: &str, name: &str) -> bool {
+        let leaf = path.rsplit("::").next().unwrap_or(path);
+        self.blind
+            || self.unplaced.contains(leaf)
+            || self.unknown.contains(leaf)
+            || self
+                .unknown_methods
+                .contains(&(leaf.to_owned(), name.to_owned()))
+    }
+
     /// Ruby's lexical constant lookup for a superclass: the first enclosing
     /// namespace, innermost first, that knows the spelling's first segment.
+    /// The top level comes after the innermost namespace's ancestors, so a
+    /// namespace that may have ancestors leaves a top-level match unknown.
     fn resolve(&self, outer: &str, spelling: &str) -> Option<&str> {
         let leaf = spelling.rsplit("::").next()?;
         if self.unplaced.contains(leaf) {
@@ -99,6 +129,9 @@ impl<'a> Classes<'a> {
             let mut namespace = Some(outer);
             loop {
                 let scope = namespace?;
+                if scope.is_empty() && !outer.is_empty() && self.ancestored.contains(outer) {
+                    return None;
+                }
                 if self.namespaces.contains(&join(scope, first)) {
                     break join(scope, spelling);
                 }
@@ -142,7 +175,7 @@ impl Calls<'_> {
                 let Some(group) = ruby.groups.get(path) else {
                     break;
                 };
-                if group.prepended {
+                if group.prepended || ruby.uncertain(path, name) {
                     break;
                 }
                 let found: Vec<&Symbol> = self
@@ -202,6 +235,10 @@ mod tests {
     use super::*;
 
     fn calls(sources: &[(&str, &str)]) -> Vec<(String, String, f64, String)> {
+        calls_parsed(sources, true)
+    }
+
+    fn calls_parsed(sources: &[(&str, &str)], clean: bool) -> Vec<(String, String, f64, String)> {
         let files = sources
             .iter()
             .map(|&(path, text)| File {
@@ -218,7 +255,7 @@ mod tests {
             ..Default::default()
         };
         crate::populate_with_options(&mut inv, 1, false);
-        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(!clean || inv.failures.is_empty(), "{:?}", inv.failures);
         let line = |id: &str| {
             inv.files
                 .iter()
@@ -363,6 +400,41 @@ end
     }
 
     #[test]
+    fn a_broken_file_hides_the_classes_it_names() {
+        let base = "class Base\n  def self.limit\n    1\n  end\nend\n";
+        let client = "class Client < Base\n  def fetch\n    self.class.limit\n  end\nend\n";
+        let broken = "class Client\n  def self.limit\n    2\n  end\n  def (\nend\n";
+        let edges = calls(&[("base.rb", base), ("client.rb", client)]);
+        assert_eq!(targets(&edges, "Client.fetch"), ["Base.limit:2"]);
+        let edges = calls_parsed(
+            &[
+                ("base.rb", base),
+                ("client.rb", client),
+                ("broken.rb", broken),
+            ],
+            false,
+        );
+        assert!(targets(&edges, "Client.fetch").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn self_class_binds_in_a_parameter_default_and_through_a_top_level_superclass() {
+        // A default value is evaluated with the instance as self.
+        let code = "class Client\n  def self.limit\n    1\n  end\n  def fetch(n = self.class.limit)\n    n\n  end\nend\n";
+        let edges = calls(&[("client.rb", code)]);
+        assert_eq!(targets(&edges, "Client.fetch"), ["Client.limit:2"]);
+        // A module without ancestors leaves the top-level class as the superclass.
+        let top = "class Base\n  def self.timeout\n    1\n  end\nend\n";
+        let client = "module Api\n  class Client < Base\n    def fetch\n      self.class.timeout\n    end\n  end\nend\n";
+        let edges = calls(&[("top.rb", top), ("client.rb", client)]);
+        assert_eq!(targets(&edges, "Client.fetch"), ["Base.timeout:2"]);
+        // Other calls on the class constant leave its class methods known.
+        let used = "class Client < Base\n  def fetch\n    self.class.timeout\n  end\nend\nClient.new.fetch\nClient.timeout\n";
+        let edges = calls(&[("top.rb", top), ("client.rb", used)]);
+        assert_eq!(targets(&edges, "Client.fetch"), ["Base.timeout:2"]);
+    }
+
+    #[test]
     fn self_class_takes_the_last_definition_in_one_file() {
         let code =
             "class Client\n  def self.limit\n    1\n  end\n  def self.limit\n    2\n  end\n  \
@@ -433,6 +505,74 @@ end
             (
                 "instance_eval",
                 "class Other\n  def self.limit\n    1\n  end\n  def run(x)\n    x.instance_eval { self.class.limit }\n  end\nend\n",
+            ),
+            // A definition outside the class body replaces the class method.
+            (
+                "outside_def",
+                "class Base\n  def self.limit\n    1\n  end\nend\nclass Other < Base\n  def run\n    self.class.limit\n  end\nend\n\
+                 def Other.limit\n  2\nend\n",
+            ),
+            (
+                "outside_singleton",
+                "class Base\n  def self.limit\n    1\n  end\nend\nclass Other < Base\n  def run\n    self.class.limit\n  end\nend\n\
+                 class << Other\n  def limit\n    2\n  end\nend\n",
+            ),
+            (
+                "outside_class_eval",
+                "class Base\n  def self.limit\n    1\n  end\nend\nclass Other < Base\n  def run\n    self.class.limit\n  end\nend\n\
+                 Other.class_eval do\n  def self.limit\n    2\n  end\nend\n",
+            ),
+            // A call on the class constant can extend it like a bare one.
+            (
+                "constant_extend",
+                "class Base\n  def self.limit\n    1\n  end\nend\nclass Other < Base\n  Other.extend Limits\n  \
+                 def run\n    self.class.limit\n  end\nend\n",
+            ),
+            // A parenthesized qualified receiver names the class too.
+            (
+                "qualified_receiver",
+                "class Base\n  def self.limit\n    1\n  end\nend\nmodule Api\n  class Other < ::Base\n    \
+                 def (Api::Other).limit\n      2\n    end\n    def run\n      self.class.limit\n    end\n  end\nend\n",
+            ),
+            // A private class method raises on an explicit receiver.
+            (
+                "private_class_method",
+                "class Base\n  def self.limit\n    1\n  end\nend\nclass Other < Base\n  def self.limit\n    2\n  end\n  \
+                 private_class_method :limit\n  def run\n    self.class.limit\n  end\nend\n",
+            ),
+            (
+                "private_section",
+                "class Other\n  class << self\n    private\n    def limit\n      2\n    end\n  end\n  \
+                 def run\n    self.class.limit\n  end\nend\n",
+            ),
+            (
+                "private_def",
+                "class Other\n  class << self\n    private def limit\n      2\n    end\n  end\n  \
+                 def run\n    self.class.limit\n  end\nend\n",
+            ),
+            // A plain block in the class body keeps the class as self.
+            (
+                "block_extend",
+                "class Base\n  def self.limit\n    1\n  end\nend\nclass Other < Base\n  [1].each { extend Limits }\n  \
+                 def run\n    self.class.limit\n  end\nend\n",
+            ),
+            (
+                "block_definition",
+                "class Base\n  def self.limit\n    1\n  end\nend\nclass Other < Base\n  [1].each do\n    \
+                 def self.limit\n      2\n    end\n  end\n  def run\n    self.class.limit\n  end\nend\n",
+            ),
+            // The superclass of the enclosing class may supply `Base` before
+            // the top level does.
+            (
+                "ancestor_constant",
+                "class Base\n  def self.limit\n    1\n  end\nend\nclass Parent\n  class Base\n  end\nend\n\
+                 module Api\n  class Outer < Parent\n    class Other < Base\n      def run\n        self.class.limit\n      \
+                 end\n    end\n  end\nend\n",
+            ),
+            (
+                "included_constant",
+                "class Base\n  def self.limit\n    1\n  end\nend\nmodule Api\n  include Consts\n  \
+                 class Other < Base\n    def run\n      self.class.limit\n    end\n  end\nend\n",
             ),
         ] {
             let edges = calls(&[("other.rb", code)]);

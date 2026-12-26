@@ -41,14 +41,28 @@ pub(crate) struct Facts {
     /// (instance method start byte, method name) for each
     /// `self.class.<name>` call in an instance method declared in a class body.
     pub(crate) class_calls: Vec<(usize, String)>,
+    /// (class name without scope, method name) of class methods the tree
+    /// cannot place: defined or changed outside the class body or in one of
+    /// its blocks, private, or named in a file that does not parse. `None`
+    /// stands for every method of that class.
+    pub(crate) unknown: Vec<(String, Option<String>)>,
+    /// Lexical paths of classes and modules whose ancestors may supply a
+    /// constant: a class with a superclass, or a body that includes or
+    /// prepends a module.
+    pub(crate) ancestored: Vec<String>,
+    /// The file has no syntax tree at all, so nothing in it is known.
+    pub(crate) blind: bool,
 }
 
 #[derive(Clone, Copy)]
 enum Scope<'s> {
-    /// Directly in a class body: the class start and its name node text.
-    Class(usize, &'s [u8]),
+    /// Directly in a class body: the class start, its name node text and
+    /// the name without its scope.
+    Class(usize, &'s [u8], &'s [u8]),
     /// Directly in `class << self` of the class starting here.
-    Singleton(usize),
+    Singleton(usize, &'s [u8]),
+    /// In a block of a class body, where `self` is usually still the class.
+    ClassBlock(usize, &'s [u8]),
     /// Inside an instance method of a class, where `self.class` is that class.
     Instance(usize),
     /// Anywhere else, including where `self` is rebound.
@@ -72,6 +86,117 @@ const PLAIN: &[&[u8]] = &[
     b"require",
     b"require_relative",
 ];
+
+// Self calls in a class body that can define or replace a class method on
+// the class itself, ahead of the ones its body declares.
+const REDEFINES: &[&[u8]] = &[
+    b"define_singleton_method",
+    b"instance_eval",
+    b"instance_exec",
+    b"class_eval",
+    b"class_exec",
+    b"module_eval",
+    b"module_exec",
+    b"send",
+    b"__send__",
+    b"public_send",
+];
+
+// Calls on a class constant, such as `Client.extend Limits`, that can add,
+// replace or hide its class methods.
+const MUTATORS: &[&[u8]] = &[
+    b"extend",
+    b"include",
+    b"prepend",
+    b"define_singleton_method",
+    b"singleton_class",
+    b"instance_eval",
+    b"instance_exec",
+    b"class_eval",
+    b"class_exec",
+    b"module_eval",
+    b"module_exec",
+    b"send",
+    b"__send__",
+    b"public_send",
+    b"private_class_method",
+    b"public_class_method",
+];
+
+// The class a receiver names, without its scope: `Client` for `Client`,
+// `Api::Client`, `::Client` or `(Api::Client)`.
+fn named_class(node: Node, src: &[u8]) -> Option<String> {
+    let node = match node.ty() {
+        b"parenthesized_statements" => {
+            let mut inner = node.children().into_iter();
+            let first = inner.next()?;
+            inner.next().is_none().then_some(first)?
+        }
+        _ => node,
+    };
+    let leaf = match node.ty() {
+        b"constant" => node,
+        b"scope_resolution" => node.field(b"name")?,
+        _ => return None,
+    };
+    Some(String::from_utf8_lossy(leaf.text(src)).into_owned())
+}
+
+// The method names a visibility call such as `private_class_method :x` or
+// `private def x` affects; `None` when an argument is not a literal name.
+fn visibility_names(call: Node, src: &[u8]) -> Vec<Option<String>> {
+    let Some(arguments) = call.field(b"arguments") else {
+        return Vec::new();
+    };
+    arguments
+        .children()
+        .into_iter()
+        .map(|a| match a.ty() {
+            b"simple_symbol" => Some(
+                String::from_utf8_lossy(a.text(src))
+                    .trim_start_matches(':')
+                    .to_owned(),
+            ),
+            b"method" | b"singleton_method" => a
+                .field(b"name")
+                .map(|n| String::from_utf8_lossy(n.text(src)).into_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+// The methods `class << self` declares after a bare `private` or
+// `protected`, which an explicit receiver such as `self.class` cannot call.
+fn hidden_in_singleton(n: Node, src: &[u8]) -> Vec<String> {
+    let body = n.field(b"body").unwrap_or(n);
+    let mut hidden = false;
+    let mut out = Vec::new();
+    for statement in body.children() {
+        match statement.ty() {
+            b"identifier" => match statement.text(src) {
+                b"private" | b"protected" => hidden = true,
+                b"public" => hidden = false,
+                _ => {}
+            },
+            b"method" if hidden => out.extend(
+                statement
+                    .field(b"name")
+                    .map(|n| String::from_utf8_lossy(n.text(src)).into_owned()),
+            ),
+            _ => {}
+        }
+    }
+    out
+}
+
+// Whether a class or module body includes or prepends a module itself.
+fn mixes_in(n: Node, src: &[u8]) -> bool {
+    let body = n.field(b"body").unwrap_or(n);
+    body.children().into_iter().any(|statement| {
+        statement.ty() == b"call"
+            && matches!(self_call(statement, src), Some(b"include" | b"prepend"))
+    })
+}
 
 // `Struct` or `::Struct`.
 fn constant(node: Node, src: &[u8]) -> Option<&[u8]> {
@@ -141,16 +266,28 @@ fn class_call_name<'s>(call: Node, src: &'s [u8]) -> Option<&'s [u8]> {
     is_self_class.then(|| method.text(src))
 }
 
-/// A file that does not parse cleanly yields no facts, so no edge depends
-/// on a recovered tree.
+/// A file that does not parse cleanly yields no class facts, so no edge
+/// depends on a recovered tree. Every constant it names is unknown instead,
+/// since it may reopen that class.
 pub(crate) fn facts(src: &[u8]) -> Facts {
     let mut out = Facts::default();
     let mut parser = Parser::new(unsafe { tree_sitter_ruby() });
     let Some(tree) = parser.parse(src) else {
+        out.blind = true;
         return out;
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     if root.has_error() {
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            if n.ty() == b"constant" {
+                out.unknown
+                    .push((String::from_utf8_lossy(n.text(src)).into_owned(), None));
+            }
+            stack.extend(n.children());
+        }
+        out.unknown.sort_unstable();
+        out.unknown.dedup();
         return out;
     }
     // The flag marks the target of an assignment, which calls the setter.
@@ -176,6 +313,11 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                 out.namespaces.push(namespace.to_owned());
                 known = namespace.rsplit_once("::").map(|(parent, _)| parent);
             }
+            if let Some(namespace) = inner_path.as_deref() {
+                if n.field(b"superclass").is_some() || mixes_in(n, src) {
+                    out.ancestored.push(namespace.to_owned());
+                }
+            }
         }
         match n.ty() {
             b"class" => {
@@ -197,23 +339,39 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                     superclass,
                 });
                 let name = n.field(b"name").map_or(&b""[..], |name| name.text(src));
-                inner = Scope::Class(n.start(), name);
+                inner = Scope::Class(n.start(), name, leaf);
             }
             b"module" => inner = Scope::Other,
             b"singleton_class" => {
+                let value = n.field(b"value");
+                let on_self = value.is_some_and(|v| v.ty() == b"self");
                 inner = match scope {
-                    Scope::Class(class, _)
-                        if n.field(b"value").is_some_and(|v| v.ty() == b"self") =>
-                    {
-                        Scope::Singleton(class)
+                    Scope::Class(class, _, leaf) if on_self => {
+                        let class_name = String::from_utf8_lossy(leaf);
+                        for name in hidden_in_singleton(n, src) {
+                            out.unknown
+                                .push((class_name.clone().into_owned(), Some(name)));
+                        }
+                        Scope::Singleton(class, leaf)
                     }
-                    _ => Scope::Other,
+                    Scope::ClassBlock(_, leaf) if on_self => {
+                        out.unknown
+                            .push((String::from_utf8_lossy(leaf).into_owned(), None));
+                        Scope::Other
+                    }
+                    // `class << Client` opens that class from outside.
+                    _ => {
+                        if let Some(class) = value.and_then(|v| named_class(v, src)) {
+                            out.unknown.push((class, None));
+                        }
+                        Scope::Other
+                    }
                 }
             }
             b"method" => {
                 inner = match scope {
                     Scope::Class(..) => Scope::Instance(n.start()),
-                    Scope::Singleton(_) => {
+                    Scope::Singleton(..) => {
                         out.class_methods.push(n.start());
                         Scope::Other
                     }
@@ -221,20 +379,41 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                 }
             }
             b"singleton_method" => {
-                if let Scope::Class(_, name) = scope {
+                let object = n.field(b"object");
+                let on_self = object.is_some_and(|o| o.ty() == b"self");
+                let method = n
+                    .field(b"name")
+                    .map(|m| String::from_utf8_lossy(m.text(src)).into_owned());
+                match scope {
                     // Inside `class Name` (also nested in a module), `Name`
                     // resolves to the class itself first.
-                    let object = n.field(b"object");
-                    if object.is_some_and(|o| o.ty() == b"self" || o.text(src) == name) {
-                        out.class_methods.push(n.start());
+                    Scope::Class(_, name, _)
+                        if on_self || object.is_some_and(|o| o.text(src) == name) =>
+                    {
+                        out.class_methods.push(n.start())
+                    }
+                    Scope::ClassBlock(_, leaf) if on_self => out
+                        .unknown
+                        .push((String::from_utf8_lossy(leaf).into_owned(), method)),
+                    // `def Client.limit` elsewhere replaces that class method.
+                    _ => {
+                        if let Some(class) = object.and_then(|o| named_class(o, src)) {
+                            out.unknown.push((class, method));
+                        }
                     }
                 }
                 inner = Scope::Other;
             }
             // A definition in a block of a class body may belong to another
-            // receiver, such as a class built by a library call.
-            b"block" | b"do_block" if matches!(scope, Scope::Class(..) | Scope::Singleton(_)) => {
-                inner = Scope::Other
+            // receiver, such as a class built by a library call, but a call
+            // there usually still runs on the class.
+            b"block" | b"do_block" => {
+                if let Scope::Class(class, _, leaf)
+                | Scope::Singleton(class, leaf)
+                | Scope::ClassBlock(class, leaf) = scope
+                {
+                    inner = Scope::ClassBlock(class, leaf)
+                }
             }
             b"assignment" | b"operator_assignment" => {
                 if let Some(left) = n.field(b"left") {
@@ -248,6 +427,12 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                 }
             }
             b"call" => {
+                let method = n.field(b"method").map_or(&b""[..], |m| m.text(src));
+                if MUTATORS.contains(&method) {
+                    if let Some(class) = n.field(b"receiver").and_then(|r| named_class(r, src)) {
+                        out.unknown.push((class, None));
+                    }
+                }
                 match scope {
                     Scope::Instance(method) if !assigned => {
                         if let Some(name) = class_call_name(n, src) {
@@ -255,21 +440,41 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                                 .push((method, String::from_utf8_lossy(name).into_owned()));
                         }
                     }
-                    Scope::Class(class, _) => {
+                    Scope::Class(class, _, leaf) | Scope::ClassBlock(class, leaf) => {
+                        let class_name = || String::from_utf8_lossy(leaf).into_owned();
                         if let Some(method) = singleton_class_call(n, src) {
-                            if method == b"prepend" {
-                                out.prepended.push(class)
-                            } else {
+                            match method {
+                                b"prepend" => out.prepended.push(class),
+                                b"include" | b"extend" => out.open.push(class),
+                                _ => out.unknown.push((class_name(), None)),
+                            }
+                        } else if let Some(method) = self_call(n, src) {
+                            if matches!(method, b"private_class_method" | b"public_class_method") {
+                                for name in visibility_names(n, src) {
+                                    out.unknown.push((class_name(), name));
+                                }
+                            } else if REDEFINES.contains(&method) {
+                                out.unknown.push((class_name(), None));
+                            } else if !PLAIN.contains(&method) {
                                 out.open.push(class)
                             }
-                        } else if self_call(n, src).is_some_and(|m| !PLAIN.contains(&m)) {
-                            out.open.push(class)
                         }
                     }
-                    Scope::Singleton(class) => match self_call(n, src) {
+                    // In `class << self` a call runs on the singleton class,
+                    // where most can define a class method directly.
+                    Scope::Singleton(class, leaf) => match self_call(n, src) {
                         Some(b"prepend") => out.prepended.push(class),
-                        Some(b"private" | b"public" | b"protected") | None => {}
-                        Some(_) => out.open.push(class),
+                        Some(b"include" | b"extend") => out.open.push(class),
+                        Some(b"private" | b"public" | b"protected") => {
+                            for name in visibility_names(n, src) {
+                                out.unknown
+                                    .push((String::from_utf8_lossy(leaf).into_owned(), name));
+                            }
+                        }
+                        None => {}
+                        Some(_) => out
+                            .unknown
+                            .push((String::from_utf8_lossy(leaf).into_owned(), None)),
                     },
                     _ => {}
                 }
@@ -301,6 +506,10 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
     }
     out.class_calls.sort_unstable();
     out.class_calls.dedup();
+    out.unknown.sort_unstable();
+    out.unknown.dedup();
+    out.ancestored.sort_unstable();
+    out.ancestored.dedup();
     out
 }
 
@@ -413,21 +622,118 @@ mod tests {
                    class D\n  include Concern\nend\nclass E\n  scope :active, -> { all }\nend\n\
                    class F\n  class << self\n    prepend Wrapper\n  end\nend\nclass G\n  singleton_class.prepend Wrapper\nend\n\
                    class H\n  singleton_class.class_eval { def made; end }\nend\n\
-                   class I\n  class << self\n    attr_accessor :limit\n    private def hidden; end\n  end\nend\n";
+                   class I\n  class << self\n    attr_accessor :limit\n    private def hidden; end\n  end\nend\n\
+                   class J\n  items.each { extend Helpers }\nend\n";
         let facts = facts(src.as_bytes());
         assert_eq!(
             facts.open,
             starts(
                 src,
-                &["class A", "class B", "class D", "class E", "class H", "class I"]
+                &["class A", "class B", "class D", "class E", "class J"]
             )
         );
         assert_eq!(facts.prepended, starts(src, &["class F", "class G"]));
+        assert_eq!(
+            facts.unknown,
+            [
+                ("H".to_owned(), None),
+                ("I".to_owned(), None),
+                ("I".to_owned(), Some("hidden".to_owned())),
+            ]
+        );
     }
 
     #[test]
-    fn a_tree_with_errors_yields_nothing() {
-        let src = "class A\n  def self.x; end\n  def y\n    self.class.x\n  end\n  def (\nend\n";
-        assert_eq!(facts(src.as_bytes()), Facts::default());
+    fn class_methods_placed_outside_the_class_body() {
+        let src = "class A
+  def self.x; end
+  def (Api::A).y; end
+  private_class_method :x, def self.z; end
+  \
+                   A.extend M
+  [1].each do
+    def self.w; end
+    class << self
+    end
+  end
+end
+\
+                   def B.limit; end
+class << C
+end
+D.class_eval { }
+::E.singleton_class.prepend M
+F.new
+G.limit
+\
+                   class H
+  class << self
+    def open; end
+    protected
+    def kept; end
+    public
+    def shown; end
+  end
+end
+";
+        let facts = facts(src.as_bytes());
+        let some = |c: &str, m: &str| (c.to_owned(), Some(m.to_owned()));
+        let all = |c: &str| (c.to_owned(), None);
+        assert_eq!(
+            facts.unknown,
+            [
+                all("A"),
+                some("A", "w"),
+                some("A", "x"),
+                some("A", "y"),
+                some("A", "z"),
+                some("B", "limit"),
+                all("C"),
+                all("D"),
+                all("E"),
+                some("H", "kept"),
+            ]
+        );
+    }
+
+    #[test]
+    fn namespaces_whose_ancestors_may_supply_a_constant() {
+        let src = "class A < Base
+end
+class B
+end
+module M
+  include Consts
+  class C
+    prepend P
+  end
+end
+\
+                   module N
+  extend Helpers
+end
+";
+        assert_eq!(facts(src.as_bytes()).ancestored, ["A", "M", "M::C"]);
+    }
+
+    #[test]
+    fn a_tree_with_errors_yields_only_its_constants() {
+        let src = "class A\n  def self.x; end\n  def y\n    Api::B.new\n  end\n  def (\nend\n";
+        let facts = facts(src.as_bytes());
+        assert_eq!(
+            facts.unknown,
+            [
+                ("A".to_owned(), None),
+                ("Api".to_owned(), None),
+                ("B".to_owned(), None)
+            ]
+        );
+        assert_eq!(
+            Facts {
+                unknown: Vec::new(),
+                ..facts
+            },
+            Facts::default()
+        );
     }
 }
