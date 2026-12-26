@@ -76,8 +76,7 @@ fn anonymous_default<'a>(
     file: &'a File,
     name: &str,
 ) -> Option<&'a Symbol> {
-    let modules = aliases.modules;
-    if modules.local_export(modules.index(&file.path)?, "default") != Some(name) {
+    if aliases.modules.default_binding(&file.path) != Some(name) {
         return None;
     }
     let kind = aliases.with(&file.path, |facts| {
