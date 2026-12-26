@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "3154dd6117f4",
+  "strategy": "manual-commit",
+  "branch": "codex/3516-header-parsing-rust-tests",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/change_parser_test.go",
+    "rust/graph-core/src/syntax/c_family.rs",
+    "rust/graph-core/src/syntax/c_family/macros.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/31/54dd6117f4/0/metadata.json",
+      "transcript": "/31/54dd6117f4/0/full.jsonl",
+      "compact_transcript": "/31/54dd6117f4/0/transcript.jsonl",
+      "content_hash": "/31/54dd6117f4/0/content_hash.txt",
+      "prompt": "/31/54dd6117f4/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 63,
+    "cache_creation_tokens": 95984,
+    "cache_read_tokens": 2575377,
+    "output_tokens": 22537,
+    "api_call_count": 32
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "1a3c9443785f6e089a19887599ac3b873db658de"
+  ]
+}
