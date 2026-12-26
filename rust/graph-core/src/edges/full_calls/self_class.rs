@@ -3,8 +3,9 @@
 //! enclosing class, or of the nearest superclass that defines it, only when
 //! every class on that walk and every module mixed into one is a single
 //! repository declaration (by lexical path, all reopenings counted) that
-//! defines no hook and makes no metaprogramming call. Anything else binds
-//! nothing, as before.
+//! defines no hook, makes no metaprogramming call and calls on itself in
+//! its body only the core helpers of `HELPERS`. Anything else binds nothing,
+//! as before.
 use super::*;
 use crate::syntax::ruby_scopes::{self, join, leaf, Fact, Facts, Nesting, Owner, Written, HOOKS};
 use std::rc::Rc;
@@ -83,11 +84,33 @@ pub(super) struct Classes<'a> {
     /// `self.class`.
     calls: HashMap<&'a str, Vec<(Rc<str>, String)>>,
     /// Ruby files whose content was read in full.
-    read: usize,
+    read: HashSet<&'a str>,
 }
 
 /// The classes every class inherits from, and the module they include.
 const ROOTS: &[&str] = &["Object", "BasicObject", "Kernel"];
+
+/// Core methods a class body may call on itself, none of which defines or
+/// replaces a class method: visibility of instance methods and constants,
+/// instance attributes and aliases, whose names `Named` facts check, and
+/// mixins, which are checked as modules. Any other call in the body, such
+/// as `has_many` or `install()`, may run code that does, so its class binds
+/// nothing; so does one of these when the class's ancestry redefines it.
+const HELPERS: &[&str] = &[
+    "private",
+    "protected",
+    "public",
+    "private_constant",
+    "public_constant",
+    "attr",
+    "attr_reader",
+    "attr_writer",
+    "attr_accessor",
+    "alias_method",
+    "include",
+    "extend",
+    "prepend",
+];
 
 impl<'a> Classes<'a> {
     /// Reads one file's facts, counting it when it is read in full. A
@@ -100,7 +123,7 @@ impl<'a> Classes<'a> {
     ) {
         match ruby_scopes::facts(file, budget) {
             Ok(Some(facts)) => {
-                self.read += 1;
+                self.read.insert(&file.path);
                 self.pending.push((file, facts));
             }
             Ok(None) => {}
@@ -115,10 +138,34 @@ impl<'a> Classes<'a> {
     /// Places every fact once all files are collected. A Ruby file not
     /// read in full, for whatever reason, may reopen or change any class,
     /// so unless all `ruby_files` of the inventory were read no class can
-    /// be checked against the allow-list and nothing binds.
-    pub(super) fn finish(&mut self, ruby_files: usize) {
+    /// be checked against the allow-list and nothing binds. When a file
+    /// read has a `self.class` call, one failure names the first such
+    /// file; it has no file path, as its effect is not confined to that
+    /// file.
+    pub(super) fn finish<'f>(
+        &mut self,
+        mut ruby_files: impl Iterator<Item = &'f File>,
+        failures: &mut Vec<Diagnostic>,
+    ) {
         let mut pending = std::mem::take(&mut self.pending);
-        if self.read != ruby_files {
+        if let Some(unread) = ruby_files.find(|f| !self.read.contains(f.path.as_str())) {
+            if pending.iter().all(|(_, facts)| facts.calls.is_empty()) {
+                return;
+            }
+            failures.push(Diagnostic {
+                code: "E_PARSE_ERROR".into(),
+                severity: "warning".into(),
+                language: "Ruby".into(),
+                effect_on_semantic_completeness:
+                    "a Ruby file was not read in full; Ruby self.class calls get no edge".into(),
+                effect_scope: "snapshot".into(),
+                detail: format!(
+                    "{} was not read in full (skipped, not UTF-8, a syntax error or a parse \
+                     over its time budget), so self.class call binding is off for the repository",
+                    unread.path
+                ),
+                ..Default::default()
+            });
             return;
         }
         for (_, facts) in &mut pending {
@@ -258,6 +305,7 @@ impl<'a> Classes<'a> {
                     && !u.methods.contains("class")
                     && !u.odd.contains(name)
                     && !u.singletons.iter().any(hook)
+                    && u.macros.iter().all(|m| HELPERS.contains(&m.as_str()))
                     && !(module && u.methods.iter().chain(&u.singletons).any(defined))
                     && self.plain_mixins(u, name, seen)
             })
@@ -309,26 +357,42 @@ impl<'a> Classes<'a> {
             })
     }
 
-    /// Whether a receiver-less call in the body of a walked class runs a
-    /// singleton method the repository defines on the class's superclass
-    /// chain, which may define `<name>`. A call to one the repository does
-    /// not define, such as `has_many`, is taken as ordinary.
-    fn macro_may_define(&self, walked: &[&str]) -> bool {
-        let mut defined = HashSet::new();
-        let mut path = walked[0];
-        for _ in 0..32 {
-            let Some(unit) = self.units.get(path) else {
-                break;
-            };
-            defined.extend(&unit.singletons);
-            match self.superclass(unit) {
-                Some(parent) => path = parent,
-                None => break,
+    /// Whether a helper of `HELPERS` that a class or module in the lookup
+    /// chain of the class at `start` calls in its body is a method the
+    /// chain, or the root classes, define, which then runs instead.
+    fn helper_redefined(&self, start: &str) -> bool {
+        let mut chain: Vec<&Unit<'_>> = ROOTS
+            .iter()
+            .flat_map(|root| [self.units.get(*root), self.by_name.get(*root)])
+            .flatten()
+            .collect();
+        let mut seen = HashSet::new();
+        let mut next = vec![start];
+        while let Some(path) = next.pop() {
+            if !seen.insert(path) {
+                continue;
+            }
+            // Past the bound, not known to be unchanged.
+            if seen.len() > 256 {
+                return true;
+            }
+            for unit in [self.units.get(path), self.by_name.get(leaf(path))]
+                .into_iter()
+                .flatten()
+            {
+                chain.push(unit);
+                next.extend(self.superclass(unit).filter(|p| !ROOTS.contains(p)));
+                next.extend(unit.mixins.iter().filter_map(|m| self.unit_path(m)));
             }
         }
-        walked
+        let defined: HashSet<&String> = chain
             .iter()
-            .any(|p| self.units[*p].macros.iter().any(|m| defined.contains(m)))
+            .flat_map(|u| u.methods.iter().chain(&u.singletons).chain(&u.named))
+            .collect();
+        chain
+            .iter()
+            .flat_map(|u| &u.macros)
+            .any(|m| defined.contains(m))
     }
 
     /// The singleton method `self.class.<name>` binds from an instance
@@ -352,7 +416,7 @@ impl<'a> Classes<'a> {
                 // The last definition in one file wins. Across files the
                 // load order, and so the winner, is unknown.
                 if defs.iter().any(|s| s.file_path != first.file_path)
-                    || self.macro_may_define(&walked)
+                    || self.helper_redefined(start)
                     || !self.above_allows(unit, name)
                     || !self.roots_allow(name)
                 {
@@ -732,9 +796,11 @@ end
     #[test]
     fn metaprogramming_on_the_class_leaves_no_edge() {
         assert!(binds(&other(
-            "  attr_accessor :x\n  has_many :things\n  validates :x\n  alias_method :size, :count"
+            "  attr_accessor :x\n  alias_method :size, :count"
         )));
         for body in [
+            "  has_many :things",
+            "  validates :x",
             "  define_singleton_method(:limit) { 2 }",
             "  class_attribute :limit",
             "  cattr_accessor \"limit\"",
@@ -765,9 +831,149 @@ end
         let macro_base = "class Root\n  def self.made(n)\n  end\nend\nclass Base < Root\n  def self.limit\n    1\n  end\nend\n\
                           class Other < Base\n  made :limit\n  def run\n    self.class.limit\n  end\nend\n";
         assert!(!binds(macro_base));
-        assert!(binds(
+        assert!(!binds(
             &macro_base.replace("made :limit", "unknown_macro :limit")
         ));
+    }
+
+    // A call on the class in a class body is harmless only when it is a
+    // core helper the lookup chain does not redefine.
+    #[test]
+    fn a_class_body_calling_anything_but_a_core_helper_binds_none() {
+        let install = "module M
+  def install
+    define_singleton_method(:limit) { 2 }
+  end
+end
+";
+        let code = "class C
+  extend M
+  def self.limit
+    1
+  end
+  install()
+  def run
+    self.class.limit
+  end
+end
+";
+        let found = |code: &str| targets(&calls(&[("c.rb", code)]), "C.run");
+        assert!(found(&(install.to_owned() + code)).is_empty());
+        // Without parentheses, on `self`, in `class << self`, or in a
+        // module the class mixes in.
+        for call in [
+            "install",
+            "self.install",
+            "class << self
+    install
+  end",
+        ] {
+            let code = code.replace("install()", call);
+            assert!(found(&(install.to_owned() + &code)).is_empty(), "{call}");
+        }
+        let mixed = "module N
+  install
+end
+";
+        let code_n = code.replace("install()", "include N");
+        assert!(found(&(install.to_owned() + mixed + &code_n)).is_empty());
+        // The macro inherited from a superclass.
+        let inherited = "class B
+  def self.install
+    define_singleton_method(:limit) { 2 }
+  end
+end
+                         class C < B
+  def self.limit
+    1
+  end
+  install()
+  def run
+    self.class.limit
+  end
+end
+";
+        assert!(found(inherited).is_empty());
+        assert!(found(&inherited.replace(
+            "    define_singleton_method(:limit) { 2 }
+",
+            ""
+        ))
+        .is_empty());
+        // `include` with a `self.included` hook.
+        let hooked = "module H
+  def self.included(base)
+    base.define_singleton_method(:limit) { 2 }
+  end
+end
+                      class C
+  include H
+  def self.limit
+    1
+  end
+  def run
+    self.class.limit
+  end
+end
+";
+        assert!(found(hooked).is_empty());
+        // A helper the chain redefines is not the core helper.
+        let redefined = "module P
+  def private(*names)
+    define_singleton_method(:limit) { 2 }
+  end
+end
+                         class C
+  extend P
+  def self.limit
+    1
+  end
+  private
+  def run
+    self.class.limit
+  end
+end
+";
+        assert!(found(redefined).is_empty());
+        assert!(
+            found(&redefined.replace(
+                "  def private(*names)
+    define_singleton_method(:limit) { 2 }
+  end
+",
+                ""
+            ))
+            .len()
+                == 1
+        );
+        // Controls: attributes, visibility, constants and plain methods.
+        let plain = "module Plain
+  def other
+  end
+end
+                     class C
+  include Plain
+  LIMIT = 1
+  private_constant :LIMIT
+  attr_reader :size
+  attr_accessor :x
+                       def self.limit
+    LIMIT
+  end
+  def helper
+  end
+  def run
+    self.class.limit
+  end
+  private
+                       def hidden
+  end
+  private :helper
+  protected def guarded
+  end
+end
+";
+        assert_eq!(found(plain), ["C.limit:11"]);
     }
 
     // Rule (e): the call is in an instance method directly in the class.
@@ -873,16 +1079,17 @@ end
             for (file, budget) in inv.files.iter().zip(budgets) {
                 classes.collect(file, *budget, &mut failures);
             }
-            classes.finish(budgets.len());
+            classes.finish(inv.files.iter().take(budgets.len()), &mut failures);
             (classes.calls.len(), failures)
         };
         let (bound, failures) = classes(&[None]);
         assert_eq!((bound, failures.len()), (1, 0));
         let (bound, failures) = classes(&[None, Some(&budget)]);
         assert_eq!(bound, 0);
-        let [failure] = &failures[..] else {
+        let [failure, off] = &failures[..] else {
             panic!("{failures:?}");
         };
+        assert_off(off, "slow.rb");
         assert_eq!(
             (failure.code.as_str(), failure.file_path.as_str()),
             ("E_PARSE_TIMEOUT", "slow.rb")
@@ -971,6 +1178,40 @@ end
         }
     }
 
+    // The one failure that says binding is off, naming `path`.
+    fn assert_off(failure: &Diagnostic, path: &str) {
+        assert_eq!(
+            (
+                failure.code.as_str(),
+                failure.file_path.as_str(),
+                failure.language.as_str(),
+                failure.effect_scope.as_str()
+            ),
+            ("E_PARSE_ERROR", "", "Ruby", "snapshot"),
+            "{failure:?}"
+        );
+        assert!(
+            failure
+                .detail
+                .starts_with(&format!("{path} was not read in full"))
+                && failure
+                    .detail
+                    .ends_with("self.class call binding is off for the repository")
+                && failure
+                    .effect_on_semantic_completeness
+                    .contains("Ruby self.class calls get no edge"),
+            "{failure:?}"
+        );
+    }
+
+    // The relation phase's failures that say binding is off.
+    fn off(inv: &Inventory) -> Vec<Diagnostic> {
+        crate::edges::resolve_masked(inv, &mut |_| {}, &HashMap::new(), &HashSet::new())
+            .into_iter()
+            .filter(|d| d.effect_on_semantic_completeness.starts_with("a Ruby file"))
+            .collect()
+    }
+
     #[test]
     fn a_ruby_file_not_read_in_full_binds_none() {
         let a = other("");
@@ -979,11 +1220,45 @@ end
             &b"class Unrelated\n  def (\nend\n"[..],
             b"# caf\xC3\xA9 \xC3\xA9 \xE9\nclass Unrelated\nend\n",
         ] {
-            let inv = crate::inventory::fixture_bytes(&[("a.rb", a.as_bytes()), ("b.rb", b)]);
+            let mut inv = crate::inventory::fixture_bytes(&[
+                ("a.rb", a.as_bytes()),
+                ("b.rb", b),
+                ("c.rb", b),
+            ]);
             assert!(inv.files.iter().all(|f| !f.skip));
+            crate::populate_with_options(&mut inv, 1, false);
+            // One failure for the run, naming the first such file.
+            let found = off(&inv);
+            let [failure] = &found[..] else {
+                panic!("{found:?}");
+            };
+            assert_off(failure, "b.rb");
             let edges = edges_of(inv, false);
             assert!(targets(&edges, "Other.run").is_empty(), "{b:?}: {edges:?}");
         }
+        // Every file read in full, or no self.class call to bind: no such
+        // failure.
+        let bad = b"class Unrelated\n  def (\nend\n";
+        for files in [
+            &[("a.rb", a.as_bytes())][..],
+            &[("u.rb", b"class U\nend\n"), ("b.rb", bad)],
+        ] {
+            let mut inv = crate::inventory::fixture_bytes(files);
+            crate::populate_with_options(&mut inv, 1, false);
+            assert!(off(&inv).is_empty());
+        }
+        // A file the inventory skips is named too.
+        let skipped = format!("{a}\nX = '{}'\n", "a".repeat(8000));
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("a.rb", a.as_bytes()),
+            ("min.rb", skipped.as_bytes()),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        let found = off(&inv);
+        let [failure] = &found[..] else {
+            panic!("{found:?}");
+        };
+        assert_off(failure, "min.rb");
     }
 
     #[test]

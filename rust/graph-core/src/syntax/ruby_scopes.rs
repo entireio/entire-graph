@@ -142,7 +142,8 @@ pub(crate) enum Fact {
     /// A call that defines or aliases this method, such as `alias` or
     /// `class_attribute :limit`.
     Named(String),
-    /// Another receiver-less call in the body, such as `has_many`.
+    /// A call on the class in its body or `class << self`, without a
+    /// receiver or on `self`, such as `has_many` or `private`.
     Macro(String),
 }
 
@@ -191,7 +192,22 @@ struct At {
     nest: Option<Nesting>,
     /// The node is the target of an assignment, which calls the setter.
     assigned: bool,
+    /// The node is a statement of a body or block.
+    statement: bool,
 }
+
+// Nodes whose children are statements.
+const STATEMENTS: &[&[u8]] = &[
+    b"program",
+    b"body_statement",
+    b"block_body",
+    b"then",
+    b"else",
+    b"do",
+    b"begin",
+    b"ensure",
+    b"parenthesized_statements",
+];
 
 fn text(node: Node, src: &[u8]) -> String {
     String::from_utf8_lossy(node.text(src)).into_owned()
@@ -301,6 +317,11 @@ fn classify(method: &[u8], args: &[Node], src: &[u8], nest: Option<&Nesting>) ->
     Vec::new()
 }
 
+// Where `self` is the class or module while its body runs.
+fn on_class(role: Role) -> bool {
+    matches!(role, Role::Body | Role::Block | Role::Singleton(_))
+}
+
 // `self.class` exactly, without arguments or a block.
 fn is_self_class(node: Node, src: &[u8]) -> bool {
     node.ty() == b"call"
@@ -370,6 +391,7 @@ pub(crate) fn facts(
         role: Role::Body,
         nest: Some(Nesting::default()),
         assigned: false,
+        statement: false,
     };
     let mut stack = vec![(root, top)];
     while let Some((n, at)) = stack.pop() {
@@ -436,6 +458,7 @@ pub(crate) fn facts(
                         role: Role::Other,
                         nest: None,
                         assigned: false,
+                        statement: false,
                     };
                     stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
                     continue;
@@ -475,6 +498,7 @@ pub(crate) fn facts(
                     },
                     nest,
                     assigned: false,
+                    statement: false,
                 };
             }
             b"singleton_class" => {
@@ -555,13 +579,17 @@ pub(crate) fn facts(
                 }
             }
             b"undef" => add(&mut out, Fact::Meta),
-            // A bare `private` in `class << self` hides the class methods
-            // after it.
-            b"identifier"
+            // A bare name as a statement in a body calls the method of that
+            // name on the class, as `install()` does.
+            b"identifier" if at.statement && on_class(at.role) => {
+                add(&mut out, Fact::Macro(text(n, src)));
+                // A bare `private` in `class << self` hides the class
+                // methods after it.
                 if matches!(at.role, Role::Singleton(_))
-                    && matches!(n.text(src), b"private" | b"protected") =>
-            {
-                add(&mut out, Fact::Meta)
+                    && matches!(n.text(src), b"private" | b"protected")
+                {
+                    add(&mut out, Fact::Meta)
+                }
             }
             b"assignment" | b"operator_assignment" => {
                 // `Base = Class.new` inside `module Web` is the constant
@@ -590,6 +618,7 @@ pub(crate) fn facts(
                             child,
                             At {
                                 assigned: target,
+                                statement: false,
                                 role: demoted(at.role),
                                 ..at.clone()
                             },
@@ -635,17 +664,19 @@ pub(crate) fn facts(
                         classify(method, &arguments(n), src, at.nest.as_ref()),
                     ),
                 };
-                if receiver.is_none() && facts.is_empty() {
-                    match at.role {
-                        Role::Body | Role::Block => {
-                            facts.push(Fact::Macro(String::from_utf8_lossy(method).into_owned()))
-                        }
-                        // `private` in `class << self` hides class methods.
-                        Role::Singleton(_) if matches!(method, b"private" | b"protected") => {
-                            facts.push(Fact::Meta)
-                        }
-                        _ => {}
-                    }
+                // `private` in `class << self` hides class methods.
+                if receiver.is_none()
+                    && facts.is_empty()
+                    && matches!(at.role, Role::Singleton(_))
+                    && matches!(method, b"private" | b"protected")
+                {
+                    facts.push(Fact::Meta)
+                }
+                // Every call on the class in its body, bare or on `self`,
+                // is named too, whatever else it does.
+                if receiver.map_or(true, |r| r.ty() == b"self") && on_class(at.role) {
+                    let name = String::from_utf8_lossy(method).into_owned();
+                    facts.insert(0, Fact::Macro(name));
                 }
                 match target {
                     Some(Ok(owner)) => out
@@ -677,6 +708,7 @@ pub(crate) fn facts(
         for child in n.children().into_iter().rev() {
             let mut scope = At {
                 assigned: targets,
+                statement: STATEMENTS.contains(&n.ty()),
                 ..inner.clone()
             };
             scope.role = demoted(scope.role);
@@ -793,18 +825,28 @@ mod tests {
         assert_eq!(
             owned(src, "C")[1..],
             [
+                Fact::Macro("include".into()),
                 Fact::Mixin(Some(named(scopes, "Plain"))),
                 Fact::Mixin(None),
+                Fact::Macro("extend".into()),
                 Fact::Mixin(Some(named(scopes, "Api::Tools"))),
+                Fact::Macro("prepend".into()),
                 Fact::Mixin(Some(named(scopes, "Wrap"))),
+                Fact::Macro("private".into()),
                 Fact::Meta,
+                Fact::Macro("class_attribute".into()),
                 Fact::Named("limit".into()),
+                Fact::Macro("attr_accessor".into()),
                 Fact::Meta,
+                Fact::Macro("alias_method".into()),
                 Fact::Named("size".into()),
                 Fact::Named("count".into()),
                 Fact::Macro("has_many".into()),
+                Fact::Macro("define_method".into()),
                 Fact::Meta,
+                Fact::Macro("send".into()),
                 Fact::Mixin(Some(named(scopes, "Sent"))),
+                Fact::Macro("send".into()),
                 Fact::Meta,
                 Fact::Meta,
                 Fact::Named("class".into()),
@@ -853,7 +895,7 @@ mod tests {
         // A compact name opens only the declaration.
         let src = "class Api::Outer\n  include Plain\nend\n";
         assert_eq!(
-            owned(src, "Api::Outer")[1],
+            owned(src, "Api::Outer")[2],
             Fact::Mixin(Some(named(&["Api::Outer"], "Plain")))
         );
     }

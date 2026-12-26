@@ -196,12 +196,20 @@ its reopenings:
 
 - every superclass written is exactly one class in the repository;
 - every module it includes, extends or prepends is one repository module
-  that defines no hook, no `limit` and no `class`, and mixes in only such modules;
+  that defines no hook, no `limit` and no `class`, keeps to the same rule for
+  calls in its body, and mixes in only such modules;
 - it defines no instance method `class`, no hook as a class method, and
   `limit` only as `def self.limit` or in `class << self`;
 - no call on it, from its body or outside, uses metaprogramming such as
   `define_method`, `class_eval`, `send` with a computed name, or
-  `class_attribute :limit`.
+  `class_attribute :limit`;
+- its body, and its `class << self`, call on the class itself, bare or on
+  `self`, only the core helpers `private`, `protected`, `public`,
+  `private_constant`, `public_constant`, `attr`, `attr_reader`,
+  `attr_writer`, `attr_accessor`, `alias_method`, `include`, `extend` and
+  `prepend`, and none of these is a method that the class, its superclasses
+  or a module it mixes in defines. Any other call there, such as `has_many`,
+  `validates` or a macro the repository defines, leaves the call unbound.
 
 The repository's superclasses above the defining class, reopenings of
 `Object`, `BasicObject` and `Kernel`, and top-level code must not define
@@ -209,19 +217,21 @@ The repository's superclasses above the defining class, reopenings of
 `include Comparable`, leaves the call unbound.
 
 Any Ruby file the analysis does not read in full leaves every `self.class`
-call in the repository unbound, since it may reopen or change any class:
-a file skipped as minified, too large or in an undecodable encoding, one that
+call in the repository unbound, since it may reopen or change any class: a
+file skipped as minified, too large or in an undecodable encoding, one that
 does not parse within the time budget, one with a syntax error, and one that
-is not valid UTF-8. A class or module whose lexical path is longer than 1,024
-bytes, has more than 64 segments, or is nested in 64 or more declarations
-cannot be placed, which leaves calls in every class of that name unbound.
+is not valid UTF-8. When a file read has a `self.class` call, the run then
+reports one `E_PARSE_ERROR` partial failure without a file path (effect scope
+`snapshot`), language `Ruby`, whose detail names the first such file and says
+that `self.class` call binding is off for the repository. A class or module
+whose lexical path is longer than 1,024 bytes, has more than 64 segments, or
+is nested in 64 or more declarations cannot be placed, which leaves calls in
+every class of that name unbound.
 
-Stated limits: a class-body macro the repository does not define, such as
-`has_many` or `validates`, is taken to define no class method; a superclass
-outside the repository above the defining class is not checked; a change made
-through a variable that holds the class, or by a method that evaluates the
-calling block with another `self`, is not seen; and a subclass that redefines
-the class method is not followed.
+Stated limits: a superclass outside the repository above the defining class is
+not checked; a change made through a variable that holds the class, or by a
+method that evaluates the calling block with another `self`, is not seen; and
+a subclass that redefines the class method is not followed.
 
 ## Overrides and interface calls
 

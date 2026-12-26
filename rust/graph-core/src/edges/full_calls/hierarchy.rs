@@ -401,9 +401,8 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        index
-            .ruby
-            .finish(inv.files.iter().filter(|f| f.language == "Ruby").count());
+        let ruby_files = inv.files.iter().filter(|f| f.language == "Ruby");
+        index.ruby.finish(ruby_files, failures);
         vue.merge(&mut index.methods);
         for file in files {
             if file.language == "Vue" {
