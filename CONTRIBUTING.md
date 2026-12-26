@@ -96,9 +96,14 @@ covers its comment script locally).
   tool knows. Check the entry's `note`, regenerate
   `NOTICES`, and bump `IdentityRevision` in `internal/sem/provider.go` in the
   same commit when parse results change.
-- **User-visible behavior** belongs in `CHANGELOG.md` under the unreleased
-  section, grouped by Keep a Changelog heading. Tagged releases publish that
-  section verbatim as their release notes.
+- **User-visible behavior** gets a changelog fragment: one file,
+  `changelog.d/<section>/<name>.md`, holding the entry without its leading
+  `- `. Do not edit `CHANGELOG.md`; the `changelog` pull request check fails a
+  direct edit, and a shipped change without a fragment unless the description
+  has a line `Changelog: none`. `mise run changelog:release <version>`
+  assembles the fragments into `CHANGELOG.md` at a release, and tagged
+  releases publish that section verbatim as their release notes.
+  [`changelog.d/README.md`](changelog.d/README.md) has the details.
 - **A test that creates a symlink fixture** must skip where the host withholds
   the privilege rather than fail. An ordinary Windows account without Developer
   Mode refuses `os.Symlink`, and nothing a pull request is checked on can see
@@ -127,6 +132,12 @@ covers its comment script locally).
   review split from behavior changes.
 - Describe how you verified the change, including the command you ran. A claim
   with no command behind it will be asked for one.
+- GitHub does not run the test workflow for a pull request that conflicts with
+  its base branch. The `merge-conflict` workflow's check "Merges cleanly into
+  the base branch" fails in that case and names the conflicting files. Merge
+  the base branch, resolve and push: only a push starts the test run. If the
+  base branch changes so that the conflict disappears on its own, re-running
+  the failed check turns it green, but the tests still need a push.
 - Report security-relevant findings through
   [GitHub Issues](https://github.com/entireio/entire-graph/issues) if they are
   already public, and privately to the maintainers if they are not.

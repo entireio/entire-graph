@@ -85,6 +85,7 @@ mod modules;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
+mod references;
 pub(crate) mod routes;
 mod ruby;
 pub(crate) mod scip;
@@ -1170,6 +1171,9 @@ pub(crate) fn resolve_masked_with_sites(
         failures.extend(index.failures());
     }
     failures.extend(scope_failures.into_inner().into_values());
+    // After the ordinary scans: an edge they already emit keeps their row,
+    // and this pass adds only what they do not resolve.
+    failures.extend(references::resolve(inv, emit));
     failures
 }
 

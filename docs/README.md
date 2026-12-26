@@ -25,7 +25,7 @@ authoritative in `entire graph capabilities --json`.
 | Document | Purpose |
 | --- | --- |
 | [Contributing](../CONTRIBUTING.md) | Build prerequisites, the checks CI runs, and what a change to dependencies or benchmark numbers additionally requires |
-| [Changelog](../CHANGELOG.md) | User-visible changes per release; a tagged release publishes its section as the release notes |
+| [Changelog](../CHANGELOG.md) | User-visible changes per release; a tagged release publishes its section as the release notes. Unreleased entries are files under [`changelog.d/`](../changelog.d/README.md) |
 | [Semantic provider requirements](semantic-provider-requirements.md) | Provider responsibilities, ownership boundary with Entire Brain, profiles, relations, warnings, and limits |
 | [Store contract](store-contract.md) | Read-only SQLite access, retention, and ancestor fallback for task context |
 | [Diagnostic codes](diagnostics.md) | Every warning and partial-failure code, with its effect scope and meaning |

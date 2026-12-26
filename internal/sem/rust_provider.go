@@ -381,6 +381,14 @@ const TSConfigParseCode = "E_TSCONFIG_PARSE"
 // the patterns over them are not applied.
 const TSConfigPatternLimitCode = "E_TSCONFIG_PATTERN_LIMIT"
 
+// ProtoTypeBudgetCode is the partial failure the Rust engine reports, once per
+// file, when Protocol Buffers type resolution skipped a name or ran out of
+// budget. A type name, scope or reference over the size limit, or nested too
+// deep, loses only its own relation and the rest of the file resolves; when a
+// work budget runs out, all of the file's field and rpc type relations are
+// omitted.
+const ProtoTypeBudgetCode = "E_PROTO_TYPE_BUDGET_EXCEEDED"
+
 type rustDiagnostics struct {
 	Failures []PartialFailure
 	Warnings []ProviderWarning

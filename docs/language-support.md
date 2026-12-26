@@ -366,6 +366,33 @@ adds `INHERITS` for `is`, `USES_TYPE` for `using Library for Type`, and
 `EMITS` for emitted events. Resolution uses source declarations and repository
 paths. External remappings, bytecode and ABI analysis are outside its scope.
 
+## Protocol Buffers imports and types
+
+With the default Rust engine, Protocol Buffers reads imports and type
+references from each file's syntax tree. An `import` reports its
+`external:import:` target and, when the path names exactly one workspace
+file, relative to the importing file or as an include path, `IMPORTS` to that
+file too. In the full profile, field types give `USES_TYPE`, and rpc request
+and response types `PARAM_TYPE` and `RETURNS_TYPE`, resolved through package
+and nested-message scopes in the file, its imports and their public imports.
+A reference becomes an edge only when exactly one declaration in exactly one
+file is reachable that way. When the file has an import that names no single
+workspace file, or reaches a public import that does not, only a fully
+qualified name with a leading dot gets an edge: the import could declare any
+other. Type names are read from their identifiers, leaving comments out; a
+name that is not a clean dotted name gets no edge. A limit acts on the one
+name: a declaration, scope or reference over 1024 bytes, or a reference
+nested more than 32 scopes deep, gets no edge and counts as skipped, and the
+rest of the file resolves as before. A file whose package is not a clean dotted name offers
+no targets and binds only leading-dot names. A file whose references times
+symbols are over 50 million, or whose import walk visits more than 4096
+files, gets no type edges. A file where a name was skipped for size, or a
+work budget ran out, reports one `E_PROTO_TYPE_BUDGET_EXCEEDED` partial
+failure; its imports still resolve.
+
+Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
+cross-file reference resolution here; that is left to follow-up work.
+
 ## Script languages
 
 The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,

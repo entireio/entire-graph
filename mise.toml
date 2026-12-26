@@ -99,6 +99,10 @@ run = "go build -o entire-graph ./cmd/entire-graph"
 description = "Test the risk-gate GitHub Action's comment script against a mock GitHub API"
 run = "python3 -I -m unittest discover -s action -p '*_test.py'"
 
+[tasks."test:merge-conflict"]
+description = "Test the merge-conflict check script against throwaway Git repositories"
+run = "python3 -I scripts/merge-conflict-check-test.py"
+
 [tasks."test:prompt-context"]
 description = "Test the prompt-context hook with fake and real graph binaries"
 depends = ["build"]
@@ -112,11 +116,20 @@ run = "scripts/install-local.sh"
 description = "Build checksum-backed release archives under dist/"
 run = "scripts/release.sh"
 
+# Run before tagging, in the release pull request: changelog.d/README.md.
+[tasks."changelog:release"]
+description = "Assemble changelog.d/ fragments into CHANGELOG.md for a version (mise run changelog:release 1.2.3)"
+run = "python3 scripts/changelog.py release"
+
+[tasks."test:changelog"]
+description = "Test the changelog fragment tooling and validate the fragments"
+run = ["python3 -I scripts/changelog_test.py", "python3 -I scripts/changelog.py check"]
+
 # `check` runs the Go tests CI requires and no more: the plain suite, the one
 # race test and the nojsonv2 cache step. The full race run is `test:race`.
 [tasks.check]
 description = "Run formatting, vet, the Go tests CI runs, Rust tests, and build"
-depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "test:statusline", "test:prompt-context", "test:action", "build"]
+depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "build"]
 
 [tasks."build:rust"]
 description = "Build the native graph companion"
