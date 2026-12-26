@@ -269,6 +269,7 @@ fn bind_router_rhs<'a>(
 ) {
     let text = |n: Node| &ctx.src[n.start()..n.end()];
     let is_local_declared = |id: &str| ctx.locals.iter().any(|(l, _, _)| *l == id);
+    let is_declared = |id: &str| is_local_declared(id) || ctx.placements.pkg_vars.contains(id);
     let shadow = |ctx: &mut GoBindState<'a, '_>| {
         if is_short {
             ctx.deferred_roots.push((apply_at, name, false));
@@ -324,7 +325,7 @@ fn bind_router_rhs<'a>(
             grp_recv,
             ctx.src,
             &ctx.placements.router_fields,
-            is_local_declared,
+            is_declared,
         ) {
             (!ctx.placements.hidden_fields.contains(field)).then_some(("", true, fw == "http"))
         } else {
@@ -375,12 +376,9 @@ fn bind_router_rhs<'a>(
         }
     } else if right.ty() == b"selector_expression" {
         // Alias of a struct-field router, e.g. `r := s.router`.
-        if let Some((field, fw)) = go_placement::field_router(
-            right,
-            ctx.src,
-            &ctx.placements.router_fields,
-            is_local_declared,
-        ) {
+        if let Some((field, fw)) =
+            go_placement::field_router(right, ctx.src, &ctx.placements.router_fields, is_declared)
+        {
             let prefix = (!ctx.placements.hidden_fields.contains(field)).then(String::new);
             let is_http = fw == "http";
             bind_router(ctx, prefix, true, is_http, is_http.then_some(true), false);
@@ -954,7 +952,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                                 rn,
                                 src,
                                 &placements.router_fields,
-                                is_local_declared,
+                                |id| is_local_declared(id) || placements.pkg_vars.contains(id),
                             ) {
                                 if placements.hidden_fields.contains(field) {
                                     (None, false, false)
@@ -1039,7 +1037,9 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             .map(go_placement::unparen);
         let chained_parts = recv_node.and_then(|rn| group_call_parts(rn, src));
         let field_info = recv_node.and_then(|rn| {
-            go_placement::field_router(rn, src, &placements.router_fields, is_local_declared)
+            go_placement::field_router(rn, src, &placements.router_fields, |id| {
+                is_local_declared(id) || placements.pkg_vars.contains(id)
+            })
         });
         let is_pkg_http = !is_local_declared(recv)
             && go_placement::framework_of(recv, &placements.imports) == "http";
@@ -1108,12 +1108,11 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                                 && !placements.rewritten_decls.contains(&ds)
                         })
                         .map(|(p, unp, _, _)| (p, unp))
-                } else if let Some((field, _fw)) = go_placement::field_router(
-                    grp_recv,
-                    src,
-                    &placements.router_fields,
-                    is_local_declared,
-                ) {
+                } else if let Some((field, _fw)) =
+                    go_placement::field_router(grp_recv, src, &placements.router_fields, |id| {
+                        is_local_declared(id) || placements.pkg_vars.contains(id)
+                    })
+                {
                     if placements.hidden_fields.contains(field) {
                         None
                     } else {

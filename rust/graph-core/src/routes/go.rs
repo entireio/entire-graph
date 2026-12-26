@@ -24,6 +24,7 @@ pub(super) struct Placements<'a> {
     pub embedded_routers: HashMap<&'a str, &'static str>,
     pub pkg_consts: HashMap<&'a str, String>,
     pub pkg_routers: Vec<PkgRouter<'a>>,
+    pub pkg_vars: HashSet<&'a str>,
     pub unplaced_params: HashSet<usize>,
     mounts: HashMap<usize, (usize, String)>,
     field_alias_decls: HashMap<usize, &'a str>,
@@ -807,11 +808,16 @@ fn collect_pkg_decls<'a>(
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
     budget: &mut usize,
-) -> Option<(HashMap<&'a str, String>, Vec<PkgRouter<'a>>)> {
+) -> Option<(
+    HashMap<&'a str, String>,
+    Vec<PkgRouter<'a>>,
+    HashSet<&'a str>,
+)> {
     let mut const_specs: Vec<(&'a str, Node)> = Vec::new();
     let mut var_specs: Vec<(&'a str, Node)> = Vec::new();
     let mut written_vars: HashSet<&'a str> = HashSet::new();
     let mut pkg_routers: Vec<PkgRouter<'a>> = Vec::new();
+    let mut pkg_vars: HashSet<&'a str> = HashSet::new();
 
     for decl in root.children() {
         if !charge(budget, 1) {
@@ -834,6 +840,11 @@ fn collect_pkg_decls<'a>(
             b"var_declaration" => {
                 for spec in decl_specs(decl, b"var_spec", b"var_spec_list") {
                     let names = spec_name_nodes(spec, src);
+                    for &(n, _) in &names {
+                        if n != "_" {
+                            pkg_vars.insert(n);
+                        }
+                    }
                     if let Some(ty) = spec.field(b"type") {
                         if let Some((fw, unplaced)) = param_root_type(ty, src, imports) {
                             for &(n, decl_start) in &names {
@@ -919,7 +930,7 @@ fn collect_pkg_decls<'a>(
             break;
         }
     }
-    Some((values, pkg_routers))
+    Some((values, pkg_routers, pkg_vars))
 }
 
 /// Walk a function/method body (or package var initializer) recording
@@ -1073,9 +1084,9 @@ fn one_arg_strip_prefix(call: Node, src: &str, is_shadowed: impl Fn(&str) -> boo
 #[derive(Default)]
 struct StripHelpers<'a> {
     fn_params: HashMap<&'a str, Vec<bool>>,
-    method_params: HashMap<&'a str, Vec<bool>>,
+    method_params: HashMap<FnKey<'a>, Vec<bool>>,
     fn_factories: HashSet<&'a str>,
-    method_factories: HashSet<&'a str>,
+    method_factories: HashSet<FnKey<'a>>,
 }
 
 impl<'a> StripHelpers<'a> {
@@ -1084,12 +1095,13 @@ impl<'a> StripHelpers<'a> {
         call: Node,
         src: &'a str,
         is_local: impl Fn(&str) -> bool,
-    ) -> Option<&[bool]> {
+        recv_type_of: impl Fn(Node) -> &'a str,
+    ) -> Option<Vec<bool>> {
         let text = |n: Node| &src[n.start()..n.end()];
         let fun = unparen(call.field(b"function")?);
         match fun.ty() {
             b"identifier" => (!is_local(text(fun)))
-                .then(|| self.fn_params.get(text(fun)).map(Vec::as_slice))
+                .then(|| self.fn_params.get(text(fun)).cloned())
                 .flatten(),
             b"selector_expression" => {
                 let (Some(recv), Some(sel)) = (fun.field(b"operand"), fun.field(b"field")) else {
@@ -1099,19 +1111,36 @@ impl<'a> StripHelpers<'a> {
                 if recv.ty() == b"identifier" && !is_local(text(recv)) {
                     return None;
                 }
-                self.method_params.get(text(sel)).map(Vec::as_slice)
+                let sel_name = text(sel);
+                let known_ty = recv_type_of(recv);
+                if !known_ty.is_empty() {
+                    return self.method_params.get(&(known_ty, sel_name)).cloned();
+                }
+                let mut merged: Vec<bool> = Vec::new();
+                for (&(_, m), mask) in &self.method_params {
+                    if m != sel_name {
+                        continue;
+                    }
+                    if merged.len() < mask.len() {
+                        merged.resize(mask.len(), false);
+                    }
+                    for (i, &b) in mask.iter().enumerate() {
+                        merged[i] |= b;
+                    }
+                }
+                (!merged.is_empty()).then_some(merged)
             }
             _ => None,
         }
     }
 }
 
-fn stripped_params(
-    params: &[Option<&str>],
+fn stripped_params<'a>(
+    params: &[Option<&'a str>],
     body: Node,
-    src: &str,
-    imports: &HashMap<&str, &'static str>,
-    helpers: &StripHelpers<'_>,
+    src: &'a str,
+    imports: &HashMap<&'a str, &'static str>,
+    helpers: &StripHelpers<'a>,
     budget: &mut usize,
 ) -> Option<Vec<bool>> {
     let text = |n: Node| &src[n.start()..n.end()];
@@ -1120,38 +1149,41 @@ fn stripped_params(
         return Some(stripped);
     }
 
-    let mut locals: Vec<(&str, usize, Option<usize>)> = params
+    let mut locals: Vec<(&'a str, usize, Option<usize>, &'a str)> = params
         .iter()
         .enumerate()
-        .filter_map(|(i, p)| p.map(|name| (name, body.end(), Some(i))))
+        .filter_map(|(i, p)| p.map(|name| (name, body.end(), Some(i), "")))
         .collect();
 
-    let lookup_param = |locals: &[(&str, usize, Option<usize>)], name: &str| {
+    let lookup_param = |locals: &[(&'a str, usize, Option<usize>, &'a str)], name: &str| {
         locals
             .iter()
             .rev()
-            .find(|(l, _, _)| *l == name)
-            .and_then(|(_, _, slot)| *slot)
+            .find(|(l, _, _, _)| *l == name)
+            .and_then(|(_, _, slot, _)| *slot)
     };
-    let is_shadowed_by_local = |locals: &[(&str, usize, Option<usize>)], name: &str| {
+    let is_shadowed_by_local = |locals: &[(&'a str, usize, Option<usize>, &'a str)], name: &str| {
         locals
             .iter()
             .rev()
-            .find(|(l, _, _)| *l == name)
-            .is_some_and(|(_, _, slot)| slot.is_none())
+            .find(|(l, _, _, _)| *l == name)
+            .is_some_and(|(_, _, slot, _)| slot.is_none())
     };
     let mark_in = |arg: Node,
-                   base_locals: &[(&str, usize, Option<usize>)],
+                   base_locals: &[(&'a str, usize, Option<usize>, &'a str)],
                    stripped: &mut [bool],
                    budget: &mut usize|
      -> bool {
-        let mut inner_locals: Vec<(&str, usize, Option<usize>)> = base_locals.to_vec();
+        let mut inner_locals: Vec<(&'a str, usize, Option<usize>, &'a str)> = base_locals.to_vec();
         let mut s = vec![(arg, arg.end())];
         while let Some((n, mut end)) = s.pop() {
             if !charge(budget, 1) {
                 return false;
             }
-            while inner_locals.last().is_some_and(|(_, e, _)| *e <= n.start()) {
+            while inner_locals
+                .last()
+                .is_some_and(|(_, e, _, _)| *e <= n.start())
+            {
                 inner_locals.pop();
             }
             if is_scope_node(n.ty()) {
@@ -1159,7 +1191,7 @@ fn stripped_params(
             }
             if let Some((true, names, _)) = scope_decl_nodes(n, src) {
                 for (name, _) in names {
-                    inner_locals.push((name, end, None));
+                    inner_locals.push((name, end, None, ""));
                 }
             } else if n.ty() == b"identifier" {
                 if let Some(slot) = lookup_param(&inner_locals, text(n)) {
@@ -1173,7 +1205,7 @@ fn stripped_params(
 
     enum Action<'a> {
         Visit(Node, usize),
-        Bind(&'a str, usize, Option<usize>),
+        Bind(&'a str, usize, Option<usize>, &'a str),
     }
     let mut stack = vec![Action::Visit(body, body.end())];
     while let Some(action) = stack.pop() {
@@ -1181,13 +1213,13 @@ fn stripped_params(
             return None;
         }
         match action {
-            Action::Bind(name, end, slot) => {
+            Action::Bind(name, end, slot, ty) => {
                 if name != "_" {
-                    locals.push((name, end, slot));
+                    locals.push((name, end, slot, ty));
                 }
             }
             Action::Visit(n, mut end) => {
-                while locals.last().is_some_and(|(_, e, _)| *e <= n.start()) {
+                while locals.last().is_some_and(|(_, e, _, _)| *e <= n.start()) {
                     locals.pop();
                 }
                 if is_scope_node(n.ty()) {
@@ -1196,15 +1228,25 @@ fn stripped_params(
                 if let Some((is_def, names, rhs)) = scope_decl_nodes(n, src) {
                     if is_def {
                         let rhs_items = rhs.map(list_items).unwrap_or_default();
+                        let decl_ty = (n.ty() == b"var_spec")
+                            .then(|| n.field(b"type"))
+                            .flatten()
+                            .map_or("", |t| bare_type_name(t, src));
                         for (i, (name, _)) in names.iter().enumerate() {
-                            let slot = (matches!(n.ty(), b"short_var_declaration" | b"var_spec")
+                            let rhs_i = (matches!(n.ty(), b"short_var_declaration" | b"var_spec")
                                 && names.len() == rhs_items.len())
                             .then(|| rhs_items.get(i).copied())
                             .flatten()
-                            .map(unparen)
-                            .filter(|r| r.ty() == b"identifier")
-                            .and_then(|r| lookup_param(&locals, text(r)));
-                            stack.push(Action::Bind(name, end, slot));
+                            .map(unparen);
+                            let slot = rhs_i
+                                .filter(|r| r.ty() == b"identifier")
+                                .and_then(|r| lookup_param(&locals, text(r)));
+                            let ty = if !decl_ty.is_empty() {
+                                decl_ty
+                            } else {
+                                rhs_i.map_or("", |r| expr_type_name(r, src))
+                            };
+                            stack.push(Action::Bind(name, end, slot, ty));
                         }
                         if let Some(r) = rhs {
                             stack.push(Action::Visit(r, end));
@@ -1213,14 +1255,25 @@ fn stripped_params(
                     }
                 } else if n.ty() == b"call_expression" {
                     let is_shadowed = |name: &str| is_shadowed_by_local(&locals, name);
-                    let is_local = |name: &str| locals.iter().any(|(l, _, _)| *l == name);
+                    let is_local = |name: &str| locals.iter().any(|(l, _, _, _)| *l == name);
+                    let recv_type_of = |recv: Node| {
+                        if recv.ty() == b"identifier" {
+                            locals
+                                .iter()
+                                .rev()
+                                .find(|(l, _, _, _)| *l == text(recv))
+                                .map_or("", |(_, _, _, ty)| *ty)
+                        } else {
+                            expr_type_name(recv, src)
+                        }
+                    };
                     if let Some(handler) =
                         two_arg_strip_prefix_handler(n, src, imports, is_shadowed)
                     {
                         if !mark_in(handler, &locals, &mut stripped, budget) {
                             return None;
                         }
-                    } else if let Some(mask) = helpers.callee_mask(n, src, is_local) {
+                    } else if let Some(mask) = helpers.callee_mask(n, src, is_local, recv_type_of) {
                         let args = call_args(n);
                         for (i, &strips) in mask.iter().enumerate() {
                             if strips && i < args.len() {
@@ -1243,11 +1296,11 @@ fn stripped_params(
     Some(stripped)
 }
 
-fn func_lit_strips(
+fn func_lit_strips<'a>(
     lit: Node,
-    src: &str,
-    imports: &HashMap<&str, &'static str>,
-    helpers: &StripHelpers<'_>,
+    src: &'a str,
+    imports: &HashMap<&'a str, &'static str>,
+    helpers: &StripHelpers<'a>,
     budget: &mut usize,
 ) -> Option<bool> {
     let (Some(params), Some(body)) = (lit.field(b"parameters"), lit.field(b"body")) else {
@@ -1262,11 +1315,11 @@ fn func_lit_strips(
 }
 
 /// True if `body` directly returns a stripping `func_literal`.
-fn returns_stripping_closure(
+fn returns_stripping_closure<'a>(
     body: Node,
-    src: &str,
-    imports: &HashMap<&str, &'static str>,
-    helpers: &StripHelpers<'_>,
+    src: &'a str,
+    imports: &HashMap<&'a str, &'static str>,
+    helpers: &StripHelpers<'a>,
     budget: &mut usize,
 ) -> Option<bool> {
     let mut stack = vec![body];
@@ -1305,12 +1358,17 @@ fn compute_strip_helpers<'a>(
         return Some(StripHelpers::default());
     }
     let text = |n: Node| &src[n.start()..n.end()];
-    let mut funcs: Vec<(bool, &'a str, Vec<Option<&'a str>>, Node)> = Vec::new();
+    let mut funcs: Vec<(bool, &'a str, &'a str, Vec<Option<&'a str>>, Node)> = Vec::new();
     for decl in root.children() {
         if !matches!(decl.ty(), b"function_declaration" | b"method_declaration") {
             continue;
         }
         let is_method = decl.ty() == b"method_declaration";
+        let recv_ty = if is_method {
+            recv_type_name(decl, src)
+        } else {
+            ""
+        };
         let (Some(name), Some(params), Some(body)) = (
             decl.field(b"name"),
             decl.field(b"parameters"),
@@ -1318,21 +1376,26 @@ fn compute_strip_helpers<'a>(
         ) else {
             continue;
         };
-        funcs.push((is_method, text(name), func_param_slots(params, src), body));
+        funcs.push((
+            is_method,
+            recv_ty,
+            text(name),
+            func_param_slots(params, src),
+            body,
+        ));
     }
 
     let mut helpers = StripHelpers::default();
     loop {
         let mut changed = false;
-        for &(is_method, name, ref slots, body) in &funcs {
+        for &(is_method, recv_ty, name, ref slots, body) in &funcs {
             let next = stripped_params(slots, body, src, imports, &helpers, budget)?;
             if next.iter().any(|&b| b) {
-                let map = if is_method {
-                    &mut helpers.method_params
+                let entry = if is_method {
+                    helpers.method_params.entry((recv_ty, name)).or_default()
                 } else {
-                    &mut helpers.fn_params
+                    helpers.fn_params.entry(name).or_default()
                 };
-                let entry = map.entry(name).or_default();
                 if entry.len() < next.len() {
                     entry.resize(next.len(), false);
                 }
@@ -1349,10 +1412,10 @@ fn compute_strip_helpers<'a>(
         }
     }
 
-    for &(is_method, name, _, body) in &funcs {
+    for &(is_method, recv_ty, name, _, body) in &funcs {
         if returns_stripping_closure(body, src, imports, &helpers, budget)? {
             if is_method {
-                helpers.method_factories.insert(name);
+                helpers.method_factories.insert((recv_ty, name));
             } else {
                 helpers.fn_factories.insert(name);
             }
@@ -1367,16 +1430,17 @@ struct LexBinding<'a> {
     fn_depth: usize,
     end: usize,
     field_alias: Option<&'a str>,
+    type_name: &'a str,
 }
 
 /// Evaluate whether an expression node can carry `strip_prefix` middleware.
-fn expr_may_strip(
+fn expr_may_strip<'a>(
     expr: Node,
-    src: &str,
-    locals: &[(&str, LexBinding<'_>)],
+    src: &'a str,
+    locals: &[(&'a str, LexBinding<'a>)],
     may_strip_decls: &HashSet<usize>,
-    imports: &HashMap<&str, &'static str>,
-    helpers: &StripHelpers<'_>,
+    imports: &HashMap<&'a str, &'static str>,
+    helpers: &StripHelpers<'a>,
     budget: &mut usize,
 ) -> Option<bool> {
     let text = |n: Node| &src[n.start()..n.end()];
@@ -1400,10 +1464,25 @@ fn expr_may_strip(
                             (fun.field(b"operand"), fun.field(b"field"))
                         {
                             let recv = unparen(recv);
-                            if (recv.ty() != b"identifier" || is_shadowed(text(recv)))
-                                && helpers.method_factories.contains(text(sel))
-                            {
-                                return Some(true);
+                            if recv.ty() != b"identifier" || is_shadowed(text(recv)) {
+                                let known_ty = if recv.ty() == b"identifier" {
+                                    locals
+                                        .iter()
+                                        .rev()
+                                        .find(|(n, _)| *n == text(recv))
+                                        .map_or("", |(_, b)| b.type_name)
+                                } else {
+                                    expr_type_name(recv, src)
+                                };
+                                let sel_name = text(sel);
+                                let matched = if !known_ty.is_empty() {
+                                    helpers.method_factories.contains(&(known_ty, sel_name))
+                                } else {
+                                    helpers.method_factories.iter().any(|&(_, m)| m == sel_name)
+                                };
+                                if matched {
+                                    return Some(true);
+                                }
                             }
                         }
                     }
@@ -1434,6 +1513,7 @@ fn analyze_fn_bindings<'a>(
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
     router_fields: &HashMap<&'a str, &'static str>,
+    pkg_vars: &HashSet<&'a str>,
     helpers: &StripHelpers<'a>,
     out_rewritten: &mut HashSet<usize>,
     out_hidden: &mut HashSet<usize>,
@@ -1494,6 +1574,11 @@ fn analyze_fn_bindings<'a>(
                             continue;
                         }
                         let mut field_alias = None;
+                        let mut type_name =
+                            (matches!(n.ty(), b"var_spec" | b"parameter_declaration"))
+                                .then(|| n.field(b"type"))
+                                .flatten()
+                                .map_or("", |t| bare_type_name(t, src));
                         if is_init_decl {
                             if let Some(&r) =
                                 rhs_items.get(i).filter(|_| names.len() == rhs_items.len())
@@ -1507,15 +1592,24 @@ fn analyze_fn_bindings<'a>(
                                 if strips {
                                     may_strip.insert(*decl_start);
                                 }
+                                if type_name.is_empty() {
+                                    type_name = expr_type_name(r_u, src);
+                                }
                                 if r_u.ty() == b"identifier" {
                                     if let Some(src_b) = lookup(&locals, text(r_u)) {
                                         mw_edges.push((src_b.decl_start, *decl_start));
                                         field_alias = src_b.field_alias;
+                                        if type_name.is_empty() {
+                                            type_name = src_b.type_name;
+                                        }
                                     }
                                 } else if r_u.ty() == b"selector_expression" {
-                                    let is_local = |id: &str| lookup(&locals, id).is_some();
-                                    field_alias = field_router(r_u, src, router_fields, is_local)
-                                        .map(|(f, _)| f);
+                                    let is_declared = |id: &str| {
+                                        lookup(&locals, id).is_some() || pkg_vars.contains(id)
+                                    };
+                                    field_alias =
+                                        field_router(r_u, src, router_fields, is_declared)
+                                            .map(|(f, _)| f);
                                 }
                             }
                         }
@@ -1526,6 +1620,7 @@ fn analyze_fn_bindings<'a>(
                                 fn_depth,
                                 end,
                                 field_alias,
+                                type_name,
                             },
                         ));
                     }
@@ -1593,10 +1688,12 @@ fn analyze_fn_bindings<'a>(
                                     {
                                         if text(sel) == "Use" {
                                             let recv = unparen(recv);
-                                            let is_local =
-                                                |name: &str| lookup(&locals, name).is_some();
+                                            let is_declared = |name: &str| {
+                                                lookup(&locals, name).is_some()
+                                                    || pkg_vars.contains(name)
+                                            };
                                             let direct_field =
-                                                field_router(recv, src, router_fields, is_local)
+                                                field_router(recv, src, router_fields, is_declared)
                                                     .map(|(f, _)| f);
                                             let (target_local, alias_field) =
                                                 if recv.ty() == b"identifier" {
@@ -1709,9 +1806,11 @@ impl<'a> Placements<'a> {
             compute_router_fields(root, src, &result.imports, budget)?;
         result.router_fields = router_fields;
         result.embedded_routers = embedded_routers;
-        let (pkg_consts, pkg_routers) = collect_pkg_decls(root, src, &result.imports, budget)?;
+        let (pkg_consts, pkg_routers, pkg_vars) =
+            collect_pkg_decls(root, src, &result.imports, budget)?;
         result.pkg_consts = pkg_consts;
         result.pkg_routers = pkg_routers;
+        result.pkg_vars = pkg_vars;
         let helpers = compute_strip_helpers(root, src, &result.imports, budget)?;
 
         let mut parameters: HashMap<(FnKey<'a>, usize), (usize, bool)> = HashMap::new();
@@ -1774,6 +1873,7 @@ impl<'a> Placements<'a> {
                 src,
                 &result.imports,
                 &result.router_fields,
+                &result.pkg_vars,
                 &helpers,
                 &mut result.rewritten_decls,
                 &mut result.hidden,
@@ -1877,11 +1977,14 @@ impl<'a> Placements<'a> {
                                                     }
                                                 }
                                             } else if r_u.ty() == b"selector_expression" {
+                                                let is_declared = |name: &str| {
+                                                    is_local(name) || result.pkg_vars.contains(name)
+                                                };
                                                 if let Some((field, _fw)) = field_router(
                                                     r_u,
                                                     src,
                                                     &result.router_fields,
-                                                    is_local,
+                                                    is_declared,
                                                 ) {
                                                     result.field_alias_decls.insert(*lds, field);
                                                 }
@@ -2100,7 +2203,17 @@ impl<'a> Placements<'a> {
                                             }
                                         }
                                     }
-                                    if let Some(mask) = helpers.callee_mask(n, src, is_local) {
+                                    let recv_type_of = |recv: Node| {
+                                        if recv.ty() == b"identifier" {
+                                            lookup_local(&locals, text(recv))
+                                                .map_or("", |(_, ty)| ty)
+                                        } else {
+                                            expr_type_name(recv, src)
+                                        }
+                                    };
+                                    if let Some(mask) =
+                                        helpers.callee_mask(n, src, is_local, recv_type_of)
+                                    {
                                         for (i, &strips) in mask.iter().enumerate() {
                                             if strips && i < args.len() {
                                                 if !result
@@ -2270,7 +2383,9 @@ impl<'a> Placements<'a> {
         budget: &mut usize,
     ) -> bool {
         let text = |n: Node| &src[n.start()..n.end()];
-        let is_outer_local = |id: &str| outer_locals.iter().any(|(l, _, _, _, _)| *l == id);
+        let is_outer_declared = |id: &str| {
+            outer_locals.iter().any(|(l, _, _, _, _)| *l == id) || self.pkg_vars.contains(id)
+        };
         let lookup_outer = |id: &str| {
             outer_locals
                 .iter()
@@ -2296,7 +2411,7 @@ impl<'a> Placements<'a> {
                 }
             } else if n.ty() == b"selector_expression" {
                 if let Some((field, _fw)) =
-                    field_router(n, src, &self.router_fields, is_outer_local)
+                    field_router(n, src, &self.router_fields, is_outer_declared)
                 {
                     self.hidden_fields.insert(field);
                 }
@@ -3048,6 +3163,82 @@ import nethttp "net/http"
 func h(w nethttp.ResponseWriter, r *nethttp.Request) {}
 func reg() {
 	nethttp.HandleFunc("/x", h)
+}
+"#
+            .to_owned(),
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/x"]);
+    }
+
+    #[test]
+    fn strip_helper_method_respects_receiver_type() {
+        let (_, rows) = resolve_source(
+            r#"package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+type A struct{}
+type B struct{}
+func (A) Wrap(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+func (B) Wrap(h http.Handler) http.Handler { return h }
+func (A) MW() func(http.Handler) http.Handler {
+	return func(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+}
+func (B) MW() func(http.Handler) http.Handler {
+	return func(h http.Handler) http.Handler { return h }
+}
+func h(w http.ResponseWriter, r *http.Request) {}
+func reg() {
+	m1 := http.NewServeMux()
+	m1.HandleFunc("/ok-lit", h)
+	http.ListenAndServe(":80", B{}.Wrap(m1))
+
+	var b B
+	m2 := http.NewServeMux()
+	m2.HandleFunc("/ok-var", h)
+	http.ListenAndServe(":81", b.Wrap(m2))
+
+	m3 := http.NewServeMux()
+	m3.HandleFunc("/bad", h)
+	http.ListenAndServe(":82", A{}.Wrap(m3))
+
+	r1 := chi.NewRouter()
+	r1.Use(b.MW())
+	r1.Get("/ok-mw", h)
+
+	r2 := chi.NewRouter()
+	r2.Use(A{}.MW())
+	r2.Get("/bad-mw", h)
+}
+"#
+            .to_owned(),
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        for want in [
+            "external:route:/ok-lit",
+            "external:route:/ok-var",
+            "external:route:/ok-mw",
+        ] {
+            assert!(ids.contains(&want), "missing {want} in {ids:?}");
+        }
+        for bad in ["external:route:/bad", "external:route:/bad-mw"] {
+            assert!(!ids.contains(&bad), "unexpected {bad} in {ids:?}");
+        }
+    }
+
+    #[test]
+    fn pkg_level_holder_var_field_router_keeps_route() {
+        let (_, rows) = resolve_source(
+            r#"package p
+import "net/http"
+type Server struct { mux *http.ServeMux }
+var srv = &Server{mux: http.NewServeMux()}
+func h(w http.ResponseWriter, r *http.Request) {}
+func reg() {
+	srv.mux.HandleFunc("/x", h)
+	unknownSrv.mux.HandleFunc("/bad", h)
 }
 "#
             .to_owned(),
