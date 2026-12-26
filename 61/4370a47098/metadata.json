@@ -2,7 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "614370a47098",
   "strategy": "manual-commit",
-  "checkpoints_count": 2,
+  "checkpoints_count": 3,
   "files_touched": [
     "internal/sem/identity_revision_test.go",
     "internal/sem/provider.go",
@@ -23,14 +23,21 @@
       "compact_transcript": "/61/4370a47098/1/transcript.jsonl",
       "content_hash": "/61/4370a47098/1/content_hash.txt",
       "prompt": "/61/4370a47098/1/prompt.txt"
+    },
+    {
+      "metadata": "/61/4370a47098/2/metadata.json",
+      "transcript": "/61/4370a47098/2/full.jsonl",
+      "compact_transcript": "/61/4370a47098/2/transcript.jsonl",
+      "content_hash": "/61/4370a47098/2/content_hash.txt",
+      "prompt": "/61/4370a47098/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 102,
-    "cache_creation_tokens": 118005,
-    "cache_read_tokens": 5341449,
-    "output_tokens": 36984,
-    "api_call_count": 51,
+    "input_tokens": 182,
+    "cache_creation_tokens": 195342,
+    "cache_read_tokens": 7960079,
+    "output_tokens": 55680,
+    "api_call_count": 90,
     "subagent_tokens": {
       "input_tokens": 46,
       "cache_creation_tokens": 93044,
