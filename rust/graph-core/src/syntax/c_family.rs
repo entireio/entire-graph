@@ -1381,6 +1381,78 @@ mod tests {
     }
 
     #[test]
+    fn declaration_macro_recovered_only_where_a_declaration_stands() {
+        // A call is recovered only as a whole item where a declaration may
+        // stand. Anywhere else it reads as it did without the recovery,
+        // which in some places the C mask already reads cleanly. Positions
+        // in struct and Objective-C bodies are checked in `macros`.
+        const D: &str = "#define D(name, t) static t *name\n";
+        assert_declaration_macro_cases(&[
+            ("file scope", &format!("{D}D(p, int *);\n"), [true, true]),
+            (
+                "local declaration",
+                &format!("{D}int f(void) {{ D(p, int *); return 0; }}\n"),
+                [true, true],
+            ),
+            (
+                "include guard",
+                &format!("#ifndef SAMPLE_H\n#define SAMPLE_H\n{D}D(p, int *);\n#endif\n"),
+                [true, true],
+            ),
+            (
+                "block in a statement",
+                &format!("{D}int f(int x) {{ if (x) {{ D(p, int *); }} return 0; }}\n"),
+                [true, true],
+            ),
+            (
+                "initialized",
+                &format!("{D}D(p, int *) = 0;\n"),
+                [true, true],
+            ),
+            (
+                "return value",
+                &format!("{D}int f(void) {{ return D(p, int *); }}\n"),
+                [false, false],
+            ),
+            (
+                "initializer value",
+                &format!("{D}int x = D(p, int *);\n"),
+                [true, false],
+            ),
+            (
+                "call argument",
+                &format!("{D}int f(void) {{ g(D(p, int *)); return 0; }}\n"),
+                [true, true],
+            ),
+            (
+                "condition",
+                &format!("{D}int f(void) {{ if (D(p, int *)) return 1; return 0; }}\n"),
+                [true, false],
+            ),
+            (
+                "sizeof",
+                &format!("{D}int f(void) {{ return sizeof(D(p, int *)); }}\n"),
+                [true, true],
+            ),
+            (
+                "operand",
+                &format!("{D}int f(void) {{ D(p, int *) + 1; return 0; }}\n"),
+                [false, false],
+            ),
+            (
+                "array size",
+                &format!("{D}int a[D(p, int *)];\n"),
+                [false, false],
+            ),
+            (
+                "statement outside a block",
+                &format!("{D}int f(void) {{ for (;;) D(p, int *); }}\n"),
+                [false, false],
+            ),
+        ]);
+    }
+
+    #[test]
     fn header_objective_c_with_declaration_macro() {
         let (f, parsed) = header(concat!(
             "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n",

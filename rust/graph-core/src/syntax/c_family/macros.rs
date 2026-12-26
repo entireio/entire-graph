@@ -6,8 +6,9 @@
 //! parsed as a declaration, and each argument parsed as a parameter type.
 //! Only an argument whose parameter the body uses as a type alone is masked,
 //! so an argument that stands for a value keeps its parse error. A call is
-//! recovered only when every definition that may be in effect there accepts
-//! its argument count and takes a type in the same positions.
+//! recovered only when it is a whole item where a declaration may stand and
+//! every definition that may be in effect there accepts its argument count
+//! and takes a type in the same positions.
 use super::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -394,6 +395,7 @@ fn replay(
     }
     tokens(root, src, grammar, false, &mut all);
     all.sort_by_key(Token::order);
+    let calls = declaration_calls(root);
     let mut replay = Replay {
         steps: all.len(),
         ..Replay::default()
@@ -444,7 +446,7 @@ fn replay(
                 if let Some(definitions) = definitions {
                     let (args, end) = arguments(&all, i + 2, src);
                     replay.steps += end - i;
-                    if let Some(args) = args {
+                    if let Some(args) = args.filter(|_| calls.contains(&name.start)) {
                         out.extend(recovered(&definitions, args, src, grammar));
                     }
                     i = end;
@@ -455,6 +457,91 @@ fn replay(
         i += 1;
     }
     (out, replay.steps)
+}
+
+// The start of the macro name of each call that is a whole item where a
+// declaration may stand: a file, a linkage block, a block of statements, a
+// struct or union body, or the body of an Objective-C interface,
+// implementation or protocol, and a conditional or Objective-C wrapper inside
+// one. A call inside an expression, a condition, an initializer, another
+// call or a statement that is not in a block is left to the grammar.
+fn declaration_calls(root: Node) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    let mut stack = vec![(root, false)];
+    while let Some((n, inside)) = stack.pop() {
+        let holds = match n.ty() {
+            b"translation_unit"
+            | b"declaration_list"
+            | b"compound_statement"
+            | b"field_declaration_list"
+            | b"class_interface"
+            | b"class_implementation"
+            | b"protocol_declaration"
+            | b"instance_variables" => true,
+            b"preproc_if"
+            | b"preproc_ifdef"
+            | b"preproc_else"
+            | b"preproc_elif"
+            | b"preproc_elifdef"
+            | b"instance_variable"
+            | b"implementation_definition" => inside,
+            _ => false,
+        };
+        for c in n.children() {
+            if let Some(at) = declaration_call(c).filter(|_| holds) {
+                out.insert(at);
+            }
+            stack.push((c, holds));
+        }
+    }
+    out
+}
+
+// The macro name of an item that is one call: `D(...);` or `D(...) = v;` as
+// a statement, or a declaration whose type is the call and which declares
+// nothing besides it.
+fn declaration_call(item: Node) -> Option<usize> {
+    let named = |n: Node| {
+        n.children()
+            .into_iter()
+            .filter(|c| c.ty() != b"comment")
+            .collect::<Vec<_>>()
+    };
+    let name = match item.ty() {
+        b"expression_statement" => {
+            let [e] = named(item)[..] else {
+                return None;
+            };
+            let call = match e.ty() {
+                b"assignment_expression"
+                    if e.field(b"operator").is_some_and(|o| o.ty() == b"=") =>
+                {
+                    e.field(b"left")?
+                }
+                _ => e,
+            };
+            (call.ty() == b"call_expression")
+                .then(|| call.field(b"function"))
+                .flatten()?
+        }
+        b"declaration" | b"field_declaration" | b"struct_declaration" => {
+            // A declarator the grammar inserted as missing is empty.
+            let declared = named(item);
+            let [t] = declared
+                .iter()
+                .filter(|c| c.end() > c.start())
+                .collect::<Vec<_>>()[..]
+            else {
+                return None;
+            };
+            return (t.ty() == b"macro_type_specifier")
+                .then(|| declaration_call(*t))
+                .flatten();
+        }
+        b"macro_type_specifier" => *named(item).first()?,
+        _ => return None,
+    };
+    (name.ty() == b"identifier").then(|| name.start())
 }
 
 // Per macro name, the declaration macros that may be in effect where the
@@ -657,6 +744,65 @@ mod tests {
         let tree = Parser::new(grammar).parse(src.as_bytes()).unwrap();
         let root = unsafe { ts_tree_root_node(tree.0) };
         replay(root, src.as_bytes(), grammar, None).1
+    }
+
+    #[test]
+    fn declaration_positions() {
+        // Whether the call to D stands where a declaration may, in the
+        // tree the grammar gives the source with its error.
+        let both = [
+            ("D(p, int *);", true),
+            ("D(p, int *) = 0;", true),
+            ("int f(void) { D(p, int *); return 0; }", true),
+            ("int f(int x) { if (x) { D(p, int *); } return 0; }", true),
+            ("int f(void) { D(a, int *); D(p, char *); return 0; }", true),
+            ("#ifndef H\n#define H\nD(p, int *);\n#endif", true),
+            ("#if A\n#elif B\n#else\nD(p, int *);\n#endif", true),
+            ("struct S { D(p, int *); int y; };", true),
+            ("union U { D(p, int *); };", true),
+            ("int f(void) { return D(p, int *); }", false),
+            ("int x = D(p, int *);", false),
+            ("int f(void) { g(D(p, int *)); return 0; }", false),
+            (
+                "int f(void) { if (D(p, int *)) return 1; return 0; }",
+                false,
+            ),
+            ("int f(void) { return sizeof(D(p, int *)); }", false),
+            ("int f(void) { D(p, int *) + 1; return 0; }", false),
+            ("int f(void) { D(p, int *) += 1; return 0; }", false),
+            ("int a[D(p, int *)];", false),
+            ("int f(void) { for (;;) D(p, int *); }", false),
+            (
+                "int f(int x) { switch (x) { case 1: D(p, int *); } return 0; }",
+                false,
+            ),
+        ];
+        let objc = [
+            ("@interface A : B\nD(p, int *);\n@end", true),
+            ("@interface A (C)\nD(p, int *);\n@end", true),
+            ("@interface A : B { D(p, int *); }\n@end", true),
+            ("@implementation A\nD(p, int *);\n@end", true),
+            ("@protocol P\nD(p, int *);\n@end", true),
+            ("@implementation A\n- (void)m { D(p, int *); }\n@end", true),
+            (
+                "@implementation A\n- (int)m { return D(p, int *); }\n@end",
+                false,
+            ),
+        ];
+        let c = (unsafe { tree_sitter_c() }, &both[..]);
+        let o = (
+            unsafe { tree_sitter_objc() },
+            &[&both[..], &objc[..]].concat()[..],
+        );
+        for (grammar, cases) in [c, o] {
+            for (body, expected) in cases {
+                let src = format!("{TYPE}{body}\n");
+                let tree = Parser::new(grammar).parse(src.as_bytes()).unwrap();
+                let root = unsafe { ts_tree_root_node(tree.0) };
+                let at = src.rfind("D(p").unwrap();
+                assert_eq!(declaration_calls(root).contains(&at), *expected, "{body}");
+            }
+        }
     }
 
     #[test]
