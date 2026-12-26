@@ -4990,6 +4990,19 @@ fn zig_outside_only_where_the_repository_cannot_hold_the_path() {
             &link("sub/link.zig", "lib/real.zig"),
         );
         assert_eq!(away, local(), "full={full}");
+        // A file such a link names may be compiled from the link's
+        // directory: its relative paths, also one above the root from its
+        // own place, are unknown.
+        let named_away = edges(
+            "@import(\"../../lib.zig\").eql();",
+            &[("build.zig", build), ("lib/x/link.zig", "")],
+            full,
+            &|inv: &mut Inventory| {
+                inv.aliases
+                    .insert("lib/x/y/z/a.zig".into(), "sub/a.zig".into());
+            },
+        );
+        assert_eq!(named_away, local(), "full={full}");
         // A file the inventory skipped has no syntax facts: Unknown.
         let skip = |inv: &mut Inventory| {
             for f in inv.files.iter_mut().filter(|f| f.path == "sub/big.zig") {
@@ -5048,7 +5061,12 @@ fn zig_outside_only_where_the_repository_cannot_hold_the_path() {
         // A package or module: Unknown, whether or not a build file of the
         // inventory declares it, since the step that maps it to a file of
         // the repository may be in a file the inventory left out.
-        for files in [&[][..], &[("build.zig", build)][..]] {
+        let declares = "pub fn build(b: *B) void {\n    _ = b.addModule(\"core\", .{});\n}\n";
+        for files in [
+            &[][..],
+            &[("build.zig", build)][..],
+            &[("build.zig", declares)][..],
+        ] {
             let got = edges("@import(\"core\").eql();", files, full, &none);
             assert_eq!(got, local(), "full={full}");
         }

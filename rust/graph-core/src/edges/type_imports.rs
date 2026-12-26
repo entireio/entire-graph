@@ -19,6 +19,9 @@ pub(super) struct Index<'a> {
     // Each committed symlink to a Zig file of the workspace in the same
     // directory: link -> target.
     zig_links: HashMap<&'a str, &'a str>,
+    // The Zig files a committed symlink in another directory names, which
+    // may be compiled from there.
+    zig_linked_away: HashSet<&'a str>,
     // The signature of each Zig declaration, by symbol id: its index in the
     // `signatures` of its file's name paths.
     zig_signatures: HashMap<&'a str, usize>,
@@ -882,6 +885,8 @@ impl<'a> Index<'a> {
                 this.zig_std |= zig_std_file(link);
                 if zig_dir(link) == zig_dir(target) {
                     this.zig_links.insert(link, &file.path);
+                } else {
+                    this.zig_linked_away.insert(&file.path);
                 }
             }
         }
@@ -1044,6 +1049,13 @@ impl<'a> Index<'a> {
     // workspace holds, so one in a directory named `std` decides.
     pub(super) fn zig_std(&self) -> bool {
         self.zig_std
+    }
+
+    // Whether a committed symlink in another directory names the Zig file at
+    // `path`: compiled through it, the file's relative imports name files
+    // beside the link.
+    pub(super) fn zig_linked_away(&self, path: &str) -> bool {
+        self.zig_linked_away.contains(path)
     }
 
     // The Zig file of the workspace with syntax facts that the path `path`

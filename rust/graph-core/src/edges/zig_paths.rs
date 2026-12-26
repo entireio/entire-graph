@@ -206,7 +206,15 @@ impl<'a, 's> Paths<'a, 's> {
             // path to the importing file's directory by its text. A path in
             // the repository names a Zig file of the workspace, directly or
             // through a link beside it, or something unknown, such as a
-            // generated file, one the inventory skipped or a `.zon` file.
+            // generated file, one the inventory skipped or a `.zon` file. A
+            // file a link in another directory names may be compiled from
+            // there, where its paths name other files: unknown.
+            Root::Import(spec)
+                if (spec.ends_with(".zig") || spec.ends_with(".zon"))
+                    && self.types.zig_linked_away(&file.path) =>
+            {
+                Named::Unknown
+            }
             Root::Import(spec) if spec.ends_with(".zig") || spec.ends_with(".zon") => {
                 match join(&file.path, spec) {
                     None => Named::Outside,
