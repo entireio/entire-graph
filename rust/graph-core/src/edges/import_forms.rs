@@ -2242,6 +2242,47 @@ def local():
 }
 
 #[test]
+fn breakable_python_loaders_see_later_outer_bindings_only() {
+    let files = [
+        (
+            "use.py",
+            r#"def load(): return lib.import_module("late")
+def outer():
+    def nested(): return read(path)
+    from importlib import import_module as read
+    path = "captured"
+    return nested()
+def masked(lib): return lib.import_module("shadow")
+def local():
+    lib.import_module("shadow")
+    import importlib as lib
+import importlib as lib
+load()
+outer()
+"#,
+        ),
+        (
+            "eager.py",
+            "def f(x=lib.import_module('early')): pass\nimport importlib as lib",
+        ),
+        ("late.py", "import use"),
+        ("captured.py", "import use"),
+        ("shadow.py", "import use"),
+        ("early.py", "import eager"),
+    ];
+    // These are resolver rows, before the fast writer strips evidence.
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (to, line) in [("late.py", 1), ("captured.py", 3)] {
+            resolved(&rows, "IMPORTS", "use.py", to);
+            import_marker(&rows, "use.py", to, Some(("function", line)));
+        }
+        absent(&rows, "IMPORTS", "use.py", "shadow.py");
+        absent(&rows, "IMPORTS", "eager.py", "early.py");
+    }
+}
+
+#[test]
 fn breakable_guards_require_a_positive_unmodified_typing_flag() {
     let rows = snapshot(
         &[
@@ -2301,6 +2342,62 @@ function local(require) { return require("./masked"); }
         }
         for from in ["factory.js", "fake.js", "local.js"] {
             absent(&rows, "IMPORTS", from, "masked.js");
+        }
+    }
+}
+
+#[test]
+fn breakable_script_loaders_see_later_outer_bindings_only() {
+    let files = [
+        (
+            "use.js",
+            r#"const load = () => import(path);
+function outer() {
+    const nested = () => require(local);
+    const local = "./captured";
+    return nested();
+}
+const masked = (other) => import(other);
+function local() { import(other); const other = "./local"; }
+const path = "./late", other = "./shadow";
+load();
+outer();
+"#,
+        ),
+        (
+            "factory.ts",
+            r#"import { createRequire as make } from "node:module";
+const load = () => require("./late");
+const require = make(import.meta.url);
+const changed = () => import(path);
+let path = "./shadow";
+path = unknown();
+"#,
+        ),
+        (
+            "eager.js",
+            "const get = () => import(p); const p = q; import(q); const q = './early';",
+        ),
+        ("late.js", "import './use';"),
+        ("captured.js", "import './use';"),
+        ("shadow.js", "import './use';"),
+        ("local.js", "import './use';"),
+        ("early.js", "import './eager';"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (from, to, line) in [
+            ("use.js", "late.js", 1),
+            ("use.js", "captured.js", 3),
+            ("factory.ts", "late.js", 2),
+        ] {
+            resolved(&rows, "IMPORTS", from, to);
+            import_marker(&rows, from, to, Some(("function", line)));
+        }
+        absent(&rows, "IMPORTS", "factory.ts", "shadow.js");
+        absent(&rows, "IMPORTS", "eager.js", "early.js");
+        for to in ["shadow.js", "local.js"] {
+            absent(&rows, "IMPORTS", "use.js", to);
         }
     }
 }

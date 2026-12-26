@@ -93,6 +93,23 @@ pub(super) fn supported(lang: Language) -> bool {
     )
 }
 
+fn function_body_start(node: Node) -> Option<usize> {
+    match node.ty() {
+        b"function_definition"
+        | b"function"
+        | b"function_declaration"
+        | b"function_expression"
+        | b"generator_function"
+        | b"generator_function_declaration"
+        | b"method_definition"
+        | b"method_declaration"
+        | b"anonymous_function_creation_expression"
+        | b"lambda"
+        | b"arrow_function" => node.field(b"body").map(Node::start),
+        _ => None,
+    }
+}
+
 pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Sites>> {
     if !supported(lang) {
         return None;
@@ -191,26 +208,13 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
         // A guard applies only to its positive suite. Python defaults run
         // outside the function. JavaScript defaults run at invocation.
         let deferred = match node.ty() {
-            b"function_definition"
-            | b"function"
-            | b"function_declaration"
-            | b"function_expression"
-            | b"generator_function"
-            | b"generator_function_declaration"
-            | b"method_definition"
-            | b"method_declaration"
-            | b"anonymous_function_creation_expression"
-            | b"lambda"
-            | b"arrow_function" => node
-                .field(b"body")
-                .map(|body| (body.start(), Reason::Function)),
             b"if_statement" | b"elif_clause"
                 if lang == Language::Python && scope.is_none() && python().guards.contains(&at) =>
             {
                 node.field(b"consequence")
                     .map(|body| (body.start(), Reason::TypeChecking))
             }
-            _ => None,
+            _ => function_body_start(node).map(|start| (start, Reason::Function)),
         };
         for child in node.children() {
             let next = if lang == Language::TypeScript && child.ty() == b"type_annotation" {
@@ -314,7 +318,25 @@ impl<'a> Script<'a> {
             .min_by_key(|r| r.len())
     }
 
-    fn declaration(&self, name: &[u8], pos: usize) -> Option<Node> {
+    // Only a function between this read and the binding's scope can
+    // defer it. A nested block alone still observes declaration order.
+    fn captured(mut read: Node, scope: &Range<usize>) -> bool {
+        while let Some(parent) = read.parent() {
+            if parent.start() <= scope.start && parent.end() >= scope.end {
+                break;
+            }
+            if function_body_start(parent)
+                .is_some_and(|start| start == read.start() || read.ty() == b"formal_parameters")
+            {
+                return true;
+            }
+            read = parent;
+        }
+        false
+    }
+
+    fn declaration(&self, name: &[u8], read: Node) -> Option<Node> {
+        let pos = read.start();
         let scope = self.scope(name, pos)?;
         let mut matching = self
             .declarations
@@ -322,11 +344,15 @@ impl<'a> Script<'a> {
             .iter()
             .filter(|d| self.scope(name, d.start()) == Some(scope));
         let declaration = *matching.next()?;
+        let captured = (declaration.end() > pos || self.writes.contains_key(name))
+            && Self::captured(read, scope);
+        let hoisted = name == b"require" && Self::ambient(declaration);
         if matching.next().is_some()
+            || declaration.end() > pos && !captured && !hoisted
             || self.writes.get(name).is_some_and(|writes| {
                 writes
                     .iter()
-                    .any(|&p| p < pos && self.scope(name, p) == Some(scope))
+                    .any(|&p| (p < pos || captured) && self.scope(name, p) == Some(scope))
             })
         {
             return None;
@@ -334,33 +360,34 @@ impl<'a> Script<'a> {
         Some(declaration)
     }
 
+    fn ambient(decl: Node) -> bool {
+        let parent = decl.parent();
+        parent.is_some_and(|p| p.ty() == b"ambient_declaration")
+            || parent
+                .and_then(Node::parent)
+                .is_some_and(|p| p.ty() == b"ambient_declaration")
+    }
+
     fn require(&self, src: &[u8], callee: Node) -> bool {
         let at = callee.start();
         if self.scope(b"require", at).is_none() {
             return !self.imported_require;
         }
-        let Some(decl) = self.declaration(b"require", at) else {
+        let Some(decl) = self.declaration(b"require", callee) else {
             return false;
         };
         // An ambient type declaration creates no runtime value.
-        let parent = decl.parent();
-        if parent.is_some_and(|p| p.ty() == b"ambient_declaration")
-            || parent
-                .and_then(Node::parent)
-                .is_some_and(|p| p.ty() == b"ambient_declaration")
-        {
+        if Self::ambient(decl) {
             return true;
         }
-        decl.end() <= at
-            && decl
-                .field(b"value")
-                .filter(|value| value.ty() == b"call_expression")
-                .and_then(|value| value.field(b"function"))
-                .is_some_and(|f| {
-                    f.ty() == b"identifier"
-                        && self.factories.contains(f.text(src))
-                        && self.scope(f.text(src), f.start()).is_none()
-                })
+        decl.field(b"value")
+            .filter(|value| value.ty() == b"call_expression")
+            .and_then(|value| value.field(b"function"))
+            .is_some_and(|f| {
+                f.ty() == b"identifier"
+                    && self.factories.contains(f.text(src))
+                    && self.scope(f.text(src), f.start()).is_none()
+            })
     }
 
     fn value(&self, src: &[u8], arg: Node, budget: &mut usize) -> Option<String> {
@@ -380,10 +407,7 @@ impl<'a> Script<'a> {
         while let Some(n) = todo.pop() {
             if n.ty() == b"identifier" {
                 let name = n.text(src);
-                if let Some(decl) = self
-                    .declaration(name, n.start())
-                    .filter(|d| d.end() <= n.start())
-                {
+                if let Some(decl) = self.declaration(name, n) {
                     if let Some(value) = decl
                         .field(b"value")
                         .and_then(|v| self.value(src, v, budget))

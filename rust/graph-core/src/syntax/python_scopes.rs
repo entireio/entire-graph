@@ -358,10 +358,10 @@ pub(super) fn import_bindings(root: Node, src: &[u8]) -> ImportBindings {
         .iter()
         .filter_map(|&(scope, call)| {
             let function = call.field(b"function")?;
-            let binding = |n: Node| walker.binding(scope, walker.text(n), n.start(), false, None);
+            let binding = |n: Node| walker.loader_binding(scope, n);
             let loader = match function.ty() {
                 b"identifier" => match binding(function) {
-                    (Some(Binding::Import(("import_module", "importlib"))), _) => true,
+                    (Some((_, Binding::Import(("import_module", "importlib")))), _) => true,
                     (None, true) => walker.text(function) == "__import__",
                     _ => false,
                 },
@@ -369,7 +369,7 @@ pub(super) fn import_bindings(root: Node, src: &[u8]) -> ImportBindings {
                     let object = function.field(b"object")?;
                     object.ty() == b"identifier"
                         && walker.text(function.field(b"attribute")?) == "import_module"
-                        && matches!(binding(object).0, Some(Binding::Module("importlib")))
+                        && matches!(binding(object).0, Some((_, Binding::Module("importlib"))))
                 }
                 _ => false,
             };
@@ -821,6 +821,13 @@ enum Kind {
     Comprehension,
 }
 
+#[derive(PartialEq, Eq)]
+enum Lookup {
+    AtSite,
+    Selector,
+    Loader,
+}
+
 type Imported<'a> = (&'a str, &'a str);
 #[derive(Clone, Copy)]
 pub(crate) enum Binding<'a> {
@@ -904,8 +911,17 @@ impl<'a> Walker<'a> {
         selector: bool,
         hidden: Option<(&'a str, usize)>,
     ) -> (Option<Binding<'a>>, bool) {
-        let (binding, generic) = self.binding_site(i, name, pos, selector, hidden);
+        let lookup = if selector {
+            Lookup::Selector
+        } else {
+            Lookup::AtSite
+        };
+        let (binding, generic) = self.binding_site(i, name, pos, lookup, hidden);
         (binding.map(|(_, binding)| binding), generic)
+    }
+
+    fn loader_binding(&self, scope: usize, n: Node) -> (Option<(usize, Binding<'a>)>, bool) {
+        self.binding_site(scope, self.text(n), n.start(), Lookup::Loader, None)
     }
 
     fn binding_site(
@@ -913,21 +929,21 @@ impl<'a> Walker<'a> {
         mut i: usize,
         name: &str,
         pos: usize,
-        selector: bool,
+        lookup: Lookup,
         mut hidden: Option<(&'a str, usize)>,
     ) -> (Option<(usize, Binding<'a>)>, bool) {
         let header = hidden.is_some() || self.frames[i].kind == Kind::Header;
         let mut deferred = false;
         loop {
             let frame = &self.frames[i];
-            deferred |= frame.kind == Kind::Function;
             if let Some(bindings) = frame.bindings.get(name) {
+                let module_selector = lookup == Lookup::Selector && i == 0;
+                let late = deferred && (module_selector || lookup == Lookup::Loader);
                 for &(at, binding) in bindings.iter().rev() {
                     // Functions read module globals at execution time. A
                     // later import is visible, but an unconditional rebinding
                     // still wins. A fallback in another branch (e.g. except
                     // ImportError) does not replace every possible import.
-                    let module_selector = selector && i == 0;
                     if module_selector && matches!(binding, Binding::Other | Binding::Instance(_)) {
                         let idx = self.conditional.partition_point(|range| range.end < at);
                         if self
@@ -938,9 +954,7 @@ impl<'a> Walker<'a> {
                             continue;
                         }
                     }
-                    if (at <= pos || (module_selector && deferred && at != usize::MAX))
-                        && hidden != Some((name, at))
-                    {
+                    if (at <= pos || (late && at != usize::MAX)) && hidden != Some((name, at)) {
                         // A visible local class is a constructor target even inside a
                         // closure. A later assignment or parameter hides it again.
                         let generic = match binding {
@@ -960,6 +974,9 @@ impl<'a> Walker<'a> {
                     return (None, false);
                 }
             }
+            // A function reads its own locals in order. Only after leaving
+            // that frame can a loader or its path capture a later binding.
+            deferred |= frame.kind == Kind::Function;
             hidden = frame.class_name;
             i = if i != 0 && frame.globals.contains(name) {
                 0
@@ -1364,9 +1381,7 @@ impl<'a> Walker<'a> {
         let value = |part, budget: &mut usize| self.import_value(scope, part, imports, budget);
         match n.ty() {
             b"identifier" => {
-                let (at, _) = self
-                    .binding_site(scope, self.text(n), n.start(), false, None)
-                    .0?;
+                let (at, _) = self.loader_binding(scope, n).0?;
                 let &(owner, rhs) = imports.assignments.get(&at)?;
                 self.import_value(owner, rhs, imports, budget)
             }
@@ -1406,7 +1421,7 @@ impl<'a> Walker<'a> {
 
     fn typing_guard(&self, scope: usize, condition: Node, imports: &ImportWalk) -> bool {
         let binding = |n: Node| {
-            self.binding_site(scope, self.text(n), n.start(), false, None)
+            self.binding_site(scope, self.text(n), n.start(), Lookup::AtSite, None)
                 .0
         };
         let mut todo = vec![condition];
