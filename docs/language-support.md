@@ -215,6 +215,95 @@ the same resolution and evidence rules as JSX. Use the explicit `.astro` or
 expressions also count as renders. Other template expressions, style blocks
 and browser-side script tags in Astro are outside this analysis.
 
+## Shell scripts
+
+In Bash, a command that names a script file (`./b.sh`, `bash b.sh`) is a
+`CALLS` edge from the caller to that file, and `source` or `.` of a file is an
+`IMPORTS` edge through which its functions resolve. A literal path resolves
+beside the calling script, then from the repository root.
+
+A path built from the script's own directory resolves beside the script and
+nowhere else: `"$(dirname "$0")/b.sh"`, or `"$here/b.sh"` and
+`"${SCRIPT_DIR}/b.sh"` after `here=$(dirname "$0")` or
+`SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"`. This holds for
+commands, `source` and `.`, and interpreter arguments. The edge's evidence
+shows the path as the script spells it. A path to a file that does not exist
+there gives no edge.
+
+The engine lists each script's events in flow order, each with the scope it
+runs in, and decides every such path from them. Both spellings, the direct
+form and a variable, pass the same checks:
+
+- A file that runs `eval` (also `\eval`, `$'eval'`, `command eval`), runs a
+  command whose name is computed (`$cmd x`; a name with a literal `/`, such
+  as `"$here/b.sh"`, runs a file and is not computed), sources a
+  here-document or a here-string, writes a variable whose name it computes
+  (`declare "$name=x"`, `read "$name"`, `printf -v "$name"`,
+  `unset "$name"`, `(( $name = 1 ))`, a nameref), sets `trap` code for any
+  signal other than `EXIT` (it may run before any command), turns on
+  `shopt -s lastpipe`, or defines a function named `dirname`, `pwd` or `cd`
+  gives no such edge at all.
+- `$(dirname "$0")` is relative to the working directory where it runs, so
+  the point where a form is evaluated decides its directory. A form, direct
+  or the value of an assignment, evaluated after a `cd`, `pushd` or `popd`
+  gives no edge whatever its form. An absolute value
+  (`$(cd "$(dirname "$0")" && pwd)`) assigned before any move keeps its
+  directory after later moves; a relative one holds only for reads before
+  any move. A move in a subshell, a pipeline stage, a command substitution
+  or a background job affects only what runs inside it. A move in a
+  function, or in a loop around the read, counts for the whole file.
+- `source` or `.` runs another file's text in the same shell. A path after
+  one holds the directory only when the file resolves to a shell script in
+  the repository, through a literal path or one of the own-directory forms
+  above, that leaves alone what the path depends on: the variable, and, for
+  a relative directory or a form evaluated after it, the working directory;
+  none of the files it sources in turn may change them either (to a depth of
+  16, through cycles). A process substitution, a path from any other
+  variable, a file outside the repository or in another language, a sourced
+  file that defines `dirname`, `pwd` or `cd`, or a path built from `$0`
+  inside a file that is itself sourced leaves every later path without an
+  edge. A `source` in a function counts for every path in a function, and
+  one in a loop for the paths earlier in the same loop.
+
+A variable holds the directory only when every event on its name in the file
+is an assignment of the directory or a read. A name is mentioned only by a
+node that refers to the variable: an expansion (`$here`, `${here...}`), the
+name of an assignment or of a declaration argument, an arithmetic operand
+(also in the text of `let` and in a value that arithmetic later evaluates),
+a name argument of a builtin that takes variable names (`read`,
+`printf -v`, `getopts`, `mapfile`, `readarray`, `unset`, `export`,
+`readonly`, `declare`, `typeset`, `local`, `wait -p`, `coproc`, the variable
+of `for` and `select`), or a word in the code text of `alias`, `bind`,
+`complete` and `compgen`. Names are read after quote removal, so
+`read -r h\ere` writes `here`. A bare word argument of any other command is
+no mention: `chown root x`, `echo eval` and `printf "%s" here` change
+nothing. The assignments of the directory are plain ones and those through
+`local`, `declare`, `typeset`, `export` or `readonly` with no option other
+than `-r` and `-x`. A declaration without a value is a read
+(`export here`, `readonly here`, and outside a function `declare -r here`),
+except that in a function `local here` (or `declare`, `typeset`) starts an
+empty variable there, which hides the directory until its function assigns
+it and from every other function, which its own may call. A name made
+read-only before an assignment of the directory, or by a function that may
+run first, rejects that assignment. `unset here` and every other write give
+the variable no edge anywhere in the file.
+
+The assignment must also reach the read and come first: earlier in the same
+function or at the top level, or anywhere at the top level for a read inside
+a function, which is assumed to run after the top-level assignments. One in a
+subshell, a pipeline stage, a command substitution or a background job stays
+there; a `local` one stays in its function; one in a branch of `if`, `case`,
+`&&` or `||`, or in a loop, reaches only reads in that branch; a prefix such
+as `here=... cmd` sets nothing; one in another function is not known to have
+run. In a file that is itself sourced, `$0` names the script that sourced it,
+so `BASH_SOURCE` is the exact form there.
+
+`python`, `python2`, `python3`, `node`, `nodejs`, `ruby`, `bash` and `sh`
+followed by a script path as their first argument are a `CALLS` edge to that
+file when it exists in the interpreter's language (Python, JavaScript, Ruby
+or Bash). An option before the path, as in `python3 -u tool.py`, gives no
+edge.
+
 ## Verilog and SystemVerilog
 
 The default Rust engine advertises `optional_local_only_features.rust_verilog`

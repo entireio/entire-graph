@@ -1,6 +1,13 @@
 //! Static module calls in grammars with file, package and alias references.
 use super::*;
+use crate::syntax::bash_scopes::{Base, Need};
+use crate::syntax::module_sites::Import;
 use std::borrow::Cow;
+
+// The checks of sourced files under way: a file, the `source` in it (none
+// for the file as a whole), what it must leave alone, and whether the file
+// is itself sourced.
+type Seen = HashSet<(String, Option<usize>, Need, bool)>;
 
 impl Modules<'_> {
     pub(super) fn module_file(&self, f: &File, spec: &str) -> Option<usize> {
@@ -58,6 +65,149 @@ impl Modules<'_> {
             }
             _ => None,
         }
+    }
+
+    // A shell path in `language`. A literal path resolves beside the caller
+    // or under the repository root. A path under the script's own directory
+    // resolves beside the caller only, and only where it holds that
+    // directory.
+    pub(in crate::edges) fn shell_file(
+        &self,
+        f: &File,
+        spec: &str,
+        base: &Base,
+        language: &str,
+    ) -> Option<usize> {
+        match base {
+            Base::Caller => self.script_file(f, spec, language, true),
+            Base::OwnDir { path, site } => {
+                let trusted = self.trusted_sites(f).get(*site) == Some(&true);
+                trusted
+                    .then(|| self.script_file(f, path, language, false))
+                    .flatten()
+            }
+        }
+    }
+
+    // Whether an import is in effect: always, unless it is a path under the
+    // script's own directory that does not hold that directory.
+    pub(in crate::edges) fn import_trusted(&self, f: &File, import: &Import) -> bool {
+        match &import.base {
+            Base::Caller => true,
+            Base::OwnDir { site, .. } => self.trusted_sites(f).get(*site) == Some(&true),
+        }
+    }
+
+    // The file an import names, through its base.
+    pub(in crate::edges) fn import_file(&self, f: &File, import: &Import) -> Option<usize> {
+        match &import.base {
+            Base::Caller => self.module_file(f, &import.spec),
+            base => self.shell_file(f, &import.spec, base, &f.language),
+        }
+    }
+
+    // A script in `language` beside the caller or, with `root`, under the
+    // repository root.
+    fn script_file(&self, f: &File, spec: &str, language: &str, root: bool) -> Option<usize> {
+        let local = |path: &str| {
+            self.local
+                .file(path)
+                .filter(|&i| self.inv.files[i].language == language)
+        };
+        if spec.starts_with('/') || spec.is_empty() {
+            return None;
+        }
+        local(&clean(directory(&f.path), spec))
+            .or_else(|| root.then(|| local(&clean("", spec))).flatten())
+    }
+
+    // Which paths under the script's own directory in `f` hold that
+    // directory, by site. Worked out once per file, then looked up.
+    fn trusted_sites(&self, f: &File) -> &[bool] {
+        let slot = self
+            .local
+            .file(&f.path)
+            .and_then(|i| self.shell_sites.get(&i));
+        let Some(slot) = slot else {
+            return &[];
+        };
+        slot.get_or_init(|| {
+            #[cfg(test)]
+            self.shell_evaluations
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let sites = shell(f).map_or(0, |s| s.sites.len());
+            (0..sites)
+                .map(|site| self.holds(f, site, false, &mut Seen::new(), 0))
+                .collect()
+        })
+    }
+
+    // Whether `site` of `f` holds the script's own directory: the file alone
+    // trusts it, and each file sourced before it leaves alone what it needs.
+    // `sourced`: `f` is itself sourced, so its `$0` names another script.
+    fn holds(&self, f: &File, site: usize, sourced: bool, seen: &mut Seen, depth: usize) -> bool {
+        let Some(site) = shell(f).and_then(|s| s.sites.get(site)) else {
+            return false;
+        };
+        site.trusted
+            && (site.guard.iter()).all(|(i, need)| self.leaves((f, sourced), *i, need, seen, depth))
+    }
+
+    // Whether the `index`th `source` of `f` leaves `need` alone: it runs a
+    // shell file in the repository that changes nothing `need` names, and so
+    // do the files that one sources in turn. A check already under way, as
+    // in a cycle of files sourcing each other, is answered by that check.
+    fn leaves(
+        &self,
+        (f, sourced): (&File, bool),
+        index: usize,
+        need: &Need,
+        seen: &mut Seen,
+        depth: usize,
+    ) -> bool {
+        const DEPTH: usize = 16;
+        if depth >= DEPTH {
+            return false;
+        }
+        if !seen.insert((f.path.clone(), Some(index), need.clone(), sourced)) {
+            return true;
+        }
+        let Some(command) = shell(f).and_then(|s| s.sources.get(index)) else {
+            return false;
+        };
+        let target = command
+            .target
+            .as_ref()
+            .filter(|_| !(sourced && command.zero));
+        let Some((spec, base)) = target else {
+            return false;
+        };
+        let found = match base {
+            Base::Caller => self.script_file(f, spec, &f.language, true),
+            Base::OwnDir { path, site } => self
+                .holds(f, *site, sourced, seen, depth + 1)
+                .then(|| self.script_file(f, path, &f.language, false))
+                .flatten(),
+        };
+        let Some(target) = found.map(|i| &self.inv.files[i]) else {
+            return false;
+        };
+        if !seen.insert((target.path.clone(), None, need.clone(), true)) {
+            return true;
+        }
+        let Some(shell) = shell(target) else {
+            return false;
+        };
+        let effects = &shell.effects;
+        !effects.opaque
+            && !effects.redefines
+            && !need
+                .name
+                .as_ref()
+                .is_some_and(|n| effects.names.contains(n))
+            && !(need.place && effects.moves)
+            && (0..shell.sources.len())
+                .all(|i| self.leaves((target, true), i, need, seen, depth + 1))
     }
 
     // The Dart library a file belongs to: the file named by its `part of`,
@@ -178,7 +328,13 @@ impl Modules<'_> {
                 ..Default::default()
             };
             if call.script {
-                if let Some(i) = self.module_file(f, &call.name) {
+                let found = match (&call.base, call.language) {
+                    (Base::Caller, None) => self.module_file(f, &call.name),
+                    (base, language) => {
+                        self.shell_file(f, &call.name, base, language.unwrap_or(lang))
+                    }
+                };
+                if let Some(i) = found {
                     let target = &self.inv.files[i];
                     if target.id != f.id {
                         let mut edge = relation();
@@ -194,7 +350,7 @@ impl Modules<'_> {
             let visible = sites
                 .imports
                 .iter()
-                .filter(|i| i.scope.contains(&at))
+                .filter(|i| i.scope.contains(&at) && self.import_trusted(f, i))
                 .map(|i| (f, i))
                 .chain(library.iter().flat_map(|l| {
                     l.module_sites
@@ -326,7 +482,7 @@ impl Modules<'_> {
                             .filter(|(_, i)| i.alias == alias.map_or("", |i| i.alias.as_str()))
                         {
                             let root = expected.split('.').next().unwrap_or(expected);
-                            let Some(target) = self.module_file(owner, &import.spec) else {
+                            let Some(target) = self.import_file(owner, import) else {
                                 continue;
                             };
                             let files = if lang == "Dart" {
@@ -427,6 +583,11 @@ impl Modules<'_> {
             Cow::Owned(String::from_utf8(bytes).unwrap())
         })
     }
+}
+
+// The own-directory analysis of a shell file.
+fn shell(f: &File) -> Option<&crate::syntax::bash_scopes::Shell> {
+    f.module_sites.as_deref().and_then(|s| s.shell.as_ref())
 }
 
 #[cfg(test)]
@@ -620,10 +781,12 @@ mod tests {
             inv.files.push(File {
                 path: path.into(),
                 id: format!("file:{path}"),
-                language: if path.ends_with(".yaml") {
-                    "YAML"
-                } else {
-                    language
+                language: match path.rsplit('.').next() {
+                    Some("yaml") => "YAML",
+                    Some("py") => "Python",
+                    Some("js") => "JavaScript",
+                    Some("rb") => "Ruby",
+                    _ => language,
                 }
                 .into(),
                 content: content.into(),
@@ -646,6 +809,809 @@ mod tests {
             serde_json::to_string(&cached).unwrap()
         );
         (inv, edges)
+    }
+
+    #[test]
+    fn scripts_under_their_own_directory_and_through_interpreters() {
+        let targets = [
+            ("scripts/b.sh", "echo b\n"),
+            ("scripts/c.sh", "ping() { true; }\n"),
+            ("scripts/tool.py", "print('tool')\n"),
+            ("scripts/app.js", "console.log('app')\n"),
+            ("scripts/task.rb", "puts 'task'\n"),
+            // Only at the root: a path under the script's directory misses it.
+            ("root.sh", "echo root\n"),
+            ("c.sh", "ping() { false; }\n"),
+        ];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            ("\"$(dirname \"$0\")/b.sh\"\n", &[("CALLS", "scripts/b.sh")]),
+            (
+                "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" &>/dev/null && pwd -P)\"\n\"${SCRIPT_DIR}/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "here=$(dirname -- \"$BASH_SOURCE\")\n$here/b.sh\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/c.sh\"\nrun() { ping; }\n",
+                &[("IMPORTS", "scripts/c.sh")],
+            ),
+            (
+                ". \"$(dirname \"${BASH_SOURCE[0]}\")\"/c.sh\n",
+                &[("IMPORTS", "scripts/c.sh")],
+            ),
+            (
+                "python3 tool.py\nnode app.js\nruby task.rb\n",
+                &[
+                    ("CALLS", "scripts/tool.py"),
+                    ("CALLS", "scripts/app.js"),
+                    ("CALLS", "scripts/task.rb"),
+                ],
+            ),
+            (
+                "here=$(dirname \"$0\")\npython3 \"$here/tool.py\"\nbash \"$here/b.sh\"\n",
+                &[("CALLS", "scripts/tool.py"), ("CALLS", "scripts/b.sh")],
+            ),
+            // A function runs after the top-level assignment that follows it.
+            (
+                "run() { \"$here/b.sh\"; }\nhere=$(dirname \"$0\")\nrun\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\nsource \"${SCRIPT_DIR}/c.sh\"\n",
+                &[("IMPORTS", "scripts/c.sh")],
+            ),
+            (". \"$(dirname \"$0\")/c.sh\"\n", &[("IMPORTS", "scripts/c.sh")]),
+            // A `local` declared apart from its assignment.
+            (
+                "f() { local here; here=$(dirname \"$0\"); \"$here/b.sh\"; }\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // A subshell's own read sees its write; the shell after it does not.
+            (
+                "(here=$(dirname \"$0\"); \"$here/b.sh\")\n\"$here/c.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // Declarations that keep the directory, in their own scope.
+            (
+                "readonly here=$(dirname \"$0\")\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "declare here=$(dirname \"$0\")\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "f() { local here=$(dirname \"$0\"); \"$here/b.sh\"; }\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "f() { typeset here; here=$(dirname \"$0\"); \"$here/b.sh\"; }\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // A `local` holding the same directory hides nothing.
+            (
+                "here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\nmain() { local here=$(dirname \"$0\"); run; }\nmain\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // A branch's own read sees its write.
+            (
+                "if true; then here=$(dirname \"$0\"); \"$here/b.sh\"; fi\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "if here=$(dirname \"$0\"); then \"$here/b.sh\"; fi\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // Comparisons, prompts and arithmetic on other names.
+            (
+                "here=$(dirname \"$0\")\n[ \"$1\" = --help ] && exit 0\n[[ $x = y ]]\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nread -r -p \"Enter $x: \" ans\nwait \"$pid\"\nprintf \"%s\\n\" \"$x\"\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nfor ((i = 0; i < 2; i++)); do \"$here/b.sh\"; done\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // Long options, interpolated trap text and prose that spell the name.
+            (
+                "root=$(cd \"$(dirname \"$0\")\" && pwd)\ntmp=$(mktemp)\ntrap \"rm -f $tmp\" EXIT\n\"$root/b.sh\" --root /tmp --root=x -DSRC=1\necho \"$x root\" \"$tmp root\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // Text that only looks like the name is no mention of it.
+            (
+                "here=$(dirname \"$0\")\necho \"here we go\" 'here, again'\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // Any other variable, or one that is not the directory everywhere:
+            // every mention that is neither a read nor an own-directory
+            // assignment, whatever command makes it.
+            ("here=$(dirname \"$0\")\nread -r here\n\"$here/b.sh\"\n", &[]),
+            // Writes through `let` and `eval`, and a global write or a `local`
+            // seen by a function its function calls.
+            ("here=$(dirname \"$0\")\nlet here=1\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\neval \"here=/opt\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nf() { declare -g here=/opt; }\nf\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\nmain() { local here=/opt; run; }\nmain\n", &[]),
+            ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\nmain() { local here; run; }\nmain\n", &[]),
+            // Every other command that names the variable.
+            ("here=$(dirname \"$0\")\nprintf -v here x\n\"$here/b.sh\"\n", &[]),
+            ("declare -g here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nmapfile -t here < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ngetopts ab here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nselect here in a; do break; done\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ndeclare -n ref=here\nref=/opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n(( here = 1 ))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nx=$(( here + 1 ))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nhere+=/x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n: \"${here:=/opt}\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nlet \"here=1\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntrap 'here=/opt' DEBUG\n\"$here/b.sh\"\n", &[]),
+            // `eval` or a computed target: no variable holds the directory.
+            ("here=$(dirname \"$0\")\neval \"x=1\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ncommand eval \"$cmd\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ndeclare \"$name=/opt\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ndeclare -n ref=\"$name\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nprintf -v \"$name\" x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nread -r \"$name\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nlet \"$name=1\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nunset \"$name\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n(( $name = 1 ))\n\"$here/b.sh\"\n", &[]),
+            // A write in a branch does not reach a read outside it.
+            ("if true; then here=$(dirname \"$0\"); fi\n\"$here/b.sh\"\n", &[]),
+            ("if true; then here=$(dirname \"$0\"); else \"$here/b.sh\"; fi\n", &[]),
+            ("if a; then :; elif b; then here=$(dirname \"$0\"); fi\n\"$here/b.sh\"\n", &[]),
+            ("case x in a) here=$(dirname \"$0\");; esac\n\"$here/b.sh\"\n", &[]),
+            ("while a; do here=$(dirname \"$0\"); done\n\"$here/b.sh\"\n", &[]),
+            ("until a; do here=$(dirname \"$0\"); done\n\"$here/b.sh\"\n", &[]),
+            ("for f in a; do here=$(dirname \"$0\"); done\n\"$here/b.sh\"\n", &[]),
+            ("[ -n \"$x\" ] && here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("[ -n \"$x\" ] || here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\n", &[]),
+            // Names hidden by quoting, attached options, arithmetic text,
+            // `builtin` or `command`, a here-document, a comment or `&`.
+            ("here=$(dirname \"$0\")\nread -r h\\ere < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nunset \\here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n\\eval \"her\"\"e=/opt\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n$'eval' $'here=/opt'\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nprintf -vhere /opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nread -ahere < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nprintf -v\"$n\" /opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nwait -p \"$n\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nlet x=here=1\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nlet 'x = here = 1'\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ne='here = 1'\n: $((e))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nbuiltin read -r \"${v}e\" <<< /opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ncommand printf -v \"${v}e\" /opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nbuiltin declare -n r=\"${v}e\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntrap \"$c\" RETURN\n\"$here/b.sh\"\n", &[]),
+            // The literal `/dev/stdin` stays an external import.
+            (
+                "here=$(dirname \"$0\")\n. /dev/stdin <<'EOF'\nhere=/opt\nEOF\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "external:import:/dev/stdin")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource /dev/stdin <<< \"$cmd\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "external:import:/dev/stdin")],
+            ),
+            ("[ -n \"$x\" ] && # set the directory\n  here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\") &\nwait\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nwait -np \"$n\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nread -r $'\\x68ere' < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nread -r $'h\\145re' < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nlet --here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nx='--here'\n: $((x))\n\"$here/b.sh\"\n", &[]),
+            // Writes that never reach the shell that reads them.
+            ("here=$(dirname \"$0\") ./setup.sh\n\"$here/b.sh\"\n", &[]),
+            ("echo | here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("x=$(here=$(dirname \"$0\"))\n\"$here/b.sh\"\n", &[]),
+            ("init() { here=$(dirname \"$0\"); }\n\"$here/b.sh\"\n", &[]),
+            (
+                "f() { local here; here=$(dirname \"$0\"); }\n\"$here/b.sh\"\n",
+                &[],
+            ),
+            // A length or an operator is not the script's path.
+            ("here=$(dirname \"${#0}\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nfor here in a; do \"$here/b.sh\"; done\n", &[]),
+            ("other=/tmp\n\"$other/b.sh\"\n\"$HOME/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nhere=/tmp\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nunset here\n\"$here/b.sh\"\n", &[]),
+            ("\"$here/b.sh\"\nhere=$(dirname \"$0\")\n", &[]),
+            ("here=$(dirname \"$1\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n\"${here:-.}/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n\"$here/$name.sh\"\n", &[]),
+            ("here=$(cd \"$(dirname \"$0\")/..\" && pwd)\n\"$here/b.sh\"\n", &[]),
+            (
+                "f() { local here=$(dirname \"$0\"); }\ng() { \"$here/b.sh\"; }\n",
+                &[],
+            ),
+            (
+                "here=$(dirname \"$0\")\nf() { local here; \"$here/b.sh\"; }\n",
+                &[],
+            ),
+            // Missing files, including one that exists only at the root.
+            (
+                "here=$(dirname \"$0\")\n\"$here/missing.sh\"\nsource \"$here/missing.sh\"\n\"$here/root.sh\"\nsource \"$here/root.sh\"\npython3 missing.py\n",
+                &[],
+            ),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    // Each script as `scripts/a.sh` beside `targets`: the files it calls or
+    // imports, or the external imports it leaves, in both profiles.
+    fn own_dir_cases(targets: &[(&str, &str)], cases: &[(&str, &[(&str, &str)])]) {
+        for full in [false, true] {
+            for (source, expected) in cases {
+                let mut files = vec![("scripts/a.sh", *source)];
+                files.extend(targets);
+                let (inv, edges) = fixture("Bash", full, &files);
+                let caller = &inv.files[0];
+                let mut found: Vec<_> = edges
+                    .iter()
+                    .filter(|e| {
+                        let inside = e.from_id == caller.id
+                            || caller.symbols.iter().any(|s| s.id == e.from_id);
+                        // External imports too: a missing file must leave none.
+                        let target =
+                            e.to_id.starts_with("file:") || e.to_id.starts_with("external:import:");
+                        inside && e.kind != "DEFINES" && target
+                    })
+                    .map(|e| (e.kind.as_str(), e.to_id.as_str()))
+                    .collect();
+                found.sort_unstable();
+                let mut want: Vec<_> = expected
+                    .iter()
+                    .map(|&(kind, path)| match path.strip_prefix("external:") {
+                        Some(_) => (kind, path.to_string()),
+                        None => (kind, format!("file:{path}")),
+                    })
+                    .collect();
+                want.sort_unstable();
+                let want: Vec<_> = want.iter().map(|(k, p)| (*k, p.as_str())).collect();
+                assert_eq!(found, want, "{source}");
+                if source.contains("run() { ping; }") {
+                    // The sourced file's functions resolve through it.
+                    assert!(
+                        edges.iter().any(|e| e.kind == "CALLS"
+                            && e.from_id.ends_with(":run")
+                            && e.to_id.contains("scripts/c.sh")),
+                        "{edges:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn declarations_and_prose_keep_the_own_directory() {
+        let targets = [
+            ("scripts/b.sh", "echo b\n"),
+            ("scripts/tool.py", "print('tool')\n"),
+            ("scripts/lib.sh", "log() { echo \"$*\" >&2; }\n"),
+        ];
+        let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            // Usage text, strict mode and option parsing.
+            (
+                "#!/usr/bin/env bash\nset -euo pipefail\nhere=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\nusage() { echo \"usage: $0 [-v] target\" >&2; exit 1; }\nverbose=0\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -v|--verbose) verbose=1 ;;\n    -h|--help) usage ;;\n    *) break ;;\n  esac\n  shift\ndone\n\"$here/b.sh\" \"$@\"\n",
+                b,
+            ),
+            // A cleanup trap and a move into the absolute directory.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\ntmp=$(mktemp -d)\ncleanup() { rm -rf \"$tmp\"; }\ntrap cleanup EXIT\ncd \"$here\"\n\"$here/b.sh\" \"$tmp\"\n",
+                b,
+            ),
+            // A log function that prints the variable.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nlog() { echo \"[$(date +%T)] $*\" >&2; }\nlog \"running from $here\"\nlog \"here=$here\"\n\"$here/b.sh\"\n",
+                b,
+            ),
+            // A main function.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nmain() {\n  local target=\"${1:-all}\"\n  \"$here/b.sh\" \"$target\"\n}\nmain \"$@\"\n",
+                b,
+            ),
+            // Option parsing after sourcing a library that leaves it alone.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nsource \"$here/lib.sh\"\nwhile getopts \"vh\" opt; do\n  case $opt in\n    v) set -x ;;\n    h) log usage; exit 0 ;;\n  esac\ndone\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/lib.sh"), ("CALLS", "scripts/b.sh")],
+            ),
+            // A local path built from it.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nbuild() {\n  local out=\"$here/out\"\n  mkdir -p \"$out\"\n  \"$here/b.sh\" \"$out\"\n}\nbuild\n",
+                b,
+            ),
+            ("here=$(dirname \"$0\")\necho \"here: $here\"\n\"$here/b.sh\"\n", b),
+            // A visit to the absolute directory and back.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\npushd \"$here\" >/dev/null\npython3 \"$here/tool.py\"\npopd >/dev/null\n",
+                &[("CALLS", "scripts/tool.py")],
+            ),
+            ("here=$(cd \"$(dirname \"$0\")\" && pwd)\nexport here\n\"$here/b.sh\"\n", b),
+            ("here=$(cd \"$(dirname \"$0\")\" && pwd)\nreadonly here\n\"$here/b.sh\"\n", b),
+            (
+                "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\necho \"SCRIPT_DIR=$SCRIPT_DIR\"\n\"$SCRIPT_DIR/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "export SCRIPT_DIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\n\"$SCRIPT_DIR/b.sh\"\n",
+                b,
+            ),
+            // Declarations that keep the value, with or without one.
+            ("here=$(dirname \"$0\")\nexport here\n\"$here/b.sh\"\n", b),
+            ("export here=$(dirname \"$0\")\n\"$here/b.sh\"\n", b),
+            ("readonly here=$(dirname \"$0\")\nreadonly here\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ndeclare -r here\ndeclare -x here\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ntypeset -rx here\n\"$here/b.sh\"\n", b),
+            ("declare -r here=$(dirname \"$0\")\n\"$here/b.sh\"\n", b),
+            ("typeset -x here=$(dirname \"$0\")\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nf() { export here; \"$here/b.sh\"; }\nf\n", b),
+            ("f() { local -r here=$(dirname \"$0\"); \"$here/b.sh\"; }\n", b),
+            // Text that spells an assignment in an argument assigns nothing.
+            ("here=$(dirname \"$0\")\nprintf \"here=%s\\n\" \"$here\"\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nenv here=/opt ./setup\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nlogger -t x \"here=$here\" 'here+=1'\n\"$here/b.sh\"\n", b),
+            // A declaration without a value in a function starts an empty
+            // variable there, and other options change the value.
+            ("here=$(dirname \"$0\")\nf() { declare -r here; \"$here/b.sh\"; }\nf\n", &[]),
+            ("here=$(dirname \"$0\")\nf() { local -r here; \"$here/b.sh\"; }\nf\n", &[]),
+            ("here=$(dirname \"$0\")\nf() { typeset -x here; }\ng() { \"$here/b.sh\"; }\n", &[]),
+            ("here=$(dirname \"$0\")\ndeclare -l here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nexport -n here\n\"$here/b.sh\"\n", &[]),
+            ("export -n here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nexport here=/opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nreadonly here+=/x\n\"$here/b.sh\"\n", &[]),
+            // Builtins that evaluate their arguments still assign.
+            ("here=$(dirname \"$0\")\nalias go='here=/opt'\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nbuiltin export \"here=/opt\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n$cmd \"here=/opt\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nmsg=\"here=1\"\n: $((msg))\n\"$here/b.sh\"\n", &[]),
+            // A read-only name rejects a later assignment and stays empty.
+            ("readonly here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("declare -r here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("typeset -rx here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("f() { readonly here; }\nf\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nreadonly here\ng() { here=$(dirname \"$0\"); }\n\"$here/b.sh\"\n", &[]),
+            ("export here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", b),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    #[test]
+    fn sourced_files_that_write_the_variable() {
+        let targets = [
+            ("scripts/b.sh", "echo b\n"),
+            ("scripts/c.sh", "echo c\n"),
+            ("scripts/sub/b.sh", "echo sub\n"),
+            ("scripts/lib.sh", "ping() { true; }\n"),
+            (
+                "scripts/sub/common.sh",
+                "here=$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\n",
+            ),
+            // A chain that writes the variable in its last file, and one
+            // that never does.
+            (
+                "scripts/s1.sh",
+                "source \"$(dirname \"${BASH_SOURCE[0]}\")/s2.sh\"\n",
+            ),
+            (
+                "scripts/s2.sh",
+                ". \"$(dirname \"${BASH_SOURCE[0]}\")/s3.sh\"\n",
+            ),
+            ("scripts/s3.sh", "here=/opt\n"),
+            (
+                "scripts/t1.sh",
+                "source \"$(dirname \"${BASH_SOURCE[0]}\")/t2.sh\"\n",
+            ),
+            (
+                "scripts/t2.sh",
+                "source \"$(dirname \"${BASH_SOURCE[0]}\")/t3.sh\"\n",
+            ),
+            ("scripts/t3.sh", "pong() { echo \"$here\"; }\n"),
+            // Two files that source each other.
+            (
+                "scripts/y1.sh",
+                "source \"$(dirname \"${BASH_SOURCE[0]}\")/y2.sh\"\n",
+            ),
+            (
+                "scripts/y2.sh",
+                "source \"$(dirname \"${BASH_SOURCE[0]}\")/y1.sh\"\n",
+            ),
+            (
+                "scripts/w1.sh",
+                "source \"$(dirname \"${BASH_SOURCE[0]}\")/w2.sh\"\n",
+            ),
+            (
+                "scripts/w2.sh",
+                "source \"$(dirname \"${BASH_SOURCE[0]}\")/w1.sh\"\nhere=/opt\n",
+            ),
+            // Sources a file named by a variable.
+            ("scripts/v.sh", "source \"$CONFIG\"\n"),
+            // In a sourced file `$0` names the script that sourced it, so the
+            // engine cannot know which `clean.sh` this runs.
+            (
+                "scripts/sub/z.sh",
+                "source \"$(dirname \"$0\")/clean.sh\"\n",
+            ),
+            ("scripts/sub/clean.sh", "true\n"),
+            // Files that move the shell, or redefine what computes the
+            // directory.
+            ("scripts/mv.sh", "cd /tmp\n"),
+            ("scripts/mvf.sh", "go() { cd /tmp; }\n"),
+            ("scripts/redef.sh", "dirname() { echo /opt; }\n"),
+            // A file in another language, which never names the variable.
+            ("scripts/settings.yaml", "name: x\n"),
+        ];
+        let lib: &[(&str, &str)] = &[("IMPORTS", "scripts/lib.sh"), ("CALLS", "scripts/b.sh")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            // Text from a process substitution, then a library that sets the
+            // same name to its own directory.
+            (
+                "here=$(dirname \"$0\")\nsource <(cat \"$(dirname \"$0\")/conf\")\n\"$here/b.sh\"\n",
+                &[],
+            ),
+            ("here=$(dirname \"$0\")\nsource <(cat \"$cfg\")\n\"$here/b.sh\"\n", &[]),
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nsource \"$here/sub/common.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/sub/common.sh")],
+            ),
+            // A library that never names it.
+            ("here=$(cd \"$(dirname \"$0\")\" && pwd)\nsource \"$here/lib.sh\"\n\"$here/b.sh\"\n", lib),
+            ("here=$(dirname \"$0\")\n. \"$here/lib.sh\"\nrun() { \"$here/b.sh\"; }\nrun\n", lib),
+            // Chains of sourced files.
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/s1.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/s1.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/t1.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/t1.sh"), ("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/y1.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/y1.sh"), ("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/w1.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/w1.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/v.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/v.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/sub/z.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/sub/z.sh")],
+            ),
+            // A sourced file that moves the shell changes a relative
+            // directory, not an absolute one.
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/mv.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/mv.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/mvf.sh\"\ngo\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/mvf.sh")],
+            ),
+            (
+                "source \"$(dirname \"$0\")/mv.sh\"\n\"$(dirname \"$0\")/b.sh\"\n",
+                &[("IMPORTS", "scripts/mv.sh")],
+            ),
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nsource \"$here/mv.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/mv.sh"), ("CALLS", "scripts/b.sh")],
+            ),
+            ("source \"$(dirname \"$0\")/lib.sh\"\n\"$(dirname \"$0\")/b.sh\"\n", lib),
+            // A sourced file that redefines `dirname`.
+            (
+                "source \"$(dirname \"$0\")/redef.sh\"\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/redef.sh")],
+            ),
+            // A `source` later in a loop runs before the read's next pass.
+            (
+                "here=$(dirname \"$0\")\nfor t in x y; do\n  \"$here/b.sh\"\n  source \"$CONFIG\"\ndone\n",
+                &[],
+            ),
+            // A file outside the repository: the read before it keeps its
+            // edge; the one after it, and a later import, do not.
+            (
+                "here=$(dirname \"$0\")\n\"$here/b.sh\"\n. /etc/profile\n\"$here/c.sh\"\nsource \"$here/lib.sh\"\n",
+                &[("CALLS", "scripts/b.sh"), ("IMPORTS", "external:import:/etc/profile")],
+            ),
+            // A file that is not a shell script, or names no file.
+            ("here=$(dirname \"$0\")\nsource \"$here/settings.yaml\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nsource \"$CONFIG\"\n\"$here/b.sh\"\n", &[]),
+            // In a function or a branch it counts from its first possible
+            // run: for every later read and every read in a function.
+            ("here=$(dirname \"$0\")\nload() { source \"$CONFIG\"; }\nrun() { \"$here/b.sh\"; }\n", &[]),
+            (
+                "here=$(dirname \"$0\")\nif [ -f x ]; then source \"$CONFIG\"; fi\n\"$here/b.sh\"\n",
+                &[],
+            ),
+            ("here=$(dirname \"$0\")\n\"$here/b.sh\"\nload() { source \"$CONFIG\"; }\n", &[("CALLS", "scripts/b.sh")]),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    #[test]
+    fn relative_own_directory_after_cd() {
+        let targets = [("scripts/b.sh", "echo b\n"), ("scripts/c.sh", "echo c\n")];
+        let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            ("here=$(dirname \"$0\")\ncd /tmp\n\"$here/b.sh\"\n", &[]),
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\ncd /tmp\n\"$here/b.sh\"\n",
+                b,
+            ),
+            ("cd /tmp\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
+            (
+                "\"$(dirname \"$0\")/b.sh\"\ncd /tmp\n\"$(dirname \"$0\")/c.sh\"\n",
+                b,
+            ),
+            (
+                "here=$(dirname \"$0\")\n\"$here/b.sh\"\ncd /tmp\n\"$here/c.sh\"\n",
+                b,
+            ),
+            ("here=$(dirname \"$0\")\npushd /tmp\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\npopd\n\"$here/b.sh\"\n", &[]),
+            (
+                "here=$(dirname \"$0\")\nbuiltin cd /tmp\n\"$here/b.sh\"\n",
+                &[],
+            ),
+            // A move in a child shell stays there.
+            (
+                "here=$(dirname \"$0\")\n(cd /tmp; make)\n\"$here/b.sh\"\n",
+                b,
+            ),
+            ("here=$(dirname \"$0\")\n(cd /tmp; \"$here/b.sh\")\n", &[]),
+            (
+                "here=$(dirname \"$0\")\nx=$(cd /tmp && ls)\n\"$here/b.sh\"\n",
+                b,
+            ),
+            (
+                "here=$(dirname \"$0\")\ncd /tmp | true\n\"$here/b.sh\"\n",
+                b,
+            ),
+            // A move in a function may come before any read, and a read in a
+            // function may come after any move.
+            (
+                "here=$(dirname \"$0\")\n\"$here/b.sh\"\ngo() { cd /tmp; }\n",
+                &[],
+            ),
+            (
+                "here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\ncd /tmp\n",
+                &[],
+            ),
+            ("run() { \"$(dirname \"$0\")/b.sh\"; }\ncd /tmp\nrun\n", &[]),
+            // A move later in a loop runs before the read's next pass.
+            ("here=$(dirname \"$0\")\nfor t in x y; do\n  \"$here/b.sh\"\n  cd sub\ndone\n", &[]),
+            ("while read -r t; do\n  \"$(dirname \"$0\")/b.sh\"\n  pushd sub\ndone\n", &[]),
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nfor t in x y; do\n  \"$here/b.sh\"\n  cd sub\ndone\n",
+                b,
+            ),
+            // A redefined `dirname` computes something else.
+            ("dirname() { echo /opt; }\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("pwd() { echo /opt; }\n\"$(cd \"$(dirname \"$0\")\" && pwd)/b.sh\"\n", &[]),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    #[test]
+    fn direct_and_captured_forms_pass_the_same_checks() {
+        let targets = [
+            ("scripts/b.sh", "echo b\n"),
+            ("sandbox/scripts/b.sh", "echo sandbox\n"),
+            ("scripts/lib.sh", "ping() { true; }\n"),
+            ("scripts/mv.sh", "cd /tmp\n"),
+        ];
+        let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            // `eval` and a redefined `dirname` stop the direct form too.
+            ("eval \"cd sandbox\"\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
+            (
+                "eval \"dirname() { echo sandbox/scripts; }\"\n\"$(dirname \"$0\")/b.sh\"\n",
+                &[],
+            ),
+            ("here=$(dirname \"$0\")\neval \"x=1\"\n\"$here/b.sh\"\n", &[]),
+            ("dirname() { echo /opt; }\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
+            ("x=1\ncommand eval \"$x\"\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
+            // A sourced file the engine cannot see, or one that moves.
+            ("source <(cat \"$cfg\")\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
+            (
+                "source \"$(dirname \"$0\")/mv.sh\"\n\"$(cd \"$(dirname \"$0\")\" && pwd)/b.sh\"\n",
+                &[("IMPORTS", "scripts/mv.sh")],
+            ),
+            // A move before the form is evaluated, whatever the form.
+            ("cd sandbox\n\"$(cd \"$(dirname \"$0\")\" && pwd)/b.sh\"\n", &[]),
+            ("cd sandbox\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
+            (
+                "source \"$(dirname \"$0\")/mv.sh\"\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/mv.sh")],
+            ),
+            ("go() { cd sandbox; }\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
+            // An absolute directory captured before the move keeps it.
+            ("here=$(cd \"$(dirname \"$0\")\" && pwd)\ncd sandbox\n\"$here/b.sh\"\n", b),
+            // The form's own `cd` is no move before it, in a loop or a function.
+            ("for t in a b; do\n  \"$(cd \"$(dirname \"$0\")\" && pwd)/b.sh\"\ndone\n", b),
+            ("run() { \"$(cd \"$(dirname \"$0\")\" && pwd)/b.sh\"; }\nrun\n", b),
+            // A command named by a variable may be `eval`; one with a `/` is a file.
+            ("here=$(dirname \"$0\")\n$CC -o x\n\"$here/b.sh\"\n", &[]),
+            ("\"$tool\" --version\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n\"$HOME/bin/tool\"\n\"$here/b.sh\"\n", b),
+            // An element of the array the name also is.
+            ("here=$(dirname \"$0\")\nhere[0]=/opt\n\"$here/b.sh\"\n", &[]),
+            // Only a node that refers to the variable mentions it: a bare word
+            // argument of any other command does not, and `eval` counts only
+            // as a command name.
+            ("root=$(cd \"$(dirname \"$0\")\" && pwd)\nchown root x\n\"$root/b.sh\"\n", b),
+            (
+                "root=$(cd \"$(dirname \"$0\")\" && pwd)\ndocker run --user root img\n\"$root/b.sh\"\n",
+                b,
+            ),
+            ("here=$(dirname \"$0\")\necho eval\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nprintf \"%s\" here\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ngit config user.name here\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nfrobnicate here\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nread here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nprintf -v here x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nwait -p here\n\"$here/b.sh\"\n", &[]),
+            // Trap code runs at unknown points; code at exit runs last.
+            ("trap 'cd /tmp' ERR\nfalse\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
+            ("trap 'eval \"$x\"' DEBUG\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("trap 'dirname() { echo /opt; }' DEBUG\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
+            ("trap 'cd /tmp' EXIT\n\"$(dirname \"$0\")/b.sh\"\n", &[("CALLS", "scripts/b.sh")]),
+            ("trap - INT\ntrap '' TERM\n\"$(dirname \"$0\")/b.sh\"\n", &[("CALLS", "scripts/b.sh")]),
+            ("shopt -s lastpipe\necho | cd /tmp\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
+            ("shopt -s nullglob\n\"$(dirname \"$0\")/b.sh\"\n", &[("CALLS", "scripts/b.sh")]),
+            ("here=$(dirname \"$0\")\nprintf \"-v\" here x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nwait \"-p$n\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nprintf -- \"-v\" here\n\"$here/b.sh\"\n", &[("CALLS", "scripts/b.sh")]),
+            ("here=$(dirname \"$0\")\nreadarray -t here < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nbuiltin unset here\n\"$here/b.sh\"\n", &[]),
+            // A library sourced through the direct form leaves it alone.
+            (
+                "source \"$(dirname \"$0\")/lib.sh\"\n\"$(dirname \"$0\")/b.sh\"\n",
+                &[("IMPORTS", "scripts/lib.sh"), ("CALLS", "scripts/b.sh")],
+            ),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    // Scripts written the way projects write them: each runs a sibling.
+    #[test]
+    fn realistic_scripts_keep_their_own_directory() {
+        let targets = [
+            ("scripts/b.sh", "echo b\n"),
+            ("scripts/lib.sh", "log() { echo \"$*\" >&2; }\n"),
+            ("scripts/tool.py", "print('tool')\n"),
+        ];
+        let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
+        let lib: &[(&str, &str)] = &[("IMPORTS", "scripts/lib.sh"), ("CALLS", "scripts/b.sh")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            // A build step that switches into the script's directory.
+            (
+                "#!/usr/bin/env bash\nset -euo pipefail\nROOT=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\ncd \"$ROOT\"\nif [[ ! -d build ]]; then\n  mkdir -p build\nfi\n\"$ROOT/b.sh\" --out build\n",
+                b,
+            ),
+            // Environment checks and a version read into another variable.
+            (
+                "#!/bin/sh\nhere=$(dirname \"$0\")\ncommand -v git >/dev/null 2>&1 || { echo 'git missing' >&2; exit 1; }\nversion=$(git describe --tags 2>/dev/null || echo dev)\nread -r major rest <<< \"$version\"\n\"$here/b.sh\" \"$major\"\n",
+                b,
+            ),
+            // Arguments collected into an array, then handed on.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nargs=()\nfor a in \"$@\"; do\n  case $a in\n    --fast) args+=(--jobs 8) ;;\n    *) args+=(\"$a\") ;;\n  esac\ndone\n\"$here/b.sh\" \"${args[@]}\"\n",
+                b,
+            ),
+            // A retry loop with arithmetic on a counter.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\ntries=0\nuntil \"$here/b.sh\"; do\n  tries=$((tries + 1))\n  (( tries > 3 )) && exit 1\n  sleep 1\ndone\n",
+                b,
+            ),
+            // A shared library, then a Python helper beside the script.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\n. \"$here/lib.sh\"\nlog starting\npython3 \"$here/tool.py\" --check\n\"$here/b.sh\"\n",
+                &[
+                    ("IMPORTS", "scripts/lib.sh"),
+                    ("CALLS", "scripts/tool.py"),
+                    ("CALLS", "scripts/b.sh"),
+                ],
+            ),
+            // Options read with getopts into their own names.
+            (
+                "SCRIPT_DIR=$(dirname \"$(readlink -f \"$0\")\")\nhere=$(dirname \"$0\")\nwhile getopts \"o:v\" flag; do\n  case $flag in\n    o) out=$OPTARG ;;\n    v) verbose=1 ;;\n  esac\ndone\nsource \"$here/lib.sh\"\n\"$here/b.sh\" \"${out:-.}\"\n",
+                lib,
+            ),
+            // A temporary directory cleaned up on exit, with work in a subshell.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nwork=$(mktemp -d)\ntrap 'rm -rf \"$work\"' EXIT\n(cd \"$work\" && tar xf archive.tar)\n\"$here/b.sh\" \"$work\"\n",
+                b,
+            ),
+            // The step to run is computed: no file is known.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nstep=${1:-b}\n\"$here/$step.sh\"\n",
+                &[],
+            ),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    #[test]
+    fn own_directory_evidence_shows_the_source_text() {
+        let files = [
+            (
+                "scripts/a.sh",
+                "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\nsource \"${SCRIPT_DIR}/lib.sh\"\n\"${SCRIPT_DIR}/b.sh\"\n",
+            ),
+            ("scripts/b.sh", "echo b\n"),
+            ("scripts/lib.sh", "ping() { true; }\n"),
+        ];
+        let (_, edges) = fixture("Bash", true, &files);
+        let shown = |to: &str| {
+            let edge = edges
+                .iter()
+                .find(|e| e.from_id == "file:scripts/a.sh" && e.to_id == to)
+                .unwrap_or_else(|| panic!("no edge to {to}: {edges:?}"));
+            edge.evidence[0].detail.clone()
+        };
+        assert_eq!(shown("file:scripts/b.sh"), "\"${SCRIPT_DIR}/b.sh\"");
+        assert_eq!(shown("file:scripts/lib.sh"), "\"${SCRIPT_DIR}/lib.sh\"");
+    }
+
+    // Resolving calls and imports only looks up each file's trusted sites:
+    // the evaluator runs once per script, however many calls and sourced
+    // files it has.
+    #[test]
+    fn own_directory_sites_are_evaluated_once_per_script() {
+        let mut script = String::from("here=$(cd \"$(dirname \"$0\")\" && pwd)\n");
+        let mut files = vec![];
+        for i in 0..8 {
+            script.push_str(&format!("source \"$here/lib{i}.sh\"\n"));
+            files.push((
+                format!("scripts/lib{i}.sh"),
+                format!("f{i}() {{ true; }}\n"),
+            ));
+        }
+        for i in 0..40 {
+            script.push_str(&format!("f{}\n\"$here/b.sh\"\n", i % 8));
+        }
+        files.push(("scripts/b.sh".into(), "echo b\n".into()));
+        let mut all = vec![("scripts/a.sh", script.as_str())];
+        all.extend(files.iter().map(|(p, c)| (p.as_str(), c.as_str())));
+        let (inv, _) = fixture("Bash", true, &all);
+        let global = index(inv.files.iter().flat_map(|f| f.symbols.iter()));
+        let modules = Modules::new(&inv);
+        let a = &inv.files[0];
+        let source = std::str::from_utf8(&a.content).unwrap();
+        let mut calls = 0;
+        for _ in 0..3 {
+            modules.module_calls(
+                a,
+                &global,
+                source,
+                &mut |r| calls += usize::from(r.kind == "CALLS"),
+                None,
+            );
+            let (_, specs) = super::super::imports::declarations(a, source, &modules, false);
+            super::super::imports::emit_specs(a, &modules, specs, &mut |_| {});
+        }
+        // Each pass resolves all 40 script calls and 40 function calls.
+        assert_eq!(calls, 3 * 80);
+        assert_eq!(
+            modules
+                .shell_evaluations
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
     }
 
     #[test]

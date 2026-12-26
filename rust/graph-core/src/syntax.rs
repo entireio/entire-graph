@@ -3,6 +3,7 @@
 include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod apex;
+pub(crate) mod bash_scopes;
 mod bindings;
 mod blocks;
 pub(crate) mod c_family;

@@ -40,6 +40,11 @@ pub struct Modules<'a> {
     python: python_modules::Registry,
     // None is a package attribute defined here, Some forwards to another module.
     python_exports: HashMap<usize, std::sync::OnceLock<PythonExports>>,
+    // Which own-directory paths of each shell file hold that directory, by
+    // site, worked out when first needed.
+    shell_sites: HashMap<usize, std::sync::OnceLock<Vec<bool>>>,
+    #[cfg(test)]
+    pub(super) shell_evaluations: std::sync::atomic::AtomicUsize,
     python_suffixes: HashSet<&'a str>,
     csharp: csharp::Registry,
     rust: rust_modules::Registry,
@@ -251,6 +256,9 @@ impl<'a> Modules<'a> {
             packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),
             python_exports: HashMap::new(),
+            shell_sites: HashMap::new(),
+            #[cfg(test)]
+            shell_evaluations: Default::default(),
             python_suffixes: HashSet::new(),
             csharp: csharp::Registry::new(inv, &type_imports),
             type_imports,
@@ -265,6 +273,9 @@ impl<'a> Modules<'a> {
         };
         for (i, f) in inv.files.iter().enumerate() {
             this.local.push_file(&f.path, i);
+            if f.module_sites.as_ref().is_some_and(|s| s.shell.is_some()) {
+                this.shell_sites.insert(i, Default::default());
+            }
             if f.language == "Python" && stem(&f.path).ends_with("/__init__") {
                 this.python_exports.insert(i, Default::default());
             }

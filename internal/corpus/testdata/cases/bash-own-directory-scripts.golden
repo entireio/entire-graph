@@ -1,0 +1,54 @@
+stats files=21 parsed=21 symbols=7 relations=23 partial_failures=0 completeness=ok
+languages Bash=semantic JavaScript=semantic Python=semantic Ruby=semantic
+file "root-only.sh" Bash
+file "scripts/app.js" JavaScript
+file "scripts/b.sh" Bash
+file "scripts/branch-own.sh" Bash
+file "scripts/cd-pwd.sh" Bash
+file "scripts/dirname.sh" Bash
+file "scripts/interpreters.sh" Bash
+file "scripts/lib.sh" Bash
+file "scripts/neg-branch.sh" Bash
+file "scripts/neg-dynamic.sh" Bash
+file "scripts/neg-eval.sh" Bash
+file "scripts/neg-global.sh" Bash
+file "scripts/neg-let.sh" Bash
+file "scripts/negatives.sh" Bash
+file "scripts/script-dir.sh" Bash
+file "scripts/source-dot.sh" Bash
+file "scripts/source-forms.sh" Bash
+file "scripts/source.sh" Bash
+file "scripts/split-local.sh" Bash
+file "scripts/task.rb" Ruby
+file "scripts/tool.py" Python
+symbol Bash:scripts/lib.sh:function:ping 1-1 "ping()"
+symbol Bash:scripts/neg-dynamic.sh:function:run 2-2 "run()"
+symbol Bash:scripts/neg-dynamic.sh:function:main 3-3 "main()"
+symbol Bash:scripts/neg-global.sh:function:f 2-2 "f()"
+symbol Bash:scripts/negatives.sh:function:init 13-13 "init()"
+symbol Bash:scripts/source.sh:function:run 3-3 "run()"
+symbol Bash:scripts/split-local.sh:function:main 1-5 "main()"
+CALLS Bash:scripts/neg-dynamic.sh:function:main -> Bash:scripts/neg-dynamic.sh:function:run exact 0.92 file/symbol
+CALLS Bash:scripts/source.sh:function:run -> Bash:scripts/lib.sh:function:ping import_resolved 0.9 module/symbol
+CALLS Bash:scripts/split-local.sh:function:main -> file:scripts/b.sh import_resolved 0.9 module/file
+CALLS file:scripts/branch-own.sh -> file:scripts/b.sh import_resolved 0.9 module/file
+CALLS file:scripts/cd-pwd.sh -> file:scripts/b.sh import_resolved 0.9 module/file
+CALLS file:scripts/dirname.sh -> file:scripts/b.sh import_resolved 0.9 module/file
+CALLS file:scripts/interpreters.sh -> file:scripts/app.js import_resolved 0.9 module/file
+CALLS file:scripts/interpreters.sh -> file:scripts/b.sh import_resolved 0.9 module/file
+CALLS file:scripts/interpreters.sh -> file:scripts/task.rb import_resolved 0.9 module/file
+CALLS file:scripts/interpreters.sh -> file:scripts/tool.py import_resolved 0.9 module/file
+CALLS file:scripts/neg-dynamic.sh -> Bash:scripts/neg-dynamic.sh:function:main exact 0.92 file/symbol
+CALLS file:scripts/neg-global.sh -> Bash:scripts/neg-global.sh:function:f exact 0.92 file/symbol
+CALLS file:scripts/script-dir.sh -> file:scripts/b.sh import_resolved 0.9 module/file
+DEFINES file:scripts/lib.sh -> Bash:scripts/lib.sh:function:ping exact 1 file/symbol
+DEFINES file:scripts/neg-dynamic.sh -> Bash:scripts/neg-dynamic.sh:function:main exact 1 file/symbol
+DEFINES file:scripts/neg-dynamic.sh -> Bash:scripts/neg-dynamic.sh:function:run exact 1 file/symbol
+DEFINES file:scripts/neg-global.sh -> Bash:scripts/neg-global.sh:function:f exact 1 file/symbol
+DEFINES file:scripts/negatives.sh -> Bash:scripts/negatives.sh:function:init exact 1 file/symbol
+DEFINES file:scripts/source.sh -> Bash:scripts/source.sh:function:run exact 1 file/symbol
+DEFINES file:scripts/split-local.sh -> Bash:scripts/split-local.sh:function:main exact 1 file/symbol
+IMPORTS file:scripts/source-dot.sh -> file:scripts/lib.sh import_resolved 0.9 module/file
+IMPORTS file:scripts/source-forms.sh -> file:scripts/lib.sh import_resolved 0.9 module/file
+IMPORTS file:scripts/source.sh -> file:scripts/lib.sh import_resolved 0.9 module/file
+records sha256 d5dde512513b27767072f05904d4dba6df5ad921a8450dd1da5565b5d556670a

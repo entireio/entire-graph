@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=4 relations=8 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=4 relations=9 partial_failures=0 completeness=ok
 languages Bash=semantic
 file "bench/lib/gpu-discover.sh" Bash
 file "bench/lib/plain.sh" Bash
@@ -8,12 +8,13 @@ symbol Bash:bench/lib/gpu-discover.sh:function:discover_gpu 1-3 "discover_gpu()"
 symbol Bash:bench/lib/plain.sh:function:plain_fn 1-3 "plain_fn()"
 symbol Bash:bench/run.sh:function:main 5-9 "main()"
 symbol Bash:other/un.sh:function:unsourced_fn 1-3 "unsourced_fn()"
-CALLS Bash:bench/run.sh:function:main -> Bash:bench/lib/gpu-discover.sh:function:discover_gpu name_only 0.68 workspace/symbol
+CALLS Bash:bench/run.sh:function:main -> Bash:bench/lib/gpu-discover.sh:function:discover_gpu import_resolved 0.9 module/symbol
 CALLS Bash:bench/run.sh:function:main -> Bash:bench/lib/plain.sh:function:plain_fn import_resolved 0.9 module/symbol
 CALLS Bash:bench/run.sh:function:main -> Bash:other/un.sh:function:unsourced_fn name_only 0.68 workspace/symbol
 DEFINES file:bench/lib/gpu-discover.sh -> Bash:bench/lib/gpu-discover.sh:function:discover_gpu exact 1 file/symbol
 DEFINES file:bench/lib/plain.sh -> Bash:bench/lib/plain.sh:function:plain_fn exact 1 file/symbol
 DEFINES file:bench/run.sh -> Bash:bench/run.sh:function:main exact 1 file/symbol
 DEFINES file:other/un.sh -> Bash:other/un.sh:function:unsourced_fn exact 1 file/symbol
+IMPORTS file:bench/run.sh -> file:bench/lib/gpu-discover.sh import_resolved 0.9 module/file
 IMPORTS file:bench/run.sh -> file:bench/lib/plain.sh import_resolved 0.9 module/file
-records sha256 cfe02386ec610de4f85022ebb28b1af74436a43b9ab9a62465fc93eadf3bb4be
+records sha256 bc29901080bdb77d74e1193b901b1b70d3a8cb5ff0f873e680e5d80cd461c199

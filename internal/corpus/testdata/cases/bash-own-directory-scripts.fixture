@@ -1,0 +1,106 @@
+fixture-archive v1
+file "root-only.sh" 10
+echo root
+
+file "scripts/app.js" 20
+console.log("app");
+
+file "scripts/b.sh" 7
+echo b
+
+file "scripts/branch-own.sh" 62
+if [ -n "$1" ]; then
+  here=$(dirname "$0")
+  "$here/b.sh"
+fi
+
+file "scripts/cd-pwd.sh" 49
+here=$(cd "$(dirname "$0")" && pwd)
+"$here/b.sh"
+
+file "scripts/dirname.sh" 23
+"$(dirname "$0")/b.sh"
+
+file "scripts/interpreters.sh" 88
+here=$(dirname "$0")
+python3 tool.py
+node "$here/app.js"
+ruby task.rb
+bash "$here/b.sh"
+
+file "scripts/lib.sh" 17
+ping() { true; }
+
+file "scripts/neg-branch.sh" 60
+if [ -n "$1" ]; then
+  here=$(dirname "$0")
+fi
+"$here/b.sh"
+
+file "scripts/neg-dynamic.sh" 83
+here=$(dirname "$0")
+run() { "$here/b.sh"; }
+main() { local here=/opt; run; }
+main
+
+file "scripts/neg-eval.sh" 51
+here=$(dirname "$0")
+eval "here=/opt"
+"$here/b.sh"
+
+file "scripts/neg-global.sh" 66
+here=$(dirname "$0")
+f() { declare -g here=/opt; }
+f
+"$here/b.sh"
+
+file "scripts/neg-let.sh" 45
+here=$(dirname "$0")
+let here=1
+"$here/b.sh"
+
+file "scripts/negatives.sh" 281
+here=$(dirname "$0")
+other=/tmp
+"$other/b.sh"
+"${HOME}/b.sh"
+"$here/missing.sh"
+source "$here/missing.sh"
+"$here/root-only.sh"
+python3 missing.py
+(inner=$(dirname "$0"))
+"$inner/b.sh"
+prefix=$(dirname "$0") ./setup.sh
+"$prefix/b.sh"
+init() { later=$(dirname "$0"); }
+"$later/b.sh"
+
+file "scripts/script-dir.sh" 92
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
+"${SCRIPT_DIR}/b.sh"
+
+file "scripts/source-dot.sh" 27
+. "$(dirname "$0")/lib.sh"
+
+file "scripts/source-forms.sh" 74
+SCRIPT_DIR="$(dirname "${BASH_SOURCE[0]}")"
+source "${SCRIPT_DIR}/lib.sh"
+
+file "scripts/source.sh" 74
+here=$(cd "$(dirname "$0")" && pwd)
+source "$here/lib.sh"
+run() { ping; }
+
+file "scripts/split-local.sh" 77
+main() {
+  local here
+  here=$(cd "$(dirname "$0")" && pwd)
+  "$here/b.sh"
+}
+
+file "scripts/task.rb" 12
+puts "task"
+
+file "scripts/tool.py" 14
+print("tool")
+
