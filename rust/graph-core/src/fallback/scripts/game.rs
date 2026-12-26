@@ -107,11 +107,24 @@ struct Token {
     end: usize,
 }
 
+// Tests count the tokens made and read, to show that reading a line makes
+// and reads tokens in proportion to its length.
+#[cfg(test)]
+thread_local! {
+    pub(super) static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn step() {
+    #[cfg(test)]
+    STEPS.with(|s| s.set(s.get() + 1));
+}
+
 fn tokens(code: &str, from: usize) -> Vec<Token> {
     let bytes = code.as_bytes();
     let mut out = Vec::new();
     let mut pos = from;
     while let Some(ch) = code.get(pos..).and_then(|rest| rest.chars().next()) {
+        step();
         let start = pos;
         let next = bytes.get(pos + 1).copied();
         let (kind, len) = if ch.is_whitespace() {
@@ -187,43 +200,68 @@ struct Logical {
     // Where each line starts in the joined texts.
     starts: Vec<usize>,
     tokens: Vec<Token>,
+    // The token that closes each opening bracket, or opens each closing
+    // one, found once so that no walk rescans a bracket.
+    pairs: Vec<Option<usize>>,
+}
+
+impl Logical {
+    fn new(raw: String, masked: String, starts: Vec<usize>, tokens: Vec<Token>) -> Self {
+        let mut pairs = vec![None; tokens.len()];
+        let mut open = Vec::new();
+        for (k, t) in tokens.iter().enumerate() {
+            match t.kind {
+                Kind::Open(_) => open.push(k),
+                Kind::Close(_) => {
+                    if let Some(o) = open.pop() {
+                        pairs[o] = Some(k);
+                        pairs[k] = Some(o);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Logical {
+            raw,
+            masked,
+            starts,
+            tokens,
+            pairs,
+        }
+    }
 }
 
 // Tokens start at `from` on the first line, after a signature that closes
-// there.
+// there. Each line is tokenized once, from its own start.
 fn logical(raws: &[&str], code: &[String], line: usize, from: usize) -> Logical {
-    let mut text = Logical {
-        raw: String::new(),
-        masked: String::new(),
-        starts: Vec::new(),
-        tokens: Vec::new(),
-    };
+    let (mut raw_text, mut masked_text) = (String::new(), String::new());
+    let (mut starts, mut all) = (Vec::new(), Vec::new());
     let mut depth = 0i32;
     for (raw, masked) in raws[line..].iter().zip(&code[line..]).take(64) {
-        if !text.starts.is_empty() {
-            text.raw.push(' ');
-            text.masked.push(' ');
+        if !starts.is_empty() {
+            raw_text.push(' ');
+            masked_text.push(' ');
         }
-        let start = text.raw.len();
-        text.starts.push(start);
-        text.raw.push_str(raw);
-        text.masked.push_str(masked);
+        let start = raw_text.len();
+        starts.push(start);
+        raw_text.push_str(raw);
+        masked_text.push_str(masked);
         let padding = raw.len().saturating_sub(masked.len());
-        text.masked.extend(std::iter::repeat_n(' ', padding));
+        masked_text.extend(std::iter::repeat_n(' ', padding));
         let skip = if start == 0 { from } else { start };
-        for t in tokens(&text.masked, skip) {
+        for t in tokens(&masked_text, skip) {
             match t.kind {
                 Kind::Open(_) => depth += 1,
                 Kind::Close(_) => depth -= 1,
                 _ => {}
             }
-            text.tokens.push(t);
+            all.push(t);
         }
         if depth <= 0 {
             break;
         }
     }
-    text
+    Logical::new(raw_text, masked_text, starts, all)
 }
 
 // A parameter, local, loop variable, constant or class member.
@@ -235,6 +273,8 @@ struct Record {
     import: Option<usize>,
     // The declared class, or the class of a `Class.new()` initializer.
     class: Option<String>,
+    // Whether the class is declared, which fixes it whatever is assigned.
+    typed: bool,
     // Whether every assignment seen so far is `Class.new()` of that class.
     held: bool,
 }
@@ -303,7 +343,7 @@ impl Vars {
         match (local, target) {
             (Some(i), _) => {
                 let r = &mut self.records[i];
-                r.held &= value.is_some() && value == r.class;
+                r.held &= r.typed || value.is_some() && value == r.class;
             }
             (None, Target::Name(name) | Target::Own(name)) => {
                 self.assigned.push((class, name, value));
@@ -323,11 +363,12 @@ impl Vars {
             }
         };
         let class = record.class.as_ref().filter(|_| record.held).ok_or(true)?;
-        let reassigned = extra.is_some_and(|(owner, name)| {
-            self.assigned
-                .iter()
-                .any(|a| a.0 == owner && &a.1 == name && a.2.as_ref() != Some(class))
-        });
+        let reassigned = !record.typed
+            && extra.is_some_and(|(owner, name)| {
+                self.assigned
+                    .iter()
+                    .any(|a| a.0 == owner && &a.1 == name && a.2.as_ref() != Some(class))
+            });
         if reassigned {
             return Err(true);
         }
@@ -335,6 +376,7 @@ impl Vars {
     }
 }
 
+// The target of an assignment or the receiver of a connection.
 enum Target {
     // A bare name: the innermost variable, else a member.
     Name(String),
@@ -342,17 +384,28 @@ enum Target {
     Own(String),
 }
 
-// The receiver of a connection.
-enum Receiver {
-    Name(String),
-    Own(String),
+// The one reader of a target: a bare name or `self.name`.
+fn target(names: &[&str]) -> Option<Target> {
+    match names {
+        [name] if *name != "self" => Some(Target::Name((*name).to_owned())),
+        ["self", name] => Some(Target::Own((*name).to_owned())),
+        _ => None,
+    }
 }
+
+// How deeply lambdas nest on one logical line, as classes nest in a file.
+// The rest of a line past it gives nothing.
+const NESTING: usize = 64;
 
 // Keywords that end no operand, so a `%` after one starts a node path.
 const KEYWORDS: &[&str] = &[
     "and", "or", "not", "in", "is", "as", "return", "if", "elif", "else", "while", "for", "match",
     "when", "await", "var", "const",
 ];
+
+// The function a line belongs to, its class, and the scripts its preload
+// scan bound to function variables.
+type Owner<'t> = (usize, usize, &'t [(usize, usize)]);
 
 // One logical line of a function body or class, read as tokens.
 struct Body<'t> {
@@ -364,10 +417,27 @@ struct Body<'t> {
     // Scripts the line's preload scan bound to function variables, by the
     // position of the path on the line.
     imports: &'t [(usize, usize)],
+    // The lambdas open around the token being read.
+    depth: std::cell::Cell<usize>,
+    // Set once lambdas nest past the limit: the rest of the line is skipped.
+    spent: std::cell::Cell<bool>,
 }
 
-impl Body<'_> {
+impl<'t> Body<'t> {
+    fn new(text: &'t Logical, line: usize, (caller, class, imports): Owner<'t>) -> Self {
+        Body {
+            text,
+            line,
+            caller,
+            class,
+            imports,
+            depth: Default::default(),
+            spent: Default::default(),
+        }
+    }
+
     fn token(&self, k: usize) -> Option<Token> {
+        step();
         self.text.tokens.get(k).copied()
     }
 
@@ -390,57 +460,35 @@ impl Body<'_> {
             && matches!((self.token(k - 1), self.token(k)), (Some(a), Some(b)) if a.end == b.start)
     }
 
-    // The first token in `a..end` outside brackets that `hit` accepts.
+    // The first token in `a..end` outside brackets that `hit` accepts. A
+    // bracket that does not close before `end` hides the rest.
     fn find(&self, a: usize, end: usize, hit: impl Fn(Kind) -> bool) -> Option<usize> {
-        let mut depth = 0usize;
-        for k in a..end {
+        let mut k = a;
+        while k < end {
             let kind = self.token(k)?.kind;
-            if depth == 0 && hit(kind) {
+            if hit(kind) {
                 return Some(k);
             }
-            match kind {
-                Kind::Open(_) => depth += 1,
-                Kind::Close(_) => depth = depth.saturating_sub(1),
-                _ => {}
-            }
+            k = match kind {
+                Kind::Open(_) => self.close(k).filter(|&c| c < end)?,
+                _ => k,
+            } + 1;
         }
         None
     }
 
     // The bracket that closes the one opened at `open`.
     fn close(&self, open: usize) -> Option<usize> {
-        let mut depth = 0usize;
-        for k in open..self.text.tokens.len() {
-            match self.token(k)?.kind {
-                Kind::Open(_) => depth += 1,
-                Kind::Close(_) => {
-                    depth = depth.checked_sub(1)?;
-                    if depth == 0 {
-                        return Some(k);
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
+        step();
+        let k = self.text.pairs.get(open).copied().flatten()?;
+        (k > open).then_some(k)
     }
 
     // The bracket that opens the one closed at `close`.
     fn open(&self, close: usize) -> Option<usize> {
-        let mut depth = 0usize;
-        for k in (0..=close).rev() {
-            match self.token(k)?.kind {
-                Kind::Close(_) => depth += 1,
-                Kind::Open(_) => {
-                    depth = depth.checked_sub(1)?;
-                    if depth == 0 {
-                        return Some(k);
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
+        step();
+        let k = self.text.pairs.get(close).copied().flatten()?;
+        (k < close).then_some(k)
     }
 
     // Arguments between the brackets at `open` and `close`, outside nested
@@ -553,15 +601,10 @@ impl Body<'_> {
 
     // The target of an assignment: a bare name or `self.name`.
     fn target(&self, a: usize, end: usize) -> Option<Target> {
-        let names = self.names(a, end.checked_sub(1)?);
-        if self.head(end - 1) != a {
+        if self.head(end.checked_sub(1)?) != a {
             return None;
         }
-        match names.as_slice() {
-            [name] if *name != "self" => Some(Target::Name((*name).to_owned())),
-            ["self", name] => Some(Target::Own((*name).to_owned())),
-            _ => None,
-        }
+        target(&self.names(a, end - 1))
     }
 
     // The name a plain string or StringName literal argument holds, read
@@ -613,18 +656,20 @@ impl Body<'_> {
 }
 
 // Reads a suite: statements split at `;`, where a header such as `if c:`
-// or `for x in list:` takes the rest of the line as its inner suite.
+// or `for x in list:` takes the rest of the line as its inner suite, read
+// by the same loop one level deeper.
 fn suite(b: &Body, mut a: usize, end: usize, indent: usize, vars: &mut Vars, out: &mut Scan) {
-    while a < end {
+    let mut indent = indent;
+    while a < end && !b.spent.get() {
         let header = b
             .word(a)
             .filter(|w| matches!(*w, "if" | "elif" | "else" | "while" | "for" | "match"));
         if let Some(keyword) = header {
             // A typed loop variable's colon comes before `in`.
             let from = match keyword {
-                "for" => (a + 1..end)
-                    .find(|&j| b.word(j) == Some("in"))
-                    .unwrap_or(a + 1),
+                "for" if b.word(a + 1).is_some() && b.is(a + 2, Kind::Colon) => {
+                    b.class_at(a + 3).map_or(a + 3, |(_, next)| next)
+                }
                 _ => a + 1,
             };
             let colon = b.find(from, end, |k| k == Kind::Colon).unwrap_or(end);
@@ -633,8 +678,8 @@ fn suite(b: &Body, mut a: usize, end: usize, indent: usize, vars: &mut Vars, out
             } else {
                 expression(b, a + 1, colon, indent, vars, out);
             }
-            suite(b, colon + 1, end, indent + 1, vars, out);
-            return;
+            (a, indent) = (colon + 1, indent + 1);
+            continue;
         }
         // A match arm `pattern: body` has a colon before any assignment,
         // outside a lambda.
@@ -650,8 +695,8 @@ fn suite(b: &Body, mut a: usize, end: usize, indent: usize, vars: &mut Vars, out
                 && !(a..c).any(|j| b.word(j) == Some("func"))
         }) {
             expression(b, a, colon, indent, vars, out);
-            suite(b, colon + 1, end, indent + 1, vars, out);
-            return;
+            (a, indent) = (colon + 1, indent + 1);
+            continue;
         }
         let stop = b.find(a, end, |k| k == Kind::Semicolon).unwrap_or(end);
         statement(b, a, stop, indent, vars, out);
@@ -680,45 +725,44 @@ fn for_loop(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out:
         indent,
         name,
         import: None,
+        typed: class.is_some(),
         class,
         held: true,
     });
 }
 
-// A declaration `var|const name[: Class] [= value]`, the class it holds
-// and whether its initializer keeps that class.
+// A declaration `var|const name[: Class] [= value]`, the class it holds,
+// whether that class is declared, and where its value starts. A declared
+// class holds whatever is assigned; otherwise a `Class.new()` initializer
+// gives the class.
 fn declaration(
     b: &Body,
     a: usize,
     end: usize,
 ) -> Option<(String, Option<String>, bool, Option<usize>)> {
     let name = b.word(a + 1)?.to_owned();
-    let (annotated, mut next) = (b.is(a + 2, Kind::Colon), a + 2);
-    let mut class = None;
-    if annotated {
-        let (c, n) = b.class_at(a + 3).unzip();
-        class = c;
-        next = n.unwrap_or(a + 3);
-    }
+    let typed = b.is(a + 2, Kind::Colon);
+    let (class, next) = match typed {
+        true => b
+            .class_at(a + 3)
+            .map_or((None, a + 3), |(c, n)| (Some(c), n)),
+        false => (None, a + 2),
+    };
     let value = b
         .token(next)
         .filter(|t| next < end && matches!(t.kind, Kind::Assign | Kind::Walrus))
         .map(|_| next + 1);
-    let built = value.and_then(|v| b.built(v, end));
-    let held = match (&class, value) {
-        (Some(_), Some(_)) => built == class,
-        _ => true,
+    let class = match typed {
+        true => class,
+        false => value.and_then(|v| b.built(v, end)),
     };
-    if !annotated {
-        class = built;
-    }
-    Some((name, class, held, value))
+    Some((name, class, typed, value))
 }
 
 fn statement(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out: &mut Scan) {
     if matches!(b.word(a), Some("var" | "const")) {
         expression(b, a + 2, end, indent, vars, out);
-        let Some((name, class, held, value)) = declaration(b, a, end) else {
+        let Some((name, class, typed, value)) = declaration(b, a, end) else {
             return;
         };
         // The line's preload scan binds `var s = preload("x.gd")` to the
@@ -735,7 +779,8 @@ fn statement(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out
             name,
             import,
             class: class.filter(|_| import.is_none()),
-            held,
+            typed,
+            held: true,
         });
         return;
     }
@@ -757,7 +802,7 @@ fn statement(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out
 // Calls, connections and lambdas in an expression.
 fn expression(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out: &mut Scan) {
     let mut k = a;
-    while k < end {
+    while k < end && !b.spent.get() {
         if b.word(k).is_none() {
             k += 1;
             continue;
@@ -774,10 +819,31 @@ fn expression(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, ou
     }
 }
 
-// A lambda whose parameters open at `open`: the parameters are in effect
-// in its body, on the line and in more deeply indented lines. Returns the
-// token after its body.
+// A lambda whose parameters open at `open`, read one level deeper; past
+// the nesting limit the rest of the line gives nothing. Returns the token
+// after its body.
 fn lambda(
+    b: &Body,
+    open: usize,
+    end: usize,
+    indent: usize,
+    vars: &mut Vars,
+    out: &mut Scan,
+) -> usize {
+    let depth = b.depth.get();
+    if depth >= NESTING {
+        b.spent.set(true);
+        return end;
+    }
+    b.depth.set(depth + 1);
+    let next = lambda_body(b, open, end, indent, vars, out);
+    b.depth.set(depth);
+    next
+}
+
+// The parameters are in effect in the lambda's body, on the line and in
+// more deeply indented lines.
+fn lambda_body(
     b: &Body,
     open: usize,
     end: usize,
@@ -809,7 +875,7 @@ fn lambda(
     }
     // Each line of a body inside the logical line is a suite of its own.
     let mut a = colon + 1;
-    while a < stop {
+    while a < stop && !b.spent.get() {
         let mut e = a + 1;
         let mut depth = 0usize;
         while e < stop {
@@ -850,6 +916,7 @@ fn parameters(b: &Body, open: usize, close: usize, indent: usize, vars: &mut Var
             indent,
             name: name.to_owned(),
             import: None,
+            typed: class.is_some(),
             class,
             held: true,
         });
@@ -975,8 +1042,10 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
             // target object and a method name, which must be the caller.
             let receiver = match prefix {
                 [] | ["self"] => None,
-                [receiver] => Some(Receiver::Name((*receiver).to_owned())),
-                _ => return,
+                _ => match target(prefix) {
+                    Some(receiver) => Some(receiver),
+                    None => return,
+                },
             };
             let handler = match args.as_slice() {
                 [_, object, name, ..] if b.literal(*name).is_some() => b
@@ -989,26 +1058,27 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
             (receiver, signal, handler)
         }
         None => {
-            let (receiver, signal) = match prefix {
-                ["self", signal] => (None, *signal),
-                ["self", receiver, signal] => {
-                    (Some(Receiver::Own((*receiver).to_owned())), *signal)
-                }
+            let Some((signal, held)) = prefix.split_last() else {
+                return;
+            };
+            let receiver = match held {
                 // A variable of the signal's name holds some other value.
-                [signal] if vars.find(signal).is_some() => return,
-                [signal] => (None, *signal),
-                [receiver, signal] => (Some(Receiver::Name((*receiver).to_owned())), *signal),
-                _ => return,
+                [] if vars.find(signal).is_some() => return,
+                [] | ["self"] => None,
+                _ => match target(held) {
+                    Some(receiver) => Some(receiver),
+                    None => return,
+                },
             };
             let handler = args.first().and_then(|&a| b.handler(a, vars));
-            (receiver, signal, handler)
+            (receiver, *signal, handler)
         }
     };
     let Some(handler) = handler else {
         return;
     };
     if matches!(signal, "self" | "super")
-        || matches!(&receiver, Some(Receiver::Name(r)) if matches!(r.as_str(), "self" | "super"))
+        || matches!(&receiver, Some(Target::Name(r)) if matches!(r.as_str(), "self" | "super"))
     {
         return;
     }
@@ -1017,12 +1087,12 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
     let mut binding = None;
     let pending = match &receiver {
         None => None,
-        Some(Receiver::Own(name)) => Some((
+        Some(Target::Own(name)) => Some((
             Holder::Member(b.class, name.clone()),
             Otherwise::Drop,
             Otherwise::Drop,
         )),
-        Some(Receiver::Name(name)) => match vars.find(name) {
+        Some(Target::Name(name)) => match vars.find(name) {
             Some(i) => {
                 let r = &vars.records[i];
                 let Some(held) = r.class.as_ref().filter(|_| r.import.is_none()) else {
@@ -1049,7 +1119,7 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
         line: b.line_of(first.start),
         end: b.line_of(last.start),
         receiver: match receiver {
-            Some(Receiver::Name(name)) => Some(name),
+            Some(Target::Name(name)) => Some(name),
             _ => None,
         },
         class: None,
@@ -1080,8 +1150,12 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
 // property accessors.
 fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
     let mut a = a;
+    // A property accessor's body runs to the same `;` as its header.
+    let mut carried = None;
     while a < end {
-        let stop = b.find(a, end, |k| k == Kind::Semicolon).unwrap_or(end);
+        let stop = carried
+            .take()
+            .unwrap_or_else(|| b.find(a, end, |k| k == Kind::Semicolon).unwrap_or(end));
         // Annotations such as `@onready` or `@export_range(1, 5)`, then
         // `static`.
         let mut k = a;
@@ -1104,7 +1178,7 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
                         .insert(format!("{}.{name}", out.defs[b.class].name));
                 }
                 if b.word(k) != Some("enum") {
-                    if let Some((name, class, held, _)) = declaration(b, k, stop) {
+                    if let Some((name, class, typed, _)) = declaration(b, k, stop) {
                         vars.members
                             .insert((b.class, name.clone()), vars.records.len());
                         vars.records.push(Record {
@@ -1112,7 +1186,8 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
                             name,
                             import: None,
                             class,
-                            held,
+                            typed,
+                            held: true,
                         });
                     }
                 }
@@ -1120,7 +1195,8 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
             // A property accessor's body follows its colon.
             Some("set" | "get") => {
                 if let Some(colon) = b.find(k, stop, |t| t == Kind::Colon) {
-                    class_line(b, colon + 1, stop, vars, out);
+                    (a, carried) = (colon + 1, Some(stop));
+                    continue;
                 }
             }
             _ => {
@@ -1148,18 +1224,12 @@ fn read(
     i: usize,
     from: usize,
     indent: Option<usize>,
-    (caller, class, imports): (usize, usize, &[(usize, usize)]),
+    owner: Owner,
     vars: &mut Vars,
     out: &mut Scan,
 ) -> usize {
     let text = logical(raws, code, i, from);
-    let b = Body {
-        text: &text,
-        line: i + 1,
-        caller,
-        class,
-        imports,
-    };
+    let b = Body::new(&text, i + 1, owner);
     let end = text.tokens.len();
     match indent {
         Some(indent) => suite(&b, 0, end, indent, vars, out),
@@ -1262,19 +1332,8 @@ impl Parameters {
     // Declares the parameters on a signature line and returns the body
     // after the signature's colon once its parameters close.
     fn scan<'a>(&mut self, line: &'a str, indent: usize, vars: &mut Vars) -> Option<&'a str> {
-        let text = Logical {
-            raw: line.to_owned(),
-            masked: line.to_owned(),
-            starts: vec![0],
-            tokens: tokens(line, 0),
-        };
-        let b = Body {
-            text: &text,
-            line: 0,
-            caller: 0,
-            class: 0,
-            imports: &[],
-        };
+        let text = Logical::new(line.to_owned(), line.to_owned(), vec![0], tokens(line, 0));
+        let b = Body::new(&text, 0, (0, 0, &[]));
         for (k, t) in text.tokens.iter().enumerate() {
             match t.kind {
                 Kind::Open(_) => {
@@ -1314,6 +1373,7 @@ impl Parameters {
                         indent,
                         name: name.to_owned(),
                         import: None,
+                        typed: class.is_some(),
                         class,
                         held: true,
                     });
@@ -1397,7 +1457,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         }
         let mut class = classes.last().unwrap().1;
         if let Some(c) = re!(r"^class\s+(\w+)").captures(s) {
-            if classes.len() >= 64 {
+            if classes.len() >= NESTING {
                 out.error = Some(format!("class nesting limit exceeded at line {line}"));
                 break;
             }

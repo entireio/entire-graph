@@ -1399,10 +1399,12 @@ func ping():
         assert_eq!(
             gd_calls(&[("boss.gd", source), ("enemy.gd", ENEMY)]),
             [
-                // A typed local reassigned with another kind of value
-                // (`inferred`, `annotated`) holds no known class.
+                // A declared class holds whatever is assigned (`annotated`);
+                // an inferred one reassigned with another kind of value
+                // (`inferred`) holds no known class.
                 ("Boss.typed".into(), "Enemy.hurt".into()),
                 ("Boss.built".into(), "Enemy.hurt".into()),
+                ("Boss.annotated".into(), "Enemy.hurt".into()),
                 ("Boss.ping".into(), "Enemy.ping".into()),
             ]
         );
@@ -1729,23 +1731,20 @@ func on_died():
 "#;
         let sources = [("boss.gd", boss), ("enemy.gd", enemy)];
         let hurt = ("Boss.use".to_owned(), "Enemy.hurt".to_owned());
-        // `plain` and `elsewhere` are only ever given `Enemy.new()` in the
-        // class: `$Node.elsewhere` is a field of another value.
-        assert_eq!(
-            gd_calls(&sources),
-            [
-                hurt.clone(),
-                hurt.clone(),
-                hurt.clone(),
-                hurt.clone(),
-                ("Boss.use".into(), "Enemy.ping".into()),
-                hurt.clone(),
-                hurt,
-            ]
-        );
+        // A declared class holds whatever is assigned (`swapped`, `nulled`,
+        // `by_self`, `prop`, `swapped_late`). `plain` is only ever given
+        // `Enemy.new()` in the class.
+        let mut want = vec![hurt.clone(); 4];
+        want.push(("Boss.use".into(), "Enemy.ping".into()));
+        want.extend(vec![hurt; 6]);
+        want.push(("Boss.late".into(), "Enemy.hurt".into()));
+        assert_eq!(gd_calls(&sources), want);
         assert_eq!(
             gd_listeners(&sources),
-            [("Boss.on_died".into(), "Enemy.died".into())]
+            [
+                ("Boss.on_died".into(), "Enemy.died".into()),
+                ("Boss.on_died".into(), "Enemy.died".into())
+            ]
         );
     }
 
@@ -1813,18 +1812,145 @@ func on_hit():
 
     #[test]
     fn gdscript_typed_locals_and_members_follow_one_rule() {
-        let enemy = "class_name Enemy\nfunc hurt():\n    pass\n";
+        let enemy = "class_name Enemy\nsignal hit\nfunc hurt():\n    pass\n";
+        // A declared class holds for the whole scope, whatever is assigned;
+        // an inferred or untyped one only while every assignment in its
+        // scope is `Class.new()` of it. A built-in or unknown type names no
+        // class.
         let boss = r#"class_name Boss
 var member: Enemy
+@onready var n: Enemy = $Enemy
+const K: Enemy = null
+var inferred := Enemy.new()
+var untyped = Enemy.new()
+var number: int = 1
 func swap():
     member = make()
-func use():
+    inferred = make()
+    untyped = make()
+func use(p: Enemy, list):
     var local: Enemy
     local = make()
     local.hurt()
     member.hurt()
+    n.hurt()
+    K.hurt()
+    var made: Enemy = make()
+    made.hurt()
+    p = make()
+    p.hurt()
+    for e: Enemy in list:
+        e = make()
+        e.hurt()
+    inferred.hurt()
+    untyped.hurt()
+    number.hurt()
+    var gone := Enemy.new()
+    gone = make()
+    gone.hurt()
+    var unknown: Missing = make()
+    unknown.hurt()
 "#;
-        assert_eq!(gd_calls(&[("boss.gd", boss), ("enemy.gd", enemy)]), []);
+        let hurt = ("Boss.use".to_owned(), "Enemy.hurt".to_owned());
+        assert_eq!(
+            gd_calls(&[("boss.gd", boss), ("enemy.gd", enemy)]),
+            vec![hurt; 7]
+        );
+    }
+
+    #[test]
+    fn gdscript_connections_read_self_receivers_as_members() {
+        let enemy = "class_name Enemy\nsignal hit\n";
+        let boss = r#"class_name Boss
+var m: Enemy
+func wire(m):
+    m.connect("hit", on_one)
+    self.m.connect("hit", on_two)
+    self.m.hit.connect(on_three)
+    self.gone.connect("hit", on_one)
+    self.m.x.connect("hit", on_one)
+func member():
+    m.connect("hit", on_four)
+func on_one():
+    pass
+func on_two():
+    pass
+func on_three():
+    pass
+func on_four():
+    pass
+"#;
+        let listen = |handler: &str| (format!("Boss.{handler}"), "Enemy.hit".to_owned());
+        // `m` in `wire` is an untyped parameter; `self.m` is the member.
+        assert_eq!(
+            gd_listeners(&[("boss.gd", boss), ("enemy.gd", enemy)]),
+            [listen("on_two"), listen("on_three"), listen("on_four")]
+        );
+    }
+
+    // Deep nesting on one line neither exhausts a small stack nor hides the
+    // rest of the file. Inline headers are read by a loop to any depth;
+    // lambdas past the nesting limit give nothing for the rest of the line.
+    #[test]
+    fn gdscript_deep_lines_fit_a_small_stack() {
+        let depth = 50_000;
+        let lines = [
+            (
+                format!("var x = {}e.hurt()", "func(): ".repeat(depth)),
+                false,
+            ),
+            (format!("{}e.hurt()", "if a: ".repeat(depth)), true),
+            (
+                format!(
+                    "var y = {}e.hurt(){}",
+                    "f(".repeat(depth),
+                    ")".repeat(depth)
+                ),
+                true,
+            ),
+            (format!("var z = e{}", ".b".repeat(depth)), false),
+            (format!("e{}.hurt()", ".b".repeat(depth)), false),
+        ];
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                for (line, inline) in lines {
+                    let boss = format!(
+                        "class_name Boss\nvar m: int:\n    {}m = 1\nfunc deep(e: Enemy):\n    {line}\nfunc after(e: Enemy):\n    e.ping()\n",
+                        "get: ".repeat(depth)
+                    );
+                    let calls = gd_calls(&[("boss.gd", &boss), ("enemy.gd", ENEMY)]);
+                    let deep = ("Boss.deep".to_owned(), "Enemy.hurt".to_owned());
+                    let after = ("Boss.after".to_owned(), "Enemy.ping".to_owned());
+                    assert_eq!(calls.contains(&deep), inline, "{}", &line[..20]);
+                    assert!(calls.contains(&after), "{}", &line[..20]);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    // Reading a line takes steps in proportion to its length: twice the
+    // inline headers take at most twice the steps.
+    #[test]
+    fn gdscript_inline_headers_read_in_linear_steps() {
+        let steps = |src: String| {
+            game::STEPS.with(|s| s.set(0));
+            let out = scan("a.gd", "GDScript", &src);
+            assert!(out.error.is_none(), "{:?}", out.error);
+            game::STEPS.with(|s| s.get())
+        };
+        let header = "if a: for x: Enemy in a: while a: match a: 1: ";
+        let suite = |n| format!("func f(a):\n    {}a.go()\n", header.repeat(n));
+        let accessor = |n| format!("var m: int:\n    {}m = 1\n", "get: ".repeat(n));
+        for source in [&suite as &dyn Fn(usize) -> String, &accessor] {
+            let (two, four) = (steps(source(2000)), steps(source(4000)));
+            assert!(
+                four <= 2 * two,
+                "{two} steps for 2000 headers, {four} for 4000"
+            );
+        }
     }
 
     #[test]
