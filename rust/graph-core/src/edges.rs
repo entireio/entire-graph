@@ -683,6 +683,7 @@ pub(crate) fn resolve_masked_with_sites(
             python_imports: &python_imports,
             source: f,
             lexical: Default::default(),
+            csharp_bases: Default::default(),
             objc: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
@@ -1225,6 +1226,9 @@ struct Calls<'a> {
     // Lexical scopes of C# and Rust files, parsed on first use.
     lexical:
         std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
+    // The direct bases of C# types by full path, resolved on first use,
+    // and whether one of them could not be resolved.
+    csharp_bases: std::cell::RefCell<HashMap<String, std::rc::Rc<(Vec<String>, bool)>>>,
     python_stars: std::cell::OnceCell<full_calls::PythonStars>,
     js_scripts:
         &'a std::cell::RefCell<HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>>,

@@ -5,6 +5,7 @@
 //! declares it.
 use super::*;
 use crate::syntax::lexical::{self, Scopes};
+use crate::syntax::{same_name, same_path, spellings};
 use std::rc::Rc;
 
 impl Calls<'_> {
@@ -28,7 +29,7 @@ impl Calls<'_> {
             match lexical::scopes(f, &source, self.scope_timeout) {
                 Ok(scopes) => Some(Rc::new(scopes)),
                 Err(mut d) => {
-                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; C# using static calls, Rust path calls through imports in this file, and Java static-import calls to its methods get no import-resolved edge".into();
+                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; C# using static calls, Rust path calls through imports in this file, and Java static-import calls to its methods get no import-resolved edge, and C# calls through a nested type path such as Outer.Inner.Ping() get no edge".into();
                     self.scope_failures
                         .borrow_mut()
                         .entry(path.to_owned())
@@ -53,12 +54,12 @@ impl Calls<'_> {
         if scopes.declares_in(name, &(from.source_start_byte..from.source_end_byte)) {
             return true;
         }
+        // A type declared `@Foo` keeps the `@` in its symbol name; a name
+        // may spell it either way.
         let types = |n: &str| {
-            self.global
-                .get(n)
+            spellings(n)
                 .into_iter()
-                .flatten()
-                .copied()
+                .flat_map(|n| self.global.get(n.as_str()).into_iter().flatten().copied())
                 .filter(|s| is_type(s) && s.language == "C#")
         };
         // The enclosing types, innermost first, as type symbols of this file.
@@ -67,7 +68,9 @@ impl Calls<'_> {
             .filter(|c| !c.module)
             .filter_map(|c| {
                 self.source.symbols.iter().find(|s| {
-                    is_type(s) && s.name == c.name && c.span.contains(&s.source_start_byte)
+                    is_type(s)
+                        && same_name(&s.name, &c.name)
+                        && c.span.contains(&s.source_start_byte)
                 })
             })
             .collect();
@@ -78,9 +81,11 @@ impl Calls<'_> {
                 continue;
             }
             let path = self.type_imports.type_path(&ty.id);
-            let parts = types(&ty.name).filter(|s| {
-                s.id == ty.id || path.is_some() && self.type_imports.type_path(&s.id) == path
-            });
+            let same = |id: &str| {
+                path.zip(self.type_imports.type_path(id))
+                    .is_some_and(|(a, b)| same_path(a, b))
+            };
+            let parts = types(&ty.name).filter(|s| s.id == ty.id || same(&s.id));
             let parts: Vec<_> = parts.collect();
             for part in parts {
                 let file = if part.file_path == self.source.path {
@@ -91,14 +96,12 @@ impl Calls<'_> {
                 // A member of any part: the indexing pipeline may attach the
                 // members of every partial declaration to one canonical part,
                 // so compare the container's type path, not its id.
-                let member_of_type = |m: &Symbol| {
-                    m.container_id == part.id
-                        || path.is_some() && self.type_imports.type_path(&m.container_id) == path
-                };
+                let member_of_type =
+                    |m: &Symbol| m.container_id == part.id || same(&m.container_id);
                 if file.is_some_and(|f| {
                     f.symbols
                         .iter()
-                        .any(|m| m.name == name && member_of_type(m))
+                        .any(|m| same_name(&m.name, name) && member_of_type(m))
                 }) {
                     return true;
                 }
@@ -109,10 +112,11 @@ impl Calls<'_> {
                     // Every member kind, read from the part's syntax tree:
                     // events, constants, delegates and nested types have no
                     // member symbol to find above.
-                    if declared.members.iter().any(|m| m == name) {
+                    if declared.members.iter().any(|m| same_name(&m.name, name)) {
                         return true;
                     }
-                    for base in &declared.bases {
+                    // Every type named like a base's last segment.
+                    for base in declared.bases.iter().filter_map(|b| b.last()) {
                         queue.extend(types(base));
                     }
                 }

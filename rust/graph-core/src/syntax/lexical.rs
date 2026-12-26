@@ -6,24 +6,95 @@
 //! with the span each declaration is visible in, and the enclosing types and
 //! inline modules, so the import passes can ask whether a nearer scope
 //! declares a name before they bind it through an import.
+use super::csharp_paths::{csharp_keyword, csharp_name, same_name};
 use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// A type (C#) or an inline module (Rust) that encloses code.
 pub(crate) struct Container {
     pub(crate) span: Range<usize>,
+    /// The name, without the `@` of a verbatim C# identifier; compare it
+    /// with `same_name`.
     pub(crate) name: String,
-    /// Base types named in a C# base list, by their last segment.
-    pub(crate) bases: Vec<String>,
-    /// Names a C# type declares directly, of every member kind a simple
+    /// The base types a C# base list names, as written.
+    pub(crate) bases: Vec<BaseName>,
+    /// Whether a C# type is declared `file`: visible only in its own file.
+    pub(crate) file_local: bool,
+    /// How many type parameters a C# type declares.
+    pub(crate) arity: usize,
+    /// What a C# type declares directly, of every member kind a simple
     /// name can denote: methods, properties, fields and constants, events
     /// (field-like and with accessors), delegates and nested types.
     /// Constructors, finalizers, indexers and operators have no such name.
-    pub(crate) members: Vec<String>,
+    pub(crate) members: Vec<Declared>,
+    /// The primary-constructor parameters of a C# record, which are public
+    /// properties; a class's or a struct's are visible only in its body.
+    pub(crate) properties: Vec<String>,
     pub(crate) module: bool,
     /// A Rust inline module whose own body imports its parent with
     /// `use super::*;`.
     pub(crate) glob_super: bool,
+}
+
+/// A base type a C# base list names, as written.
+pub(crate) struct BaseName {
+    /// The segments, root first, without a verbatim `@` or type arguments.
+    pub(crate) segments: Vec<String>,
+    /// What the first segment is looked up in.
+    pub(crate) rooted: Rooted,
+    /// How many type arguments the last segment has.
+    pub(crate) arity: usize,
+    /// Where the name starts, the position it is looked up from.
+    pub(crate) at: usize,
+}
+
+/// Where the first segment of a C# name is looked up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rooted {
+    /// In the scopes around the name.
+    Here,
+    /// In the global namespace, after the keyword `global::`.
+    Global,
+    /// In an assembly an extern alias names, which the inventory does not
+    /// model.
+    ExternAlias,
+}
+
+impl BaseName {
+    /// The last segment, the base type's own name.
+    pub(crate) fn last(&self) -> Option<&str> {
+        self.segments.last().map(String::as_str)
+    }
+}
+
+/// One member a C# type declares: its name, without a verbatim `@`, the
+/// accessibility its modifiers give it, whether it is a nested type,
+/// whether it is static (a constant and a nested type count as static),
+/// whether it is an extension method, and whether it is an explicit
+/// interface implementation such as `void I.M()`, which no simple name
+/// finds.
+pub(crate) struct Declared {
+    pub(crate) name: String,
+    pub(crate) access: Access,
+    pub(crate) nested: bool,
+    pub(crate) is_static: bool,
+    pub(crate) extension: bool,
+    pub(crate) explicit: bool,
+    /// How many type parameters a nested type declares.
+    pub(crate) arity: usize,
+}
+
+/// The accessibility of a C# member or nested type, as its modifiers
+/// declare it or, with none, as its kind defaults it. `internal` is
+/// `Public`: the inventory is one assembly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Access {
+    Private,
+    PrivateProtected,
+    Protected,
+    ProtectedInternal,
+    Public,
 }
 
 #[derive(Default)]
@@ -35,6 +106,18 @@ pub(crate) struct Scopes {
     top_modules: Vec<String>,
     /// Java: each method declaration's span and its modifiers.
     methods: Vec<(Range<usize>, JavaModifiers)>,
+    /// C#: the receiver chain of a dotted call, by its last segment's start.
+    receiver_chains: HashMap<usize, ReceiverChain>,
+}
+
+/// The receiver chain of a C# call, as `Outer.Inner` in `Outer.Inner.Ping()`.
+pub(crate) struct ReceiverChain {
+    /// The chain as resolution reads it, as in `Outer.Inner` or `global::N.T`.
+    pub(crate) spelling: String,
+    /// Whether the chain is rooted at the keyword `global::`.
+    pub(crate) global: bool,
+    /// The names of the segments, root first, without a verbatim `@`.
+    pub(crate) segments: Vec<String>,
 }
 
 /// Whether a Java method is declared `static` and whether `private`.
@@ -60,6 +143,24 @@ impl Scopes {
             .any(|(s, n)| n == name && s.start < span.end && span.start < s.end)
     }
 
+    /// C#: whether a declaration of `name` inside a member, such as a local
+    /// or a parameter, covers `at`. A declaration whose scope is a type's
+    /// whole body (a field or a type parameter) belongs to that type.
+    pub(crate) fn declares_local(&self, name: &str, at: usize) -> bool {
+        self.decls.iter().any(|(s, n)| {
+            same_name(n, name) && s.contains(&at) && !self.containers.iter().any(|c| c.span == *s)
+        })
+    }
+
+    /// C#: whether the type whose body spans `span` declares `name` in it
+    /// directly: a field, a type parameter or a primary-constructor
+    /// parameter.
+    pub(crate) fn declares_directly(&self, name: &str, span: &Range<usize>) -> bool {
+        self.decls
+            .iter()
+            .any(|(s, n)| same_name(n, name) && s == span)
+    }
+
     /// Containers enclosing `at`, innermost first.
     pub(crate) fn enclosing(&self, at: usize) -> impl Iterator<Item = &Container> {
         let mut found: Vec<_> = self
@@ -80,6 +181,12 @@ impl Scopes {
             .map(|(_, modifiers)| *modifiers)
     }
 
+    /// The C# name chain, as in `Outer.Inner`, whose last segment starts
+    /// at `at` and receives a call (see `csharp_paths`).
+    pub(crate) fn receiver_chain(&self, at: usize) -> Option<&ReceiverChain> {
+        self.receiver_chains.get(&at)
+    }
+
     /// Whether a Rust file declares module `name` at its top level.
     pub(crate) fn top_module(&self, name: &str) -> bool {
         self.top_modules.iter().any(|m| m == name)
@@ -95,7 +202,8 @@ impl Scopes {
 
     /// The type declared by name at a symbol's position in this file.
     pub(crate) fn container(&self, name: &str, at: usize) -> Option<&Container> {
-        self.enclosing(at).find(|c| c.name == name && !c.module)
+        self.enclosing(at)
+            .find(|c| same_name(&c.name, name) && !c.module)
     }
 }
 
@@ -121,7 +229,9 @@ pub(crate) fn scopes(
         // The span a declaration made directly in `n` is visible in. Rust
         // items carry their own spans; only C# uses the enclosing block.
         let inner = if csharp {
-            csharp_node(n, &block, &mut out, &text);
+            csharp_node(n, &block, &mut out, source);
+            out.receiver_chains
+                .extend(super::csharp_paths::receiver_chain(n, source));
             let opens_scope = matches!(
                 n.ty(),
                 b"block"
@@ -171,6 +281,57 @@ fn name_of(n: Node) -> Option<Node> {
     })
 }
 
+// The kinds of the modifier tokens of a C# declaration.
+fn csharp_modifiers(declaration: Node) -> impl Iterator<Item = &'static [u8]> {
+    declaration
+        .children()
+        .into_iter()
+        .filter(|c| c.ty() == b"modifier")
+        .flat_map(|m| m.all_children())
+        .map(|token| token.ty())
+}
+
+// Whether a C# method is an extension method: its first parameter carries
+// the modifier `this`. The grammar gives that modifier node no token child,
+// so its own text, a keyword no identifier can spell, tells it from `ref`,
+// `out`, `in` or `params`.
+fn csharp_extension(method: Node, source: &str) -> bool {
+    let Some(first) = method
+        .field(b"parameters")
+        .and_then(|list| list.children().into_iter().find(|p| p.ty() == b"parameter"))
+    else {
+        return false;
+    };
+    first.children().into_iter().any(|m| {
+        m.ty() == b"modifier"
+            && (m.all_children().iter().any(|t| t.ty() == b"this")
+                || source.get(m.start()..m.end()) == Some("this"))
+    })
+}
+
+/// The accessibility a C# declaration's own modifiers give it, read from
+/// the modifier tokens' kinds; None when it has no access modifier.
+fn csharp_access(declaration: Node) -> Option<Access> {
+    let (mut public, mut private, mut protected, mut internal) = (false, false, false, false);
+    for word in csharp_modifiers(declaration) {
+        match word {
+            b"public" => public = true,
+            b"private" => private = true,
+            b"protected" => protected = true,
+            b"internal" => internal = true,
+            _ => {}
+        }
+    }
+    Some(match (public, private, protected, internal) {
+        (true, ..) | (false, false, false, true) => Access::Public,
+        (_, true, true, _) => Access::PrivateProtected,
+        (_, true, false, _) => Access::Private,
+        (_, false, true, true) => Access::ProtectedInternal,
+        (_, false, true, false) => Access::Protected,
+        (false, false, false, false) => return None,
+    })
+}
+
 // The names one C# member declaration introduces into its type.
 fn csharp_member_names(member: Node) -> Vec<Node> {
     match member.ty() {
@@ -197,12 +358,83 @@ fn csharp_member_names(member: Node) -> Vec<Node> {
     }
 }
 
-fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
+// How many type parameters a C# declaration declares.
+fn csharp_arity(declaration: Node) -> usize {
+    declaration
+        .children()
+        .into_iter()
+        .filter(|c| c.ty() == b"type_parameter_list")
+        .flat_map(|list| list.children())
+        .filter(|p| p.ty() == b"type_parameter")
+        .count()
+}
+
+// How many type arguments the last segment of a C# type name has.
+fn csharp_type_arguments(name: Node) -> usize {
+    let last = match name.ty() {
+        b"qualified_name" | b"alias_qualified_name" => name.field(b"name"),
+        _ => Some(name),
+    };
+    last.filter(|n| n.ty() == b"generic_name").map_or(0, |n| {
+        n.children()
+            .into_iter()
+            .filter(|c| c.ty() == b"type_argument_list")
+            .flat_map(|list| list.children())
+            .filter(|a| unsafe { super::ts_node_is_named(*a) })
+            .count()
+    })
+}
+
+// The segments of a C# base type name, root first, into `out`, and where
+// its first segment is looked up; None for a node that is no name at all
+// (a predefined type, say).
+fn csharp_base_segments(n: Node, source: &str, out: &mut Vec<String>) -> Option<Rooted> {
+    let push = |out: &mut Vec<String>, n: Node| {
+        if let Some(name) = csharp_name(n, source) {
+            out.push(name.to_owned());
+        }
+    };
+    match n.ty() {
+        b"identifier" => push(out, n),
+        b"generic_name" => push(out, name_of(n)?),
+        b"qualified_name" => {
+            let rooted = csharp_base_segments(n.field(b"qualifier")?, source, out)?;
+            let name = n.field(b"name")?;
+            let name = if name.ty() == b"generic_name" {
+                name_of(name)?
+            } else {
+                name
+            };
+            push(out, name);
+            return Some(rooted);
+        }
+        b"alias_qualified_name" => {
+            let rooted = match n.field(b"alias").and_then(csharp_keyword) {
+                Some("global") => Rooted::Global,
+                _ => Rooted::ExternAlias,
+            };
+            let name = n.field(b"name")?;
+            let name = if name.ty() == b"generic_name" {
+                name_of(name)?
+            } else {
+                name
+            };
+            push(out, name);
+            return Some(rooted);
+        }
+        _ => return None,
+    }
+    Some(Rooted::Here)
+}
+
+fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
     let span = n.start()..n.end();
     let ty = n.ty();
+    // A verbatim identifier `@x` names the same variable as `x`.
+    let name = |n: Node| csharp_name(n, source).unwrap_or_default().to_owned();
     let mut declare = |scope: Range<usize>, node: Option<Node>| {
         if let Some(node) = node {
-            out.decls.push((scope, text(node)));
+            out.decls.push((scope, name(node)));
         }
     };
     match ty {
@@ -217,34 +449,88 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
                 .filter(|c| c.ty() == b"base_list")
                 .flat_map(|list| list.children())
                 .filter_map(|base| {
-                    let name = match base.ty() {
-                        b"identifier" => base,
-                        b"generic_name" => name_of(base)?,
-                        b"qualified_name" => *base.children().last()?,
-                        _ => return None,
+                    // A record's `Base(args)` names its base type first.
+                    let base = match base.ty() {
+                        b"primary_constructor_base_type" => *base.children().first()?,
+                        _ => base,
                     };
-                    let name = if name.ty() == b"generic_name" {
-                        name_of(name)?
-                    } else {
-                        name
-                    };
-                    Some(text(name))
+                    let mut segments = Vec::new();
+                    let rooted = csharp_base_segments(base, source, &mut segments)?;
+                    Some(BaseName {
+                        segments,
+                        rooted,
+                        arity: csharp_type_arguments(base),
+                        at: base.start(),
+                    })
                 })
                 .collect();
+            // An interface's members are public without a modifier; a
+            // class's, a struct's and a record's are private.
+            let default = if ty == b"interface_declaration" {
+                Access::Public
+            } else {
+                Access::Private
+            };
             let members = n
                 .children()
                 .into_iter()
                 .filter(|c| c.ty() == b"declaration_list")
                 .flat_map(|list| list.children())
-                .flat_map(|member| csharp_member_names(member))
-                .map(text)
+                .flat_map(|member| {
+                    let access = csharp_access(member).unwrap_or(default);
+                    let is_static =
+                        csharp_modifiers(member).any(|m| m == b"static" || m == b"const");
+                    let extension =
+                        member.ty() == b"method_declaration" && csharp_extension(member, source);
+                    let explicit = member
+                        .children()
+                        .iter()
+                        .any(|c| c.ty() == b"explicit_interface_specifier");
+                    let arity = csharp_arity(member);
+                    let nested = matches!(
+                        member.ty(),
+                        b"class_declaration"
+                            | b"struct_declaration"
+                            | b"interface_declaration"
+                            | b"enum_declaration"
+                            | b"record_declaration"
+                            | b"record_struct_declaration"
+                            | b"delegate_declaration"
+                    );
+                    csharp_member_names(member)
+                        .into_iter()
+                        .map(move |n| Declared {
+                            name: name(n),
+                            access,
+                            nested,
+                            is_static: is_static || nested,
+                            extension,
+                            explicit,
+                            arity,
+                        })
+                })
                 .collect();
-            if let Some(name) = name_of(n) {
+            let properties = if matches!(ty, b"record_declaration" | b"record_struct_declaration") {
+                n.children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"parameter_list")
+                    .flat_map(|list| list.children())
+                    .filter(|p| p.ty() == b"parameter")
+                    .filter_map(name_of)
+                    .map(name)
+                    .collect()
+            } else {
+                vec![]
+            };
+            if let Some(type_name) = name_of(n) {
                 out.containers.push(Container {
                     span: span.clone(),
-                    name: text(name),
+                    name: name(type_name),
                     bases,
+                    file_local: csharp_modifiers(n).any(|m| m == b"file"),
+                    arity: csharp_arity(n),
                     members,
+                    properties,
                     module: false,
                     glob_super: false,
                 });
@@ -272,7 +558,15 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
         declare(block.clone(), Some(name));
     }
     if ty == b"foreach_statement" {
-        declare(span, n.field(b"left"));
+        declare(span.clone(), n.field(b"left"));
+    }
+    // A `set`, `init`, `add` or `remove` accessor, of a property, an
+    // indexer or an event, declares its implicit `value` parameter.
+    if ty == b"accessor_declaration"
+        && n.field(b"name")
+            .is_some_and(|k| matches!(csharp_keyword(k), Some("set" | "init" | "add" | "remove")))
+    {
+        out.decls.push((span, "value".to_owned()));
     }
 }
 
@@ -364,7 +658,10 @@ fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
                     span: span.clone(),
                     name: rust_name(text(name)),
                     bases: vec![],
+                    file_local: false,
+                    arity: 0,
                     members: vec![],
+                    properties: vec![],
                     module: true,
                     glob_super: body
                         .children()
@@ -424,7 +721,15 @@ mod tests {
         assert!(!s3.declares("c", src.rfind("c.Max").unwrap()));
         let names: Vec<_> = s
             .enclosing(at)
-            .map(|c| (c.name.clone(), c.bases.clone()))
+            .map(|c| {
+                let bases: Vec<String> = c
+                    .bases
+                    .iter()
+                    .filter_map(|b| b.last())
+                    .map(str::to_owned)
+                    .collect();
+                (c.name.clone(), bases)
+            })
             .collect();
         assert_eq!(names[0].0, "Inner");
         assert_eq!(

@@ -11,6 +11,10 @@ pub(super) struct Index<'a> {
     python: HashMap<&'a str, PythonModule<'a>>,
     // Full paths of C# types, for nested types that hide a using alias.
     csharp_types: HashSet<String>,
+    // Every namespace a C# file declares, with its parents.
+    csharp_namespaces: HashSet<String>,
+    // Whether some C# file holds a `global using` directive.
+    csharp_global_usings: bool,
 }
 
 struct PythonModule<'a> {
@@ -47,6 +51,20 @@ struct Scope {
     // Each target is kept with its directive text for IMPORTS evidence.
     csharp_static: Vec<(String, String)>,
     csharp_aliases: HashMap<String, (String, String)>,
+    // C#: whether a `global using` directive sits in this scope; it applies
+    // to every file, which no other scope records.
+    csharp_global: bool,
+}
+
+/// One C# namespace declaration, or the compilation unit, around a
+/// position: its namespace, the target of its using alias of the name
+/// looked up, the namespaces its `using` directives open and the types its
+/// `using static` directives import.
+pub(super) struct CsharpLevel<'s> {
+    pub(super) namespace: &'s str,
+    pub(super) alias: Option<&'s str>,
+    pub(super) opened: Vec<&'s str>,
+    pub(super) statics: Vec<&'s str>,
 }
 
 pub(super) enum Choice<'a> {
@@ -286,6 +304,13 @@ impl Scope {
                             scopes[index].php_imports(raw);
                         } else {
                             scopes[index].csharp_using(raw);
+                            // `global using` is the keyword `global` before
+                            // the directive.
+                            let before = text[..at].trim_end();
+                            scopes[index].csharp_global |= before.ends_with("global")
+                                && !before[..before.len() - "global".len()].ends_with(|c: char| {
+                                    c.is_alphanumeric() || c == '_' || c == '@'
+                                });
                         }
                     }
                 } else if &c[0] == "{" {
@@ -706,6 +731,25 @@ impl<'a> Index<'a> {
             .flat_map(|s| s.csharp_static.iter().map(|(target, _)| target.as_str()))
     }
 
+    /// C#: each namespace declaration around `at`, innermost first (the
+    /// compilation unit last), with the directives it holds for `name`.
+    pub(super) fn csharp_levels<'s>(
+        &'s self,
+        path: &str,
+        at: usize,
+        name: &'s str,
+    ) -> impl Iterator<Item = CsharpLevel<'s>> {
+        self.csharp_scopes(path, at).map(move |s| CsharpLevel {
+            namespace: s.namespace.as_str(),
+            alias: s
+                .csharp_aliases
+                .get(name)
+                .map(|(target, _)| target.as_str()),
+            opened: s.opened.iter().map(String::as_str).collect(),
+            statics: s.csharp_static.iter().map(|(t, _)| t.as_str()).collect(),
+        })
+    }
+
     /// Where a top-level Kotlin declaration `name` in `package` is visible
     /// from the file at `path`: 0 imported by name, 1 the file's own
     /// package, 2 a star import; `None` when it is not visible there.
@@ -847,8 +891,21 @@ impl<'a> Index<'a> {
         }
         if csharp {
             this.csharp_types = this.names.values().cloned().collect();
+            this.csharp_namespaces = namespaces;
+            this.csharp_global_usings = this.scopes.values().flatten().any(|s| s.csharp_global);
         }
         this
+    }
+
+    /// C#: whether some file holds a `global using` directive, which this
+    /// index reads only for its own file.
+    pub(super) fn csharp_global_usings(&self) -> bool {
+        self.csharp_global_usings
+    }
+
+    /// C#: whether some file declares the namespace `path`.
+    pub(super) fn csharp_namespace(&self, path: &str) -> bool {
+        self.csharp_namespaces.contains(path)
     }
 
     pub(super) fn partial_class<'s>(
@@ -1095,7 +1152,10 @@ impl<'a> Index<'a> {
             let csharp = lang == "C#";
             if !scope.opened.is_empty()
                 || !scope.namespace.is_empty()
-                || csharp && (spelling.contains('.') || candidates.clone().nth(1).is_some())
+                || csharp
+                    && (spelling.contains('.')
+                        || candidates.clone().nth(1).is_some()
+                        || self.csharp_static_types(&file.path, at).next().is_some())
             {
                 let mut active = scopes
                     .iter()
@@ -1113,9 +1173,13 @@ impl<'a> Index<'a> {
                     // its declarations. A.B includes an implicit A scope,
                     // which has no directives unless lexically present.
                     if let Some(level) = active.next_if(|s| s.namespace == namespace) {
-                        let imported = candidates
-                            .clone()
-                            .filter(|s| in_ns(s).is_some_and(|n| level.opened.contains(n)));
+                        // `using static T;` also brings T's nested types.
+                        let imported = candidates.clone().filter(|s| {
+                            in_ns(s).is_some_and(|n| {
+                                level.opened.contains(n)
+                                    || level.csharp_static.iter().any(|(t, _)| t == n)
+                            })
+                        });
                         if let Some(first) = imported.clone().next() {
                             if imported.clone().any(|s| in_ns(s) != in_ns(first)) {
                                 return Blocked;
