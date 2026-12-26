@@ -1,0 +1,181 @@
+stats files=6 parsed=6 symbols=58 relations=112 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "base.rb" Ruby
+file "class_body_changes.rb" Ruby
+file "client.rb" Ruby
+file "hooks.rb" Ruby
+file "more.rb" Ruby
+file "other.rb" Ruby
+external external:type:Limits type "Limits"
+external external:type:Timeouts type "Timeouts"
+symbol Ruby:base.rb:class:Base 1-5 "class Base"
+symbol Ruby:base.rb:method:Base.timeout 2-4 "def self.timeout" qualified "Base.timeout" in Ruby:base.rb:class:Base
+symbol Ruby:class_body_changes.rb:class:Redefined 1-13 "class Redefined"
+symbol Ruby:class_body_changes.rb:method:Redefined.limit 2-4 "def self.limit" qualified "Redefined.limit" in Ruby:class_body_changes.rb:class:Redefined
+symbol Ruby:class_body_changes.rb:method:Redefined.class 6-8 "def class" qualified "Redefined.class" in Ruby:class_body_changes.rb:class:Redefined
+symbol Ruby:class_body_changes.rb:method:Redefined.run 10-12 "def run" qualified "Redefined.run" in Ruby:class_body_changes.rb:class:Redefined
+symbol Ruby:class_body_changes.rb:class:Macro 15-25 "class Macro"
+symbol Ruby:class_body_changes.rb:method:Macro.limit 16-18 "def self.limit" qualified "Macro.limit" in Ruby:class_body_changes.rb:class:Macro
+symbol Ruby:class_body_changes.rb:method:Macro.run 22-24 "def run" qualified "Macro.run" in Ruby:class_body_changes.rb:class:Macro
+symbol Ruby:class_body_changes.rb:class:Cattr 27-37 "class Cattr"
+symbol Ruby:class_body_changes.rb:method:Cattr.limit 28-30 "def self.limit" qualified "Cattr.limit" in Ruby:class_body_changes.rb:class:Cattr
+symbol Ruby:class_body_changes.rb:method:Cattr.run 34-36 "def run" qualified "Cattr.run" in Ruby:class_body_changes.rb:class:Cattr
+symbol Ruby:class_body_changes.rb:module:Hooked 39-43 "module Hooked"
+symbol Ruby:class_body_changes.rb:method:Hooked.included 40-42 "def self.included(base)" qualified "Hooked.included" in Ruby:class_body_changes.rb:module:Hooked
+symbol Ruby:class_body_changes.rb:class:WithHook 45-55 "class WithHook"
+symbol Ruby:class_body_changes.rb:method:WithHook.limit 46-48 "def self.limit" qualified "WithHook.limit" in Ruby:class_body_changes.rb:class:WithHook
+symbol Ruby:class_body_changes.rb:method:WithHook.run 52-54 "def run" qualified "WithHook.run" in Ruby:class_body_changes.rb:class:WithHook
+symbol Ruby:class_body_changes.rb:class:Early 57-67 "class Early"
+symbol Ruby:class_body_changes.rb:method:Early.limit 60-62 "def self.limit" qualified "Early.limit" in Ruby:class_body_changes.rb:class:Early
+symbol Ruby:class_body_changes.rb:method:Early.run 64-66 "def run" qualified "Early.run" in Ruby:class_body_changes.rb:class:Early
+symbol Ruby:class_body_changes.rb:module:Api 69-79 "module Api"
+symbol Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362 70-78 "class Client" in Ruby:class_body_changes.rb:module:Api
+symbol Ruby:class_body_changes.rb:method:Client.limit 71-73 "def self.limit" qualified "Client.limit" in Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362
+symbol Ruby:class_body_changes.rb:method:Client.run 75-77 "def run" qualified "Client.run" in Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362
+symbol Ruby:class_body_changes.rb:module:Admin 81-85 "module Admin"
+symbol Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362#2 82-84 "class Client" in Ruby:class_body_changes.rb:module:Admin
+symbol Ruby:client.rb:class:Client 1-41 "class Client < Base"
+symbol Ruby:client.rb:method:Client.limit 2-4 "def self.limit" qualified "Client.limit" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.bare 6-8 "def self.bare" qualified "Client.bare" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.again 10-12 "def self.again" qualified "Client.again" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.fetch 14-16 "def fetch" qualified "Client.fetch" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.fetch_parens 18-20 "def fetch_parens" qualified "Client.fetch_parens" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.fetch_inherited 22-24 "def fetch_inherited" qualified "Client.fetch_inherited" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.fetch_reopened 26-28 "def fetch_reopened" qualified "Client.fetch_reopened" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.fetch_missing 30-32 "def fetch_missing" qualified "Client.fetch_missing" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.hidden 34-36 "def hidden" qualified "Client.hidden" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.outside 38-40 "def outside" qualified "Client.outside" in Ruby:client.rb:class:Client
+symbol Ruby:hooks.rb:module:Wrap 1-5 "module Wrap"
+symbol Ruby:hooks.rb:method:Wrap.limit 2-4 "def limit" qualified "Wrap.limit" in Ruby:hooks.rb:module:Wrap
+symbol Ruby:hooks.rb:module:PrependHook 7-11 "module PrependHook"
+symbol Ruby:hooks.rb:method:PrependHook.included 8-10 "def self.included(base)" qualified "PrependHook.included" in Ruby:hooks.rb:module:PrependHook
+symbol Ruby:hooks.rb:class:Prepended 13-23 "class Prepended"
+symbol Ruby:hooks.rb:method:Prepended.limit 16-18 "def self.limit" qualified "Prepended.limit" in Ruby:hooks.rb:class:Prepended
+symbol Ruby:hooks.rb:method:Prepended.run 20-22 "def run" qualified "Prepended.run" in Ruby:hooks.rb:class:Prepended
+symbol Ruby:hooks.rb:module:QuietHook 25-28 "module QuietHook"
+symbol Ruby:hooks.rb:method:QuietHook.included 26-27 "def self.included(base) end" qualified "QuietHook.included" in Ruby:hooks.rb:module:QuietHook
+symbol Ruby:hooks.rb:class:Quiet 30-40 "class Quiet"
+symbol Ruby:hooks.rb:method:Quiet.limit 33-35 "def self.limit" qualified "Quiet.limit" in Ruby:hooks.rb:class:Quiet
+symbol Ruby:hooks.rb:method:Quiet.run 37-39 "def run" qualified "Quiet.run" in Ruby:hooks.rb:class:Quiet
+symbol Ruby:more.rb:class:Client 1-5 "class Client"
+symbol Ruby:more.rb:method:Client.cap 2-4 "def self.cap" qualified "Client.cap" in Ruby:more.rb:class:Client
+symbol Ruby:other.rb:class:Other 1-9 "class Other"
+symbol Ruby:other.rb:method:Other.limit 2-4 "def limit" qualified "Other.limit" in Ruby:other.rb:class:Other
+symbol Ruby:other.rb:method:Other.run 6-8 "def run" qualified "Other.run" in Ruby:other.rb:class:Other
+symbol Ruby:other.rb:class:Extended 11-17 "class Extended < Base"
+symbol Ruby:other.rb:method:Extended.run 14-16 "def run" qualified "Extended.run" in Ruby:other.rb:class:Extended
+symbol Ruby:other.rb:class:Loose 19-23 "class Loose < External"
+symbol Ruby:other.rb:method:Loose.run 20-22 "def run" qualified "Loose.run" in Ruby:other.rb:class:Loose
+CALLS Ruby:class_body_changes.rb:method:Client.run -> Ruby:class_body_changes.rb:method:Client.limit type_inferred 0.88 file/symbol
+CALLS Ruby:class_body_changes.rb:method:Redefined.run -> Ruby:class_body_changes.rb:method:Redefined.class type_inferred 0.9 file/symbol
+CALLS Ruby:client.rb:method:Client.again -> Ruby:client.rb:method:Client.limit type_inferred 0.9 file/symbol
+CALLS Ruby:client.rb:method:Client.bare -> Ruby:client.rb:method:Client.limit type_inferred 0.85 file/symbol
+CALLS Ruby:client.rb:method:Client.fetch_inherited -> Ruby:base.rb:method:Base.timeout type_inferred 0.83 module/symbol
+CALLS Ruby:client.rb:method:Client.fetch_parens -> Ruby:client.rb:method:Client.limit type_inferred 0.88 file/symbol
+CALLS Ruby:client.rb:method:Client.fetch_reopened -> Ruby:more.rb:method:Client.cap type_inferred 0.88 module/symbol
+CALLS Ruby:client.rb:method:Client.fetch -> Ruby:client.rb:method:Client.limit type_inferred 0.88 file/symbol
+CALLS Ruby:client.rb:method:Client.hidden -> Ruby:client.rb:method:Client.limit type_inferred 0.88 file/symbol
+CALLS Ruby:client.rb:method:Client.outside -> Ruby:client.rb:method:Client.limit exact 0.82 file/symbol
+CONTAINS Ruby:base.rb:class:Base -> Ruby:base.rb:method:Base.timeout exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Cattr -> Ruby:class_body_changes.rb:method:Cattr.limit exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Cattr -> Ruby:class_body_changes.rb:method:Cattr.run exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362 -> Ruby:class_body_changes.rb:method:Client.limit exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362 -> Ruby:class_body_changes.rb:method:Client.run exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Early -> Ruby:class_body_changes.rb:method:Early.limit exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Early -> Ruby:class_body_changes.rb:method:Early.run exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Macro -> Ruby:class_body_changes.rb:method:Macro.limit exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Macro -> Ruby:class_body_changes.rb:method:Macro.run exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Redefined -> Ruby:class_body_changes.rb:method:Redefined.class exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Redefined -> Ruby:class_body_changes.rb:method:Redefined.limit exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:Redefined -> Ruby:class_body_changes.rb:method:Redefined.run exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:WithHook -> Ruby:class_body_changes.rb:method:WithHook.limit exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:class:WithHook -> Ruby:class_body_changes.rb:method:WithHook.run exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:module:Admin -> Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362#2 exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:module:Api -> Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362 exact 1 file/symbol
+CONTAINS Ruby:class_body_changes.rb:module:Hooked -> Ruby:class_body_changes.rb:method:Hooked.included exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.again exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.bare exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch_inherited exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch_missing exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch_parens exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch_reopened exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.hidden exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.limit exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.outside exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:class:Prepended -> Ruby:hooks.rb:method:Prepended.limit exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:class:Prepended -> Ruby:hooks.rb:method:Prepended.run exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:class:Quiet -> Ruby:hooks.rb:method:Quiet.limit exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:class:Quiet -> Ruby:hooks.rb:method:Quiet.run exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:module:PrependHook -> Ruby:hooks.rb:method:PrependHook.included exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:module:QuietHook -> Ruby:hooks.rb:method:QuietHook.included exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:module:Wrap -> Ruby:hooks.rb:method:Wrap.limit exact 1 file/symbol
+CONTAINS Ruby:more.rb:class:Client -> Ruby:more.rb:method:Client.cap exact 1 file/symbol
+CONTAINS Ruby:other.rb:class:Extended -> Ruby:other.rb:method:Extended.run exact 1 file/symbol
+CONTAINS Ruby:other.rb:class:Loose -> Ruby:other.rb:method:Loose.run exact 1 file/symbol
+CONTAINS Ruby:other.rb:class:Other -> Ruby:other.rb:method:Other.limit exact 1 file/symbol
+CONTAINS Ruby:other.rb:class:Other -> Ruby:other.rb:method:Other.run exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:class:Base exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:method:Base.timeout exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:class:Cattr exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362 exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362#2 exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:class:Early exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:class:Macro exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:class:Redefined exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:class:WithHook exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Cattr.limit exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Cattr.run exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Client.limit exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Client.run exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Early.limit exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Early.run exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Hooked.included exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Macro.limit exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Macro.run exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Redefined.class exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Redefined.limit exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:Redefined.run exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:WithHook.limit exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:method:WithHook.run exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:module:Admin exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:module:Api exact 1 file/symbol
+DEFINES file:class_body_changes.rb -> Ruby:class_body_changes.rb:module:Hooked exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:class:Client exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.again exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.bare exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch_inherited exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch_missing exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch_parens exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch_reopened exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.hidden exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.limit exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.outside exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:class:Prepended exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:class:Quiet exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:PrependHook.included exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:Prepended.limit exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:Prepended.run exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:Quiet.limit exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:Quiet.run exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:QuietHook.included exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:Wrap.limit exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:module:PrependHook exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:module:QuietHook exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:module:Wrap exact 1 file/symbol
+DEFINES file:more.rb -> Ruby:more.rb:class:Client exact 1 file/symbol
+DEFINES file:more.rb -> Ruby:more.rb:method:Client.cap exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:class:Extended exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:class:Loose exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:class:Other exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Extended.run exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Loose.run exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Other.limit exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Other.run exact 1 file/symbol
+INHERITS Ruby:class_body_changes.rb:class:Client#sig:3359aaba8131c362#2 -> external:type:Limits name_only 0.8 external/external
+INHERITS Ruby:class_body_changes.rb:class:WithHook -> Ruby:class_body_changes.rb:module:Hooked exact 0.85 file/symbol
+INHERITS Ruby:hooks.rb:class:Prepended -> Ruby:hooks.rb:module:PrependHook exact 0.85 file/symbol
+INHERITS Ruby:hooks.rb:class:Quiet -> Ruby:hooks.rb:module:QuietHook exact 0.85 file/symbol
+INHERITS Ruby:other.rb:class:Extended -> external:type:Timeouts name_only 0.8 external/external
+records sha256 15cfcc2d97ccca07b09cdb93c9fe55e1004eacf96b6bfc855a00d2bc72757be2
