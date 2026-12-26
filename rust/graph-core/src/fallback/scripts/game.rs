@@ -288,8 +288,6 @@ enum Holder {
 #[derive(Clone, Copy)]
 enum Otherwise {
     Drop,
-    // Bind to no class or singleton by the receiver's name.
-    Foreign,
     Keep,
 }
 
@@ -982,11 +980,13 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
             }
         }
         _ if foreign => {}
+        // A member whose class is not decided binds by its name, as the
+        // same member written bare does.
         ["self", receiver, _] => {
             pending = Some((
                 Holder::Member(b.class, (*receiver).to_owned()),
-                Otherwise::Foreign,
-                Otherwise::Foreign,
+                Otherwise::Keep,
+                Otherwise::Keep,
             ))
         }
         [receiver, _] if !matches!(*receiver, "self" | "super") => match vars.find(receiver) {
@@ -1278,11 +1278,10 @@ fn settle(vars: &Vars, out: &mut Scan) {
                 Some(Otherwise::Drop) => {
                     dropped_calls.insert(i);
                 }
-                Some(Otherwise::Foreign) => out.references[i].foreign = true,
                 _ => {}
             },
             (&Slot::Connection(i), Err(_)) => {
-                if matches!(otherwise, Some(Otherwise::Drop | Otherwise::Foreign)) {
+                if matches!(otherwise, Some(Otherwise::Drop)) {
                     dropped_connections.insert(i);
                 }
             }

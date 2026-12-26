@@ -426,7 +426,9 @@ preloads a script names that script's class, also inside a function, and
 `Class.new().name()` binds as well. A receiver `e` is the innermost variable
 of that name, from its statement onward in its block, also after a `;` or in
 a one-line body; an untyped one, or an inferred one reassigned, gives no
-edge rather than reaching an outer one. `self.e` is always the member. A receiver in a node
+edge rather than reaching an outer one. `self.e` is always the member; one
+that holds no class binds by its name as the bare member does, so a member
+that preloads a script names that script. A receiver in a node
 path (`$e`, `%e`, `$A/e`) or read from another value (`other.e`) binds to
 nothing by its name, while a division or remainder (`x / e.hurt()`) is no
 node path. `super.name()`

@@ -2118,6 +2118,43 @@ func on_two():
         );
     }
 
+    // A member of no declared class binds by its name, through `self` as
+    // when written bare: a preloaded script's alias names that script.
+    #[test]
+    fn gdscript_self_members_of_no_class_bind_like_bare_members() {
+        let enemy = "class_name Enemy\nfunc hurt():\n    pass\n";
+        let boss = r#"class_name Boss
+const E = preload("res://enemy.gd")
+var V = preload("res://enemy.gd")
+func bare():
+    E.hurt()
+func own():
+    self.E.hurt()
+func own_var():
+    self.V.hurt()
+func own_inline(): self.E.hurt()
+func own_lambda():
+    var cb = func(): self.E.hurt()
+class Inner:
+    const E = preload("res://enemy.gd")
+    func own():
+        self.E.hurt()
+"#;
+        let sources = [("boss.gd", boss), ("enemy.gd", enemy)];
+        let calls = gd_calls(&sources);
+        for from in [
+            "bare",
+            "own",
+            "own_var",
+            "own_inline",
+            "own_lambda",
+            "Inner.own",
+        ] {
+            let call = (format!("Boss.{from}"), "Enemy.hurt".to_owned());
+            assert!(calls.contains(&call), "{from}: {calls:?}");
+        }
+    }
+
     // Lambdas nest on one line up to the limit; one more stops the line
     // with a partial failure, and the rest of the file keeps its edges.
     #[test]
