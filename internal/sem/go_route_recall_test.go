@@ -807,6 +807,26 @@ func main() {
 `,
 			want: []string{"/ping -> ping"},
 		},
+		{
+			name: "pkg var initializer routes",
+			content: `package p
+import (
+	"net/http"
+	"github.com/gin-gonic/gin"
+)
+var _ = func() int {
+	http.HandleFunc("/init", h)
+	return 0
+}()
+var app = func() *gin.Engine {
+	r := gin.New()
+	r.GET("/app", h)
+	return r
+}()
+func h(w http.ResponseWriter, r *http.Request) {}
+`,
+			want: []string{"/app -> h", "/init -> h"},
+		},
 	}, nil)
 }
 

@@ -1,7 +1,7 @@
 // Unified Go HTTP route resolver mirroring `internal/sem/go_route_binding.go`.
-// One arena-backed `Binding` / `Origin` model and one lexical statement walker
-// replace the previous multi-walker design so scoping, shadowing, placement,
-// StripPrefix suppression, and closure rewrite checks share a single source of truth.
+// Uses an arena-backed `Binding` / `Origin` model and a single lexical
+// statement walker so scoping, shadowing, placement, StripPrefix suppression,
+// and closure rewrite checks share one source of truth.
 use super::*;
 
 type BindingId = usize;
@@ -198,7 +198,7 @@ struct Candidate<'a> {
     line: usize,
     path: String,
     handler: &'a str,
-    verb: Option<&'a str>,
+    verb: Option<String>,
     is_chained: bool,
     is_pkg_http: bool,
     binding: Binding<'a>,
@@ -808,6 +808,7 @@ fn collect_fields_and_embedded<'a>(
     root: Node,
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
+    spans: &mut Vec<(usize, usize)>,
     budget: &mut usize,
 ) -> Option<(
     HashMap<&'a str, &'static str>,
@@ -839,6 +840,10 @@ fn collect_fields_and_embedded<'a>(
             return None;
         }
         match n.ty() {
+            b"comment" => {
+                spans.push((n.start(), n.end()));
+                continue;
+            }
             b"type_spec" => {
                 if let (Some(name), Some(ty)) = (n.field(b"name"), n.field(b"type")) {
                     if ty.ty() == b"struct_type" {
@@ -961,9 +966,6 @@ fn collect_fields_and_embedded<'a>(
     Some((fields, embedded))
 }
 
-/// Collect identifiers written or addressed when not shadowed by a local binding.
-/// Uses a simple recursive scope stack so `type_switch_statement` evaluates its
-/// `initializer`/`value` before binding its `alias`.
 /// Shared recursive Go lexical-scope walker used by all auxiliary passes
 /// (`collect_written_pkg_vars`, `mark_stripped_in`, `stripped_params`, and
 /// `observe_closure_mw`). Handles block/func/control scopes,
@@ -1002,8 +1004,11 @@ fn walk_scoped<'a, V: ScopeVisitor<'a>>(
     budget: &mut usize,
     depth: usize,
 ) -> bool {
-    if depth > MAX_WALK_DEPTH || !charge(budget, 1) {
-        return depth <= MAX_WALK_DEPTH;
+    if depth > MAX_WALK_DEPTH {
+        return true;
+    }
+    if !charge(budget, 1) {
+        return false;
     }
     let text = |n: Node| &src[n.start()..n.end()];
     if is_aux_scope(node.ty()) {
@@ -1812,9 +1817,19 @@ impl<'a> Resolver<'a> {
         None
     }
 
+    fn mark_rewritten(&mut self, bid: BindingId) {
+        if self.bindings[bid].fn_depth < self.fn_depth {
+            self.rewritten_decls.insert(self.bindings[bid].decl_start);
+            self.bindings[bid].kind = BindingKind::Unknown;
+        }
+    }
+
     fn mark_opaque_in(&mut self, node: Node, depth: usize) -> bool {
-        if depth > MAX_WALK_DEPTH || !charge(&mut self.budget, 1) {
-            return depth <= MAX_WALK_DEPTH;
+        if depth > MAX_WALK_DEPTH {
+            return true;
+        }
+        if !charge(&mut self.budget, 1) {
+            return false;
         }
         if node.ty() == b"func_literal" {
             return true;
@@ -1912,6 +1927,7 @@ impl<'a> Resolver<'a> {
     fn build_pkg_scope(&mut self, root: Node) -> bool {
         let mut const_specs: Vec<(&'a str, Node)> = Vec::new();
         let mut var_specs: Vec<(&'a str, Node)> = Vec::new();
+        let mut all_var_vals: Vec<Node> = Vec::new();
         let mut written_vars: HashSet<&'a str> = HashSet::new();
         let mut seen: HashSet<&'a str> = HashSet::new();
         let mut dups: HashSet<&'a str> = HashSet::new();
@@ -1947,6 +1963,7 @@ impl<'a> Resolver<'a> {
                         let decl_ty = spec
                             .field(b"type")
                             .map_or("", |t| bare_type_name(t, self.src));
+                        all_var_vals.extend(vals.iter().copied());
                         for (i, n) in names.iter().enumerate() {
                             if *n == "_" {
                                 continue;
@@ -2015,7 +2032,7 @@ impl<'a> Resolver<'a> {
                 _ => {}
             }
         }
-        for &(_, v) in &var_specs {
+        for v in all_var_vals {
             if !collect_written_pkg_vars(v, self.src, &mut written_vars, &mut self.budget) {
                 return false;
             }
@@ -2061,50 +2078,25 @@ impl<'a> Resolver<'a> {
     }
 
     fn walk_stmt(&mut self, node: Node, depth: usize) -> bool {
-        if depth > MAX_WALK_DEPTH || !charge(&mut self.budget, 1) {
-            return depth <= MAX_WALK_DEPTH;
+        if depth > MAX_WALK_DEPTH {
+            return true;
+        }
+        if !charge(&mut self.budget, 1) {
+            return false;
+        }
+        if is_aux_scope(node.ty()) && node.ty() != b"func_literal" {
+            self.push_scope(false);
+            let mut ok = true;
+            for c in node.children() {
+                if !self.walk_stmt(c, depth + 1) {
+                    ok = false;
+                    break;
+                }
+            }
+            self.pop_scope(false);
+            return ok;
         }
         match node.ty() {
-            b"comment" => {
-                self.spans.push((node.start(), node.end()));
-                return true;
-            }
-            b"block" => {
-                self.push_scope(false);
-                let mut ok = true;
-                for c in node.children() {
-                    if !self.walk_stmt(c, depth + 1) {
-                        ok = false;
-                        break;
-                    }
-                }
-                self.pop_scope(false);
-                return ok;
-            }
-            b"if_statement" => {
-                self.push_scope(false);
-                let mut ok = true;
-                for c in node.children() {
-                    if !self.walk_stmt(c, depth + 1) {
-                        ok = false;
-                        break;
-                    }
-                }
-                self.pop_scope(false);
-                return ok;
-            }
-            b"for_statement" | b"expression_switch_statement" | b"select_statement" => {
-                self.push_scope(false);
-                let mut ok = true;
-                for c in node.children() {
-                    if !self.walk_stmt(c, depth + 1) {
-                        ok = false;
-                        break;
-                    }
-                }
-                self.pop_scope(false);
-                return ok;
-            }
             b"type_switch_statement" => {
                 self.push_scope(false);
                 let init = node.field(b"initializer");
@@ -2139,18 +2131,6 @@ impl<'a> Resolver<'a> {
                             ok = false;
                             break;
                         }
-                    }
-                }
-                self.pop_scope(false);
-                return ok;
-            }
-            b"type_case" | b"default_case" | b"expression_case" | b"communication_case" => {
-                self.push_scope(false);
-                let mut ok = true;
-                for c in node.children() {
-                    if !self.walk_stmt(c, depth + 1) {
-                        ok = false;
-                        break;
                     }
                 }
                 self.pop_scope(false);
@@ -2244,11 +2224,7 @@ impl<'a> Resolver<'a> {
                         }
                         if !is_short {
                             if let Some(existing) = self.lookup_id(name) {
-                                if self.bindings[existing].fn_depth < self.fn_depth {
-                                    self.rewritten_decls
-                                        .insert(self.bindings[existing].decl_start);
-                                    self.bindings[existing].kind = BindingKind::Unknown;
-                                }
+                                self.mark_rewritten(existing);
                                 let Some((mut b, src_id)) = self.eval_value(r) else {
                                     return false;
                                 };
@@ -2276,11 +2252,7 @@ impl<'a> Resolver<'a> {
                             let name = self.text(l);
                             if !is_short {
                                 if let Some(existing) = self.lookup_id(name) {
-                                    if self.bindings[existing].fn_depth < self.fn_depth {
-                                        self.rewritten_decls
-                                            .insert(self.bindings[existing].decl_start);
-                                        self.bindings[existing].kind = BindingKind::Unknown;
-                                    }
+                                    self.mark_rewritten(existing);
                                 }
                             }
                             let mut b = Binding::unknown(true, "", self.fn_depth);
@@ -2313,11 +2285,7 @@ impl<'a> Resolver<'a> {
                             let bid = self.new_binding(Binding::unknown(true, "", self.fn_depth));
                             self.declare(name, bid);
                         } else if let Some(existing) = self.lookup_id(name) {
-                            if self.bindings[existing].fn_depth < self.fn_depth {
-                                self.rewritten_decls
-                                    .insert(self.bindings[existing].decl_start);
-                                self.bindings[existing].kind = BindingKind::Unknown;
-                            }
+                            self.mark_rewritten(existing);
                         }
                     }
                 }
@@ -2328,11 +2296,7 @@ impl<'a> Resolver<'a> {
                     let op = unparen(op);
                     if op.ty() == b"identifier" {
                         if let Some(existing) = self.lookup_id(self.text(op)) {
-                            if self.bindings[existing].fn_depth < self.fn_depth {
-                                self.rewritten_decls
-                                    .insert(self.bindings[existing].decl_start);
-                                self.bindings[existing].kind = BindingKind::Unknown;
-                            }
+                            self.mark_rewritten(existing);
                         }
                     }
                 }
@@ -2440,14 +2404,13 @@ impl<'a> Resolver<'a> {
     }
 
     fn walk_expr(&mut self, node: Node, depth: usize) -> bool {
-        if depth > MAX_WALK_DEPTH || !charge(&mut self.budget, 1) {
-            return depth <= MAX_WALK_DEPTH;
+        if depth > MAX_WALK_DEPTH {
+            return true;
+        }
+        if !charge(&mut self.budget, 1) {
+            return false;
         }
         match node.ty() {
-            b"comment" => {
-                self.spans.push((node.start(), node.end()));
-                return true;
-            }
             b"func_literal" => {
                 self.push_scope(true);
                 if let Some(params) = node.field(b"parameters") {
@@ -2456,9 +2419,16 @@ impl<'a> Resolver<'a> {
                         .into_iter()
                         .filter(|c| c.ty() == b"parameter_declaration")
                     {
-                        let bare = p.field(b"type").map_or("", |t| bare_type_name(t, self.src));
+                        let ty = p.field(b"type");
+                        let ty_text = ty.map_or("", |t| self.text(t));
+                        let bare = ty.map_or("", |t| bare_type_name(t, self.src));
+                        let mask_non_router = ty
+                            .is_some_and(|t| is_http_client_type(t, self.src, &self.imports))
+                            || matches!(ty_text, "*gin.Context" | "*fiber.Ctx" | "*echo.Context");
                         for pname in param_names(p, self.src) {
-                            let bid = self.new_binding(Binding::unknown(true, bare, self.fn_depth));
+                            let mut b = Binding::unknown(true, bare, self.fn_depth);
+                            b.mask_non_router = mask_non_router;
+                            let bid = self.new_binding(b);
                             self.declare(pname, bid);
                         }
                     }
@@ -2477,11 +2447,7 @@ impl<'a> Resolver<'a> {
                     if let Some(operand) = node.field(b"operand").map(unparen) {
                         if operand.ty() == b"identifier" {
                             if let Some(existing) = self.lookup_id(self.text(operand)) {
-                                if self.bindings[existing].fn_depth < self.fn_depth {
-                                    self.rewritten_decls
-                                        .insert(self.bindings[existing].decl_start);
-                                    self.bindings[existing].kind = BindingKind::Unknown;
-                                }
+                                self.mark_rewritten(existing);
                                 self.mark_escaped(operand, false);
                             }
                         }
@@ -2869,9 +2835,10 @@ impl<'a> Resolver<'a> {
                     if let Some(path) = self.eval_string(arg) {
                         let verb = if binding.is_http() {
                             path.split_once([' ', '\t'])
-                                .filter(|(m, _)| m.bytes().all(|c| c.is_ascii_uppercase()))
-                                .map(|p| p.0)
-                                .map(|v| &self.src[arg.start() + 1..arg.start() + 1 + v.len()])
+                                .filter(|(m, _)| {
+                                    !m.is_empty() && m.bytes().all(|c| c.is_ascii_uppercase())
+                                })
+                                .map(|(m, _)| m.to_owned())
                         } else {
                             None
                         };
@@ -3041,7 +3008,7 @@ impl<'a> Resolver<'a> {
                 let Some(p) = mux_path(&c.path) else {
                     continue;
                 };
-                if c.order == 2 || (malformed && !is_http) {
+                if c.order == 2 {
                     continue;
                 }
                 let unp = if c.is_pkg_http {
@@ -3094,6 +3061,7 @@ impl<'a> Resolver<'a> {
             let is_name = re!(r"^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?$").is_match(h);
             let detail = c
                 .verb
+                .as_deref()
                 .map_or_else(|| path.clone(), |v| format!("{v} {path}"));
             if let Some(s) = handler(f, h) {
                 let kind = match c.order {
@@ -3171,8 +3139,9 @@ pub(super) fn go(
     };
 
     let imports = go_imports(root, src);
+    let mut spans = Vec::new();
     let Some((raw_fields, embedded_routers)) =
-        collect_fields_and_embedded(root, src, &imports, &mut budget)
+        collect_fields_and_embedded(root, src, &imports, &mut spans, &mut budget)
     else {
         emit_budget(reg, named);
         return;
@@ -3201,7 +3170,7 @@ pub(super) fn go(
         mw_edges: Vec::new(),
         mw_use_observers: HashMap::new(),
         candidates: Vec::new(),
-        spans: Vec::new(),
+        spans,
         fn_depth: 0,
         budget,
     };
@@ -3259,7 +3228,7 @@ pub(super) fn go(
         }
     }
 
-    // Single statement/expression walk over every top-level function and method.
+    // Single statement/expression walk over every top-level declaration body and var initializer.
     for fdecl in top_decls {
         match fdecl.ty() {
             b"function_declaration" | b"method_declaration" => {
@@ -3274,7 +3243,16 @@ pub(super) fn go(
                     return;
                 }
             }
-            b"comment" => r.spans.push((fdecl.start(), fdecl.end())),
+            b"var_declaration" => {
+                for spec in decl_specs(fdecl, b"var_spec", b"var_spec_list") {
+                    for v in spec.field(b"value").map(list_items).unwrap_or_default() {
+                        if !r.walk_expr(v, 0) {
+                            emit_budget(reg, named);
+                            return;
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -3402,23 +3380,150 @@ func bad() { m := http.NewServeMux(); reg(m); http.Handle("/a/", http.StripPrefi
 
     #[test]
     fn malformed_file_masks_unsafe_routes_and_reports_failure() {
-        let (reg, rows) = resolve_source(
-            r#"package p
-import "net/http"
+        let src = r#"package p
+import (
+	"net/http"
+	"github.com/gin-gonic/gin"
+)
 func h(w http.ResponseWriter, r *http.Request) {}
-func broken( {
+func ok() {
 	http.HandleFunc("/ok", h)
+}
+func other() {
+	r := gin.New()
 	r.GET("/bad", h)
 }
-"#
-            .to_owned(),
-        );
+func broken( {
+	r.GET("/broken", h)
+}
+"#;
+        let (reg, rows) = resolve_source(src.to_owned());
         assert!(reg.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
-        assert!(rows.is_empty() || rows.iter().all(|r| r.to_id == "external:route:/ok"));
+        assert_eq!(reg.masks.get("p.go"), Some(&vec![(0, src.len())]));
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/ok"]);
     }
 
     #[test]
-    fn closure_rewrite_and_middleware_mutation_and_shadow() {
+    fn routes_respect_function_scope_and_named_handler_order() {
+        let src = r#"package p
+import "net/http"
+type Server struct { mux *http.ServeMux }
+// top-level comment
+var (
+	// nested var comment
+	_ = 0
+)
+type T struct {
+	// nested struct comment
+	x int
+}
+func h(w http.ResponseWriter, r *http.Request) {}
+func (s *Server) routes() {
+	s.mux.HandleFunc("/inline-first", func(w http.ResponseWriter, r *http.Request) {})
+	s.mux.HandleFunc("/named-second", h)
+}
+"#;
+        let (reg, rows) = resolve_source(src.to_owned());
+        assert!(rows.len() == 2, "got {rows:?}");
+        assert_eq!(rows[0].to_id, "external:route:/named-second");
+        assert_eq!(rows[0].warning_codes, vec!["ROUTE_PREFIX_UNRESOLVED"]);
+        assert_eq!(rows[1].to_id, "external:route:/inline-first");
+        assert_eq!(rows[1].warning_codes, vec!["ROUTE_PREFIX_UNRESOLVED"]);
+        let masks = reg.masks.get("p.go").expect("expected mask spans");
+        for needle in [
+            "// top-level comment",
+            "// nested var comment",
+            "// nested struct comment",
+        ] {
+            let start = src.find(needle).expect("comment present");
+            let end = start + needle.len();
+            assert!(
+                masks.iter().any(|&(s, e)| s <= start && end <= e),
+                "comment {needle:?} not masked in {masks:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn deep_expr_does_not_trip_budget_or_drop_routes() {
+        let mut expr = String::from("\"a\"");
+        for _ in 0..140 {
+            expr.push_str(" + \"b\"");
+        }
+        let src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc deep() {{ _ = {expr}; http.HandleFunc(\"/ok\", h) }}\n"
+        );
+        let (reg, rows) = resolve_source(src);
+        assert!(
+            !reg.failures
+                .iter()
+                .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"),
+            "unexpected budget failure: {:?}",
+            reg.failures
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/ok"]);
+    }
+
+    #[test]
+    fn multibyte_const_verb_does_not_panic() {
+        let src = r#"package p
+import "net/http"
+const 路径 = "GET /x"
+func h(w http.ResponseWriter, r *http.Request) {}
+func reg() { http.HandleFunc(路径, h) }
+"#;
+        let (_, rows) = resolve_source(src.to_owned());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].to_id, "external:route:/x");
+        assert_eq!(rows[0].evidence[0].detail, "GET /x -> h");
+    }
+
+    #[test]
+    fn pkg_var_initializer_registers_route() {
+        let src = r#"package p
+import (
+	"net/http"
+	"github.com/gin-gonic/gin"
+)
+var globalPrefix = "/v1"
+var _ = func() int {
+	http.HandleFunc("/a", h)
+	globalPrefix = "/mut"
+	return 0
+}()
+var app = func() *gin.Engine {
+	r := gin.New()
+	r.GET("/b", h)
+	return r
+}()
+var mux = func() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("/omitted", h)
+	return m
+}()
+func h(w http.ResponseWriter, r *http.Request) {}
+func useGlobal() {
+	r := gin.New()
+	r.Group(globalPrefix).GET("/stale", h)
+}
+"#;
+        let ids = route_ids(src);
+        assert!(ids.contains(&"external:route:/a".to_owned()), "got {ids:?}");
+        assert!(ids.contains(&"external:route:/b".to_owned()), "got {ids:?}");
+        assert!(
+            !ids.contains(&"external:route:/omitted".to_owned()),
+            "got {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"external:route:/v1/stale".to_owned()),
+            "got {ids:?}"
+        );
+    }
+
+    #[test]
+    fn closure_rewrite_suppresses_group_route() {
         let ids = route_ids(
             r#"package p
 import (
@@ -3434,6 +3539,20 @@ func rewritten() {
 	api.Get("/rewritten", h)
 	http.ListenAndServe(":80", r)
 }
+"#,
+        );
+        assert!(!ids.contains(&"external:route:/rewritten".to_owned()));
+    }
+
+    #[test]
+    fn deferred_middleware_mutation_suppresses_route() {
+        let ids = route_ids(
+            r#"package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func h(w http.ResponseWriter, r *http.Request) {}
 func deferred_mw() {
 	r := chi.NewRouter()
 	mw := func(next http.Handler) http.Handler { return next }
@@ -3442,6 +3561,20 @@ func deferred_mw() {
 	r.Get("/bad-mw", h)
 	http.ListenAndServe(":80", r)
 }
+"#,
+        );
+        assert!(!ids.contains(&"external:route:/bad-mw".to_owned()));
+    }
+
+    #[test]
+    fn shadowed_middleware_preserves_route() {
+        let ids = route_ids(
+            r#"package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func h(w http.ResponseWriter, r *http.Request) {}
 func shadowed_mw() {
 	r := chi.NewRouter()
 	mw := func(next http.Handler) http.Handler { return next }
@@ -3455,26 +3588,15 @@ func shadowed_mw() {
 }
 "#,
         );
-        assert!(
-            ids.contains(&"external:route:/ok-shadow".to_owned()),
-            "got {ids:?}"
-        );
-        for bad in ["external:route:/rewritten", "external:route:/bad-mw"] {
-            assert!(
-                !ids.contains(&bad.to_owned()),
-                "unexpected {bad} in {ids:?}"
-            );
-        }
+        assert_eq!(ids, vec!["external:route:/ok-shadow"]);
     }
 
     #[test]
-    fn lexical_scoping_range_select_type_switch_and_pkg_var_order() {
+    fn range_select_and_type_switch_shadow_pkg_const() {
         let ids = route_ids(
             r#"package p
 import "github.com/gin-gonic/gin"
 const k = "/k"
-var prefix = "/v1"
-var mutPrefix = "/v2"
 func h() {}
 func shadows(xs []string, ch chan string, v any) {
 	r := gin.New()
@@ -3489,6 +3611,21 @@ func shadows(xs []string, ch chan string, v any) {
 	case string:
 		r.GET(k, h)
 	}
+}
+"#,
+        );
+        assert!(ids.is_empty(), "got {ids:?}");
+    }
+
+    #[test]
+    fn type_switch_alias_does_not_taint_pkg_var() {
+        let ids = route_ids(
+            r#"package p
+import "github.com/gin-gonic/gin"
+var prefix = "/v1"
+var mutPrefix = "/v2"
+func h() {}
+func switches(v any) {
 	switch prefix := v.(type) {
 	case string:
 		prefix = prefix + "x"
@@ -3626,7 +3763,7 @@ func reg() {
     }
 
     #[test]
-    fn var_routers_embedded_receivers_shadows_and_nethttp_alias() {
+    fn embedded_router_and_var_routers_and_nethttp_alias() {
         let ids = route_ids(
             r#"package p
 import (
@@ -3634,28 +3771,54 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/labstack/echo/v4"
 	"github.com/go-chi/chi/v5"
-	"example.com/other"
 )
 var pe *echo.Echo
-var router = gin.Default()
 type Router struct{ *gin.Engine }
 type Client struct{ name string }
-func setup() any { return nil }
 func h() {}
 func (r *Router) regRouter() { r.GET("/embedded", h) }
 func (c *Client) regClient() { c.Get("/bad-client", h) }
-func paramShadow(router *gin.RouterGroup) {
-	router.GET("/bad-param", h)
-	router.Group("/sub").GET("/bad-param-grp", h)
-}
-func varsAndShadows() {
+func vars() {
 	var le *gin.Engine
 	le.GET("/le", h)
 	pe.GET("/pe", h)
 	var cr = chi.NewRouter()
 	cr.Get("/cr", h)
 	nethttp.HandleFunc("/nh", h)
+}
+"#,
+        );
+        for want in [
+            "external:route:/embedded",
+            "external:route:/le",
+            "external:route:/pe",
+            "external:route:/cr",
+            "external:route:/nh",
+        ] {
+            assert!(ids.contains(&want.to_owned()), "missing {want} in {ids:?}");
+        }
+        assert!(
+            !ids.contains(&"external:route:/bad-client".to_owned()),
+            "got {ids:?}"
+        );
+    }
 
+    #[test]
+    fn param_and_block_shadows_preserve_outer_router() {
+        let ids = route_ids(
+            r#"package p
+import (
+	"github.com/gin-gonic/gin"
+	"example.com/other"
+)
+var router = gin.Default()
+func setup() any { return nil }
+func h() {}
+func paramShadow(router *gin.RouterGroup) {
+	router.GET("/bad-param", h)
+	router.Group("/sub").GET("/bad-param-grp", h)
+}
+func blockShadows() {
 	r := gin.New()
 	{
 		var r *other.T
@@ -3669,26 +3832,7 @@ func varsAndShadows() {
 }
 "#,
         );
-        for want in [
-            "external:route:/embedded",
-            "external:route:/le",
-            "external:route:/pe",
-            "external:route:/cr",
-            "external:route:/nh",
-            "external:route:/outer-ok",
-        ] {
-            assert!(ids.contains(&want.to_owned()), "missing {want} in {ids:?}");
-        }
-        for bad in [
-            "external:route:/bad-client",
-            "external:route:/bad-param",
-            "external:route:/bad-param-grp",
-        ] {
-            assert!(
-                !ids.contains(&bad.to_owned()),
-                "unexpected {bad} in {ids:?}"
-            );
-        }
+        assert_eq!(ids, vec!["external:route:/outer-ok"]);
     }
 
     #[test]
