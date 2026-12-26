@@ -1136,6 +1136,11 @@ pub fn reference_chain() { (&Foo::new()).bar(); }
 pub fn reference_let() { let x = &Foo::new(); x.bar(); }
 pub fn outside_reference_let() { let x = &othercrate::Foo::new(); x.bar(); }
 pub fn logged() { info!("{:?}", Foo {}.bar()); }
+pub struct Held {}
+impl Held { pub fn shared() -> std::sync::Arc<Self> { todo!() } pub fn touch(&self) {} }
+impl Clone for Held { fn clone(&self) -> Self { Held {} } }
+pub fn held_clone() { Held::shared().clone(); }
+pub fn held_touch() { Held::shared().touch(); }
 #[cfg(test)]
 mod tests {
  use super::*;
@@ -1183,6 +1188,13 @@ macro_rules! info { ($($t:tt)*) => {}; }
     // Another crate's `info!`, though a package of the repository defines a
     // `macro_rules! info`: its tokens are resolved as before.
     assert_eq!(calls("logged", "bar"), ["Foo.bar@app/src/lib.rs:13"]);
+    // `clone` on an `Arc<Held>` is the `Arc`'s own: Unknown, resolved as
+    // before (no edge); a method only `Held` declares binds through it.
+    assert_eq!(calls("held_clone", "clone"), Vec::<String>::new());
+    assert_eq!(
+        calls("held_touch", "touch"),
+        ["Held.touch@app/src/lib.rs:23"]
+    );
     // `super::*` brings what the parent's own glob supplies.
     for from in ["tests_chain", "tests_let"] {
         assert_eq!(

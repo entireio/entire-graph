@@ -232,6 +232,9 @@ pub(crate) struct Facts {
     /// Each function item's byte range and declared return type, ordered by
     /// start.
     returns: Vec<(Range<usize>, Returns)>,
+    /// The byte ranges of the function items whose declared return type
+    /// holds its type in a `Box`, `Rc`, `Arc` or `Pin`, ordered by start.
+    pointed: Vec<Range<usize>>,
     /// Each `let` initializer built as a chain's receiver is, by where it
     /// starts, ordered.
     bound: Vec<(usize, Bound)>,
@@ -244,6 +247,17 @@ impl Facts {
     /// The return type of the function item a symbol spans: it ends where
     /// `range` ends and starts inside it (a symbol's range can also cover
     /// the item's attributes and doc comments).
+    /// Whether the function item a symbol spans, as `returns` finds it,
+    /// returns its type in a smart pointer, whose own methods a call on the
+    /// result reaches first.
+    pub(crate) fn pointed(&self, range: Range<usize>) -> bool {
+        let i = self.pointed.partition_point(|r| r.start < range.start);
+        self.pointed[i..]
+            .iter()
+            .take_while(|r| r.start < range.end)
+            .any(|r| r.end == range.end)
+    }
+
     pub(crate) fn returns(&self, range: Range<usize>) -> Option<&Returns> {
         let i = self.returns.partition_point(|(r, _)| r.start < range.start);
         self.returns[i..]
@@ -659,6 +673,7 @@ pub(crate) fn facts(
     };
     let mut pending = Vec::new();
     let mut returns = Vec::new();
+    let mut pointed = Vec::new();
     let mut bound = Vec::new();
     let mut macros = Vec::new();
     let mut defined_macros = Vec::new();
@@ -743,6 +758,9 @@ pub(crate) fn facts(
                 cx.function = Some(n.start()..n.end());
                 cx.generics.extend(type_parameters(n, src));
                 let declared = return_type(n, src, &cx);
+                if n.field(b"return_type").is_some_and(|ty| pointer(ty, src)) {
+                    pointed.push(n.start()..n.end());
+                }
                 returns.push((n.start()..n.end(), declared));
             }
             b"call_expression" => {
@@ -883,6 +901,8 @@ pub(crate) fn facts(
     }
     out.chains.sort_unstable_by_key(|c| c.method.start);
     out.returns.sort_unstable_by_key(|(r, _)| r.start);
+    pointed.sort_unstable_by_key(|r| r.start);
+    out.pointed = pointed;
     out.declared.sort_unstable_by_key(|(end, _)| *end);
     unread.sort_unstable_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
     for r in unread {
@@ -1305,6 +1325,30 @@ fn held(mut ty: Node, src: &[u8]) -> Option<Node> {
         };
     }
     None
+}
+
+/// Whether a declared type reaches the type a method call sees through a
+/// `Box`, `Rc`, `Arc` or `Pin`, also inside the `Result` or `Option` that
+/// `?` unwraps.
+fn pointer(mut ty: Node, src: &[u8]) -> bool {
+    for _ in 0..LIMIT {
+        let path = (ty.ty() == b"generic_type")
+            .then(|| segments(ty, src))
+            .flatten();
+        let next = match path.as_ref().and_then(|p| p.last()).map(String::as_str) {
+            Some("Box" | "Rc" | "Arc" | "Pin") => return true,
+            Some("Result" | "Option") => ty
+                .field(b"type_arguments")
+                .and_then(|args| args.children().into_iter().next()),
+            _ if ty.ty() == b"reference_type" => ty.field(b"type"),
+            _ => None,
+        };
+        match next {
+            Some(n) => ty = n,
+            None => return false,
+        }
+    }
+    false
 }
 
 /// The associated types an `impl` declares, each with the type it names.

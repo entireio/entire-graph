@@ -39,6 +39,39 @@ enum Answer<'a> {
     Unknown,
 }
 
+/// Methods that `Box`, `Rc`, `Arc` and `Pin` answer themselves, inherently
+/// or through a standard trait, before a call dereferences them:
+/// `Foo::shared().clone()` clones the `Arc`, not the `Foo`.
+const POINTER_METHODS: &[&str] = &[
+    "as_mut",
+    "as_ptr",
+    "as_ref",
+    "borrow",
+    "borrow_mut",
+    "clone",
+    "cmp",
+    "deref",
+    "deref_mut",
+    "eq",
+    "fmt",
+    "ge",
+    "get_mut",
+    "get_ref",
+    "gt",
+    "hash",
+    "into",
+    "into_ref",
+    "le",
+    "lt",
+    "ne",
+    "partial_cmp",
+    "set",
+    "to_owned",
+    "to_string",
+    "try_into",
+    "type_id",
+];
+
 // A matched method name and its offset in the scanned block.
 fn token(m: regex::Match<'_>) -> (&str, usize) {
     (m.as_str(), m.start())
@@ -553,25 +586,31 @@ impl<'a> Calls<'a> {
 
     /// What the declaration of `owner`'s associated function `function`
     /// tells of the type it returns, or, when `tried`, of the type `?`
-    /// unwraps from it.
+    /// unwraps from it, for a call of `method` on the result when one is
+    /// named.
     fn rust_returned(
         &self,
         idx: &Index<'_>,
         owner: &'a Symbol,
         function: &str,
         tried: bool,
+        method: Option<&str>,
     ) -> Answer<'a> {
         use crate::syntax::rust_receivers::Returns;
         let Some((declared, _)) = idx.lookup(&owner.id, function) else {
             return Answer::Unknown;
         };
-        let Some(returns) = self.rust_facts(&declared.file_path).and_then(|facts| {
-            facts
-                .returns(declared.source_start_byte..declared.source_end_byte)
-                .cloned()
-        }) else {
+        let range = declared.source_start_byte..declared.source_end_byte;
+        let Some((returns, pointed)) = self
+            .rust_facts(&declared.file_path)
+            .and_then(|facts| Some((facts.returns(range.clone())?.clone(), facts.pointed(range))))
+        else {
             return Answer::Unknown;
         };
+        // The smart pointer may answer the method itself.
+        if pointed && method.is_some_and(|m| POINTER_METHODS.contains(&m)) {
+            return Answer::Unknown;
+        }
         let returns = match (returns, tried) {
             (Returns::Tried(held), true) => *held,
             // A `Result` or an `Option` itself.
@@ -617,6 +656,7 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         owner: &crate::syntax::rust_receivers::Owner,
         built: &crate::syntax::rust_receivers::Built,
+        method: Option<&str>,
     ) -> Answer<'a> {
         use crate::syntax::rust_receivers::{Built, Owner};
         let owner = match owner {
@@ -629,8 +669,8 @@ impl<'a> Calls<'a> {
         };
         match built {
             Built::Literal => Answer::Known(owner),
-            Built::Call(function) => self.rust_returned(idx, owner, function, false),
-            Built::Tried(function) => self.rust_returned(idx, owner, function, true),
+            Built::Call(function) => self.rust_returned(idx, owner, function, false, method),
+            Built::Tried(function) => self.rust_returned(idx, owner, function, true, method),
         }
     }
 
@@ -643,7 +683,7 @@ impl<'a> Calls<'a> {
             return Answer::Unknown;
         };
         match facts.bound(at) {
-            Some(bound) => self.rust_value(idx, &bound.ty, &bound.built),
+            Some(bound) => self.rust_value(idx, &bound.ty, &bound.built, None),
             None => Answer::Unknown,
         }
     }
@@ -750,7 +790,10 @@ impl<'a> Calls<'a> {
                 .binary_search_by_key(&at, |c| c.method.start)
                 .is_ok_and(|i| {
                     let c = &facts.chains[i];
-                    !matches!(self.rust_value(idx, &c.ty, &c.built), Answer::Unknown)
+                    !matches!(
+                        self.rust_value(idx, &c.ty, &c.built, Some(&c.name)),
+                        Answer::Unknown
+                    )
                 })
         })
     }
@@ -845,7 +888,7 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            if let Answer::Known(ty) = self.rust_value(idx, &c.ty, &c.built) {
+            if let Answer::Known(ty) = self.rust_value(idx, &c.ty, &c.built, Some(&c.name)) {
                 out.push((ty, name, at, detail));
             }
         }
