@@ -2,7 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "43be5968e5df",
   "strategy": "manual-commit",
-  "checkpoints_count": 11,
+  "checkpoints_count": 12,
   "files_touched": [
     "rust/graph-core/src/edges.rs",
     "rust/graph-core/src/edges/full_calls/hierarchy.rs",
@@ -22,22 +22,28 @@
       "compact_transcript": "/43/be5968e5df/1/transcript.jsonl",
       "content_hash": "/43/be5968e5df/1/content_hash.txt",
       "prompt": "/43/be5968e5df/1/prompt.txt"
+    },
+    {
+      "metadata": "/43/be5968e5df/2/metadata.json",
+      "transcript": "/43/be5968e5df/2/full.jsonl",
+      "compact_transcript": "/43/be5968e5df/2/transcript.jsonl",
+      "content_hash": "/43/be5968e5df/2/content_hash.txt",
+      "prompt": "/43/be5968e5df/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 525,
-    "cache_creation_tokens": 485531,
-    "cache_read_tokens": 50595928,
-    "output_tokens": 179177,
-    "api_call_count": 262,
+    "input_tokens": 593,
+    "cache_creation_tokens": 590141,
+    "cache_read_tokens": 53329032,
+    "output_tokens": 198319,
+    "api_call_count": 295,
     "subagent_tokens": {
       "input_tokens": 60,
       "cache_creation_tokens": 135460,
       "cache_read_tokens": 1556630,
       "output_tokens": 29533,
       "api_call_count": 30
-    },
-    "subagent_tokens_complete": true
+    }
   },
   "redaction": {
     "replacements": 2,
@@ -55,5 +61,6 @@
   },
   "written_by_commits": [
     "892ae490bc280175007dc97ce1c9dad44089049f"
-  ]
+  ],
+  "has_review": true
 }
