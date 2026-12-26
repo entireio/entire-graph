@@ -3,10 +3,9 @@
   "checkpoint_id": "89b59db533b2",
   "session_id": "3942a338-8044-489f-9e85-a7b63f023bd0",
   "strategy": "manual-commit",
-  "created_at": "2026-12-26T07:00:32.785001Z",
+  "created_at": "2026-12-26T07:03:13.461582Z",
   "branch": "graph/3640-ruby-self-class-method",
   "checkpoints_count": 13,
-  "save_step_count": 13,
   "files_touched": [
     "changelog.d/fixed/3640-ruby-self-class-method.md",
     "internal/corpus/testdata/calls.txt",
@@ -25,28 +24,22 @@
   "model": "claude-opus-5-5",
   "turn_id": "dbf9dabe7a7c",
   "previous_checkpoint_id": "",
-  "compact_transcript_start": 0,
+  "checkpoint_transcript_start": 1434,
+  "transcript_lines_at_start": 1434,
+  "compact_transcript_start": 210,
   "token_usage": {
-    "input_tokens": 347,
-    "cache_creation_tokens": 268179,
-    "cache_read_tokens": 29226085,
-    "output_tokens": 107720,
-    "api_call_count": 172,
-    "subagent_tokens": {
-      "input_tokens": 30,
-      "cache_creation_tokens": 65017,
-      "cache_read_tokens": 712106,
-      "output_tokens": 13657,
-      "api_call_count": 15
-    },
-    "subagent_tokens_complete": true
+    "input_tokens": 16,
+    "cache_creation_tokens": 9720,
+    "cache_read_tokens": 2283861,
+    "output_tokens": 4084,
+    "api_call_count": 8
   },
   "session_token_usage": {
-    "input_tokens": 347,
-    "cache_creation_tokens": 268179,
-    "cache_read_tokens": 29226085,
-    "output_tokens": 107720,
-    "api_call_count": 172,
+    "input_tokens": 363,
+    "cache_creation_tokens": 277899,
+    "cache_read_tokens": 31509946,
+    "output_tokens": 111804,
+    "api_call_count": 180,
     "subagent_tokens": {
       "input_tokens": 30,
       "cache_creation_tokens": 65017,

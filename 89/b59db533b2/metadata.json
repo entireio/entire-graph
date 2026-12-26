@@ -24,23 +24,15 @@
       "transcript": "/89/b59db533b2/0/full.jsonl",
       "compact_transcript": "/89/b59db533b2/0/transcript.jsonl",
       "content_hash": "/89/b59db533b2/0/content_hash.txt",
-      "prompt": "/89/b59db533b2/0/prompt.txt"
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 347,
-    "cache_creation_tokens": 268179,
-    "cache_read_tokens": 29226085,
-    "output_tokens": 107720,
-    "api_call_count": 172,
-    "subagent_tokens": {
-      "input_tokens": 30,
-      "cache_creation_tokens": 65017,
-      "cache_read_tokens": 712106,
-      "output_tokens": 13657,
-      "api_call_count": 15
-    },
-    "subagent_tokens_complete": true
+    "input_tokens": 16,
+    "cache_creation_tokens": 9720,
+    "cache_read_tokens": 2283861,
+    "output_tokens": 4084,
+    "api_call_count": 8
   },
   "redaction": {
     "replacements": 4,
@@ -57,6 +49,7 @@
     }
   },
   "written_by_commits": [
-    "f74974f43617c35224adb99b1eaaa8e917441c22"
+    "f74974f43617c35224adb99b1eaaa8e917441c22",
+    "3f2aa66b746232e608b555c4246b890509e7fee3"
   ]
 }
