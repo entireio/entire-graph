@@ -135,7 +135,8 @@ def report_conflict(files, kinds, base_name):
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
-        with open(summary, "a", encoding="utf-8", errors="surrogateescape") as out:
+        with open(summary, "a", encoding="utf-8", errors="surrogateescape",
+                  newline="\n") as out:
             out.write(f"### Merge conflict with {html.escape(base_name)}\n\n")
             out.write(html.escape(headline) + "\n\n")
             for path in files:
@@ -165,5 +166,20 @@ def main(argv):
     return CLEAN
 
 
+def configure_output(stream):
+    """Write UTF-8 with LF line endings whatever the platform's defaults are.
+
+    A piped stdout otherwise uses the locale's code page and, on Windows,
+    CRLF; ``-I`` ignores PYTHONIOENCODING and PYTHONUTF8, so the environment
+    cannot fix that. A path outside the code page would then raise instead of
+    being reported, and the traceback would exit 1, which reads as a conflict.
+    Undecodable path bytes, kept as surrogates when Git's output was decoded,
+    are written back unchanged.
+    """
+    stream.reconfigure(encoding="utf-8", errors="surrogateescape", newline="\n")
+
+
 if __name__ == "__main__":
+    configure_output(sys.stdout)
+    configure_output(sys.stderr)
     sys.exit(main(sys.argv[1:]))
