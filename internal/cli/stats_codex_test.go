@@ -314,6 +314,18 @@ func TestStatsCodexShellOutputNotPriced(t *testing.T) {
 	}
 }
 
+// A recorded command the classifier drops still leaves the output unpriced.
+func TestStatsCodexUnclassifiedCommandLeavesOutputUnattributed(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTranscript(t, dir, "s.jsonl", codexHeader("s", "/repo"),
+		codexExec("a", "sed p f 2> -i; entire graph query x"), codexOutput("a", "f body\nx.go:1"))
+	r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json", "--no-cache")
+	if r.GraphCalls != 1 || r.GraphReturnedBytes != 0 || r.AmbiguousCalls != 1 {
+		t.Fatalf("unclassified sibling: %+v", r)
+	}
+}
+
 func TestStatsCodexDiscoveryReplayCache(t *testing.T) {
 	home, repo := t.TempDir(), t.TempDir()
 	t.Setenv("CODEX_HOME", home)

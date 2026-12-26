@@ -362,6 +362,10 @@ func (c *statsCollector) summariseCodex(ctx context.Context, file transcriptFile
 				s.consumeToolUse(contentBlock{Name: "Bash", ID: key, Input: map[string]any{"command": command}}, cwd)
 				if _, ok := s.Pending[key]; ok {
 					run.ids = append(run.ids, key)
+				} else {
+					// A command the classifier did not take up may still
+					// have printed into the batch output.
+					run.ambiguous = true
 				}
 			}
 			if batch.conditional && len(run.ids) == 0 {
