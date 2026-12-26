@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "9ce618f4e2f6",
+  "strategy": "manual-commit",
+  "branch": "graph/3641-bash-script-dir-paths",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3641-bash-own-directory-scripts.md",
+    "docs/language-support.md",
+    "internal/corpus/testdata/cases/bash-own-directory-scripts.golden",
+    "internal/corpus/testdata/corpus/case-0374.golden",
+    "internal/corpus/testdata/corpus/case-0445.golden",
+    "internal/corpus/testdata/corpus/case-0663.golden",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/module_calls.rs",
+    "rust/graph-core/src/edges/modules.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/bash_scopes.rs",
+    "rust/graph-core/src/syntax/module_sites.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9c/e618f4e2f6/0/metadata.json",
+      "transcript": "/9c/e618f4e2f6/0/full.jsonl",
+      "compact_transcript": "/9c/e618f4e2f6/0/transcript.jsonl",
+      "content_hash": "/9c/e618f4e2f6/0/content_hash.txt",
+      "prompt": "/9c/e618f4e2f6/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 197,
+    "cache_creation_tokens": 300666,
+    "cache_read_tokens": 21217643,
+    "output_tokens": 127071,
+    "api_call_count": 99
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "b495c1e9661cc04c4f9d03b5a9cc5502694672f4"
+  ]
+}
