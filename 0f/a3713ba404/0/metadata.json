@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "0fa3713ba404",
+  "session_id": "1057b47b-3cee-4c7f-adb0-4ff34e255a0b",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T04:02:19.351559Z",
+  "branch": "graph/3655-compare-tool-source",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "tools/mergebasecompare/README.md",
+    "tools/mergebasecompare/ci-inputs.sh",
+    "tools/mergebasecompare/ci_inputs_test.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 88075,
+    "cache_read_tokens": 1486706,
+    "output_tokens": 18430,
+    "api_call_count": 20
+  },
+  "session_token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 88075,
+    "cache_read_tokens": 1486706,
+    "output_tokens": 18430,
+    "api_call_count": 20
+  },
+  "redaction": {
+    "replacements": 3,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 3,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
