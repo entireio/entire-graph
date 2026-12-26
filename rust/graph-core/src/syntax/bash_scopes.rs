@@ -981,6 +981,8 @@ impl Events {
             opaque |= word[end..].starts_with('[');
             if word[..end].starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
                 let name = word[..end].to_owned();
+                // `read CDPATH` or `printf -v BASH_ARGV0` as an assignment.
+                opaque |= matches!(name.as_str(), "CDPATH" | "BASH_ARGV0");
                 self.push(span.clone(), scope, Kind::Write { name });
             }
         }

@@ -893,6 +893,8 @@ mod tests {
             // `BASH_ARGV0` changes what `$0` is.
             ("BASH_ARGV0=/tmp/other/a.sh\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
             ("export BASH_ARGV0=/tmp/x\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
+            ("read -r CDPATH < x\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
+            ("printf -v BASH_ARGV0 /tmp/x\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
             // So do a bare script path and a bare `cd` operand.
             ("here=$(dirname $0)\n\"$here/b.sh\"\n", &[]),
             ("here=$(cd $(dirname \"$0\") && pwd)\n\"$here/b.sh\"\n", &[]),
