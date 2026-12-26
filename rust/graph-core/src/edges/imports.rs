@@ -49,6 +49,23 @@ pub struct Binding<'a> {
 }
 
 impl Binding<'_> {
+    /// One unambiguous "from mod import name [as local]" or "mod.name".
+    pub(super) fn python_member<'s>(
+        &'s self,
+        local: &'s str,
+        attribute: Option<&'s str>,
+    ) -> Option<(&'s str, &'s str)> {
+        let [module] = self.raw.as_slice() else {
+            return None;
+        };
+        if self.module != attribute.is_some() {
+            return None;
+        }
+        let member = attribute
+            .unwrap_or_else(|| self.python_aliases.first().map_or(local, |(_, name)| name));
+        Some((module, member))
+    }
+
     pub(super) fn external_package(&self) -> bool {
         self.resolved.is_empty()
             && self.raw.iter().all(|s| {

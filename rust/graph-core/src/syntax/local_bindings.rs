@@ -183,7 +183,13 @@ pub(crate) fn scope(
     let mut out = sites;
     // Each declaring scope, the count of function scopes around a use in
     // it, and whether it is a class body, which only its own body sees.
-    let mut around: Vec<(&HashMap<&str, usize>, usize, bool)> = Vec::new();
+    struct Enclosing<'a> {
+        names: &'a HashMap<&'a str, usize>,
+        level: usize,
+        class: bool,
+        outer_iterable: Option<std::ops::Range<usize>>,
+    }
+    let mut around = Vec::<Enclosing>::new();
     let mut depth = 0usize;
     let mut functions = 0usize;
     // Go composite-literal keys whose literal type does not show them to be
@@ -276,8 +282,13 @@ pub(crate) fn scope(
                 {
                     reads.insert(at);
                 }
-                if around.iter().any(|&(d, level, class)| {
-                    (!class || level == functions) && d.get(name).is_some_and(|&from| from <= at)
+                if around.iter().any(|scope| {
+                    (!scope.class || scope.level == functions)
+                        && !scope
+                            .outer_iterable
+                            .as_ref()
+                            .is_some_and(|r| r.contains(&at))
+                        && scope.names.get(name).is_some_and(|&from| from <= at)
                 }) {
                     out.insert(at);
                 }
@@ -295,7 +306,23 @@ pub(crate) fn scope(
                 exit |= 4;
             }
             if let Some(d) = declared.get(&(n.id as usize)) {
-                around.push((d, functions, lang.class(ty)));
+                // Only the first iterable of a comprehension executes
+                // outside its scope, even when the target has the same name.
+                let outer_iterable = if lang == Lang::Python && !function {
+                    n.children()
+                        .into_iter()
+                        .find(|c| c.ty() == b"for_in_clause")
+                        .and_then(|c| c.field(b"right"))
+                        .map(|expr| expr.start()..expr.end())
+                } else {
+                    None
+                };
+                around.push(Enclosing {
+                    names: d,
+                    level: functions,
+                    class: lang.class(ty),
+                    outer_iterable,
+                });
                 exit |= 2;
             }
             stack.push((n, exit, parent, grand));
@@ -503,7 +530,13 @@ impl Lang {
                     | b"switch_expression_arm"
                     | b"query_expression"
             ),
-            Self::Python => false,
+            Self::Python => matches!(
+                ty,
+                b"list_comprehension"
+                    | b"set_comprehension"
+                    | b"dictionary_comprehension"
+                    | b"generator_expression"
+            ),
         };
         block.then_some(false)
     }
@@ -795,6 +828,11 @@ impl Lang {
                 b"named_expression" => {
                     if let Some(name) = n.field(b"name") {
                         bind(name, Level::Function, 0);
+                    }
+                }
+                b"for_in_clause" => {
+                    if let Some(left) = n.field(b"left") {
+                        bind(left, Level::Block, 0);
                     }
                 }
                 b"for_statement" => {

@@ -1312,7 +1312,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     && (before.ends_with('{') || before.ends_with(','))
                     && !matches!(
                         lang.as_str(),
-                        "JavaScript" | "TypeScript" | "Vue" | "Go" | "Java" | "C#"
+                        "JavaScript" | "TypeScript" | "Vue" | "Go" | "Java" | "C#" | "Python"
                     )
                 || bytes.get(m.end()) == Some(&b'\\')
                 || before.ends_with('\\')
@@ -1409,6 +1409,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     // The receiver must be code: a parameter or local of that
                     // name hides the import, and text the masker missed is no
                     // expression.
+                    "Python" if !self.bindings().get(owner).is_some_and(|b| b.module) => continue,
                     _ if !self.reads_at(q.len() - owner.len()) => continue,
                     _ => self.imported_constant(owner, name),
                 }
@@ -1543,19 +1544,10 @@ impl<'p, 'a> Pass<'p, 'a> {
         let modules = self.modules;
         let file = self.f;
         let constants = self.constants;
-        let binding = self.bindings().get(local)?;
-        let [module] = binding.raw.as_slice() else {
-            return None;
-        };
-        if binding.module != attribute.is_some() {
-            return None;
-        }
-        let name = attribute.unwrap_or_else(|| {
-            binding
-                .python_aliases
-                .first()
-                .map_or(local, |(_, member)| member)
-        });
+        let (module, name) = self
+            .bindings()
+            .get(local)?
+            .python_member(local, attribute)?;
         let (path, original) = modules
             .python_origin(&file.path, module, name)
             .or_else(|| Some((modules.path(modules.resolve(&file.path, module)?.0), name)))?;

@@ -349,35 +349,27 @@ impl<'a> Calls<'a> {
             let (root, attribute) = name
                 .split_once('.')
                 .map_or((name, None), |(m, ty)| (m, Some(ty)));
-            if let Some(binding) = self
+            if let Some((spec, member)) = self
                 .bindings
                 .get(root)
-                .filter(|b| b.module == attribute.is_some())
+                .and_then(|b| b.python_member(root, attribute))
             {
-                if let [spec] = binding.raw.as_slice() {
-                    let member = attribute.unwrap_or_else(|| {
-                        binding
-                            .python_aliases
-                            .first()
-                            .map_or(name, |(_, member)| member)
+                // Leave direct imports to the existing receiver paths.
+                // A re-export may name a class absent from the candidates.
+                if let Some((path, original)) =
+                    self.modules.python_origin(&source.path, spec, member)
+                {
+                    let mut classes = self.named(original).filter(|s| {
+                        s.kind == "class"
+                            && s.file_path == path
+                            && !s.local
+                            && s.container_id.is_empty()
                     });
-                    // Leave direct imports to the existing receiver paths.
-                    // A re-export may name a class absent from the candidates.
-                    if let Some((path, original)) =
-                        self.modules.python_origin(&source.path, spec, member)
-                    {
-                        let mut classes = self.named(original).filter(|s| {
-                            s.kind == "class"
-                                && s.file_path == path
-                                && !s.local
-                                && s.container_id.is_empty()
-                        });
-                        let choice = match (classes.next(), classes.next()) {
-                            (Some(class), None) => type_imports::Choice::Bound(class),
-                            _ => type_imports::Choice::Blocked,
-                        };
-                        return (choice, candidates);
-                    }
+                    let choice = match (classes.next(), classes.next()) {
+                        (Some(class), None) => type_imports::Choice::Bound(class),
+                        _ => type_imports::Choice::Blocked,
+                    };
+                    return (choice, candidates);
                 }
             }
         }
@@ -1627,10 +1619,35 @@ impl<'a> Calls<'a> {
                 );
             } else if !found {
                 for module in &binding.raw {
-                    if python && self.modules.resolve(&from.file_path, module).is_some() {
-                        continue;
-                    }
-                    external(from, module, call.method, &call.detail(), &mut |edge| {
+                    let class;
+                    let (module, method) = if python
+                        && self.modules.resolve(&from.file_path, module).is_some()
+                    {
+                        if binding.module {
+                            let Some(target) =
+                                self.modules
+                                    .python_external(&from.file_path, module, call.method)
+                            else {
+                                continue;
+                            };
+                            target
+                        } else {
+                            let Some((spec, member)) = binding.python_member(call.receiver, None)
+                            else {
+                                continue;
+                            };
+                            let Some((upstream, original)) =
+                                self.modules.python_external(&from.file_path, spec, member)
+                            else {
+                                continue;
+                            };
+                            class = format!("{upstream}.{original}");
+                            (class.as_str(), call.method)
+                        }
+                    } else {
+                        (module.as_str(), call.method)
+                    };
+                    external(from, module, method, &call.detail(), &mut |edge| {
                         send(call, edge, emit)
                     })
                 }

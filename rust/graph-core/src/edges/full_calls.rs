@@ -1980,6 +1980,144 @@ func Ctl() int { return Helper() }
     }
 
     #[test]
+    fn python_module_reexports_external_origins() {
+        let rows = snapshot(
+            &[
+                ("pkg/mid.py", "from requests import get as fetch, Session"),
+                ("pkg/via.py", "from .mid import fetch as download, Session"),
+                (
+                    "leaf.py",
+                    r#"from pkg.via import download as load, Session as Client
+import pkg.mid as m
+def direct(): load()
+def dotted(): m.fetch()
+def construct(): Client()
+def method(): Client.open()
+"#,
+                ),
+            ],
+            true,
+        );
+        for (caller, target) in [
+            ("direct", "requests.get"),
+            ("dotted", "requests.get"),
+            ("construct", "requests.Session"),
+            ("method", "requests.Session.open"),
+        ] {
+            let calls = rows
+                .iter()
+                .filter(|r| r.from_id.ends_with(&format!(":{caller}")) && r.kind == "CALLS")
+                .map(|r| r.to_id.as_str())
+                .collect::<HashSet<_>>();
+            assert_eq!(
+                calls,
+                HashSet::from([format!("external:symbol:{target}").as_str()]),
+                "{caller}"
+            );
+        }
+    }
+
+    #[test]
+    fn python_module_reexports_star_precedence() {
+        for (mid, target) in [
+            ("from pkg.a import f\nfrom pkg.b import *", Some("b")),
+            ("from pkg.b import *\nfrom pkg.a import f", Some("a")),
+            ("def f(): pass\nfrom pkg.b import *", Some("b")),
+            ("from pkg.b import *\ndef f(): pass", Some("mid")),
+            ("from pkg.a import f\nfrom pkg.empty import *", Some("a")),
+            ("from pkg.left import *\nfrom pkg.right import *", Some("a")),
+            ("from pkg.left import *\nfrom pkg.b import *", None),
+            (
+                "try:\n    from .missing import *\nexcept ImportError:\n    from .b import *",
+                Some("b"),
+            ),
+        ] {
+            let rows = snapshot(
+                &[
+                    ("pkg/a.py", "def f(): pass"),
+                    ("pkg/b.py", "__all__ = ['f']\ndef f(): pass"),
+                    ("pkg/empty.py", "__all__ = []\ndef f(): pass"),
+                    ("pkg/left.py", "from .a import f"),
+                    ("pkg/right.py", "from .a import *"),
+                    ("pkg/mid.py", mid),
+                    ("leaf.py", "from pkg.mid import f\ndef use(): f()"),
+                ],
+                true,
+            );
+            let calls = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":use"))
+                .map(|r| r.to_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                calls.len(),
+                usize::from(target.is_some()),
+                "{mid} {calls:?}"
+            );
+            if let Some(target) = target {
+                assert!(
+                    calls[0].ends_with(&format!("pkg/{target}.py:function:f")),
+                    "{mid} {calls:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn python_module_reexports_missing_star_branch() {
+        let mut inv = inventory(
+            &[
+                ("pkg/a.py", "def f(): pass"),
+                ("pkg/skipped.py", "def f(): pass"),
+                ("pkg/mid.py", "from .a import *\nfrom .skipped import *"),
+            ],
+            true,
+        );
+        inv.files[1].skip = true;
+        let modules = modules::Modules::new(&inv);
+        assert_eq!(
+            modules.python_origin("leaf.py", "pkg.mid", "f"),
+            Some(("pkg/a.py", "f"))
+        );
+    }
+
+    #[test]
+    fn python_constant_comprehensions_and_dict_keys() {
+        let inv = inventory(
+            &[(
+                "mod.py",
+                r#"VALUE = 42
+OTHER = 7
+def keys(): return {VALUE: 1, OTHER: 2}
+def nested(xs): return [VALUE for VALUE in xs]
+def iterable(): return {VALUE for VALUE in VALUE}
+def pair(xs): return {VALUE: OTHER for VALUE, OTHER in xs}
+def generator(xs): return sum(VALUE for VALUE in xs)
+def after(xs): return [VALUE for VALUE in xs], VALUE
+"#,
+            )],
+            true,
+        );
+        let mut rows = Vec::new();
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        for name in ["keys", "iterable", "after"] {
+            assert!(
+                has_edge(&rows, "READS_FIELD", &format!(":{name}"), ":VALUE"),
+                "{name}"
+            );
+        }
+        assert!(has_edge(&rows, "READS_FIELD", ":keys", ":OTHER"));
+        for name in ["nested", "pair", "generator"] {
+            assert!(
+                !rows
+                    .iter()
+                    .any(|r| r.from_id.ends_with(&format!(":{name}")) && r.kind == "READS_FIELD"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn python_module_reexports() {
         let base = "def f(): pass\n";
         for (mid, leaf) in [

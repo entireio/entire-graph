@@ -984,7 +984,7 @@ impl Calls<'_> {
                 Walk::Star(above) => Some(above.clone()),
                 Walk::Name(..) => None,
             };
-            for (module, names) in imports.imports.iter().cloned() {
+            for (module, names, _) in imports.imports.iter().cloned() {
                 let target = self
                     .modules
                     .resolve(&path, &module)

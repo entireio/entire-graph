@@ -437,6 +437,35 @@ token_ttl = 30
 	}
 }
 
+func TestAnalyzeGitRangePythonConstant(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	commit := func(source string) string {
+		write(t, repo, "auth.py", source)
+		git(t, repo, "add", ".")
+		git(t, repo, "commit", "-m", "update auth")
+		return rev(t, repo, "HEAD")
+	}
+	base := commit("def validate(): pass\n")
+	for _, tc := range []struct{ value, want string }{{"30", "added"}, {"60", "body_changed"}} {
+		head := commit("def validate(): pass\nTOKEN_TTL = " + tc.value + "\n")
+		result, err := AnalyzeGitRange(t.Context(), repo, base, head, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Files) != 1 || len(result.Files[0].Changes) != 1 {
+			t.Fatalf("expected one constant change, got %#v", result.Files)
+		}
+		change := result.Files[0].Changes[0]
+		if change.Name != "TOKEN_TTL" || change.Kind != "variable" || change.Type != tc.want {
+			t.Fatalf("want TOKEN_TTL variable %s, got %#v", tc.want, change)
+		}
+		base = head
+	}
+}
+
 func TestAnalyzeGitRangeReportsProgress(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init")

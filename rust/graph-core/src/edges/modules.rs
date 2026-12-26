@@ -27,9 +27,21 @@ pub(super) fn local_export_lists(code: &str) -> impl Iterator<Item = &str> {
         })
 }
 
+enum PythonBinding {
+    Defined,
+    Forward(usize, String),
+    External(String, String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PythonOrigin<'a> {
+    Local(usize, &'a str),
+    External(&'a str, &'a str),
+}
+
 struct PythonExports {
-    names: HashMap<String, Option<(usize, String)>>,
-    stars: Vec<usize>,
+    names: HashMap<String, (usize, PythonBinding)>,
+    stars: Vec<(usize, usize)>,
     all: Option<Vec<String>>,
 }
 
@@ -42,7 +54,6 @@ pub struct Modules<'a> {
     go: HashMap<String, usize>,
     packages_by_name: packages::Packages,
     python: python_modules::Registry,
-    // None is a module attribute defined here, Some forwards to another module.
     python_exports: HashMap<usize, std::sync::OnceLock<PythonExports>>,
     python_suffixes: HashSet<&'a str>,
     csharp: csharp::Registry,
@@ -701,22 +712,28 @@ impl<'a> Modules<'a> {
             &content,
             &file.symbols,
             sites,
-            |public, binding| {
+            |public, at, binding| {
                 // "from . import util" exposes the submodule itself.
                 if binding.is_some_and(|(member, module)| module == "." && public == member) {
                     return;
                 }
-                let forwarded = binding.and_then(|(member, module)| {
-                    let (to, ..) = self.resolve(&file.path, module)?;
-                    Some((to, member.to_owned()))
-                });
-                exports.insert(public.to_owned(), forwarded);
+                let target = match binding {
+                    Some((member, module)) => match self.resolve(&file.path, module) {
+                        Some((to, ..)) => PythonBinding::Forward(to, member.to_owned()),
+                        None if !module.starts_with('.') => {
+                            PythonBinding::External(module.to_owned(), member.to_owned())
+                        }
+                        None => PythonBinding::Defined,
+                    },
+                    None => PythonBinding::Defined,
+                };
+                exports.insert(public.to_owned(), (at, target));
             },
         );
         let stars = scopes
             .stars
             .drain(..)
-            .filter_map(|spec| self.resolve(&file.path, &spec).map(|r| r.0))
+            .filter_map(|(at, spec)| self.resolve(&file.path, &spec).map(|r| (at, r.0)))
             .collect();
         (
             PythonExports {
@@ -773,45 +790,98 @@ impl<'a> Modules<'a> {
         name: &str,
     ) -> Option<(&'a str, &str)> {
         let (start, ..) = self.resolve(path, module)?;
+        match self.python_export(start, name)? {
+            PythonOrigin::Local(target, member) if target != start || member != name => {
+                Some((self.path(target), member))
+            }
+            _ => None,
+        }
+    }
+
+    // An absent name in a local module is not an external call. An explicit
+    // import of a third-party name, however, carries its upstream spelling.
+    pub(super) fn python_external<'s>(
+        &'s self,
+        path: &str,
+        module: &'s str,
+        name: &'s str,
+    ) -> Option<(&'s str, &'s str)> {
+        let Some((start, ..)) = self.resolve(path, module) else {
+            return Some((module, name));
+        };
+        match self.python_export(start, name)? {
+            PythonOrigin::External(module, member) => Some((module, member)),
+            _ => None,
+        }
+    }
+
+    fn python_export(&self, start: usize, name: &str) -> Option<PythonOrigin<'_>> {
         let first = self.python_bindings(start)?;
-        if first.stars.is_empty() && !matches!(first.names.get(name), Some(Some(_))) {
+        if first.stars.is_empty()
+            && matches!(
+                first.names.get(name),
+                None | Some((_, PythonBinding::Defined))
+            )
+        {
             return None;
         }
-        // Track the spelling too: a rename can lead back to the same module
-        // under a different name. A diamond may reach one definition twice.
-        let mut work = vec![(start, name)];
-        let mut seen = HashSet::new();
-        let mut result = None;
-        while let Some((i, member)) = work.pop() {
-            if !seen.insert((i, member)) {
+        // Postorder without recursion. A pending entry breaks cycles, and
+        // completed entries let diamond branches reuse the same result.
+        let mut work = vec![(start, name, false)];
+        let mut results = HashMap::new();
+        while let Some((i, member, finish)) = work.pop() {
+            let Some(exports) = self.python_bindings(i) else {
+                continue;
+            };
+            let binding = exports.names.get_key_value(member);
+            let stars = exports.stars.iter().filter_map(|&(at, to)| {
+                if binding.is_some_and(|(_, (explicit, _))| *explicit >= at) {
+                    return None;
+                }
+                let source = self.python_bindings(to)?;
+                source
+                    .all
+                    .as_ref()
+                    .map_or_else(
+                        || !member.starts_with('_'),
+                        |all| all.iter().any(|s| s == member),
+                    )
+                    .then_some(to)
+            });
+            if !finish {
+                if results.contains_key(&(i, member)) {
+                    continue;
+                }
+                results.insert((i, member), None);
+                work.push((i, member, true));
+                if let Some((_, (_, PythonBinding::Forward(to, original)))) = binding {
+                    work.push((*to, original.as_str(), false));
+                }
+                work.extend(stars.map(|to| (to, member, false)));
                 continue;
             }
-            let exports = self.python_bindings(i)?;
-            match exports.names.get_key_value(member) {
-                Some((_, Some((to, original)))) => work.push((*to, original)),
-                Some((key, None)) => {
-                    if i == start && member == name {
-                        return None;
-                    }
-                    let target = (self.path(i), key.as_str());
+            // Later wildcard imports replace an explicit name only if they
+            // export it. Do not guess between competing wildcard providers.
+            let mut result = None;
+            for to in stars {
+                if let Some(target) = results.get(&(to, member)).copied().flatten() {
                     if result.replace(target).is_some_and(|prev| prev != target) {
                         return None;
                     }
                 }
-                None => {
-                    for &to in &exports.stars {
-                        let source = self.python_bindings(to)?;
-                        if source.all.as_ref().map_or_else(
-                            || !member.starts_with('_'),
-                            |all| all.iter().any(|s| s == member),
-                        ) {
-                            work.push((to, member));
-                        }
-                    }
-                }
             }
+            let origin = result.or_else(|| match binding? {
+                (key, (_, PythonBinding::Defined)) => Some(PythonOrigin::Local(i, key.as_str())),
+                (_, (_, PythonBinding::Forward(to, original))) => {
+                    results.get(&(*to, original.as_str())).copied().flatten()
+                }
+                (_, (_, PythonBinding::External(module, original))) => {
+                    Some(PythonOrigin::External(module, original))
+                }
+            });
+            results.insert((i, member), origin);
         }
-        result
+        results.remove(&(start, name)).flatten()
     }
 
     pub(super) fn local_export(&self, i: usize, name: &str) -> Option<&str> {
