@@ -113,7 +113,11 @@ func WalkShellStages(ctx context.Context, script string, visit func(ShellStage) 
 	}
 	defer tree.Close()
 	root := tree.RootNode()
-	clean := !root.HasError() && !shellState(ctx, root, src)
+	// The parser skips a carriage return or other control character that
+	// the shell keeps as part of a word.
+	clean := !root.HasError() && !shellState(ctx, root, src) && !strings.ContainsFunc(script, func(r rune) bool {
+		return r < 0x20 && r != '\n' && r != '\t'
+	})
 	for i := 0; i < int(root.NamedChildCount()) && ctx.Err() == nil; i++ {
 		n := root.NamedChild(i)
 		if n.Type() == "comment" {

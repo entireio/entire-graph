@@ -461,7 +461,8 @@ That includes:
 - a background job, negation, command or process substitution around the
   command;
 - any other command before it, and a script that does not parse, including
-  a stray `;;` or a reserved word such as `fi` or `}` out of place;
+  a stray `;;` or a reserved word such as `fi` or `}` out of place, or that
+  holds a carriage return or another control character;
 - an expansion other than a literal or a simple variable, such as `${X:?}`, an
   ANSI-C string or an unquoted backslash, and a command that spans lines;
 - a quote in the words that select a graph lookup, an unquoted brace in a

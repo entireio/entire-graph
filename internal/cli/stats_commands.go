@@ -266,7 +266,7 @@ func textFilters(pipe []sem.ShellStage) bool {
 					return false
 				}
 			}
-		case "grep", "egrep", "fgrep":
+		case "grep":
 			patterns := 0
 			for _, arg := range stage.Args {
 				// A glob or brace word may expand into a file operand.
