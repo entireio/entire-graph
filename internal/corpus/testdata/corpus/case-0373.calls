@@ -1,0 +1,2 @@
+Perl distinguishes local_sub from local_sub2 on a subclass
++ Perl:lib/Kid.pm:function:Kid.run -> Perl:lib/Kid.pm:function:Kid.local_sub exact

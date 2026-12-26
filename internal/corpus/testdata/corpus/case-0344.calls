@@ -1,0 +1,4 @@
+TypeScript distinguishes a field named Host from a separate Host receiver
+- TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame
++ TypeScript:conn.ts:method:Conn.disconnect -> TypeScript:room.ts:method:GameRoom.endGame
++ TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:Host.endGame

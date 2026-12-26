@@ -1,0 +1,4 @@
+A Python workspace alias selects Workspace.open and excludes Door.open
+- Python:aliased.py:function:aliased -> Python:ws.py:method:Door.open
++ Python:aliased.py:function:aliased -> Python:ws.py:method:Workspace.open
++ Python:control.py:function:control -> Python:ws.py:method:Workspace.open

@@ -1,0 +1,3 @@
+Java calls on the outer instance exclude anonymous implementation methods
+- Java:App.java:method:App.make -> Java:App.java:method:App.greet#sig:86797157922d6768
+- Java:App.java:method:App.use -> Java:App.java:method:App.greet#sig:86797157922d6768

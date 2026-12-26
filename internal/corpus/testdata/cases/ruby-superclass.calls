@@ -1,0 +1,2 @@
+Ruby resolves calls to inherited methods alongside mixed-in methods
++ Ruby:a.rb:method:Kid.run -> Ruby:a.rb:method:Base.go

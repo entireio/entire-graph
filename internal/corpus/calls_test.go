@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -18,19 +17,25 @@ type callCase struct {
 	want     map[string]bool
 }
 
+// readCallCases reads NAME.calls beside each fixture that has one: the
+// behaviour on the first line, then one "+" or "-" expectation per line.
+// One file per fixture, so changes that add expectations for different
+// fixtures never edit the same file.
 func readCallCases(t *testing.T, fixtures []string) map[string]callCase {
 	t.Helper()
-	data, err := os.ReadFile("testdata/calls.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
 	cases := map[string]callCase{}
-	for _, block := range strings.Split(strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n")), "\n\n") {
-		header, lines, ok := strings.Cut(block, "\n")
-		name, behavior, _ := strings.Cut(header, " ")
-		_, found := slices.BinarySearch(fixtures, name)
-		if !ok || !found || behavior == "" || cases[name].want != nil {
-			t.Fatalf("testdata/calls.txt: invalid or duplicate fixture %q", header)
+	for _, name := range fixtures {
+		path := "testdata/" + name + ".calls"
+		data, err := os.ReadFile(filepath.FromSlash(path))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		behavior, lines, ok := strings.Cut(strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n")), "\n")
+		if !ok || behavior == "" || strings.HasPrefix(behavior, "+ ") || strings.HasPrefix(behavior, "- ") {
+			t.Fatalf("%s: want the behaviour on the first line, then one expectation per line", path)
 		}
 		want := map[string]bool{}
 		for _, line := range strings.Split(lines, "\n") {
@@ -38,7 +43,7 @@ func readCallCases(t *testing.T, fixtures []string) map[string]callCase {
 			parts := strings.Fields(edge)
 			_, duplicate := want[edge]
 			if (sign != "+" && sign != "-") || (len(parts) != 3 && len(parts) != 4) || parts[1] != "->" || strings.Join(parts, " ") != edge || duplicate {
-				t.Fatalf("testdata/calls.txt: %s has malformed or duplicate expectation %q", name, line)
+				t.Fatalf("%s: malformed or duplicate expectation %q", path, line)
 			}
 			want[edge] = sign == "+"
 		}
