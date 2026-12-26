@@ -470,6 +470,21 @@ fn parenthesized(){ (&mut (Baz {})).hit(); }
 fn imported(){ Item::make().hit(); }
 fn returned_elsewhere(){ Item::other().only_other(); }
 fn function_unknown(){ Item::missing().hit(); }
+impl Clone for Foo { fn clone(&self) -> Self { Self::new().hit(); Foo {} } }
+trait Make { type Output; fn make() -> Self::Output; }
+struct Output {}
+impl Output { fn hit(&self){} }
+struct T {}
+impl T { fn hit(&self){} }
+struct Maker {}
+impl Make for Maker { type Output = Baz; fn make() -> Self::Output { Baz {} } }
+impl Maker {
+ fn unit() {}
+ fn get<T: Default>() -> T { T::default() }
+}
+fn assoc_unknown(){ Maker::make().hit(); }
+fn unit_unknown(){ Maker::unit().hit(); }
+fn generic_unknown(){ Maker::get::<Baz>().hit(); }
 "#,
             ),
         ],
@@ -477,6 +492,7 @@ fn function_unknown(){ Item::missing().hit(); }
             ("Foo.self_literal", "Foo.hit"),
             ("Foo.self_new", "Foo.hit"),
             ("Foo.self_closure", "Foo.hit"),
+            ("Foo.clone", "Foo.hit"),
             ("Foo.nested_unknown.inner", "Baz.hit"),
             ("reference", "Baz.hit"),
             ("parenthesized", "Baz.hit"),

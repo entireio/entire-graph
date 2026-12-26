@@ -190,13 +190,20 @@ methods in nested classes and modules. In the full profile, a resolved
 
 In the full profile, a Rust method call whose receiver is a struct literal or
 an associated function's result, such as `Foo {}.bar()`, `Foo::new().bar()`
-or `Item::make().only_item()`, links to the method of the receiver's type.
-`Self` names the type of the enclosing `impl`, parentheses and references
-around the receiver (`(&Baz::new()).bar()`) are seen through, and the
-associated function's declared return type is read where that function is
-declared, so it may be imported there and not at the call. When the return
-type is not a plain type path (for example `impl Trait`), or `Self` sits in
-a trait, the call gets no edge.
+or `Item::make().only_item()`, links to the method of the receiver's type,
+also inside a macro's arguments (`println!("{}", Foo::new().bar())`). `Self`
+names the type of the enclosing `impl`, and parentheses and references around
+the receiver (`(&Baz::new()).bar()`) are seen through.
+
+The associated function must be declared in the repository. Its result has
+the type its declaration names: the last segment of the return type's path,
+without type arguments (`Wrapper` for `-> Wrapper<Item>`, `Item` for
+`-> &crate::m::Item`), resolved where the function is declared, so the type
+may be imported there and not at the call. A function with no return type,
+or one returning `impl Trait`, an associated type such as `Self::Output` or a
+type parameter, gives the call no edge, and so does `Self` in a trait or in a
+function item nested in a body. Such a call inside a nested function item is
+attributed to that item only, not to the function around it.
 
 ## Overrides and interface calls
 

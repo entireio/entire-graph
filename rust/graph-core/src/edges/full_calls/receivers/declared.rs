@@ -493,27 +493,69 @@ impl<'a> Calls<'a> {
         }
     }
 
-    /// The chained calls of this Rust source file, parsed on first use.
-    /// `None` when the file cannot be parsed in time: its chained calls then
-    /// get no edge and the parse failure is recorded.
-    fn rust_chain_facts(&self) -> Option<&[crate::syntax::rust_receivers::Chain]> {
-        self.rust_chains
-            .get_or_init(|| {
-                let source = String::from_utf8_lossy(&self.source.content);
-                match crate::syntax::rust_receivers::chains(self.source, &source, self.scope_timeout)
-                {
-                    Ok(chains) => Some(chains),
-                    Err(mut d) => {
-                        d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result in this file get no edge".into();
-                        self.scope_failures
-                            .borrow_mut()
-                            .entry(self.source.path.clone())
-                            .or_insert(d);
-                        None
-                    }
+    /// The chained calls and return types of a Rust file, parsed on first
+    /// use and cached while this source file is resolved. `None` when the
+    /// file cannot be parsed in time: its chained calls, and calls that need
+    /// a return type declared in it, then get no edge and the parse failure
+    /// is recorded.
+    fn rust_facts(&self, path: &str) -> Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>> {
+        if let Some(found) = self.rust_facts.borrow().get(path) {
+            return found.clone();
+        }
+        let file = if path == self.source.path {
+            Some(self.source)
+        } else {
+            self.modules.file(path)
+        };
+        let facts = file.and_then(|f| {
+            let source = String::from_utf8_lossy(&f.content);
+            match crate::syntax::rust_receivers::facts(f, &source, self.scope_timeout) {
+                Ok(facts) => Some(std::rc::Rc::new(facts)),
+                Err(mut d) => {
+                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result that depend on this file get no edge".into();
+                    self.scope_failures
+                        .borrow_mut()
+                        .entry(path.to_owned())
+                        .or_insert(d);
+                    None
                 }
-            })
-            .as_deref()
+            }
+        });
+        self.rust_facts
+            .borrow_mut()
+            .insert(path.to_owned(), facts.clone());
+        facts
+    }
+
+    /// The type `owner`'s associated function `function` returns, as its
+    /// declaration's syntax tree names it. `None` without a declared type.
+    fn rust_returned(
+        &self,
+        idx: &Index<'_>,
+        owner: &'a Symbol,
+        function: &str,
+    ) -> Option<&'a Symbol> {
+        use crate::syntax::rust_receivers::Returns;
+        let (declared, _) = idx.lookup(&owner.id, function)?;
+        let facts = self.rust_facts(&declared.file_path)?;
+        match facts.returns(declared.source_start_byte..declared.source_end_byte)? {
+            Returns::SelfType => Some(owner),
+            // Resolved where the function is declared: its file may import
+            // the type under a name the caller's file does not.
+            Returns::Named(ty) => self.nearest(idx, declared, ty, None),
+            Returns::Unknown => None,
+        }
+    }
+
+    /// Whether a Rust method name at file offset `at` is called on a value
+    /// built in the same expression, which `rust_chains` resolves.
+    pub(super) fn rust_chain_at(&self, at: usize) -> bool {
+        self.rust_facts(&self.source.path).is_some_and(|facts| {
+            facts
+                .chains
+                .binary_search_by_key(&at, |c| c.method.start)
+                .is_ok()
+        })
     }
 
     /// The method calls in `from` on a value built in the same expression:
@@ -528,9 +570,10 @@ impl<'a> Calls<'a> {
         offset: usize,
     ) -> Vec<(&'a Symbol, &'s str, usize, &'s str)> {
         use crate::syntax::rust_receivers::Built;
-        let Some(chains) = self.rust_chain_facts() else {
+        let Some(facts) = self.rust_facts(&self.source.path) else {
             return Vec::new();
         };
+        let chains = &facts.chains;
         let content = &self.source.content;
         let text = |r: &std::ops::Range<usize>| std::str::from_utf8(content.get(r.clone())?).ok();
         let first = chains.partition_point(|c| c.method.start < offset);
@@ -565,7 +608,7 @@ impl<'a> Calls<'a> {
             };
             let ty = match &c.built {
                 Built::Literal => Some(ty),
-                Built::Call(function) => self.rust_factory(idx, ty, function),
+                Built::Call(function) => self.rust_returned(idx, ty, function),
             };
             if let Some(ty) = ty {
                 out.push((ty, name, at, detail));

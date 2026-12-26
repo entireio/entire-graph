@@ -5,12 +5,14 @@ name = "shapes"
 version = "0.1.0"
 edition = "2021"
 
-file "src/item.rs" 196
+file "src/item.rs" 234
 use crate::other::Other;
 
 pub struct Item {}
 
 impl Item {
+    /// Builds an item.
+    #[inline]
     pub fn make() -> Item {
         Item {}
     }
@@ -22,7 +24,7 @@ impl Item {
     pub fn only_item(&self) {}
 }
 
-file "src/lib.rs" 1262
+file "src/lib.rs" 1762
 mod item;
 mod other;
 
@@ -111,6 +113,46 @@ pub fn macro_reference() {
 
 pub fn macro_named() {
     println!("{:?}", Foo::new().bar());
+}
+
+impl Clone for Foo {
+    fn clone(&self) -> Self {
+        Self::new().bar();
+        Foo {}
+    }
+}
+
+pub trait Make {
+    type Output;
+    fn make() -> Self::Output;
+}
+
+pub struct Output {}
+
+impl Output {
+    pub fn bar(&self) {}
+}
+
+pub struct Maker {}
+
+impl Make for Maker {
+    type Output = Baz;
+
+    fn make() -> Self::Output {
+        Baz {}
+    }
+}
+
+impl Maker {
+    pub fn unit() {}
+}
+
+pub fn associated_type() {
+    Maker::make().bar();
+}
+
+pub fn unit_return() {
+    Maker::unit().bar();
 }
 
 file "src/other.rs" 68

@@ -4,7 +4,9 @@
 //! (`(&Foo::new()).bar()`), also among the tokens of a macro's arguments.
 //! `Self` names the type of the enclosing `impl`;
 //! inside a trait, or in a function item nested in a body, it names nothing
-//! the tree can tell. Only names and byte ranges leave the tree.
+//! the tree can tell. The declared return type of every function item is
+//! read here too, so an associated call's result has the type its
+//! declaration names. Only names and byte ranges leave the tree.
 use super::*;
 use std::ops::Range;
 
@@ -34,71 +36,157 @@ pub(crate) struct Chain {
     pub function: Option<Range<usize>>,
 }
 
-/// What `Self` names at a node.
-#[derive(Clone)]
-enum SelfType {
-    /// Nothing: outside any `impl`, or in a function item nested in a body.
-    Unbound,
-    /// Inside a trait, or an `impl` whose type is not a plain path.
-    Unknown,
+/// The type a function item declares it returns.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Returns {
+    /// `Self` (or `&Self`): the type of the enclosing `impl`.
+    SelfType,
+    /// The last path segment of a declared type, `Foo` for
+    /// `crate::m::Foo`, `&Foo` or `Foo<T>`.
     Named(String),
+    /// No return type, or one that names no declared type the tree can
+    /// tell: `impl Trait`, a tuple, an associated type such as
+    /// `Self::Item`, or a type parameter.
+    Unknown,
 }
 
-/// The chained calls of one Rust file, ordered by the method name's offset.
-pub(crate) fn chains(
+/// The chained calls and the function items' return types of one Rust file.
+#[derive(Debug, Default)]
+pub(crate) struct Facts {
+    /// Ordered by the method name's offset.
+    pub chains: Vec<Chain>,
+    /// Each function item's byte range and declared return type, ordered by
+    /// start.
+    returns: Vec<(Range<usize>, Returns)>,
+}
+
+impl Facts {
+    /// The return type of the function item a symbol spans: it ends where
+    /// `range` ends and starts inside it (a symbol's range can also cover
+    /// the item's attributes and doc comments).
+    pub(crate) fn returns(&self, range: Range<usize>) -> Option<&Returns> {
+        let i = self.returns.partition_point(|(r, _)| r.start < range.start);
+        self.returns[i..]
+            .iter()
+            .take_while(|(r, _)| r.start < range.end)
+            .find(|(r, _)| r.end == range.end)
+            .map(|(_, returns)| returns)
+    }
+}
+
+/// The facts of one Rust file.
+pub(crate) fn facts(
     file: &File,
     source: &str,
     budget: Option<&(u64, String)>,
-) -> Result<Vec<Chain>, Diagnostic> {
+) -> Result<Facts, Diagnostic> {
     let tree = receiver_tree(file, source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     let src = source.as_bytes();
-    let mut out = Vec::new();
-    // Each node carries what `Self` names, whether it sits directly in an
-    // `impl` or trait body (where a function item keeps that `Self`), and
-    // the innermost function item around it.
-    let mut pending = vec![(root, SelfType::Unbound, false, None)];
-    while let Some((n, mut self_type, items, mut function)) = pending.pop() {
+    let mut out = Facts::default();
+    // Each node carries what `Self` names (`None` outside an `impl`, inside
+    // a trait or an `impl` of no plain type path, and in a function item
+    // nested in a body), the type parameters of the enclosing `impl`,
+    // whether it sits directly in an `impl` or trait body (where a function
+    // item keeps that `Self`), and the innermost function item around it.
+    let mut pending = vec![(root, None::<String>, Vec::new(), false, None)];
+    while let Some((n, mut self_type, mut generics, items, mut function)) = pending.pop() {
         let mut inner_items = false;
         match n.ty() {
             b"impl_item" => {
-                self_type = n
-                    .field(b"type")
-                    .and_then(|t| type_name(t, src))
-                    .map_or(SelfType::Unknown, SelfType::Named);
+                self_type = n.field(b"type").and_then(|t| type_name(t, src));
+                generics = type_parameters(n, src);
             }
-            b"trait_item" => self_type = SelfType::Unknown,
+            b"trait_item" => {
+                self_type = None;
+                generics = type_parameters(n, src);
+            }
             b"declaration_list" => inner_items = items,
             b"function_item" => {
                 if !items {
-                    self_type = SelfType::Unbound;
+                    self_type = None;
+                    generics.clear();
                 }
                 function = Some(n.start()..n.end());
+                generics.extend(type_parameters(n, src));
+                let returns = return_type(n, src, &generics);
+                out.returns.push((n.start()..n.end(), returns));
             }
             b"call_expression" => {
                 if let Some(chain) = chain(n, src, &self_type, &function) {
-                    out.push(chain);
+                    out.chains.push(chain);
                 }
             }
-            b"token_tree" => token_chains(n, src, &self_type, &function, &mut out),
+            b"token_tree" => token_chains(n, src, &self_type, &function, &mut out.chains),
             _ => {}
         }
         // Only an `impl` or trait body hands its `Self` to its items.
         let body = matches!(n.ty(), b"impl_item" | b"trait_item");
         for child in n.children().into_iter().rev() {
             let items = inner_items || body && child.ty() == b"declaration_list";
-            pending.push((child, self_type.clone(), items, function.clone()));
+            pending.push((
+                child,
+                self_type.clone(),
+                generics.clone(),
+                items,
+                function.clone(),
+            ));
         }
     }
-    out.sort_unstable_by_key(|c| c.method.start);
+    out.chains.sort_unstable_by_key(|c| c.method.start);
+    out.returns.sort_unstable_by_key(|(r, _)| r.start);
     Ok(out)
+}
+
+/// The type a function item declares it returns. A reference returns the
+/// referenced type: a method call sees through it.
+fn return_type(function: Node, src: &[u8], generics: &[String]) -> Returns {
+    let Some(mut ty) = function.field(b"return_type") else {
+        return Returns::Unknown;
+    };
+    while ty.ty() == b"reference_type" {
+        let Some(inner) = ty.field(b"type") else {
+            return Returns::Unknown;
+        };
+        ty = inner;
+    }
+    let Some((path, name)) = path_parts(ty) else {
+        return Returns::Unknown;
+    };
+    // `Self::Item` is an associated type, never a type named `Item`.
+    if path.is_some_and(|p| first_segment(p, src).as_deref() == Some("Self")) {
+        return Returns::Unknown;
+    }
+    match text(name, src) {
+        Some(name) if name == "Self" => Returns::SelfType,
+        Some(name) if !generics.contains(&name) => Returns::Named(name),
+        _ => Returns::Unknown,
+    }
+}
+
+/// The type parameter names a declaration binds.
+fn type_parameters(n: Node, src: &[u8]) -> Vec<String> {
+    let Some(params) = n.field(b"type_parameters") else {
+        return Vec::new();
+    };
+    params
+        .children()
+        .into_iter()
+        .filter_map(|p| match p.ty() {
+            b"type_identifier" => Some(p),
+            b"constrained_type_parameter" => p.field(b"left"),
+            b"type_parameter" | b"optional_type_parameter" | b"const_parameter" => p.field(b"name"),
+            _ => None,
+        })
+        .filter_map(|name| text(name, src))
+        .collect()
 }
 
 /// A method call whose receiver is a struct literal or an associated call.
 fn chain(
     call: Node,
     src: &[u8],
-    self_type: &SelfType,
+    self_type: &Option<String>,
     function: &Option<Range<usize>>,
 ) -> Option<Chain> {
     let mut callee = call.field(b"function")?;
@@ -165,14 +253,11 @@ fn finish(
     built: Built,
     method: Range<usize>,
     call: Range<usize>,
-    self_type: &SelfType,
+    self_type: &Option<String>,
     function: &Option<Range<usize>>,
 ) -> Option<Chain> {
     let (ty, self_type) = if spelled == "Self" {
-        match self_type {
-            SelfType::Named(ty) => (ty.clone(), true),
-            _ => return None,
-        }
+        (self_type.clone()?, true)
     } else if crate::unicode::capitalised(&spelled) {
         (spelled, false)
     } else {
@@ -197,7 +282,7 @@ fn finish(
 fn token_chains(
     tree: Node,
     src: &[u8],
-    self_type: &SelfType,
+    self_type: &Option<String>,
     function: &Option<Range<usize>>,
     out: &mut Vec<Chain>,
 ) {
@@ -329,6 +414,13 @@ fn path_parts(n: Node) -> Option<(Option<Node>, Node)> {
     }
 }
 
+fn first_segment(n: Node, src: &[u8]) -> Option<String> {
+    match path_parts(n)? {
+        (Some(path), _) => first_segment(path, src),
+        (None, name) => text(name, src),
+    }
+}
+
 fn last_segment(n: Node, src: &[u8]) -> Option<String> {
     let (_, name) = path_parts(n)?;
     text(name, src)
@@ -354,8 +446,9 @@ mod tests {
             language: "Rust".into(),
             ..Default::default()
         };
-        chains(&file, src, None)
+        facts(&file, src, None)
             .unwrap()
+            .chains
             .into_iter()
             .map(|c| {
                 let built = match c.built {
@@ -435,10 +528,52 @@ fn g() { Self {}.bar(); module::make().bar(); x.new().bar(); make().bar(); <T as
             language: "Rust".into(),
             ..Default::default()
         };
-        let found = chains(&file, src, None).unwrap();
+        let found = facts(&file, src, None).unwrap().chains;
         let inner = src.find("fn inner").unwrap();
         assert_eq!(found[0].function.as_ref().unwrap().start, inner);
         assert_eq!(found[1].function, Some(0..src.len()));
         assert_eq!(&src[found[0].call.clone()], "Foo::new().bar");
+    }
+
+    #[test]
+    fn return_types_come_from_the_declaration() {
+        let src = "impl<T> Foo<T> {
+ fn a() -> Self { todo!() }
+ fn b() -> &'static crate::m::Item { todo!() }
+ fn c() -> Wrapper<Self> { todo!() }
+ fn d() -> Self::Output { todo!() }
+ fn e() -> T { todo!() }
+ fn f<U: Clone>(cb: fn() -> Item) -> U { todo!() }
+ fn g() -> impl Iterator<Item = Foo> { todo!() }
+ fn h() {}
+ fn i(cb: fn() -> Other) -> Item { todo!() }
+}
+fn j() -> Self { todo!() }";
+        let file = File {
+            path: "src/lib.rs".into(),
+            language: "Rust".into(),
+            ..Default::default()
+        };
+        let found = facts(&file, src, None).unwrap();
+        let returns = |name: &str| {
+            let start = src
+                .find(&format!("fn {name}("))
+                .or_else(|| src.find(&format!("fn {name}<")))
+                .unwrap();
+            let (range, _) = found.returns.iter().find(|(r, _)| r.start == start)?;
+            found.returns(range.clone())
+        };
+        let named = |s: &str| Some(Returns::Named(s.into()));
+        assert_eq!(returns("a"), Some(&Returns::SelfType));
+        assert_eq!(returns("b").cloned(), named("Item"));
+        assert_eq!(returns("c").cloned(), named("Wrapper"));
+        assert_eq!(returns("d"), Some(&Returns::Unknown));
+        assert_eq!(returns("e"), Some(&Returns::Unknown));
+        assert_eq!(returns("f"), Some(&Returns::Unknown));
+        assert_eq!(returns("g"), Some(&Returns::Unknown));
+        assert_eq!(returns("h"), Some(&Returns::Unknown));
+        assert_eq!(returns("i").cloned(), named("Item"));
+        // `Self` outside an impl names nothing; the walk still records it.
+        assert_eq!(returns("j"), Some(&Returns::SelfType));
     }
 }

@@ -1411,7 +1411,7 @@ impl<'a> Calls<'a> {
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
-        self.chains(idx, from, &stripped, &vars, emit);
+        self.chains(idx, from, &stripped, offset, &vars, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
         let imports_enabled = from.language != "Python"
@@ -1629,6 +1629,7 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
+        offset: usize,
         vars: &Variables,
         emit: &mut dyn FnMut(Relation),
     ) {
@@ -1683,6 +1684,14 @@ impl<'a> Calls<'a> {
                 if from.language == "JavaScript"
                     && !new
                     && selector_prefix(&block[..c.get(1).unwrap().start()])
+                {
+                    continue;
+                }
+                // The syntax tree resolves a Rust call on a literal or an
+                // associated call's result, and withholds an unknown type.
+                if from.language == "Rust"
+                    && c.get(2)
+                        .is_some_and(|m| self.rust_chain_at(offset + m.start()))
                 {
                     continue;
                 }
