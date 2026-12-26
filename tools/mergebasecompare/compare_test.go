@@ -445,3 +445,46 @@ func TestProgressCallsAreSerialised(t *testing.T) {
 		}
 	}
 }
+
+// TestScratchDirInsideRepositoryIsRefused covers the one rule the local
+// script also reaches, through check-work, before it builds anything: a
+// scratch directory inside a Git repository, given with --work or taken
+// from TMPDIR, is refused with a message naming it, and a temporary
+// directory made for the check is not left behind.
+func TestScratchDirInsideRepositoryIsRefused(t *testing.T) {
+	for _, marker := range []string{"dir", "file"} {
+		t.Run(marker, func(t *testing.T) {
+			home := t.TempDir()
+			if marker == "dir" {
+				if err := os.Mkdir(filepath.Join(home, ".git"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(filepath.Join(home, ".git"), []byte("gitdir: elsewhere\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			tmp := filepath.Join(home, "tmp")
+			if err := os.Mkdir(tmp, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("TMPDIR", tmp)
+			for _, work := range []string{"", filepath.Join(home, "work")} {
+				_, _, err := scratchDir(work)
+				if err == nil || !strings.Contains(err.Error(), "lies inside a Git repository") {
+					t.Fatalf("scratchDir(%q) = %v, want a refusal", work, err)
+				}
+				if work != "" && !strings.Contains(err.Error(), work) {
+					t.Errorf("refusal %q does not name %s", err, work)
+				}
+				if work == "" && !strings.Contains(err.Error(), tmp) {
+					t.Errorf("refusal %q does not name a directory in %s", err, tmp)
+				}
+			}
+			if left, _ := os.ReadDir(tmp); len(left) != 0 {
+				t.Errorf("temporary directory left behind: %v", left)
+			}
+			if err := checkWorkCommand(nil); err == nil {
+				t.Error("check-work accepted a temporary directory inside a repository")
+			}
+		})
+	}
+}

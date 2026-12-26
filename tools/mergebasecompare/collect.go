@@ -408,6 +408,44 @@ func probe(ctx context.Context, s snapshotter, label, work string) error {
 	return nil
 }
 
+// scratchDir creates the scratch directory work, or a new temporary
+// directory when work is empty, and returns its absolute path and a cleanup
+// that removes it if it was created here. It refuses a directory inside a
+// Git repository.
+func scratchDir(work string) (string, func(), error) {
+	cleanup := func() {}
+	if work == "" {
+		var err error
+		if work, err = os.MkdirTemp("", "mergebasecompare-"); err != nil {
+			return "", cleanup, err
+		}
+		dir := work
+		cleanup = func() { os.RemoveAll(dir) }
+	} else if err := os.MkdirAll(work, 0o755); err != nil {
+		return "", cleanup, err
+	}
+	if a, err := filepath.Abs(work); err == nil {
+		work = a
+	}
+	if insideRepository(work) {
+		cleanup()
+		return "", func() {}, fmt.Errorf("scratch directory %s lies inside a Git repository; fixtures there would be read as part of it (pass --work, or set TMPDIR, outside any repository)", work)
+	}
+	return work, cleanup, nil
+}
+
+// checkWorkCommand applies collect's rule to its default scratch directory
+// alone, so the local script learns before any build whether a run would
+// refuse it.
+func checkWorkCommand(args []string) error {
+	if len(args) != 0 {
+		return fmt.Errorf("check-work takes no arguments")
+	}
+	_, cleanup, err := scratchDir("")
+	cleanup()
+	return err
+}
+
 // errWindows refuses the comparison on Windows before any build or fixture
 // is touched: the step that writes each fixture to disk cannot create some
 // of the corpus's file names there. CI runs the comparison on Linux.
@@ -453,20 +491,11 @@ func (c collectFlags) collect(ctx context.Context, shard, shards int) (shardResu
 		}
 		return a
 	}
-	work := *c.work
-	if work == "" {
-		var err error
-		if work, err = os.MkdirTemp("", "mergebasecompare-"); err != nil {
-			return shardResult{}, err
-		}
-		defer os.RemoveAll(work)
-	} else if err := os.MkdirAll(work, 0o755); err != nil {
+	work, cleanup, err := scratchDir(*c.work)
+	if err != nil {
 		return shardResult{}, err
 	}
-	work = abs(work)
-	if insideRepository(work) {
-		return shardResult{}, fmt.Errorf("scratch directory %s lies inside a Git repository; fixtures there would be read as part of it (pass --work outside any repository)", work)
-	}
+	defer cleanup()
 	base := build{Label: "merge base", Graph: abs(*c.baseGraph), Core: abs(*c.baseCore), Data: filepath.Join(work, "data-base")}
 	head := build{Label: "head", Graph: abs(*c.headGraph), Core: abs(*c.headCore), Data: filepath.Join(work, "data-head")}
 	for _, b := range []build{base, head} {

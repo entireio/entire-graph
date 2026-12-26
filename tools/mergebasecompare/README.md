@@ -20,11 +20,10 @@ It runs on every pull request as the `merge-base compare` workflow
    the run; no baseline build or record set comes from anywhere else. The
    local task keeps each merge-base build under its cache directory
    (`~/.cache/entire-graph-merge-base-compare`, or `ENTIRE_GRAPH_COMPARE_CACHE`),
-   keyed by commit. It writes the fixtures to a new directory in the system
-   temporary directory, never under the cache, because the comparison refuses
-   a scratch directory inside any Git repository and a home directory can be
-   one. When the temporary directory itself lies inside a repository, the task
-   stops before building and asks for a `TMPDIR` outside any repository.
+   keyed by commit. The fixtures go to the comparison's own scratch
+   directory in the system temporary directory, never under the cache: the
+   comparison refuses a scratch directory inside any Git repository, and a
+   home directory can be one. The task asks it (`check-work`) before building.
 2. Replays the fixture corpus through both builds in the `syntax-only`,
    `fast` and `full` profiles, each build through its own
    `entire-graph snapshot --format ndjson`. The corpus is every fixture under
