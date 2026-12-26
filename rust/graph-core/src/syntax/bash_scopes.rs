@@ -816,9 +816,43 @@ impl Events {
                     name_in(&word, &mut writes);
                 }
             }
+            // `trap CODE SIGNAL...` runs its code whenever a signal arrives,
+            // `DEBUG` before every command: unknown code, like `eval`. Code
+            // for `EXIT` alone runs after every path in the file.
+            "trap" => {
+                let words: Vec<_> = args.iter().map(|a| unquoted(*a, src)).collect();
+                let start = (words.iter())
+                    .position(|w| {
+                        !w.as_deref()
+                            .is_some_and(|w| w.starts_with('-') && w.len() > 1)
+                    })
+                    .unwrap_or(words.len());
+                let (code, signals) = match &words[start..] {
+                    [code, signals @ ..] if !signals.is_empty() => (code, signals),
+                    _ => (&None, &[][..]),
+                };
+                let reset = code.as_deref().is_some_and(|c| c.is_empty() || c == "-");
+                let at_exit = signals.iter().all(|s| {
+                    s.as_deref().is_some_and(|s| {
+                        matches!(s.to_ascii_uppercase().as_str(), "EXIT" | "SIGEXIT" | "0")
+                    })
+                });
+                if !signals.is_empty() && !reset && !at_exit {
+                    opaque = true;
+                }
+            }
+            // `shopt -s lastpipe` runs the last stage of a pipeline in this
+            // shell, which the scopes here take for a child shell.
+            "shopt" => {
+                let words: Vec<_> = args.iter().map(|a| unquoted(*a, src)).collect();
+                opaque |= words
+                    .iter()
+                    .any(|w| w.is_none() || w.as_deref() == Some("lastpipe"))
+                    && words.iter().any(|w| w.as_deref() == Some("-s"));
+            }
             // Text these run as code later: computed when it starts with an
             // expansion, and otherwise any name in it may be assigned.
-            "trap" | "alias" | "bind" | "complete" | "compgen" => {
+            "alias" | "bind" | "complete" | "compgen" => {
                 for arg in args {
                     let mut parts = vec![];
                     flatten(*arg, &mut parts);

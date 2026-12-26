@@ -239,9 +239,10 @@ form and a variable, pass the same checks:
   as `"$here/b.sh"`, runs a file and is not computed), sources a
   here-document or a here-string, writes a variable whose name it computes
   (`declare "$name=x"`, `read "$name"`, `printf -v "$name"`,
-  `unset "$name"`, `(( $name = 1 ))`, a nameref, `trap "$code" ...`), or
-  defines a function named `dirname`, `pwd` or `cd` gives no such edge at
-  all.
+  `unset "$name"`, `(( $name = 1 ))`, a nameref), sets `trap` code for any
+  signal other than `EXIT` (it may run before any command), turns on
+  `shopt -s lastpipe`, or defines a function named `dirname`, `pwd` or `cd`
+  gives no such edge at all.
 - `$(dirname "$0")` is relative to the working directory where it runs, so
   the point where a form is evaluated decides its directory. A form, direct
   or the value of an assignment, evaluated after a `cd`, `pushd` or `popd`
@@ -272,8 +273,8 @@ name of an assignment or of a declaration argument, an arithmetic operand
 a name argument of a builtin that takes variable names (`read`,
 `printf -v`, `getopts`, `mapfile`, `readarray`, `unset`, `export`,
 `readonly`, `declare`, `typeset`, `local`, `wait -p`, `coproc`, the variable
-of `for` and `select`), or a word in the code text of `trap`, `alias`,
-`bind`, `complete` and `compgen`. Names are read after quote removal, so
+of `for` and `select`), or a word in the code text of `alias`, `bind`,
+`complete` and `compgen`. Names are read after quote removal, so
 `read -r h\ere` writes `here`. A bare word argument of any other command is
 no mention: `chown root x`, `echo eval` and `printf "%s" here` change
 nothing. The assignments of the directory are plain ones and those through
