@@ -3,6 +3,7 @@
 //! path, or by the constant a call outside its body names. Offsets are node
 //! starts, matching the symbols' source start bytes.
 use super::*;
+use crate::HashSet;
 use std::rc::Rc;
 
 /// Methods Ruby runs when a module is mixed in, a class is subclassed or a
@@ -63,11 +64,53 @@ const NAMING: &[&[u8]] = &[
     b"class_attribute",
 ];
 
-/// A constant as written, with the lexical paths it is looked up in,
-/// innermost first and without the top level.
+/// A lexical path longer than this many bytes, or of more segments or
+/// enclosing declarations, is unplaced, so no path or nesting a file stores
+/// outgrows them.
+const PATH_BYTES: usize = 1024;
+const DEPTH: usize = 64;
+
+/// The lexical paths of the enclosing declarations, innermost first and
+/// without the top level. Each declaration adds one link to the list of
+/// the one around it, and every fact and constant inside shares it, so no
+/// path or list is copied per item.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Nesting(Option<Rc<Link>>);
+
+#[derive(Debug, PartialEq)]
+struct Link {
+    path: Rc<str>,
+    depth: usize,
+    outer: Nesting,
+}
+
+impl Nesting {
+    fn within(&self, path: Rc<str>) -> Self {
+        Self(Some(Rc::new(Link {
+            path,
+            depth: self.depth() + 1,
+            outer: self.clone(),
+        })))
+    }
+
+    fn depth(&self) -> usize {
+        self.0.as_ref().map_or(0, |link| link.depth)
+    }
+
+    pub(crate) fn first(&self) -> Option<&str> {
+        self.0.as_ref().map(|link| &*link.path)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &str> {
+        std::iter::successors(self.0.as_deref(), |link| link.outer.0.as_deref())
+            .map(|link| &*link.path)
+    }
+}
+
+/// A constant as written, with the lexical paths it is looked up in.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Written {
-    pub(crate) nesting: Vec<String>,
+    pub(crate) nesting: Nesting,
     pub(crate) spelling: String,
 }
 
@@ -75,7 +118,7 @@ pub(crate) struct Written {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Owner {
     /// Declared at this lexical path, from inside its body.
-    Path(String),
+    Path(Rc<str>),
     /// Named by a constant outside its body, as in `Client.extend Limits`.
     Constant(Written),
 }
@@ -105,17 +148,18 @@ pub(crate) enum Fact {
 
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct Facts {
-    pub(crate) facts: Vec<(Owner, Fact)>,
+    /// Facts with their owner, shared by every fact about it.
+    pub(crate) facts: Vec<(Rc<Owner>, Fact)>,
     /// Lexical paths of classes, modules and assigned constants, with
     /// their prefixes.
     pub(crate) namespaces: Vec<String>,
     /// Names of classes and modules the tree cannot place: declared with a
-    /// compact name inside another declaration, or named in a file that
-    /// does not parse.
+    /// compact name inside another declaration, or at a path too long to
+    /// keep.
     pub(crate) unplaced: Vec<String>,
     /// (instance method start, class path, name) of each `self.class.<name>`
     /// call in an instance method declared directly in a class body.
-    pub(crate) calls: Vec<(usize, String, String)>,
+    pub(crate) calls: Vec<(usize, Rc<str>, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -143,9 +187,8 @@ struct At {
     /// The owner is a class declared here, not a module.
     class: bool,
     role: Role,
-    /// Lexical paths of the enclosing declarations, innermost first;
-    /// unknown inside one whose path is unknown.
-    nest: Option<Rc<Vec<String>>>,
+    /// Unknown inside a declaration whose path is unknown.
+    nest: Option<Nesting>,
     /// The node is the target of an assignment, which calls the setter.
     assigned: bool,
 }
@@ -195,15 +238,11 @@ fn spelled(node: Node, src: &[u8]) -> Option<String> {
 
 // The constant a node names, where it is written: `Err` with its name alone
 // inside a declaration whose path is unknown.
-fn written(
-    node: Node,
-    src: &[u8],
-    nest: Option<&Rc<Vec<String>>>,
-) -> Option<Result<Written, String>> {
+fn written(node: Node, src: &[u8], nest: Option<&Nesting>) -> Option<Result<Written, String>> {
     let spelling = spelled(unwrapped(node)?, src)?;
     Some(match nest {
         Some(nest) => Ok(Written {
-            nesting: nest.to_vec(),
+            nesting: nest.clone(),
             spelling,
         }),
         None => Err(leaf(&spelling).to_owned()),
@@ -233,7 +272,7 @@ fn arguments(call: Node) -> Vec<Node> {
 // What a call with these arguments does to its receiver, by the tables.
 // `send(:name, ...)` counts as the call it names; with a name that is not
 // literal it may do anything.
-fn classify(method: &[u8], args: &[Node], src: &[u8], nest: Option<&Rc<Vec<String>>>) -> Vec<Fact> {
+fn classify(method: &[u8], args: &[Node], src: &[u8], nest: Option<&Nesting>) -> Vec<Fact> {
     if META.contains(&method) {
         return vec![Fact::Meta];
     }
@@ -302,35 +341,34 @@ fn rebinds_self(call: Node, src: &[u8]) -> bool {
     )
 }
 
-/// A file that does not parse cleanly yields no facts, so no edge depends
-/// on a recovered tree. Neither does one that is not UTF-8, whose decoded
-/// offsets differ from the symbols' byte offsets. Every constant it names is
-/// unplaced instead. `Err` when the parse does not finish within `budget`.
-pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts, Diagnostic> {
-    let source = String::from_utf8_lossy(&file.content);
+/// The facts of a file read in full: `None` for one that does not parse
+/// cleanly, so no edge depends on a recovered tree, or that is not UTF-8,
+/// whose decoded offsets differ from the symbols' byte offsets. `Err` when
+/// the parse does not finish within `budget`.
+pub(crate) fn facts(
+    file: &File,
+    budget: Option<&(u64, String)>,
+) -> Result<Option<Facts>, Diagnostic> {
+    let std::borrow::Cow::Borrowed(source) = String::from_utf8_lossy(&file.content) else {
+        return Ok(None);
+    };
     let src = source.as_bytes();
     let mut out = Facts::default();
-    let tree = receiver_tree(file, &source, budget)?;
+    let tree = receiver_tree(file, source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    if root.has_error() || matches!(source, std::borrow::Cow::Owned(_)) {
-        let mut stack = vec![root];
-        while let Some(n) = stack.pop() {
-            if n.ty() == b"constant" {
-                out.unplaced.push(text(n, src));
-            }
-            stack.extend(n.children());
-        }
-        out.unplaced.sort_unstable();
-        out.unplaced.dedup();
-        return Ok(out);
+    if root.has_error() {
+        return Ok(None);
     }
+    // Declared paths with all their prefixes, and assigned constants.
+    let mut declared: HashSet<String> = HashSet::new();
+    let mut assigned: HashSet<String> = HashSet::new();
     // Top-level code runs on `Object`: a `def` or `include` there gives
     // every class a method or an ancestor.
     let top = At {
         owner: Some(Rc::new(Owner::Path("Object".into()))),
         class: false,
         role: Role::Body,
-        nest: Some(Rc::new(Vec::new())),
+        nest: Some(Nesting::default()),
         assigned: false,
     };
     let mut stack = vec![(root, top)];
@@ -342,7 +380,7 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
         let mut rebound = None;
         let add = |out: &mut Facts, fact: Fact| {
             if let Some(owner) = &at.owner {
-                out.facts.push(((**owner).clone(), fact));
+                out.facts.push((owner.clone(), fact));
             }
         };
         // Only a declaration's body, a plain assignment, a call without
@@ -377,18 +415,20 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                 let name = n.field(b"name");
                 let spelling = name.map_or_else(String::new, |name| text(name, src));
                 let compact = name.is_some_and(|name| name.ty() == b"scope_resolution");
-                let outer = at.nest.as_deref().map(Vec::as_slice);
+                let outer = at.nest.as_ref();
                 // A compact name such as `class Api::Client` inside another
                 // declaration may be nested or top level: unplaced.
-                let path = match (spelling.strip_prefix("::"), outer) {
+                let path = match (spelling.strip_prefix("::"), outer.map(Nesting::first)) {
                     (Some(absolute), _) => Some(absolute.to_owned()),
-                    (None, Some([])) => Some(spelling.clone()),
-                    (None, Some([cref, ..])) if !compact => Some(join(cref, &spelling)),
+                    (None, Some(None)) => Some(spelling.clone()),
+                    (None, Some(Some(cref))) if !compact => Some(join(cref, &spelling)),
                     _ => None,
                 };
-                // A path of more segments than this is unplaced, so its
-                // prefixes are never all stored.
-                let Some(path) = path.filter(|p| p.matches("::").count() < 64) else {
+                let Some(path) = path.filter(|p| {
+                    p.matches("::").count() < DEPTH
+                        && p.len() <= PATH_BYTES
+                        && outer.map_or(0, Nesting::depth) < DEPTH
+                }) else {
                     out.unplaced.push(leaf(&spelling).to_owned());
                     inner = At {
                         owner: None,
@@ -400,11 +440,14 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                     stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
                     continue;
                 };
+                // Stored once each; the set holds every prefix of what it
+                // holds, so the first known prefix ends the walk.
                 let mut known = Some(path.as_str());
-                while let Some(namespace) = known {
-                    out.namespaces.push(namespace.to_owned());
+                while let Some(namespace) = known.filter(|n| !declared.contains(*n)) {
+                    declared.insert(namespace.to_owned());
                     known = namespace.rsplit_once("::").map(|(parent, _)| parent);
                 }
+                let path: Rc<str> = path.into();
                 let fact = if module {
                     Fact::Module
                 } else {
@@ -416,17 +459,14 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                             .and_then(Result::ok)
                     }))
                 };
-                out.facts.push((Owner::Path(path.clone()), fact));
+                let owner = Rc::new(Owner::Path(path.clone()));
+                out.facts.push((owner.clone(), fact));
                 // A compact name opens only the declaration, not its scope.
-                let nest = outer.map(|outer| {
-                    let mut chain = vec![path.clone()];
-                    chain.extend(outer.iter().cloned());
-                    Rc::new(chain)
-                });
+                let nest = outer.map(|outer| outer.within(path));
                 // A declaration that may not run keeps none of its
                 // definitions plain.
                 inner = At {
-                    owner: Some(Rc::new(Owner::Path(path))),
+                    owner: Some(owner),
                     class: !module,
                     role: if at.role == Role::Body {
                         Role::Body
@@ -488,9 +528,9 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                     // `def Client.limit` replaces that class method.
                     match object.and_then(|o| written(o, src, at.nest.as_ref())) {
                         Some(Ok(w)) => {
-                            let owner = Owner::Constant(w);
+                            let owner = Rc::new(Owner::Constant(w));
                             out.facts.push((owner.clone(), Fact::Singleton(name, None)));
-                            inner.owner = Some(Rc::new(owner));
+                            inner.owner = Some(owner);
                             inner.class = false;
                             inner.role = Role::Class;
                         }
@@ -530,10 +570,17 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                 if let (Some(left), Some(nest)) = (left, &at.nest) {
                     if matches!(left.ty(), b"constant" | b"scope_resolution") {
                         let name = text(left, src);
-                        out.namespaces.push(match name.strip_prefix("::") {
+                        let path = match name.strip_prefix("::") {
                             Some(absolute) => absolute.to_owned(),
-                            None => join(nest.first().map_or("", String::as_str), &name),
-                        });
+                            None => join(nest.first().unwrap_or(""), &name),
+                        };
+                        // Unplaced when too long to keep, so lookup never
+                        // misses it.
+                        if path.len() > PATH_BYTES {
+                            out.unplaced.push(leaf(&name).to_owned());
+                        } else {
+                            assigned.insert(path);
+                        }
                     }
                 }
                 if let Some(left) = left {
@@ -603,7 +650,7 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                 match target {
                     Some(Ok(owner)) => out
                         .facts
-                        .extend(facts.into_iter().map(|f| ((*owner).clone(), f))),
+                        .extend(facts.into_iter().map(|f| (owner.clone(), f))),
                     Some(Err(name)) if !facts.is_empty() => out.unplaced.push(name),
                     _ => {}
                 }
@@ -640,13 +687,14 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
             stack.push((child, scope));
         }
     }
+    out.namespaces = declared.into_iter().chain(assigned).collect();
     out.namespaces.sort_unstable();
     out.namespaces.dedup();
     out.unplaced.sort_unstable();
     out.unplaced.dedup();
     out.calls.sort_unstable();
     out.calls.dedup();
-    Ok(out)
+    Ok(Some(out))
 }
 
 #[cfg(test)]
@@ -660,21 +708,27 @@ mod tests {
             content: src.into(),
             ..Default::default()
         };
-        facts(&file, None).unwrap()
+        facts(&file, None).unwrap().unwrap()
     }
 
     fn owned(src: &str, path: &str) -> Vec<Fact> {
         parsed(src)
             .facts
             .into_iter()
-            .filter(|(o, _)| *o == Owner::Path(path.into()))
+            .filter(|(o, _)| **o == Owner::Path(path.into()))
             .map(|(_, f)| f)
             .collect()
     }
 
+    // `nesting` innermost first.
     fn named(nesting: &[&str], spelling: &str) -> Written {
         Written {
-            nesting: nesting.iter().map(|n| n.to_string()).collect(),
+            nesting: nesting
+                .iter()
+                .rev()
+                .fold(Nesting::default(), |outer, path| {
+                    outer.within((*path).into())
+                }),
             spelling: spelling.into(),
         }
     }
@@ -700,7 +754,10 @@ mod tests {
             Owner::Constant(named(&[], "Client")),
             Fact::Singleton("cap".into(), None),
         );
-        assert!(parsed(src).facts.contains(&outside));
+        assert!(parsed(src)
+            .facts
+            .iter()
+            .any(|(o, f)| (&**o, f) == (&outside.0, &outside.1)));
     }
 
     #[test]
@@ -760,7 +817,11 @@ mod tests {
     fn calls_on_a_constant_are_facts_about_it() {
         let src = "C.include M\nC.define_method(:class) { Target }\nC.send(:extend, N)\nC.new\nC.limit\n\
                    class << C\n  def limit; end\nend\nmodule Api\n  C.singleton_class.prepend(W)\nend\n";
-        let found: Vec<_> = parsed(src).facts;
+        let found: Vec<_> = parsed(src)
+            .facts
+            .into_iter()
+            .map(|(o, f)| ((*o).clone(), f))
+            .collect();
         let top = Owner::Constant(named(&[], "C"));
         assert_eq!(
             found,
@@ -798,15 +859,19 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_with_errors_yields_only_its_constants() {
-        let src = "class A\n  def self.x; end\n  def y\n    Api::B.new\n  end\n  def (\nend\n";
-        let found = parsed(src);
-        assert_eq!(found.unplaced, ["A", "Api", "B"]);
-        assert!(found.facts.is_empty() && found.calls.is_empty());
+    fn a_tree_with_errors_is_not_read() {
+        let file = File {
+            path: "a.rb".into(),
+            language: "Ruby".into(),
+            content: b"class A\n  def self.x; end\n  def y\n    Api::B.new\n  end\n  def (\nend\n"
+                .to_vec(),
+            ..Default::default()
+        };
+        assert_eq!(facts(&file, None).unwrap(), None);
     }
 
     #[test]
-    fn a_file_that_is_not_utf8_yields_only_its_constants() {
+    fn a_file_that_is_not_utf8_is_not_read() {
         let file = File {
             path: "a.rb".into(),
             language: "Ruby".into(),
@@ -815,9 +880,7 @@ mod tests {
                     .to_vec(),
             ..Default::default()
         };
-        let found = facts(&file, None).unwrap();
-        assert_eq!(found.unplaced, ["A"]);
-        assert!(found.facts.is_empty() && found.calls.is_empty());
+        assert_eq!(facts(&file, None).unwrap(), None);
     }
 
     #[test]
@@ -839,5 +902,115 @@ mod tests {
         assert!(found.namespaces.is_empty() && found.facts.is_empty());
         let nested = "module A\n".repeat(70) + &"end\n".repeat(70);
         assert_eq!(parsed(&nested).namespaces.len(), 64);
+        // Absolute names keep each path short, but not the nesting; one
+        // inside an unplaced declaration starts a new nesting.
+        let absolute: String = (0..70).map(|i| format!("module ::A{i}\n")).collect();
+        let found = parsed(&(absolute + &"end\n".repeat(70)));
+        assert_eq!(found.namespaces.len(), 69);
+        assert_eq!(found.unplaced, ["A64"]);
+    }
+
+    #[test]
+    fn a_declaration_path_of_many_bytes_is_unplaced() {
+        let long = format!("A{}", "a".repeat(PATH_BYTES));
+        let found = parsed(&format!("class {long}\n  def self.x; end\nend\n"));
+        assert_eq!(found.unplaced, [long.as_str()]);
+        assert!(found.namespaces.is_empty() && found.facts.is_empty());
+        let assigned = parsed(&format!("{long} = 1\n"));
+        assert_eq!(assigned.unplaced, [long.as_str()]);
+        assert!(assigned.namespaces.is_empty());
+    }
+
+    fn shared<T: ?Sized>(rc: &Rc<T>, seen: &mut HashSet<usize>) -> bool {
+        seen.insert(Rc::as_ptr(rc) as *const u8 as usize)
+    }
+
+    fn path_bytes(path: &Rc<str>, seen: &mut HashSet<usize>) -> usize {
+        if shared(path, seen) {
+            path.len()
+        } else {
+            0
+        }
+    }
+
+    fn written_bytes(w: &Written, seen: &mut HashSet<usize>) -> usize {
+        let mut size = w.spelling.len();
+        let mut at = &w.nesting.0;
+        while let Some(link) = at.as_ref().filter(|l| shared(l, seen)) {
+            size += std::mem::size_of::<Link>() + path_bytes(&link.path, seen);
+            at = &link.outer.0;
+        }
+        size
+    }
+
+    // The bytes the facts hold, each shared path, owner and nesting link
+    // counted once.
+    fn stored(found: &Facts) -> usize {
+        let mut seen = HashSet::new();
+        let mut size = 0;
+        for (owner, fact) in &found.facts {
+            size += std::mem::size_of::<(Rc<Owner>, Fact)>();
+            if shared(owner, &mut seen) {
+                size += std::mem::size_of::<Owner>();
+                size += match &**owner {
+                    Owner::Path(path) => path_bytes(path, &mut seen),
+                    Owner::Constant(w) => written_bytes(w, &mut seen),
+                };
+            }
+            size += match fact {
+                Fact::Class(Some(Some(w))) | Fact::Mixin(Some(w)) => written_bytes(w, &mut seen),
+                Fact::Method(name)
+                | Fact::Singleton(name, _)
+                | Fact::Named(name)
+                | Fact::Macro(name) => name.len(),
+                _ => 0,
+            };
+        }
+        for (_, path, name) in &found.calls {
+            size += std::mem::size_of::<(usize, Rc<str>, String)>();
+            size += path_bytes(path, &mut seen) + name.len();
+        }
+        size + found
+            .namespaces
+            .iter()
+            .chain(&found.unplaced)
+            .map(String::len)
+            .sum::<usize>()
+    }
+
+    // 63 nested declarations with names of `name` bytes, then `k` times a
+    // call, a mixin, a constant receiver and a `self.class` call in an
+    // instance method of the innermost class.
+    fn deep(name: usize, k: usize) -> String {
+        let mut src = String::new();
+        for i in 0..62 {
+            src += &format!("module M{i:02}{}\n", "a".repeat(name - 3));
+        }
+        src += &format!("class C{}\n", "a".repeat(name - 1));
+        src += &"  x 1\n  include Mixed\n  Other.extend Mixed\n".repeat(k);
+        src += &format!("  def run\n{}  end\n", "    self.class.limit\n".repeat(k));
+        src + &"end\n".repeat(63)
+    }
+
+    #[test]
+    fn stored_size_grows_by_a_constant_per_line_at_any_depth() {
+        // Long names exceed the path limit and are unplaced; short ones
+        // keep all 63 levels placed, a path of about 1,000 bytes.
+        for name in [1000, 14] {
+            let size = |k| stored(&parsed(&deep(name, k)));
+            let (one, two, four) = (size(1000), size(2000), size(4000));
+            let per_line = (two - one) / 1000;
+            assert_eq!(four - two, 2 * (two - one), "name {name}");
+            assert!(per_line <= 256, "name {name}: {per_line} bytes per line");
+            assert!(
+                two <= 2 * one && four <= 2 * two,
+                "name {name}: {one}, {two}, {four}"
+            );
+        }
+        let placed = parsed(&deep(14, 1));
+        assert!(placed
+            .calls
+            .iter()
+            .any(|(_, path, _)| path.matches("::").count() == 62));
     }
 }

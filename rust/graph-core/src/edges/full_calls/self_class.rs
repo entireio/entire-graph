@@ -6,7 +6,8 @@
 //! defines no hook and makes no metaprogramming call. Anything else binds
 //! nothing, as before.
 use super::*;
-use crate::syntax::ruby_scopes::{self, join, leaf, Fact, Facts, Owner, Written, HOOKS};
+use crate::syntax::ruby_scopes::{self, join, leaf, Fact, Facts, Nesting, Owner, Written, HOOKS};
+use std::rc::Rc;
 
 /// Every fact about one class or module.
 #[derive(Default)]
@@ -65,7 +66,7 @@ pub(super) struct Classes<'a> {
     /// Facts of each file, until `finish` has every file's namespaces.
     pending: Vec<(&'a File, Facts)>,
     /// Lexical path to its class or module.
-    units: HashMap<String, Unit<'a>>,
+    units: HashMap<Rc<str>, Unit<'a>>,
     /// Facts written on a constant that names no single declaration, by
     /// the constant's name; they count for every declaration of that name.
     by_name: HashMap<String, Unit<'a>>,
@@ -77,21 +78,20 @@ pub(super) struct Classes<'a> {
     /// lookup before the lexical paths are resolved.
     ancestry: HashMap<String, Vec<Option<String>>>,
     /// Lexical paths of the declarations of each name.
-    leaves: HashMap<String, Vec<String>>,
+    leaves: HashMap<String, Vec<Rc<str>>>,
     /// Instance method ID to the (class path, name) it calls through
     /// `self.class`.
-    calls: HashMap<&'a str, Vec<(String, String)>>,
-    /// A Ruby file could not be parsed in time.
-    unparsed: bool,
+    calls: HashMap<&'a str, Vec<(Rc<str>, String)>>,
+    /// Ruby files whose content was read in full.
+    read: usize,
 }
 
 /// The classes every class inherits from, and the module they include.
 const ROOTS: &[&str] = &["Object", "BasicObject", "Kernel"];
 
 impl<'a> Classes<'a> {
-    /// Reads one file's facts. A file that cannot be parsed in time may
-    /// name any class from outside its body, so no class can be checked
-    /// against the allow-list and nothing binds; the failure is recorded.
+    /// Reads one file's facts, counting it when it is read in full. A
+    /// parse that does not finish in time is recorded as a failure.
     pub(super) fn collect(
         &mut self,
         file: &'a File,
@@ -99,31 +99,37 @@ impl<'a> Classes<'a> {
         failures: &mut Vec<Diagnostic>,
     ) {
         match ruby_scopes::facts(file, budget) {
-            Ok(facts) => self.pending.push((file, facts)),
+            Ok(Some(facts)) => {
+                self.read += 1;
+                self.pending.push((file, facts));
+            }
+            Ok(None) => {}
             Err(mut d) => {
                 d.effect_on_semantic_completeness =
                     "relation-phase scope parse failed; Ruby self.class calls get no edge".into();
                 failures.push(d);
-                self.unparsed = true;
             }
         }
     }
 
-    /// Places every fact once all files are collected.
-    pub(super) fn finish(&mut self) {
-        let pending = std::mem::take(&mut self.pending);
-        if self.unparsed {
+    /// Places every fact once all files are collected. A Ruby file not
+    /// read in full, for whatever reason, may reopen or change any class,
+    /// so unless all `ruby_files` of the inventory were read no class can
+    /// be checked against the allow-list and nothing binds.
+    pub(super) fn finish(&mut self, ruby_files: usize) {
+        let mut pending = std::mem::take(&mut self.pending);
+        if self.read != ruby_files {
             return;
         }
-        for (_, facts) in &pending {
-            self.known.extend(facts.namespaces.iter().cloned());
-            self.unplaced.extend(facts.unplaced.iter().cloned());
+        for (_, facts) in &mut pending {
+            self.known.extend(facts.namespaces.drain(..));
+            self.unplaced.extend(facts.unplaced.drain(..));
             for (owner, fact) in &facts.facts {
-                let name = match owner {
+                let name = match &**owner {
                     Owner::Path(path) => leaf(path),
                     Owner::Constant(w) => leaf(&w.spelling),
                 };
-                if let (Owner::Path(path), Fact::Class(_) | Fact::Module) = (owner, fact) {
+                if let (Owner::Path(path), Fact::Class(_) | Fact::Module) = (&**owner, fact) {
                     let paths = self.leaves.entry(name.to_owned()).or_default();
                     paths.push(path.clone());
                 }
@@ -141,10 +147,10 @@ impl<'a> Classes<'a> {
                 .map(|s| (s.source_start_byte, s))
                 .collect();
             for (owner, fact) in &facts.facts {
-                let unit = match owner {
+                let unit = match &**owner {
                     Owner::Path(path) => self.units.entry(path.clone()).or_default(),
                     Owner::Constant(w) => match self.lookup(&w.nesting, &w.spelling) {
-                        Some(path) => self.units.entry(path).or_default(),
+                        Some(path) => self.units.entry(path.into()).or_default(),
                         None => self
                             .by_name
                             .entry(leaf(&w.spelling).to_owned())
@@ -165,7 +171,7 @@ impl<'a> Classes<'a> {
     /// Ruby's constant lookup: the first enclosing namespace, innermost
     /// first, that knows the first segment, else the top level, which the
     /// innermost namespace's ancestors may hide. `None` when unsure.
-    fn lookup(&self, nesting: &[String], spelling: &str) -> Option<String> {
+    fn lookup(&self, nesting: &Nesting, spelling: &str) -> Option<String> {
         if self.unplaced.contains(leaf(spelling)) {
             return None;
         }
@@ -217,7 +223,7 @@ impl<'a> Classes<'a> {
     fn unit_path(&self, written: &Option<Written>) -> Option<&str> {
         let w = written.as_ref()?;
         let path = self.lookup(&w.nesting, &w.spelling)?;
-        self.units.get_key_value(&path).map(|(p, _)| p.as_str())
+        self.units.get_key_value(path.as_str()).map(|(p, _)| &**p)
     }
 
     /// The superclass every reopening that writes one agrees on.
@@ -413,11 +419,15 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        let mut inv = Inventory {
+        let inv = Inventory {
             files,
             full: true,
             ..Default::default()
         };
+        edges_of(inv, clean)
+    }
+
+    fn edges_of(mut inv: Inventory, clean: bool) -> Vec<(String, String, f64, String)> {
         crate::populate_with_options(&mut inv, 1, false);
         assert!(!clean || inv.failures.is_empty(), "{:?}", inv.failures);
         let line = |id: &str| {
@@ -863,7 +873,7 @@ end
             for (file, budget) in inv.files.iter().zip(budgets) {
                 classes.collect(file, *budget, &mut failures);
             }
-            classes.finish();
+            classes.finish(budgets.len());
             (classes.calls.len(), failures)
         };
         let (bound, failures) = classes(&[None]);
@@ -883,6 +893,97 @@ end
                 .contains("Ruby self.class calls get no edge"),
             "{failure:?}"
         );
+    }
+
+    // The `.limit` targets of `Other.run` in `a.rb` and the codes the
+    // inventory gives `b.rb`, both read as files of a repository.
+    fn read_as_files(a: &str, b: &[u8]) -> (Vec<String>, Vec<String>) {
+        let inv = crate::inventory::fixture_bytes(&[("a.rb", a.as_bytes()), ("b.rb", b)]);
+        let codes = inv
+            .files
+            .iter()
+            .filter(|f| f.path == "b.rb" && f.skip)
+            .flat_map(|f| f.failures.iter().map(|d| d.code.clone()))
+            .collect();
+        let edges = edges_of(inv, false);
+        let found = targets(&edges, "Other.run")
+            .into_iter()
+            .filter(|t| t.contains(".limit:"))
+            .collect();
+        (found, codes)
+    }
+
+    #[test]
+    fn a_ruby_file_the_inventory_skips_binds_none() {
+        let minified = |code: &str| format!("{code}\nX = '{}'\n", "a".repeat(8000)).into_bytes();
+        let too_large =
+            |code: &str| format!("{code}\n{}", "# padding\n".repeat(420_000)).into_bytes();
+        let misencoded = |code: &str| {
+            // A UTF-16 byte-order mark before an odd number of bytes.
+            let mut bytes = vec![0xFF, 0xFE];
+            bytes.extend(code.as_bytes());
+            if bytes.len() % 2 == 1 {
+                bytes.push(b'\n');
+            }
+            bytes.push(b'\n');
+            bytes
+        };
+        let unrelated = "class Unrelated\nend\n";
+        // Each skip kind, with the change the skipped file makes.
+        let cases: [(&str, String, &str, &dyn Fn(&str) -> Vec<u8>); 3] = [
+            (
+                "E_MINIFIED",
+                other(""),
+                "class Other\n  def class\n    Object\n  end\nend\n",
+                &minified,
+            ),
+            (
+                "E_FILE_TOO_LARGE",
+                other(""),
+                "class Other\n  def self.limit\n    2\n  end\nend\n",
+                &too_large,
+            ),
+            (
+                "E_UNSUPPORTED_ENCODING",
+                sub(""),
+                "class Other\n  prepend Module.new\nend\n",
+                &misencoded,
+            ),
+        ];
+        for (code, a, change, skipped) in cases {
+            // Read in full, the change leaves no edge, and an unrelated
+            // file leaves the edge.
+            assert_eq!(
+                read_as_files(&a, change.as_bytes()),
+                (vec![], vec![]),
+                "{code}"
+            );
+            let (found, codes) = read_as_files(&a, unrelated.as_bytes());
+            assert_eq!((found.len(), codes.len()), (1, 0), "{code}");
+            // Skipped, neither file's content counts and nothing binds.
+            for b in [change, unrelated] {
+                assert_eq!(
+                    read_as_files(&a, &skipped(b)),
+                    (vec![], vec![code.to_owned()]),
+                    "{code}: {b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_ruby_file_not_read_in_full_binds_none() {
+        let a = other("");
+        // A parse error, and UTF-8 with a stray byte, kept as it is.
+        for b in [
+            &b"class Unrelated\n  def (\nend\n"[..],
+            b"# caf\xC3\xA9 \xC3\xA9 \xE9\nclass Unrelated\nend\n",
+        ] {
+            let inv = crate::inventory::fixture_bytes(&[("a.rb", a.as_bytes()), ("b.rb", b)]);
+            assert!(inv.files.iter().all(|f| !f.skip));
+            let edges = edges_of(inv, false);
+            assert!(targets(&edges, "Other.run").is_empty(), "{b:?}: {edges:?}");
+        }
     }
 
     #[test]

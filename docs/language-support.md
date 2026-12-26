@@ -208,6 +208,14 @@ The repository's superclasses above the defining class, reopenings of
 `class` or a hook either. A module from outside the repository, such as
 `include Comparable`, leaves the call unbound.
 
+Any Ruby file the analysis does not read in full leaves every `self.class`
+call in the repository unbound, since it may reopen or change any class:
+a file skipped as minified, too large or in an undecodable encoding, one that
+does not parse within the time budget, one with a syntax error, and one that
+is not valid UTF-8. A class or module whose lexical path is longer than 1,024
+bytes, has more than 64 segments, or is nested in 64 or more declarations
+cannot be placed, which leaves calls in every class of that name unbound.
+
 Stated limits: a class-body macro the repository does not define, such as
 `has_many` or `validates`, is taken to define no class method; a superclass
 outside the repository above the defining class is not checked; a change made
