@@ -2,6 +2,7 @@
 //! read from its syntax tree, so a call such as `Square.make 1`, or `make 1`
 //! after `open Square`, binds to the module that is in scope.
 use super::*;
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// What an OCaml implementation's syntax tree says about its own modules.
@@ -28,6 +29,112 @@ pub(crate) struct Modules {
     /// Every first-class module unpacked with `(val e : S)`: its `val`
     /// binds no name.
     pub packed: Vec<Range<usize>>,
+    /// The declared modules of each name, the `open` and `include` items
+    /// of each declared module's structure (None for the file's own), and
+    /// the binders of each name and those that may bind any, so no lookup
+    /// reads every item of the file.
+    pub named: HashMap<String, Vec<usize>>,
+    pub opens_of: HashMap<Option<usize>, Vec<usize>>,
+    binders_named: HashMap<String, Vec<usize>>,
+    binders_any: Vec<usize>,
+    /// The declared modules, the local opens' scopes and the structures,
+    /// each as they nest.
+    pub nested_declared: Nesting,
+    pub nested_opens: Nesting,
+    nested_structures: Nesting,
+}
+
+/// Ranges that nest or lie apart, as the nodes of a syntax tree do, sorted
+/// by start, each with the nearest range that holds it. The innermost
+/// range that holds a place is the last one that starts at or before it
+/// and ends after it, found in the tree of the ranges' greatest ends; the
+/// ranges that hold that one hold the place too.
+#[derive(Default)]
+pub(crate) struct Nesting {
+    /// Each range's start and end, its index among the ranges given and
+    /// the place here of the nearest range that holds it.
+    ranges: Vec<(usize, usize, usize, Option<usize>)>,
+    /// The greatest end of each run of ranges, the whole at 1, then each
+    /// half, down to each range from `size` on.
+    ends: Vec<usize>,
+    size: usize,
+}
+
+impl Nesting {
+    fn new<'r>(ranges: impl Iterator<Item = &'r Range<usize>>) -> Self {
+        let mut ranges: Vec<_> = (ranges.enumerate())
+            .map(|(i, r)| (r.start, r.end, i, None))
+            .collect();
+        ranges.sort_by_key(|&(start, end, i, _)| (start, std::cmp::Reverse(end), i));
+        let mut holders: Vec<usize> = Vec::new();
+        for k in 0..ranges.len() {
+            let end = ranges[k].1;
+            while holders.last().is_some_and(|&j| ranges[j].1 < end) {
+                holders.pop();
+            }
+            ranges[k].3 = holders.last().copied();
+            holders.push(k);
+        }
+        let size = ranges.len().next_power_of_two();
+        let mut ends = vec![0; 2 * size];
+        for (k, r) in ranges.iter().enumerate() {
+            ends[size + k] = r.1;
+        }
+        for k in (1..size).rev() {
+            ends[k] = ends[2 * k].max(ends[2 * k + 1]);
+        }
+        Nesting { ranges, ends, size }
+    }
+
+    /// The last of the first `before` ranges that ends after `at`.
+    fn last_ending_after(&self, before: usize, at: usize) -> Option<usize> {
+        // From the leaf before `before`, up while a node is a left child
+        // or its run ends by `at`, then down to the last leaf that does
+        // not: a walk of twice the tree's height.
+        if before == 0 {
+            return None;
+        }
+        let mut k = self.size + before - 1;
+        loop {
+            if self.ends[k] > at {
+                while k < self.size {
+                    k = if self.ends[2 * k + 1] > at {
+                        2 * k + 1
+                    } else {
+                        2 * k
+                    };
+                }
+                return Some(k - self.size);
+            }
+            // The run before this node: its left sibling, or the left
+            // sibling of the nearest ancestor that is a right child.
+            while k % 2 == 0 {
+                k /= 2;
+                if k <= 1 {
+                    return None;
+                }
+            }
+            k -= 1;
+        }
+    }
+
+    /// The ranges that hold `at`, the nearest first, by their index among
+    /// the ranges given. None when more than `limit` do, so a deep nesting
+    /// cannot make every lookup walk it.
+    pub fn holding(&self, at: usize, limit: usize) -> Option<Vec<usize>> {
+        let before = self.ranges.partition_point(|r| r.0 <= at);
+        let mut next = self.last_ending_after(before, at);
+        let mut out = Vec::new();
+        while let Some(k) = next {
+            if out.len() == limit {
+                return None;
+            }
+            let (_, _, i, holder) = self.ranges[k];
+            out.push(i);
+            next = holder;
+        }
+        Some(out)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -109,11 +216,25 @@ pub(crate) struct Open {
     pub owner: Option<usize>,
 }
 
+/// How deep one lookup goes: how many module paths it follows inside
+/// another, so a long chain of aliases cannot exhaust the stack, and how
+/// many nested ranges it walks to find those that hold a place, so a deep
+/// nesting is not walked once per lookup. Beyond, it cannot tell.
+pub(crate) const NESTING: usize = 64;
+
 impl Modules {
     /// Whether a structure inside a local open whose scope starts at
     /// `after` holds code at `at`, so its items come before the open.
+    /// Structures nested too deep to tell count as one.
     pub fn shielded(&self, after: usize, at: usize) -> bool {
-        (self.structures.iter()).any(|r| r.start >= after && r.start < at && r.end > at)
+        let Some(holders) = self.nested_structures.holding(at, NESTING) else {
+            return true;
+        };
+        // The nearest structure that starts before the code decides: the
+        // others start before it.
+        (holders.into_iter().map(|i| &self.structures[i]))
+            .find(|r| r.start < at)
+            .is_some_and(|r| r.start >= after)
     }
 
     /// The binders of a kind in effect at `at` that start at or after
@@ -125,12 +246,10 @@ impl Modules {
         after: usize,
         at: usize,
     ) -> impl Iterator<Item = &'s Binder> {
-        self.binders.iter().filter(move |b| {
-            b.kind == kind
-                && b.name.as_deref().is_none_or(|n| n == name)
-                && b.scope.start >= after
-                && b.scope.contains(&at)
-        })
+        let named = self.binders_named.get(name).into_iter().flatten();
+        (self.binders_any.iter().chain(named))
+            .map(|&i| &self.binders[i])
+            .filter(move |b| b.kind == kind && b.scope.start >= after && b.scope.contains(&at))
     }
 
     /// Whether a binder other than an item or a local open, from `after`
@@ -253,10 +372,13 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
     };
     // The packed module patterns a binding form gives a span.
     let mut spanned = std::collections::HashSet::new();
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
+    // Each node with its parent: asking a node for its parent walks down
+    // from the root, which a deep nesting makes costly.
+    let mut stack = vec![(root, None::<Node>)];
+    while let Some((n, parent)) = stack.pop() {
         let children = n.children();
-        for (pattern, scope, values) in super::call_sites::ocaml::patterns(n, &children) {
+        for (pattern, scope, values) in super::call_sites::ocaml::patterns(n, || parent, &children)
+        {
             if values {
                 let mut names = Vec::new();
                 super::call_sites::ocaml::bind(pattern, src, scope.clone(), &mut names);
@@ -280,24 +402,20 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
         match n.ty() {
             b"open_module" | b"include_module"
                 if !bound.contains(&n.start())
-                    && !n.parent().is_some_and(|p| {
+                    && !parent.is_some_and(|p| {
                         matches!(
                             p.ty(),
                             b"let_open_expression" | b"let_open_class_expression"
                         )
                     }) =>
             {
-                module(
-                    &mut out,
-                    None,
-                    n.start()..n.parent().map_or(n.end(), Node::end),
-                );
+                module(&mut out, None, n.start()..parent.map_or(n.end(), Node::end));
             }
             // A generative functor's `()` binds no name.
             b"module_parameter" => {
                 let name = children.iter().find(|c| c.ty() == b"module_name");
                 if let Some(&name) = name {
-                    let scope = n.end()..n.parent().map_or(n.end(), Node::end);
+                    let scope = n.end()..parent.map_or(n.end(), Node::end);
                     module(&mut out, Some(text(name)), scope);
                 }
             }
@@ -348,9 +466,24 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             b"packed_module" => out.packed.push(n.start()..n.end()),
             _ => {}
         }
-        stack.extend(children);
+        stack.extend(children.into_iter().map(|c| (c, Some(n))));
     }
     out.opens.sort_by_key(|o| o.range.start);
+    for (i, m) in out.declared.iter().enumerate() {
+        out.named.entry(m.name.clone()).or_default().push(i);
+    }
+    for (i, o) in out.opens.iter().enumerate() {
+        out.opens_of.entry(o.owner).or_default().push(i);
+    }
+    for (i, b) in out.binders.iter().enumerate() {
+        match &b.name {
+            Some(name) => out.binders_named.entry(name.clone()).or_default().push(i),
+            None => out.binders_any.push(i),
+        }
+    }
+    out.nested_declared = Nesting::new(out.declared.iter().map(|m| &m.range));
+    out.nested_opens = Nesting::new(out.local_opens.iter().map(|o| &o.scope));
+    out.nested_structures = Nesting::new(out.structures.iter());
     Some(out)
 }
 

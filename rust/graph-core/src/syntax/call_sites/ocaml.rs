@@ -26,20 +26,23 @@ pub(in crate::syntax) fn opened_scope(n: Node) -> Option<Range<usize>> {
 /// loop body. A `let` of the file or of a structure binds from the end of
 /// the item to the end of the structure; its value names are symbols, not
 /// local values, as is the first member of a recursive group there.
+/// `parent` gives the node's parent, asked only for a binding form.
 pub(in crate::syntax) fn patterns(
     node: Node,
+    parent: impl Fn() -> Option<Node>,
     children: &[Node],
 ) -> Vec<(Node, Range<usize>, bool)> {
     let mut out = Vec::new();
     match node.ty() {
         b"value_definition" => {
-            let local = node.parent().filter(|p| p.ty() == b"let_expression");
+            let parent = parent();
+            let local = parent.filter(|p| p.ty() == b"let_expression");
             let recursive = node.all_children().iter().any(|n| n.ty() == b"rec");
             let scope = match (local, recursive) {
                 (Some(local), false) => node.end()..local.end(),
                 (Some(local), true) => node.start()..local.end(),
                 (None, true) => node.start()..node.end(),
-                (None, false) => node.end()..node.parent().map_or(node.end(), Node::end),
+                (None, false) => node.end()..parent.map_or(node.end(), Node::end),
             };
             let members = children.iter().filter(|n| n.ty() == b"let_binding");
             for (i, binding) in members.enumerate() {
@@ -50,7 +53,7 @@ pub(in crate::syntax) fn patterns(
             }
         }
         b"parameter" => {
-            if let Some(owner) = node.parent() {
+            if let Some(owner) = parent() {
                 let scope = node.end()..owner.end();
                 match node.field(b"pattern") {
                     Some(pattern) => out.push((pattern, scope, true)),
@@ -120,7 +123,7 @@ pub(super) fn exclude<'a>(
     if let Some(scope) = opened_scope(node) {
         bindings.push((b"", scope.start, scope.end));
     }
-    for (pattern, scope, values) in patterns(node, children) {
+    for (pattern, scope, values) in patterns(node, || node.parent(), children) {
         if values {
             bind(pattern, src, scope, bindings);
         }

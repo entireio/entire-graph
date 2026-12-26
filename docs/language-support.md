@@ -252,7 +252,12 @@ Some calls get no `CALLS` edge:
 - bare calls that reach an open, item or local, whose module may provide the
   name: a module outside the repository (`List.(map f xs)`), a functor
   parameter, a module whose own binding a later `include` may replace, or an
-  open of a module expression other than a path, such as `open Make (Arg)`.
+  open of a module expression other than a path, such as `open Make (Arg)`
+- calls in code held by more than 64 nested local opens or 64 nested
+  modules, and calls whose qualifier passes through more than 64 module
+  paths that are each resolved inside another; the rest of the file still
+  binds. A chain of `include` items, aliases or functor applications of any
+  length declared one after the other is followed to its end.
 
 A module's members are decided in item order, the latest first: a binding
 after an `include` whose contents are unknown, such as `include Set.Make
