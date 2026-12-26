@@ -685,6 +685,7 @@ pub(crate) fn resolve_masked_with_sites(
             source: f,
             lexical: Default::default(),
             csharp_bases: Default::default(),
+            csharp_verbatim: Default::default(),
             objc: Default::default(),
             dart_locals: Default::default(),
             php_included: if f.language == "PHP" {
@@ -1229,8 +1230,11 @@ struct Calls<'a> {
     lexical:
         std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
     // The direct bases of C# types by full path, resolved on first use,
-    // and whether one of them could not be resolved.
-    csharp_bases: std::cell::RefCell<HashMap<String, std::rc::Rc<(Vec<String>, bool)>>>,
+    // whether one of them could not be resolved, and whether resolving
+    // them met a name written verbatim.
+    csharp_bases: std::cell::RefCell<HashMap<String, std::rc::Rc<(Vec<String>, bool, bool)>>>,
+    // Whether the C# type-path lookup under way met a name written verbatim.
+    csharp_verbatim: std::cell::Cell<bool>,
     python_stars: std::cell::OnceCell<full_calls::PythonStars>,
     js_scripts:
         &'a std::cell::RefCell<HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>>,

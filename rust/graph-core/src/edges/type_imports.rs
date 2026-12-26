@@ -13,8 +13,16 @@ pub(super) struct Index<'a> {
     csharp_types: HashSet<String>,
     // Every namespace a C# file declares, with its parents.
     csharp_namespaces: HashSet<String>,
-    // Whether some C# file holds a `global using` directive.
+    // Read from the syntax trees of the C# files: whether one holds a
+    // `global using` directive, and whether one such directive spells a name
+    // verbatim; the namespaces declared with a verbatim segment, and the
+    // files that declare one, cannot be read, or declare a namespace the
+    // directive scanner reads differently, whose type paths may lack their
+    // namespace.
     csharp_global_usings: bool,
+    csharp_global_verbatim: bool,
+    csharp_verbatim_namespaces: HashSet<String>,
+    csharp_verbatim_files: HashSet<&'a str>,
 }
 
 struct PythonModule<'a> {
@@ -51,20 +59,6 @@ struct Scope {
     // Each target is kept with its directive text for IMPORTS evidence.
     csharp_static: Vec<(String, String)>,
     csharp_aliases: HashMap<String, (String, String)>,
-    // C#: whether a `global using` directive sits in this scope; it applies
-    // to every file, which no other scope records.
-    csharp_global: bool,
-}
-
-/// One C# namespace declaration, or the compilation unit, around a
-/// position: its namespace, the target of its using alias of the name
-/// looked up, the namespaces its `using` directives open and the types its
-/// `using static` directives import.
-pub(super) struct CsharpLevel<'s> {
-    pub(super) namespace: &'s str,
-    pub(super) alias: Option<&'s str>,
-    pub(super) opened: Vec<&'s str>,
-    pub(super) statics: Vec<&'s str>,
 }
 
 pub(super) enum Choice<'a> {
@@ -304,13 +298,6 @@ impl Scope {
                             scopes[index].php_imports(raw);
                         } else {
                             scopes[index].csharp_using(raw);
-                            // `global using` is the keyword `global` before
-                            // the directive.
-                            let before = text[..at].trim_end();
-                            scopes[index].csharp_global |= before.ends_with("global")
-                                && !before[..before.len() - "global".len()].ends_with(|c: char| {
-                                    c.is_alphanumeric() || c == '_' || c == '@'
-                                });
                         }
                     }
                 } else if &c[0] == "{" {
@@ -731,25 +718,6 @@ impl<'a> Index<'a> {
             .flat_map(|s| s.csharp_static.iter().map(|(target, _)| target.as_str()))
     }
 
-    /// C#: each namespace declaration around `at`, innermost first (the
-    /// compilation unit last), with the directives it holds for `name`.
-    pub(super) fn csharp_levels<'s>(
-        &'s self,
-        path: &str,
-        at: usize,
-        name: &'s str,
-    ) -> impl Iterator<Item = CsharpLevel<'s>> {
-        self.csharp_scopes(path, at).map(move |s| CsharpLevel {
-            namespace: s.namespace.as_str(),
-            alias: s
-                .csharp_aliases
-                .get(name)
-                .map(|(target, _)| target.as_str()),
-            opened: s.opened.iter().map(String::as_str).collect(),
-            statics: s.csharp_static.iter().map(|(t, _)| t.as_str()).collect(),
-        })
-    }
-
     /// Where a top-level Kotlin declaration `name` in `package` is visible
     /// from the file at `path`: 0 imported by name, 1 the file's own
     /// package, 2 a star import; `None` when it is not visible there.
@@ -892,15 +860,105 @@ impl<'a> Index<'a> {
         if csharp {
             this.csharp_types = this.names.values().cloned().collect();
             this.csharp_namespaces = namespaces;
-            this.csharp_global_usings = this.scopes.values().flatten().any(|s| s.csharp_global);
+            // Only the full profile's call resolution reads them.
+            if inv.full {
+                this.read_csharp_trees(inv);
+            }
         }
         this
     }
 
-    /// C#: whether some file holds a `global using` directive, which this
-    /// index reads only for its own file.
+    // The facts of the C# files that only their syntax trees tell. A file
+    // without the word `global` or an `@`, and with no more occurrences of
+    // the word `namespace` than the directive scanner read declarations,
+    // can hold neither a `global using`, nor a verbatim name, nor a
+    // namespace declaration the scanner missed, so only the others are
+    // parsed.
+    fn read_csharp_trees(&mut self, inv: &'a Inventory) {
+        for file in inv.files.iter().filter(|f| f.language == "C#") {
+            let content = &file.content;
+            let text: HashSet<&str> = self
+                .scopes
+                .get(file.path.as_str())
+                .into_iter()
+                .flatten()
+                .map(|s| s.namespace.as_str())
+                .filter(|n| !n.is_empty())
+                .collect();
+            let words = content.windows(9).filter(|w| *w == b"namespace").count();
+            if !content.contains(&b'@')
+                && !content.windows(6).any(|w| w == b"global")
+                && words <= text.len()
+            {
+                continue;
+            }
+            let Ok(levels) = crate::syntax::file_using_levels(file, inv.scope_timeout.as_ref())
+            else {
+                // Unread: it may hold a `global using`, and its type paths
+                // may lack their namespace.
+                self.csharp_global_usings = true;
+                self.csharp_verbatim_files.insert(&file.path);
+                continue;
+            };
+            // A namespace the scanner read differently leaves the file's type
+            // paths without their namespace.
+            let tree: HashSet<&str> = levels
+                .iter()
+                .map(|l| l.namespace.as_str())
+                .filter(|n| !n.is_empty())
+                .collect();
+            if tree != text {
+                self.csharp_verbatim_files.insert(&file.path);
+            }
+            for level in &levels {
+                let globals = level.directives.iter().filter(|d| d.global);
+                for directive in globals {
+                    self.csharp_global_usings = true;
+                    self.csharp_global_verbatim |= directive.verbatim;
+                }
+                if level.verbatim_namespace || level.unreadable {
+                    self.csharp_verbatim_files.insert(&file.path);
+                }
+                if level.verbatim_namespace {
+                    // The namespace and each parent the declaration names.
+                    let mut namespace = level.namespace.as_str();
+                    while !namespace.is_empty()
+                        && self.csharp_verbatim_namespaces.insert(namespace.to_owned())
+                    {
+                        namespace = namespace.rsplit_once('.').map_or("", |(parent, _)| parent);
+                    }
+                }
+            }
+        }
+    }
+
+    /// C#: whether some file holds a `global using` directive, read from
+    /// the syntax trees.
     pub(super) fn csharp_global_usings(&self) -> bool {
         self.csharp_global_usings
+    }
+
+    /// C#: whether a `global using` directive spells a name verbatim.
+    pub(super) fn csharp_global_verbatim(&self) -> bool {
+        self.csharp_global_verbatim
+    }
+
+    /// C#: whether a namespace declaration with a verbatim segment declares
+    /// the namespace `path`.
+    pub(super) fn csharp_verbatim_namespace(&self, path: &str) -> bool {
+        self.csharp_verbatim_namespaces.contains(path)
+    }
+
+    /// C#: whether the file at `path` declares a namespace with a verbatim
+    /// segment or one the directive scanner reads differently, or cannot be
+    /// read whole, so its type paths may lack their namespace.
+    pub(super) fn csharp_verbatim_file(&self, path: &str) -> bool {
+        self.csharp_verbatim_files.contains(path)
+    }
+
+    /// C#: whether `path` is the full path of a type, as written.
+    pub(super) fn csharp_type(&self, path: &str) -> bool {
+        self.csharp_types.contains(path)
     }
 
     /// C#: whether some file declares the namespace `path`.

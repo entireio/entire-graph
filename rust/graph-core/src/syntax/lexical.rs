@@ -6,9 +6,9 @@
 //! with the span each declaration is visible in, and the enclosing types and
 //! inline modules, so the import passes can ask whether a nearer scope
 //! declares a name before they bind it through an import.
-use super::csharp_paths::{csharp_keyword, csharp_name, same_name};
+use super::csharp_paths::{csharp_keyword, csharp_name, csharp_verbatim, same_name, UsingLevel};
 use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// A type (C#) or an inline module (Rust) that encloses code.
@@ -108,6 +108,12 @@ pub(crate) struct Scopes {
     methods: Vec<(Range<usize>, JavaModifiers)>,
     /// C#: the receiver chain of a dotted call, by its last segment's start.
     receiver_chains: HashMap<usize, ReceiverChain>,
+    /// C#: the namespace declarations and the compilation unit with their
+    /// `using` directives, outermost first.
+    usings: Vec<UsingLevel>,
+    /// C#: every name a declaration in the file spells verbatim, without
+    /// its `@`.
+    verbatim: HashSet<String>,
 }
 
 /// The receiver chain of a C# call, as `Outer.Inner` in `Outer.Inner.Ping()`.
@@ -118,6 +124,8 @@ pub(crate) struct ReceiverChain {
     pub(crate) global: bool,
     /// The names of the segments, root first, without a verbatim `@`.
     pub(crate) segments: Vec<String>,
+    /// Whether a segment is written verbatim, as `@Foo`.
+    pub(crate) verbatim: bool,
 }
 
 /// Whether a Java method is declared `static` and whether `private`.
@@ -200,6 +208,29 @@ impl Scopes {
             .all(|c| c.glob_super)
     }
 
+    /// C#: the namespace declarations around `at` and the compilation
+    /// unit, innermost first, with their `using` directives.
+    pub(crate) fn using_levels(&self, at: usize) -> impl Iterator<Item = &UsingLevel> {
+        self.usings
+            .iter()
+            .rev()
+            .filter(move |l| l.span.contains(&at))
+    }
+
+    /// C#: whether a `using` directive or a namespace name of the file
+    /// spells a name verbatim.
+    pub(crate) fn verbatim_usings(&self) -> bool {
+        self.usings
+            .iter()
+            .any(|l| l.verbatim_namespace || l.directives.iter().any(|d| d.verbatim))
+    }
+
+    /// C#: whether a declaration in the file spells `name` verbatim.
+    pub(crate) fn declares_verbatim(&self, name: &str) -> bool {
+        self.verbatim
+            .contains(name.strip_prefix('@').unwrap_or(name))
+    }
+
     /// The type declared by name at a symbol's position in this file.
     pub(crate) fn container(&self, name: &str, at: usize) -> Option<&Container> {
         self.enclosing(at)
@@ -269,6 +300,9 @@ pub(crate) fn scopes(
         for c in n.children().into_iter().rev() {
             pending.push((c, inner.clone()));
         }
+    }
+    if csharp {
+        out.usings = super::csharp_paths::using_levels(root, source);
     }
     Ok(out)
 }
@@ -432,8 +466,13 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
     let ty = n.ty();
     // A verbatim identifier `@x` names the same variable as `x`.
     let name = |n: Node| csharp_name(n, source).unwrap_or_default().to_owned();
+    // The names declared below that are spelled verbatim.
+    let mut verbatim = Vec::new();
     let mut declare = |scope: Range<usize>, node: Option<Node>| {
         if let Some(node) = node {
+            if csharp_verbatim(node, source) {
+                verbatim.push(name(node));
+            }
             out.decls.push((scope, name(node)));
         }
     };
@@ -522,6 +561,23 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
             } else {
                 vec![]
             };
+            // The names this declaration declares, spelled verbatim.
+            let declared = n
+                .children()
+                .into_iter()
+                .filter(|c| c.ty() == b"declaration_list")
+                .flat_map(|list| list.children())
+                .flat_map(csharp_member_names)
+                .chain(
+                    n.children()
+                        .into_iter()
+                        .filter(|c| c.ty() == b"parameter_list")
+                        .flat_map(|list| list.children())
+                        .filter_map(name_of),
+                )
+                .chain(name_of(n));
+            out.verbatim
+                .extend(declared.filter(|d| csharp_verbatim(*d, source)).map(name));
             if let Some(type_name) = name_of(n) {
                 out.containers.push(Container {
                     span: span.clone(),
@@ -560,6 +616,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
     if ty == b"foreach_statement" {
         declare(span.clone(), n.field(b"left"));
     }
+    out.verbatim.extend(verbatim);
     // A `set`, `init`, `add` or `remove` accessor, of a property, an
     // indexer or an event, declares its implicit `value` parameter.
     if ty == b"accessor_declaration"

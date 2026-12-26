@@ -14,6 +14,7 @@
 //! such as `@global` spells a name, never the keyword.
 use super::*;
 use lexical::ReceiverChain;
+use std::ops::Range;
 
 /// The contextual keywords the receiver chains and the lexical scopes test
 /// for: `global` in `global::N`, which the grammar parses as an
@@ -77,6 +78,12 @@ pub(crate) fn csharp_keyword(n: Node) -> Option<&'static str> {
     }
 }
 
+/// Whether `n`, an identifier or another name token, is written verbatim,
+/// as `@Foo`.
+pub(crate) fn csharp_verbatim(n: Node, src: &str) -> bool {
+    verbatim(n, src)
+}
+
 // Whether `n`, an identifier or another name token such as a lambda's
 // implicit parameter, is verbatim. The `@` is part of the identifier token,
 // which the grammar hides, so it is read at the node's first byte; an
@@ -103,6 +110,7 @@ pub(super) fn receiver_chain(n: Node, src: &str) -> Option<(usize, ReceiverChain
         Some((n.start(), csharp_name(n, src)?.to_owned()))
     };
     let mut node = callee.field(b"expression")?;
+    let verbatim = verbatim_in(node, src);
     // The segments, last first, and where the last one starts.
     let mut segments = Vec::new();
     let global = loop {
@@ -147,8 +155,214 @@ pub(super) fn receiver_chain(n: Node, src: &str) -> Option<(usize, ReceiverChain
             spelling,
             global,
             segments,
+            verbatim,
         },
     ))
+}
+
+// Whether an identifier under `n` is written verbatim.
+fn verbatim_in(n: Node, src: &str) -> bool {
+    let mut pending = vec![n];
+    while let Some(n) = pending.pop() {
+        if verbatim(n, src) {
+            return true;
+        }
+        pending.extend(n.children());
+    }
+    false
+}
+
+/// One C# namespace declaration, or the compilation unit, with the `using`
+/// directives it holds, read from the syntax tree.
+pub(crate) struct UsingLevel {
+    /// Where its directives apply: a block namespace's declaration, a
+    /// file-scoped namespace's rest of the file, or the whole file.
+    pub(crate) span: Range<usize>,
+    /// The full namespace, its segments without a verbatim `@`; "" for the
+    /// compilation unit.
+    pub(crate) namespace: String,
+    pub(crate) directives: Vec<Using>,
+    /// Whether its namespace name spells a segment verbatim.
+    pub(crate) verbatim_namespace: bool,
+    /// Whether the level holds a syntax error, which may hide a directive.
+    pub(crate) unreadable: bool,
+}
+
+/// A `using` directive.
+pub(crate) struct Using {
+    pub(crate) kind: UsingKind,
+    /// The namespace or type it names, segments without a verbatim `@`;
+    /// None for a target that is no plain path (a generic type, an extern
+    /// alias, a predefined type).
+    pub(crate) target: Option<String>,
+    /// Whether the target is rooted at the keyword `global::`.
+    pub(crate) absolute: bool,
+    /// Whether it carries the `global` modifier.
+    pub(crate) global: bool,
+    /// Whether one of its names is written verbatim.
+    pub(crate) verbatim: bool,
+}
+
+pub(crate) enum UsingKind {
+    /// `using N;`
+    Open,
+    /// `using static T;`
+    Static,
+    /// `using A = T;`, by the alias name without a verbatim `@`.
+    Alias(String),
+}
+
+/// The namespace declarations of a C# file and its compilation unit, each
+/// with its `using` directives, outermost first.
+pub(crate) fn using_levels(root: Node, src: &str) -> Vec<UsingLevel> {
+    let mut levels = vec![UsingLevel {
+        span: root.start()..src.len() + 1,
+        namespace: String::new(),
+        directives: vec![],
+        verbatim_namespace: false,
+        unreadable: false,
+    }];
+    read_level(root, src, 0, &mut levels);
+    levels
+}
+
+/// The `using_levels` of a C# file, parsed within `budget`.
+pub(crate) fn file_using_levels(
+    file: &File,
+    budget: Option<&(u64, String)>,
+) -> Result<Vec<UsingLevel>, Diagnostic> {
+    let source = String::from_utf8_lossy(&file.content);
+    let tree = receiver_tree(file, &source, budget)?;
+    Ok(using_levels(unsafe { ts_tree_root_node(tree.0) }, &source))
+}
+
+// The directives and namespace declarations among `body`'s children, into
+// the level at `index` and new levels after it.
+fn read_level(body: Node, src: &str, mut index: usize, levels: &mut Vec<UsingLevel>) {
+    for child in body.children() {
+        match child.ty() {
+            b"using_directive" => {
+                let directive = read_using(child, src);
+                let level = &mut levels[index];
+                level.unreadable |= directive.is_none();
+                level.directives.extend(directive);
+            }
+            b"namespace_declaration" | b"file_scoped_namespace_declaration" => {
+                let parent = &levels[index];
+                let Some(name) = child.field(b"name") else {
+                    levels[index].unreadable = true;
+                    continue;
+                };
+                let mut segments = Vec::new();
+                let Some(false) = path_segments(name, src, &mut segments) else {
+                    levels[index].unreadable = true;
+                    continue;
+                };
+                let namespace = match parent.namespace.as_str() {
+                    "" => segments.join("."),
+                    outer => format!("{outer}.{}", segments.join(".")),
+                };
+                let file_scoped = child.ty() == b"file_scoped_namespace_declaration";
+                // A file-scoped namespace holds the rest of the file.
+                let end = if file_scoped {
+                    parent.span.end
+                } else {
+                    child.end()
+                };
+                let verbatim_namespace = parent.verbatim_namespace || verbatim_in(name, src);
+                levels.push(UsingLevel {
+                    span: child.start()..end,
+                    namespace,
+                    directives: vec![],
+                    verbatim_namespace,
+                    unreadable: false,
+                });
+                let inner = levels.len() - 1;
+                if file_scoped {
+                    index = inner;
+                } else if let Some(body) = child.field(b"body") {
+                    read_level(body, src, inner, levels);
+                }
+            }
+            // An extern alias names an assembly the inventory does not
+            // model, and a syntax error may hide a directive.
+            b"ERROR" | b"extern_alias_directive" => levels[index].unreadable = true,
+            // A directive under `#if` holds only in some builds.
+            b"preproc_if" | b"preproc_elif" | b"preproc_else" if holds_directive(child) => {
+                levels[index].unreadable = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+// Whether a `using` directive or a namespace declaration is under `n`.
+fn holds_directive(n: Node) -> bool {
+    let mut pending = vec![n];
+    while let Some(n) = pending.pop() {
+        if matches!(
+            n.ty(),
+            b"using_directive" | b"namespace_declaration" | b"file_scoped_namespace_declaration"
+        ) {
+            return true;
+        }
+        pending.extend(n.children());
+    }
+    false
+}
+
+// A `using` directive; None for one with a syntax error.
+fn read_using(n: Node, src: &str) -> Option<Using> {
+    if unsafe { ts_node_has_error(n) } {
+        return None;
+    }
+    let tokens = n.all_children();
+    let global = tokens.iter().any(|t| t.ty() == b"global");
+    let alias = n.field(b"name");
+    let kind = if tokens.iter().any(|t| t.ty() == b"static") {
+        UsingKind::Static
+    } else if let Some(alias) = alias {
+        UsingKind::Alias(csharp_name(alias, src)?.to_owned())
+    } else {
+        UsingKind::Open
+    };
+    // The target is the named child that is not the alias name.
+    let target = n
+        .children()
+        .into_iter()
+        .find(|c| alias.is_none_or(|a| a.start() != c.start()) && c.ty() != b"comment")?;
+    let mut segments = Vec::new();
+    let absolute = path_segments(target, src, &mut segments);
+    Some(Using {
+        kind,
+        target: absolute.map(|_| segments.join(".")),
+        absolute: absolute.unwrap_or(false),
+        global,
+        verbatim: verbatim_in(n, src),
+    })
+}
+
+// The segments of a dotted C# name into `out`, and whether it is rooted at
+// the keyword `global::`; None for a node that is no plain path.
+fn path_segments(n: Node, src: &str, out: &mut Vec<String>) -> Option<bool> {
+    match n.ty() {
+        b"identifier" => {
+            out.push(csharp_name(n, src)?.to_owned());
+            Some(false)
+        }
+        b"qualified_name" => {
+            let absolute = path_segments(n.field(b"qualifier")?, src, out)?;
+            let name = n.field(b"name").filter(|n| n.ty() == b"identifier")?;
+            out.push(csharp_name(name, src)?.to_owned());
+            Some(absolute)
+        }
+        b"alias_qualified_name" if n.field(b"alias").and_then(csharp_keyword) == Some("global") => {
+            let name = n.field(b"name").filter(|n| n.ty() == b"identifier")?;
+            out.push(csharp_name(name, src)?.to_owned());
+            Some(true)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -245,6 +459,85 @@ mod tests {
             }
         }
         found
+    }
+
+    // Each level's namespace and directives, as read from the tree: the
+    // kind with the alias name, the target, and `global`, `global::` and
+    // verbatim marks; then whether the level holds a verbatim namespace
+    // name and whether it cannot be read whole.
+    fn levels(src: &str) -> Vec<(String, Vec<String>, bool, bool)> {
+        let file = File {
+            path: "a.cs".into(),
+            language: "C#".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        file_using_levels(&file, None)
+            .unwrap()
+            .into_iter()
+            .map(|level| {
+                let directives = level
+                    .directives
+                    .iter()
+                    .map(|d| {
+                        let kind = match &d.kind {
+                            UsingKind::Open => "open".to_owned(),
+                            UsingKind::Static => "static".to_owned(),
+                            UsingKind::Alias(alias) => format!("alias {alias}"),
+                        };
+                        let target = d.target.as_deref().unwrap_or("?");
+                        let marks = [
+                            (d.global, " global"),
+                            (d.absolute, " ::"),
+                            (d.verbatim, " @"),
+                        ];
+                        let marks: String = marks.iter().filter(|m| m.0).map(|m| m.1).collect();
+                        format!("{kind} {target}{marks}")
+                    })
+                    .collect();
+                (
+                    level.namespace,
+                    directives,
+                    level.verbatim_namespace,
+                    level.unreadable,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn using_directives_and_namespaces_from_the_tree() {
+        let src = "global using G;\nglobal using static @App.S;\nusing @Foo = Other.@Foo;\n\
+                   using static global::A.B;\nusing L = List<int>;\n\
+                   namespace @A.B { using C.D; namespace E { using X = Y; } }\n\
+                   namespace F;\nusing H;\nclass K {}";
+        let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            levels(src),
+            [
+                (
+                    String::new(),
+                    strings(&[
+                        "open G global",
+                        "static App.S global @",
+                        "alias Foo Other.Foo @",
+                        "static A.B ::",
+                        "alias L ?",
+                    ]),
+                    false,
+                    false,
+                ),
+                ("A.B".into(), strings(&["open C.D"]), true, false),
+                ("A.B.E".into(), strings(&["alias X Y"]), true, false),
+                ("F".into(), strings(&["open H"]), false, false),
+            ]
+        );
+        // A directive under `#if`, or a syntax error, leaves its level
+        // unreadable.
+        let src = "#if DEBUG\nusing Lib;\n#endif\nnamespace N { using ; class C {} }";
+        let found = levels(src);
+        assert!(found[0].3, "{found:?}");
+        assert!(found[1].3, "{found:?}");
     }
 
     #[test]

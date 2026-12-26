@@ -1,16 +1,19 @@
 //! C# receivers that follow a dot. In `Outer.Inner.Ping()` the receiver of
 //! `Ping` is the chain `Outer.Inner`, which the syntax tree reads (see
-//! `syntax::csharp_paths`). It is a type path when the whole chain names one
-//! declared type and that type extends what the chain's first segment names;
-//! each later segment is then a type nested in the one before. Any other
-//! chain, such as a property of a field, gets no edge from this pass.
+//! `syntax::csharp_paths`). It is a type path when its first segment names a
+//! type or a namespace and each later segment a member of the one before:
+//! a namespace or a top-level type of a namespace, a nested type of a type.
+//! The edge is given when the chain names the same type its whole-path
+//! resolution found. Any other chain, such as a property of a field, gets
+//! no edge from this pass.
 //!
 //! `csharp_lookup` alone looks up the first name of a path, nearest first:
 //! (1) locals and parameters; (2) each enclosing type, innermost out, then
 //! its bases in turn, values before nested types at each level; (3) each
 //! namespace declaration, innermost out (the compilation unit last): a
 //! namespace of that name inside it, then the namespace's own types, then
-//! its using alias, then, found together, the
+//! its using alias (a namespace, or a type the caller can access), then,
+//! found together, the
 //! types its `using` directives import and the static members and nested
 //! types its `using static` directives import, where exactly one
 //! declaration answers and a type with a value, or two types, is
@@ -18,7 +21,9 @@
 //! next declaration out. A value, a tie, a name no step finds, or a level
 //! the engine cannot read whole (the compilation unit when some file holds
 //! a `global using`, a `using static` target named like a repository type
-//! but not one): no edge.
+//! but not one, a directive under `#if`, with a syntax error or with a
+//! target that is no plain path): no edge. The namespace declarations and
+//! their `using` directives are read from the syntax tree.
 //!
 //! A base in a base list is looked up the same way from where it is
 //! written, outside its own type's body and finding types only. It counts
@@ -44,20 +49,34 @@
 //! included, neither binds, nor hides, nor makes a lookup ambiguous.
 //!
 //! Every name is compared through `same_name` or `same_path`: a verbatim
-//! `@Foo` is the name `Foo`.
+//! `@Foo` is the name `Foo`. Still, a lookup that meets a name written
+//! verbatim is uncertain and gives no edge (the verbatim guard, see
+//! `csharp_names`).
 use super::*;
-use crate::syntax::lexical::{Access, BaseName, Container, Rooted, Scopes};
-use crate::syntax::{path_key, same_name, same_path, spellings};
+use crate::syntax::lexical::{Access, BaseName, Container, ReceiverChain, Rooted, Scopes};
+use crate::syntax::{path_key, same_name, same_path, spellings, UsingKind, UsingLevel};
 use std::rc::Rc;
 
-// What the first segment of a receiver chain names.
-enum Root {
+// What a receiver chain names up to one of its segments.
+enum Step {
     // A type, by its full path.
     Type(String),
     // A namespace, by its full path.
     Namespace(String),
-    // A using alias, which the chain's own resolution follows.
-    Path,
+}
+
+// One namespace declaration, or the compilation unit, as a lookup of one
+// name reads it from the syntax tree: its namespace; what its using alias
+// of the name names (`Some(None)` when that cannot be read); the namespaces
+// its `using` directives open and the types its `using static` directives
+// import, each target resolved from the namespace outward; and whether a
+// directive cannot be read.
+struct Level {
+    namespace: String,
+    alias: Option<Option<String>>,
+    opened: Vec<String>,
+    statics: Vec<String>,
+    unreadable: bool,
 }
 
 // What a lookup of a name finds.
@@ -66,7 +85,7 @@ enum Found {
     Type(String),
     // A namespace, by its full path.
     Namespace(String),
-    // A using alias, by its target as written.
+    // A using alias, by its target resolved from its namespace outward.
     Alias(String),
     // No repository type of the name: a namespace or a library type.
     Path,
@@ -123,21 +142,41 @@ impl<'a> Calls<'a> {
         scopes: Option<&'s Scopes>,
         at: usize,
     ) -> Option<&'s str> {
-        let chain = scopes?.receiver_chain(at)?;
+        let scopes = scopes?;
+        let chain = scopes.receiver_chain(at)?;
         let spelling = chain.spelling.as_str();
         let owner = self.nearest(idx, from, spelling, None)?;
         let path = self.type_imports.type_path(&owner.id)?;
-        if chain.global {
-            // The type-path lookup matched the whole path exactly.
-            return Some(spelling);
-        }
-        let (root, rest) = chain.segments.split_first()?;
-        match self.csharp_root(from, scopes?, at, root)? {
-            Root::Type(root) | Root::Namespace(root) => {
-                same_path(path, &format!("{root}.{}", rest.join("."))).then_some(spelling)
-            }
-            Root::Path => Some(spelling),
-        }
+        self.csharp_names(from, scopes, at, chain, path)
+            .then_some(spelling)
+    }
+
+    // Whether `chain`, whose last segment starts at file byte `at` in
+    // `from`, names the type at `path`.
+    //
+    // The verbatim guard: a lookup that meets a name written verbatim, in
+    // the chain, in a `using` directive or a namespace name of the calling
+    // file, in a `global using` of the repository, or in the declaration of
+    // a type, a value or a namespace it considers, is uncertain, and the
+    // chain gets no edge, as before type paths were read. The readers of
+    // the syntax trees and of the candidates set `csharp_verbatim`; this is
+    // the one place that reads it.
+    fn csharp_names(
+        &self,
+        from: &Symbol,
+        scopes: &Scopes,
+        at: usize,
+        chain: &ReceiverChain,
+        path: &str,
+    ) -> bool {
+        self.csharp_verbatim.set(
+            chain.verbatim
+                || scopes.verbatim_usings()
+                || self.type_imports.csharp_global_verbatim(),
+        );
+        let found = self.csharp_chain(from, scopes, at, chain);
+        let verbatim = self.csharp_verbatim.replace(false);
+        !verbatim && found.is_some_and(|found| same_path(&found, path))
     }
 
     /// The types around file byte `at` of `file`, whose lexical scopes are
@@ -215,9 +254,9 @@ impl<'a> Calls<'a> {
     // type whose declaration cannot be read counts as top-level, as the
     // lookups treated every type before.
     fn csharp_type_access<'p>(&self, path: &'p str) -> (Option<&'p str>, Access, Option<&'a str>) {
-        let Some((parent, _)) = path.rsplit_once('.') else {
-            return (None, Access::Public, None);
-        };
+        // A type of the global namespace too is read for its `file`
+        // modifier.
+        let parent = path.rsplit_once('.').map(|(parent, _)| parent);
         let mut access = None;
         for part in self.csharp_parts(path) {
             let Some(scopes) = self.lexical(&part.file_path) else {
@@ -246,9 +285,9 @@ impl<'a> Calls<'a> {
                 .chain(access)
                 .max();
         }
-        match access {
-            Some(access) => (Some(parent), access, None),
-            None => (None, Access::Public, None),
+        match (parent, access) {
+            (Some(parent), Some(access)) => (Some(parent), access, None),
+            _ => (None, Access::Public, None),
         }
     }
 
@@ -280,24 +319,170 @@ impl<'a> Calls<'a> {
         false
     }
 
-    // What `root` names at file byte `at` in `from`: a type, or a path (an
-    // alias, or a name no type has, which can be a namespace) that the
-    // chain's own resolution follows; None when it is a value or a type
-    // that is ambiguous or unknown.
-    fn csharp_root(&self, from: &Symbol, scopes: &Scopes, at: usize, root: &str) -> Option<Root> {
-        // 1. Locals and parameters.
-        if scopes.declares_local(root, at) {
-            return None;
-        }
+    // The full path of the type `chain` names from file byte `at` of
+    // `from`: its first segment looked up, each later one a member of the
+    // type or namespace before it that the caller can access. None when it
+    // names no type the lookup is sure of.
+    fn csharp_chain(
+        &self,
+        from: &Symbol,
+        scopes: &Scopes,
+        at: usize,
+        chain: &ReceiverChain,
+    ) -> Option<String> {
+        let (root, rest) = chain.segments.split_first()?;
         let caller = self.csharp_caller(self.source, scopes, at)?;
-        match self.csharp_lookup(&from.file_path, at, root, 0, &caller, Want::Any) {
-            Found::Type(path) => Some(Root::Type(path)),
-            Found::Namespace(path) => Some(Root::Namespace(path)),
-            Found::Alias(_) => Some(Root::Path),
-            // Every repository namespace a simple name reaches was found
-            // above, so the chain's own resolution could only guess.
-            Found::Path | Found::Unknown => None,
+        let mut step = if chain.global {
+            self.csharp_in_namespace("", root, &caller)?
+        } else {
+            // 1. Locals and parameters.
+            if scopes.declares_local(root, at) {
+                return None;
+            }
+            match self.csharp_lookup(&from.file_path, at, root, 0, &caller, Want::Any) {
+                Found::Type(path) => Step::Type(path),
+                Found::Namespace(path) => Step::Namespace(path),
+                Found::Alias(target) => self.csharp_target(&target, &caller)?,
+                // Every repository namespace a simple name reaches was found
+                // above, so the chain's own resolution could only guess.
+                Found::Path | Found::Unknown => return None,
+            }
+        };
+        for segment in rest {
+            step = match step {
+                Step::Type(path) => match self.csharp_member(&path, segment, &caller, Want::Any)? {
+                    Member::Type(nested) => Step::Type(nested),
+                    Member::Value => return None,
+                },
+                Step::Namespace(namespace) => {
+                    self.csharp_in_namespace(&namespace, segment, &caller)?
+                }
+            };
         }
+        match step {
+            Step::Type(path) => Some(path),
+            Step::Namespace(_) => None,
+        }
+    }
+
+    // The namespace `name` inside `namespace` ("" for the global one), else
+    // its top-level type `name` that `caller` can access and a lookup can
+    // be sure of.
+    fn csharp_in_namespace(&self, namespace: &str, name: &str, caller: &Caller) -> Option<Step> {
+        let path = match namespace {
+            "" => name.to_owned(),
+            namespace => format!("{namespace}.{name}"),
+        };
+        if self.csharp_namespace(&path) {
+            return Some(Step::Namespace(path));
+        }
+        self.csharp_top(namespace, name, 0, caller)?.map(Step::Type)
+    }
+
+    // What the target of a using alias names: a namespace, or a type that
+    // `caller` can access and a lookup can be sure of.
+    fn csharp_target(&self, target: &str, caller: &Caller) -> Option<Step> {
+        if self.csharp_namespace(target) {
+            return Some(Step::Namespace(target.to_owned()));
+        }
+        self.csharp_parts(target).next()?;
+        (self.csharp_path_accessible(target, caller) && !self.csharp_uncertain(target, Some(0)))
+            .then(|| Step::Type(target.to_owned()))
+    }
+
+    // Whether some file declares the namespace `path`; one declared with a
+    // verbatim segment trips the verbatim guard.
+    fn csharp_namespace(&self, path: &str) -> bool {
+        if self.type_imports.csharp_verbatim_namespace(path) {
+            self.csharp_verbatim.set(true);
+        }
+        self.type_imports.csharp_namespace(path)
+    }
+
+    // The level `level` as a lookup of `name` reads it (see `Level`).
+    // `outer` holds the levels outside it, innermost first.
+    fn csharp_level(&self, level: &UsingLevel, outer: &[&UsingLevel], name: &str) -> Level {
+        let mut out = Level {
+            namespace: level.namespace.clone(),
+            alias: None,
+            opened: vec![],
+            statics: vec![],
+            unreadable: level.unreadable,
+        };
+        // A target taken as written whose first segment an outer level's
+        // alias, import or static import, or a `global using` of the
+        // compilation unit, may answer, as C# reads it, is one the engine
+        // does not follow: None.
+        let resolve = |target: &str, absolute: bool, types: bool| {
+            let found = self.csharp_relative(&level.namespace, target, absolute, types);
+            if absolute || found != target {
+                return Some(found);
+            }
+            let first = target.split('.').next().unwrap_or(target);
+            let answered = outer.iter().any(|o| {
+                o.directives
+                    .iter()
+                    .any(|d| match (&d.kind, d.target.as_deref()) {
+                        (UsingKind::Alias(alias), _) => same_name(alias, first),
+                        (UsingKind::Open, Some(t)) => {
+                            let opened = self.csharp_relative(&o.namespace, t, d.absolute, false);
+                            let path = format!("{opened}.{first}");
+                            self.csharp_namespace(&path) || self.type_imports.csharp_type(&path)
+                        }
+                        (UsingKind::Open, None) => true,
+                        (UsingKind::Static, _) => types,
+                    })
+            }) || !outer.is_empty() && self.type_imports.csharp_global_usings();
+            (!answered).then_some(found)
+        };
+        for directive in &level.directives {
+            let types = !matches!(directive.kind, UsingKind::Open);
+            let target = match directive.target.as_deref() {
+                Some(t) => match resolve(t, directive.absolute, types) {
+                    Some(found) => Some(found),
+                    None => {
+                        out.unreadable = true;
+                        continue;
+                    }
+                },
+                None => None,
+            };
+            match (&directive.kind, target) {
+                (UsingKind::Alias(alias), target) if same_name(alias, name) => {
+                    // Two aliases of one name are an error.
+                    out.alias = match out.alias {
+                        None => Some(target),
+                        Some(_) => Some(None),
+                    };
+                }
+                (UsingKind::Alias(_), _) => {}
+                (UsingKind::Open, Some(target)) => out.opened.push(target),
+                (UsingKind::Static, Some(target)) => out.statics.push(target),
+                (_, None) => out.unreadable = true,
+            }
+        }
+        out
+    }
+
+    // A using target looked up from `namespace` outward before it is taken
+    // as written: one a directive opens names a namespace, any other
+    // (`types`) a namespace or a type.
+    fn csharp_relative(
+        &self,
+        namespace: &str,
+        target: &str,
+        absolute: bool,
+        types: bool,
+    ) -> String {
+        let mut namespace = namespace;
+        while !absolute && !namespace.is_empty() {
+            let path = format!("{namespace}.{target}");
+            if self.csharp_namespace(&path) || types && self.type_imports.csharp_type(&path) {
+                return path;
+            }
+            namespace = parent_namespace(namespace);
+        }
+        target.to_owned()
     }
 
     // What `name`, with `arity` type arguments, names at file byte `at` of
@@ -333,14 +518,31 @@ impl<'a> Calls<'a> {
                 "" => name.to_owned(),
                 namespace => format!("{namespace}.{name}"),
             };
-            if self.type_imports.csharp_namespace(&path) {
+            if self.csharp_namespace(&path) {
                 return Some(Found::Namespace(path));
             }
             top(namespace).map(|ty| ty.map_or(Found::Unknown, Found::Type))
         };
-        let levels: Vec<_> = self.type_imports.csharp_levels(file, at, name).collect();
+        // The namespace levels, read from the file's syntax tree.
+        let Some(scopes) = self.lexical(file) else {
+            return Found::Unknown;
+        };
+        if scopes.verbatim_usings() || scopes.declares_verbatim(name) {
+            self.csharp_verbatim.set(true);
+        }
+        let raw: Vec<_> = scopes.using_levels(at).collect();
+        let levels: Vec<_> = raw
+            .iter()
+            .enumerate()
+            .map(|(k, level)| self.csharp_level(level, &raw[k + 1..], name))
+            .collect();
         for (k, level) in levels.iter().enumerate() {
-            if let Some(own) = own(level.namespace) {
+            // A directive the engine cannot read may be an alias of the
+            // name or import it.
+            if level.unreadable {
+                return Found::Unknown;
+            }
+            if let Some(own) = own(&level.namespace) {
                 // A member of the namespace and an alias of the declaration
                 // at once are ambiguous.
                 return match level.alias {
@@ -348,8 +550,10 @@ impl<'a> Calls<'a> {
                     None => own,
                 };
             }
-            if let Some(target) = level.alias {
-                return Found::Alias(target.to_owned());
+            match &level.alias {
+                Some(Some(target)) => return Found::Alias(target.clone()),
+                Some(None) => return Found::Unknown,
+                None => {}
             }
             // The compilation unit also holds every file's `global using`
             // directives, which are not read here.
@@ -361,7 +565,9 @@ impl<'a> Calls<'a> {
             // way; one named like none is a library type, assumed to bring
             // nothing.
             if level.statics.iter().any(|target| {
-                let last = target.rsplit_once('.').map_or(*target, |(_, last)| last);
+                let last = target
+                    .rsplit_once('.')
+                    .map_or(target.as_str(), |(_, last)| last);
                 self.csharp_parts(target).next().is_none()
                     && self.csharp_types(last).next().is_some()
             }) {
@@ -397,8 +603,8 @@ impl<'a> Calls<'a> {
                 Some(Member::Value) => return Found::Unknown,
                 None => {}
             }
-            let outer = levels.get(k + 1).map_or("", |l| l.namespace);
-            let mut implicit = parent_namespace(level.namespace);
+            let outer = levels.get(k + 1).map_or("", |l| l.namespace.as_str());
+            let mut implicit = parent_namespace(&level.namespace);
             while implicit.len() > outer.len() {
                 if let Some(own) = own(implicit) {
                     return own;
@@ -464,13 +670,25 @@ impl<'a> Calls<'a> {
     }
 
     /// The C# types named `name`, declared with or without a verbatim `@`.
+    /// A type declared with a verbatim name, or in a file whose type paths
+    /// may lack their namespace, trips the verbatim guard.
     pub(super) fn csharp_types(&self, name: &str) -> std::vec::IntoIter<&'a Symbol> {
-        spellings(name)
+        let found: Vec<_> = spellings(name)
             .iter()
             .flat_map(|n| self.named(n))
             .filter(|s| is_type(s) && s.language == "C#")
-            .collect::<Vec<_>>()
-            .into_iter()
+            .collect();
+        if found.iter().any(|s| {
+            s.name.starts_with('@')
+                || self.type_imports.csharp_verbatim_file(&s.file_path)
+                || self
+                    .type_imports
+                    .type_path(&s.id)
+                    .is_some_and(|p| p.split('.').any(|segment| segment.starts_with('@')))
+        }) {
+            self.csharp_verbatim.set(true);
+        }
+        found.into_iter()
     }
 
     // The partial parts of the C# type at `path`.
@@ -536,15 +754,25 @@ impl<'a> Calls<'a> {
     // partial parts, resolved once per source file. A type met again while
     // its own bases are resolved, through a cycle, has none.
     // The second field tells whether a base could not be settled.
-    fn csharp_bases(&self, path: &str) -> Rc<(Vec<String>, bool)> {
+    // The third field tells whether resolving them met a verbatim name, so
+    // a cached answer trips the verbatim guard as the first one did.
+    fn csharp_bases(&self, path: &str) -> Rc<(Vec<String>, bool, bool)> {
         let key = path_key(path);
-        if let Some(found) = self.csharp_bases.borrow().get(&key) {
-            return found.clone();
+        if let Some(found) = self.csharp_bases.borrow().get(&key).cloned() {
+            if found.2 {
+                self.csharp_verbatim.set(true);
+            }
+            return found;
         }
         self.csharp_bases
             .borrow_mut()
             .insert(key.clone(), Rc::default());
-        let bases = Rc::new(self.csharp_read_bases(path));
+        let outer = self.csharp_verbatim.replace(false);
+        let (found, unknown) = self.csharp_read_bases(path);
+        let verbatim = self
+            .csharp_verbatim
+            .replace(outer || self.csharp_verbatim.get());
+        let bases = Rc::new((found, unknown, verbatim));
         self.csharp_bases.borrow_mut().insert(key, bases.clone());
         bases
     }
@@ -598,11 +826,11 @@ impl<'a> Calls<'a> {
         let Some(last) = base.last() else {
             return Base::Unknown;
         };
-        // The type whose full path is `path`.
+        // The type whose full path is `path`, if `caller` can access it.
         let exact = |path: &str| {
             self.csharp_types(last)
                 .filter_map(|s| self.type_imports.type_path(&s.id))
-                .find(|p| same_path(p, path))
+                .find(|p| same_path(p, path) && self.csharp_path_accessible(p, caller))
                 .map(str::to_owned)
         };
         let found = match base.rooted {
@@ -677,6 +905,9 @@ impl<'a> Calls<'a> {
             let Some(scopes) = self.lexical(&part.file_path) else {
                 return Some(Member::Value);
             };
+            if scopes.declares_verbatim(name) {
+                self.csharp_verbatim.set(true);
+            }
             let Some(declared) = scopes.container(&part.name, part.source_start_byte) else {
                 // An enum's members are public and static.
                 let member = |m: &Symbol| {
@@ -689,6 +920,13 @@ impl<'a> Calls<'a> {
                                 .is_some_and(|p| same_path(p, path)))
                 };
                 let file = self.csharp_file(&part.file_path);
+                if file.is_some_and(|f| {
+                    f.symbols
+                        .iter()
+                        .any(|m| member(m) && m.name.starts_with('@'))
+                }) {
+                    self.csharp_verbatim.set(true);
+                }
                 if want != Want::Types
                     && file.is_some_and(|f| f.symbols.iter().any(member))
                     && accessible(Access::Public)
@@ -1025,7 +1263,8 @@ mod tests {
         // `@Foo` declares the variable Foo, and `@Foo.Inner` spells Foo.Inner,
         // whatever declares the value: the value hides the type Foo. A base
         // type spelled with or without `@` is the same type, and its field
-        // Foo hides the type too.
+        // Foo hides the type too. Whatever is right, the verbatim guard
+        // gives none of these calls an edge.
         let sources = [
             HOLDER,
             (
@@ -1078,8 +1317,9 @@ mod tests {
                 "{from}: {edges:?}"
             );
         }
-        // With no value named Foo, `@Foo.Inner` is the type path.
-        assert_eq!(targets(&edges, "Use.Type"), ["Lib.cs:Inner.Ping"]);
+        // With no value named Foo, `@Foo.Inner` is the type path, but it is
+        // written verbatim: no edge.
+        assert!(targets(&edges, "Use.Type").is_empty(), "{edges:?}");
     }
 
     #[test]
@@ -1114,23 +1354,19 @@ mod tests {
             .map(|(from, _)| from.as_str())
             .collect();
         // `@value` spells the same name as `value`: the parameter in a
-        // setter, the type elsewhere.
-        assert_eq!(
-            wrong,
-            ["P.Both", "P.Get", "P.M", "P.VerbatimM"],
-            "{edges:?}"
-        );
+        // setter, the type elsewhere, where the verbatim guard still gives
+        // it no edge.
+        assert_eq!(wrong, ["P.Both", "P.Get", "P.M"], "{edges:?}");
     }
 
     #[test]
     fn verbatim_twins_of_keywords_are_names() {
         // The keyword `global::` names the global namespace; `@global::`
         // qualifies by the using alias `@global` and so never binds the
-        // global N.Tool. The using scanner does not record an alias spelled
-        // `@global`, so neither `@global::` nor `@global.` gets an edge yet;
-        // Other.N.Tool would be the right one. An alias named like a
-        // namespace elsewhere names its target.
-        let sources = [
+        // global N.Tool. An alias named like a namespace elsewhere names its
+        // target. In a file whose using directive spells `@global`, the
+        // verbatim guard gives no chain an edge.
+        let types = [
             (
                 "N.cs",
                 "namespace N { public class Tool { public static void Ping() {} } }",
@@ -1147,25 +1383,38 @@ mod tests {
                 "Core.cs",
                 "namespace Elsewhere.Core { public class Tool { public static void Ping() {} } }",
             ),
-            (
-                "Use.cs",
-                "using @global = Other;\nusing Core = Other;\nusing Elsewhere;\n\
-                 class U {\n\
-                 void Keyword() { global::N.Tool.Ping(); }\n\
-                 void Verbatim() { @global::N.Tool.Ping(); }\n\
-                 void Dotted() { @global.N.Tool.Ping(); }\n\
-                 void Alias() { Core.Tool.Ping(); }\n\
-                 }",
-            ),
         ];
+        let mut sources = types.to_vec();
+        sources.push((
+            "Use.cs",
+            "using @global = Other;\nusing Core = Other;\nusing Elsewhere;\n\
+             class U {\n\
+             void Keyword() { global::N.Tool.Ping(); }\n\
+             void Verbatim() { @global::N.Tool.Ping(); }\n\
+             void Dotted() { @global.N.Tool.Ping(); }\n\
+             void Alias() { Core.Tool.Ping(); }\n\
+             }",
+        ));
         let edges = calls(&sources);
-        assert_eq!(targets(&edges, "U.Keyword"), ["N.cs:Tool.Ping"]);
-        for from in ["U.Verbatim", "U.Dotted"] {
+        for from in ["U.Keyword", "U.Verbatim", "U.Dotted", "U.Alias"] {
             assert!(
-                !targets(&edges, from).contains(&"N.cs:Tool.Ping"),
+                !targets(&edges, from)
+                    .iter()
+                    .any(|t| t.ends_with("Tool.Ping")),
                 "{from}: {edges:?}"
             );
         }
+        let mut sources = types.to_vec();
+        sources.push((
+            "Use.cs",
+            "using Core = Other;\nusing Elsewhere;\n\
+             class U {\n\
+             void Keyword() { global::N.Tool.Ping(); }\n\
+             void Alias() { Core.Tool.Ping(); }\n\
+             }",
+        ));
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "U.Keyword"), ["N.cs:Tool.Ping"]);
         assert_eq!(targets(&edges, "U.Alias"), ["Other.cs:Tool.Ping"]);
 
         // `this` and `base` are the instance and form no receiver chain; the
@@ -1174,7 +1423,9 @@ mod tests {
         // `@this` is not found as a path root at all, so the chain test in
         // `syntax::csharp_paths` is what tells them from the keywords). The
         // implicit type `var` declares nothing, while `@var` declares the
-        // variable var, which hides the type var.
+        // variable var, which hides the type var. The verbatim declarations
+        // sit in a type and a file of their own, so the guard leaves `var` in
+        // W alone.
         let sources = [
             HOLDER,
             (
@@ -1188,10 +1439,16 @@ mod tests {
                  public class Root { public Item Inner; }\n\
                  public class W : Root {\n\
                  void This() { this.Inner.Ping(); }\n\
-                 void VerbatimThis(Holder @this) { @this.Inner.Ping(); }\n\
                  void Base() { base.Inner.Ping(); }\n\
-                 void VerbatimBase(Holder @base) { @base.Inner.Ping(); }\n\
                  void Var() { var x = new Holder(); var.Inner.Ping(); }\n\
+                 }",
+            ),
+            (
+                "Verbatim.cs",
+                "using Lib;\n\
+                 public class V : Root {\n\
+                 void VerbatimThis(Holder @this) { @this.Inner.Ping(); }\n\
+                 void VerbatimBase(Holder @base) { @base.Inner.Ping(); }\n\
                  void VerbatimVar() { var @var = new Holder(); @var.Inner.Ping(); }\n\
                  }",
             ),
@@ -1204,7 +1461,7 @@ mod tests {
                 "{from}: {edges:?}"
             );
         }
-        for from in ["W.VerbatimThis", "W.VerbatimBase", "W.VerbatimVar"] {
+        for from in ["V.VerbatimThis", "V.VerbatimBase", "V.VerbatimVar"] {
             assert!(
                 !targets(&edges, from)
                     .iter()
@@ -1683,9 +1940,9 @@ mod tests {
     fn a_verbatim_declared_type_is_found_by_either_spelling() {
         // `class @Foo` declares the type Foo of namespace App, which comes
         // before the type Lib.Foo that `using Lib;` imports, however the
-        // call spells it. The whole chain's own resolution keeps the `@`
-        // in App.@Foo's path and does not find App.@Foo.Inner, so the call
-        // gets no edge: never the hidden Lib.Foo.Inner.Ping.
+        // call spells it. A candidate declared verbatim trips the verbatim
+        // guard, so the call gets no edge: never the hidden
+        // Lib.Foo.Inner.Ping.
         let sources = [
             LIB_FOO,
             (
@@ -1699,7 +1956,8 @@ mod tests {
         let edges = calls(&sources);
         assert!(targets(&edges, "C.Call").is_empty(), "{edges:?}");
         assert!(targets(&edges, "C.Call2").is_empty(), "{edges:?}");
-        // Without the namesake in App, both spellings bind Lib.Foo.
+        // Without the namesake in App, the plain spelling binds Lib.Foo;
+        // the verbatim one trips the guard.
         let sources = [
             LIB_FOO,
             (
@@ -1714,11 +1972,254 @@ mod tests {
             ["Lib.cs:Inner.Ping"],
             "{edges:?}"
         );
+        assert!(targets(&edges, "C.Call2").is_empty(), "{edges:?}");
+    }
+
+    // Lib.Foo and Other.Foo, each with a nested Inner.
+    const LIB_AND_OTHER: [(&str, &str); 2] = [
+        (
+            "Lib.cs",
+            "namespace Lib { public class Foo { public static class Inner { \
+             public static void Ping() {} } public static void Top() {} } }",
+        ),
+        (
+            "O.cs",
+            "namespace Other { public class Foo { public static class Inner { \
+             public static void Ping() {} } public static void Top() {} } }",
+        ),
+    ];
+
+    // The targets of `from` with `sources` added to `LIB_AND_OTHER`.
+    fn with_lib_and_other(sources: &[(&'static str, &'static str)], from: &str) -> Vec<String> {
+        let mut all = LIB_AND_OTHER.to_vec();
+        all.extend_from_slice(sources);
+        let edges = calls(&all);
+        targets(&edges, from)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn using_directives_are_read_from_the_syntax_tree() {
+        // Each case twice: with a directive written plainly the lookup reads
+        // it, and with a name of it written verbatim the guard gives no edge,
+        // which the merge base did not give either.
+        // (1) An alias before the namespace import names Foo.
+        let plain =
+            "using Lib;\nusing Foo = Other.Foo;\nclass U { void A() { Foo.Inner.Ping(); } }";
         assert_eq!(
-            targets(&edges, "C.Call2"),
-            ["Lib.cs:Inner.Ping"],
-            "{edges:?}"
+            with_lib_and_other(&[("U.cs", plain)], "U.A"),
+            ["O.cs:Inner.Ping"]
         );
+        let verbatim = "using Lib;\nusing @Foo = Other.Foo;\n\
+                        class U { void A() { Foo.Inner.Ping(); } void B() { @Foo.Inner.Ping(); } }";
+        for from in ["U.A", "U.B"] {
+            assert!(
+                with_lib_and_other(&[("U.cs", verbatim)], from).is_empty(),
+                "{from}"
+            );
+        }
+        // (2) The same alias inside a namespace declaration.
+        let plain = "using Lib;\nnamespace App { using Foo = Other.Foo; \
+                     class U { void A() { Foo.Inner.Ping(); } } }";
+        assert_eq!(
+            with_lib_and_other(&[("U.cs", plain)], "U.A"),
+            ["O.cs:Inner.Ping"]
+        );
+        let verbatim = "using Lib;\nnamespace App { using @Foo = Other.Foo; \
+                        class U { void A() { Foo.Inner.Ping(); } } }";
+        assert!(with_lib_and_other(&[("U.cs", verbatim)], "U.A").is_empty());
+        // (3) An alias and a member of the namespace at one level are
+        // ambiguous.
+        for directive in ["using Foo = Other.Foo;", "using @Foo = Other.Foo;"] {
+            let source = format!(
+                "namespace Lib {{ {directive} class U {{ void A() {{ Foo.Inner.Ping(); }} }} }}"
+            );
+            let source: &'static str = Box::leak(source.into_boxed_str());
+            assert!(
+                with_lib_and_other(&[("U.cs", source)], "U.A").is_empty(),
+                "{directive}"
+            );
+        }
+        // (4) A type and a static value at one level are ambiguous.
+        let s = (
+            "S.cs",
+            "namespace App { public class S { public static int Foo; } }",
+        );
+        for directive in ["using static App.S;", "using static @App.S;"] {
+            let source = format!(
+                "using Lib;\n{directive}\nnamespace X {{ class U {{ void A() {{ Foo.Inner.Ping(); }} }} }}"
+            );
+            let source: &'static str = Box::leak(source.into_boxed_str());
+            assert!(
+                with_lib_and_other(&[s, ("U.cs", source)], "U.A").is_empty(),
+                "{directive}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_written_verbatim_makes_the_lookup_uncertain() {
+        // The control: each call binds Lib.Foo.Inner.Ping.
+        let call = "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
+        assert_eq!(
+            with_lib_and_other(&[("U.cs", call)], "U.A"),
+            ["Lib.cs:Inner.Ping"]
+        );
+        // In the receiver path at the call.
+        for chain in ["@Foo.Inner", "Foo.@Inner"] {
+            let source = format!("using Lib;\nclass U {{ void A() {{ {chain}.Ping(); }} }}");
+            let source: &'static str = Box::leak(source.into_boxed_str());
+            assert!(
+                with_lib_and_other(&[("U.cs", source)], "U.A").is_empty(),
+                "{chain}"
+            );
+        }
+        // In a using directive of the calling file, even one that names
+        // something else, and in a `global using` of another file.
+        for directive in ["using @Lib;", "using Lib;\nusing @Bar = Other;"] {
+            let source = format!("{directive}\nclass U {{ void A() {{ Foo.Inner.Ping(); }} }}");
+            let source: &'static str = Box::leak(source.into_boxed_str());
+            assert!(
+                with_lib_and_other(&[("U.cs", source)], "U.A").is_empty(),
+                "{directive}"
+            );
+        }
+        let global = ("G.cs", "global using @Bar = Other;");
+        // `global::` keeps the inner directive's target from any alias.
+        let local =
+            "namespace App { using global::Lib; class U { void A() { Foo.Inner.Ping(); } } }";
+        assert!(with_lib_and_other(&[global, ("U.cs", local)], "U.A").is_empty());
+        let global = ("G.cs", "global using Bar = Other;");
+        assert_eq!(
+            with_lib_and_other(&[global, ("U.cs", local)], "U.A"),
+            ["Lib.cs:Inner.Ping"]
+        );
+        // In the declaration name of a candidate: a type, a nested type, a
+        // value the caller cannot access (it hides nothing) and a namespace.
+        // Spelled plainly, each binds T.cs's Inner.Ping.
+        let ping = "public static class Inner { public static void Ping() {} }";
+        let cases = [
+            (
+                format!("namespace Lib {{ public class @Foo {{ {ping} }} }}"),
+                "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }",
+            ),
+            (
+                format!(
+                    "namespace Lib {{ public class Foo {{ {} }} }}",
+                    ping.replace("class Inner", "class @Inner")
+                ),
+                "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }",
+            ),
+            (
+                format!(
+                    "namespace Lib {{ public class Foo {{ {ping} }} }} \
+                     public class Base {{ private static int @Foo; }}"
+                ),
+                "using Lib;\nclass U : Base { void A() { Foo.Inner.Ping(); } }",
+            ),
+            (
+                format!("namespace @Lib {{ public class Foo {{ {ping} }} }}"),
+                "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }",
+            ),
+        ];
+        for (types, call) in &cases {
+            let edges = calls(&[("T.cs", types), ("U.cs", call)]);
+            assert!(targets(&edges, "U.A").is_empty(), "{types}: {edges:?}");
+            let plain = types.replace('@', "");
+            let edges = calls(&[("T.cs", &plain), ("U.cs", call)]);
+            assert_eq!(
+                targets(&edges, "U.A"),
+                ["T.cs:Inner.Ping"],
+                "{plain}: {edges:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_directive_the_engine_does_not_follow_gives_no_edge() {
+        let ping =
+            "public class Foo { public static class Inner { public static void Ping() {} } }";
+        let o = ("O.cs", format!("namespace O {{ {ping} }}"));
+        let other = ("Other.cs", format!("namespace Other {{ {ping} }}"));
+        let lib = ("Lib.cs", format!("namespace Lib {{ {ping} }}"));
+        let run = |sources: &[(&str, String)]| {
+            let edges = edges_of(sources);
+            targets(&edges, "U.A")
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        // An inner alias whose target starts with an outer alias's name: C#
+        // reads `O.Foo` as Other.Foo; the engine does not follow it.
+        let u = "namespace N { using O = Other; namespace M { using X = O.Foo; \
+                 class U { void A() { X.Inner.Ping(); } } } }";
+        assert!(run(&[o.clone(), other.clone(), ("U.cs", u.into())]).is_empty());
+        // Without the outer alias, `O.Foo` is the namespace O's Foo.
+        let u = "namespace N { namespace M { using X = O.Foo; \
+                 class U { void A() { X.Inner.Ping(); } } } }";
+        assert_eq!(
+            run(&[o.clone(), other.clone(), ("U.cs", u.into())]),
+            ["O.cs:Inner.Ping"]
+        );
+        // An outer `using Other;` may answer an inner target `Foo`.
+        let u = "namespace N { using Other; namespace M { using X = Foo; \
+                 class U { void A() { X.Inner.Ping(); } } } }";
+        let global = ("G.cs", ping.to_owned());
+        assert!(run(&[other.clone(), global, ("U.cs", u.into())]).is_empty());
+        // An extern alias at the level of the imports may name Foo.
+        let u = "extern alias Foo;\nusing Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
+        assert!(run(&[lib.clone(), ("U.cs", u.into())]).is_empty());
+        let u = "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
+        assert_eq!(
+            run(&[lib.clone(), ("U.cs", u.into())]),
+            ["Lib.cs:Inner.Ping"]
+        );
+        // A namespace declaration the directive scanner reads differently
+        // from the tree leaves its types' paths uncertain.
+        let t = ("T.cs", format!("namespace N . M {{ {ping} }}"));
+        let g = ("G.cs", ping.to_owned());
+        let u = "namespace N.M { class U { void A() { Foo.Inner.Ping(); } } }";
+        assert!(run(&[t, g, ("U.cs", u.into())]).is_empty());
+    }
+
+    #[test]
+    fn a_cached_base_trips_the_verbatim_guard_again() {
+        // A base resolved through a verbatim alias trips the guard for every
+        // call that reaches it, not only the first.
+        let edges = edges_of(&[
+            (
+                "Other.cs",
+                "namespace Other { public class Foo { public class Inner { public class Deep { \
+                 public static void Ping() {} } } } }"
+                    .into(),
+            ),
+            ("Base.cs", "using @Q = Other; public class Base : Q.Foo {}".into()),
+            (
+                "U.cs",
+                "class U : Base { void A() { Inner.Deep.Ping(); } void B() { Inner.Deep.Ping(); } }"
+                    .into(),
+            ),
+        ]);
+        assert!(targets(&edges, "U.A").is_empty(), "{edges:?}");
+        assert!(targets(&edges, "U.B").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_file_type_of_the_global_namespace_is_seen_only_from_its_own_file() {
+        // The `file` type Foo of F.cs is in the global namespace and
+        // invisible from U.cs, where Foo is the Lib.Foo `using Lib;` imports.
+        let file = (
+            "F.cs",
+            "file class Foo { public static class Inner { public static void Ping() {} } \
+             public static void Top() {} } \
+             class Own { void A() { Foo.Inner.Ping(); } }",
+        );
+        let call = "using Lib;\nclass U { void A() { Foo.Inner.Ping(); } }";
+        let edges = calls(&[LIB_AND_OTHER[0], file, ("U.cs", call)]);
+        assert_eq!(targets(&edges, "U.A"), ["Lib.cs:Inner.Ping"], "{edges:?}");
+        assert_eq!(targets(&edges, "Own.A"), ["F.cs:Inner.Ping"], "{edges:?}");
     }
 
     #[test]
