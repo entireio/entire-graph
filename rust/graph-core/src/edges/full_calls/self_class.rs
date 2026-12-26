@@ -664,6 +664,14 @@ end
                 "  unless true\n    class << self\n      def limit\n        2\n      end\n    end\n  end",
             ),
             (
+                "or_assigned_def",
+                "  @seen = true\n  @seen ||= def self.limit\n    2\n  end",
+            ),
+            (
+                "safe_navigation_def",
+                "  nil&.then(def self.limit\n    2\n  end)",
+            ),
+            (
                 "modifier_def",
                 "  (def self.limit\n    2\n  end) if false",
             ),

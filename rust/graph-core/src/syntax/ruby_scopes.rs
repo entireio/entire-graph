@@ -345,6 +345,28 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                 out.facts.push(((**owner).clone(), fact));
             }
         };
+        // Only a declaration's body, a plain assignment, a call without
+        // `&.` and its arguments keep a definition plain: one inside a
+        // conditional, a loop, `begin` or `||=` may not run, or may run
+        // after a later one.
+        let opaque = !match n.ty() {
+            b"call" => n.field(b"operator").map_or(true, |o| o.text(src) != b"&."),
+            ty => matches!(
+                ty,
+                b"program"
+                    | b"class"
+                    | b"module"
+                    | b"singleton_class"
+                    | b"body_statement"
+                    | b"assignment"
+                    | b"argument_list"
+            ),
+        };
+        let demoted = |role| match role {
+            Role::Body if opaque => Role::Block,
+            Role::Singleton(true) if opaque => Role::Singleton(false),
+            role => role,
+        };
         let self_is_class = matches!(
             at.role,
             Role::Body | Role::Block | Role::Singleton(_) | Role::Class
@@ -521,6 +543,7 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                             child,
                             At {
                                 assigned: target,
+                                role: demoted(at.role),
                                 ..at.clone()
                             },
                         ));
@@ -603,30 +626,13 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                 n.ty(),
                 b"left_assignment_list" | b"destructured_left_assignment" | b"rest_assignment"
             );
-        // Only a declaration's body, a call and its arguments keep a
-        // definition plain: one inside a conditional, a loop or `begin` may
-        // not run, or may run after a later one.
-        let opaque = !matches!(
-            n.ty(),
-            b"program"
-                | b"class"
-                | b"module"
-                | b"singleton_class"
-                | b"body_statement"
-                | b"call"
-                | b"argument_list"
-        );
         // Reversed, so the stack visits the tree in source order.
         for child in n.children().into_iter().rev() {
             let mut scope = At {
                 assigned: targets,
                 ..inner.clone()
             };
-            scope.role = match scope.role {
-                Role::Body if opaque => Role::Block,
-                Role::Singleton(true) if opaque => Role::Singleton(false),
-                role => role,
-            };
+            scope.role = demoted(scope.role);
             if rebound == Some((child.start(), child.end())) {
                 scope.owner = None;
                 scope.role = Role::Other;
