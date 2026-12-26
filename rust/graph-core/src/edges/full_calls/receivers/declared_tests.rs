@@ -721,6 +721,8 @@ impl Foo { pub fn open() -> Result<Self, ()> { Ok(Foo {}) } }
 pub fn tried_local() -> Result<(), ()> { let x = Foo::open()?; x.bar(); Ok(()) }
 pub fn tried_chain() -> Result<(), ()> { Foo::open()?.bar(); Ok(()) }
 pub fn untried_local() { let x = Foo::open(); x.bar(); }
+pub fn unwrapped_local() { let x = Foo::open().unwrap(); x.bar(); }
+pub fn expected_local() { let x = Foo::open().expect("x"); x.bar(); }
 pub fn untried_chain() { Foo::open().bar(); }
 pub fn assoc_chain() { Holder::assoc::<Vec<T>>().bar(); }
 pub fn assoc_local() { let x = Holder::assoc::<Vec<T>>(); x.bar(); }
@@ -754,7 +756,12 @@ pub fn drifted() { Drift::make().bar(); }
     }
     // `?` unwraps a declared `Result<Self, _>`; without it the value is
     // the `Result`.
-    for from in ["tried_local", "tried_chain"] {
+    for from in [
+        "tried_local",
+        "tried_chain",
+        "unwrapped_local",
+        "expected_local",
+    ] {
         let bar = calls_from(&edges, from)
             .into_iter()
             .filter(|to| to.contains(".bar@"))
@@ -3103,6 +3110,7 @@ pub fn by_lib_name() { Engine::new().run(); }
 pub fn outside_crate() { Gear::new().turn(); }
 pub fn twin_crate() { Cog::new().turn(); }
 pub fn local_binding() { let w = Widget::new(); w.spin(); }
+pub fn reexported() { kernel::Motor::new().hum(); }
 "#;
     let widget = br#"
 pub struct Widget {}
@@ -3111,12 +3119,15 @@ pub struct Gear {}
 impl Gear { pub fn new() -> Self { Gear {} } pub fn turn(&self) {} }
 "#;
     let engine = br#"
+pub use dependency::Motor;
 pub struct Engine {}
 impl Engine { pub fn new() -> Self { Engine {} } pub fn run(&self) {} }
 "#;
     let cog = br#"
 pub struct Cog {}
 impl Cog { pub fn new() -> Self { Cog {} } pub fn turn(&self) {} }
+pub struct Motor {}
+impl Motor { pub fn new() -> Self { Motor {} } pub fn hum(&self) {} }
 "#;
     let edges = rust_calls(&[
         (
@@ -3150,7 +3161,10 @@ impl Cog { pub fn new() -> Self { Cog {} } pub fn turn(&self) {} }
             "{from}"
         );
     }
-    assert_eq!(to("by_lib_name", "run"), ["Engine.run@core/src/lib.rs:3"]);
+    assert_eq!(to("by_lib_name", "run"), ["Engine.run@core/src/lib.rs:4"]);
+    // `kernel` re-exports a dependency's `Motor`; the one `Motor` of the
+    // repository lives in another crate.
+    assert_eq!(to("reexported", "hum"), Vec::<String>::new());
     // `serde` is no package of this repository, though one declares a
     // `Gear`; two packages are named `twin`.
     assert_eq!(to("outside_crate", "turn"), Vec::<String>::new());
@@ -3166,8 +3180,20 @@ pub struct r#Cog {}
 impl r#Cog { pub fn new() -> Self { r#Cog {} } pub fn turn(&self) {} }
 pub fn raw_call() { r#Gear::new().spin(); }
 pub fn raw_declared() { Cog::new().turn(); }
+pub struct Kind {}
+impl Kind { pub fn r#new() -> Self { Kind {} } pub fn r#type(&self) {} pub fn go(&self) {} }
+pub fn raw_method() { Kind {}.r#type(); }
+pub fn raw_function() { Kind::r#new().go(); }
 "#;
     let edges = rust_calls(&[("src/lib.rs", lib)]);
+    assert!(
+        calls_from(&edges, "raw_method").contains(&"Kind.r#type@src/lib.rs:9".to_owned()),
+        "{edges:?}"
+    );
+    assert!(
+        calls_from(&edges, "raw_function").contains(&"Kind.go@src/lib.rs:9".to_owned()),
+        "{edges:?}"
+    );
     assert!(calls_from(&edges, "raw_call").contains(&"Gear.spin@src/lib.rs:3".to_owned()));
     assert!(calls_from(&edges, "raw_declared").contains(&"r#Cog.turn@src/lib.rs:5".to_owned()));
 }

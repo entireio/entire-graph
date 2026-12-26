@@ -3,7 +3,8 @@ method in the full profile: `Self {}.bar()` and `Self::new().bar()` inside an
 `impl`, `(&Baz::new()).bar()` through a reference or parentheses, and
 `Item::make().only_item()` through any associated function whose declared
 return type names a type, also one imported only where that function is
-declared, and through `?` on a declared `Result` or `Option`. A receiver or
+declared, and through `?`, `.unwrap()` or `.expect(..)` on a declared
+`Result` or `Option`. A receiver or
 return type written as a path, such as `b::Dup::make().go()`, `-> b::Dup` or
 `other_crate::Widget::new()` for another package of the repository, resolves
 through the whole path, and a type declared in a block shadows an outer one;

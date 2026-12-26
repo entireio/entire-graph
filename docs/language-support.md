@@ -192,8 +192,9 @@ In the full profile, a Rust method call whose receiver is a struct literal or
 an associated function's result, such as `Foo {}.bar()`, `Foo::new().bar()`
 or `Item::make().only_item()`, links to the method of the receiver's type.
 `Self` names the type of the enclosing `impl`, and parentheses and references
-around the receiver (`(&Baz::new()).bar()`) are seen through, and `r#Foo`
-is the name `Foo`.
+around the receiver (`(&Baz::new()).bar()`) are seen through. A type
+written `r#Foo` is the type `Foo`; a raw method or function name such as
+`r#type` is matched as declared.
 
 A type written as a path resolves through the whole path from the scope where
 it is written: the inline modules and blocks of the file, `self::`, `super::`,
@@ -208,7 +209,8 @@ own). A path whose first segment names a package of this repository, by its
 that crate the same way, as `use other_crate::Widget;` or
 `::other_crate::Widget::new()`. When no type of that name is declared at that
 module, as for a re-export, the call links only if the repository declares
-one Rust type of that name outside the file. A name brought in by a glob
+one Rust type of that name outside the file (inside the named crate, for a
+path into another package). A name brought in by a glob
 import from another file must be declared at that module. A type from a crate
 no package of the repository is, or one that two packages are named, a
 prelude name such as `Vec`, a name no declaration or import in scope
@@ -225,7 +227,8 @@ the call. A function with no return type, an `async fn`, or one returning
 type parameter, gives the call no edge, and so does `Self` in a trait or in a
 function item nested in a body. A declared `Result<T, E>` or `Option<T>`,
 under any path or alias of that name such as `io::Result<T>`, has the type `T`
-once `?` unwraps it (`Foo::open()?.bar()`) and no type before. A value bound
+once `?`, `.unwrap()` or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
+`let x = Foo::open().unwrap();`) and no type before. A value bound
 with `let x = Foo::make();` and then called (`x.bar()`) takes the same type as
 the chained call, and none when the chained call would have none. Such a call
 inside a nested function item is attributed to that item only, not to the

@@ -610,8 +610,17 @@ impl<'a> Calls<'a> {
                 match (at_path.next(), at_path.next()) {
                     (Some(ty), None) => Some(ty),
                     // Re-exported, or declared under a path attribute: the
-                    // one Rust type of that name outside this file.
-                    (None, _) if !exact => one(others),
+                    // one Rust type of that name outside this file, within
+                    // the named crate for a path into another package,
+                    // which may re-export a dependency's namesake.
+                    (None, _) if !exact => match root {
+                        Root::Own => one(others),
+                        Root::Crate(_) => one(others.filter(|s| {
+                            self.modules
+                                .rust_place(&s.file_path)
+                                .is_some_and(|(k, _)| k == krate)
+                        })),
+                    },
                     _ => None,
                 }
             }
@@ -742,8 +751,8 @@ impl<'a> Calls<'a> {
                             // `Owner::method().call()` reads it: none for
                             // one the tree cannot name.
                             Some((t, true)) => {
-                                // `let x = Owner::method()?;` binds what
-                                // `?` unwraps.
+                                // `let x = Owner::method()?;` (or with
+                                // `.unwrap()`) binds what that unwraps.
                                 let tried = self
                                     .rust_facts(&self.source.path)
                                     .is_some_and(|f| f.tried(offset + token.end()));

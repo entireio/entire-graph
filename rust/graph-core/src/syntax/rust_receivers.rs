@@ -126,7 +126,8 @@ pub(crate) enum Returns {
     /// `crate::m::Foo`, `&Foo` or `Foo<T>`.
     Named(TypeRef),
     /// `Result<T, E>` or `Option<T>`, under any path or alias of that name:
-    /// what `T` is once `?` unwraps the value, and nothing before. `?`
+    /// what `T` is once `?`, `.unwrap()` or `.expect(..)` unwraps the value,
+    /// and nothing before. `?`
     /// unwraps only those two of the types it applies to that are spelled
     /// so, and an alias such as `io::Result<T>` keeps `T` first.
     Tried(Box<Returns>),
@@ -149,7 +150,8 @@ pub(crate) struct Facts {
     /// Each function item's byte range and declared return type, ordered by
     /// start.
     returns: Vec<(Range<usize>, Returns)>,
-    /// Where each call that `?` unwraps starts, ordered.
+    /// Where each call that `?`, `.unwrap()` or `.expect(..)` unwraps
+    /// starts, ordered.
     tried: Vec<usize>,
     /// Where each type declared in a module (not in a block) ends, and the
     /// path of inline modules around it, ordered by end.
@@ -176,7 +178,8 @@ impl Facts {
         Some(&self.declared[i].1)
     }
 
-    /// Whether a call starting at offset `at` is unwrapped by `?`.
+    /// Whether a call starting at offset `at` is unwrapped by `?`,
+    /// `.unwrap()` or `.expect(..)`.
     pub(crate) fn tried(&self, at: usize) -> bool {
         self.tried.binary_search(&at).is_ok()
     }
@@ -608,6 +611,22 @@ pub(crate) fn facts(
                 if let Some(found) = chain(n, src, &cx) {
                     pending.push(found);
                 }
+                // `Foo::open().unwrap()`: what a `Result` or `Option` holds.
+                if let Some(callee) = n
+                    .field(b"function")
+                    .filter(|f| f.ty() == b"field_expression")
+                {
+                    let unwraps = callee
+                        .field(b"field")
+                        .and_then(|f| raw_text(f, src))
+                        .is_some_and(|f| matches!(f.as_str(), "unwrap" | "expect"));
+                    if let Some(value) = callee
+                        .field(b"value")
+                        .filter(|v| unwraps && v.ty() == b"call_expression")
+                    {
+                        tried.push(value.start());
+                    }
+                }
             }
             b"try_expression" => {
                 if let Some(call) = n
@@ -1007,7 +1026,7 @@ fn chain(call: Node, src: &[u8], cx: &Context) -> Option<Pending> {
     let method = callee
         .field(b"field")
         .filter(|f| f.ty() == b"field_identifier")?;
-    let (name, at) = (text(method, src)?, name_range(method, src));
+    let (name, at) = (raw_text(method, src)?, method.start()..method.end());
     let mut receiver = callee.field(b"value")?;
     // Parentheses and references do not change the receiver's type; `?`
     // unwraps the call it follows.
@@ -1034,7 +1053,7 @@ fn chain(call: Node, src: &[u8], cx: &Context) -> Option<Pending> {
                 return None;
             }
             let ty = segments(function.field(b"path")?, src)?;
-            let associated = text(function.field(b"name")?, src)?;
+            let associated = raw_text(function.field(b"name")?, src)?;
             (
                 ty,
                 if tried {
@@ -1105,63 +1124,78 @@ fn token_chains(tokens: &[Node], src: &[u8], cx: &Context, out: &mut Vec<Pending
         let Some((start, path, built)) = token_receiver(&tokens[..i - 1], src) else {
             continue;
         };
-        let (Some(name), call) = (text(method, src), tokens[start].start()..method.end()) else {
+        let (Some(name), call) = (raw_text(method, src), tokens[start].start()..method.end())
+        else {
             continue;
         };
-        if let Some(found) = finish(path, built, name, name_range(method, src), call, cx) {
+        if let Some(found) = finish(path, built, name, method.start()..method.end(), call, cx) {
             out.push(found);
         }
     }
 }
 
+/// What one level of `token_receiver` finds at the end of its tokens.
+enum Step {
+    /// The receiver: its first token's index, its type path and how it is
+    /// built.
+    Found(usize, Vec<String>, Built),
+    /// A parenthesized receiver whose opening token is at this index: its
+    /// contents, without leading references, are read next.
+    Inside(usize, Vec<Node>),
+}
+
 /// The struct literal or associated call that ends `tokens`, seen through
 /// parentheses and references: the index of its first token, the path of
-/// its type and how it is built.
+/// its type and how it is built. Only the contents of parentheses are
+/// copied, never the tokens before the receiver.
 fn token_receiver(tokens: &[Node], src: &[u8]) -> Option<(usize, Vec<String>, Built)> {
-    // Each parenthesized receiver around the next: its index in `tokens`.
-    let mut outer = None;
-    let mut inner = tokens.to_vec();
+    let (outer, mut inner) = match receiver_step(tokens, src)? {
+        Step::Found(start, ty, built) => return Some((start, ty, built)),
+        Step::Inside(at, inner) => (at, inner),
+    };
     for _ in 0..LIMIT {
-        let (&last, rest) = inner.split_last()?;
-        let end = rest.len();
-        let found = if opens(last, b'{', src) {
-            let (start, segments) = token_path(rest, src)?;
-            bounded(&inner, start).then_some((start, segments, Built::Literal))
-        } else if !opens(last, b'(', src) {
-            None
-        } else if end >= 3 && rest[end - 1].ty() == b"identifier" && rest[end - 2].ty() == b"::" {
-            let (start, segments) = token_path(&rest[..end - 2], src)?;
-            let associated = text(rest[end - 1], src)?;
-            bounded(&inner, start).then_some((start, segments, Built::Call(associated)))
-        } else {
-            // A parenthesized receiver, not the arguments of a call or of
-            // a macro invocation.
-            let invoked =
-                end >= 2 && rest[end - 1].ty() == b"!" && rest[end - 2].ty() == b"identifier";
-            if !bounded(&inner, end) || invoked {
-                return None;
-            }
-            // Its receiver must fill the parentheses.
-            if outer.is_some_and(|_| end != 0) {
-                return None;
-            }
-            outer.get_or_insert(end);
-            let mut next = inside(last);
-            let skip = next
-                .iter()
-                .take_while(|t| matches!(t.ty(), b"&" | b"&&" | b"mutable_specifier"))
-                .count();
-            next.drain(..skip);
-            inner = next;
-            continue;
-        };
-        let (start, ty, built) = found?;
-        return match outer {
-            None => Some((start, ty, built)),
-            Some(at) => (start == 0).then_some((at, ty, built)),
-        };
+        match receiver_step(&inner, src)? {
+            // The receiver must fill the parentheses.
+            Step::Found(start, ty, built) => return (start == 0).then_some((outer, ty, built)),
+            Step::Inside(0, next) => inner = next,
+            Step::Inside(..) => return None,
+        }
     }
     None
+}
+
+fn receiver_step(tokens: &[Node], src: &[u8]) -> Option<Step> {
+    let (&last, rest) = tokens.split_last()?;
+    let end = rest.len();
+    if opens(last, b'{', src) {
+        let (start, segments) = token_path(rest, src)?;
+        return bounded(tokens, start).then_some(Step::Found(start, segments, Built::Literal));
+    }
+    if !opens(last, b'(', src) {
+        return None;
+    }
+    if end >= 3 && rest[end - 1].ty() == b"identifier" && rest[end - 2].ty() == b"::" {
+        let (start, segments) = token_path(&rest[..end - 2], src)?;
+        let associated = raw_text(rest[end - 1], src)?;
+        return bounded(tokens, start).then_some(Step::Found(
+            start,
+            segments,
+            Built::Call(associated),
+        ));
+    }
+    // A parenthesized receiver, not the arguments of a call or of a macro
+    // invocation.
+    let invoked = end >= 2 && rest[end - 1].ty() == b"!" && rest[end - 2].ty() == b"identifier";
+    if !bounded(tokens, end) || invoked {
+        return None;
+    }
+    let mut next = inside(last);
+    let skip = next
+        .iter()
+        .take_while(|t| matches!(t.ty(), b"&" | b"&&" | b"mutable_specifier"))
+        .count();
+    next.drain(..skip);
+    Some(Step::Inside(end, next))
 }
 
 /// The path of identifiers joined by `::` that ends `tokens`, from an
@@ -1246,16 +1280,17 @@ fn segments(n: Node, src: &[u8]) -> Option<Vec<String>> {
     None
 }
 
-/// A name as the tree reads it; a raw identifier `r#name` is `name`.
+/// A type or path segment name as the tree reads it; a raw identifier
+/// `r#name` is `name`.
 fn text(n: Node, src: &[u8]) -> Option<String> {
     let name = std::str::from_utf8(n.text(src)).ok()?;
     Some(name.strip_prefix("r#").unwrap_or(name).to_owned())
 }
 
-/// Where a name's text starts and ends, after the `r#` of a raw identifier.
-fn name_range(n: Node, src: &[u8]) -> Range<usize> {
-    let raw = n.text(src).starts_with(b"r#");
-    n.start() + if raw { 2 } else { 0 }..n.end()
+/// A method or function name exactly as written: a declaration keeps the
+/// `r#` of a raw identifier in its symbol name, so a call does too.
+fn raw_text(n: Node, src: &[u8]) -> Option<String> {
+    std::str::from_utf8(n.text(src)).ok().map(str::to_owned)
 }
 
 #[cfg(test)]

@@ -491,6 +491,8 @@ fn f() {
     assert!(facts.unread_at(src.find("Foo {}).len").unwrap()));
 }
 
+// A type's or module's `r#name` is `name`; a method or function keeps
+// the `r#`, as its declaration's symbol name does.
 #[test]
 fn a_raw_identifier_is_its_name() {
     let src = "struct r#Foo; mod r#m { pub struct Bar; }
@@ -499,11 +501,11 @@ fn g() { assert!(r#Foo {}.r#tok()); }";
     assert_eq!(
         read(src),
         [
-            row("bar", "Foo@1", "::new()"),
+            row("r#bar", "Foo@1", "::new()"),
             row("go", "Foo@1", "{}"),
             row("go", "Bar@1", "{}"),
             row("go", "Bar@1", "{}"),
-            row("tok", "Foo@1", "{}"),
+            row("r#tok", "Foo@1", "{}"),
         ]
     );
 }
@@ -557,17 +559,37 @@ fn deep_nesting_fits_a_small_stack() {
 fn a_call_unwrapped_by_question_mark_is_recorded() {
     let src = "struct Foo;
 impl Foo { fn open() -> Result<Self, ()> { todo!() } }
-fn f() -> Result<(), ()> { Foo::open()?.bar(); let x = Foo::open()?; (&Foo::open()?).baz(); Foo {}.ok(); Ok(()) }";
+fn f() -> Result<(), ()> { Foo::open()?.bar(); let x = Foo::open()?; (&Foo::open()?).baz(); Foo {}.ok(); Ok(()) }
+fn g() { let y = Foo::open().unwrap(); let z = Foo::open().expect(\"z\"); }";
     assert_eq!(
         read(src),
         [
             row("bar", "Foo@1", "::open()?"),
             row("baz", "Foo@1", "::open()?"),
             row("ok", "Foo@1", "{}"),
+            // Calls on the `Result` itself; the resolver gives them no type.
+            row("unwrap", "Foo@1", "::open()"),
+            row("expect", "Foo@1", "::open()"),
         ]
     );
     let facts = parse(src);
     let calls: Vec<_> = src.match_indices("Foo::open()").map(|(at, _)| at).collect();
+    assert_eq!(calls.len(), 5);
     assert!(calls.iter().all(|&at| facts.tried(at)), "{calls:?}");
     assert!(!facts.tried(src.find("Foo {}").unwrap()));
+}
+
+// Each method call inside a long evaluating macro reads only back to its
+// receiver: no copy of the tokens before it.
+#[test]
+fn many_calls_in_one_macro_stay_linear() {
+    let mut src = String::from("struct Foo;\nfn f() { let v = vec![");
+    for _ in 0..20_000 {
+        src.push_str("x.to_string(), ");
+    }
+    src.push_str("Foo {}.last()]; }\n");
+    let started = std::time::Instant::now();
+    let found = read(&src);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(found, [row("last", "Foo@1", "{}")]);
 }
