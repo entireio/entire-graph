@@ -2,7 +2,7 @@
   "cli_version": "0.14.1",
   "checkpoint_id": "77808805d234",
   "strategy": "manual-commit",
-  "checkpoints_count": 2,
+  "checkpoints_count": 3,
   "files_touched": [
     "scripts/merge-base-compare.py"
   ],
@@ -20,24 +20,31 @@
       "compact_transcript": "/77/808805d234/1/transcript.jsonl",
       "content_hash": "/77/808805d234/1/content_hash.txt",
       "prompt": "/77/808805d234/1/prompt.txt"
+    },
+    {
+      "metadata": "/77/808805d234/2/metadata.json",
+      "transcript": "/77/808805d234/2/full.jsonl",
+      "compact_transcript": "/77/808805d234/2/transcript.jsonl",
+      "content_hash": "/77/808805d234/2/content_hash.txt",
+      "prompt": "/77/808805d234/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 104,
-    "cache_creation_tokens": 152755,
-    "cache_read_tokens": 3543869,
-    "output_tokens": 21040,
-    "api_call_count": 51
+    "input_tokens": 132,
+    "cache_creation_tokens": 197280,
+    "cache_read_tokens": 4205203,
+    "output_tokens": 25843,
+    "api_call_count": 65
   },
   "redaction": {
-    "replacements": 12,
+    "replacements": 26,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 12,
+      "entropy": 26,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
