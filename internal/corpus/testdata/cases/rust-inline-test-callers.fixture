@@ -1,0 +1,11 @@
+fixture-archive v1
+file "src/lib.rs" 135
+fn compute() {}
+fn production() { compute(); }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn checks() { compute(); }
+}
+
