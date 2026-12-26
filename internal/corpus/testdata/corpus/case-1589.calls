@@ -1,0 +1,2 @@
+Ruby plain subclasses can call a superclass method
++ Ruby:a.rb:method:Plain.go -> Ruby:a.rb:method:Base.render

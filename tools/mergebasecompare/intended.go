@@ -6,13 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 )
 
-// intendedFile is the file of intended removals, relative to the source root.
-const intendedFile = "tools/mergebasecompare/intended-removals.txt"
+// intendedDir is the directory of intended removals, relative to the source
+// root. Each change adds its own file there, so two changes never edit the
+// same one.
+const intendedDir = "tools/mergebasecompare/intended-removals"
 
 // entry is one intended removal: a fixture, the profiles it covers, the
 // record exactly as the summary prints it, and the reason.
@@ -23,6 +27,7 @@ const intendedFile = "tools/mergebasecompare/intended-removals.txt"
 //
 //	corpus/case-0001 fast,full relation CALLS Python:m.py:function:a -> Python:m.py:function:b # dynamic dispatch, never right
 type entry struct {
+	File     string // the list the entry came from, by base name
 	Line     int
 	Text     string // canonical form without the reason
 	Fixture  string
@@ -36,23 +41,42 @@ func (e entry) covers(c change) bool {
 	return e.Fixture == c.Fixture && e.Record == c.Record && (e.Profiles == nil || e.Profiles[c.Profile])
 }
 
-// readEntries reads an intended-removals file; a missing file has none.
+// readEntries reads intended removals from a list, or from every *.txt list
+// in a directory in name order; a missing path has none.
 func readEntries(path string) ([]entry, error) {
 	if path == "" {
 		return nil, nil
 	}
-	data, err := os.ReadFile(path)
+	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	entries, err := parseEntries(data)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	files := []string{path}
+	if info.IsDir() {
+		if files, err = filepath.Glob(filepath.Join(path, "*.txt")); err != nil {
+			return nil, err
+		}
+		sort.Strings(files)
 	}
-	return entries, nil
+	var out []entry
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := parseEntries(data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		for i := range entries {
+			entries[i].File = filepath.Base(file)
+		}
+		out = append(out, entries...)
+	}
+	return out, nil
 }
 
 func parseEntries(data []byte) ([]entry, error) {

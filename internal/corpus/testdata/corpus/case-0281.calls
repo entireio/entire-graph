@@ -1,0 +1,6 @@
+Rust resolves new on a local type and at the start of a method chain
++ Rust:src/lib.rs:function:chain -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:function:chain_ref -> Rust:src/lib.rs:method:Baz.bar type_inferred
++ Rust:src/lib.rs:method:Foo.me -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:function:make_baz -> Rust:src/lib.rs:method:Baz.new
++ Rust:src/lib.rs:function:chain -> Rust:src/lib.rs:method:Foo.new

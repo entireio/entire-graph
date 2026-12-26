@@ -1,14 +1,3 @@
-# Intended removals for the merge-base comparison (tools/mergebasecompare).
-#
-# The merge-base comparison fails when a symbol or relation that the merge
-# base records on the fixture corpus is absent at the head. A change that
-# means to remove such a record lists it here, one line each, copied from the
-# job summary and followed by the reason:
-#
-#   <fixture> <profiles|*> <record> # <reason>
-#
-# Only lines a change adds count for that change; lines already on main
-# accept nothing, so this file may be cleared at any time.
 corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.
 corpus/case-0848 full external external:type:Base # Base is the default import of EsmBase.ts; the extends clause now leads to that class.
 corpus/case-0848 full relation EXTENDS TypeScript:Esm.ts:class:Esm -> external:type:Base # Base is the default import of class EsmBase, not an external type.

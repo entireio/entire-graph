@@ -1,0 +1,2 @@
+Go resolves a standard-library import ahead of an unrelated local package
+- Go:main.go:function:main -> Go:other/context.go:function:Background

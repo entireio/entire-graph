@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,10 +70,7 @@ func runCorpusShard(t *testing.T, shard int) {
 	t.Cleanup(func() { requireShardReplayed(t, replayed.Load(), assigned.Load()) })
 	fixtures := listFixtures(t)
 	calls := readCallCases(t, fixtures)
-	for i, name := range fixtures {
-		if i%corpusShards != shard {
-			continue
-		}
+	for _, name := range shardFixtures(fixtures, shard) {
 		assigned.Add(1)
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -84,6 +84,18 @@ func runCorpusShard(t *testing.T, shard int) {
 			runFixture(t, name, calls[name])
 		})
 	}
+}
+
+// shardFixtures returns the fixtures shard replays: every corpusShards-th
+// of the sorted list, starting at the shard's own index.
+func shardFixtures(fixtures []string, shard int) []string {
+	var out []string
+	for i, name := range fixtures {
+		if i%corpusShards == shard {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // skipCorpusReplay skips a corpus replay under -race, where it takes several
@@ -191,11 +203,19 @@ func probeEngine(dir string) error {
 	return nil
 }
 
-// TestCorpusInventory checks the corpus as delivered is complete: every name
-// is either stored or an alias of a stored fixture, and no golden or gap file
-// is orphaned (listFixtures).
+// TestCorpusInventory checks the corpus as delivered is complete. Every
+// check is derived from the directory itself, so no stored total has to be
+// rewritten by each change that adds a fixture (two such changes would both
+// write the same total and merge into a wrong one): every fixture has its
+// golden, and listFixtures fails on a golden, gap or calls file without its
+// fixture; every name in aliases.txt is an alias of a stored fixture; and the
+// shards that shards_test.go declares together replay every stored fixture,
+// each exactly once, so none is silently left out of the replay.
 func TestCorpusInventory(t *testing.T) {
 	fixtures := listFixtures(t)
+	if len(fixtures) == 0 {
+		t.Fatal("non-vacuity: no fixtures under testdata")
+	}
 	aliases := readAliases(t)
 	stored := map[string]bool{}
 	for _, name := range fixtures {
@@ -209,9 +229,67 @@ func TestCorpusInventory(t *testing.T) {
 			t.Errorf("alias %s names %s, which is not a stored fixture", alias, target)
 		}
 	}
-	if total := len(fixtures) + len(aliases); total != 1826 {
-		t.Fatalf("%d stored fixtures and %d aliases name %d fixtures, want the whole corpus of 1826", len(fixtures), len(aliases), total)
+	// -update writes the goldens of new fixtures while this runs.
+	if !*update {
+		for _, name := range fixtures {
+			golden := filepath.Join("testdata", filepath.FromSlash(name)+".golden")
+			if _, err := os.Stat(golden); os.IsNotExist(err) {
+				t.Errorf("testdata/%s.fixture has no golden testdata/%s.golden; record it with -update", name, name)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
+	shards := declaredShards(t)
+	replays := map[string]int{}
+	for _, shard := range shards {
+		for _, name := range shardFixtures(fixtures, shard) {
+			replays[name]++
+		}
+	}
+	for _, name := range fixtures {
+		if n := replays[name]; n != 1 {
+			t.Errorf("testdata/%s.fixture is replayed by %d of the shards %v declared in shards_test.go, want exactly one", name, n, shards)
+		}
+	}
+}
+
+// declaredShards returns the shard of each top-level TestCorpusNN function
+// in shards_test.go, read from its syntax tree: the constant argument of the
+// runCorpusShard call in its body.
+func declaredShards(t *testing.T) []int {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), "shards_test.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shards []int
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "TestCorpus") {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "runCorpusShard" || len(call.Args) != 2 {
+				return true
+			}
+			lit, ok := call.Args[1].(*ast.BasicLit)
+			if !ok || lit.Kind != token.INT {
+				t.Fatalf("shards_test.go: %s passes runCorpusShard a shard that is not a constant", fn.Name.Name)
+			}
+			shard, err := strconv.Atoi(lit.Value)
+			if err != nil {
+				t.Fatalf("shards_test.go: %s: %v", fn.Name.Name, err)
+			}
+			shards = append(shards, shard)
+			return true
+		})
+	}
+	return shards
 }
 
 // TestStoredFixturesAreDistinct keeps one archive per distinct content: an
@@ -258,7 +336,8 @@ func readAliases(t *testing.T) map[string]string {
 }
 
 // listFixtures returns every fixture under testdata by its slash-separated
-// name without extension, and fails on a golden or gap file without one.
+// name without extension, and fails on a golden, gap or calls file without
+// one.
 func listFixtures(t *testing.T) []string {
 	t.Helper()
 	var fixtures []string
@@ -277,10 +356,10 @@ func listFixtures(t *testing.T) []string {
 		switch ext {
 		case ".fixture":
 			fixtures = append(fixtures, name)
-		case ".golden", ".gap":
+		case ".golden", ".gap", ".calls":
 			others[rel] = name
 		default:
-			if rel != "README.md" && rel != "aliases.txt" && rel != "calls.txt" {
+			if rel != "README.md" && rel != "aliases.txt" {
 				return fmt.Errorf("unexpected file testdata/%s", rel)
 			}
 		}
