@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for scripts/merge-conflict-check.py against throwaway Git repositories.
+"""Tests for scripts/merge-conflict-check.py against throwaway Git repositories
+and, for the base selection, a fake `gh`.
 
 Usage: python3 -I scripts/merge-conflict-check-test.py
 """
@@ -68,15 +69,58 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.git("commit", "-q", "-m", message)
         return self.git("rev-parse", "HEAD").strip()
 
-    def run_check(self, base, head, summary=True):
+    def run_check(self, base, head, summary=True, branch=None, open_bases="", lookup_status=0):
+        """Run the script. With branch, it picks the bases itself from a fake
+        `gh` that prints open_bases and exits with lookup_status; base is unused."""
         env = dict(self.env)
         if summary:
             env["GITHUB_STEP_SUMMARY"] = self.summary
-        proc = subprocess.run([sys.executable, "-I", SCRIPT, "--base", base, "--head", head,
-                               "--base-name", "main"],
+        if branch is None:
+            args = ["--base", base, "--head", head, "--base-name", "main"]
+        else:
+            args = ["--head", head, "--branch", branch, "--head-owner", "owner",
+                    "--repository", "owner/repo", "--default-branch", "main"]
+            env["PATH"] = self.fake_gh(open_bases, lookup_status) + os.pathsep + env["PATH"]
+        proc = subprocess.run([sys.executable, "-I", SCRIPT, *args],
                               cwd=self.repo, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE)
         return proc.returncode, proc.stdout.decode()
+
+    def fake_gh(self, output, status):
+        """Write a `gh` that records its arguments, one per line, and prints
+        output; return its directory."""
+        bin_dir = os.path.join(self.tmp.name, "bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        with open(os.path.join(self.tmp.name, "gh-output"), "w", encoding="utf-8") as out:
+            out.write(output)
+        gh = os.path.join(bin_dir, "gh")
+        with open(gh, "w", encoding="utf-8") as out:
+            out.write("#!/bin/sh\n"
+                      f"printf '%s\\n' \"$@\" > '{self.tmp.name}/gh-args'\n"
+                      f"cat '{self.tmp.name}/gh-output'\n"
+                      f"exit {status}\n")
+        os.chmod(gh, 0o755)
+        return bin_dir
+
+    def gh_args(self):
+        with open(os.path.join(self.tmp.name, "gh-args"), encoding="utf-8") as args:
+            return args.read().splitlines()
+
+    def branches(self):
+        """Make main conflict with pr, and release (cut from the same base)
+        merge with it cleanly. The repository is its own origin."""
+        self.git("branch", "release")
+        self.branch_pr()
+        self.write("shared.txt", "one\nPR\nthree\n")
+        head = self.commit("pr")
+        self.git("checkout", "-q", "main")
+        self.write("shared.txt", "one\nMAIN\nthree\n")
+        self.commit("main")
+        self.git("checkout", "-q", "release")
+        self.write("gone.txt", "release\n")
+        self.commit("release")
+        self.git("remote", "add", "origin", self.repo)
+        return head
 
     def read_summary(self):
         if not os.path.exists(self.summary):
@@ -222,6 +266,70 @@ class MergeConflictCheckTest(unittest.TestCase):
 
         self.assertEqual(status, 2, out)
         self.assertIn("::error title=Merge check failed::", out)
+
+
+    def test_no_open_pull_request_checks_the_default_branch(self):
+        head = self.branches()
+
+        status, out = self.run_check(None, head, branch="pr")
+
+        self.assertEqual(status, 1, out)
+        self.assertEqual(self.gh_args(), [
+            "api", "--paginate", "-X", "GET", "repos/owner/repo/pulls",
+            "-f", "state=open", "-f", "head=owner:pr", "--jq", ".[].base.ref"])
+        self.assertIn("No pull request is open from pr: checking against the default branch main", out)
+        self.assertIn("This branch cannot be merged into main cleanly: 1 file conflicts", out)
+
+    def test_one_open_pull_request_is_checked_against_its_base_only(self):
+        head = self.branches()
+
+        status, out = self.run_check(None, head, branch="pr", open_bases="release\n")
+
+        self.assertEqual(status, 0, out)
+        self.assertIn("Merges into release without conflicts", out)
+        self.assertNotIn("main", out)
+
+    def test_several_bases_are_each_checked_and_one_conflict_fails(self):
+        head = self.branches()
+
+        status, out = self.run_check(None, head, branch="pr", open_bases="release\nmain\n")
+
+        self.assertEqual(status, 1, out)
+        self.assertIn("Merges into release without conflicts", out)
+        self.assertIn("This branch cannot be merged into main cleanly", out)
+        self.assertIn("::error title=Merge conflict with main::", out)
+        self.assertNotIn("No pull request is open", out)
+
+    def test_a_base_shared_by_two_pull_requests_is_checked_once(self):
+        head = self.branches()
+
+        status, out = self.run_check(None, head, branch="pr", open_bases="release\nrelease\n")
+
+        self.assertEqual(status, 0, out)
+        self.assertEqual(out.count("Merges into release without conflicts"), 1, out)
+
+    def test_a_base_that_cannot_be_fetched_is_reported_and_the_others_still_run(self):
+        head = self.branches()
+
+        status, out = self.run_check(None, head, branch="pr",
+                                     open_bases="gone-base\nmain\nrelease\n")
+
+        # An error outranks the conflict on main; both are reported, and the
+        # clean base is still checked.
+        self.assertEqual(status, 2, out)
+        self.assertIn("::error title=Merge check failed::Could not fetch the base branch gone-base", out)
+        self.assertIn("This branch cannot be merged into main cleanly", out)
+        self.assertIn("Merges into release without conflicts", out)
+
+    def test_a_failed_pull_request_lookup_is_an_error_not_a_fallback(self):
+        head = self.branches()
+
+        status, out = self.run_check(None, head, branch="pr", lookup_status=1)
+
+        self.assertEqual(status, 2, out)
+        self.assertIn("::error title=Merge check failed::Could not list the open pull requests from pr", out)
+        self.assertNotIn("Merges into", out)
+        self.assertNotIn("No pull request is open", out)
 
 
 if __name__ == "__main__":
