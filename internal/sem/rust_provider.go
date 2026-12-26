@@ -387,6 +387,13 @@ func mergeRustWarnings(cached, companion []ProviderWarning) []ProviderWarning {
 // with comments. Its aliases are lost for every source the config governs.
 const TSConfigParseCode = "E_TSCONFIG_PARSE"
 
+// RubySelfClassUnboundCode is the partial failure the Rust engine reports
+// once per run when a Ruby file was not read in full while another has a
+// self.class call: no such call in the repository gets an edge. Its detail
+// names the first such file; it has no file path, so health counts and
+// selective views treat it as a record about the whole snapshot.
+const RubySelfClassUnboundCode = "E_RUBY_SELF_CLASS_UNBOUND"
+
 // TSConfigPatternLimitCode is the partial failure the Rust engine reports for
 // a tsconfig or jsconfig whose include or exclude patterns exceed the limits;
 // the patterns over them are not applied.

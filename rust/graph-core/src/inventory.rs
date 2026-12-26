@@ -904,6 +904,16 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
 // Classifies in-memory files exactly as load does, without a repository.
 #[cfg(test)]
 pub(crate) fn fixture_files(files: &[(String, String)]) -> Inventory {
+    let files: Vec<_> = files
+        .iter()
+        .map(|(path, code)| (path.as_str(), code.as_bytes()))
+        .collect();
+    fixture_bytes(&files)
+}
+
+// The same for content that need not be UTF-8.
+#[cfg(test)]
+pub(crate) fn fixture_bytes(files: &[(&str, &[u8])]) -> Inventory {
     let mut inv = Inventory {
         full: true,
         key: "fixture".into(),
@@ -914,9 +924,9 @@ pub(crate) fn fixture_files(files: &[(String, String)]) -> Inventory {
     for (path, code) in files {
         include(
             &mut inv,
-            &path,
+            path,
             Contents {
-                data: code.as_bytes().to_vec(),
+                data: code.to_vec(),
                 size: code.len(),
                 digest: None,
             },
