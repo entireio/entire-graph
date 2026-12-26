@@ -13,6 +13,7 @@ pub(crate) struct Parameter {
 
 #[derive(Default)]
 pub(crate) struct Facts {
+    pub(crate) imports: HashMap<String, String>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) methods: HashMap<usize, Method>,
     pub(crate) fields: HashMap<usize, String>,
@@ -29,6 +30,8 @@ pub(crate) enum Access {
 
 #[derive(Default)]
 pub(crate) struct Method {
+    // The source file and the outermost type declaration identify a Java nest.
+    pub(crate) nest: Option<usize>,
     pub(crate) types: Vec<String>,
     pub(crate) spread: bool,
     pub(crate) is_static: bool,
@@ -55,6 +58,7 @@ pub(crate) enum Receiver {
     Name,
     Constructed(String),
     Result(usize),
+    Parameter(String),
     Variable(String),
     Inferred(String),
     FieldElement(String),
@@ -64,6 +68,7 @@ pub(crate) enum Receiver {
 
 pub(crate) enum Argument {
     Type(String),
+    Signed(Box<Argument>),
     Field(String),
     Factory(String, usize),
     Unknown,
@@ -122,21 +127,65 @@ fn unwrapped(mut n: Node) -> Option<Node> {
 }
 
 // Only carry a match past an if when the other branch cannot fall through.
-fn exits(mut n: Node) -> bool {
-    while n.ty() == b"block" {
-        let Some(last) = code(n).last() else {
-            return false;
-        };
-        n = last;
+fn exits(n: Node) -> bool {
+    let mut pending = vec![n];
+    while let Some(n) = pending.pop() {
+        match n.ty() {
+            b"return_statement"
+            | b"throw_statement"
+            | b"break_statement"
+            | b"continue_statement" => {}
+            b"block" => {
+                let Some(last) = code(n).last() else {
+                    return false;
+                };
+                pending.push(last);
+            }
+            b"if_statement" => {
+                let (Some(yes), Some(no)) = (n.field(b"consequence"), n.field(b"alternative"))
+                else {
+                    return false;
+                };
+                pending.extend([yes, no]);
+            }
+            _ => return false,
+        }
     }
+    true
+}
+
+// A break out of this loop can bypass its false condition. An unlabeled
+// break inside a nested loop or switch belongs to that construct instead.
+fn breaks_loop(body: Node) -> bool {
+    let mut pending = vec![body];
+    while let Some(n) = pending.pop() {
+        match n.ty() {
+            b"break_statement" if code(n).next().is_none() => return true,
+            b"while_statement"
+            | b"do_statement"
+            | b"for_statement"
+            | b"enhanced_for_statement"
+            | b"switch_expression"
+            | b"lambda_expression"
+            | b"class_body" => {}
+            _ => pending.extend(code(n)),
+        }
+    }
+    false
+}
+
+fn following(statement: Node, block: Option<Node>) -> Option<Range<usize>> {
+    let block = block?;
     matches!(
-        n.ty(),
-        b"return_statement" | b"throw_statement" | b"break_statement" | b"continue_statement"
+        block.ty(),
+        b"block" | b"constructor_body" | b"switch_block_statement_group"
     )
+    .then(|| statement.end()..block.end())
 }
 
 #[derive(Clone)]
 enum Kind {
+    Parameter,
     Variable,
     Collection(String),
     Initializer(usize),
@@ -240,25 +289,29 @@ impl<'s> JavaBindings<'s> {
                         bind(branch.start()..branch.end());
                     }
                     if parent.ty() == b"if_statement" && other.is_some_and(exits) {
-                        if let Some(block) = path.next().filter(|b| {
-                            matches!(
-                                b.ty(),
-                                b"block" | b"constructor_body" | b"switch_block_statement_group"
-                            )
-                        }) {
-                            bind(parent.end()..block.end());
+                        if let Some(range) = following(parent, path.next()) {
+                            bind(range);
                         }
                     }
                     break;
                 }
-                b"while_statement" | b"for_statement" => {
-                    if on_true
-                        && parent
-                            .field(b"condition")
-                            .is_some_and(|c| c.start() == child.start())
+                b"while_statement" | b"for_statement" | b"do_statement" => {
+                    if !parent
+                        .field(b"condition")
+                        .is_some_and(|c| c.start() == child.start())
                     {
+                        break;
+                    }
+                    if on_true {
                         // A for update also runs only after a successful test.
-                        bind(child.end()..parent.end());
+                        // A do body runs before that test.
+                        if parent.ty() != b"do_statement" {
+                            bind(child.end()..parent.end());
+                        }
+                    } else if let Some(range) = following(parent, path.next()) {
+                        if parent.field(b"body").is_some_and(|body| !breaks_loop(body)) {
+                            bind(range);
+                        }
                     }
                     break;
                 }
@@ -388,9 +441,25 @@ impl<'s> JavaBindings<'s> {
     }
 
     fn argument(&self, n: Node, source: &str) -> Argument {
-        let Some(n) = unwrapped(n) else {
+        let Some(mut n) = unwrapped(n) else {
             return Argument::Unknown;
         };
+        if n.ty() == b"unary_expression" {
+            // Any number of signs has the same unary numeric promotion.
+            while n.ty() == b"unary_expression" {
+                if !n
+                    .field(b"operator")
+                    .is_some_and(|op| matches!(op.ty(), b"+" | b"-"))
+                {
+                    return Argument::Unknown;
+                }
+                let Some(value) = n.field(b"operand").and_then(unwrapped) else {
+                    return Argument::Unknown;
+                };
+                n = value;
+            }
+            return Argument::Signed(Box::new(self.argument(n, source)));
+        }
         let ty = match n.ty() {
             b"identifier" => {
                 let name = text(n, source);
@@ -417,7 +486,7 @@ impl<'s> JavaBindings<'s> {
             b"object_creation_expression" | b"cast_expression" => {
                 n.field(b"type").map(|n| self.java_type_name(n, source))
             }
-            b"string_literal" => Some("String".into()),
+            b"string_literal" => Some("java.lang.String".into()),
             b"character_literal" => Some("char".into()),
             b"true" | b"false" => Some("boolean".into()),
             b"decimal_integer_literal"
@@ -516,6 +585,7 @@ impl<'s> JavaBindings<'s> {
                             Kind::FieldElement(field) => Receiver::FieldElement(field.clone()),
                             Kind::Catch(types) => Receiver::Catch(types.clone()),
                             Kind::Initializer(site) => Receiver::Result(*site),
+                            Kind::Parameter => Receiver::Parameter(b.ty.clone()),
                             Kind::Spread => Receiver::Variable(String::new()),
                             _ => Receiver::Variable(b.ty.clone()),
                         },
@@ -586,7 +656,12 @@ pub(crate) fn read(
         parents.truncate(depth);
         let children = n.children();
         match n.ty() {
-            b"import_declaration" => {
+            b"import_declaration"
+                if !n
+                    .all_children()
+                    .iter()
+                    .any(|c| matches!(c.ty(), b"asterisk" | b"static")) =>
+            {
                 if let Some(name) = code(n).find(|c| c.ty() == b"scoped_identifier") {
                     let path = type_name(name, source);
                     if let Some((_, simple)) = path.rsplit_once('.') {
@@ -653,6 +728,19 @@ pub(crate) fn read(
                 owner = Some(n.start());
                 let method = facts.methods.entry(n.start()).or_default();
                 method.anonymous = anonymous;
+                method.nest = parents
+                    .iter()
+                    .find(|p| {
+                        matches!(
+                            p.ty(),
+                            b"class_declaration"
+                                | b"interface_declaration"
+                                | b"enum_declaration"
+                                | b"record_declaration"
+                                | b"annotation_type_declaration"
+                        )
+                    })
+                    .map(|p| p.start());
                 if let Some(modifiers) = children.iter().find(|c| c.ty() == b"modifiers") {
                     for modifier in modifiers.all_children() {
                         match modifier.ty() {
@@ -679,9 +767,13 @@ pub(crate) fn read(
                             method.spread = true;
                             Kind::Spread
                         } else {
-                            param.field(b"type").map_or(Kind::Variable, |t| {
-                                bindings.declared_variable_kind(t, source)
-                            })
+                            match param
+                                .field(b"type")
+                                .map(|t| bindings.declared_variable_kind(t, source))
+                            {
+                                Some(kind @ Kind::Collection(_)) => kind,
+                                _ => Kind::Parameter,
+                            }
                         };
                         // Varargs and array spellings override the same signature.
                         method.types.push(if matches!(kind, Kind::Spread) {
@@ -777,11 +869,12 @@ pub(crate) fn read(
     for method in facts.methods.values_mut() {
         method.calls.sort_by_key(|call| call.name.start);
     }
+    facts.imports = bindings.imports;
     for (name, entries) in bindings.values {
         for b in entries {
             if !matches!(
                 b.kind,
-                Kind::Variable | Kind::Collection(_) | Kind::Initializer(_)
+                Kind::Variable | Kind::Parameter | Kind::Collection(_) | Kind::Initializer(_)
             ) {
                 facts.parameters.push(Parameter {
                     name: name.into(),

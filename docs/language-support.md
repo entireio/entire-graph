@@ -286,18 +286,27 @@ parameter or local with one type argument.
 A type pattern such as `value instanceof Task task` gives `task` its
 matched type in the matching branch and in a right-hand operand that
 requires the match, such as `&& task.ready()`. A `switch` pattern applies
-to its guard and its own arm. A same-named field remains available through
-`this.task` and outside the pattern's scope.
+to its guard and its own arm. After a negated `while`, `for` or `do`
+condition, the match holds only if a `break` cannot exit that loop.
+A same-named field remains available through `this.task` and outside
+the pattern's scope.
 
 A `super` call starts at the declared parent. A direct superinterface
 call such as `Handler.super.work()` selects its default method without
 dispatching to other implementations. Lookup considers inherited overloads
-and interface defaults. A nearer override hides the matching
-signature. For these calls, the engine uses the argument count and known
-argument types, including primitive widening before expanding varargs.
-A tie that the available evidence cannot distinguish produces no inferred
-target. Successful receiver matches have `type_inferred` resolution.
-This analysis does not implement the complete Java overload rules.
+and interface defaults. A nearer override hides the matching signature.
+Types nested in the same top-level declaration can access each other's
+private overloads. The engine resolves type names in the file that
+declares them. A string literal has type `java.lang.String` even if a
+local class is named `String`.
+
+For overloads, the engine tries fixed arity with widening first, then
+boxing or unboxing, then expanded varargs. It recognizes signed numeric
+arguments and common platform supertypes such as `Number` and
+`CharSequence`. These rules cover only part of Java's type system.
+An unresolved tie produces no inferred target. Receiver matches have
+`type_inferred` resolution. An unqualified inherited call that already
+has a unique same-file target keeps its `exact` resolution.
 
 ## Overrides and interface calls
 

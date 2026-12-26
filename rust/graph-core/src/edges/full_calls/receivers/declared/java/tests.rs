@@ -1,7 +1,7 @@
 //! Match the declaration as well as the method name. Overloads share a name.
 use super::super::*;
 
-fn check(files: &[(&str, &str)], expected: &[&str]) {
+fn inventory(files: &[(&str, &str)]) -> Inventory {
     let mut inv = Inventory {
         full: true,
         files: files
@@ -18,6 +18,11 @@ fn check(files: &[(&str, &str)], expected: &[&str]) {
     };
     crate::populate_with_options(&mut inv, 1, false);
     assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    inv
+}
+
+fn check(files: &[(&str, &str)], expected: &[&str]) {
+    let inv = inventory(files);
     let symbols = inv
         .files
         .iter()
@@ -52,6 +57,39 @@ fn check(files: &[(&str, &str)], expected: &[&str]) {
         .map(String::as_str)
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(calls, expected.iter().copied().collect());
+}
+
+#[test]
+fn java_receivers_release_calls_but_keep_signatures_after_scanning() {
+    let inv = inventory(&[
+        ("Early.java", "class Early { void run() {} }"),
+        (
+            "Late.java",
+            "class Late { void use(Early... items) { items[0].run(); } }",
+        ),
+    ]);
+    let mut idx = Index::default();
+    for file in &inv.files {
+        idx.declared.java.index_java(file);
+    }
+    let files = &idx.declared.java.files;
+    assert!(files.values().all(|file| file.facts.get().is_none()));
+    let failures = Default::default();
+    let Some(before) = files["Late.java"].facts(None, &failures) else {
+        panic!("missing late file");
+    };
+    assert_eq!(before.parameters.len(), 1);
+    assert_eq!(before.methods.values().flat_map(|m| &m.calls).count(), 1);
+    idx.finish_java_file("Late.java");
+    let files = &idx.declared.java.files;
+    assert!(files["Early.java"].facts.get().is_none());
+    let Some(after) = files["Late.java"].facts(None, &failures) else {
+        panic!("lost late file");
+    };
+    assert_eq!(after.parameters.capacity(), 0);
+    assert!(after.methods.values().all(|m| m.calls.capacity() == 0));
+    assert!(after.methods.values().any(|m| m.types == ["Early[]"]));
+    assert!(failures.borrow().is_empty());
 }
 
 #[test]
@@ -874,6 +912,303 @@ class Leaf implements Extended {
             "Worker.counted -> Handler.java:Handler.work | default void work(int n)",
             "Worker.empty -> Handler.java:Handler.work | default void work()",
             "Leaf.work -> Handler.java:Handler.work | default void work()",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_compare_the_import_at_each_declaration() {
+    check(
+        &[
+            (
+                "Client.java",
+                r#"
+import java.util.List;
+class Client {
+    void direct(Inbox in) { in.text("s"); }
+    void each(Inbox[] all) { for (Inbox in : all) in.text("s"); }
+    void send(Inbox in, List<String> xs) { in.take(xs); }
+    void other(Inbox in, java.util.Set<String> xs) { in.keep(xs); }
+    void array(Inbox in, List<?>[] xs) { in.many(xs); }
+}
+"#,
+            ),
+            (
+                "Inbox.java",
+                r#"
+import java.util.Set;
+class Inbox {
+    void text(Object x) {}
+    void text(java.lang.String x) {}
+    void take(java.util.List<String> xs) {}
+    void take(Object xs) {}
+    void keep(Object xs) {}
+    void keep(Set<String> xs) {}
+    void many(java.util.List<?>[] xs) {}
+    void many(Object xs) {}
+    void local(Inbox other) { other.text("s"); }
+}
+"#,
+            ),
+        ],
+        &[
+            "Client.direct -> Inbox.java:Inbox.text | void text(java.lang.String x)",
+            "Client.each -> Inbox.java:Inbox.text | void text(java.lang.String x)",
+            "Client.send -> Inbox.java:Inbox.take | void take(java.util.List<String> xs)",
+            "Client.other -> Inbox.java:Inbox.keep | void keep(Set<String> xs)",
+            "Client.array -> Inbox.java:Inbox.many | void many(java.util.List<?>[] xs)",
+            "Inbox.local -> Inbox.java:Inbox.text | void text(java.lang.String x)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_distinguish_local_types_from_literals_and_boxing() {
+    check(
+        &[(
+            "Names.java",
+            r#"
+class String {}
+class Integer {}
+class Names {
+    void text(java.lang.String x) {}
+    void text(String x) {}
+    void number(Integer n) {}
+    void number(java.lang.Integer n) {}
+    void literal() { text("message"); }
+    void local() { text(new String()); }
+    void boxed() { number(2); }
+    void own() { number(new Integer()); }
+}
+"#,
+        )],
+        &[
+            "Names.literal -> Names.java:Names.text | void text(java.lang.String x)",
+            "Names.local -> Names.java:Names.text | void text(String x)",
+            "Names.boxed -> Names.java:Names.number | void number(java.lang.Integer n)",
+            "Names.own -> Names.java:Names.number | void number(Integer n)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_allow_private_overloads_in_the_same_top_level_type() {
+    check(
+        &[(
+            "Vault.java",
+            r#"
+class Vault {
+    private void key(int n) {}
+    public void key(long n) {}
+    private void put(int n) {}
+    private void put(String s) {}
+    static class Reader {
+        private void fetch(int n) {}
+        public void fetch(long n) {}
+        void use(Vault v) { v.key(2); }
+        void each(Vault[] all) { for (Vault v : all) v.key(1); }
+        void first(Vault... all) { all[0].key(3); }
+        void both(Vault v) { v.put(1); v.put("v"); }
+    }
+    static class Writer {
+        void sibling(Reader r) { r.fetch(1); }
+    }
+    void outer(Reader r) { r.fetch(1); }
+}
+class Peer {
+    void outside(Vault v) { v.key(2); }
+    void nested(Vault.Reader r) { r.fetch(1); }
+}
+"#,
+        )],
+        &[
+            "Reader.use -> Vault.java:Vault.key | private void key(int n)",
+            "Reader.each -> Vault.java:Vault.key | private void key(int n)",
+            "Reader.first -> Vault.java:Vault.key | private void key(int n)",
+            "Reader.both -> Vault.java:Vault.put | private void put(int n)",
+            "Reader.both -> Vault.java:Vault.put | private void put(String s)",
+            "Vault.outer -> Vault.java:Reader.fetch | private void fetch(int n)",
+            "Writer.sibling -> Vault.java:Reader.fetch | private void fetch(int n)",
+            "Peer.outside -> Vault.java:Vault.key | public void key(long n)",
+            "Peer.nested -> Vault.java:Reader.fetch | public void fetch(long n)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_respect_numeric_signs_and_unary_promotion() {
+    check(
+        &[(
+            "Panel.java",
+            r#"
+class Gauge {
+    void set(byte n) {}
+    void set(int n) {}
+    void set(long n) {}
+    void set(float n) {}
+    void set(double n) {}
+}
+class Panel {
+    void signed(Gauge g) { g.set(-1); }
+    void plain(Gauge g) { g.set(1); }
+    void first(Gauge... gs) { gs[0].set(-1L); }
+    void each(Gauge[] gs) { for (Gauge g : gs) g.set(+2); }
+    void floating(Gauge g) { g.set(- /* scale */ (1.0f)); }
+    void decimal(Gauge g) { g.set(+.25); }
+    void promoted(Gauge g, byte b) { g.set(-b); }
+    void unknown(Gauge g) { g.set(-unknown); }
+}
+"#,
+        )],
+        &[
+            "Panel.signed -> Panel.java:Gauge.set | void set(int n)",
+            "Panel.plain -> Panel.java:Gauge.set | void set(int n)",
+            "Panel.first -> Panel.java:Gauge.set | void set(long n)",
+            "Panel.each -> Panel.java:Gauge.set | void set(int n)",
+            "Panel.floating -> Panel.java:Gauge.set | void set(float n)",
+            "Panel.decimal -> Panel.java:Gauge.set | void set(double n)",
+            "Panel.promoted -> Panel.java:Gauge.set | void set(int n)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_test_strict_then_boxing_then_variable_arity() {
+    check(
+        &[(
+            "Desk.java",
+            r#"
+class Desk {
+    void put(String k, Object x) {}
+    void put(String k, String x) {}
+    void box(String k, Integer x) {}
+    void box(String k, String x) {}
+    void order(Object x) {}
+    void order(int... xs) {}
+    void number(Number x) {}
+    void number(Object x) {}
+    void specific(Integer x) {}
+    void specific(Number x) {}
+    void widen(long x) {}
+    void widen(Integer x) {}
+    void text(CharSequence x) {}
+    void text(Object x) {}
+    void compare(Comparable<?> x) {}
+    void compare(Object x) {}
+    void primitive(int x) {}
+    void primitive(long x) {}
+    void loose(int x) {}
+    void loose(Object x) {}
+    void variable(Long... xs) {}
+    void variable(String... xs) {}
+}
+class Client {
+    void put(Desk d) { d.put("k", 5); }
+    void box(Desk d) { d.box("k", 1); }
+    void order(Desk d) { d.order(1); }
+    void number(Desk d) { d.number(1.0); }
+    void specific(Desk d) { d.specific(1); }
+    void strict(Desk d) { d.widen(1); }
+    void text(Desk d) { d.text("x"); }
+    void compare(Desk d) { d.compare("x"); }
+    void unbox(Desk d, Integer n) { d.primitive(n); }
+    void reference(Desk d, Integer n) { d.loose(n); }
+    void variable(Desk d) { d.variable(1L, 2L); }
+    void ambiguous(Desk d) { d.box("k", unknown); }
+}
+"#,
+        )],
+        &[
+            "Client.put -> Desk.java:Desk.put | void put(String k, Object x)",
+            "Client.box -> Desk.java:Desk.box | void box(String k, Integer x)",
+            "Client.order -> Desk.java:Desk.order | void order(Object x)",
+            "Client.number -> Desk.java:Desk.number | void number(Number x)",
+            "Client.specific -> Desk.java:Desk.specific | void specific(Integer x)",
+            "Client.strict -> Desk.java:Desk.widen | void widen(long x)",
+            "Client.text -> Desk.java:Desk.text | void text(CharSequence x)",
+            "Client.compare -> Desk.java:Desk.compare | void compare(Comparable<?> x)",
+            "Client.unbox -> Desk.java:Desk.primitive | void primitive(int x)",
+            "Client.reference -> Desk.java:Desk.loose | void loose(Object x)",
+            "Client.variable -> Desk.java:Desk.variable | void variable(Long... xs)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_require_a_match_on_every_exit_to_the_next_statement() {
+    check(
+        &[(
+            "Gate.java",
+            r#"
+class Stored {
+    void send(int n) {}
+    void send(String s) {}
+}
+class Match {
+    void send(int n) {}
+    void send(String s) {}
+}
+class Gate {
+    Stored item;
+    void viaWhile(Object x) {
+        while (!(x instanceof Match item)) x = new Match();
+        item.send(1);
+    }
+    void viaFor(Object x) {
+        for (; !(x instanceof Match item);) x = new Match();
+        item.send(1);
+    }
+    void viaDo(Object x) {
+        do { x = new Match(); } while (!(x instanceof Match item));
+        item.send(1);
+    }
+    void guard(Object x, boolean stop) {
+        if (!(x instanceof Match item)) { if (stop) return; else throw new IllegalStateException(); }
+        item.send(1);
+    }
+    void breakWhile(Object x, boolean stop) {
+        while (!(x instanceof Match item)) { if (stop) break; x = new Match(); }
+        item.send(1);
+    }
+    void breakFor(Object x, boolean stop) {
+        for (; !(x instanceof Match item);) { if (stop) break; x = new Match(); }
+        item.send(1);
+    }
+    void breakDo(Object x, boolean stop) {
+        do { if (stop) break; x = new Match(); } while (!(x instanceof Match item));
+        item.send(1);
+    }
+    void fallsThrough(Object x, boolean stop) {
+        if (!(x instanceof Match item)) { if (stop) return; }
+        item.send(1);
+    }
+    void innerBreak(Object x, boolean stop) {
+        while (!(x instanceof Match item)) { while (stop) { break; } x = new Match(); }
+        item.send(1);
+    }
+    void switchBreak(Object x, int k) {
+        while (!(x instanceof Match item)) { switch(k) { case 1: break; } x = new Match(); }
+        item.send(1);
+    }
+    void explicit(Object x) {
+        while (!(x instanceof Match item)) x = new Match();
+        this.item.send(1);
+    }
+}
+"#,
+        )],
+        &[
+            "Gate.viaWhile -> Gate.java:Match.send | void send(int n)",
+            "Gate.viaFor -> Gate.java:Match.send | void send(int n)",
+            "Gate.viaDo -> Gate.java:Match.send | void send(int n)",
+            "Gate.guard -> Gate.java:Match.send | void send(int n)",
+            "Gate.breakWhile -> Gate.java:Stored.send | void send(int n)",
+            "Gate.breakFor -> Gate.java:Stored.send | void send(int n)",
+            "Gate.breakDo -> Gate.java:Stored.send | void send(int n)",
+            "Gate.fallsThrough -> Gate.java:Stored.send | void send(int n)",
+            "Gate.innerBreak -> Gate.java:Match.send | void send(int n)",
+            "Gate.switchBreak -> Gate.java:Match.send | void send(int n)",
+            "Gate.explicit -> Gate.java:Stored.send | void send(int n)",
         ],
     );
 }

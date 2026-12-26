@@ -9,27 +9,43 @@ mod tests;
 mod overloads;
 use overloads::Resolver;
 
-/// One syntax pass per source file. The general method table keeps a
-/// single declaration per name, so retain the complete Java overload set.
+// Files are indexed by their symbols. Read syntax on the first use of a
+// caller or a declaration, including a declaration in a later file.
+struct JavaFile<'a> {
+    file: &'a File,
+    facts: std::sync::OnceLock<Option<java_scopes::Facts>>,
+}
+
+impl JavaFile<'_> {
+    fn facts(
+        &self,
+        budget: Option<&(u64, String)>,
+        failures: &std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+    ) -> Option<&java_scopes::Facts> {
+        self.facts
+            .get_or_init(|| {
+                let source = crate::edges::edge_source(self.file);
+                java_scopes::read(self.file, &source, budget)
+                    .map_err(|diagnostic| {
+                        failures
+                            .borrow_mut()
+                            .insert(self.file.path.clone(), diagnostic);
+                    })
+                    .ok()
+            })
+            .as_ref()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Declarations<'a> {
     owners: HashMap<&'a str, &'a Symbol>,
-    files: HashMap<&'a str, Option<java_scopes::Facts>>,
+    files: HashMap<&'a str, JavaFile<'a>>,
     methods: HashMap<(&'a str, &'a str), Vec<&'a Symbol>>,
 }
 
 impl<'a> Declarations<'a> {
-    fn named_methods<'s>(&'s self, owner: &'s str, name: &'s str) -> &'s [&'a Symbol] {
-        self.methods.get(&(owner, name)).map_or(&[], Vec::as_slice)
-    }
-
-    pub(super) fn index_java(
-        &mut self,
-        file: &'a File,
-        source: &str,
-        budget: Option<&(u64, String)>,
-        failures: &mut Vec<Diagnostic>,
-    ) {
+    pub(super) fn index_java(&mut self, file: &'a File) {
         self.owners.extend(
             file.symbols
                 .iter()
@@ -43,46 +59,77 @@ impl<'a> Declarations<'a> {
         {
             return;
         }
-        let facts = java_scopes::read(file, source, budget)
-            .map_err(|diagnostic| failures.push(diagnostic))
-            .ok();
+        self.files.insert(
+            &file.path,
+            JavaFile {
+                file,
+                facts: Default::default(),
+            },
+        );
         for method in file.symbols.iter().filter(|s| s.kind == "method") {
-            if facts
-                .as_ref()
-                .and_then(|f| f.methods.get(&method.source_start_byte))
-                .is_some_and(|m| m.anonymous)
-            {
-                continue;
-            }
             self.methods
                 .entry((&method.container_id, &method.name))
                 .or_default()
                 .push(method);
         }
-        self.files.insert(&file.path, facts);
     }
 
-    pub(super) fn parameters(&self, path: &str) -> Option<Option<&[java_scopes::Parameter]>> {
+    pub(super) fn parameters(
+        &self,
+        calls: &Calls<'_>,
+    ) -> Option<Option<&[java_scopes::Parameter]>> {
+        let file = self.files.get(calls.source.path.as_str())?;
         Some(
-            self.files
-                .get(path)?
-                .as_ref()
+            file.facts(calls.scope_timeout, calls.scope_failures)
                 .map(|facts| facts.parameters.as_slice()),
         )
     }
+}
 
-    fn facts(&self, symbol: &Symbol) -> Option<&java_scopes::Facts> {
-        self.files.get(symbol.file_path.as_str())?.as_ref()
+impl Index<'_> {
+    // Later files can use this file's declarations, never its local scopes
+    // or invocation arguments. Release both as soon as its scan is over.
+    pub(in crate::edges) fn finish_java_file(&mut self, path: &str) {
+        let Some(file) = self.declared.java.files.get_mut(path) else {
+            return;
+        };
+        if let Some(Some(facts)) = file.facts.get_mut() {
+            facts.parameters = Vec::new();
+            for method in facts.methods.values_mut() {
+                method.calls = Vec::new();
+            }
+        }
     }
 }
 
-impl<'a> Index<'a> {
-    fn java_method(&self, method: &Symbol) -> Option<&Method> {
-        self.declared
+impl<'ctx, 'a> Resolver<'ctx, 'a> {
+    fn facts(&self, symbol: &Symbol) -> Option<&java_scopes::Facts> {
+        self.idx
+            .declared
             .java
-            .facts(method)?
+            .files
+            .get(symbol.file_path.as_str())?
+            .facts(self.calls.scope_timeout, self.calls.scope_failures)
+    }
+
+    fn method(&self, symbol: &Symbol) -> Option<&Method> {
+        self.facts(symbol)?.methods.get(&symbol.source_start_byte)
+    }
+
+    fn named_methods<'s>(
+        &'s self,
+        owner: &'s str,
+        name: &'s str,
+    ) -> impl Iterator<Item = &'a Symbol> + 's + use<'s, 'ctx, 'a> {
+        self.idx
+            .declared
+            .java
             .methods
-            .get(&method.source_start_byte)
+            .get(&(owner, name))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|m| self.method(m).is_none_or(|d| !d.anonymous))
     }
 }
 
@@ -160,17 +207,18 @@ impl<'a> Calls<'a> {
         offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) -> Option<String> {
-        let caller = idx.java_method(from)?;
+        if from.kind != "method" || from.bodyless {
+            return None;
+        }
         let resolver = Resolver {
             calls: self,
             idx,
             from,
         };
+        let caller = resolver.method(from)?;
         let field_type = |label: &str| {
             let field = idx.field_declaration(&from.container_id, label)?;
-            let ty = idx
-                .declared
-                .java
+            let ty = resolver
                 .facts(field)?
                 .fields
                 .get(&field.source_start_byte)?;
@@ -230,15 +278,15 @@ impl<'a> Calls<'a> {
                 ),
                 Receiver::Catch(types) => (self.java_catch(idx, from, types, name, call), true),
                 Receiver::Implicit | Receiver::This => (Some(from.container_id.as_str()), false),
-                Receiver::Variable(ty) | Receiver::Constructed(ty) => {
+                Receiver::Parameter(ty) | Receiver::Variable(ty) | Receiver::Constructed(ty) => {
                     (self.java_type(from, ty), false)
                 }
                 Receiver::Result(site) => {
                     let Some(&(factory, claimed)) = results.get(site) else {
                         continue;
                     };
-                    let owner = idx
-                        .java_method(factory)
+                    let owner = resolver
+                        .method(factory)
                         .and_then(|m| self.java_type(factory, &m.result));
                     (owner, claimed)
                 }
@@ -261,27 +309,30 @@ impl<'a> Calls<'a> {
                 continue;
             };
             let mut candidates = resolver.candidates(owner, name);
+            // The direct scanner already resolves a unique same-file name
+            // exactly. Only take over when it needs the hierarchy to choose.
             let inherited = matches!(call.receiver, Receiver::Implicit)
-                && candidates
-                    .first()
-                    .is_some_and(|m| m.container_id != from.container_id);
+                && matches!(candidates.as_slice(), [only]
+                    if only.container_id != from.container_id
+                    && (self.bindings.contains_key(name)
+                        || !matches!(self.file.get(name).map(Vec::as_slice), Some([local]) if local.id == only.id)));
             let claimed = special
                 || inherited
                 || candidates.len() > 1
-                || idx.declared.java.named_methods(owner, name).len() > 1;
+                || resolver.named_methods(owner, name).nth(1).is_some();
             if claimed {
                 masked.get_or_insert_with(|| block.as_bytes().to_vec())[start..end].fill(b' ');
             } else if candidates.is_empty() {
                 continue;
             }
             if static_call {
-                candidates.retain(|m| idx.java_method(m).is_some_and(|d| d.is_static));
+                candidates.retain(|m| resolver.method(m).is_some_and(|d| d.is_static));
             }
             let Some(selection) = resolver.select(call, &candidates) else {
                 continue;
             };
             let target = selection.target;
-            if qualified_super && !idx.java_method(target).is_some_and(|m| m.is_default) {
+            if qualified_super && !resolver.method(target).is_some_and(|m| m.is_default) {
                 continue;
             }
             // An ordinary call stays with the existing scanner, but its
@@ -296,8 +347,19 @@ impl<'a> Calls<'a> {
                     "receiver overload resolved via nested argument return type",
                 )
             } else if candidates.len() > 1 {
+                // A choice between overloads does not erase the evidence
+                // for the receiver itself.
+                let confidence = match call.receiver {
+                    Receiver::Variable(_) | Receiver::Inferred(_) | Receiver::FieldElement(_) => {
+                        0.85
+                    }
+                    Receiver::Parameter(_) | Receiver::Element(_) | Receiver::Catch(_) => 0.83,
+                    Receiver::Super | Receiver::QualifiedSuper => 0.88,
+                    Receiver::Field => 0.81,
+                    _ => 0.8,
+                };
                 (
-                    0.8,
+                    confidence,
                     "receiver overload resolved from declared parameters and call arguments",
                 )
             } else {

@@ -22,13 +22,20 @@ impl<'a> Resolver<'_, 'a> {
     }
 
     fn visible(&self, method: &Symbol, receiver: &str, same_package: bool) -> bool {
-        let Some(meta) = self.idx.java_method(method) else {
+        let Some(meta) = self.method(method) else {
             return false;
         };
         match meta.access {
             Access::Public => true,
             Access::Private => {
-                method.container_id == self.from.container_id && receiver == method.container_id
+                // Private members are not inherited. The declaring type and
+                // callers nested under its outermost type share access.
+                receiver == method.container_id
+                    && method.file_path == self.from.file_path
+                    && meta.nest.is_some()
+                    && self
+                        .method(self.from)
+                        .is_some_and(|caller| caller.nest == meta.nest)
             }
             Access::Protected => {
                 self.declaring_package(method) == self.declaring_package(self.from)
@@ -44,12 +51,23 @@ impl<'a> Resolver<'_, 'a> {
 
     fn identity(&self, origin: &Symbol, ty: &str) -> String {
         let base = ty.trim_end_matches("[]");
-        let id = self.calls.java_type(origin, base).unwrap_or(base);
+        // Preserve qualified platform names even if a workspace type has
+        // the same leaf name. Resolve a simple name in its declaring file
+        // before applying implicit java.lang imports.
+        let id = if base.starts_with("java.") {
+            base
+        } else if let Some(id) = self.calls.java_type(origin, base) {
+            id
+        } else if let Some(import) = self.facts(origin).and_then(|f| f.imports.get(base)) {
+            import
+        } else {
+            java_lang(base).unwrap_or(base)
+        };
         format!("{id}{}", &ty[base.len()..])
     }
 
     pub(super) fn same_signature(&self, a: &Symbol, b: &Symbol) -> bool {
-        let Some((left, right)) = self.idx.java_method(a).zip(self.idx.java_method(b)) else {
+        let Some((left, right)) = self.method(a).zip(self.method(b)) else {
             return false;
         };
         left.types.len() == right.types.len()
@@ -78,7 +96,7 @@ impl<'a> Resolver<'_, 'a> {
                 .owners
                 .get(owner)
                 .is_some_and(|o| self.declaring_package(o) == self.declaring_package(self.from));
-            for &method in java.named_methods(owner, name) {
+            for method in self.named_methods(owner, name) {
                 if self.visible(method, receiver, same_package)
                     && !methods
                         .iter()
@@ -106,10 +124,9 @@ impl<'a> Resolver<'_, 'a> {
             if depth > 32 || !seen.insert(id) {
                 continue;
             }
-            for &method in java.named_methods(id, name) {
+            for method in self.named_methods(id, name) {
                 if self.visible(method, receiver, true)
-                    && (id == receiver
-                        || self.idx.java_method(method).is_some_and(|m| !m.is_static))
+                    && (id == receiver || self.method(method).is_some_and(|m| !m.is_static))
                     && !methods.iter().any(|m| self.same_signature(m, method))
                 {
                     inherited.push(method);
@@ -122,7 +139,7 @@ impl<'a> Resolver<'_, 'a> {
         // Even an abstract redeclaration hides a less specific default.
         for &method in &inherited {
             if !self.idx.interfaces.contains(receiver)
-                && !self.idx.java_method(method).is_some_and(|m| m.is_default)
+                && !self.method(method).is_some_and(|m| m.is_default)
             {
                 continue;
             }
@@ -141,22 +158,24 @@ impl<'a> Resolver<'_, 'a> {
         match arg {
             Argument::Unknown => None,
             Argument::Type(ty) => Some(self.identity(self.from, ty)),
+            Argument::Signed(value) => {
+                let ty = self.argument_type(value)?;
+                match unboxed(&ty).unwrap_or(&ty) {
+                    "byte" | "char" | "short" => Some("int".into()),
+                    n @ ("int" | "long" | "float" | "double") => Some(n.into()),
+                    _ => None,
+                }
+            }
             Argument::Field(name) => {
                 let field = self.idx.field_declaration(&self.from.container_id, name)?;
-                let ty = self
-                    .idx
-                    .declared
-                    .java
-                    .facts(field)?
-                    .fields
-                    .get(&field.source_start_byte)?;
+                let ty = self.facts(field)?.fields.get(&field.source_start_byte)?;
                 Some(self.identity(field, ty))
             }
             Argument::Factory(name, arity) => {
                 let mut methods = self
                     .candidates(&self.from.container_id, name)
                     .into_iter()
-                    .filter_map(|m| Some((m, self.idx.java_method(m)?)))
+                    .filter_map(|m| Some((m, self.method(m)?)))
                     .filter(|(_, d)| !d.spread && d.types.len() == *arity);
                 let (factory, meta) = methods.next()?;
                 (methods.next().is_none() && !meta.result.is_empty())
@@ -169,7 +188,7 @@ impl<'a> Resolver<'_, 'a> {
         let count = call.arguments.len();
         let mut choices = Vec::new();
         for &method in methods {
-            let d = self.idx.java_method(method)?;
+            let d = self.method(method)?;
             if d.types.len() == count || d.spread && count + 1 >= d.types.len() {
                 choices.push((method, d));
             }
@@ -193,15 +212,21 @@ impl<'a> Resolver<'_, 'a> {
             .iter()
             .zip(&types)
             .any(|(arg, ty)| matches!(arg, Argument::Factory(..)) && ty.is_some());
-        // Test fixed arity (including a varargs array passed as one argument)
-        // before expanding a varargs parameter. Unknown positions cannot
-        // distinguish two otherwise applicable signatures.
-        for expand in [false, true] {
+        let mut signatures: Vec<_> = choices
+            .iter()
+            .map(|&(method, d)| {
+                let params: Vec<_> = d.types.iter().map(|t| self.identity(method, t)).collect();
+                (method, d.spread, params)
+            })
+            .collect();
+        // Fixed arity takes precedence, first with widening alone, then
+        // with boxing or unboxing. Only the last phase expands varargs.
+        // Unknown arguments cannot break a tie between signatures.
+        for phase in [Phase::Strict, Phase::Loose, Phase::Variable] {
             let mut applicable = Vec::new();
-            for &(method, d) in &choices {
-                let mut params: Vec<_> = d.types.iter().map(|t| self.identity(method, t)).collect();
-                if expand {
-                    if !d.spread {
+            for (method, spread, params) in &mut signatures {
+                if phase == Phase::Variable {
+                    if !*spread {
                         continue;
                     }
                     let array = params.pop()?;
@@ -210,10 +235,10 @@ impl<'a> Resolver<'_, 'a> {
                 if params.len() == count
                     && types
                         .iter()
-                        .zip(&params)
-                        .all(|(ty, p)| ty.as_deref().is_none_or(|ty| self.assignable(ty, p)))
+                        .zip(params.iter())
+                        .all(|(ty, p)| ty.as_deref().is_none_or(|ty| self.applicable(ty, p, phase)))
                 {
-                    applicable.push((method, params));
+                    applicable.push((*method, params.as_slice()));
                 }
             }
             if applicable.is_empty() {
@@ -224,7 +249,7 @@ impl<'a> Resolver<'_, 'a> {
                     method.id == other.id
                         || params
                             .iter()
-                            .zip(alt)
+                            .zip(alt.iter())
                             .zip(&types)
                             .all(|((a, b), ty)| a == b || ty.is_some() && self.assignable(a, b))
                 })
@@ -238,6 +263,15 @@ impl<'a> Resolver<'_, 'a> {
         None
     }
 
+    fn applicable(&self, actual: &str, formal: &str, phase: Phase) -> bool {
+        self.assignable(actual, formal)
+            || phase != Phase::Strict
+                && (boxed(actual).is_some_and(|ty| self.assignable(ty, formal))
+                    || unboxed(actual).is_some_and(|ty| self.assignable(ty, formal)))
+    }
+
+    // Specificity compares the formal types without boxing, even when
+    // argument conversion required a loose invocation.
     fn assignable(&self, actual: &str, formal: &str) -> bool {
         if actual == formal {
             return true;
@@ -250,8 +284,76 @@ impl<'a> Resolver<'_, 'a> {
             "float" => formal == "double",
             "boolean" | "double" | "" => false,
             _ => {
-                matches!(formal, "Object" | "java.lang.Object") || self.idx.extends(actual, formal)
+                formal == "java.lang.Object"
+                    || platform_supertype(actual, formal)
+                    || self.idx.extends(actual, formal)
             }
         }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Strict,
+    Loose,
+    Variable,
+}
+
+const WRAPPERS: [(&str, &str); 8] = [
+    ("byte", "java.lang.Byte"),
+    ("short", "java.lang.Short"),
+    ("int", "java.lang.Integer"),
+    ("long", "java.lang.Long"),
+    ("float", "java.lang.Float"),
+    ("double", "java.lang.Double"),
+    ("boolean", "java.lang.Boolean"),
+    ("char", "java.lang.Character"),
+];
+
+fn boxed(ty: &str) -> Option<&'static str> {
+    WRAPPERS
+        .iter()
+        .find_map(|&(primitive, class)| (ty == primitive).then_some(class))
+}
+
+fn unboxed(ty: &str) -> Option<&'static str> {
+    WRAPPERS
+        .iter()
+        .find_map(|&(primitive, class)| (ty == class).then_some(primitive))
+}
+
+fn java_lang(name: &str) -> Option<&'static str> {
+    WRAPPERS
+        .iter()
+        .map(|&(_, class)| class)
+        .chain([
+            "java.lang.String",
+            "java.lang.Object",
+            "java.lang.Number",
+            "java.lang.CharSequence",
+            "java.lang.Comparable",
+            "java.lang.Iterable",
+        ])
+        .find(|class| class.strip_prefix("java.lang.") == Some(name))
+}
+
+// These relationships also hold when platform declarations are absent
+// from the workspace. Do not infer them from a user-defined simple name.
+fn platform_supertype(actual: &str, formal: &str) -> bool {
+    match formal {
+        "java.lang.Number" => unboxed(actual).is_some_and(|ty| !matches!(ty, "char" | "boolean")),
+        "java.lang.CharSequence" => actual == "java.lang.String",
+        "java.lang.Comparable" => actual == "java.lang.String" || unboxed(actual).is_some(),
+        "java.io.Serializable" => {
+            matches!(actual, "java.lang.String" | "java.lang.Number")
+                || unboxed(actual).is_some()
+                || actual.ends_with("[]")
+        }
+        "java.util.Collection" => matches!(actual, "java.util.List" | "java.util.Set"),
+        "java.lang.Iterable" => matches!(
+            actual,
+            "java.util.Collection" | "java.util.List" | "java.util.Set"
+        ),
+        _ => false,
     }
 }

@@ -197,8 +197,8 @@ func TestJavaConstructorChainCalls(t *testing.T) {
 	}
 }
 
-// The loop and catch have no field to trigger scope collection. Check the
-// complete stream, including overloaded targets, confidence and call evidence.
+// Worker count must preserve scoped receivers, selected overloads,
+// confidence and call-site evidence in the complete stream.
 func TestJavaReceiverWorkerOrder(t *testing.T) {
 	repo := t.TempDir()
 	copyFixtureTree(t, "testdata/java-receivers", repo)

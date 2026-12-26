@@ -15,7 +15,7 @@ symbol Groovy:S.groovy:method:Repo.save 5-5 "void save()" qualified "Repo.save" 
 symbol Groovy:S.groovy:class:UserService 7-9 "class UserService extends Base implements Repo"
 symbol Groovy:S.groovy:method:UserService.save 8-8 "void save()" qualified "UserService.save" in Groovy:S.groovy:class:UserService
 CALLS Groovy:S.groovy:method:UserService.save -> Groovy:S.groovy:method:Base.hello exact 0.92 file/symbol
-CALLS Java:Ctl.java:method:JUserService.save -> Java:Ctl.java:method:JBase.hello type_inferred 0.82 file/symbol
+CALLS Java:Ctl.java:method:JUserService.save -> Java:Ctl.java:method:JBase.hello exact 0.92 file/symbol
 CONTAINS Groovy:S.groovy:class:Base -> Groovy:S.groovy:method:Base.hello exact 1 file/symbol
 CONTAINS Groovy:S.groovy:class:UserService -> Groovy:S.groovy:method:UserService.save exact 1 file/symbol
 CONTAINS Groovy:S.groovy:interface:Repo -> Groovy:S.groovy:method:Repo.save exact 1 file/symbol
@@ -42,4 +42,4 @@ INHERITS Groovy:S.groovy:class:UserService -> Groovy:S.groovy:class:Base exact 0
 INHERITS Java:Ctl.java:class:JUserService -> Java:Ctl.java:class:JBase exact 0.9 file/symbol
 OVERRIDES Groovy:S.groovy:method:UserService.save -> Groovy:S.groovy:method:Repo.save exact 0.85 module/symbol
 OVERRIDES Java:Ctl.java:method:JUserService.save -> Java:Ctl.java:method:JRepo.save exact 0.85 module/symbol
-records sha256 a0f6226ea851eb69600572874a27a64a23d517638fa9bee988fb4bdef212c607
+records sha256 69320677e038d7f8be39c7778ab269fd63caf83e970d40342c943942dfd7af84

@@ -221,13 +221,13 @@ impl<'a> Declarations<'a> {
         if !matches!(file.language.as_str(), "PHP" | "Java") {
             return;
         }
-        let source = crate::edges::edge_source(file);
         if file.language == "Java" {
-            self.java.index_java(file, &source, budget, failures);
+            self.java.index_java(file);
             if !file.symbols.iter().any(|s| s.kind == "enum") {
                 return;
             }
         }
+        let source = crate::edges::edge_source(file);
         let php = if file.language == "PHP"
             && (source.contains("/**") || re!(r"(?i)\b(?:use\b|new\s+class\b)").is_match(&source))
         {
@@ -615,7 +615,7 @@ impl<'a> Calls<'a> {
             if lang == "Rust" {
                 self.rust_locals(idx, from, block, vars);
             } else {
-                let params = idx.declared.java.parameters(from.file_path.as_str());
+                let params = idx.declared.java.parameters(self);
                 // A timeout means we cannot prove that a bare field is
                 // visible. Explicit this.field accesses remain available.
                 if !matches!(params, Some(None)) {

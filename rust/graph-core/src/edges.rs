@@ -1160,6 +1160,9 @@ pub(crate) fn resolve_masked_with_sites(
             // declarations and imports take precedence over this outer scope.
             module_bindings = Some(bindings);
         }
+        if let Some(index) = extra.as_mut().filter(|_| f.language == "Java") {
+            index.finish_java_file(&f.path);
+        }
         // Only reopened namespaces are consulted after a file's turn.
         if js(&f.language)
             && js_scans

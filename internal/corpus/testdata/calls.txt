@@ -68,6 +68,9 @@ cases/ts-static-block A TypeScript static block calls the imported boot function
 - TypeScript:c.ts:class:C -> TypeScript:h.ts:function:boot
 + TypeScript:c.ts:field:C.x -> TypeScript:h.ts:function:mk
 
+corpus/case-0020 Java keeps an exact same-file call to the unique inherited method
++ Java:a.java:method:B.n -> Java:a.java:method:A.m exact
+
 corpus/case-0038 Clojure resolves a qualified helper through its namespace alias
 + Clojure:src/app/core.clj:function:run -> Clojure:src/app/b.clj:function:helper
 
@@ -243,6 +246,9 @@ corpus/case-0789 C and C++ iteration macros do not introduce a synthetic caller 
 corpus/case-0792 TypeScript super selects the inherited method even when the child overrides it
 - TypeScript:child.ts:method:Child.other -> TypeScript:child.ts:method:Child.ping
 + TypeScript:child.ts:method:Child.other -> TypeScript:base.ts:method:Base.ping
+
+corpus/case-0798 Java preserves the exact local declaration inherited by the service
++ Java:Ctl.java:method:JUserService.save -> Java:Ctl.java:method:JBase.hello exact
 
 corpus/case-0810 Go finds Read on an embedded interface
 + Go:d.go:function:Use -> Go:d.go:method:Reader.Read
@@ -446,8 +452,14 @@ corpus/case-1525 Java selects two-argument overloads on fields, parameters and i
 + Java:Svc.java:method:Svc.put2 -> Java:Store.java:method:Store.save#sig:689ed34c3bcaad47 type_inferred
 + Java:Svc.java:method:Svc.param -> Java:Store.java:method:Store.save#sig:689ed34c3bcaad47 type_inferred
 
+corpus/case-1527 Java keeps the direct call to the parent method in the same file
++ Java:A.java:method:Kid.run -> Java:A.java:method:Base.go exact
+
 corpus/case-1547 Rust resolves a qualified import through its nested module
 + Rust:src/lexical.rs:function:lex -> Rust:src/a/b.rs:function:make
+
+corpus/case-1560 Java keeps the exact method inherited from the nested base class
++ Java:Z.java:method:Z.go -> Java:Z.java:method:Inner.b exact
 
 corpus/case-1563 Java this retains the outer method across an anonymous class
 - Java:App.java:method:App.make -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6
