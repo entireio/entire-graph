@@ -1,0 +1,385 @@
+Trail #3493 (head 22ac28e4). You reported ready while FIVE agent findings are open on that head (4 medium, 1 low; Code review and Security review flag it; `entire trail finding list 3493`). Triage and fix each real one with an end-to-end test and a control, and stay until green: all checks passed, 0 open findings from every agent, Code review / Security review / Trail Review (Graph) false ON THE CURRENT HEAD (wait for the agents to finish on each head before you report), no conflict. THERE IS NO PUSH LIMIT. A cold reviewer reads the head in parallel and may file more: handle those too.
+Two of the open findings name patterns that have kept other trails from converging; fix them as classes, not cases:
+- 01MAQ1E60ETQ: a SECOND module resolver for Haskell and F# beside the existing one. Reuse or extend the engine's existing import/module resolution; one resolver, no parallel copy that can drift.
+- Name shadowing (the Clojure `letfn` local `area` beside a protocol method; nested functions beside `setGeneric`): a name is resolved in scope order from the syntax tree; a local or nested declaration hides the outer one; where the scope cannot be decided, NO edge (fail safe), never the outer one by default. The fast and full profiles must give the same answer for the same source (01MAQ30PE9RK).
+- 01MAQ31NHAA8 (cost: the prefix string copied once per nested libspec): linear, with a counting test.
+Compare every fixture with a `main` build: no edge `main` has is lost.
+Report (at most 6 lines): RESULT; head; findings fixed; the three gating agent rows; one proposed changelog line; minutes on builds, local tests, waiting for CI and agents.
+
+---
+
+Trail #3493 (pushed head d7482fe5). The orchestrator stopped your session: eleven heads, and the open findings went 5, 6, 4, 3, 2, 1, 5, 1, 3, 2, 5. Each fix opened new ones because the code emulates the compilers' scoping and export rules step by step. The trail's reviewer has RULED; the ruling below is binding and replaces case-by-case fixing. Check `git status` first; discard uncommitted work that extends the old resolvers.
+Apply the ruling as ONE change: delete what it names, keep one tree-based pass per language through the single resolver, emit an edge only inside the boundary, and otherwise emit exactly what CURRENT `origin/main` emits (build current `main` yourself for the comparison: the prebuilt build is stale, and the reviewer's lost-edge example was measured against that stale build, so re-measure it). Never lose an edge `main` has. Every done-when item of the trail must still be met by the in-boundary cases; if one cannot be, STOP and report which, do not widen the boundary on your own. Write the limits into the description in plain prose (no Graph output). Merge `origin/main` first (it gained #3492 and #3503; `IdentityRevision` on `main` is 58; you add none).
+Then stay until green: all checks passed, 0 open findings from every agent, Code review / Security review / Trail Review (Graph) false on the current head (wait for them), no conflict. NO PUSH LIMIT. An agent finding that asks for a case OUTSIDE the boundary is answered by the fail-safe (no edge) and the stated limit, not by new resolution code; if an agent keeps one open on that ground, report it to the orchestrator rather than building it. Never wait more than fifteen minutes on a silent check: cancel and rerun.
+Report (at most 8 lines): RESULT; head; lines deleted and added; each done-when item; the limits now in the description; findings; the three gating agent rows; one proposed changelog line; minutes on builds, local tests, waiting for CI and agents.
+
+===== THE REVIEWER'S RULING (verbatim) =====
+RULING, trail #3493, head d7482fe5 (my own build of it, compared with the dc5efb23a `main` build on my five-language fixtures). Stop extending the old resolvers. Cut back to a single tree-based pass per language, and leave everything else exactly as `main` emits it.
+
+1. **Findings.** The server keeps no resolved or dismissed records (`--status resolved` and `dismissed` both return nothing), so I classify the open five plus the six I saw at 22ac28e4:
+   - **False edge:** 34270WA (Clojure `letfn`), 342761E (R nested function inside the `setGeneric` set), 30PE9RK and 486J8VV (the full-profile name-only scan contradicting a resolved reference; gone on d7482fe5).
+   - **Missing only:** FCEP9XA and F7VBZD6 (self re-export `module Shapes (module Shapes)`).
+   - **Cost:** F85S00H (`closed_module`, exports × symbols per reference), 31NHAA8 (Clojure prefix lists).
+   - **Hygiene:** 1E60ETQ (duplicate module resolver), F7H44N0 and F7BDGP8 (the same stale doc comment, reported twice).
+   - **Lost edge against `main`:** `k = Circle 2` (Haskell) loses `main`'s `USES_TYPE k -> Other.Circle`, dropped by the `Decided` filter.
+   - **The cause:** the heads emulate the compilers step by step: GHC export and re-export visibility for Haskell; for F#, `open` order, last-open-wins, same-named declarations and the line-indentation `shadow()`; full lexical scoping for Clojure `let`/`letfn`/`if-let`/destructuring and for R nested functions. That is why every fix opens new findings.
+
+2. **Boundary.** One rule for every language: an edge is emitted only when the reference site, read from the tree, names exactly ONE declaration in exactly ONE file found through that file's own import forms. Otherwise the new code emits NO edge, the output is exactly `main`'s, and no `main` edge is lost.
+   - **Clojure:** emit when the site is `alias/name` with the alias from `:as` in the `ns` form's `:require`, or a bare name listed in that libspec's `:refer [..]`. The namespace must match exactly one file's `ns` name, and that file must declare the name at top level (`defn`/`def`, a protocol method, a record's `->X`/`map->X`). No edge for a bare name bound anywhere in the enclosing top-level form (any binding vector, parameter or destructuring, regardless of order), or for `:refer :all`/`:use`.
+   - **F#:** emit when the site is `M.name` and M is exactly one file's top-level `module`/`namespace`, or a bare name that exactly one `open`ed module declares (top-level `let`, type, or union case of a top-level type), with no same-named declaration or `let` anywhere in the calling file. `inherit T` follows the same rule. Two candidates means no edge.
+   - **Haskell:** emit when the site is `Q.name` with Q the `as` alias or module name of exactly one import, or a bare name allowed by an import's list or `hiding` list. The module path must match exactly one file's `module` header, and that file must declare the name at top level (constructors included). Ignore export lists entirely: a non-exported name cannot compile, so any other import that declares it is a second candidate and no edge is emitted. No edge when the name is bound anywhere in the enclosing top-level declaration.
+   - **R:** emit only through a top-level `source("<literal>")` that resolves to exactly one file declaring the name at top level (`<-`, `=`, `(function…) -> f`, `setGeneric`), where the name is not declared at top level in the caller's file and not assigned anywhere in the caller. `new("<literal>")` resolves to a `setClass` in the same file or a sourced file. `library`/`require` give an external import only; `pkg::f` gives no edge.
+   - **Protocol Buffers:** keep as is. A leading dot means an exact full name; otherwise search outward through scopes in the file, then its package, then imported files and transitive `import public`. Exactly one match gives an edge.
+   - **Limits for the description, in plain prose:** re-export chains and export lists, `:refer :all`/`:use`, F# AutoOpen and last-open-wins, shadowing that needs scope order or type information, R `source` with a non-literal path.
+
+3. **Code to delete.**
+   - Revert `edges/haskell.rs` and `edges/fsharp.rs` to `main`: `Modules`, `closed_module`, `declares`, `named`/`open`/`qualified`, `constructor`, `references`/`reference`/`scope_in`/`opened_at`/`open_name`, and `shadow()`.
+   - Delete the `Decided` struct and both of its `drops` filters (in `edges.rs` and `lib.rs`).
+   - In `syntax/references.rs`, delete export handling in `hs_items`/`hs_names` (keep only import lists), the scope chain in `clj_in_scope`/`clj_push`, and the scope-order part of `clj_pattern` (replace both with one set of bound names per top-level form), plus the nested-scope part of `r_shadowed`.
+   - The only resolver is `declaring()` in `edges/references.rs` (module or namespace or path to exactly one file), used by all five languages. When a new edge has the same from, to and kind as one of `main`'s, emit it once.
+
+4. **Tests.**
+   - One end-to-end fixture per rule in step 2, in both profiles, asserting the same CALLS/CONSTRUCTS.
+   - One no-edge fixture per fail-safe case: two candidates, a local binding, a `hiding`ed name, a re-export, a non-literal `source`, and an unqualified proto type with no match.
+   - A test that `main`'s rows are unchanged: the corpus goldens may only gain rows.
+   - A counting test for the Clojure prefix-list walk.
+   - A symbol-ID test for `setGeneric` beside a same-named function.
+
+5. **The five open findings.** All five disappear by deletion: FCEP9XA, F85S00H, F7VBZD6, F7H44N0, F7BDGP8. Of the earlier ones:
+   - 1E60ETQ is solved by `declaring()` being the only resolver.
+   - 34270WA (`letfn`) and 342761E (R nested functions) are fixed inside the boundary by the "bound anywhere in the form" and "top level only" rules.
+   - 31NHAA8 needs the counting test.
+   - 30PE9RK and 486J8VV become `main`'s own name-only behaviour, stated as a limit.
+
+Graph faults met: none. Session 1fbec269-37b0-4c27-92c1-28241db6cb99.
+
+---
+
+Trail #3493 (pushed head d7482fe5). The OWNER has changed the plan; this replaces the previous message (the ruling stays the yardstick, but you no longer rebuild all five languages to it). Check `git status` first.
+OWNER'S RULE: "Split by language. Land every language that passes on the current head. For each language that cannot meet the reviewer's ruling, remove it from this change and list it as a proposed trail."
+Apply it mechanically, per language (Clojure, F#, Haskell, R, Protocol Buffers):
+- A language STAYS if, on the pushed head: its done-when fixture gives its cross-file edges in fast and full; no open finding names its code (`entire trail finding list 3493`: the five open ones are all in the Haskell code); and on its fixtures no edge that CURRENT `origin/main` emits is lost (build current `main` yourself; the prebuilt build is stale). You may make a language pass by DELETING code the ruling names for deletion; you may NOT write new resolution code to make it pass.
+- A language that does not pass that way is REMOVED from this change: its new edge code, syntax code, fixtures, tests, docs and capability entries go back to exactly what `main` has, so the language behaves exactly as on `main`. Shared code that only the removed languages used is deleted too (the reviewer named the `Decided` filter, which dropped one of `main`'s Haskell edges: it must not survive if it loses any `main` edge).
+- Expectation from the findings: Protocol Buffers stays as is; Haskell is removed unless deletion alone makes it pass; decide Clojure, F# and R by the test above, in at most 30 minutes in total; in doubt, remove.
+Then: merge current `origin/main` (it gained #3492, #3503, #3583; `IdentityRevision` on `main` is 59; you add none); goldens may only GAIN rows against `main`; update the description in plain prose (no Graph output): which languages this change covers, and that the others are left to follow-up work. Do not change the trail's title or intent, and do not create trails.
+Stay until green: all checks passed, 0 open findings from every agent, Code review / Security review / Trail Review (Graph) false on the current head (wait for them), no conflict. NO PUSH LIMIT. An agent finding about a REMOVED language disappears with the code; one that asks for resolution outside the ruling's boundary in a kept language means that language is removed too. Never wait more than fifteen minutes on a silent check: cancel and rerun. There will be exactly one final review, limited to the done-when items of the kept languages.
+Report (at most 10 lines): RESULT; head; languages KEPT with the evidence per language; languages REMOVED, and for each a proposed follow-up trail: title, intent (one paragraph: what is missing, the ruling's boundary rule for that language) and done-when; findings; the three gating agent rows; one proposed changelog line; minutes on builds, local tests, waiting for CI and agents.
+
+---
+
+Trail #3493 (pushed head 1e78d11a). The orchestrator stopped your session to apply the owner's rule to what the agents found on your split head. Check `git status`; discard uncommitted F# work.
+Seven findings are open. SIX are in the F# code (`edges/fsharp.rs`, `fsharp()` in `syntax/references.rs`): `[<RequireQualifiedAccess>]` unions, `open` order beyond 256 opens (`OPEN_LIMIT`), last-open-wins, a stack that clones per child. That is F#'s `open` and access rules being rebuilt step by step: exactly what the ruling put outside the boundary. Under the owner's rule ("for each language that cannot meet the reviewer's ruling, remove it from this change") F# IS REMOVED NOW: its new edge code, syntax code, fixtures, tests, docs and capability entries go back to exactly what `main` has; shared code only F# used is deleted. Do not fix those six findings; they disappear with the code.
+The seventh, 01MAQHSWPR1A (medium): Protocol Buffers imports are handled by two separate paths: make it ONE (delete the duplicate), with the existing fixture still passing.
+For every language still in the change after this (tell me which), the same rule holds from here on: one more agent finding that asks for scoping, ordering or visibility rules beyond "exactly one declaration in exactly one file through the file's own import forms" means that language is removed in the next push, without asking.
+Merge `origin/main` if the branch conflicts. Goldens may only gain rows against `main`. Update the description in plain prose: which languages this change covers; the others are left to follow-up work. Do not change the trail's title or intent; create no trails.
+Stay until green: all checks passed, 0 open findings from every agent, the three gating agents false on the current head (wait for them), no conflict. NO PUSH LIMIT. Never wait more than fifteen minutes on a silent check: cancel and rerun.
+Report (at most 10 lines): RESULT; head; languages KEPT with evidence; languages REMOVED, each with a proposed follow-up trail (title; one-paragraph intent including the ruling's boundary rule for that language; done-when); findings; the three gating agent rows; one proposed changelog line; minutes on builds, local tests, waiting for CI and agents.
+
+---
+
+<task-notification>
+<task-id>bxdh4ffky</task-id>
+<summary>Monitor event: "new agent findings on trail 3493 head 24b85f2a"</summary>
+<event>01MAQM8Y7X19  Low  open    current    docs/language-support.md:363-365  The docs say only a top-level `source`/`sys.source` imports a file. But `r()` in…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bxdh4ffky</task-id>
+<summary>Monitor event: "new agent findings on trail 3493 head 24b85f2a"</summary>
+<event>01MAQM8Y7X19  Low     open    current    docs/language-support.md:363-365                 The docs say only a top-level `source`/`sys.source` imports a file. But `r()` in…
+01MAQM947P9W  Low     open    current    rust/graph-core/src/syntax/references.rs:46-47   `Ref.qualifier` is now always `String::new()`: the R and protobuf ref builders a…
+01MAQM9W610G  Medium  open    current    rust/graph-core/src/edges/references.rs:476-504  `proto()` builds every enclosing scope (`format!("{scope}.{}", r.name)`) before …
+01MAQMANETZY  Low     open    current    docs/language-support.md:361-364                 The docs say only a *top-level* `source`/`sys.source` call imports a file. `synt…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bxdh4ffky</task-id>
+<summary>Monitor event: "new agent findings on trail 3493 head 24b85f2a"</summary>
+<event>01MAQM8Y7X19  Low     open    current    docs/language-support.md:363-365                  The docs say only a top-level `source`/`sys.source` imports a file. But `r()` in…
+01MAQM947P9W  Low     open    current    rust/graph-core/src/syntax/references.rs:46-47    `Ref.qualifier` is now always `String::new()`: the R and protobuf ref builders a…
+01MAQM9W610G  Medium  open    current    rust/graph-core/src/edges/references.rs:476-504   `proto()` builds every enclosing scope (`format!("{scope}.{}", r.name)`) before …
+01MAQMANETZY  Low     open    current    docs/language-support.md:361-364                  The docs say only a *top-level* `source`/`sys.source` call imports a file. `synt…
+01MAQMCHJSEH  Medium  open    current    rust/graph-core/src/syntax/references.rs:214-223  Every literal `source` is treated as making its declarations visible throughout …
+01MAQMCHJWH5  Medium  open    current    rust/graph-core/src/syntax/extra.rs:780-781       For `setClass("Circle")`, `Circle &lt;- function() new("Circle")`, and `make &lt;- fun…
+01MAQMCHJZVN  Medium  open    current    rust/graph-core/src/syntax/extra.rs:228-235       A valid declaration such as `setClass(representation(x = "numeric"), Class = "Po…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bxdh4ffky</task-id>
+<tool-use-id>toolu_01Pa6DMwXYoST1szf5Dzs8zL</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/248609ca-ec47-4505-b577-ea175732e350/tasks/bxdh4ffky.output</output-file>
+<status>completed</status>
+<summary>Monitor "new agent findings on trail 3493 head 24b85f2a" stream ended</summary>
+<event>GATE:       ✓ findings    passed   Agent review found no blocking issues</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bnat7sda4</task-id>
+<tool-use-id>toolu_014KxAnSr3BpGY3SygAEKyoY</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/248609ca-ec47-4505-b577-ea175732e350/tasks/bnat7sda4.output</output-file>
+<status>completed</status>
+<summary>Background command "for i in $(seq 1 90); do out=$(gh pr checks 562 2&gt;/dev/null); if ! echo "$out" | grep -qP '\tpending\t'; then break; fi; sleep 20; done; echo "$out" | awk -F'\t' '$2!="pass" &amp;&amp; $2!="skipping"{print $1"\t"$2"\t"$4}'; echo DONE" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>buqhvgr62</task-id>
+<summary>Monitor event: "CI and agent findings on trail 3493 head 86a9149a"</summary>
+<event>01MAQN6EJSEW  Low  open    current    rust/graph-core/src/edges/references.rs:503-540  `protobuf_include_path_that_two_files_end_with_is_undecided` only checks for `IM…
+01MAQN6EJXS2  Low  open    current    internal/sem/semantic_tier_test.go:71-104        `TestSemanticTierCrossFileEdges` is still the five-language table with one Proto…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>buqhvgr62</task-id>
+<summary>Monitor event: "CI and agent findings on trail 3493 head 86a9149a"</summary>
+<event>01MAQN6EJSEW  Low     open    current    rust/graph-core/src/edges/references.rs:503-540  `protobuf_include_path_that_two_files_end_with_is_undecided` only checks for `IM…
+01MAQN6EJXS2  Low     open    current    internal/sem/semantic_tier_test.go:71-104        `TestSemanticTierCrossFileEdges` is still the five-language table with one Proto…
+01MAQN9K5RVC  Medium  open    current    rust/graph-core/src/edges/references.rs:249-252  For `api/use.proto` importing `"common/money.proto"` in a workspace containing b…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>buqhvgr62</task-id>
+<summary>Monitor event: "CI and agent findings on trail 3493 head 86a9149a"</summary>
+<event>[Monitor expired after 10m with 2 events delivered. Re-arm it if you still need the watch.]</event>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b861700jx</task-id>
+<summary>Monitor event: "CI and agent findings on trail 3493 head 3371073a"</summary>
+<event>01MAQNWXYV5N  Medium  open    current    rust/graph-core/src/edges/references.rs:141-150  For every reference, `owner()` scans all of the file's symbols to find the one t…
+01MAQNYEWSXJ  Medium  open    current    rust/graph-core/src/edges/references.rs:334-336  When a file in package `google.protobuf` imports the off-workspace `google/proto…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+Trail #3493 (pushed head ee2905a2: the change is now EMPTY, 0 files against `main`). The orchestrator stopped your session. You followed my last message exactly; the message was wrong. "Take a language out on any further finding" was too mechanical, and an empty change lands nothing, which is the opposite of the owner's rule: "Land every language that passes on the current head."
+
+Correction, for Protocol Buffers only (Clojure, F#, Haskell and R stay out; they become proposed follow-up trails):
+1. Bring Protocol Buffers back exactly as it was on commit 3371073a ("Leave a Protocol Buffers import with two candidate files unresolved"): revert the commit that took it out (a new commit; never rewrite pushed history). Field and rpc types, imports through the one import path, the fixtures, tests, docs and capability entries for Protocol Buffers.
+2. The finding that made you take it out asked to "keep the uncertainty of an import outside the workspace rather than fall back to an outer package scope". That is INSIDE the boundary and has a fail-safe answer: when a file has an import that cannot be resolved to a file in the workspace, an unqualified or partially qualified type name that could come from that import gets NO edge from the new code (exactly what `main` emits); only a name that matches exactly one declaration, with no unresolved import that could also supply it, gets an edge. A fully qualified name with a leading dot that matches exactly one declaration still binds. Add an end-to-end test for it with a control.
+3. From here on, a finding on Protocol Buffers is answered by making that case emit no edge (the fail-safe), with a test, not by taking the language out and not by new resolution rules. If the agents still file new Protocol Buffers findings after TWO more pushes, stop and report to me with the list; do not empty the change again.
+4. Merge `origin/main` if the branch conflicts. Goldens may only gain rows against `main`. The description, in plain prose (no Graph output): this change covers Protocol Buffers field types, rpc types and imports; Clojure, F#, Haskell and R are left to follow-up work. Do not change the trail's title or intent; create no trails.
+Then stay until green: all checks passed, 0 open findings from every agent, Code review / Security review / Trail Review (Graph) false on the current head (wait for them), no conflict. NO PUSH LIMIT otherwise. Never wait more than fifteen minutes on a silent check: cancel and rerun. There will be one final review, limited to the Protocol Buffers done-when item.
+Report (at most 10 lines): RESULT; head; what Protocol Buffers covers now and the fail-safe cases; for EACH of Clojure, F#, Haskell and R a proposed follow-up trail (title; one-paragraph intent with the boundary rule the reviewer gave for that language and what made it leave this change; done-when); findings; the three gating agent rows; one proposed changelog line; minutes on builds, local tests, waiting for CI and agents.
+
+---
+
+<task-notification>
+<task-id>ba2n95k8l</task-id>
+<summary>Monitor event: "CI and agent findings on trail 3493 head 6e21177b"</summary>
+<event>01MAQQ63H4TB  Medium  open    current    rust/graph-core/src/edges/references.rs:277-300  For every `.proto` unit, `visible()` calls `public(t)` for each file it reaches,…
+01MAQQ6HX5HG  Medium  open    current    rust/graph-core/src/edges/references.rs:209-218  When a file goes over `SCOPE_LIMIT` or `OWNER_BUDGET`, it gets no type edges and…
+01MAQQ6HXMRX  Low     open    current    rust/graph-core/src/edges/references.rs:222-230  One import that does not resolve to a workspace file, such as `google/protobuf/t…
+01MAQQ6XAMBY  Low     open    current    rust/graph-core/src/edges/references.rs:94-142   `emit_import` still handles many targets and has an `own` branch documented as "…
+01MAQQ6XAZW9  Low     open    current    rust/graph-core/src/edges/references.rs:219-231  If any import names no workspace file, every reference that is not fully qualifi…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>ba2n95k8l</task-id>
+<summary>Monitor event: "CI and agent findings on trail 3493 head 6e21177b"</summary>
+<event>01MAQQ97RAGH  Medium  open    current    rust/graph-core/src/syntax/references.rs:56      In the full profile, a proto2 consumer importing proto3 messages `optional.T` an…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>ba2n95k8l</task-id>
+<summary>Monitor event: "CI and agent findings on trail 3493 head 6e21177b"</summary>
+<event>[Monitor expired after 10m with 2 events delivered. Re-arm it if you still need the watch.]</event>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b88ipl6g3</task-id>
+<summary>Monitor event: "CI and agent findings on trail 3493 head 7d6898c6"</summary>
+<event>01MAQR3P1SJ0  Low  open    current    rust/graph-core/src/syntax/references.rs:56-62   `authored.len() == masked.len()` is always true. `prepare` creates `masked` by c…
+01MAQR48E4PN  Low  open    current    rust/graph-core/src/edges/references.rs:358-382  `SCOPE_LIMIT` caps the enclosing scope, but not `r.name`. The loop calls `format…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b88ipl6g3</task-id>
+<summary>Monitor event: "CI and agent findings on trail 3493 head 7d6898c6"</summary>
+<event>FAIL: Fixture pull request (ubuntu-24.04)
+FAIL: Rust companion (linux)
+FAIL: Rust companion (macos)
+FAIL: rust-tests</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b88ipl6g3</task-id>
+<summary>Monitor event: "CI and agent findings on trail 3493 head 7d6898c6"</summary>
+<event>FAIL: Fixture pull request (macos-latest)
+FAIL: Fixture pull request (ubuntu-24.04)
+FAIL: Rust companion (linux)
+FAIL: Rust companion (macos)
+FAIL: boundary-gits
+FAIL: equivalence guard (-race)
+FAIL: locate-benchmark-guards
+FAIL: prompt-context-hook (ubuntu-latest)
+FAIL: rust-tests
+FAIL: test (ubuntu-latest)
+FAIL: prompt-context-hook (macos-latest)</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+Trail #3493 (head 7d6898c6). You stopped as told; thank you for the finding about `main`. I have confirmed it from the CI runs: `origin/main` at fc316f65b fails `test`, `risk-gate` and `lazy-fetch`. The owner is told. You do NOT touch `main` and you do NOT put a fix for it into this branch; this trail's CI will stay red on the jobs that build against `main` until `main` is fixed by others.
+Meanwhile, one more round on Protocol Buffers, all in ONE push. Four findings are open (`entire trail finding list 3493`); each has a fail-safe or mechanical answer inside the boundary:
+- 01MAQR85ZXD6 (medium): a field such as `common./*units*/Money total = 1;` keeps the comment in the type name. Read the type name from the syntax tree's name parts with comments and whitespace left out; where the tree cannot give a clean dotted name, no edge. Test with a control.
+- 01MAQR48E4PN and 01MAQR860EFJ (low): the 1024-byte limit must cover the reference name and the enclosing message scope as well as the package: any name or scope over the limit gets no edge and reports the existing budget diagnostic. A counting test.
+- 01MAQR3P1SJ0 (low): the length check that is always true becomes a `debug_assert` or goes.
+No new resolution rules. Do not merge `main` into the branch while `main` is broken. After the push, wait for the agents on the new head. Then:
+- if no finding is open: report, and wait for my message that `main` is fixed before you merge `main` and take the trail to green;
+- if the agents file further Protocol Buffers findings: STOP and report the list to me. Do not fix them, do not take the language out.
+Report (at most 6 lines): RESULT; head; the four fixes; open findings; the three gating agent rows; which CI jobs fail only because of `main`.
+
+---
+
+<task-notification>
+<task-id>bsw702wlj</task-id>
+<summary>Monitor event: "agent findings and gates on trail 3493 head 4bf44b10"</summary>
+<event>01MAQS81E893  Low  open    current    rust/graph-core/src/edges/references.rs:825-827  In `protobuf_names_and_scopes_over_the_limit_give_no_edge_and_one_failure`, the …
+01MAQS86XGQQ  Low  open    current    rust/graph-core/src/edges/references.rs:30-43    A package that is not a clean dotted name sets `opaque`, which makes `long()` tr…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bsw702wlj</task-id>
+<summary>Monitor event: "agent findings and gates on trail 3493 head 4bf44b10"</summary>
+<event>01MAQS81E893  Low     open    current    rust/graph-core/src/edges/references.rs:825-827  In `protobuf_names_and_scopes_over_the_limit_give_no_edge_and_one_failure`, the …
+01MAQS86XGQQ  Low     open    current    rust/graph-core/src/edges/references.rs:30-43    A package that is not a clean dotted name sets `opaque`, which makes `long()` tr…
+01MAQS94W3M9  Low     open    current    rust/graph-core/src/edges/references.rs:359-390  No budget limits how many times this scope search runs. Each reference builds an…
+01MAQS9YGSZQ  Medium  open    current    rust/graph-core/src/edges/references.rs:208-209  If `types.proto` defines `p.T` plus an unrelated message whose qualified name ex…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bsw702wlj</task-id>
+<tool-use-id>toolu_01C5E9X1qNz484F5dyijSjWK</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/248609ca-ec47-4505-b577-ea175732e350/tasks/bsw702wlj.output</output-file>
+<status>completed</status>
+<summary>Monitor "agent findings and gates on trail 3493 head 4bf44b10" stream ended</summary>
+<event>GATES:     Head:       4bf44b10
+✓ findings    passed   Agent review found no blocking issues</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+Trail #3493 (head 4bf44b10). Four findings are open; all four are about the limit machinery the last fixes added, not about Protocol Buffers resolution. One rule settles them together: A LIMIT ACTS ON THE ONE NAME, NEVER ON THE FILE.
+- 01MAQS9YGSZQ (medium) and 01MAQS86XGQQ (low): a type name, scope or reference over 1024 bytes, or one that is not a clean dotted name, is skipped by itself: that one reference or declaration gets no edge; every other name in the file resolves as before. A malformed package: the file's own declarations are not offered as targets and nothing else changes; it reports NO budget code (the parser's own error is enough). The budget diagnostic is reported once per file only when a name was actually skipped for size.
+- 01MAQS94W3M9 (low): the scope search walks at most the reference's own nesting depth, capped at 32 levels; deeper than that, no edge. No other new budget.
+- 01MAQS81E893 (low): the malformed-package test asserts the failures as well as the edge count.
+Tests: an oversized unrelated message in `types.proto` no longer costs `p.T` its edge (with the control); a 33-level nesting gives no edge. ONE push. Do not merge `main` (still broken; trail 3661 is fixing it). Then wait for the agents on the new head and STOP either way: report open findings to me without fixing them.
+Report (at most 5 lines): RESULT; head; fixes; open findings; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>bbovevcxa</task-id>
+<summary>Monitor event: "agent findings and gates on trail 3493 head 72e0f38c"</summary>
+<event>01MAQT24NX02  Low  open    current    rust/graph-core/src/edges/references.rs:384-389  The new `DEPTH_LIMIT` check returns `Ok(None)`, unlike the size check right abov…
+01MAQT24W5EG  Low  open    current    rust/graph-core/src/edges/references.rs:387-389  When `scope.split('.').count() &gt; DEPTH_LIMIT`, `resolve` returns `Ok(None)` inst…
+01MAQT254XRJ  Low  open    current    rust/graph-core/src/edges/references.rs:387-389  A reference nested deeper than `DEPTH_LIMIT` returns `Ok(None)`, so the edge is …
+01MAQT255MDT  Low  open    current    rust/graph-core/src/edges/references.rs:846      The old comment `// A package that is not a clean dotted name.` was left in plac…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bbovevcxa</task-id>
+<summary>Monitor event: "agent findings and gates on trail 3493 head 72e0f38c"</summary>
+<event>01MAQT3F4NSC  Low  open    current    rust/graph-core/src/edges/references.rs:377-386  This follows resolved finding 01MAQM9W610GFZWPWWJYGVBPCA. Commit 72e0f38c remove…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bbovevcxa</task-id>
+<tool-use-id>toolu_01HhyoShXqy1DnZ6BxaeLXQh</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/248609ca-ec47-4505-b577-ea175732e350/tasks/bbovevcxa.output</output-file>
+<status>completed</status>
+<summary>Monitor "agent findings and gates on trail 3493 head 72e0f38c" stream ended</summary>
+<event>GATES:     Head:       72e0f38c
+✓ findings    passed   Agent review found no blocking issues</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+Trail #3493 (head 72e0f38c). Five low findings; all are mechanical and four are one line each. Fix exactly these in ONE push, nothing else:
+- 01MAQT24NX02, 01MAQT24W5EG, 01MAQT254XRJ (the same point three times): the depth limit behaves exactly like the size check above it: no edge AND the once-per-file budget diagnostic. Extend the 33-level test to assert the failure.
+- 01MAQT3F4NSC: compare the package length and the owner's qualified-name length with the limit BEFORE building the joined string, so nothing over the limit is ever allocated per reference.
+- 01MAQT255MDT: correct or delete the stale comment.
+Do not merge `main` yet; I will tell you when it compiles again. Wait for the agents on the new head, then STOP and report (4 lines): head; fixes; open findings; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>bfvjps0tt</task-id>
+<summary>Monitor event: "agent findings and gates on trail 3493 head 33dde448"</summary>
+<event>01MAQTRTTJAK  Low  open    current    rust/graph-core/src/edges/references.rs:382-391  The new length check always adds `1 + from.qualified_name.len()` for a field. Wh…
+01MAQTS1Y8A3  Low  open    current    rust/graph-core/src/edges/references.rs:207-217  This follows resolved finding 01MAQM9W610GFZWPWWJYGVBPCA, which also flagged cop…</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfvjps0tt</task-id>
+<tool-use-id>toolu_01LnBWZJAomTru8YL7ffbYUD</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/248609ca-ec47-4505-b577-ea175732e350/tasks/bfvjps0tt.output</output-file>
+<status>completed</status>
+<summary>Monitor "agent findings and gates on trail 3493 head 33dde448" stream ended</summary>
+<event>GATES:     Head:       33dde448
+✓ findings    passed   Agent review found no blocking issues</event>
+If this event is something the user would act on now, send a PushNotification. Routine or benign output doesn't need one.
+</task-notification>
+
+---
+
+Trail #3493 (head 33dde448). `main` is fixed: trail 3661 merged as 01785399d. Now, in ONE push:
+1. Merge `origin/main` (a merge commit; never rebase). Confirm it compiles and the Rust lib tests pass locally.
+2. Fix the two low findings, both the same idea (the length is checked with arithmetic BEFORE any string is built, everywhere a package is joined to a name, and the separator is counted only when the package is not empty): 01MAQTS1Y8A3 (the declaration index at references.rs:207-217) and 01MAQTRTTJAK (the off-by-one with an empty package; test a 1024-byte name with no package). Put that arithmetic in ONE helper used by every such site, so there is no third copy for an agent to find.
+Then stay until green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false on the current head, no conflict. Confirm the full CI run started after the push. Never wait more than fifteen minutes on a silent check: cancel and rerun. A further LOW finding on the limit code: fix it. A medium or high finding, or one asking for a new resolution rule: STOP and report it to me.
+Report (at most 5 lines): RESULT; head; fixes; open findings; the three gating agent rows; one proposed changelog line.
