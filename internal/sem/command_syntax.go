@@ -211,7 +211,8 @@ func neutral(s ShellStage) bool {
 	case "true", ":":
 		return true
 	case "echo", "printf":
-		return s.Redirected
+		// printf -v assigns a variable.
+		return s.Redirected && (s.Name == "echo" || len(s.Args) == 0 || !strings.HasPrefix(s.Args[0], "-"))
 	case "cd":
 		// One unquoted literal target without a glob: cd -, a CDPATH
 		// assignment and a home directory print or move elsewhere.
@@ -240,8 +241,7 @@ func simpleStage(n *sitter.Node, src []byte) (ShellStage, bool) {
 		if c.Type() == "redirected_statement" {
 			c = c.ChildByFieldName("body")
 		}
-		// A redirect before the command name is not a shape stats reads.
-		if c == nil || c.Type() != "command" || !plainWords(statement) || strings.HasSuffix(c.NamedChild(0).Type(), "redirect") {
+		if c == nil || c.Type() != "command" || !plainWords(statement) || leadingRedirect(c) {
 			return ShellStage{}, false
 		}
 		stages = append(stages, shellStage(c, src))
@@ -251,6 +251,22 @@ func simpleStage(n *sitter.Node, src []byte) (ShellStage, bool) {
 		stages[0].Pipe = nil
 	}
 	return stages[0], true
+}
+
+// leadingRedirect reports a redirect before the command name, which is not
+// a shape stats reads.
+func leadingRedirect(c *sitter.Node) bool {
+	name := c.ChildByFieldName("name")
+	for i := 0; i < int(c.NamedChildCount()); i++ {
+		child := c.NamedChild(i)
+		if name != nil && child.StartByte() >= name.StartByte() {
+			break
+		}
+		if strings.HasSuffix(child.Type(), "redirect") {
+			return true
+		}
+	}
+	return false
 }
 
 // plainWords accepts a command with its own redirects made of literals,

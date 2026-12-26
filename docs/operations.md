@@ -447,7 +447,7 @@ or `grep` with plain options and one pattern. It must be reached at the top leve
 nothing but statements separated by `;` or newlines and `&&` or `||` lists.
 Every other member of such a list must be one of `cd` with one unquoted literal
 target,
-`pushd`, `popd`, `echo` or `printf` with a redirect, `true` or `:`, and the members before the
+`pushd`, `popd`, `echo` or `printf` with a redirect and no `printf` option, `true` or `:`, and the members before the
 command must be joined by `&&`. Every statement before it must be one of
 those, `export NAME=literal` for a name other than `CDPATH`, or itself a
 counted command in an allowed shape.

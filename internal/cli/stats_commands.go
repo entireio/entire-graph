@@ -119,6 +119,16 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			if !silentShellCommand(shellCommandWord(stage)) {
 				b.ambiguous = true
 			}
+			// A command run through exec, eval or a nested shell is a
+			// possible call too. The set keeps all of it unconfirmed.
+			args := shellArgWords(strings.Join(cmd.Args, " "))
+			inner := shellScriptArg(append([]string{cmd.Name}, args...))
+			if cmd.Name == "exec" || cmd.Name == "eval" {
+				inner = strings.Join(args, " ")
+			}
+			if inner != "" && depth < maxSubstitutionDepth {
+				b.shellBatchIn(ctx, "set -e; "+inner, depth+1, dirPrefix)
+			}
 			return false
 		}
 		words := shellArgWords(stage)
