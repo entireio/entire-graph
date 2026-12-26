@@ -181,8 +181,14 @@ impl<'a> Index<'a> {
             Invocation::Source(path) => (literal(path)?, false),
             Invocation::Module(import) => {
                 let mut spec = literal(&import.path)?;
-                if import.using && spec.path.contains('/') {
-                    spec.script_relative = true;
+                if import.using {
+                    // Resolve explicit filenames relative to the script even
+                    // without "./". A missing file must not trigger a name search.
+                    if spec.path.ends_with(".psm1") || spec.path.ends_with(".psd1") {
+                        let base = directory(&from.path).to_lowercase();
+                        return *self.paths.get(&modules::clean(&base, &spec.path))?;
+                    }
+                    spec.script_relative = spec.path.contains('/');
                 }
                 (spec, true)
             }
@@ -927,6 +933,59 @@ function Invoke-Test { Get-ItemCount; Get-More; Hidden }"#,
         );
         assert_eq!(edges[0].evidence[0].start_line, 3);
         assert!(edges.iter().all(|r| r.resolution == "import_resolved"));
+    }
+
+    #[test]
+    fn using_module_filenames_select_siblings_among_duplicates() {
+        let edges = run(&[
+            (
+                "scripts/run.ps1",
+                "using module Weights.psm1\nusing module \"Rates.PSD1\"\nGet-Weight\nGet-Rate",
+            ),
+            ("scripts/Weights.psm1", "function Get-Weight {}"),
+            ("other/Weights.psm1", "function Get-Weight {}"),
+            ("scripts/Rates.psd1", "@{RootModule='Values.psm1'}"),
+            ("scripts/Values.psm1", "function Get-Rate {}"),
+            ("Rates.psd1", "@{RootModule='Other.psm1'}"),
+            ("Other.psm1", "function Get-Rate {}"),
+        ]);
+        let targets: Vec<_> = edges
+            .iter()
+            .map(|r| (r.kind.as_str(), r.to_id.as_str()))
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                ("IMPORTS", "scripts/Weights.psm1"),
+                ("IMPORTS", "scripts/Rates.psd1"),
+                (
+                    "CALLS",
+                    ":PowerShell:scripts/Weights.psm1:function:Get-Weight"
+                ),
+                ("CALLS", ":PowerShell:scripts/Values.psm1:function:Get-Rate"),
+            ]
+        );
+        assert!(edges.iter().all(|r| r.resolution == "import_resolved"));
+    }
+
+    #[test]
+    fn using_module_filenames_require_an_exact_sibling() {
+        let edges = run(&[
+            (
+                "scripts/run.ps1",
+                "using module Weights.psm1\nusing module 'Rates.psd1'\nGet-Weight\nGet-Rate",
+            ),
+            ("other/Weights.psm1", "function Get-Weight {}"),
+            ("scripts/Weights.psm1.psm1", "function Get-Weight {}"),
+            ("Rates.psd1", "@{RootModule='Other.psm1'}"),
+            ("Other.psm1", "function Get-Rate {}"),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (edge, name) in edges.iter().zip(["Weights.psm1", "Rates.psd1"]) {
+            assert_eq!(edge.kind, "IMPORTS");
+            assert_eq!(edge.to_id, format!("external:import:{name}"));
+            assert_eq!(edge.resolution, "name_only");
+        }
     }
 
     #[test]

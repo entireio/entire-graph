@@ -512,6 +512,9 @@ records a `name_only` import to `external:import:<specifier>` without
 binding any calls to that module.
 
 Relative paths in `using module` use the declaring script's directory.
+This includes filenames such as `Rates.psm1` and `Rates.psd1` without
+a directory prefix. A bare name such as `Rates` requires a unique module
+location in the repository.
 For `Import-Module` and dot-sourcing, Graph assumes the working directory
 is the repository root, even inside a dot-sourced script. In those two
 forms, `$PSScriptRoot` uses the directory of the script containing the
