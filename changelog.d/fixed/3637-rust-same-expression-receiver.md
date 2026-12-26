@@ -15,9 +15,8 @@ type of a crate the repository does not declare, on a type parameter, on a
 as `()` or the future of an `async fn` gets no edge instead of binding a
 repository type by name; a call whose type cannot be told, such as
 `impl Trait`, is resolved as before. Call chains in the arguments of
-`stringify!` and other standard macros that do not evaluate them, of the
-repository's own `macro_rules!` macros and of `macro_rules!` bodies no longer
-give edges, and a call inside a nested function item is no longer also
-attributed to the enclosing function.
+`stringify!` and other standard macros that do not evaluate them and in
+`macro_rules!` bodies no longer give edges, and a call inside a nested
+function item is no longer also attributed to the enclosing function.
 The Rust identity revision rises to 2, so caches built before this change are
 not served for Rust files.

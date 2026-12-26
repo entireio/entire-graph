@@ -471,7 +471,6 @@ cases/rust-same-expression-receiver Rust binds a method call on a struct literal
 + Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.only_item type_inferred
 + Rust:src/lib.rs:function:returned_elsewhere -> Rust:src/other.rs:method:Other.only_other type_inferred
 + Rust:src/lib.rs:function:Foo.nested.inner -> Rust:src/lib.rs:method:Baz.bar type_inferred
-+ Rust:src/lib.rs:method:Foo.in_macro -> Rust:src/lib.rs:method:Foo.bar type_inferred
 + Rust:src/lib.rs:function:macro_reference -> Rust:src/lib.rs:method:Baz.bar type_inferred
 + Rust:src/lib.rs:function:macro_named -> Rust:src/lib.rs:method:Foo.bar type_inferred
 + Rust:src/lib.rs:method:Foo.clone -> Rust:src/lib.rs:method:Foo.bar type_inferred
@@ -505,7 +504,6 @@ cases/rust-same-expression-receiver Rust binds a method call on a struct literal
 - Rust:src/modules.rs:function:local_gear -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0#2
 - Rust:src/macros.rs:method:Holder.strself -> Rust:src/macros.rs:method:Holder.hold
 - Rust:src/macros.rs:function:stringify_make -> Rust:src/macros.rs:method:Holder.hold
-- Rust:src/macros.rs:function:custom_ignored -> Rust:src/macros.rs:method:Holder.hold
 - Rust:src/macros.rs:function:macro_rules_def -> Rust:src/macros.rs:method:Holder.hold
 - Rust:src/shadow.rs:function:shadowed -> Rust:src/macros.rs:method:Holder.hold
 - Rust:src/generic.rs:function:param -> Rust:src/generic.rs:method:T.poke
@@ -522,6 +520,9 @@ cases/rust-same-expression-receiver Rust binds a method call on a struct literal
 - Rust:src/workspace.rs:function:outside_crate -> Rust:widgets/src/lib.rs:method:Gear.turn
 - Rust:src/workspace.rs:function:outside_crate -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0
 + Rust:src/workspace.rs:function:traced -> Rust:src/macros.rs:method:Holder.hold type_inferred
++ Rust:src/macros.rs:function:custom_ignored -> Rust:src/macros.rs:method:Holder.hold type_inferred
++ Rust:src/macros.rs:function:evaluated_custom -> Rust:src/macros.rs:method:Holder.hold type_inferred
++ Rust:src/shadow.rs:function:shadowed_far -> Rust:src/macros.rs:method:Holder.hold type_inferred
 - Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Product.len
 + Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Opened.len type_inferred
 + Rust:src/bound.rs:function:qualified_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred

@@ -79,6 +79,9 @@ pub(in crate::edges) struct Shadow {
     pub range: std::ops::Range<usize>,
     pub ty: String,
     pub source: Source,
+    /// For a Rust binding of a smart pointer's pointee, how a call of a
+    /// method the pointer answers itself types it instead.
+    pub pointer: Option<(String, Source)>,
 }
 pub(in crate::edges) type Shadows = HashMap<String, Vec<Shadow>>;
 
@@ -98,6 +101,21 @@ impl Variables {
             .rev()
             .find(|s| s.range.contains(&pos))
             .map(|s| (s.ty.as_str(), s.source))
+    }
+
+    /// The binding of `name` at `pos` as a call on it reads it: `own` when
+    /// the method is one a smart pointer answers itself.
+    pub(super) fn shadow_call(&self, name: &str, pos: usize, own: bool) -> Option<(&str, Source)> {
+        let s = self
+            .shadows
+            .get(name)?
+            .iter()
+            .rev()
+            .find(|s| s.range.contains(&pos))?;
+        Some(match &s.pointer {
+            Some((ty, source)) if own => (ty.as_str(), *source),
+            _ => (s.ty.as_str(), s.source),
+        })
     }
 
     pub(super) fn infer(index: &Index<'_>, from: &Symbol, block: &str) -> Self {

@@ -428,7 +428,7 @@ pub fn unit_return() {
 
 mod answers;
 
-file "src/macros.rs" 606
+file "src/macros.rs" 793
 pub struct Holder {}
 
 impl Holder {
@@ -464,6 +464,20 @@ pub fn macro_rules_def() {
 
 pub fn printed() {
     println!("{:?}", Holder::make().hold());
+}
+
+macro_rules! check {
+    ($e:expr) => {
+        assert!($e)
+    };
+}
+
+pub fn evaluated_custom() {
+    check!(Holder::make().hold() == ());
+}
+
+macro_rules! vec {
+    ($($t:tt)*) => {};
 }
 
 file "src/modules.rs" 1186
@@ -572,7 +586,7 @@ impl Other {
     pub fn only_other(&self) {}
 }
 
-file "src/shadow.rs" 218
+file "src/shadow.rs" 281
 use crate::macros::Holder;
 
 macro_rules! println {
@@ -585,6 +599,10 @@ pub fn shadowed() {
 
 pub fn qualified() {
     std::println!("{:?}", Holder::make().hold());
+}
+
+pub fn shadowed_far() {
+    let _ = vec![Holder {}.hold()];
 }
 
 file "src/workspace.rs" 1467

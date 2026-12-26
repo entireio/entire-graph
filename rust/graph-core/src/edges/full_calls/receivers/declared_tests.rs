@@ -508,6 +508,14 @@ fn generic_unknown(){ Maker::get::<Baz>().hit(); }
 /// qualified name, file and line, so that namesakes stay apart. A
 /// `Cargo.toml` among the sources is a manifest.
 fn rust_calls(sources: &[(&str, &[u8])]) -> Vec<(String, String)> {
+    rust_call_records(sources)
+        .into_iter()
+        .map(|(from, to, _, _)| (from, to))
+        .collect()
+}
+
+/// The Rust calls of `sources` with each edge's confidence and reason.
+fn rust_call_records(sources: &[(&str, &[u8])]) -> Vec<(String, String, f64, String)> {
     let (manifests, sources): (Vec<_>, Vec<_>) = sources
         .iter()
         .partition(|(path, _)| path.ends_with("Cargo.toml"));
@@ -550,10 +558,12 @@ fn rust_calls(sources: &[(&str, &[u8])]) -> Vec<(String, String)> {
             edges.push((
                 from.qualified_name.clone(),
                 format!("{}@{}:{}", to.qualified_name, to.file_path, to.start_line),
+                r.confidence,
+                r.reason.clone(),
             ));
         }
     });
-    edges.sort();
+    edges.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     edges
 }
 
@@ -1098,15 +1108,15 @@ pub fn debug_asserted() {
     }
     // A standard macro's evaluated arguments, `matches!` guards included,
     // and the macros whose tokens are not known to be expressions: another
-    // crate's or a name defined nowhere resolve as before; a `macro_rules!`
-    // macro of this repository and `stringify!` evaluate nothing.
+    // crate's, a name defined nowhere and a `macro_rules!` macro of this
+    // repository resolve as before; `stringify!` evaluates nothing.
     for (from, method, want) in [
         ("guarded", "ok", &["Holder.ok@src/macros.rs:8"][..]),
         ("guarded_new", "ok", &["Holder.ok@src/macros.rs:8"]),
         ("debug_asserted", "ok", &["Holder.ok@src/macros.rs:8"]),
         ("logged", "hold", &["Holder.hold@src/macros.rs:7"]),
         ("bare_unknown", "hold", &["Holder.hold@src/macros.rs:7"]),
-        ("repository_macro", "hold", &[]),
+        ("repository_macro", "hold", &["Holder.hold@src/macros.rs:7"]),
         ("text", "hold", &[]),
     ] {
         assert_eq!(calls(from, method), want, "{from}");
@@ -1141,6 +1151,9 @@ impl Held { pub fn shared() -> std::sync::Arc<Self> { todo!() } pub fn touch(&se
 impl Clone for Held { fn clone(&self) -> Self { Held {} } }
 pub fn held_clone() { Held::shared().clone(); }
 pub fn held_touch() { Held::shared().touch(); }
+pub fn held_clone_let() { let x = Held::shared(); x.clone(); }
+pub fn held_touch_let() { let x = Held::shared(); x.touch(); }
+pub fn held_both_let() { let x = Held::shared(); x.touch(); x.clone(); }
 #[cfg(test)]
 mod tests {
  use super::*;
@@ -1154,7 +1167,7 @@ pub struct Widget {}
 impl Widget { pub fn new() -> Self { Widget {} } pub fn spin(&self) {} }
 macro_rules! info { ($($t:tt)*) => {}; }
 "#;
-    let edges = rust_calls(&[
+    let sources: &[(&str, &[u8])] = &[
         (
             "Cargo.toml",
             b"[workspace]\nmembers = [\"app\", \"widgets\"]\n",
@@ -1163,7 +1176,8 @@ macro_rules! info { ($($t:tt)*) => {}; }
         ("app/src/lib.rs", app),
         ("widgets/Cargo.toml", b"[package]\nname = \"widgets\"\n"),
         ("widgets/src/lib.rs", widgets),
-    ]);
+    ];
+    let edges = rust_calls(sources);
     let calls = |from: &str, method: &str| {
         calls_from(&edges, from)
             .into_iter()
@@ -1195,6 +1209,39 @@ macro_rules! info { ($($t:tt)*) => {}; }
         calls("held_touch", "touch"),
         ["Held.touch@app/src/lib.rs:23"]
     );
+    // The let form alike: `clone` on the binding is Unknown and resolved as
+    // before, by the owner's name (an edge, as the let form had), while
+    // `touch` binds the Known type the chained form binds.
+    let records = rust_call_records(sources);
+    let record = |from: &str, method: &str| {
+        records
+            .iter()
+            .filter(|(f, to, _, _)| f.ends_with(from) && to.contains(&format!(".{method}@")))
+            .map(|(_, to, confidence, reason)| (to.as_str(), *confidence, reason.as_str()))
+            .collect::<Vec<_>>()
+    };
+    for from in ["held_clone_let", "held_both_let"] {
+        assert_eq!(
+            record(from, "clone"),
+            [(
+                "Held.clone@app/src/lib.rs:24",
+                0.85,
+                "method call resolved via inferred receiver type"
+            )],
+            "{from}"
+        );
+    }
+    for from in ["held_touch_let", "held_both_let"] {
+        assert_eq!(
+            record(from, "touch"),
+            [(
+                "Held.touch@app/src/lib.rs:23",
+                0.77,
+                "method call resolved via assigned returned receiver type"
+            )],
+            "{from}"
+        );
+    }
     // `super::*` brings what the parent's own glob supplies.
     for from in ["tests_chain", "tests_let"] {
         assert_eq!(
@@ -1255,28 +1302,12 @@ pub struct Baz {}
 impl Baz { pub fn new() -> Self { Baz {} } pub fn bar(&self) {} }
 impl Foo { pub fn strself(&self) -> &'static str { stringify!(Self::new().bar()) } }
 pub fn stringify_make() -> &'static str { stringify!(Holder::make().hold()) }
-pub fn custom_ignored() { macro_rules! drop_all { ($($t:tt)*) => {}; } drop_all!(Holder::make().hold()); }
 pub fn macro_rules_def() { macro_rules! m { () => { Holder::make().hold() }; } }
-macro_rules! swap { ($a:ident :: $f:ident () . $m:ident ()) => { Baz::$f().$m() }; }
-pub fn m_swap() { swap!(Foo::new().bar()); }
 pub fn printed() { println!("{}", Holder::make().hold()); }
 pub fn asserted() { assert_eq!(Foo::new().bar(), ()); }
 "#;
-    let shadow = br#"
-pub struct Holder {}
-impl Holder { pub fn make() -> Holder { Holder {} } pub fn hold(&self) {} }
-macro_rules! println { ($($t:tt)*) => {}; }
-pub fn shadowed() { println!("{}", Holder::make().hold()); }
-"#;
-    let edges = rust_calls(&[("src/lib.rs", lib), ("src/shadow.rs", shadow)]);
-    for from in [
-        "Foo.strself",
-        "stringify_make",
-        "custom_ignored",
-        "macro_rules_def",
-        "m_swap",
-        "shadowed",
-    ] {
+    let edges = rust_calls(&[("src/lib.rs", lib)]);
+    for from in ["Foo.strself", "stringify_make", "macro_rules_def"] {
         let wrong = calls_from(&edges, from)
             .into_iter()
             .filter(|to| to.contains(".bar@") || to.contains(".hold@"))
@@ -1285,6 +1316,68 @@ pub fn shadowed() { println!("{}", Holder::make().hold()); }
     }
     assert!(calls_from(&edges, "printed").contains(&"Holder.hold@src/lib.rs:5".to_owned()));
     assert!(calls_from(&edges, "asserted").contains(&"Foo.bar@src/lib.rs:3".to_owned()));
+}
+
+#[test]
+fn rust_repository_macros_resolve_as_main() {
+    // What a `macro_rules!` macro of the repository does with its tokens is
+    // not read: a call in its arguments is Unknown and gets exactly the
+    // edges the engine gave before the tree read macros, whether the macro
+    // evaluates them, discards them or shadows a standard macro's name, in
+    // this file or another. Each list below is that earlier output.
+    let lib = br#"pub struct Holder {}
+impl Holder { pub fn make() -> Holder { Holder {} } pub fn hold(&self) {} }
+macro_rules! check { ($e:expr) => { assert!($e) }; }
+macro_rules! drop_all { ($($t:tt)*) => {}; }
+macro_rules! println { ($($t:tt)*) => {}; }
+pub fn evaluates() { check!(Holder::make().hold() == ()); }
+pub fn evaluates_literal() { check!(Holder {}.hold() == ()); }
+pub fn by_path() { crate::check!(Holder::make().hold() == ()); }
+pub fn discards() { drop_all!(Holder::make().hold()); }
+pub fn discards_literal() { drop_all!(Holder {}.hold()); }
+pub fn shadows() { println!("{:?}", Holder::make().hold()); }
+pub fn shadows_literal() { println!("{:?}", Holder {}.hold()); }
+pub mod defs;
+pub mod uses;
+"#;
+    let defs = br#"macro_rules! vec { ($($t:tt)*) => {}; }
+macro_rules! stringify { ($($t:tt)*) => {}; }
+"#;
+    let uses = br#"use crate::Holder;
+pub fn far_shadow() { let _ = vec![Holder::make().hold()]; }
+pub fn far_shadow_literal() { let _ = vec![Holder {}.hold()]; }
+pub fn far_text() -> &'static str { stringify!(Holder::make().hold()) }
+pub fn far_text_literal() -> &'static str { stringify!(Holder {}.hold()) }
+pub fn standard() { dbg!(Holder::make().hold()); }
+pub fn standard_literal() { dbg!(Holder {}.hold()); }
+"#;
+    let edges = rust_calls(&[
+        ("src/lib.rs", lib),
+        ("src/defs.rs", defs),
+        ("src/uses.rs", uses),
+    ]);
+    const HOLD: &str = "Holder.hold@src/lib.rs:2";
+    for (from, before) in [
+        ("evaluates", &[HOLD][..]),
+        ("evaluates_literal", &[HOLD]),
+        ("by_path", &[HOLD]),
+        ("discards", &[HOLD]),
+        ("discards_literal", &[HOLD]),
+        ("shadows", &[HOLD]),
+        ("shadows_literal", &[HOLD]),
+        // `vec!` and `stringify!` are also the names of the repository's
+        // macros in `defs.rs`: which one is invoked is not known.
+        ("far_shadow", &[]),
+        ("far_shadow_literal", &[HOLD]),
+        ("far_text", &[]),
+        ("far_text_literal", &[HOLD]),
+        ("standard_literal", &[HOLD]),
+    ] {
+        assert_eq!(calls_from(&edges, from), before, "{from}");
+    }
+    // Control: `dbg!`, which no macro of the repository shadows, evaluates
+    // its argument, so the tree binds the call it reads there (before, none).
+    assert_eq!(calls_from(&edges, "standard"), [HOLD]);
 }
 
 #[test]

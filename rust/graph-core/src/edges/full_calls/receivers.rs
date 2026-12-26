@@ -1174,7 +1174,11 @@ impl<'a> Calls<'a> {
                         Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
                             .filter(|(_, source)| matches!(source, Source::Property)),
                         open => open
-                            .and_then(|pos| vars.shadow_at(name, pos))
+                            .and_then(|pos| {
+                                let own = from.language == "Rust"
+                                    && declared::pointer_method(call.method);
+                                vars.shadow_call(name, pos, own)
+                            })
                             .or_else(|| variable(name, call.arg_open)),
                     })
             {

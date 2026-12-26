@@ -336,7 +336,7 @@ fn f(value: u8) {
 }
 
 #[test]
-fn macros_are_evaluating_unread_undecided_or_another_crates() {
+fn macros_are_standard_or_left_to_the_text_passes() {
     // `mine` is a crate of this repository, `other` is not.
     let src = "struct Foo;
 macro_rules! here { ($($t:tt)*) => {}; }
@@ -359,33 +359,53 @@ fn f() {
 }";
     assert_eq!(read(src), []);
     let facts = parse(src);
+    // Unread or left to the text passes, and the bare standard names whose
+    // arguments hold the offset, which a macro of the repository may shadow.
     let class = |needle: &str| {
         let at = src.find(needle).unwrap();
-        match (facts.unread_at(at), facts.undecided_at(at)) {
-            (true, None) => "unread".to_owned(),
-            (false, Some(m)) if m.own_crate => format!("undecided {}", m.name),
-            (false, Some(m)) => format!("undecided {} in any crate", m.name),
-            (false, None) => "foreign".to_owned(),
-            (true, Some(_)) => panic!("{needle} is in both lists"),
+        let mut class = if facts.unread_at(at) {
+            "unread"
+        } else {
+            "foreign"
         }
+        .to_owned();
+        for (range, name) in &facts.shadowable {
+            if range.contains(&at) {
+                class.push_str(&format!(" in {name}"));
+            }
+        }
+        class
     };
+    // A macro of this repository, whether this file, another file of its
+    // crate or another package defines it, is not read: what it does with
+    // its tokens is not in the tree.
     for (needle, want) in [
-        ("Foo {}.defined", "unread"),
-        ("Foo {}.text", "unread"),
-        ("Foo {}.bare", "undecided bare"),
-        ("Foo {}.by_path", "undecided by_path"),
-        ("Foo {}.krate", "undecided krate in any crate"),
-        ("Foo {}.local", "undecided local"),
-        ("Foo {}.shared", "undecided shared in any crate"),
+        ("Foo {}.defined", "foreign"),
+        ("Foo {}.text", "unread in stringify"),
+        ("Foo {}.bare", "foreign"),
+        ("Foo {}.by_path", "foreign"),
+        ("Foo {}.krate", "foreign"),
+        ("Foo {}.local", "foreign"),
+        ("Foo {}.shared", "foreign"),
         ("Foo {}.logged", "foreign"),
         ("Foo {}.remote", "foreign"),
         ("Foo {}.standard", "foreign"),
-        ("Foo {}.inner", "foreign"),
-        ("Foo {}.nested", "undecided bare"),
+        ("Foo {}.inner", "foreign in println"),
+        ("Foo {}.nested", "foreign in println"),
     ] {
         assert_eq!(class(needle), want, "{needle}");
     }
     assert_eq!(facts.macros, ["here"]);
+    // Only a repository macro of a standard name undoes what the tree read
+    // in a bare invocation's arguments.
+    let text = src.find("Foo {}.text").unwrap();
+    let names = |names: &[&str]| -> std::collections::HashSet<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    };
+    // The answer is kept for the run, so each set of names gets its own
+    // parse.
+    assert!(!facts.shadowed_at(text, &names(&["here", "bare"])));
+    assert!(parse(src).shadowed_at(text, &names(&["stringify"])));
 }
 
 #[test]
@@ -587,10 +607,11 @@ fn f() {
         ]
     );
     let facts = parse(src);
-    assert!(facts.unread_at(src.find("Foo {}.shadowed").unwrap()));
-    // Another crate's macro is left to the passes that read text.
+    // The file's own `println!` is left to the passes that read text, as
+    // is another crate's macro.
+    assert!(!facts.unread_at(src.find("Foo {}.shadowed").unwrap()));
     let foreign = src.find("Foo {}.foreign").unwrap();
-    assert!(!facts.unread_at(foreign) && facts.undecided_at(foreign).is_none());
+    assert!(!facts.unread_at(foreign));
     assert!(!facts.unread_at(src.find("Foo {}.qualified").unwrap()));
     // A module or import named like a standard crate takes its paths;
     // `::std::` still names the standard crate.

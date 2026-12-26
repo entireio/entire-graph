@@ -25,9 +25,10 @@ use std::ops::Range;
 
 /// Standard macros whose arguments are expressions that run where the macro
 /// is invoked; for `matches!`, its scrutinee and its guard. An invocation
-/// names the standard macro when it is called bare and the file neither
-/// defines nor imports a macro of that name, or through `std`, `core` or
-/// `alloc` when the file declares no module of that name (`::std::` always).
+/// names the standard macro when it is called bare, the file neither
+/// defines nor imports a macro of that name and no `macro_rules!` of the
+/// repository declares it, or through `std`, `core` or `alloc` when the
+/// file declares no module of that name (`::std::` always).
 const EVALUATING_MACROS: &[&str] = &[
     "assert",
     "assert_eq",
@@ -119,17 +120,6 @@ pub(crate) enum TypeRef {
     },
 }
 
-/// A macro invocation whose arguments are unread when the repository
-/// defines a `macro_rules!` macro of its name.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Undecided {
-    pub name: String,
-    /// Whether only a definition in the invoking file's own crate counts:
-    /// for a bare name or a path through `crate`, `self` or `super`, as
-    /// opposed to a path through another package of the repository.
-    pub own_crate: bool,
-}
-
 /// The type a receiver's path names.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Owner {
@@ -216,17 +206,21 @@ pub(crate) struct Facts {
     /// Ordered by the method name's offset.
     pub chains: Vec<Chain>,
     /// The token trees whose tokens are not read as calls: the arguments of
-    /// a standard macro in `UNEVALUATED_MACROS` or of a macro this file
-    /// defines, attribute input and `macro_rules!` bodies. Ordered by
-    /// start; nested ones are left out.
+    /// a standard macro in `UNEVALUATED_MACROS`, attribute input and
+    /// `macro_rules!` bodies. Ordered by start; nested ones are left out.
+    /// The arguments of any other macro, of this repository or another
+    /// crate, are not here: what it does with its tokens is not in the
+    /// tree, so they are left to the passes that read the source as text.
     pub unread: Vec<Range<usize>>,
-    /// The arguments of the other macros of this repository's crates, or of
-    /// a bare name no standard table holds, with the macro's name: unread
-    /// when the repository defines a `macro_rules!` macro of that name.
-    /// Ordered by start, apart from each other and from `unread`. The
-    /// arguments of a macro of another crate are in neither list: what it
-    /// does with its tokens is not in the tree.
-    pub undecided: Vec<(Range<usize>, Undecided)>,
+    /// The arguments of each standard macro invoked by its bare name, with
+    /// that name: a `macro_rules!` macro of the same name elsewhere in the
+    /// repository may be the one invoked, so what the tree read of them
+    /// holds only when the repository defines none. Ordered by start;
+    /// nested ones are kept.
+    pub shadowable: Vec<(Range<usize>, String)>,
+    /// The outermost of `shadowable` whose name the repository defines,
+    /// computed on first use.
+    shadowed: std::cell::OnceCell<Vec<Range<usize>>>,
     /// The names this file's `macro_rules!` definitions declare.
     pub macros: Vec<String>,
     /// Each function item's byte range and declared return type, ordered by
@@ -244,9 +238,6 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
-    /// The return type of the function item a symbol spans: it ends where
-    /// `range` ends and starts inside it (a symbol's range can also cover
-    /// the item's attributes and doc comments).
     /// Whether the function item a symbol spans, as `returns` finds it,
     /// returns its type in a smart pointer, whose own methods a call on the
     /// result reaches first.
@@ -258,6 +249,9 @@ impl Facts {
             .any(|r| r.end == range.end)
     }
 
+    /// The return type of the function item a symbol spans: it ends where
+    /// `range` ends and starts inside it (a symbol's range can also cover
+    /// the item's attributes and doc comments).
     pub(crate) fn returns(&self, range: Range<usize>) -> Option<&Returns> {
         let i = self.returns.partition_point(|(r, _)| r.start < range.start);
         self.returns[i..]
@@ -290,11 +284,34 @@ impl Facts {
         i > 0 && self.unread[i - 1].contains(&at)
     }
 
-    /// The macro whose undecided arguments hold offset `at`.
-    pub(crate) fn undecided_at(&self, at: usize) -> Option<&Undecided> {
-        let i = self.undecided.partition_point(|(r, _)| r.start <= at);
-        let (range, undecided) = self.undecided.get(i.checked_sub(1)?)?;
-        range.contains(&at).then_some(undecided)
+    /// Whether offset `at` lies in the arguments of a bare standard macro
+    /// name that a `macro_rules!` macro of the repository, one of
+    /// `defined`, may stand for: neither the calls nor the unread tokens
+    /// the tree found there hold. `defined` must be the same set on every
+    /// call, the names of one run.
+    pub(crate) fn shadowed_at(
+        &self,
+        at: usize,
+        defined: &std::collections::HashSet<String>,
+    ) -> bool {
+        let shadowed = self.shadowed.get_or_init(|| {
+            let mut ranges: Vec<_> = self
+                .shadowable
+                .iter()
+                .filter(|(_, name)| defined.contains(name))
+                .map(|(r, _)| r.clone())
+                .collect();
+            ranges.sort_unstable_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+            let mut outer: Vec<Range<usize>> = Vec::new();
+            for r in ranges {
+                if outer.last().is_none_or(|last| r.start >= last.end) {
+                    outer.push(r);
+                }
+            }
+            outer
+        });
+        let i = shadowed.partition_point(|r| r.start <= at);
+        i > 0 && shadowed[i - 1].contains(&at)
     }
 }
 
@@ -810,30 +827,32 @@ pub(crate) fn facts(
         defined: defined_macros,
         scopes: &scopes,
     };
-    let mut undecided = Vec::new();
+    let mut shadowable = Vec::new();
     for (path, args, cx) in macros {
-        match path
+        let class = path
             .as_deref()
-            .map_or(Macro::Foreign, |p| standard.class(p))
-        {
+            .map_or(Macro::Foreign, |p| standard.class(p));
+        if let (false, Some([name])) = (class == Macro::Foreign, path.as_deref()) {
+            shadowable.push((args.start()..args.end(), name.clone()));
+        }
+        match class {
             Macro::Evaluating(name) => {
                 let groups = arguments(&name, inside(args));
                 let mut out = Read {
                     chains: &mut pending,
                     unread: &mut unread,
-                    undecided: &mut undecided,
+                    shadowable: &mut shadowable,
                 };
                 evaluated(groups, src, &cx, &standard, &mut out);
             }
             Macro::Unread => unread.push(args.start()..args.end()),
-            Macro::Undecided(name) => undecided.push((args.start()..args.end(), name)),
             Macro::Foreign => {}
         }
     }
     let mut out = Facts::default();
     out.macros = standard.defined;
-    undecided.sort_unstable_by_key(|(r, _)| r.start);
-    out.undecided = undecided;
+    shadowable.sort_unstable_by_key(|(r, _)| r.start);
+    out.shadowable = shadowable;
     // A type parameter's path is kept empty.
     let owner = |scope: usize, segments: &[String]| {
         if segments.is_empty() {
@@ -1009,16 +1028,13 @@ fn uses(
 enum Macro {
     /// A standard macro of `EVALUATING_MACROS`: they are expressions.
     Evaluating(String),
-    /// A standard macro of `UNEVALUATED_MACROS`, or one this file defines:
-    /// they are never evaluated as written.
+    /// A standard macro of `UNEVALUATED_MACROS`: they are never evaluated
+    /// as written.
     Unread,
-    /// A macro of this repository's crates by this name, or a bare name no
-    /// standard table holds: unread when the repository defines a
-    /// `macro_rules!` macro of that name, which is known only once every
-    /// file is read.
-    Undecided(Undecided),
-    /// A macro of another crate: what it does with its tokens is not in the
-    /// tree, so they are left to the passes that read the source as text.
+    /// Any other macro, of this repository or another crate, a name no
+    /// standard table holds or one this file defines: what it does with
+    /// its tokens is not in the tree, so they are left to the passes that
+    /// read the source as text, as before the tree read them.
     Foreign,
 }
 
@@ -1052,7 +1068,7 @@ impl Standard<'_> {
         };
         match qualifier {
             [] if absolute => Macro::Foreign,
-            [] if self.defined.contains(name) => Macro::Unread,
+            [] if self.defined.contains(name) => Macro::Foreign,
             // `use std::panic;` imports the module, and `use std::println;`
             // the macro itself, which leaves the standard one.
             [] => {
@@ -1063,7 +1079,7 @@ impl Standard<'_> {
                     .filter_map(|s| s.uses.get(name))
                     .peekable();
                 if imports.peek().is_none() {
-                    return standard(self.undecided(name, None));
+                    return standard(Macro::Foreign);
                 }
                 let imports: Vec<_> = imports.collect();
                 if imports.iter().all(|path| {
@@ -1072,11 +1088,6 @@ impl Standard<'_> {
                     })
                 }) {
                     standard(Macro::Foreign)
-                } else if let Some(p) = imports
-                    .iter()
-                    .find_map(|path| path.as_ref().filter(|p| self.repository(&p[0])))
-                {
-                    self.undecided(name, Some(&p[0]))
                 } else {
                     Macro::Foreign
                 }
@@ -1087,36 +1098,8 @@ impl Standard<'_> {
             {
                 standard(Macro::Foreign)
             }
-            [head, ..] if !absolute && self.repository(head) => self.undecided(name, Some(head)),
-            [head, ..] if !absolute => {
-                // A head imported from this repository.
-                let imported = self.scopes.scopes.iter().find_map(|s| {
-                    s.uses
-                        .get(head)?
-                        .as_ref()
-                        .filter(|p| self.repository(&p[0]))
-                });
-                match imported {
-                    Some(p) => self.undecided(name, Some(&p[0])),
-                    None => Macro::Foreign,
-                }
-            }
             _ => Macro::Foreign,
         }
-    }
-
-    /// An undecided macro of this name, reached through a path whose first
-    /// segment is `head`: only another package of this repository leaves
-    /// the invoking crate.
-    fn undecided(&self, name: &str, head: Option<&str>) -> Macro {
-        Macro::Undecided(Undecided {
-            name: name.to_owned(),
-            own_crate: !head.is_some_and(|h| {
-                !matches!(h, "crate" | "self" | "super" | "$crate")
-                    && !self.scopes.scopes.iter().any(|s| s.items.contains_key(h))
-                    && (self.scopes.workspace)(h)
-            }),
-        })
     }
 
     /// Whether the file declares or imports `name` in any scope.
@@ -1125,19 +1108,6 @@ impl Standard<'_> {
             .scopes
             .iter()
             .any(|s| s.items.contains_key(name) || s.uses.contains_key(name))
-    }
-
-    /// Whether a path's first segment leads into this repository: `crate`,
-    /// `self`, `super`, a module or type the file declares, or a crate
-    /// that a package of this repository is.
-    fn repository(&self, head: &str) -> bool {
-        matches!(head, "crate" | "self" | "super" | "$crate")
-            || self
-                .scopes
-                .scopes
-                .iter()
-                .any(|s| s.items.contains_key(head))
-            || (self.scopes.workspace)(head)
     }
 }
 
@@ -1162,7 +1132,7 @@ fn arguments(name: &str, tokens: Vec<Node>) -> Vec<Vec<Node>> {
 struct Read<'o> {
     chains: &'o mut Vec<Pending>,
     unread: &'o mut Vec<Range<usize>>,
-    undecided: &'o mut Vec<(Range<usize>, Undecided)>,
+    shadowable: &'o mut Vec<(Range<usize>, String)>,
 }
 
 /// The chains among the groups of an evaluating macro's argument tokens,
@@ -1193,20 +1163,22 @@ fn evaluated(
                     if start > 0 && tokens[start - 1].ty() == b"::" {
                         path.insert(0, "::".to_owned());
                     }
-                    standard.class(&path)
+                    let class = standard.class(&path);
+                    (class, path)
                 });
             let range = tree.start()..tree.end();
-            let inner = match invoked {
+            if let (false, Some((class, path))) = (attribute, &invoked) {
+                if let (false, [name]) = (*class == Macro::Foreign, path.as_slice()) {
+                    out.shadowable.push((range.clone(), name.clone()));
+                }
+            }
+            let inner = match invoked.map(|(class, _)| class) {
                 _ if attribute => {
                     out.unread.push(range);
                     continue;
                 }
                 Some(Macro::Unread) => {
                     out.unread.push(range);
-                    continue;
-                }
-                Some(Macro::Undecided(name)) => {
-                    out.undecided.push((range, name));
                     continue;
                 }
                 Some(Macro::Foreign) => continue,

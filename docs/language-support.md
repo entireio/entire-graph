@@ -255,10 +255,9 @@ repository are named, a prelude name, a name declared twice (as under
 `#[cfg]`), a name two glob imports may supply and one a glob the module
 cannot follow may supply. `extern crate a as b;` makes `b::` a path into `a`.
 A method a `Box`, `Rc`, `Arc` or `Pin` answers itself, such as `clone` on a
-function returning `Arc<Self>`, is Unknown in the chained form.
-A bare macro name, or one through `crate::`, counts as the repository's
-`macro_rules!` macro only when the invoking crate defines one of that name. `Self` in a trait or in a
-function item nested in a body names nothing. A call inside a nested function
+function returning `Arc<Self>`, is Unknown, in the chained form and on a value
+bound with `let` alike; other methods on that value stay Known. `Self` in a
+trait or in a function item nested in a body names nothing. A call inside a nested function
 item is attributed to that item only, not to the function around it.
 
 Inside a macro invocation, the tree reads call chains only in the arguments
@@ -268,16 +267,17 @@ formatting family (`print!`, `println!`, `eprint!`, `eprintln!`, `format!`,
 `assert_eq!`, `assert_ne!` and their `debug_` forms), `dbg!`, `vec!`, the
 scrutinee and the guard of `matches!`, the messages of `panic!`, `todo!`,
 `unimplemented!` and `unreachable!`, and `try!`. A bare name counts unless
-the file defines or imports a macro of that name; a path through `std`,
-`core` or `alloc` (`std::println!`) counts unless the file declares a module
-or import of that name, and `::std::` always counts. The tokens of the
-standard macros that do not evaluate them (`stringify!`, `concat!`, `env!`,
-`include!` and the like), of a `macro_rules!` macro the repository defines,
-of a `macro_rules!` body and of attributes give no call-chain edge. The tokens
-of any other macro, such as a macro of another crate or a name the repository
-defines nowhere, are not known to be expressions: calls in them are resolved
-as before the tree read them. Call chains outside every macro are read as
-before.
+the file defines or imports a macro of that name or a `macro_rules!` macro
+anywhere in the repository declares it; a path through `std`, `core` or
+`alloc` (`std::println!`) counts unless the file declares a module or import
+of that name, and `::std::` always counts. The tokens of the standard macros
+that do not evaluate them (`stringify!`, `concat!`, `env!`, `include!` and
+the like), under the same conditions, of a `macro_rules!` body and of
+attributes give no call-chain edge. The tokens of any other macro, a
+`macro_rules!` macro of the repository, a macro of another crate or a name the
+repository defines nowhere, are not known to be expressions: calls in them are
+resolved as before the tree read them. Call chains outside every macro are
+read as before.
 
 ## Overrides and interface calls
 
