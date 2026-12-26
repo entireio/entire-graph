@@ -32,7 +32,11 @@ It runs on every pull request as the `merge-base compare` workflow
    `internal/sem/testdata/fixtures`. A fixture the head deleted is replayed
    too, from the merge base's copy. Where both commits have a fixture, both
    builds read the head's files: the comparison is of two builds on one
-   input. A fixture is read from a plain directory, or committed to a new
+   input. In CI the tool and the corpus come from the commit the workflow
+   runs on (the pull request merged into its base), not from the head, so a
+   head that predates the tool is compared too; only the two builds come
+   from the merge base and the head, and the intended removals from the
+   head. A fixture is read from a plain directory, or committed to a new
    repository when its committed tree differs from the plain directory
    (`corpus.PlainEligible`), as the corpus test does.
 3. Compares the file, external-endpoint, symbol and relation records of each
