@@ -738,8 +738,18 @@ func wrapperCall(n *sitter.Node, src []byte) (at uint32, found bool) {
 	if fn == nil || args == nil || args.Type() != "arguments" {
 		return n.StartByte(), true
 	}
+	// A command without a literal cmd, or Promise.all of anything but one
+	// array, may throw.
 	switch fn.Content(src) {
-	case "tools.exec_command", "functions.exec_command", "exec_command", "text", "notify", "Promise.all", "Promise.allSettled":
+	case "tools.exec_command", "functions.exec_command", "exec_command":
+		if _, ok := wrappedCommand(args, src); !ok || args.NamedChildCount() != 1 {
+			return n.StartByte(), true
+		}
+	case "Promise.all", "Promise.allSettled":
+		if args.NamedChildCount() != 1 || args.NamedChild(0).Type() != "array" {
+			return n.StartByte(), true
+		}
+	case "text", "notify":
 	default:
 		return n.StartByte(), true
 	}

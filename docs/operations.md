@@ -489,9 +489,10 @@ That includes:
   name the wrapper calls through such as `tools` or `text`, a `throw`, a
   `return` or a branch; and a call that ends after code in a top-level
   expression other than a direct call of `exec_command`, `text`, `notify` or
-  `Promise.all`, under `await` or parentheses at most, with literals, such
-  calls or their `.output` as arguments, such as an assignment, another call
-  or a computed option of the call itself.
+  `Promise.all` of one array, under `await` or parentheses at most, with
+  literals, such calls or their `.output` as arguments and a literal `cmd`
+  for each command, such as an assignment, another call or a computed option
+  of the call itself.
 
 So `die() { exit 1; }; entire graph query` and `set -e; entire graph query`
 count no call, while `cd sub && entire graph query` and

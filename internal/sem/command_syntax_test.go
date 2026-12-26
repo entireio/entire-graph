@@ -58,7 +58,7 @@ func TestWrappedShellScriptsDeclarations(t *testing.T) {
 // the ones before.
 func TestWrappedShellScriptsLaterExpression(t *testing.T) {
 	t.Parallel()
-	for _, stop := range []string{"tools = null", "text(tools = null)", "notify(null.x)", "await Promise.all([setup()])", "text(await setup())", "text(x)"} {
+	for _, stop := range []string{"tools = null", "text(tools = null)", "notify(null.x)", "await Promise.all([setup()])", "text(await setup())", "text(x)", "await Promise.all(null)", "await Promise.all()", "await tools.exec_command({})", "tools.exec_command(null)"} {
 		got, ambiguous := WrappedShellScripts(t.Context(), "text((await tools.exec_command({cmd:'rg x'})).output); "+stop+"; await tools.exec_command({cmd:'rg y'})")
 		if !ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x"}, {Script: "rg y", Unattributed: true}}) {
 			t.Errorf("%q: scripts %+v ambiguous=%v", stop, got, ambiguous)
