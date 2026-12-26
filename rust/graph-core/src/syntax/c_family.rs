@@ -1249,6 +1249,31 @@ mod tests {
     }
 
     #[test]
+    fn declaration_macro_possible_definitions_are_bounded() {
+        // Sixteen definitions that all take the type may be in effect at a
+        // call; with one more the name may be anything and the call keeps
+        // its error.
+        const TYPE: &str = "#define D(name, t) static t *name\n";
+        let blocks = |n: usize| {
+            (0..n)
+                .map(|i| format!("#ifdef A{i}\n{TYPE}#endif\n"))
+                .collect::<String>()
+        };
+        assert_declaration_macro_cases(&[
+            (
+                "sixteen",
+                &format!("{TYPE}{}D(p, int *);\n", blocks(15)),
+                [true, true],
+            ),
+            (
+                "seventeen",
+                &format!("{TYPE}{}D(p, int *);\n", blocks(16)),
+                [false, false],
+            ),
+        ]);
+    }
+
+    #[test]
     fn declaration_macro_misuses_read_as_before() {
         // Calls this recovery must leave alone, each as the grammar reads it
         // without the recovery.

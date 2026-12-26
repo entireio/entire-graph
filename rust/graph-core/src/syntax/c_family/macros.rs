@@ -9,7 +9,7 @@
 //! recovered only when every definition that may be in effect there accepts
 //! its argument count and takes a type in the same positions.
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 // Tokens in source order. Comments are dropped, and a string or character
@@ -333,6 +333,27 @@ pub(in crate::syntax) fn type_arguments(
     grammar: *const c_void,
     directives: Option<(Node, &[u8])>,
 ) -> Vec<Range<usize>> {
+    replay(root, src, grammar, directives).0
+}
+
+// At most this many declaration macros are tracked as possibly in effect for
+// one name. Past that the name may as well be anything, so calls to it are
+// not recovered.
+const POSSIBLE: usize = 16;
+
+// The replay takes at most this many steps. Past them nothing in the file is
+// recovered, as if it had no declaration macros. Every step is bounded by a
+// constant, and the steps are linear in the tokens, so only a file far beyond
+// any real header reaches this.
+const BUDGET: usize = 1 << 26;
+
+// The ranges to mask, and the steps the replay took.
+fn replay(
+    root: Node,
+    src: &[u8],
+    grammar: *const c_void,
+    directives: Option<(Node, &[u8])>,
+) -> (Vec<Range<usize>>, usize) {
     let mut all = Vec::new();
     let (directive_root, directive_src) = directives.unwrap_or((root, src));
     tokens(directive_root, directive_src, grammar, true, &mut all);
@@ -340,63 +361,57 @@ pub(in crate::syntax) fn type_arguments(
         .iter()
         .any(|t| matches!(t, Token::Define(_, _, Some(types)) if types.params.contains(&true)))
     {
-        return Vec::new();
+        return (Vec::new(), all.len());
     }
     tokens(root, src, grammar, false, &mut all);
     all.sort_by_key(Token::order);
-    let mut state = State::new();
-    let mut frames = Vec::<Frame>::new();
+    let mut replay = Replay {
+        steps: all.len(),
+        ..Replay::default()
+    };
     let mut out = Vec::new();
     let mut i = 0;
     while i < all.len() {
+        if replay.steps > BUDGET {
+            return (Vec::new(), replay.steps);
+        }
+        replay.steps += 1;
         match &all[i] {
             Token::Define(_, name, types) => {
-                state.insert(name, vec![types.as_ref().map(|_| i)]);
+                replay.set(name, types.as_ref().map(|_| vec![i]));
             }
-            Token::Undefine(_, name) => {
-                state.remove(name.as_slice());
-            }
-            Token::Open(_) => frames.push(Frame {
-                before: state.clone(),
-                after: None,
-                counts: false,
-                exhaustive: false,
+            Token::Undefine(_, name) => replay.set(name, None),
+            Token::Open(_) => replay.frames.push(Frame {
+                start: replay.undo.len(),
+                ..Frame::default()
             }),
             Token::Branch(_, condition) => {
-                if let Some(frame) = frames.last_mut() {
-                    frame.finish(&state);
-                    state = frame.before.clone();
+                replay.end_branch();
+                if let Some(frame) = replay.frames.last_mut() {
                     frame.counts = *condition != Condition::Skipped && !frame.exhaustive;
                     frame.exhaustive |= *condition == Condition::Taken;
                 }
             }
-            Token::Close(_) => {
-                if let Some(mut frame) = frames.pop() {
-                    frame.finish(&state);
-                    if !frame.exhaustive {
-                        let before = frame.before.clone();
-                        frame.finish_with(before);
-                    }
-                    state = frame.after.unwrap_or(frame.before);
-                }
-            }
+            Token::Close(_) => replay.close(),
             Token::Leaf(name) => {
                 let open =
                     matches!(all.get(i + 1), Some(Token::Leaf(r)) if &src[r.clone()] == b"(");
                 // Every definition that may be in effect, when each is a
                 // declaration macro.
-                let definitions =
-                    state
-                        .get(&src[name.clone()])
-                        .filter(|_| open)
-                        .and_then(|bound| {
-                            bound
-                                .iter()
-                                .map(|b| b.and_then(|at| definition(&all, at)))
-                                .collect::<Option<Vec<_>>>()
-                        });
+                let definitions = replay
+                    .state
+                    .get(&src[name.clone()])
+                    .filter(|_| open)
+                    .and_then(|bound| {
+                        replay.steps += bound.len();
+                        bound
+                            .iter()
+                            .map(|&at| definition(&all, at))
+                            .collect::<Option<Vec<_>>>()
+                    });
                 if let Some(definitions) = definitions {
                     let (args, end) = arguments(&all, i + 2, src);
+                    replay.steps += end - i;
                     if let Some(args) = args {
                         out.extend(recovered(&definitions, args, src, grammar));
                     }
@@ -407,52 +422,115 @@ pub(in crate::syntax) fn type_arguments(
         }
         i += 1;
     }
-    out
+    (out, replay.steps)
 }
 
-// Per macro name, the definitions that may be in effect where the replay
-// stands: an index into the tokens of a declaration macro, or None for
-// anything else (undefined, object-like, or a body that declares nothing).
-// A name not in the map is not defined.
-type State<'a> = HashMap<&'a [u8], Vec<Option<usize>>>;
+// Per macro name, the declaration macros that may be in effect where the
+// replay stands, as indices into the tokens, at most POSSIBLE of them. A name
+// not in the map is undefined or may be something else: object-like, a body
+// that declares nothing, undefined on some path, or one of too many.
+type Bound = Vec<usize>;
 
-fn union<'a>(mut a: State<'a>, b: &State<'a>) -> State<'a> {
-    for name in b.keys() {
-        a.entry(name).or_insert_with(|| vec![None]);
-    }
-    for (name, bound) in a.iter_mut() {
-        for &d in b.get(name).map_or(&[None][..], Vec::as_slice) {
-            if !bound.contains(&d) {
-                bound.push(d);
-            }
-        }
-    }
-    a
+// The state is changed in place. Each change made inside a conditional
+// records the value it replaced, so ending a branch restores what was in
+// effect before it in time proportional to what the branch changed, and
+// closing a conditional merges only the names its branches changed.
+#[derive(Default)]
+struct Replay<'a> {
+    state: HashMap<&'a [u8], Bound>,
+    // The values changes inside open conditionals replaced, oldest first.
+    undo: Vec<(&'a [u8], Option<Bound>)>,
+    frames: Vec<Frame<'a>>,
+    steps: usize,
 }
 
-// One open conditional: what was in effect before it, the union of what its
-// finished branches leave, whether the current branch can be taken, and
-// whether a taken branch (`#else` or a true literal) means one always is.
+// One open conditional: where its current branch's changes start in `undo`,
+// per name a finished branch that counts changed the union of what those
+// branches leave and how many of them changed it, how many such branches
+// finished, whether the current branch can be taken, and whether a taken
+// branch (`#else` or a true literal) means one always is.
+#[derive(Default)]
 struct Frame<'a> {
-    before: State<'a>,
-    after: Option<State<'a>>,
+    start: usize,
+    after: HashMap<&'a [u8], (Option<Bound>, usize)>,
+    branches: usize,
     counts: bool,
     exhaustive: bool,
 }
 
-impl<'a> Frame<'a> {
-    fn finish(&mut self, state: &State<'a>) {
-        if self.counts {
-            self.finish_with(state.clone());
+impl<'a> Replay<'a> {
+    fn set(&mut self, name: &'a [u8], bound: Option<Bound>) {
+        self.steps += 1;
+        let old = match bound {
+            Some(bound) => self.state.insert(name, bound),
+            None => self.state.remove(name),
+        };
+        if !self.frames.is_empty() {
+            self.undo.push((name, old));
         }
     }
 
-    fn finish_with(&mut self, state: State<'a>) {
-        self.after = Some(match self.after.take() {
-            Some(after) => union(after, &state),
-            None => state,
-        });
+    // Ends the innermost conditional's current branch: adds what it leaves
+    // to the conditional's result when it counts, then undoes its changes.
+    fn end_branch(&mut self) {
+        let Some(frame) = self.frames.last_mut() else {
+            return;
+        };
+        let changes = self.undo.split_off(frame.start);
+        self.steps += changes.len();
+        if frame.counts {
+            frame.branches += 1;
+            let mut seen = HashSet::new();
+            for (name, _) in &changes {
+                if !seen.insert(*name) {
+                    continue;
+                }
+                let end = self.state.get(name);
+                let joined = match frame.after.remove(name) {
+                    Some((after, n)) => (join(after, end, &mut self.steps), n + 1),
+                    None => (end.cloned(), 1),
+                };
+                frame.after.insert(name, joined);
+            }
+        }
+        for (name, old) in changes.into_iter().rev() {
+            match old {
+                Some(old) => self.state.insert(name, old),
+                None => self.state.remove(name),
+            };
+        }
     }
+
+    // Closes the innermost conditional. A name some path through it leaves
+    // unchanged keeps its earlier definitions as possible as well.
+    fn close(&mut self) {
+        self.end_branch();
+        let Some(frame) = self.frames.pop() else {
+            return;
+        };
+        let paths = frame.branches + usize::from(!frame.exhaustive);
+        for (name, (bound, changed)) in frame.after {
+            let bound = if changed < paths {
+                join(bound, self.state.get(name), &mut self.steps)
+            } else {
+                bound
+            };
+            self.set(name, bound);
+        }
+    }
+}
+
+// The definitions either side may leave in effect, or None when either may
+// leave something else or together they exceed POSSIBLE.
+fn join(a: Option<Bound>, b: Option<&Bound>, steps: &mut usize) -> Option<Bound> {
+    let (mut a, b) = (a?, b?);
+    *steps += a.len() * b.len();
+    for &d in b {
+        if !a.contains(&d) {
+            a.push(d);
+        }
+    }
+    (a.len() <= POSSIBLE).then_some(a)
 }
 
 fn definition(all: &[Token], at: usize) -> Option<&Types> {
@@ -532,6 +610,88 @@ pub(in crate::syntax) fn apply(masked: &mut [u8], ranges: &[Range<usize>]) {
             if !matches!(*b, b'\r' | b'\n') {
                 *b = if first { b'T' } else { b' ' };
                 first = false;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TYPE: &str = "#define D(name, t) static t *name\n";
+
+    fn steps(grammar: *const c_void, src: &str) -> usize {
+        let tree = Parser::new(grammar).parse(src.as_bytes()).unwrap();
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        replay(root, src.as_bytes(), grammar, None).1
+    }
+
+    #[test]
+    fn replay_steps_grow_linearly() {
+        // Each shape with twice the directives takes at most twice the
+        // steps, plus a constant.
+        let repeat = |n: usize, f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<String>();
+        let shapes: [(&str, &dyn Fn(usize) -> String); 7] = [
+            ("redefined under #ifdef", &|n| {
+                format!(
+                    "{TYPE}{}D(p, int *);\nint x = ;\n",
+                    repeat(n, &|i| format!("#ifdef X{i}\n{TYPE}#endif\n"))
+                )
+            }),
+            ("defined in one branch", &|n| {
+                format!(
+                    "#ifdef A\n{}#endif\nD(p, int *);\n",
+                    repeat(n, &|_| TYPE.into())
+                )
+            }),
+            ("nested #if", &|n| {
+                format!(
+                    "{}{TYPE}{}D(p, int *);\n",
+                    repeat(n, &|i| format!("#ifdef X{i}\n")),
+                    repeat(n, &|_| "#endif\n".into())
+                )
+            }),
+            ("nested #if, defined at each level", &|n| {
+                format!(
+                    "{}{}D(p, int *);\n",
+                    repeat(n, &|i| format!("#ifdef X{i}\n{TYPE}")),
+                    repeat(n, &|_| "#endif\n".into())
+                )
+            }),
+            ("#undef", &|n| {
+                format!(
+                    "{TYPE}{}{}D(p, int *);\n",
+                    repeat(n, &|_| format!("#undef D\n{TYPE}")),
+                    repeat(n, &|i| format!(
+                        "#ifdef X{i}\n#undef D\n#else\n{TYPE}#endif\n"
+                    ))
+                )
+            }),
+            ("many names under one conditional", &|n| {
+                format!(
+                    "#ifdef A\n{}#endif\n",
+                    repeat(n, &|i| format!(
+                        "#ifdef X{i}\n#define D{i}(name, t) static t *name\n#endif\n"
+                    ))
+                )
+            }),
+            ("many calls", &|n| {
+                format!(
+                    "{TYPE}{}{}",
+                    repeat(16, &|i| format!("#ifdef X{i}\n{TYPE}#endif\n")),
+                    repeat(n, &|i| format!("D(p{i}, int *);\n"))
+                )
+            }),
+        ];
+        for grammar in unsafe { [tree_sitter_c(), tree_sitter_objc()] } {
+            for (shape, src) in &shapes {
+                let (small, large) = (steps(grammar, &src(4000)), steps(grammar, &src(8000)));
+                assert!(small > 4000, "{shape}: the replay ran ({small} steps)");
+                assert!(
+                    large <= 2 * small + 1000,
+                    "{shape}: {small} steps for 4000, {large} for 8000"
+                );
             }
         }
     }
