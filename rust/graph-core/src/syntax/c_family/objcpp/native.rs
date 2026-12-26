@@ -3,11 +3,18 @@
 use super::*;
 use std::ops::Range;
 
+#[derive(PartialEq, Eq)]
+enum BindingScope {
+    File,
+    Instance,
+    Local,
+}
+
 struct Binding {
     name: String,
     ty: Option<String>,
     visible: Range<usize>,
-    global: bool,
+    scope: BindingScope,
 }
 
 // A type or namespace is significant even when it has no matching member:
@@ -222,6 +229,36 @@ fn namespace_callback(statement: Node) -> Option<(Node, usize)> {
     (id.ty() == b"identifier").then_some((id, decl.end()))
 }
 
+// A structured binding declares every identifier in the list. Only follow
+// the declarator, never identifiers in the initializer or a callback signature.
+fn value_names(d: Node, src: &[u8], mut register: impl FnMut(String)) {
+    let decl = if d.ty() == b"init_declarator" {
+        d.field(b"declarator").unwrap_or(d)
+    } else {
+        d
+    };
+    let group = match decl.ty() {
+        b"structured_binding_declarator" => Some(decl),
+        b"reference_declarator" => decl
+            .children()
+            .into_iter()
+            .find(|c| c.ty() == b"structured_binding_declarator"),
+        _ => None,
+    };
+    if let Some(group) = group {
+        for id in group
+            .children()
+            .into_iter()
+            .filter(|c| c.ty() == b"identifier")
+        {
+            register(text(id, src).into());
+        }
+    } else if let Some((name, false)) = binding(d, src, false) {
+        // The inner declarator distinguishes a callback from a prototype.
+        register(name);
+    }
+}
+
 fn bindings(
     n: Node,
     end: usize,
@@ -232,22 +269,30 @@ fn bindings(
     facts: &mut Facts,
 ) {
     for d in declarators(n) {
-        // The inner declarator distinguishes a callback variable (which
-        // shadows a free function) from a prototype for that function.
-        if let Some((name, false)) = binding(d, src, false) {
-            let name_end = d.field(b"declarator").unwrap_or(d).end();
+        let visible = if n.ty() == b"for_range_loop" {
+            // The range expression still uses the enclosing bindings.
+            let Some(body) = n.field(b"body") else { return };
+            body.start()..body.end()
+        } else {
+            d.field(b"declarator").unwrap_or(d).end()..end
+        };
+        value_names(d, src, |name| {
             let ty = declared_type(n, src).map(|ty| names.owner(scope, ty));
             if global && !scope.is_empty() && n.ty() == b"declaration" {
-                facts.bind_namespace_value(scope, name, name_end, ty);
-                continue;
+                facts.bind_namespace_value(scope, name, visible.start, ty);
+            } else {
+                names.values.push(Binding {
+                    name,
+                    ty,
+                    visible: visible.clone(),
+                    scope: if global {
+                        BindingScope::File
+                    } else {
+                        BindingScope::Local
+                    },
+                });
             }
-            names.values.push(Binding {
-                name,
-                ty,
-                visible: name_end..end,
-                global,
-            });
-        }
+        });
     }
 }
 
@@ -258,8 +303,23 @@ fn method_bindings(
     body: Node,
     src: &[u8],
     embedded: &Embedded,
+    facts: &Facts,
     values: &mut Vec<Binding>,
 ) {
+    // Lookup runs in reverse. Parameters and locals shadow instance variables,
+    // which in turn shadow file-level values, including untyped callbacks.
+    if !facts.ivars.is_empty() {
+        if let Some((class, false)) = facts.objc.method(body.start()) {
+            for (name, ty) in facts.ivars.get(class).into_iter().flatten() {
+                values.push(Binding {
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    visible: body.start()..body.end(),
+                    scope: BindingScope::Instance,
+                });
+            }
+        }
+    }
     for param in method
         .children()
         .into_iter()
@@ -282,7 +342,7 @@ fn method_bindings(
             name: text(*name, src).into(),
             ty: ty.map(|t| embedded.type_name(t, src)),
             visible: body.start()..body.end(),
-            global: false,
+            scope: BindingScope::Local,
         });
     }
 }
@@ -300,23 +360,14 @@ fn call(
         return None;
     }
     let visible = |name: &str| {
-        names
-            .values
-            .iter()
-            .rev()
-            .find(|v| v.name == name && v.visible.contains(&n.start()))
+        // A nested C++ class has its own member scope.
+        names.values.iter().rev().find(|v| {
+            v.name == name
+                && v.visible.contains(&n.start())
+                && (v.scope != BindingScope::Instance || scope.is_empty())
+        })
     };
     let member = |name: &str| Some(facts.fields.get(scope)?.get(name)?.as_deref());
-    let ivar = |name: &str| {
-        // A nested C++ class has its own lookup scope.
-        if !scope.is_empty() || facts.ivars.is_empty() {
-            return None;
-        }
-        let (class, false) = facts.objc.method(n.start())? else {
-            return None;
-        };
-        facts.ivars.get(class)?.get(name)
-    };
     let mut file_value = false;
     let (token, owner) = match callee.ty() {
         b"identifier" => {
@@ -324,16 +375,15 @@ fn call(
             // A local wins immediately. Both trees can see the same file
             // declaration, which only hides a target at file scope.
             if let Some(value) = visible(name) {
-                if !value.global {
+                if value.scope != BindingScope::File {
                     return None;
                 }
                 file_value = true;
             }
-            if ivar(name).is_some()
-                || facts
-                    .objc
-                    .binding(name, n.start())
-                    .is_some_and(|(_, param)| param || !file_value)
+            if facts
+                .objc
+                .binding(name, n.start())
+                .is_some_and(|(_, param)| param || !file_value)
             {
                 return None;
             }
@@ -372,7 +422,7 @@ fn call(
                     // an instance variable or a file-level C++ object.
                     let native = visible(name);
                     let objc = facts.objc.binding(name, n.start());
-                    if let Some(local) = native.filter(|v| !v.global) {
+                    if let Some(local) = native.filter(|v| v.scope != BindingScope::File) {
                         local.ty.clone()?
                     } else if let Some(field) = member(name) {
                         names.owner(scope, field?)
@@ -380,8 +430,6 @@ fn call(
                         class?.to_owned()
                     } else if let Some(value) = facts.enclosing_value(scope, name, n.start()) {
                         value.ty.clone()?
-                    } else if let Some(field) = ivar(name) {
-                        field.clone()?
                     } else {
                         native
                             .and_then(|v| v.ty.as_deref())
@@ -445,11 +493,9 @@ fn lambda_children(n: Node, src: &[u8], values: &mut Vec<Binding>) -> Vec<Node> 
         let name = text(id, src);
         if let Some(expr) = init {
             children.push(expr);
-        } else if values
-            .iter()
-            .rev()
-            .any(|v| !v.global && v.name == name && v.visible.contains(&capture.start()))
-        {
+        } else if values.iter().rev().any(|v| {
+            v.scope != BindingScope::File && v.name == name && v.visible.contains(&capture.start())
+        }) {
             // A simple capture retains the enclosing local's receiver type.
             continue;
         }
@@ -457,7 +503,7 @@ fn lambda_children(n: Node, src: &[u8], values: &mut Vec<Binding>) -> Vec<Node> 
             name: name.into(),
             ty: None,
             visible: body.start()..body.end(),
-            global: false,
+            scope: BindingScope::Local,
         });
     }
     children.extend(
@@ -542,10 +588,23 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                     facts.objc.function_parameters(n, &source);
                 }
             }
+            b"for_range_loop" => {
+                bindings(n, n.end(), false, src, &scope, &mut names, facts);
+                // An init-statement can introduce values for the whole loop.
+                // Names inside a callback signature end with its declarator.
+                for child in n.children().into_iter().rev() {
+                    let end = if child.ty() == b"init_statement" {
+                        n.end()
+                    } else {
+                        child.end()
+                    };
+                    stack.push((child, end, scope.clone(), initializer, false));
+                }
+                continue;
+            }
             b"compound_statement"
             | b"block_literal"
             | b"for_statement"
-            | b"for_range_loop"
             | b"catch_clause"
             | b"if_statement"
             | b"while_statement"
@@ -553,7 +612,7 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
             | b"lambda_expression" => {
                 if n.ty() == b"compound_statement" {
                     if let Some(&method) = embedded.bodies.get(&n.start()) {
-                        method_bindings(method, n, src, embedded, &mut names.values);
+                        method_bindings(method, n, src, embedded, facts, &mut names.values);
                     }
                 }
                 global = false;

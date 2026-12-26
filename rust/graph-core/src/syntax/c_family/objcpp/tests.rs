@@ -346,6 +346,39 @@ class Other { public: int value() { return 5; } };
 }
 
 #[test]
+fn method_bindings_order_locals_parameters_ivars_and_file_values() {
+    let src = r#"struct Field { int read() { return 1; } };
+struct Param { int read() { return 2; } };
+struct Local { int read() { return 3; } };
+struct Global { int read() { return 4; } };
+Global receiver;
+int pulse() { return 5; }
+@interface Display { Field receiver; int (*pulse)(); }
+@end
+@implementation Display
+- (int)fromField { return receiver.read() + pulse(); }
+- (int)fromParam:(Param)receiver { return receiver.read(); }
+- (int)fromLocal:(Param)receiver { { Local receiver; return receiver.read(); } }
++ (int)fromGlobal { return receiver.read() + pulse(); }
+@end
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "Display.fromField -> Field.read",
+                "Display.fromGlobal -> Global.read",
+                "Display.fromGlobal -> pulse",
+                "Display.fromLocal: -> Local.read",
+                "Display.fromParam: -> Param.read",
+            ]
+        );
+    }
+}
+
+#[test]
 fn callback_ivars_hide_free_functions_only_in_instance_methods() {
     let src = r#"int pulse(void) { return 1; }
 int ring(void) { return 2; }
@@ -833,6 +866,146 @@ template<typename... T> int pack(T... pulse) {
         // The resolver sees the typed receiver in both modes. The public
         // fast profile filters inferred calls after this step.
         assert_eq!(calls(&inv), ["typed -> Meter.read"]);
+    }
+}
+
+#[test]
+fn range_declarators_hide_free_functions_for_every_bound_name() {
+    let src = r#"int pulse() { return 1; }
+int ring() { return 2; }
+int other() { return 3; }
+using Callback = int (*)();
+struct Pair { Callback first, second; };
+void byValue() {
+    Callback items[] = {other};
+    for (auto pulse : items) pulse();
+}
+void byReference() {
+    Callback items[] = {other};
+    for (auto &pulse : items) { pulse(); }
+    for (auto &&ring : items) ring();
+}
+void byPointer() {
+    Callback items[] = {other};
+    for (int (*pulse)() : items) pulse();
+}
+void byPair() {
+    Pair pairs[] = {{other, other}};
+    for (auto [pulse, ring] : pairs) { pulse(); ring(); }
+    for (const auto & /*ref*/ [ring, /*second*/ pulse] : pairs) pulse();
+}
+void nested() {
+    Callback items[] = {other};
+    for (auto pulse : items)
+        for (auto ring : items) { pulse(); ring(); }
+}
+void unpack(Pair pair) {
+    auto &[ring, pulse] = pair;
+    pulse();
+    ring();
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(calls(&inv).is_empty(), "{:?}", calls(&inv));
+    }
+}
+
+#[test]
+fn range_bindings_cover_only_the_body() {
+    let src = r#"int pulse() { return 1; }
+int other() { return 2; }
+using Callback = int (*)();
+Callback items[] = {other};
+void initializer() {
+    for (auto pulse : (pulse(), items)) {}
+}
+void qualified() {
+    for (auto pulse : items) ::pulse();
+}
+void after() {
+    for (auto pulse : items) {}
+    pulse();
+}
+void withInit() {
+    for (auto saved = other(); auto pulse : items) pulse();
+}
+void nestedAfter() {
+    for (auto outer : items) {
+        for (auto pulse : items) {}
+        pulse();
+    }
+}
+void scopedInit() {
+    for (auto pulse = &other; auto item : items) { pulse(); item(); }
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "after -> pulse",
+                "initializer -> pulse",
+                "nestedAfter -> pulse",
+                "qualified -> pulse",
+                "withInit -> other",
+            ]
+        );
+    }
+}
+
+#[test]
+fn range_callback_parameters_do_not_hide_initializer_or_body_calls() {
+    let src = r#"int pulse() { return 1; }
+int other(int x) { return x; }
+int callback() { return 2; }
+int (*items[])(int) = {other};
+void parameter() {
+    for (int (*callback)(int pulse) : items) callback(pulse());
+}
+void parameterInitializer() {
+    for (int (*callback)(int pulse) : (pulse(), items)) callback(1);
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            ["parameter -> pulse", "parameterInitializer -> pulse"]
+        );
+    }
+}
+
+#[test]
+fn range_receivers_use_the_declared_type_or_hide_the_outer_receiver() {
+    let src = r#"struct Outer { int read() { return 1; } };
+namespace kit { struct Meter { int read() const { return 2; } }; }
+Outer meter;
+void typed() {
+    kit::Meter values[1];
+    for (const kit::Meter &meter : values) meter.read();
+}
+void unknown() {
+    kit::Meter values[1];
+    for (auto &meter : values) meter.read();
+}
+void restored() {
+    kit::Meter values[1];
+    for (auto &meter : values) {}
+    meter.read();
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            ["restored -> Outer.read", "typed -> Meter.read"]
+        );
     }
 }
 
