@@ -136,6 +136,15 @@ impl<'a, 's> Paths<'a, 's> {
         }
     }
 
+    /// What the member `name` of the container `owner` names, also through
+    /// the `usingnamespace` declarations in it: Absent when it and they
+    /// lack it.
+    pub(super) fn member(&self, owner: &'s Symbol, name: &str) -> Named<'s> {
+        self.budget.set(USINGS);
+        self.followed.borrow_mut().clear();
+        self.inside(&owner.file_path, Some(owner), &[name.to_owned()], 0)
+    }
+
     /// What a call through `path` in `file` names: like `named`, except
     /// that `T.m()` through a same-file container `T` that declares `m` is
     /// a `Member`. The receiver pass tells types apart only by the

@@ -138,6 +138,26 @@ cases/zig-qualified-calls A Zig call through a path binds only to what the path 
 + Zig:answers.zig:function:viaValue -> Zig:answers.zig:method:Cache.clear
 + Lua:control.lua:function:run -> Lua:control.lua:function:eql
 
+cases/zig-typed-receivers A Zig method call on a parameter, a local, a field or a value reached through a pointer or an optional binds to the method of the receiver's declared type, a local initialised from a call takes that function's return type, two types with a method of the same name stay apart, a receiver of no known type gets no edge, and a Go control keeps its typed receivers
++ Zig:lexer.zig:function:byParam -> Zig:lexer.zig:method:Lexer.deinit type_inferred
++ Zig:lexer.zig:function:byParam -> Zig:lexer.zig:method:Buffer.deinit type_inferred
+- Zig:lexer.zig:function:byParam -> Zig:other.zig:method:Lexer.deinit
++ Zig:lexer.zig:function:byLocals -> Zig:lexer.zig:method:Lexer.deinit type_inferred
++ Zig:lexer.zig:function:byLocals -> Zig:lexer.zig:method:Buffer.deinit type_inferred
++ Zig:lexer.zig:method:Parser.close -> Zig:lexer.zig:method:Lexer.deinit type_inferred
++ Zig:lexer.zig:method:Parser.close -> Zig:lexer.zig:method:Buffer.deinit type_inferred
++ Zig:lexer.zig:method:Parser.close -> Zig:other.zig:method:Lexer.deinit type_inferred
++ Zig:lexer.zig:function:byImported -> Zig:other.zig:method:Lexer.deinit type_inferred
+- Zig:lexer.zig:function:byImported -> Zig:lexer.zig:method:Lexer.deinit
++ Zig:lexer.zig:function:byOptional -> Zig:lexer.zig:method:Lexer.deinit type_inferred
++ Zig:lexer.zig:method:Lexer.reset -> Zig:lexer.zig:method:Lexer.deinit type_inferred
+- Zig:lexer.zig:function:unknown -> Zig:lexer.zig:method:Lexer.deinit
+- Zig:lexer.zig:function:unknown -> Zig:other.zig:method:Lexer.deinit
+- Zig:lexer.zig:function:unknown -> Zig:lexer.zig:method:Buffer.deinit
+- Zig:lexer.zig:function:missing -> Zig:other.zig:method:Lexer.flush
++ Go:control.go:function:use -> Go:control.go:method:Lexer.Close type_inferred
++ Go:control.go:function:use -> Go:control.go:method:Buffer.Close type_inferred
+
 corpus/case-0038 Clojure resolves a qualified helper through its namespace alias
 + Clojure:src/app/core.clj:function:run -> Clojure:src/app/b.clj:function:helper
 

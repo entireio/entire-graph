@@ -9,6 +9,7 @@ mod extensions;
 mod idioms;
 pub(super) mod kotlin;
 mod swift;
+mod zig;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
 pub(super) use swift::swift_annotations;
@@ -739,6 +740,12 @@ impl<'a> Calls<'a> {
             }
         }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
+        // The Zig calls whose receiver's type the syntax tree decides.
+        let zig_typed = if from.language == "Zig" {
+            self.zig_typed_calls(from, block, offset, emit)
+        } else {
+            HashSet::new()
+        };
         let mut seen = HashSet::new();
         let mut positions = self
             .sites
@@ -903,7 +910,8 @@ impl<'a> Calls<'a> {
                 Some(
                     zig_paths::Named::To(_) | zig_paths::Named::Outside | zig_paths::Named::Absent
                 )
-            ) {
+            ) || zig_typed.contains(&(offset + c.get(2).unwrap().start()))
+            {
                 continue;
             }
             let receiver = self.qualified_receiver(&stripped, raw);

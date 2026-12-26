@@ -64,6 +64,83 @@ pub(crate) struct Constant {
     pub(crate) ordered: bool,
 }
 
+/// A step after the name a method's receiver starts from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// `.name`: a field.
+    Field(String),
+    /// `.?`: the payload of an optional.
+    Unwrap,
+    /// `.*`: what a pointer points to.
+    Deref,
+}
+
+/// A value spelled as a name and the steps after it, such as the receiver
+/// `self.lexer` of `self.lexer.deinit()`, `l.?` of `l.?.deinit()`, or the
+/// callee `Lexer.init` of `Lexer.init()`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Receiver {
+    pub(crate) name: String,
+    /// The byte offset of the name.
+    pub(crate) at: usize,
+    pub(crate) steps: Vec<Step>,
+}
+
+/// A layer a value's type wraps a path in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Layer {
+    /// `*T`, with any qualifier: a single-item pointer.
+    Pointer,
+    /// `?T`.
+    Optional,
+    /// `!T` or `E!T`.
+    Error,
+}
+
+/// The type of a value as a path under its layers, outermost first:
+/// `?*const other.Lexer` is `[Optional, Pointer]` over `other.Lexer`. A
+/// slice, an array, a many-item or C pointer, a generic instance or any
+/// other type expression spells none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ValueType {
+    pub(crate) layers: Vec<Layer>,
+    pub(crate) path: Path,
+}
+
+/// What a binding holds, as the syntax tree spells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Value {
+    /// A declared type (`l: *Lexer`, `var l: Lexer = ...`), or the type a
+    /// struct literal names (`Lexer{ ... }`).
+    Typed(ValueType),
+    /// The result of a call (`Lexer.init()`, `make()`, `l.clone()`),
+    /// with whether `try` or `catch` takes the payload of its error union.
+    Call { callee: Receiver, unwrapped: bool },
+    /// Another value (`var l = self.lexer;`).
+    Copy(Receiver),
+    /// The payload `|x|` (or `|*x|`, a pointer to it) that `if` or `while`
+    /// captures from an optional or an error union.
+    Capture { of: Receiver, pointer: bool },
+    /// Anything else: a value of unknown type, or a type.
+    Unknown,
+}
+
+/// A name a parameter, a `var` or `const` declaration, or a capture binds.
+#[derive(Debug)]
+pub(crate) struct Binding {
+    /// Where it is visible: the function of a parameter, the body of a
+    /// capture, the block, container or file of a declaration.
+    pub(crate) scope: Range<usize>,
+    /// The first byte of its declaration.
+    pub(crate) at: usize,
+    /// Whether it is visible only after `at`, as a declaration in a block.
+    pub(crate) ordered: bool,
+    /// Whether it is a parameter or a capture, which can name a type, as
+    /// `comptime T: type` does, without a declaration the path lookup sees.
+    pub(crate) local: bool,
+    pub(crate) value: Value,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
     /// Calls through a field access, keyed by the byte offset of the called
@@ -91,6 +168,19 @@ pub(crate) struct Facts {
     /// The types each function declaration's signature names, by the bytes
     /// of the declaration, in source order.
     pub(crate) signatures: Vec<(Range<usize>, Vec<TypeUse>)>,
+    /// The receiver of each call through a field access that is a value
+    /// spelled as a name and steps, keyed like `calls`: `self.lexer` of
+    /// `self.lexer.deinit()`.
+    pub(crate) receivers: HashMap<usize, Receiver>,
+    /// The names each parameter, `var` and `const` declaration, and capture
+    /// binds.
+    pub(crate) bindings: HashMap<String, Vec<Binding>>,
+    /// The type of each container field, by name, with the bytes of the
+    /// container that declares it; `None` when it spells none.
+    pub(crate) fields: HashMap<String, Vec<(Range<usize>, Option<ValueType>)>>,
+    /// The return type of each function declaration, by the bytes of the
+    /// declaration, in source order.
+    pub(crate) returns: Vec<(Range<usize>, Option<ValueType>)>,
     /// Whether the walk limit cut off part of the file, so that declarations
     /// may be missing.
     pub(crate) cut: bool,
@@ -111,6 +201,35 @@ impl Facts {
     /// byte: the first function that starts in those bytes and ends within
     /// them. Both are in source order, so one pass over them finds every
     /// one; `steps` counts the functions it looks at.
+    /// The binding of `name` visible at byte `at`: the one in the innermost
+    /// scope enclosing `at`. `None` when none is, or when that scope binds
+    /// the name more than once.
+    pub(crate) fn binding(&self, name: &str, at: usize) -> Option<&Binding> {
+        let mut visible = self
+            .bindings
+            .get(name)?
+            .iter()
+            .filter(|b| b.scope.contains(&at) && (!b.ordered || b.at <= at));
+        let first = visible.next()?;
+        let mut inner = (first, 1);
+        for b in visible {
+            match b.scope.len().cmp(&inner.0.scope.len()) {
+                std::cmp::Ordering::Less => inner = (b, 1),
+                std::cmp::Ordering::Equal => inner.1 += 1,
+                std::cmp::Ordering::Greater => {}
+            }
+        }
+        (inner.1 == 1).then_some(inner.0)
+    }
+
+    /// The return type of the function declared in `span`, the bytes of its
+    /// symbol: the first declaration that starts and ends in them.
+    pub(crate) fn returned(&self, span: Range<usize>) -> Option<&ValueType> {
+        let first = self.returns.partition_point(|(decl, _)| decl.start < span.start);
+        let (decl, ty) = self.returns.get(first)?;
+        (decl.end <= span.end).then_some(ty.as_ref()).flatten()
+    }
+
     pub(crate) fn signature_table<'k>(
         &self,
         symbols: &[(&'k str, Range<usize>)],
@@ -345,6 +464,148 @@ fn type_paths(n: Node, src: &[u8], returned: bool, out: &mut Vec<TypeUse>) {
     }
 }
 
+/// The value `n` spells as a name and steps: fields, `.?`, `.*`, through
+/// parentheses. `None` for any other expression, such as a call or an index,
+/// and for more than `LIMIT` steps.
+fn receiver(n: Node, src: &[u8]) -> Option<Receiver> {
+    let mut steps = vec![];
+    let mut n = n;
+    loop {
+        if steps.len() > LIMIT as usize {
+            return None;
+        }
+        // The operand of `.?` and `.*` is their first child.
+        let operand = |n: Node| n.children().into_iter().next();
+        n = match n.ty() {
+            b"identifier" => break,
+            b"field_expression" => {
+                let member = n.field(b"member").filter(|m| m.ty() == b"identifier")?;
+                steps.push(Step::Field(text(member, src)));
+                n.field(b"object")?
+            }
+            b"null_coercion_expression" => {
+                steps.push(Step::Unwrap);
+                operand(n)?
+            }
+            b"dereference_expression" => {
+                steps.push(Step::Deref);
+                operand(n)?
+            }
+            b"parenthesized_expression" => operand(n)?,
+            _ => return None,
+        };
+    }
+    steps.reverse();
+    Some(Receiver {
+        name: text(n, src),
+        at: n.start(),
+        steps,
+    })
+}
+
+/// The type the type expression `n` gives a value: a path under single-item
+/// pointers, optionals and error unions. The syntax tree puts the prefix
+/// operators at the root of a path above its first name (see `wrapped`), so
+/// they are read wherever the walk down the path meets them.
+fn value_type(n: Node, src: &[u8]) -> Option<ValueType> {
+    let mut layers = vec![];
+    let mut members = vec![];
+    let mut n = n;
+    loop {
+        if layers.len() + members.len() > LIMIT as usize {
+            return None;
+        }
+        n = match n.ty() {
+            b"identifier" | b"builtin_function" => break,
+            b"field_expression" => {
+                let member = n.field(b"member").filter(|m| m.ty() == b"identifier")?;
+                members.push(text(member, src));
+                n.field(b"object")?
+            }
+            b"parenthesized_expression" => n.children().into_iter().next()?,
+            b"nullable_type" => {
+                layers.push(Layer::Optional);
+                *n.all_children().last()?
+            }
+            // `[*]T`, `[*c]T` and `**T` start with another token.
+            b"pointer_type" if n.all_children().first().map(|c| c.ty()) == Some(b"*") => {
+                layers.push(Layer::Pointer);
+                *n.all_children().last()?
+            }
+            b"error_union_type" => {
+                layers.push(Layer::Error);
+                n.field(b"ok")?
+            }
+            _ => return None,
+        };
+    }
+    members.reverse();
+    Some(ValueType {
+        layers,
+        path: Path {
+            root: root(n, src).ok()?,
+            members,
+            at: n.start(),
+        },
+    })
+}
+
+/// What the initialiser `n` of a declaration gives its name.
+fn value_of(n: Node, src: &[u8]) -> Value {
+    let mut n = n;
+    let mut unwrapped = false;
+    for _ in 0..LIMIT {
+        match n.ty() {
+            b"parenthesized_expression" | b"try_expression" | b"catch_expression" => {
+                // `try x` and `x catch y` take the payload of `x`.
+                unwrapped |= n.ty() != b"parenthesized_expression";
+                let operand = if n.ty() == b"try_expression" {
+                    n.children().into_iter().last()
+                } else {
+                    n.children().into_iter().next()
+                };
+                let Some(operand) = operand else {
+                    return Value::Unknown;
+                };
+                n = operand;
+            }
+            b"call_expression" => {
+                return match n.field(b"function").and_then(|f| receiver(f, src)) {
+                    Some(callee) => Value::Call { callee, unwrapped },
+                    None => Value::Unknown,
+                };
+            }
+            _ if unwrapped => return Value::Unknown,
+            b"struct_initializer" => {
+                return match n.children().into_iter().next().and_then(|t| value_type(t, src)) {
+                    Some(ty) if ty.layers.is_empty() => Value::Typed(ty),
+                    _ => Value::Unknown,
+                };
+            }
+            _ => return receiver(n, src).map_or(Value::Unknown, Value::Copy),
+        }
+    }
+    Value::Unknown
+}
+
+/// The names the payload `|a, *b|` binds, each with whether it captures a
+/// pointer.
+fn captures(payload: Node, src: &[u8]) -> Vec<(String, bool)> {
+    let mut out = vec![];
+    let mut pointer = false;
+    for c in payload.all_children() {
+        match c.ty() {
+            b"*" => pointer = true,
+            b"identifier" => {
+                out.push((text(c, src), pointer));
+                pointer = false;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// `None` when the file cannot be parsed.
 pub(crate) fn read(src: &[u8]) -> Option<Facts> {
     let mut parser = Parser::new(unsafe { tree_sitter_zig() });
@@ -367,6 +628,9 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                 {
                     if let Some(member) = callee.field(b"member") {
                         facts.calls.insert(member.start(), path(callee, src));
+                        if let Some(r) = callee.field(b"object").and_then(|o| receiver(o, src)) {
+                            facts.receivers.insert(member.start(), r);
+                        }
                     }
                 }
             }
@@ -377,6 +641,10 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                         .entry(text(name, src))
                         .or_default()
                         .push(scope.clone());
+                    facts.fields.entry(text(name, src)).or_default().push((
+                        scope.clone(),
+                        n.field(b"type").and_then(|t| value_type(t, src)),
+                    ));
                 }
             }
             b"variable_declaration" => {
@@ -390,6 +658,27 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                     .skip_while(|c| c.ty() != b"=")
                     .nth(1)
                     .and_then(|v| path(*v, src));
+                if let (true, Some(name)) = (variable || constant, name) {
+                    let value = match n.field(b"type") {
+                        Some(ty) => value_type(ty, src).map_or(Value::Unknown, Value::Typed),
+                        None => kids
+                            .iter()
+                            .skip_while(|c| c.ty() != b"=")
+                            .nth(1)
+                            .map_or(Value::Unknown, |v| value_of(*v, src)),
+                    };
+                    facts
+                        .bindings
+                        .entry(text(*name, src))
+                        .or_default()
+                        .push(Binding {
+                            scope: scope.clone(),
+                            at: n.start(),
+                            ordered: blocks.contains(&(scope.start, scope.end)),
+                            local: false,
+                            value,
+                        });
+                }
                 if let (true, Some(name)) = (variable, name) {
                     facts
                         .values
@@ -437,14 +726,69 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                         if let Some(ty) = p.field(b"type") {
                             type_paths(ty, src, false, &mut uses);
                         }
+                        // A parameter is visible throughout its function.
+                        if let Some(name) = p.field(b"name").filter(|n| n.ty() == b"identifier") {
+                            let value = p
+                                .field(b"type")
+                                .and_then(|t| value_type(t, src))
+                                .map_or(Value::Unknown, Value::Typed);
+                            facts
+                                .bindings
+                                .entry(text(name, src))
+                                .or_default()
+                                .push(Binding {
+                                    scope: n.start()..n.end(),
+                                    at: n.start(),
+                                    ordered: false,
+                                    local: true,
+                                    value,
+                                });
+                        }
                     }
                 }
                 if let Some(ty) = n.field(b"type") {
                     type_paths(ty, src, true, &mut uses);
                 }
+                facts.returns.push((
+                    n.start()..n.end(),
+                    n.field(b"type").and_then(|t| value_type(t, src)),
+                ));
                 facts.signatures.push((n.start()..n.end(), uses));
             }
             _ => {}
+        }
+        // The names a payload binds. `if` and `while` capture the payload
+        // of their condition in their body; any other payload, such as one
+        // of `for`, `switch`, `catch` or an `else`, binds a value of
+        // unknown type in the expression that holds it.
+        let mut first = matches!(
+            n.ty(),
+            b"if_statement" | b"if_expression" | b"while_statement" | b"while_expression"
+        );
+        for payload in n.children().into_iter().filter(|c| c.ty() == b"payload") {
+            let names = captures(payload, src);
+            let of = n.field(b"condition").and_then(|c| receiver(c, src));
+            let body = n.field(b"body").map_or(n.start()..n.end(), |b| b.start()..b.end());
+            for (name, pointer) in &names {
+                let (scope, value) = match (&of, first && names.len() == 1) {
+                    (Some(of), true) => (
+                        body.clone(),
+                        Value::Capture {
+                            of: of.clone(),
+                            pointer: *pointer,
+                        },
+                    ),
+                    _ => (n.start()..n.end(), Value::Unknown),
+                };
+                facts.bindings.entry(name.clone()).or_default().push(Binding {
+                    scope,
+                    at: payload.start(),
+                    ordered: false,
+                    local: true,
+                    value,
+                });
+            }
+            first = false;
         }
         // A block or container is the scope of the declarations it holds.
         let inner = if matches!(
@@ -472,6 +816,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
         .signatures
         .sort_unstable_by_key(|(span, _)| span.start);
     facts.functions.sort_unstable_by_key(|name| name.start);
+    facts.returns.sort_unstable_by_key(|(span, _)| span.start);
     Some(facts)
 }
 
@@ -714,6 +1059,157 @@ pub fn build(b: *B) void {
             "};\n".repeat(3_000)
         );
         assert!(read(deep.as_bytes()).unwrap().cut);
+    }
+
+    // The receivers, bindings, field types and return types a method call
+    // on a value is resolved through.
+    #[test]
+    fn bindings_receivers_fields_and_returns() {
+        let src = r#"const P = struct {
+    lexer: L.Lexer,
+    next: ?*const Lexer,
+    items: []Lexer,
+    pub fn close(self: *P, comptime T: type, x: anytype) !Self {
+        self.lexer.deinit();
+        self.next.?.*.deinit();
+        var a: *other.Lexer = undefined;
+        var b = try Lexer.init();
+        const c = Lexer{ .pos = 1 };
+        var d = (self.lexer);
+        const e = make() catch unreachable;
+        if (self.next) |n| n.deinit();
+        while (self.next) |*w| w.deinit();
+        for (self.items) |it| it.deinit();
+        _ = .{ a, b, c, d, e, T, x };
+    }
+};
+"#;
+        let facts = read(src.as_bytes()).unwrap();
+        let at = |s: &str| src.find(s).unwrap();
+        let field = |n: &str| Step::Field(n.into());
+        let receiver = |call: &str| facts.receivers[&(at(call) + call.find(".deinit").unwrap() + 1)].clone();
+        assert_eq!(
+            receiver("self.lexer.deinit"),
+            Receiver {
+                name: "self".into(),
+                at: at("self.lexer.deinit"),
+                steps: vec![field("lexer")]
+            }
+        );
+        assert_eq!(
+            receiver("self.next.?.*.deinit").steps,
+            [field("next"), Step::Unwrap, Step::Deref]
+        );
+        let path = |root: &str, members: &[&str], at: usize| Path {
+            root: Root::Name(root.into()),
+            members: members.iter().map(|m| m.to_string()).collect(),
+            at,
+        };
+        let typed = |layers: Vec<Layer>, root: &str, members: &[&str], at: usize| ValueType {
+            layers,
+            path: path(root, members, at),
+        };
+        let fields = |n: &str| facts.fields[n].iter().map(|(_, t)| t.clone()).collect::<Vec<_>>();
+        assert_eq!(fields("lexer"), [Some(typed(vec![], "L", &["Lexer"], at("L.Lexer")))]);
+        assert_eq!(
+            fields("next"),
+            [Some(typed(
+                vec![Layer::Optional, Layer::Pointer],
+                "Lexer",
+                &[],
+                at("Lexer,\n    items")
+            ))]
+        );
+        // A slice spells no value type.
+        assert_eq!(fields("items"), [None]);
+        let inside = at("self.lexer.deinit");
+        let value = |n: &str| facts.binding(n, inside + 1).map(|b| (b.local, b.value.clone()));
+        assert_eq!(
+            value("self"),
+            Some((true, Value::Typed(typed(vec![Layer::Pointer], "P", &[], at("P, comptime")))))
+        );
+        assert_eq!(value("T"), Some((true, Value::Unknown)));
+        assert_eq!(value("x"), Some((true, Value::Unknown)));
+        // A block's declarations are visible only after them.
+        assert!(facts.binding("a", inside).is_none());
+        let end = at("_ = .{");
+        let value = |n: &str| facts.binding(n, end).map(|b| (b.local, b.value.clone()));
+        assert_eq!(
+            value("a"),
+            Some((
+                false,
+                Value::Typed(typed(vec![Layer::Pointer], "other", &["Lexer"], at("other.Lexer")))
+            ))
+        );
+        let callee = |name: &str, steps: Vec<Step>, at: usize| Receiver {
+            name: name.into(),
+            at,
+            steps,
+        };
+        assert_eq!(
+            value("b"),
+            Some((
+                false,
+                Value::Call {
+                    callee: callee("Lexer", vec![field("init")], at("Lexer.init")),
+                    unwrapped: true
+                }
+            ))
+        );
+        assert_eq!(
+            value("c"),
+            Some((false, Value::Typed(typed(vec![], "Lexer", &[], at("Lexer{")))))
+        );
+        assert_eq!(
+            value("d"),
+            Some((false, Value::Copy(callee("self", vec![field("lexer")], at("self.lexer);")))))
+        );
+        assert_eq!(
+            value("e"),
+            Some((
+                false,
+                Value::Call {
+                    callee: callee("make", vec![], at("make()")),
+                    unwrapped: true
+                }
+            ))
+        );
+        // `if` and `while` capture their condition's payload in their body;
+        // `for` binds a value of unknown type.
+        let capture = |n: &str, call: &str| {
+            facts
+                .binding(n, at(call))
+                .map(|b| (b.local, b.value.clone()))
+        };
+        let next = |at: usize| callee("self", vec![field("next")], at);
+        assert_eq!(
+            capture("n", "n.deinit"),
+            Some((
+                true,
+                Value::Capture {
+                    of: next(at("self.next) |n|")),
+                    pointer: false
+                }
+            ))
+        );
+        assert_eq!(
+            capture("w", "w.deinit"),
+            Some((
+                true,
+                Value::Capture {
+                    of: next(at("self.next) |*w|")),
+                    pointer: true
+                }
+            ))
+        );
+        assert_eq!(capture("it", "it.deinit"), Some((true, Value::Unknown)));
+        assert!(facts.binding("n", at("w.deinit")).is_none());
+        // The return type, by the declaration's bytes.
+        let decl = at("pub fn close");
+        assert_eq!(
+            facts.returned(decl..src.len()),
+            Some(&typed(vec![Layer::Error], "Self", &[], at("Self {")))
+        );
     }
 
     #[test]
