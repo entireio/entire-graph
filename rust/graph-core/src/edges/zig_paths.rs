@@ -161,6 +161,27 @@ impl<'a, 's> Paths<'a, 's> {
         }
     }
 
+    /// Whether the container `owner` of the file at `path`, or that file's
+    /// level without one, itself declares `name` as a constant or a
+    /// variable, whatever its value names.
+    pub(super) fn declares(&self, path: &str, owner: Option<&'s Symbol>, name: &str) -> bool {
+        let Some((file, facts)) = self.types.zig_file(path) else {
+            return false;
+        };
+        let within = |scope: &std::ops::Range<usize>| body_of(file, owner, scope);
+        facts
+            .aliases
+            .iter()
+            .any(|a| a.name == name && within(&a.scope))
+            || facts.values.get(name).into_iter().flatten().any(within)
+            || facts
+                .constants
+                .get(name)
+                .into_iter()
+                .flatten()
+                .any(|c| within(&c.scope))
+    }
+
     /// What a call through `path` in `file` names: like `named`, except
     /// that `T.m()` through a same-file container `T` that declares `m` is
     /// a `Member`. The receiver pass tells types apart only by the

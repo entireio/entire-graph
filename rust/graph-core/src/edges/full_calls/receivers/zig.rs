@@ -72,10 +72,18 @@ fn typed(from: &Symbol) -> bool {
 
 /// What the tree decides for one method call on a value.
 pub(in crate::edges) enum Decided {
-    /// The method of the receiver's type, by its id, how the type was
-    /// found, and whether the receiver is a bare `self` or `this`.
-    To(String, Source, bool),
-    /// No edge: a type outside the repository, or one that lacks the method.
+    /// The method of the receiver's type: its id and the name it declares,
+    /// which differs from the call's when an alias in the type names it
+    /// (`pub const deinit = Impl.cleanup`); how the type was found; and
+    /// whether the receiver is a bare `self` or `this`.
+    To {
+        id: String,
+        name: String,
+        source: Source,
+        bare: bool,
+    },
+    /// No edge: a type outside the repository, one that lacks the method,
+    /// or one that declares it as no function the tree reads.
     Nothing,
 }
 
@@ -134,8 +142,17 @@ impl<'a> Calls<'a> {
         };
         let bare = receiver.steps.is_empty() && matches!(receiver.name.as_str(), "self" | "this");
         match paths.member(owner.path(), owner.symbol(), method) {
-            Named::To(to) if function(to) => Some(Decided::To(to.id.clone(), source, bare)),
+            Named::To(to) if function(to) => Some(Decided::To {
+                id: to.id.clone(),
+                name: to.name.clone(),
+                source,
+                bare,
+            }),
             Named::Absent | Named::Outside => Some(Decided::Nothing),
+            // The type declares the member itself, as an alias of something
+            // the tree cannot read or of no function, or as a value: no
+            // other function is the target, and none is known.
+            _ if paths.declares(owner.path(), owner.symbol(), method) => Some(Decided::Nothing),
             _ => None,
         }
     }
@@ -206,9 +223,15 @@ impl<'a> Calls<'a> {
                 continue;
             }
             let (to, source, bare) = match site {
-                Decided::To(id, source, bare) => {
-                    // The symbol of the method the decision names.
-                    let Some(to) = self.named(method).find(|s| s.id == *id) else {
+                Decided::To {
+                    id,
+                    name,
+                    source,
+                    bare,
+                } => {
+                    // The method the decision names, found by the name it
+                    // declares, never by the call's spelling.
+                    let Some(to) = self.named(name).find(|s| s.id == *id) else {
                         continue;
                     };
                     (to, *source, *bare)
@@ -219,12 +242,14 @@ impl<'a> Calls<'a> {
                 }
             };
             // The scan's rule for `self` binds only the methods its index
-            // holds in a container type: not a function an enum declares,
-            // nor one at the level of a file used as a type.
+            // holds in a container type under the name the call spells: not
+            // a function an enum declares, nor one at the level of a file
+            // used as a type, nor one an alias names.
             if bare
+                && to.name == *method
                 && !from.container_id.is_empty()
                 && idx
-                    .lookup(&from.container_id, method)
+                    .lookup(&from.container_id, &to.name)
                     .is_some_and(|(m, _)| m.id == to.id)
             {
                 continue;
@@ -1025,5 +1050,74 @@ fn outer(l: *Lexer) void {
             })
             .collect();
         assert_eq!(run, ["lexer.zig Buffer.deinit"], "{all:?}");
+    }
+
+    // A method a type declares as an alias of a function binds to that
+    // function, through an alias of an alias too; an alias whose target
+    // the tree cannot decide gives no edge; and two types whose aliases
+    // share a name are told apart by the receiver's type.
+    #[test]
+    fn an_alias_method_binds_to_the_function_it_names() {
+        let all = calls(&[(
+            "lexer.zig",
+            r#"const ext = @import("ext");
+const Impl = struct {
+    pub fn cleanup(self: *Lexer) void {
+        _ = self;
+    }
+    pub fn release(self: *Buffer) void {
+        _ = self;
+    }
+};
+pub const Lexer = struct {
+    pub const deinit = Impl.cleanup;
+    pub const close = deinit;
+    pub const drop = ext.drop;
+    pub const lost = missing.lost;
+    pub const kind = Buffer;
+    pub fn reset(self: *Lexer) void {
+        self.deinit();
+    }
+};
+pub const Buffer = struct {
+    pub const deinit = Impl.release;
+};
+fn drop() void {}
+fn lost() void {}
+fn kind() void {}
+fn viaAlias(l: *Lexer) void {
+    l.deinit();
+}
+fn viaChain(l: *Lexer) void {
+    l.close();
+}
+fn viaPackage(l: *Lexer) void {
+    l.drop();
+}
+fn viaMissing(l: *Lexer) void {
+    l.lost();
+}
+fn viaType(l: *Lexer) void {
+    l.kind();
+}
+fn viaBuffer(b: *Buffer) void {
+    b.deinit();
+}
+"#,
+        )]);
+        let to = |caller: &str| -> Vec<&str> {
+            let needle = format!("lexer.zig {caller} -> ");
+            all.iter()
+                .filter(|r| r.starts_with(&needle))
+                .map(|r| r[needle.len()..].split(" 0.").next().unwrap())
+                .collect()
+        };
+        assert_eq!(to("viaAlias"), ["lexer.zig Impl.cleanup"], "{all:?}");
+        assert_eq!(to("viaChain"), ["lexer.zig Impl.cleanup"], "{all:?}");
+        assert_eq!(to("Lexer.reset"), ["lexer.zig Impl.cleanup"], "{all:?}");
+        assert_eq!(to("viaBuffer"), ["lexer.zig Impl.release"], "{all:?}");
+        for caller in ["viaPackage", "viaMissing", "viaType"] {
+            assert_eq!(to(caller), Vec::<&str>::new(), "{caller}: {all:?}");
+        }
     }
 }
