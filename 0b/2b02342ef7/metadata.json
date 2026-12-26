@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "0b2b02342ef7",
+  "strategy": "manual-commit",
+  "branch": "codex/3632-rebuild",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/corpus/testdata/corpus/case-1156.golden"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0b/2b02342ef7/0/metadata.json",
+      "transcript": "/0b/2b02342ef7/0/full.jsonl",
+      "compact_transcript": "/0b/2b02342ef7/0/transcript.jsonl",
+      "content_hash": "/0b/2b02342ef7/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 8235,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2234827,
+    "output_tokens": 1755,
+    "api_call_count": 14
+  },
+  "redaction": {
+    "replacements": 177,
+    "layers": {
+      "betterleaks": 48,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 164,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "ec08b7d57611dec0081f9dd8209916811e314baa"
+  ]
+}
