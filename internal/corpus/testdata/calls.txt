@@ -555,6 +555,7 @@ cases/rust-same-expression-receiver Rust binds a method call on a struct literal
 - Rust:src/answers.rs:function:opened_chain -> Rust:src/answers.rs:method:Shared.touch
 - Rust:src/answers.rs:function:outside_let -> Rust:src/answers.rs:method:Shared.touch
 - Rust:src/answers.rs:function:outside_chain -> Rust:src/answers.rs:method:Shared.touch
+
 cases/dart-local-function-scope Dart binds a call to a local function only inside the declaring block after its declaration, and never through another function, a part file or a receiver
 + Dart:lib/nested/nested.dart:function:outer -> Dart:lib/nested/nested.dart:function:helper exact
 - Dart:lib/nested/nested.dart:function:other -> Dart:lib/nested/nested.dart:function:helper
