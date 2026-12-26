@@ -176,21 +176,43 @@ fn type_parameters(def: Node, value: Node, src: &[u8], grammar: *const c_void) -
         return None;
     }
     // None: unused so far. A parameter's first non-type use settles it.
+    // Everything under an expression or initializer list is a value, even a
+    // type inside a cast there. Literals hold no parameters.
     let mut uses: Vec<Option<bool>> = vec![None; params.len()];
-    let mut stack = vec![(root, root)];
-    while let Some((parent, n)) = stack.pop() {
+    let mut stack = vec![(root, root, false)];
+    while let Some((parent, n, value)) = stack.pop() {
+        let ty = n.ty();
+        if matches!(
+            ty,
+            b"string_literal" | b"char_literal" | b"concatenated_string"
+        ) {
+            continue;
+        }
+        let value = value
+            || ty.ends_with(b"_expression")
+            || matches!(
+                ty,
+                b"initializer_list" | b"argument_list" | b"bitfield_clause"
+            );
         let children = n.all_children();
         if children.is_empty() {
             let name = n.text(&snippet);
             if let Some(i) = params.iter().position(|p| *p == name) {
-                let typed = n.ty() == b"type_identifier"
-                    && matches!(parent.ty(), b"declaration" | b"parameter_declaration")
+                let typed = !value
+                    && ty == b"type_identifier"
+                    && matches!(
+                        parent.ty(),
+                        b"declaration"
+                            | b"parameter_declaration"
+                            | b"optional_parameter_declaration"
+                            | b"variadic_parameter_declaration"
+                    )
                     && parent.field(b"type").is_some_and(|t| t.id == n.id);
                 uses[i] = Some(uses[i].unwrap_or(true) && typed);
             }
             continue;
         }
-        stack.extend(children.into_iter().map(|c| (n, c)));
+        stack.extend(children.into_iter().map(|c| (n, c, value)));
     }
     Some(Types {
         params: uses.into_iter().map(|u| u == Some(true)).collect(),

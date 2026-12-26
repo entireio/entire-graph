@@ -1023,6 +1023,26 @@ mod tests {
             ),
             ("#define FN(name, t) void name(t)\nFN(run, char *);\n", true),
             (
+                "#define V(name, ...) static int (*name)(__VA_ARGS__)\nV(f, char *, int *);\n",
+                true,
+            ),
+            (
+                "#define MIX(name, t, v) static t *name = v\nMIX(p, int *, 0);\n",
+                true,
+            ),
+            (
+                "#define MIX(name, t, v) static t *name = v\nMIX(p, int *, char *);\n",
+                false,
+            ),
+            (
+                "#define QUOTED(name, t) static t *name = \"t\"\nQUOTED(p, char *);\n",
+                true,
+            ),
+            (
+                "#define FP(name, t) static void *name = (void (*)(t))0\nFP(p, int *);\n",
+                false,
+            ),
+            (
                 "#define CAST(name, t) static void *name = (t)0\nCAST(p, int *);\n",
                 false,
             ),
