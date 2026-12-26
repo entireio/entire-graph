@@ -138,9 +138,8 @@ covers its comment script locally).
   the base branch, resolve and push: only a push starts the test run. If the
   base branch changes so that the conflict disappears on its own, re-running
   the failed check turns it green, but the tests still need a push.
-- Report security-relevant findings through
-  [GitHub Issues](https://github.com/entireio/entire-graph/issues) if they are
-  already public, and privately to the maintainers if they are not.
+- Report a suspected vulnerability privately as described in
+  [SECURITY.md](SECURITY.md), not in a public issue.
 
 ## Repository orientation
 

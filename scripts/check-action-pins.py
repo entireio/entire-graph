@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail when a workflow references an action or image by a movable ref.
 
-Usage: scripts/check-action-pins.py <workflow>...
+Usage: scripts/check-action-pins.py <workflow or action.yml>...
 
 The workflow is parsed as YAML (PyYAML), so block and flow style, quoting,
 anchors and aliases all reach the same checks:
@@ -15,6 +15,8 @@ anchors and aliases all reach the same checks:
   every value that key takes in the job's matrix; an empty value means no
   container. Any other expression cannot be checked and fails.
 """
+import glob
+import os
 import re
 import sys
 
@@ -117,8 +119,12 @@ def check(path):
         text = source.read()
     errors = []
     doc = yaml.safe_load(text)
+    # A composite action (action.yml) has steps under runs, not jobs.
+    if isinstance(doc, dict) and isinstance(doc.get("runs"), dict) and "jobs" not in doc:
+        walk_uses(doc["runs"], text, f"{path}: runs", errors)
+        return errors
     if not isinstance(doc, dict) or not isinstance(doc.get("jobs"), dict):
-        return [f"{path}: not a workflow with jobs"]
+        return [f"{path}: not a workflow with jobs or a composite action"]
     walk_uses(doc, text, path, errors)
     for name, job in doc["jobs"].items():
         if not isinstance(job, dict):
@@ -131,11 +137,26 @@ def check(path):
     return errors
 
 
+def paths(args):
+    """Each argument, with glob patterns expanded here: Windows cmd does not."""
+    for arg in args:
+        if any(c in arg for c in "*?["):
+            matched = sorted(glob.glob(arg))
+            if not matched:
+                yield arg  # reported as unreadable below
+            yield from matched
+        else:
+            yield arg
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit("usage: check-action-pins.py <workflow>...")
     errors = []
-    for path in sys.argv[1:]:
+    for path in paths(sys.argv[1:]):
+        if not os.path.isfile(path):
+            errors.append(f"{path}: no such file")
+            continue
         errors.extend(check(path))
     for error in errors:
         print(error, file=sys.stderr)
