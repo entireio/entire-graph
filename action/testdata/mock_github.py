@@ -44,10 +44,11 @@ def make_handler(state):
             pass
 
         def reply(self, status, payload):
-            data = b"" if status == 204 else json.dumps(payload).encode("utf-8")
+            # The workflow can read the file as soon as the client returns.
+            state.save()
+            data = json.dumps(payload).encode("utf-8")
             self.send_response(status)
-            if data:
-                self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -60,42 +61,42 @@ def make_handler(state):
             url = urllib.parse.urlsplit(self.path)
             with state.lock:
                 state.requests.append({"method": method, "path": url.path})
-
-                def route():
+                try:
                     if self.headers.get("Authorization") != f"Bearer {state.token}":
-                        return 401, {"message": "Bad credentials"}
+                        return self.reply(401, {"message": "Bad credentials"})
                     match = LIST.fullmatch(url.path)
                     if match and method == "GET":
                         query = urllib.parse.parse_qs(url.query)
                         per_page = int(query.get("per_page", ["30"])[0])
                         page = int(query.get("page", ["1"])[0])
                         mine = [c for c in state.comments if c["issue"] == int(match.group(2))]
-                        return 200, mine[(page - 1) * per_page:page * per_page]
+                        return self.reply(200, mine[(page - 1) * per_page:page * per_page])
                     if match and method == "POST":
                         comment = {"id": state.next_id, "issue": int(match.group(2)), "user": {"login": "github-actions[bot]"}, "body": self.body()["body"]}
                         state.next_id += 1
                         state.comments.append(comment)
-                        return 201, comment
+                        return self.reply(201, comment)
                     match = ONE.fullmatch(url.path)
                     if match and method == "DELETE":
                         kept = [c for c in state.comments if c["id"] != int(match.group(2))]
                         if len(kept) == len(state.comments):
-                            return 404, {"message": "Not Found"}
+                            return self.reply(404, {"message": "Not Found"})
                         state.comments = kept
-                        return 204, None
+                        state.save()
+                        self.send_response(204)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return None
                     if match and method == "PATCH":
                         for comment in state.comments:
                             if comment["id"] == int(match.group(2)):
                                 comment["body"] = self.body()["body"]
-                                return 200, comment
-                    return 404, {"message": "Not Found"}
-
-                try:
-                    status, payload = route()
-                finally:
-                    # The workflow can read the file as soon as the client returns.
+                                return self.reply(200, comment)
+                        return self.reply(404, {"message": "Not Found"})
+                    return self.reply(404, {"message": "Not Found"})
+                except Exception:
                     state.save()
-                self.reply(status, payload)
+                    raise
 
         def do_GET(self):
             self.handle_any("GET")
