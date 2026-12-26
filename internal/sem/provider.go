@@ -482,7 +482,7 @@ type SnapshotHeader struct {
 	SchemaVersion    string   `json:"schema_version"`
 	Provider         string   `json:"provider"`
 	ProviderVersion  string   `json:"provider_version"`
-	IdentityRevision string   `json:"identity_revision,omitempty"`
+	IdentityRevision string   `json:"identity_rev,omitempty"`
 	RepoRoot         string   `json:"repo_root"`
 	RepoKey          string   `json:"repo_key"`
 	Commit           string   `json:"commit"`

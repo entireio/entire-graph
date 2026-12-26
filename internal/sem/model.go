@@ -139,7 +139,7 @@ type FileChange struct {
 }
 
 type Result struct {
-	IdentityRevision string            `json:"identity_revision,omitempty"`
+	IdentityRevision string            `json:"identity_rev,omitempty"`
 	Checkpoint       string            `json:"checkpoint,omitempty"`
 	Base             string            `json:"base"`
 	Head             string            `json:"head"`
