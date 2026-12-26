@@ -428,7 +428,9 @@ Relation vocabulary:
   templates, static `@event` and `v-on:event` listeners on custom tags yield
   `LISTENS_ON` from the enclosing component. Dynamic names and `.native`
   listeners are excluded. A literal `$emit('saved')` in a handler yields
-  `EMITS` from that component. Weak naming patterns carry confidence 0.6
+  `EMITS` from that component. A GDScript signal connected to a method of the
+  connecting script yields `LISTENS_ON` from that method to the signal
+  declaration in the full profile. Weak naming patterns carry confidence 0.6
   and a `WEAK_PATTERN` code.
 - `HANDLES_TOOL`
 - `RESOURCE_DEPENDS_ON` — a Terraform/HCL block (resource/module) that

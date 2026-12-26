@@ -89,9 +89,12 @@ struct Reference {
 struct Connection {
     caller: usize,
     line: usize,
+    // The line that closes the call, when its arguments span lines.
+    end: usize,
     // A receiver that is no local, which may name an autoload singleton.
     receiver: Option<String>,
-    // The class of a typed local receiver, which declares the signal.
+    // The class of a typed local or member receiver, which declares the
+    // signal.
     class: Option<String>,
     signal: String,
     handler: String,
@@ -114,6 +117,9 @@ struct Scan {
     connections: Vec<Connection>,
     // GDScript members by qualified name, which hide global names.
     members: HashSet<String>,
+    // GDScript calls whose receiver may be a member of the caller's class,
+    // by reference index and receiver name, bound once the script is read.
+    receivers: Vec<(usize, String)>,
     error: Option<String>,
 }
 
@@ -885,7 +891,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     "signal_connection",
                     &file.path,
                     c.line,
-                    c.line,
+                    c.end,
                     &c.text,
                 )],
                 ..Default::default()
@@ -1575,6 +1581,136 @@ func hud():
     }
 
     #[test]
+    fn gdscript_connections_in_inline_bodies_across_lines_and_through_self() {
+        let main = r#"class_name Main
+signal hit
+signal round_over
+func wire(): hit.connect(on_hit)
+func multi(
+        a): hit.connect(on_two)
+func shadowed(on_hit, hit):
+    hit.connect(self.on_two)
+    self.hit.connect(self.on_hit)
+    hit.connect(on_hit)
+    round_over.connect(on_hit)
+func spans():
+    round_over.connect(
+        on_round)
+    connect(
+        "hit",
+        Callable(self, "on_two"))
+    round_over.connect(func():
+        pass)
+func on_hit():
+    pass
+func on_two():
+    pass
+func on_round():
+    pass
+"#;
+        let listen = |handler: &str, signal: &str| (format!("Main.{handler}"), signal.to_owned());
+        assert_eq!(
+            gd_listeners(&[("main.gd", main)]),
+            [
+                listen("on_hit", "Main.hit"),
+                listen("on_two", "Main.hit"),
+                listen("on_hit", "Main.hit"),
+                listen("on_round", "Main.round_over"),
+                listen("on_two", "Main.hit"),
+            ]
+        );
+        // A call whose arguments span lines is evidenced over those lines.
+        let spans: Vec<_> = scan("main.gd", "GDScript", main)
+            .connections
+            .iter()
+            .map(|c| (c.line, c.end, c.text.clone()))
+            .filter(|c| c.0 != c.1)
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                (13, 14, "round_over.connect(         on_round)".to_owned()),
+                (
+                    15,
+                    17,
+                    "connect(         \"hit\",         Callable(self, \"on_two\"))".to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_typed_members_bind_like_typed_parameters() {
+        let enemy =
+            "class_name Enemy\nsignal died\nfunc hurt():\n    pass\nfunc ping():\n    pass\n";
+        let boss = r#"class_name Boss
+extends Node
+var e: Enemy
+var built := Enemy.new()
+var held: Enemy = Enemy.new()
+var later: Enemy
+var swapped: Enemy
+var nulled: Enemy = null
+var plain = Enemy.new()
+var elsewhere: Enemy
+var by_self: Enemy
+var prop: Enemy:
+    set(value):
+        prop = value
+class Inner:
+    func go():
+        e.hurt()
+func _ready():
+    later = Enemy.new()
+    swapped = make()
+    self.by_self = make()
+    $Node.elsewhere = make()
+func use():
+    e.hurt()
+    built.hurt()
+    held.hurt()
+    later.hurt()
+    self.e.ping()
+    swapped.hurt()
+    nulled.hurt()
+    plain.hurt()
+    elsewhere.hurt()
+    by_self.hurt()
+    prop.hurt()
+    other.e.ping()
+    e.died.connect(on_died)
+    swapped.died.connect(on_died)
+func shadowed(e):
+    e.hurt()
+    e.died.connect(on_died)
+func local():
+    var e = make()
+    e.hurt()
+    for built in [1]:
+        built.hurt()
+    var cb = func(held): held.hurt()
+func on_died():
+    pass
+"#;
+        let sources = [("boss.gd", boss), ("enemy.gd", enemy)];
+        let hurt = ("Boss.use".to_owned(), "Enemy.hurt".to_owned());
+        assert_eq!(
+            gd_calls(&sources),
+            [
+                hurt.clone(),
+                hurt.clone(),
+                hurt.clone(),
+                hurt,
+                ("Boss.use".into(), "Enemy.ping".into()),
+            ]
+        );
+        assert_eq!(
+            gd_listeners(&sources),
+            [("Boss.on_died".into(), "Enemy.died".into())]
+        );
+    }
+
+    #[test]
     fn gdscript_autoloads_resolve_to_their_script() {
         let project = r#"config_version=5
 
@@ -1592,7 +1728,6 @@ Twice="*res://game_state.gd"
 Twice="*res://plain.gd"
 Named="*res://plain.gd"
 Member="*res://game_state.gd"
-Outside="*res://../game_state.gd"
 "#;
         let state = "extends Node\nsignal changed\nfunc save():\n    pass\n";
         let main = r#"extends Node
@@ -1611,6 +1746,11 @@ func shadowed():
     GameState.save()
 func parameter(GameState):
     GameState.save()
+func looped(values):
+    for GameState in values:
+        GameState.save()
+        GameState.changed.connect(on_changed)
+    GameState.save()
 func on_changed():
     pass
 "#;
@@ -1620,12 +1760,17 @@ func on_changed():
             ("plain.gd", "func save():\n    pass\n"),
             ("named.gd", "class_name Named\nfunc other():\n    pass\n"),
             ("scripts/main.gd", main),
+            // A path that leaves the project names no singleton, even
+            // where it would reach a script.
             (
                 "sub/project.godot",
-                "[autoload]\nGameState=\"*res://state.gd\"\n",
+                "[autoload]\nGameState=\"*res://state.gd\"\nOutside=\"*res://../game_state.gd\"\n",
             ),
             ("sub/state.gd", "func save():\n    pass\n"),
-            ("sub/deep/user.gd", "func go():\n    GameState.save()\n"),
+            (
+                "sub/deep/user.gd",
+                "func go():\n    GameState.save()\n    Outside.save()\n",
+            ),
             // A member inherited from the parent script hides the singleton.
             ("base.gd", "extends Node\n@onready var GameState = null\n"),
             (
@@ -1637,6 +1782,8 @@ func on_changed():
             gd_calls(&sources),
             [
                 ("main.run".into(), "game_state.save".into()),
+                // After the loop its variable no longer hides the singleton.
+                ("main.looped".into(), "game_state.save".into()),
                 ("user.go".into(), "state.save".into()),
             ]
         );

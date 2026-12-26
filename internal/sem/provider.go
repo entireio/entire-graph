@@ -1216,7 +1216,7 @@ var rustSemanticSupport = func() map[string][]string {
 		"MSBuild Project":   {"IMPORTS"},
 		"Common Lisp":       {"CALLS", "IMPORTS"},
 		"DreamMaker":        {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
-		"GDScript":          {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		"GDScript":          {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "LISTENS_ON"},
 		"Robot Framework":   {"CALLS", "IMPORTS"},
 		"Verilog":           {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
 		"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},

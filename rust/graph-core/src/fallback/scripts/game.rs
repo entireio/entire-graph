@@ -86,16 +86,20 @@ fn calls(code: &str, caller: usize, line: usize, out: &mut Scan, locals: &[Local
             &m[1],
             "if" | "for" | "while" | "switch" | "load" | "preload" | "return"
         ) {
-            let local = m[1]
-                .split_once('.')
-                .and_then(|(receiver, _)| find(locals, receiver));
+            let receiver = m[1].split_once('.').map(|(receiver, _)| receiver);
+            // `other.e.hurt()` reads as `e.hurt()` here: a receiver after a
+            // dot is a field of another value, except `self.e`, a member.
+            let before = code[..m.get(1).map_or(0, |g| g.start())].trim_end();
+            let dotted = before.ends_with('.');
+            let own = !dotted || re!(r"(?:^|[^\w.$%@])self\s*\.$").is_match(before);
+            let local = receiver.and_then(|receiver| find(locals, receiver));
             let mut class = None;
             let mut binding = local.and_then(|l| l.import);
             if let Some(l) = local.filter(|l| l.import.is_none()) {
                 // An ordinary local shadows an outer script binding too. A
                 // receiver of known class calls that class's method, and a
                 // class held in a local script binding names that script.
-                let Some(name) = l.class else {
+                let Some(name) = l.class.filter(|_| !dotted) else {
                     continue;
                 };
                 match find(locals, name) {
@@ -105,9 +109,13 @@ fn calls(code: &str, caller: usize, line: usize, out: &mut Scan, locals: &[Local
                 class = Some(name.to_owned());
             }
             out.call(caller, &m[1], line);
-            let r = out.references.last_mut().unwrap();
+            let index = out.references.len() - 1;
+            let r = &mut out.references[index];
             r.binding = binding;
             r.class = class;
+            if let Some(receiver) = receiver.filter(|_| local.is_none() && own) {
+                out.receivers.push((index, receiver.to_owned()));
+            }
         }
     }
 }
@@ -165,10 +173,11 @@ fn handler<'a>(
     locals: &[Local<'_>],
 ) -> Option<&'a str> {
     let text = arg.1.trim();
-    if let Some(c) = re!(r"^(?:self\s*\.\s*)?(\w+)$").captures(text) {
-        let name = c.get(1)?.as_str();
-        return (!matches!(name, "self" | "super" | "null") && find(locals, name).is_none())
-            .then_some(name);
+    if let Some(c) = re!(r"^(self\s*\.\s*)?(\w+)$").captures(text) {
+        let name = c.get(2)?.as_str();
+        // A local holds some other value, but `self.name` is the method.
+        let local = c.get(1).is_none() && find(locals, name).is_some();
+        return (!matches!(name, "self" | "super" | "null") && !local).then_some(name);
     }
     let c = re!(r"^Callable\s*\(").find(text)?;
     let offset = arg.0 + arg.1.len() - arg.1.trim_start().len();
@@ -182,24 +191,74 @@ fn handler<'a>(
     }
 }
 
-// Signal connections in a function body: `hit.connect(handler)`,
+// A line with the lines that continue its open brackets, so that a call
+// whose arguments span lines reads as one. A space joins the lines and pads
+// each masked line to its raw length, so both texts keep the same byte
+// positions.
+struct Joined {
+    raw: String,
+    masked: String,
+    // Where each line starts in the joined texts.
+    starts: Vec<usize>,
+}
+
+fn joined(raws: &[&str], code: &[String], line: usize) -> Joined {
+    let mut text = Joined {
+        raw: String::new(),
+        masked: String::new(),
+        starts: Vec::new(),
+    };
+    let mut depth = 0i32;
+    for (raw, masked) in raws[line..].iter().zip(&code[line..]).take(64) {
+        if !text.starts.is_empty() {
+            text.raw.push(' ');
+            text.masked.push(' ');
+        }
+        text.starts.push(text.raw.len());
+        text.raw.push_str(raw);
+        text.masked.push_str(masked);
+        let padding = raw.len().saturating_sub(masked.len());
+        text.masked.extend(std::iter::repeat_n(' ', padding));
+        for ch in masked.chars() {
+            match ch {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        if depth <= 0 {
+            break;
+        }
+    }
+    text
+}
+
+// Signal connections that start on the first joined line at or after
+// `from`, in a function body: `hit.connect(handler)`,
 // `self.hit.connect(handler)` and `receiver.hit.connect(handler)` on a
 // signal, and `connect("hit", handler)` or `receiver.connect("hit",
 // handler)` on an object. A signal or handler that is not written as a
 // name or a literal gives none, and so does an untyped local receiver.
 fn connections(
-    raw: &str,
-    masked: &str,
+    text: &Joined,
+    from: usize,
     caller: usize,
     line: usize,
     out: &mut Scan,
     locals: &[Local<'_>],
 ) {
+    let (raw, masked) = (text.raw.as_str(), text.masked.as_str());
+    let first = text.starts.get(1).map_or(raw.len(), |next| next - 1);
     for c in re!(r"(?:^|[^\w.$%@])((?:\w+\s*\.\s*){0,2})connect\s*\(").captures_iter(masked) {
+        let Some(start) = c.get(1).map(|m| m.start()) else {
+            continue;
+        };
+        if start < from || start >= first {
+            continue;
+        }
         let Some((args, close)) = c.get(0).and_then(|m| arguments(masked, m.end())) else {
             continue;
         };
-        let start = c.get(1).map_or(close, |m| m.start());
         let chain: Vec<_> = c[1]
             .split('.')
             .map(str::trim)
@@ -231,8 +290,9 @@ fn connections(
                     [receiver, signal] => (Some(*receiver), *signal),
                     _ => continue,
                 };
-                // A local of the signal's name holds some other value.
-                if receiver.is_none() && find(locals, signal).is_some() {
+                // A local of the signal's name holds some other value, but
+                // `self.hit` is the signal.
+                if chain.len() == 1 && find(locals, signal).is_some() {
                     continue;
                 }
                 let target = args.first().and_then(|&a| handler(raw, masked, a, locals));
@@ -260,6 +320,7 @@ fn connections(
         out.connections.push(Connection {
             caller,
             line,
+            end: line + text.starts.partition_point(|&s| s <= close) - 1,
             receiver: receiver.filter(|_| class.is_none()).map(str::to_owned),
             class: class.map(str::to_owned),
             signal: signal.to_owned(),
@@ -313,9 +374,16 @@ fn local_class(code: &str) -> Option<(&str, bool)> {
     if let Some(c) = re!(r"^\s*var\s+\w+\s*:\s*(\w+(?:\.\w+)*)\s*(?:=|$)").captures(code) {
         return Some((c.get(1)?.as_str(), true));
     }
-    let c = re!(r"^\s*var\s+\w+\s*(:?)=\s*(\w+(?:\.\w+)*)\.new\s*\(").captures(code)?;
+    let c = re!(r"^\s*var\s+\w+\s*(:?)=").captures(code)?;
+    new_class(&code[c.get(0)?.end()..]).map(|class| (class, !c[1].is_empty()))
+}
+
+// The class of a value written as one whole `Class.new(...)` call.
+fn new_class(value: &str) -> Option<&str> {
+    let c = re!(r"^\s*(\w+(?:\.\w+)*)\.new\s*\(").captures(value)?;
+    let class = c.get(1)?.as_str();
     let mut depth = 1;
-    let rest = &code[c.get(0)?.end()..];
+    let rest = &value[c.get(0)?.end()..];
     for (i, ch) in rest.char_indices() {
         match ch {
             '(' => depth += 1,
@@ -323,14 +391,30 @@ fn local_class(code: &str) -> Option<(&str, bool)> {
             _ => {}
         }
         if depth == 0 {
-            let class = c.get(2)?.as_str();
-            return rest[i + 1..]
-                .trim()
-                .is_empty()
-                .then_some((class, !c[1].is_empty()));
+            return rest[i + 1..].trim().is_empty().then_some(class);
         }
     }
     None
+}
+
+// The assignments in `code`, by target and the class of a whole
+// `Class.new(...)` value. A bare name a local holds assigns the local;
+// `self.name`, `other.name` and any other bare name may assign a member.
+fn assignments<'a>(code: &'a str, locals: &[Local<'_>], out: &mut Vec<(&'a str, Option<&'a str>)>) {
+    for c in re!(r"(?:^|[^\w])(\w+)\s*=(?:[^=]|$)").captures_iter(code) {
+        let Some(target) = c.get(1) else {
+            continue;
+        };
+        let dotted = code[..target.start()].trim_end().ends_with('.');
+        if !dotted && find(locals, target.as_str()).is_some() {
+            continue;
+        }
+        let value = &code[target.end()..];
+        let Some(at) = value.find('=') else {
+            continue;
+        };
+        out.push((target.as_str(), new_class(&value[at + 1..])));
+    }
 }
 
 // The input is masked, so only outer commas separate parameters.
@@ -411,7 +495,12 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     let mut locals = Vec::<Local>::new();
     let mut params = Parameters::default();
     let mut function: Option<(usize, usize)> = None;
-    for (i, (raw, masked)) in src.lines().zip(code.iter()).enumerate() {
+    // Members declared with a class, by qualified name, and every
+    // assignment that may give a member a value.
+    let mut typed = HashMap::<String, &str>::new();
+    let mut assigned = Vec::new();
+    let raws: Vec<_> = src.lines().collect();
+    for (i, (raw, masked)) in raws.iter().zip(code.iter()).enumerate() {
         let line = i + 1;
         let s = masked.trim();
         if s.is_empty() {
@@ -429,6 +518,9 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 out.defs[class].end = line;
             }
             if let Some(body) = params.scan(s, col, &mut locals) {
+                let from = masked.len() - masked.trim_start().len() + s.len() - body.len();
+                connections(&joined(&raws, &code, i), from, idx, line, out, &locals);
+                assignments(body, &locals, &mut assigned);
                 calls(body, idx, line, out, &locals);
             }
             continue;
@@ -469,12 +561,37 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         let declaration = re!(r"^\s*(?:const|var)\s+(\w+)").captures(masked);
         if function.is_none() {
             // A member hides a global name, such as an autoload, in its class.
-            if let Some(c) =
-                re!(r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:static\s+)?(?:var|const|enum)\s+(\w+)")
+            if let Some((keyword, name, end)) =
+                re!(r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:static\s+)?(var|const|enum)\s+(\w+)")
                     .captures(s)
+                    .and_then(|c| Some((c.get(1)?.as_str(), c.get(2)?.as_str(), c.get(0)?.end())))
             {
-                out.members
-                    .insert(format!("{}.{}", out.defs[class].name, &c[1]));
+                let member = format!("{}.{name}", out.defs[class].name);
+                // `var e: Class` or `var e := Class.new()` declares the
+                // member's class, and an initializer assigns it.
+                let rest = &s[end..];
+                let declared = re!(r"^\s*(?::\s*(\w+(?:\.\w+)*)\s*)?(:?=)?")
+                    .captures(rest)
+                    .filter(|_| keyword == "var");
+                if let Some(d) = declared {
+                    let value = &rest[d.get(0).map_or(0, |m| m.end())..];
+                    let class = match (d.get(1), d.get(2)) {
+                        (Some(class), Some(_)) => Some(class.as_str()),
+                        (Some(class), None) if value.trim().is_empty() => Some(class.as_str()),
+                        (None, Some(op)) if op.as_str() == ":=" => new_class(value),
+                        _ => None,
+                    };
+                    if d.get(2).is_some() {
+                        assigned.push((name, new_class(value)));
+                        assignments(value, &[], &mut assigned);
+                    }
+                    if let Some(class) = class {
+                        typed.insert(member.clone(), class);
+                    }
+                }
+                out.members.insert(member);
+            } else if !re!(r"^(?:static\s+)?func\b").is_match(s) {
+                assignments(s, &[], &mut assigned);
             }
         }
         let mut binding = None;
@@ -505,12 +622,27 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 .as_ref()
                 .and_then(|d| d.get(0))
                 .map_or(s, |d| &masked[d.end()..]);
+            let value = match &declaration {
+                Some(_) => rest.find('=').map_or("", |at| &rest[at + 1..]),
+                None => rest,
+            };
+            assignments(value, &locals, &mut assigned);
             for c in re!(r"(?:^|[^\w.])(\w+)\s*=(?:[^=]|$)").captures_iter(rest) {
                 if let Some(l) = locals.iter_mut().rev().find(|l| l.name == &c[1]) {
                     if !l.fixed {
                         l.class = None;
                     }
                 }
+            }
+            // A loop variable is a local of the loop's body.
+            if let Some(name) = re!(r"^for\s+(\w+)").captures(s).and_then(|c| c.get(1)) {
+                locals.push(Local {
+                    indent: indent + 1,
+                    name: name.as_str(),
+                    import: None,
+                    class: None,
+                    fixed: false,
+                });
             }
             if let Some(decl) = declaration {
                 let class = local_class(masked).filter(|_| binding.is_none());
@@ -531,6 +663,9 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 let idx = out.define("function", &qualified, s, line);
                 function = Some((indent, idx));
                 if let Some(body) = params.scan(s, indent, &mut locals) {
+                    let from = indent + s.len() - body.len();
+                    connections(&joined(&raws, &code, i), from, idx, line, out, &locals);
+                    assignments(body, &locals, &mut assigned);
                     calls(body, idx, line, out, &locals)
                 }
             }
@@ -541,10 +676,42 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             for m in re!(r"\bfunc\b(?:\s*\w+)?\s*\(").find_iter(s) {
                 Parameters::default().scan(&s[m.start()..], indent + 1, &mut locals);
             }
-            connections(raw, masked, idx, line, out, &locals);
+            connections(&joined(&raws, &code, i), 0, idx, line, out, &locals);
             calls(s, idx, line, out, &locals);
         } else if s.starts_with("func ") || s == "func" || s == "class_name" {
             out.error = Some(format!("invalid declaration at line {line}"));
+        }
+    }
+    // A member declared with a class holds that class while every
+    // assignment in the script that may reach it is `Class.new()` of the
+    // same class. A receiver that is no local is such a member of the
+    // caller's class.
+    let held = |caller: usize, name: &str| {
+        let owner = out.defs.get(caller)?.name.rsplit_once('.')?.0;
+        let class = *typed.get(&format!("{owner}.{name}"))?;
+        assigned
+            .iter()
+            .filter(|a| a.0 == name)
+            .all(|a| a.1 == Some(class))
+            .then(|| class.to_owned())
+    };
+    let bound: Vec<_> = out
+        .receivers
+        .iter()
+        .filter_map(|(index, r)| Some((*index, held(out.references[*index].caller, r)?)))
+        .collect();
+    let classes: Vec<_> = out
+        .connections
+        .iter()
+        .map(|c| c.receiver.as_deref().and_then(|r| held(c.caller, r)))
+        .collect();
+    for (index, class) in bound {
+        out.references[index].class = Some(class);
+    }
+    for (c, class) in out.connections.iter_mut().zip(classes) {
+        if class.is_some() {
+            c.receiver = None;
+            c.class = class;
         }
     }
 }

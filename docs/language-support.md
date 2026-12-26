@@ -415,30 +415,38 @@ GDScript (`.gd`) indexes script classes, functions and signals. It follows
 repository-root `res://` paths. A call on a receiver of known class binds to
 that class's method: a parameter or local variable with a type annotation, or
 a local whose whole initializer is `Class.new(...)` (until a local declared
-with a plain `=` is assigned again). `super.name()` starts at the parent
-script, and a method the class does not declare is looked up in its parents.
-Classes are found as inner classes of the same script, by `class_name` or by
-script path; a script without `class_name` cannot be named, and an untyped
-receiver gives no edge.
+with a plain `=` is assigned again). A member of the calling class declared
+as `var e: Class` or `var e := Class.new()` is such a receiver too, written
+`e` or `self.e`, while every assignment to that name in the script, its own
+initializer included, is `Class.new(...)` of the same class; a local,
+parameter or loop variable of the same name hides it, and a member of a
+parent script or of another value (`other.e`) is not one. `super.name()`
+starts at the parent script, and a method the class does not declare is
+looked up in its parents. Classes are found as inner classes of the same
+script, by `class_name` or by script path; a script without `class_name`
+cannot be named, and an untyped receiver gives no edge.
 
 The full profile records a connected signal as `LISTENS_ON` from the handler
 method to the signal declaration: `hit.connect(on_hit)`,
 `connect("hit", on_hit)`, the older `connect("hit", self, "on_hit")`, and
-`Callable(self, "on_hit")` as the handler. The signal is declared by the
-script or a parent, by the class of a typed receiver (`enemy.hit.connect`), or
-by an autoload singleton; the handler is a method of the connecting script or
-a parent. A lambda, a bound or computed callable, or a signal or method name
-that is not a literal gives no edge.
+`Callable(self, "on_hit")` as the handler, also in a one-line function body
+and with arguments spread over several lines. The signal is declared by the
+script or a parent, by the class of a typed receiver or member
+(`enemy.hit.connect`), or by an autoload singleton; the handler is a method of
+the connecting script or a parent. A local of the same name hides a bare
+signal or handler name but not `self.hit` or `self.on_hit`. A lambda, a bound
+or computed callable, or a signal or method name that is not a literal gives
+no edge.
 
 An autoload singleton resolves to its script: `GameState.save()` binds to
 `save` of the script that `[autoload]` in the nearest `project.godot` above the
 calling script declares as `GameState="*res://game_state.gd"`, with the path
 relative to that project file. Each project file applies to its own subtree.
 Only enabled entries (`*`) are global names. A scene entry, a missing
-script, a local or parameter of the same name, a member the calling class
-declares or inherits from a parent script, or a class that code can name the
-same way gives no edge. Editing `project.godot` re-resolves the scripts.
-Godot scene files are outside this parser's scope.
+script, a local, parameter or loop variable of the same name, a member the
+calling class declares or inherits from a parent script, or a class that code
+can name the same way gives no edge. Editing `project.godot` re-resolves the
+scripts. Godot scene files are outside this parser's scope.
 
 Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
 and Library settings create imports. Calls can match keywords in imported
