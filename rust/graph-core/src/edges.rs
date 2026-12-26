@@ -1304,8 +1304,9 @@ impl Calls<'_> {
         else {
             return names;
         };
-        let first = calls.partition_point(|site| site.start < offset);
-        for site in &calls[first..] {
+        let first = calls.partition_point(|call| call.name.start < offset);
+        for call in &calls[first..] {
+            let site = &call.name;
             if site.end > offset + block.len() {
                 break;
             }
@@ -1319,10 +1320,20 @@ impl Calls<'_> {
             {
                 continue;
             }
-            if let Some(tokens) = tokens.as_deref_mut() {
-                tokens.push(name, start);
+            // Like a callback, an infix operator can target a method but
+            // cannot instantiate a same-named type. Keep ordinary calls
+            // eligible even when both forms occur in the same block.
+            if call.infix {
+                if let Some(tokens) = tokens.as_deref_mut() {
+                    tokens.push_callback(name, start);
+                }
+                names.entry(name).or_insert(true);
+            } else {
+                if let Some(tokens) = tokens.as_deref_mut() {
+                    tokens.push(name, start);
+                }
+                names.insert(name, false);
             }
-            names.insert(name, false);
         }
         names
     }
