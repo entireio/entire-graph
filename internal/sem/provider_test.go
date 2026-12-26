@@ -676,7 +676,8 @@ export const value = feature()
 
 func TestTypeScriptComputedRuntimeImportsResolveToLocalFiles(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "src/app.ts", `const helper = require(path.posix.join(".", "lib", "helper"))
+	const app = "src/app.ts"
+	writeFile(t, repo, app, `const helper = require(path.posix.join(".", "lib", "helper"))
 
 export async function run(): Promise<string> {
   const feature = await import([".", "feature"].join("/"))
@@ -692,17 +693,37 @@ export async function run(): Promise<string> {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []struct {
-		targetPath string
-		detail     string
-	}{
-		{targetPath: "src/lib/helper.ts", detail: "./lib/helper"},
-		{targetPath: "src/feature.ts", detail: "./feature"},
-	} {
-		target := fileID(snapshot.Header.RepoKey, want.targetPath)
-		if !hasImportRelationWithEvidence(snapshot.Relations, "src/app.ts", target, want.detail, "import_statement") {
-			t.Fatalf("missing computed runtime import %s -> %s in %#v", want.detail, want.targetPath, snapshot.Relations)
+	from := fileID(snapshot.Header.RepoKey, app)
+	helper := fileID(snapshot.Header.RepoKey, "src/lib/helper.ts")
+	feature := fileID(snapshot.Header.RepoKey, "src/feature.ts")
+	want := map[string][]Evidence{
+		helper:  {{Kind: "import_statement", FilePath: app, Detail: "./lib/helper"}},
+		feature: {{Kind: "import_statement", FilePath: app, Detail: "./feature"}},
+	}
+	// Only the maintained engine marks the import inside run as breakable.
+	if RustEngineEnabled() {
+		want[feature] = append(want[feature], Evidence{
+			Kind: "breakable_import", FilePath: app, StartLine: 4, EndLine: 4, Detail: "function",
+		})
+	}
+	for _, rel := range snapshot.Relations {
+		if rel.Type != "IMPORTS" || rel.FromID != from {
+			continue
 		}
+		evidence, ok := want[rel.ToID]
+		if !ok {
+			t.Fatalf("unexpected or duplicate computed runtime import: %#v", rel)
+		}
+		if rel.Resolution != "import_resolved" || rel.TargetKind != "file" || rel.RelationScope != "module" {
+			t.Errorf("unexpected computed runtime import metadata: %#v", rel)
+		}
+		if !slices.Equal(rel.Evidence, evidence) {
+			t.Errorf("computed runtime import to %s has evidence %#v, want %#v", rel.ToID, rel.Evidence, evidence)
+		}
+		delete(want, rel.ToID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing computed runtime imports: %#v", want)
 	}
 }
 
