@@ -69,11 +69,8 @@ class AccessProbe:
 def verify_lookup(verb, data, commit):
     if data["commit"] != commit or data["partial_failures"]:
         raise RuntimeError(f"{verb} answered from another commit or with incomplete data")
-    if not (data["stats"] if verb == "query" else data)["index_cache_hit"]:
-        raise RuntimeError(f"{verb} missed the index")
     if verb == "query":
-        valid = (data["stats"]["preselection_backend"] == "index" and
-                 data["results"][0]["symbol_name"] == FOCUS and
+        valid = (data["results"][0]["symbol_name"] == FOCUS and
                  data["results"][0]["file_path"] == "focus.go")
     elif verb == "def":
         valid = data["declarations"][0]["name"] == FOCUS
@@ -109,15 +106,43 @@ def check(directory, binary, size, probe_reads, repetitions):
             built["counts"]["parsed_files"] != size or built["partial_failures"]):
         raise RuntimeError("expected a fresh complete index of the generated files")
     report = {"files": size, "tree": built["tree"], "cache_hits": [], "reads": {}}
+
+    def require(condition, message):
+        # A baseline can fail several independent checks. Finish the read
+        # probe so that an export miss does not hide a query's source scan.
+        if not condition:
+            if not probe:
+                raise RuntimeError(message)
+            report.setdefault("failures", []).append(message)
+
+    def observe(verb, hit, answer=b""):
+        require(hit, f"{verb} missed the index")
+        if hit and verb not in report["cache_hits"]:
+            report["cache_hits"].append(verb)
+        if probe:
+            reads = probe.reads()
+            paths = sorted({path for _, path in reads})
+            report["reads"][verb] = {
+                "blobs": sum(kind == "blob" for kind, _ in reads),
+                "worktree": sum(kind == "worktree" for kind, _ in reads),
+                "first_paths": paths[:4],
+            }
+            # Exports and warm index need no source, even for named paths.
+            returned = {p for p in ("focus.go", "caller.go") if p.encode() in answer}
+            unexpected = set(paths) - returned
+            require(not unexpected, f"{verb} made unexpected source reads on {len(unexpected)} paths")
+
     for verb in ("edges", "symbols", "snapshot"):
         export, _ = run(verb, [*common, "--progress"])
-        if (b"phase=cache-hit source=index" not in export.stderr or
-                b"phase=parse" in export.stderr or
-                json.loads(export.stdout.splitlines()[-1])["stats"]["files"] != size):
-            raise RuntimeError(f"{verb} did not replay the complete index")
-        if probe and probe.reads():
-            raise RuntimeError(f"{verb} read source on an index hit")
-        report["cache_hits"].append(verb)
+        if json.loads(export.stdout.splitlines()[-1])["stats"]["files"] != size:
+            raise RuntimeError(f"{verb} did not return the complete graph")
+        observe(verb, b"phase=cache-hit source=index" in export.stderr)
+        parses = export.stderr.count(b"phase=parse")
+        require(not parses, f"{verb} emitted {parses} parse events")
+
+    if probe:
+        warm, _ = run("index", head)
+        observe("index", json.loads(warm.stdout)["index_cache_hit"])
 
     samples = {verb: [] for verb in LOOKUPS}
     for iteration in range(repetitions + 1):
@@ -125,16 +150,13 @@ def check(directory, binary, size, probe_reads, repetitions):
             result, elapsed = run(verb, [*head, *flags], measured=iteration > 0)
             data = json.loads(result.stdout)
             verify_lookup(verb, data, commit)
+            stats = data["stats"] if verb == "query" else data
+            observe(verb, stats["index_cache_hit"], result.stdout)
+            if verb == "query":
+                report["preselection_backend"] = stats["preselection_backend"]
+                require(stats["preselection_backend"] == "index", "query bypassed indexed text")
             if iteration:
                 samples[verb].append(elapsed)
-                continue
-            report["cache_hits"].append(verb)
-            if probe:
-                reads = sorted(probe.reads())
-                report["reads"][verb] = reads
-                for kind, path in reads:
-                    if path not in ("focus.go", "caller.go") or path.encode() not in result.stdout:
-                        raise RuntimeError(f"{verb} read unreturned {kind} {path}")
     if repetitions:
         report["samples_ns"] = samples
         report["median_seconds"] = {k: median(v) / 1e9 for k, v in samples.items()}
@@ -154,13 +176,17 @@ def main():
     if min(sizes) < 4 or args.runs < 1:
         parser.error("use at least four files and a positive run count")
     passed = True
+    failed_checks = False
     for size in sizes:
         with tempfile.TemporaryDirectory() as scratch:
             report = check(Path(scratch), args.binary.resolve(), size, args.check_reads,
                            args.runs if args.measure else 0)
             print(json.dumps(report), flush=True)
+            failed_checks |= bool(report.get("failures"))
             if args.measure and size == 3000:
                 passed &= report["median_seconds"]["query"] < 0.8
+    if failed_checks:
+        raise SystemExit("cache or source-read checks failed")
     if not passed:
         raise SystemExit("3,000-file median query missed the 0.8 second target")
 

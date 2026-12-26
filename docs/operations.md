@@ -226,6 +226,9 @@ To verify prewarming on generated files, pass the path to the built CLI.
 On a filesystem that updates access timestamps, add `--check-reads` to
 check the returned paths against actual worktree and Git blob reads.
 The probe calibrates both kinds of read in a disposable repository.
+It reports distinct files and loose Git objects read by each command,
+including a repeat `index`. It prints the cache and read failures together
+before exiting nonzero so the same command can diagnose an older build.
 
 ```sh
 python3 scripts/benchmark-warm-index.py --binary ./entire-graph --check-reads
