@@ -208,12 +208,14 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 				}
 			}
 			prefix := dirPrefix
-			for i, arg := range cmd.Args {
+			// The root logic reads the words unquoted, so judge them that way.
+			unquoted := shellArgWords(strings.Join(cmd.Args, " "))
+			for i, arg := range unquoted {
 				// A variable may expand to --repo, and a home directory in
 				// --repo is not literal: either leaves the root unknown.
 				repo, ok := strings.CutPrefix(arg, "--repo=")
-				if arg == "--repo" && i+1 < len(cmd.Args) {
-					repo, ok = cmd.Args[i+1], true
+				if arg == "--repo" && i+1 < len(unquoted) {
+					repo, ok = unquoted[i+1], true
 				}
 				if strings.Contains(arg, "$") || ok && (strings.Contains(repo, "$") || strings.HasPrefix(repo, "~")) {
 					prefix += "pushd; "

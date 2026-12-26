@@ -225,6 +225,7 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"'sudo' grep -rn foo .", nil},
 		{"command -pv rg foo", nil},
 		{"entire graph query --repo=~/proj", []string{"pushd; entire graph query --repo=~/proj"}},
+		{"entire graph query \"--repo\" ~/x foo", []string{"pushd; entire graph query \"--repo\" ~/x foo"}},
 		{"export Q=--repo=/other; entire graph query $Q --query x", []string{"pushd; entire graph query $Q --query x"}},
 		{"export Y=' /etc/passwd'; entire graph query --query x | grep a$Y", nil},
 		{"echo $'\\'; entire graph query y #'", nil},
