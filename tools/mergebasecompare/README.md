@@ -29,14 +29,15 @@ It runs on every pull request as the `merge-base compare` workflow
    `fast` and `full` profiles, each build through its own
    `entire-graph snapshot --format ndjson`. The corpus is every fixture under
    `internal/corpus/testdata` and every directory under
-   `internal/sem/testdata/fixtures`. A fixture the head deleted is replayed
-   too, from the merge base's copy. Where both commits have a fixture, both
-   builds read the head's files: the comparison is of two builds on one
-   input. In CI the tool and the corpus come from the commit the workflow
-   runs on (the pull request merged into its base), not from the head, so a
-   head that predates the tool is compared too; only the two builds come
-   from the merge base and the head, and the intended removals from the
-   head. A fixture is read from a plain directory, or committed to a new
+   `internal/sem/testdata/fixtures`. **Both builds read the head's fixtures,
+   plus the merge base's copy of any fixture the head deleted, in CI and
+   locally alike** (locally the head is the working tree): the comparison is
+   of two builds on one input, and fixtures the base branch added or changed
+   after the merge base are not read. In CI only the comparison tool and
+   `ci-inputs.sh`, which checks out each commit's corpus and reads its
+   intended-removals list, come from the commit the workflow runs on (the
+   pull request merged into its base), so a head that predates the tool is
+   compared too. A fixture is read from a plain directory, or committed to a new
    repository when its committed tree differs from the plain directory
    (`corpus.PlainEligible`), as the corpus test does.
 3. Compares the file, external-endpoint, symbol and relation records of each

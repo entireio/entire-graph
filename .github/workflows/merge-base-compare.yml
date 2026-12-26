@@ -11,11 +11,13 @@ name: merge-base compare
 # The merge base is computed here from the pull request's own commits and
 # built here; no baseline build or record set is taken from anywhere else.
 #
-# Only the two entire-graph builds come from the merge base and the head. The
-# comparison tool and the corpus come from the commit this workflow file comes
-# from (github.sha: the pull request merged into its base), so a head that
-# predates the tool is compared like any other, and both builds read the same
-# inputs. The intended removals are still the head's own.
+# The two entire-graph builds come from the merge base and the head, and both
+# read the head's fixtures, plus the merge base's copy of any fixture the head
+# deleted: the inputs the local task reads. Only the comparison tool and
+# tools/mergebasecompare/ci-inputs.sh, which reads the corpus and the
+# intended-removals lists from each commit, come from the commit this workflow
+# file comes from (github.sha: the pull request merged into its base), so a
+# head that predates the tool is compared like any other.
 on:
   pull_request:
 
@@ -133,8 +135,8 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
-      # The workflow's commit: its corpus is the one both builds read. The
-      # full commit history (no trees) holds the head and the merge base.
+      # The workflow's commit, for ci-inputs.sh. The full commit history (no
+      # trees) holds the head and the merge base, whose corpora it checks out.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -159,19 +161,16 @@ jobs:
           # The builds must be of exactly these two commits.
           test "$(cat "$RUNNER_TEMP/base/commit")" = "$base"
           test "$(cat "$RUNNER_TEMP/head/commit")" = "$HEAD_SHA"
-          # The tool and the corpus must be of the workflow's commit.
+          # The tool and ci-inputs.sh must be of the workflow's commit.
           test "$(cat "$RUNNER_TEMP/tool/commit")" = "$WORKFLOW_SHA"
           test "$(git rev-parse HEAD)" = "$WORKFLOW_SHA"
           chmod +x "$RUNNER_TEMP"/base/*-graph "$RUNNER_TEMP"/head/*-graph "$RUNNER_TEMP/tool/mergebasecompare"
-          # The merge base's fixtures, for any the workflow's commit lacks.
-          git worktree add --quiet --no-checkout --detach "$RUNNER_TEMP/base-src" "$base"
-          git -C "$RUNNER_TEMP/base-src" sparse-checkout set --no-cone \
-            /internal/corpus/testdata/ /internal/sem/testdata/fixtures/
-          git -C "$RUNNER_TEMP/base-src" checkout --quiet
+          bash tools/mergebasecompare/ci-inputs.sh corpus "$base" "$RUNNER_TEMP/base-src"
+          bash tools/mergebasecompare/ci-inputs.sh corpus "$HEAD_SHA" "$RUNNER_TEMP/head-src"
           "$RUNNER_TEMP/tool/mergebasecompare" collect \
             --base-graph "$RUNNER_TEMP/base/entire-graph" --base-core "$RUNNER_TEMP/base/standalone-graph" \
             --head-graph "$RUNNER_TEMP/head/entire-graph" --head-core "$RUNNER_TEMP/head/standalone-graph" \
-            --base-src "$RUNNER_TEMP/base-src" --head-src . \
+            --base-src "$RUNNER_TEMP/base-src" --head-src "$RUNNER_TEMP/head-src" \
             --base-label "${base:0:12}" --head-label "${HEAD_SHA:0:12}" \
             --shard "${{ matrix.shard }}/$SHARDS" --work "$RUNNER_TEMP/work" \
             --out "$RUNNER_TEMP/shard-${{ matrix.shard }}.json"
@@ -214,13 +213,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(cat "$RUNNER_TEMP/tool/commit")" = "$WORKFLOW_SHA"
+          test "$(git rev-parse HEAD)" = "$WORKFLOW_SHA"
           chmod +x "$RUNNER_TEMP/tool/mergebasecompare"
           base=$(git merge-base "$BASE_TIP" "$HEAD_SHA")
-          intended=tools/mergebasecompare/intended-removals.txt
-          # The head's list, empty on a head without one. Entries already on
-          # the merge base accept nothing for this change.
-          git show "$HEAD_SHA:$intended" > "$RUNNER_TEMP/intended-head.txt" 2>/dev/null || : > "$RUNNER_TEMP/intended-head.txt"
-          git show "$base:$intended" > "$RUNNER_TEMP/intended-base.txt" 2>/dev/null || : > "$RUNNER_TEMP/intended-base.txt"
+          # Each list is empty on a commit without one. Entries already on the
+          # merge base accept nothing for this change.
+          bash tools/mergebasecompare/ci-inputs.sh intended "$HEAD_SHA" "$RUNNER_TEMP/intended-head.txt"
+          bash tools/mergebasecompare/ci-inputs.sh intended "$base" "$RUNNER_TEMP/intended-base.txt"
           "$RUNNER_TEMP/tool/mergebasecompare" report \
             --intended-base "$RUNNER_TEMP/intended-base.txt" --intended-head "$RUNNER_TEMP/intended-head.txt" \
             --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/shards/shard-*.json
