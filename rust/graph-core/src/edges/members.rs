@@ -1544,13 +1544,21 @@ impl<'p, 'a> Pass<'p, 'a> {
         let modules = self.modules;
         let file = self.f;
         let constants = self.constants;
-        let (module, name) = self
-            .bindings()
-            .get(local)?
-            .python_member(local, attribute)?;
-        let (path, original) = modules
-            .python_origin(&file.path, module, name)
-            .or_else(|| Some((modules.path(modules.resolve(&file.path, module)?.0), name)))?;
+        let (source, name) = if let Some(member) = attribute {
+            let (module, name) = self
+                .bindings()
+                .get(local)?
+                .python_member(local, Some(member))?;
+            (modules.path(modules.resolve(&file.path, module)?.0), name)
+        } else {
+            (file.path.as_str(), local)
+        };
+        let (path, original) = modules.python_value(source, name)?;
+        let resolution = if path == file.path {
+            "exact"
+        } else {
+            "import_resolved"
+        };
         unique(
             constants
                 .get(original)?
@@ -1558,12 +1566,15 @@ impl<'p, 'a> Pass<'p, 'a> {
                 .copied()
                 .filter(|s| s.file_path == path),
         )
-        .map(|s| (s, "import_resolved"))
+        .map(|s| (s, resolution))
     }
 
-    // A bare JavaScript or TypeScript name reads a constant of its own module
+    // A bare Python, JavaScript or TypeScript name reads a constant of its own module
     // or one it imports, directly or through re-exports.
     fn module_constant(&mut self, name: &str) -> Option<(&'a Symbol, &'static str)> {
+        if self.f.language == "Python" {
+            return self.python_constant(name, None);
+        }
         let path = self.f.path.clone();
         if let Some(local) = self
             .constants
@@ -1571,9 +1582,6 @@ impl<'p, 'a> Pass<'p, 'a> {
             .and_then(|c| c.iter().copied().find(|c| c.file_path == path))
         {
             return Some((local, "exact"));
-        }
-        if self.f.language == "Python" {
-            return self.python_constant(name, None);
         }
         let constants = self.constants;
         let binding = self.bindings().get(name)?;

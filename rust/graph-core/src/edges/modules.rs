@@ -817,15 +817,22 @@ impl<'a> Modules<'a> {
         }
     }
 
+    // A read in a function sees the final module binding, even when an
+    // import and an assignment in that module have the same spelling.
+    pub(super) fn python_value(&self, path: &str, name: &str) -> Option<(&'a str, &str)> {
+        match self.python_export(self.local.file(path)?, name)? {
+            PythonOrigin::Local(target, member) => Some((self.path(target), member)),
+            PythonOrigin::External(..) => None,
+        }
+    }
+
     fn python_export(&self, start: usize, name: &str) -> Option<PythonOrigin<'_>> {
         let first = self.python_bindings(start)?;
-        if first.stars.is_empty()
-            && matches!(
-                first.names.get(name),
-                None | Some((_, PythonBinding::Defined))
-            )
-        {
-            return None;
+        if first.stars.is_empty() {
+            let (key, (_, binding)) = first.names.get_key_value(name)?;
+            if matches!(binding, PythonBinding::Defined) {
+                return Some(PythonOrigin::Local(start, key));
+            }
         }
         // Postorder without recursion. A pending entry breaks cycles, and
         // completed entries let diamond branches reuse the same result.

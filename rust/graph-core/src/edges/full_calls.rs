@@ -2082,6 +2082,44 @@ def method(): Client.open()
     }
 
     #[test]
+    fn python_constant_final_module_binding() {
+        let inv = inventory(
+            &[
+                ("pkg/base.py", "VALUE = 1"),
+                (
+                    "first.py",
+                    "VALUE = 2\nfrom pkg.base import VALUE\ndef imported(): return VALUE",
+                ),
+                (
+                    "last.py",
+                    "from pkg.base import VALUE\nVALUE = 3\ndef local(): return VALUE",
+                ),
+                (
+                    "external.py",
+                    "VALUE = 4\nfrom thirdparty import VALUE\ndef remote(): return VALUE",
+                ),
+            ],
+            true,
+        );
+        let mut rows = Vec::new();
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        rows.retain(|r| r.kind == "READS_FIELD");
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(has_edge(
+            &rows,
+            "READS_FIELD",
+            ":imported",
+            "pkg/base.py:variable:VALUE"
+        ));
+        assert!(has_edge(
+            &rows,
+            "READS_FIELD",
+            ":local",
+            "last.py:variable:VALUE"
+        ));
+    }
+
+    #[test]
     fn python_constant_scope_declarations_and_dotted_imports() {
         let inv = inventory(
             &[
