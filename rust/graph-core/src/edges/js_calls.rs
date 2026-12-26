@@ -268,8 +268,9 @@ impl<'a> Aliases<'_, 'a> {
     }
 
     // Whether a module the `export type *` statements of module `i` name,
-    // or one it re-exports in turn, binds `name`. A module whose facts
-    // cannot be read counts as binding it.
+    // or one it re-exports in turn, binds or exports `name`, under its own
+    // name or renamed. A module whose facts cannot be read counts as
+    // binding it.
     fn type_star_binds(&self, i: usize, name: &str) -> bool {
         let modules = self.modules;
         let Some(sources) = self.with(modules.path(i), |facts| Some(facts.type_stars.clone()))
@@ -284,7 +285,10 @@ impl<'a> Aliases<'_, 'a> {
             }
         }
         seen.into_iter().any(|path| {
-            self.with(path, |facts| Some(facts.binds(name)))
+            modules.index(path).is_none_or(|j| {
+                modules.local_export(j, name).is_some() || modules.named_export(j, name).is_some()
+            }) || self
+                .with(path, |facts| Some(facts.binds(name)))
                 .unwrap_or(true)
         })
     }
@@ -1949,41 +1953,50 @@ mod tests {
     #[test]
     fn a_name_a_type_only_star_also_supplies_decides_no_alias() {
         // The value star supplies `Shape` through an alias, and the
-        // type-only star's module declares a class `Shape` too. Which one
-        // the import names is not decided: the result equals the ordinary
-        // resolution, with no edge through the alias.
-        let files = [
-            ("base.ts", "export class BaseShape {}\n"),
-            (
-                "other.ts",
-                "import { BaseShape } from \"./base\";\nexport const Shape = BaseShape;\n",
-            ),
-            ("types.ts", "export class Shape {}\n"),
-            (
-                "mixed.ts",
-                "export type * from \"./types\";\nexport * from \"./other\";\n",
-            ),
-            (
-                "use.ts",
-                "import { Shape } from \"./mixed\";\n\
-                 export class C extends Shape {}\n\
-                 export function k() { return new Shape(); }\n",
-            ),
+        // type-only star's module supplies a `Shape` too: declared, exported
+        // under a new name, or re-exported from another module. Which one
+        // the import names is not decided, so no edge goes through the
+        // alias; a declared `Shape` keeps the ordinary resolution.
+        let variants = [
+            "export class Shape {}\n",
+            "class Impl {}\nexport { Impl as Shape };\n",
+            "export { X as Shape } from \"./y\";\n",
         ];
-        let kinds = ["CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"];
-        for full in [true, false] {
-            let rows = typed_in(&files, &kinds, full);
-            let from_use = leaving(&rows, "use.ts");
-            assert!(
-                !from_use.iter().any(|r| r.contains("-> base.ts:")),
-                "full={full}: {from_use:#?}"
-            );
-            assert!(
-                from_use.iter().any(
-                    |r| r.starts_with("CONSTRUCTS use.ts:k[function] -> types.ts:Shape[class]")
+        for (n, types) in variants.into_iter().enumerate() {
+            let files = [
+                ("base.ts", "export class BaseShape {}\n"),
+                (
+                    "other.ts",
+                    "import { BaseShape } from \"./base\";\nexport const Shape = BaseShape;\n",
                 ),
-                "full={full}: {from_use:#?}"
-            );
+                ("types.ts", types),
+                ("y.ts", "export class X {}\n"),
+                (
+                    "mixed.ts",
+                    "export type * from \"./types\";\nexport * from \"./other\";\n",
+                ),
+                (
+                    "use.ts",
+                    "import { Shape } from \"./mixed\";\n\
+                     export class C extends Shape {}\n\
+                     export function k() { return new Shape(); }\n",
+                ),
+            ];
+            let kinds = ["CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"];
+            for full in [true, false] {
+                let rows = typed_in(&files, &kinds, full);
+                let from_use = leaving(&rows, "use.ts");
+                assert!(
+                    !from_use.iter().any(|r| r.contains("-> base.ts:")),
+                    "variant {n}, full={full}: {from_use:#?}"
+                );
+                assert!(
+                    n > 0
+                        || from_use.iter().any(|r| r
+                            .starts_with("CONSTRUCTS use.ts:k[function] -> types.ts:Shape[class]")),
+                    "full={full}: {from_use:#?}"
+                );
+            }
         }
     }
 
