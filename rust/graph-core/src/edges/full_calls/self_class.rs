@@ -81,6 +81,8 @@ pub(super) struct Classes<'a> {
     /// Instance method ID to the (class path, name) it calls through
     /// `self.class`.
     calls: HashMap<&'a str, Vec<(String, String)>>,
+    /// A Ruby file could not be parsed in time.
+    unparsed: bool,
 }
 
 /// The classes every class inherits from, and the module they include.
@@ -99,13 +101,32 @@ fn leaf(path: &str) -> &str {
 }
 
 impl<'a> Classes<'a> {
-    pub(super) fn collect(&mut self, file: &'a File) {
-        self.pending.push((file, ruby_scopes::facts(&file.content)));
+    /// Reads one file's facts. A file that cannot be parsed in time may
+    /// name any class from outside its body, so no class can be checked
+    /// against the allow-list and nothing binds; the failure is recorded.
+    pub(super) fn collect(
+        &mut self,
+        file: &'a File,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<Diagnostic>,
+    ) {
+        match ruby_scopes::facts(file, budget) {
+            Ok(facts) => self.pending.push((file, facts)),
+            Err(mut d) => {
+                d.effect_on_semantic_completeness =
+                    "relation-phase scope parse failed; Ruby self.class calls get no edge".into();
+                failures.push(d);
+                self.unparsed = true;
+            }
+        }
     }
 
     /// Places every fact once all files are collected.
     pub(super) fn finish(&mut self) {
         let pending = std::mem::take(&mut self.pending);
+        if self.unparsed {
+            return;
+        }
         for (_, facts) in &pending {
             self.known.extend(facts.namespaces.iter().cloned());
             self.unplaced.extend(facts.unplaced.iter().cloned());
@@ -248,9 +269,13 @@ impl<'a> Classes<'a> {
             })
     }
 
+    // Recursion stops after 64 modules, which then count as not plain.
     fn plain_mixins(&self, unit: &Unit<'_>, name: &str, seen: &mut HashSet<String>) -> bool {
         unit.mixins.iter().all(|m| match self.unit_path(m) {
-            Some(p) => !seen.insert(p.to_owned()) || self.allowed(p, name, true, seen),
+            Some(p) => {
+                !seen.insert(p.to_owned())
+                    || (seen.len() <= 64 && self.allowed(p, name, true, seen))
+            }
             None => false,
         })
     }
@@ -797,6 +822,68 @@ end
             false,
         );
         assert!(targets(&edges, "Other.run").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_parsed_in_time_reports_it_and_binds_none() {
+        let slow = format!(
+            "class Slow\n{}end\n",
+            "  def a\n    1\n  end\n".repeat(4000)
+        );
+        let mut inv = Inventory {
+            files: [("other.rb", other("")), ("slow.rb", slow)]
+                .into_iter()
+                .map(|(path, text)| File {
+                    path: path.into(),
+                    language: "Ruby".into(),
+                    content: text.into_bytes(),
+                    ..Default::default()
+                })
+                .collect(),
+            full: true,
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        // Only the second file gets the tiny budget.
+        let budget = (1, "1µs".to_owned());
+        let classes = |budgets: &[Option<&(u64, String)>]| {
+            let (mut classes, mut failures) = (Classes::default(), Vec::new());
+            for (file, budget) in inv.files.iter().zip(budgets) {
+                classes.collect(file, *budget, &mut failures);
+            }
+            classes.finish();
+            (classes.calls.len(), failures)
+        };
+        let (bound, failures) = classes(&[None]);
+        assert_eq!((bound, failures.len()), (1, 0));
+        let (bound, failures) = classes(&[None, Some(&budget)]);
+        assert_eq!(bound, 0);
+        let [failure] = &failures[..] else {
+            panic!("{failures:?}");
+        };
+        assert_eq!(
+            (failure.code.as_str(), failure.file_path.as_str()),
+            ("E_PARSE_TIMEOUT", "slow.rb")
+        );
+        assert!(
+            failure
+                .effect_on_semantic_completeness
+                .contains("Ruby self.class calls get no edge"),
+            "{failure:?}"
+        );
+    }
+
+    #[test]
+    fn a_long_chain_of_mixins_counts_as_not_plain() {
+        let chain = |n: usize| {
+            let mut code = "module M0\nend\n".to_owned();
+            for i in 1..n {
+                code += &format!("module M{i}\n  include M{}\nend\n", i - 1);
+            }
+            code + &other(&format!("  include M{}", n - 1))
+        };
+        assert!(binds(&chain(8)));
+        assert!(!binds(&chain(80)));
     }
 
     #[test]

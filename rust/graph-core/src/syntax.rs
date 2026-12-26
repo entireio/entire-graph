@@ -192,6 +192,7 @@ fn receiver_tree(
             "C#" => (tree_sitter_c_sharp(), None),
             "Rust" => (tree_sitter_rust(), None),
             "Objective-C" => (tree_sitter_objc(), Some(mask::objc(source.as_bytes()))),
+            "Ruby" => (tree_sitter_ruby(), None),
             _ => unreachable!(),
         }
     };

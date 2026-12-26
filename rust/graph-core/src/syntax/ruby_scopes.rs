@@ -177,19 +177,20 @@ fn unwrapped(node: Node) -> Option<Node> {
 }
 
 // A constant path as written, `Api::Client` or `::Client`, when every
-// segment is a constant.
+// segment is a constant. Walked in a loop, so a path of any length cannot
+// exhaust the stack.
 fn spelled(node: Node, src: &[u8]) -> Option<String> {
-    let whole = match node.ty() {
-        b"constant" => true,
-        b"scope_resolution" => {
-            node.field(b"name").is_some_and(|n| n.ty() == b"constant")
-                && node
-                    .field(b"scope")
-                    .map_or(true, |scope| spelled(scope, src).is_some())
-        }
-        _ => false,
-    };
-    whole.then(|| text(node, src))
+    let mut part = Some(node);
+    while let Some(n) = part {
+        part = match n.ty() {
+            b"constant" => None,
+            b"scope_resolution" if n.field(b"name").is_some_and(|m| m.ty() == b"constant") => {
+                n.field(b"scope")
+            }
+            _ => return None,
+        };
+    }
+    Some(text(node, src))
 }
 
 // The constant a node names, where it is written: `Err` with its name alone
@@ -302,15 +303,16 @@ fn rebinds_self(call: Node, src: &[u8]) -> bool {
 }
 
 /// A file that does not parse cleanly yields no facts, so no edge depends
-/// on a recovered tree. Every constant it names is unplaced instead.
-pub(crate) fn facts(src: &[u8]) -> Facts {
+/// on a recovered tree. Neither does one that is not UTF-8, whose decoded
+/// offsets differ from the symbols' byte offsets. Every constant it names is
+/// unplaced instead. `Err` when the parse does not finish within `budget`.
+pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts, Diagnostic> {
+    let source = String::from_utf8_lossy(&file.content);
+    let src = source.as_bytes();
     let mut out = Facts::default();
-    let mut parser = Parser::new(unsafe { tree_sitter_ruby() });
-    let Some(tree) = parser.parse(src) else {
-        return out;
-    };
+    let tree = receiver_tree(file, &source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    if root.has_error() {
+    if root.has_error() || matches!(source, std::borrow::Cow::Owned(_)) {
         let mut stack = vec![root];
         while let Some(n) = stack.pop() {
             if n.ty() == b"constant" {
@@ -320,7 +322,7 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
         }
         out.unplaced.sort_unstable();
         out.unplaced.dedup();
-        return out;
+        return Ok(out);
     }
     // Top-level code runs on `Object`: a `def` or `include` there gives
     // every class a method or an ancestor.
@@ -612,15 +614,25 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
     out.unplaced.dedup();
     out.calls.sort_unstable();
     out.calls.dedup();
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn parsed(src: &str) -> Facts {
+        let file = File {
+            path: "a.rb".into(),
+            language: "Ruby".into(),
+            content: src.into(),
+            ..Default::default()
+        };
+        facts(&file, None).unwrap()
+    }
+
     fn owned(src: &str, path: &str) -> Vec<Fact> {
-        facts(src.as_bytes())
+        parsed(src)
             .facts
             .into_iter()
             .filter(|(o, _)| *o == Owner::Path(path.into()))
@@ -656,7 +668,7 @@ mod tests {
             Owner::Constant(named(&[], "Client")),
             Fact::Singleton("cap".into(), None),
         );
-        assert!(super::facts(src.as_bytes()).facts.contains(&outside));
+        assert!(parsed(src).facts.contains(&outside));
     }
 
     #[test]
@@ -670,7 +682,7 @@ mod tests {
                    def self.build\n    self.class.bad\n  end\n  class << self\n    def make\n      self.class.bad\n    end\n  end\n  \
                    private def hidden\n    self.class.secret\n  end\n  included do\n    def inner\n      self.class.bad\n    end\n  end\nend\n\
                    module Mixin\n  def mixed\n    self.class.bad\n  end\nend\n";
-        let calls = facts(src.as_bytes()).calls;
+        let calls = parsed(src).calls;
         let names: Vec<_> = calls.iter().map(|(_, p, n)| format!("{p}.{n}")).collect();
         assert_eq!(
             names,
@@ -716,7 +728,7 @@ mod tests {
     fn calls_on_a_constant_are_facts_about_it() {
         let src = "C.include M\nC.define_method(:class) { Target }\nC.send(:extend, N)\nC.new\nC.limit\n\
                    class << C\n  def limit; end\nend\nmodule Api\n  C.singleton_class.prepend(W)\nend\n";
-        let found: Vec<_> = facts(src.as_bytes()).facts;
+        let found: Vec<_> = parsed(src).facts;
         let top = Owner::Constant(named(&[], "C"));
         assert_eq!(
             found,
@@ -735,7 +747,7 @@ mod tests {
     fn paths_nesting_and_unplaced_declarations() {
         let src = "module Api\n  class D < Base\n  end\n  class Web::G\n    class I\n    end\n  end\nend\n\
                    class Top::H\nend\nmodule Web\n  Base = Class.new\nend\n";
-        let found = facts(src.as_bytes());
+        let found = parsed(src);
         assert_eq!(
             owned(src, "Api::D"),
             [Fact::Class(Some(Some(named(&["Api"], "Base"))))]
@@ -756,8 +768,34 @@ mod tests {
     #[test]
     fn a_tree_with_errors_yields_only_its_constants() {
         let src = "class A\n  def self.x; end\n  def y\n    Api::B.new\n  end\n  def (\nend\n";
-        let found = facts(src.as_bytes());
+        let found = parsed(src);
         assert_eq!(found.unplaced, ["A", "Api", "B"]);
         assert!(found.facts.is_empty() && found.calls.is_empty());
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_yields_only_its_constants() {
+        let file = File {
+            path: "a.rb".into(),
+            language: "Ruby".into(),
+            content:
+                b"# caf\xE9\nclass A\n  def self.x; end\n  def y\n    self.class.x\n  end\nend\n"
+                    .to_vec(),
+            ..Default::default()
+        };
+        let found = facts(&file, None).unwrap();
+        assert_eq!(found.unplaced, ["A"]);
+        assert!(found.facts.is_empty() && found.calls.is_empty());
+    }
+
+    #[test]
+    fn a_constant_path_of_any_length_is_read_without_recursion() {
+        let path = format!("{}A", "A::".repeat(50_000));
+        let found = owned(&format!("class C\n  include {path}\nend\n"), "C");
+        assert!(
+            found.contains(&Fact::Mixin(Some(named(&["C"], &path)))),
+            "{}",
+            found.len()
+        );
     }
 }
