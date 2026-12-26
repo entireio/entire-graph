@@ -943,6 +943,17 @@ mod tests {
     }
 
     fn edges(language: &str, sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
+        let (result, failures) = edges_and_failures(language, sources);
+        assert!(failures.is_empty(), "{failures:?}");
+        result
+    }
+
+    // The edges of the sources and the detail of each partial failure.
+    fn edges_and_failures(
+        language: &str,
+        sources: &[(&str, &str)],
+    ) -> (Vec<(String, String, String)>, Vec<String>) {
+        let mut failures = Vec::new();
         let mut inv = Inventory {
             full: true,
             ..Default::default()
@@ -954,7 +965,7 @@ mod tests {
                 continue;
             }
             let parsed = parse(path, language, source.as_bytes());
-            assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+            failures.extend(parsed.failures.into_iter().map(|d| d.detail));
             let mut f = File {
                 language: language.into(),
                 path: path.into(),
@@ -977,7 +988,7 @@ mod tests {
             let short = |id: &String| names.get(id).copied().unwrap_or(id).clone();
             result.push((short(&e.from_id), e.kind, short(&e.to_id)));
         });
-        result
+        (result, failures)
     }
 
     #[test]
@@ -1890,7 +1901,8 @@ func on_four():
 
     // Deep nesting on one line neither exhausts a small stack nor hides the
     // rest of the file. Inline headers are read by a loop to any depth;
-    // lambdas past the nesting limit give nothing for the rest of the line.
+    // lambdas past the nesting limit give nothing for the rest of the line
+    // and report a partial failure.
     #[test]
     fn gdscript_deep_lines_fit_a_small_stack() {
         let depth = 50_000;
@@ -1919,11 +1931,23 @@ func on_four():
                         "class_name Boss\nvar m: int:\n    {}m = 1\nfunc deep(e: Enemy):\n    {line}\nfunc after(e: Enemy):\n    e.ping()\n",
                         "get: ".repeat(depth)
                     );
-                    let calls = gd_calls(&[("boss.gd", &boss), ("enemy.gd", ENEMY)]);
+                    let (edges, failures) =
+                        edges_and_failures("GDScript", &[("boss.gd", &boss), ("enemy.gd", ENEMY)]);
+                    let calls: Vec<_> = edges
+                        .into_iter()
+                        .filter(|e| e.1 == "CALLS")
+                        .map(|e| (e.0, e.2))
+                        .collect();
                     let deep = ("Boss.deep".to_owned(), "Enemy.hurt".to_owned());
                     let after = ("Boss.after".to_owned(), "Enemy.ping".to_owned());
                     assert_eq!(calls.contains(&deep), inline, "{}", &line[..20]);
                     assert!(calls.contains(&after), "{}", &line[..20]);
+                    let limited = line.starts_with("var x = func");
+                    let expected = match limited {
+                        true => vec!["lambda nesting limit exceeded at line 5".to_owned()],
+                        false => vec![],
+                    };
+                    assert_eq!(failures, expected, "{}", &line[..20]);
                 }
             })
             .unwrap()
@@ -2007,6 +2031,83 @@ func later():
                 ("Boss.later".into(), "Enemy.hurt".into()),
             ]
         );
+    }
+
+    // A body written on the signature line is read exactly like the same
+    // statements on the following lines, with the parameters, preloads and
+    // locals of the line in statement order, also after a signature that
+    // spans lines and in an inner class.
+    #[test]
+    fn gdscript_inline_bodies_read_like_following_lines() {
+        let enemy = "class_name Enemy\nstatic func smash():\n    pass\nfunc hurt():\n    pass\n";
+        let shapes: &[(&str, &[&str])] = &[
+            ("", &[r#"const E = preload("res://enemy.gd")"#, "E.smash()"]),
+            ("", &[r#"var E = preload("res://enemy.gd")"#, "E.smash()"]),
+            ("e: Enemy", &["e.hurt()"]),
+            ("", &["var e := Enemy.new()", "e.hurt()"]),
+            ("e: Enemy", &["if ready: e.hurt()"]),
+            ("", &["run(func(x: Enemy): x.hurt())"]),
+        ];
+        for (params, body) in shapes {
+            let forms = |indent: &str| {
+                let lines: String = body.iter().map(|s| format!("{indent}    {s}\n")).collect();
+                [
+                    format!("{indent}func f({params}):\n{lines}"),
+                    format!("{indent}func f({params}): {}\n", body.join("; ")),
+                    format!(
+                        "{indent}func f(\n{indent}    {params}\n{indent}): {}\n",
+                        body.join("; ")
+                    ),
+                ]
+            };
+            for (prefix, indent, caller) in [
+                ("", "", "Boss.f"),
+                (
+                    "class Inner:\n    func g():\n        pass\n",
+                    "    ",
+                    "Boss.Inner.f",
+                ),
+            ] {
+                let expected = match body[0].contains("preload") {
+                    true => "Enemy.smash",
+                    false => "Enemy.hurt",
+                };
+                let [lines, inline, spanning] = forms(indent).map(|form| {
+                    let boss = format!("class_name Boss\n{prefix}{form}func run(c):\n    pass\n");
+                    edges("GDScript", &[("boss.gd", &boss), ("enemy.gd", enemy)])
+                });
+                let call = (caller.to_owned(), "CALLS".to_owned(), expected.to_owned());
+                assert!(lines.contains(&call), "{body:?}\n{lines:?}");
+                assert_eq!(inline, lines, "{body:?}");
+                assert_eq!(spanning, lines, "{body:?}");
+            }
+        }
+    }
+
+    // Lambdas nest on one line up to the limit; one more stops the line
+    // with a partial failure, and the rest of the file keeps its edges.
+    #[test]
+    fn gdscript_lambdas_past_the_limit_report_a_partial_failure() {
+        for (depth, failed) in [(64, false), (65, true)] {
+            let boss = format!(
+                "class_name Boss\nfunc deep(e: Enemy):\n    var x = {}e.hurt()\nfunc after(e: Enemy):\n    e.ping()\n",
+                "func(): ".repeat(depth)
+            );
+            let (edges, failures) =
+                edges_and_failures("GDScript", &[("boss.gd", &boss), ("enemy.gd", ENEMY)]);
+            let has = |from: &str, to: &str| {
+                edges
+                    .iter()
+                    .any(|e| e.0 == from && e.1 == "CALLS" && e.2 == to)
+            };
+            assert!(has("Boss.after", "Enemy.ping"), "{depth}");
+            assert_eq!(has("Boss.deep", "Enemy.hurt"), !failed, "{depth}");
+            let expected = match failed {
+                true => vec!["lambda nesting limit exceeded at line 3".to_owned()],
+                false => vec![],
+            };
+            assert_eq!(failures, expected, "{depth}");
+        }
     }
 
     #[test]

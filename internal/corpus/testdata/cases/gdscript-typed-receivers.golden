@@ -1,10 +1,12 @@
-stats files=5 parsed=5 symbols=30 relations=85 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=49 relations=146 partial_failures=0 completeness=ok
 languages GDScript=semantic
 file "scripts/arena.gd" GDScript
 file "scripts/boss.gd" GDScript
 file "scripts/elite.gd" GDScript
 file "scripts/enemy.gd" GDScript
 file "scripts/game_state.gd" GDScript
+file "scripts/inline.gd" GDScript
+file "scripts/tool.gd" GDScript
 external external:type:Node type "Node"
 symbol GDScript:scripts/arena.gd:class:Arena 1-45 "class Arena"
 symbol GDScript:scripts/arena.gd:signal:Arena.round_over 4-4 "signal round_over" qualified "Arena.round_over" in GDScript:scripts/arena.gd:class:Arena
@@ -36,6 +38,25 @@ symbol GDScript:scripts/enemy.gd:signal:Enemy.hit 10-10 "signal hit" qualified "
 symbol GDScript:scripts/game_state.gd:class:game_state 1-6 "class game_state"
 symbol GDScript:scripts/game_state.gd:signal:game_state.saved 3-3 "signal saved" qualified "game_state.saved" in GDScript:scripts/game_state.gd:class:game_state
 symbol GDScript:scripts/game_state.gd:function:game_state.save 5-6 "func save():" qualified "game_state.save" in GDScript:scripts/game_state.gd:class:game_state
+symbol GDScript:scripts/inline.gd:class:Inline 1-25 "class Inline"
+symbol GDScript:scripts/inline.gd:function:Inline.preload_lines 4-6 "func preload_lines():" qualified "Inline.preload_lines" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.preload_inline 7-7 "func preload_inline(): const T = preload(\" \"); T.smash()" qualified "Inline.preload_inline" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.preload_var_inline 8-8 "func preload_var_inline(): var T = preload(\" \"); T.smash()" qualified "Inline.preload_var_inline" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.preload_spanning 9-11 "func preload_spanning( a, ): const T = preload(\" \"); T.smash()" qualified "Inline.preload_spanning" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.typed_inline 12-12 "func typed_inline(e: Enemy): e.hurt()" qualified "Inline.typed_inline" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.built_inline 13-13 "func built_inline(): var e := Enemy.new(); e.hurt()" qualified "Inline.built_inline" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.if_inline 14-14 "func if_inline(e: Enemy): if e: e.ping()" qualified "Inline.if_inline" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.lambda_inline 15-15 "func lambda_inline(): run(func(x: Enemy): x.hurt())" qualified "Inline.lambda_inline" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.run 16-17 "func run(c):" qualified "Inline.run" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.node_path 18-18 "func node_path(): $Enemy.hurt()" qualified "Inline.node_path" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.constructed 19-19 "func constructed(): const T = preload(\" \"); T.new().run()" qualified "Inline.constructed" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:class:Inline.Nested 21-25 "class Nested:" qualified "Inline.Nested" in GDScript:scripts/inline.gd:class:Inline
+symbol GDScript:scripts/inline.gd:function:Inline.Nested.first 22-23 "func first():" qualified "Inline.Nested.first" in GDScript:scripts/inline.gd:class:Inline.Nested
+symbol GDScript:scripts/inline.gd:function:Inline.Nested.preload_inline 24-24 "func preload_inline(): const T = preload(\" \"); T.smash()" qualified "Inline.Nested.preload_inline" in GDScript:scripts/inline.gd:class:Inline.Nested
+symbol GDScript:scripts/inline.gd:function:Inline.Nested.typed_inline 25-25 "func typed_inline(e: Enemy): e.hurt()" qualified "Inline.Nested.typed_inline" in GDScript:scripts/inline.gd:class:Inline.Nested
+symbol GDScript:scripts/tool.gd:class:Tool 1-7 "class Tool"
+symbol GDScript:scripts/tool.gd:function:Tool.smash 3-4 "static func smash():" qualified "Tool.smash" in GDScript:scripts/tool.gd:class:Tool
+symbol GDScript:scripts/tool.gd:function:Tool.run 6-7 "func run():" qualified "Tool.run" in GDScript:scripts/tool.gd:class:Tool
 CALLS GDScript:scripts/arena.gd:function:Arena._ready -> GDScript:scripts/arena.gd:function:Arena.on_lambda exact 0.95 file/symbol
 CALLS GDScript:scripts/arena.gd:function:Arena._ready -> GDScript:scripts/game_state.gd:function:game_state.save name_only 0.7 workspace/symbol
 CALLS GDScript:scripts/boss.gd:function:Boss.built -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
@@ -44,6 +65,18 @@ CALLS GDScript:scripts/boss.gd:function:Boss.reassigned -> GDScript:scripts/boss
 CALLS GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
 CALLS GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
 CALLS GDScript:scripts/elite.gd:function:Elite.ping -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.Nested.preload_inline -> GDScript:scripts/tool.gd:function:Tool.smash import_resolved 0.9 module/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.Nested.typed_inline -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.built_inline -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.constructed -> GDScript:scripts/tool.gd:function:Tool.run import_resolved 0.9 module/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.if_inline -> GDScript:scripts/enemy.gd:function:Enemy.ping name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.lambda_inline -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.lambda_inline -> GDScript:scripts/inline.gd:function:Inline.run exact 0.95 file/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.preload_inline -> GDScript:scripts/tool.gd:function:Tool.smash import_resolved 0.9 module/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.preload_lines -> GDScript:scripts/tool.gd:function:Tool.smash import_resolved 0.9 module/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.preload_spanning -> GDScript:scripts/tool.gd:function:Tool.smash import_resolved 0.9 module/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.preload_var_inline -> GDScript:scripts/tool.gd:function:Tool.smash import_resolved 0.9 module/symbol
+CALLS GDScript:scripts/inline.gd:function:Inline.typed_inline -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
 CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena._ready exact 1 file/symbol
 CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.disabled exact 1 file/symbol
 CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.on_callable exact 1 file/symbol
@@ -69,6 +102,23 @@ CONTAINS GDScript:scripts/enemy.gd:class:Enemy -> GDScript:scripts/enemy.gd:func
 CONTAINS GDScript:scripts/enemy.gd:class:Enemy -> GDScript:scripts/enemy.gd:signal:Enemy.hit exact 1 file/symbol
 CONTAINS GDScript:scripts/game_state.gd:class:game_state -> GDScript:scripts/game_state.gd:function:game_state.save exact 1 file/symbol
 CONTAINS GDScript:scripts/game_state.gd:class:game_state -> GDScript:scripts/game_state.gd:signal:game_state.saved exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline.Nested -> GDScript:scripts/inline.gd:function:Inline.Nested.first exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline.Nested -> GDScript:scripts/inline.gd:function:Inline.Nested.preload_inline exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline.Nested -> GDScript:scripts/inline.gd:function:Inline.Nested.typed_inline exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:class:Inline.Nested exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.built_inline exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.constructed exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.if_inline exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.lambda_inline exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.node_path exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.preload_inline exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.preload_lines exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.preload_spanning exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.preload_var_inline exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.run exact 1 file/symbol
+CONTAINS GDScript:scripts/inline.gd:class:Inline -> GDScript:scripts/inline.gd:function:Inline.typed_inline exact 1 file/symbol
+CONTAINS GDScript:scripts/tool.gd:class:Tool -> GDScript:scripts/tool.gd:function:Tool.run exact 1 file/symbol
+CONTAINS GDScript:scripts/tool.gd:class:Tool -> GDScript:scripts/tool.gd:function:Tool.smash exact 1 file/symbol
 DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:class:Arena exact 1 file/symbol
 DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena._ready exact 1 file/symbol
 DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.disabled exact 1 file/symbol
@@ -99,17 +149,39 @@ DEFINES file:scripts/enemy.gd -> GDScript:scripts/enemy.gd:signal:Enemy.hit exac
 DEFINES file:scripts/game_state.gd -> GDScript:scripts/game_state.gd:class:game_state exact 1 file/symbol
 DEFINES file:scripts/game_state.gd -> GDScript:scripts/game_state.gd:function:game_state.save exact 1 file/symbol
 DEFINES file:scripts/game_state.gd -> GDScript:scripts/game_state.gd:signal:game_state.saved exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:class:Inline exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:class:Inline.Nested exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.Nested.first exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.Nested.preload_inline exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.Nested.typed_inline exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.built_inline exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.constructed exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.if_inline exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.lambda_inline exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.node_path exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.preload_inline exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.preload_lines exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.preload_spanning exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.preload_var_inline exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.run exact 1 file/symbol
+DEFINES file:scripts/inline.gd -> GDScript:scripts/inline.gd:function:Inline.typed_inline exact 1 file/symbol
+DEFINES file:scripts/tool.gd -> GDScript:scripts/tool.gd:class:Tool exact 1 file/symbol
+DEFINES file:scripts/tool.gd -> GDScript:scripts/tool.gd:function:Tool.run exact 1 file/symbol
+DEFINES file:scripts/tool.gd -> GDScript:scripts/tool.gd:function:Tool.smash exact 1 file/symbol
 EXTENDS GDScript:scripts/arena.gd:class:Arena -> external:type:Node name_only 0.75 external/external
 EXTENDS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.7 workspace/symbol
 EXTENDS GDScript:scripts/elite.gd:class:Elite -> GDScript:scripts/boss.gd:class:Boss import_resolved 0.9 module/symbol
 EXTENDS GDScript:scripts/enemy.gd:class:Enemy -> external:type:Node name_only 0.75 external/external
 EXTENDS GDScript:scripts/game_state.gd:class:game_state -> external:type:Node name_only 0.75 external/external
+EXTENDS GDScript:scripts/inline.gd:class:Inline -> external:type:Node name_only 0.75 external/external
 IMPORTS file:scripts/elite.gd -> file:scripts/boss.gd import_resolved 1 module/file
+IMPORTS file:scripts/inline.gd -> file:scripts/tool.gd import_resolved 1 module/file
 INHERITS GDScript:scripts/arena.gd:class:Arena -> external:type:Node name_only 0.75 external/external
 INHERITS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.7 workspace/symbol
 INHERITS GDScript:scripts/elite.gd:class:Elite -> GDScript:scripts/boss.gd:class:Boss import_resolved 0.9 module/symbol
 INHERITS GDScript:scripts/enemy.gd:class:Enemy -> external:type:Node name_only 0.75 external/external
 INHERITS GDScript:scripts/game_state.gd:class:game_state -> external:type:Node name_only 0.75 external/external
+INHERITS GDScript:scripts/inline.gd:class:Inline -> external:type:Node name_only 0.75 external/external
 LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_callable -> GDScript:scripts/arena.gd:signal:Arena.round_over exact 0.95 file/symbol
 LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_hit -> GDScript:scripts/enemy.gd:signal:Enemy.hit name_only 0.7 workspace/symbol
 LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_round_over -> GDScript:scripts/arena.gd:signal:Arena.round_over exact 0.95 file/symbol
@@ -118,7 +190,17 @@ LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_two -> GDScript:scripts/a
 PARAM_TYPE GDScript:scripts/arena.gd:function:Arena._ready -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
 PARAM_TYPE GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
 PARAM_TYPE GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/boss.gd:class:Boss name_only 0.75 module/symbol
+PARAM_TYPE GDScript:scripts/inline.gd:function:Inline.Nested.typed_inline -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+PARAM_TYPE GDScript:scripts/inline.gd:function:Inline.if_inline -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+PARAM_TYPE GDScript:scripts/inline.gd:function:Inline.typed_inline -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+SIMILAR_TO GDScript:scripts/inline.gd:function:Inline.Nested.preload_inline -> GDScript:scripts/inline.gd:function:Inline.preload_inline pattern 1 workspace/symbol
+SIMILAR_TO GDScript:scripts/inline.gd:function:Inline.Nested.typed_inline -> GDScript:scripts/inline.gd:function:Inline.typed_inline pattern 1 workspace/symbol
 USES_TYPE GDScript:scripts/arena.gd:function:Arena._ready -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
 USES_TYPE GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
 USES_TYPE GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/boss.gd:class:Boss name_only 0.75 module/symbol
-records sha256 4f0be2343ebbcb082ab13978225e929a8c32c049e43733a9315b25f129e3dc3c
+USES_TYPE GDScript:scripts/inline.gd:function:Inline.Nested.typed_inline -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+USES_TYPE GDScript:scripts/inline.gd:function:Inline.built_inline -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+USES_TYPE GDScript:scripts/inline.gd:function:Inline.if_inline -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+USES_TYPE GDScript:scripts/inline.gd:function:Inline.lambda_inline -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+USES_TYPE GDScript:scripts/inline.gd:function:Inline.typed_inline -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+records sha256 e720821cf0c2532f2d76bf5da1dbfb131ba377d1f72cbb690a35e20a962d369c

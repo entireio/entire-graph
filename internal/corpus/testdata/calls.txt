@@ -1,4 +1,4 @@
-cases/gdscript-typed-receivers GDScript binds calls on typed and constructed receivers and super calls to the class's method, inherited ones included, connects signals to their handlers and resolves enabled autoload singletons to their script; an untyped or reassigned receiver, a lambda handler, a disabled or scene autoload and a shadowing local give no edge
+cases/gdscript-typed-receivers GDScript binds calls on typed and constructed receivers and super calls to the class's method, inherited ones included, connects signals to their handlers and resolves enabled autoload singletons to their script; an untyped or reassigned receiver, a lambda handler, a disabled or scene autoload and a shadowing local give no edge; a body written on the signature line binds like the same statements on the following lines
 + GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 + GDScript:scripts/boss.gd:function:Boss.built -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 + GDScript:scripts/boss.gd:function:Boss.ping -> GDScript:scripts/enemy.gd:function:Enemy.ping
@@ -17,6 +17,19 @@ cases/gdscript-typed-receivers GDScript binds calls on typed and constructed rec
 + LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_callable -> GDScript:scripts/arena.gd:signal:Arena.round_over
 - LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_untyped -> GDScript:scripts/enemy.gd:signal:Enemy.hit
 - LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_lambda -> GDScript:scripts/arena.gd:signal:Arena.round_over
++ GDScript:scripts/inline.gd:function:Inline.preload_lines -> GDScript:scripts/tool.gd:function:Tool.smash
++ GDScript:scripts/inline.gd:function:Inline.preload_inline -> GDScript:scripts/tool.gd:function:Tool.smash
++ GDScript:scripts/inline.gd:function:Inline.preload_var_inline -> GDScript:scripts/tool.gd:function:Tool.smash
++ GDScript:scripts/inline.gd:function:Inline.preload_spanning -> GDScript:scripts/tool.gd:function:Tool.smash
++ GDScript:scripts/inline.gd:function:Inline.Nested.preload_inline -> GDScript:scripts/tool.gd:function:Tool.smash
++ GDScript:scripts/inline.gd:function:Inline.typed_inline -> GDScript:scripts/enemy.gd:function:Enemy.hurt
++ GDScript:scripts/inline.gd:function:Inline.built_inline -> GDScript:scripts/enemy.gd:function:Enemy.hurt
++ GDScript:scripts/inline.gd:function:Inline.if_inline -> GDScript:scripts/enemy.gd:function:Enemy.ping
++ GDScript:scripts/inline.gd:function:Inline.lambda_inline -> GDScript:scripts/enemy.gd:function:Enemy.hurt
++ GDScript:scripts/inline.gd:function:Inline.Nested.typed_inline -> GDScript:scripts/enemy.gd:function:Enemy.hurt
++ GDScript:scripts/inline.gd:function:Inline.constructed -> GDScript:scripts/tool.gd:function:Tool.run
+- GDScript:scripts/inline.gd:function:Inline.constructed -> GDScript:scripts/inline.gd:function:Inline.run
+- GDScript:scripts/inline.gd:function:Inline.node_path -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 
 cases/java-foreach-catch Java resolves enhanced-for variables, caught exceptions and vararg elements by their element type
 + Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go

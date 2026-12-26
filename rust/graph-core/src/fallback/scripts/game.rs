@@ -394,7 +394,7 @@ fn target(names: &[&str]) -> Option<Target> {
 }
 
 // How deeply lambdas nest on one logical line, as classes nest in a file.
-// The rest of a line past it gives nothing.
+// The rest of a line past it gives nothing and the file reports it.
 const NESTING: usize = 64;
 
 // Keywords that end no operand, so a `%` after one starts a node path.
@@ -820,8 +820,8 @@ fn expression(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, ou
 }
 
 // A lambda whose parameters open at `open`, read one level deeper; past
-// the nesting limit the rest of the line gives nothing. Returns the token
-// after its body.
+// the nesting limit the rest of the line gives nothing and the file reports
+// a partial failure. Returns the token after its body.
 fn lambda(
     b: &Body,
     open: usize,
@@ -833,6 +833,8 @@ fn lambda(
     let depth = b.depth.get();
     if depth >= NESTING {
         b.spent.set(true);
+        let line = b.line_of(b.token(open).map_or(0, |t| t.start));
+        out.error = Some(format!("lambda nesting limit exceeded at line {line}"));
         return end;
     }
     b.depth.set(depth + 1);
@@ -1385,6 +1387,42 @@ impl Parameters {
     }
 }
 
+// Records the scripts a line preloads from byte `from` on. A preload
+// declared outside a function is an alias of `class`; one declared in a
+// function binds the variable, by the position of its path on the line.
+fn preloads(
+    (raw, masked, line): (&str, &str, usize),
+    from: usize,
+    class: Option<usize>,
+    out: &mut Scan,
+) -> Vec<(usize, usize)> {
+    let mut binding = Vec::new();
+    for c in re!(r#"\b(?:preload|load)\s*\(\s*["']( *)["']"#).captures_iter(masked) {
+        let (Some(whole), Some(quoted)) = (c.get(0), c.get(1)) else {
+            continue;
+        };
+        let path = &raw[quoted.range()];
+        if !path.ends_with(".gd") || whole.start() < from {
+            continue;
+        }
+        if let Some(alias) =
+            re!(r"\b(?:const|var)\s+(\w+)[^=]*=\s*$").captures(&masked[..whole.start()])
+        {
+            match class {
+                None => binding.push((quoted.start(), out.imports.len())),
+                Some(class) => {
+                    out.aliases.insert(
+                        format!("{}.{}", out.defs[class].name, &alias[1]),
+                        path.into(),
+                    );
+                }
+            }
+        }
+        out.imports.push((path.into(), line));
+    }
+    binding
+}
+
 pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     let code = lines(src, true, out);
     if src.trim().is_empty() {
@@ -1435,7 +1473,8 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             if let Some(body) = params.scan(s, col, &mut vars) {
                 let from = indent + s.len() - body.len();
-                let at = (idx, owner, &[][..]);
+                let binding = preloads((raw, masked, line), from, None, out);
+                let at = (idx, owner, &binding[..]);
                 joined = read(&raws, &code, i, from, Some(col + 1), at, &mut vars, out);
             }
             continue;
@@ -1475,31 +1514,17 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             out.extends(class, name, line);
         }
-        let mut binding = Vec::new();
-        for c in re!(r#"\b(?:preload|load)\s*\(\s*["']( *)["']"#).captures_iter(masked) {
-            let path = &raw[c.get(1).unwrap().range()];
-            if !path.ends_with(".gd") {
-                continue;
-            }
-            if let Some(alias) = re!(r"\b(?:const|var)\s+(\w+)[^=]*=\s*$")
-                .captures(&masked[..c.get(0).unwrap().start()])
-            {
-                if function.is_some() {
-                    binding.extend(c.get(1).map(|m| (m.start(), out.imports.len())));
-                } else {
-                    out.aliases.insert(
-                        format!("{}.{}", out.defs[class].name, &alias[1]),
-                        path.into(),
-                    );
-                }
-            }
-            out.imports.push((path.into(), line));
-        }
+        // A line that opens a function binds the preloads of its inline
+        // body to function variables, as the body's following lines do.
+        let declared = re!(r"^(?:static\s+)?(func|signal)\s+(\w+)").captures(s);
+        let opens = declared.as_ref().is_some_and(|c| &c[1] == "func");
+        let alias_class = (function.is_none() && !opens).then_some(class);
+        let binding = preloads((raw, masked, line), 0, alias_class, out);
         if function.is_none() && !continued {
             let at = (root, class, &[][..]);
             joined = read(&raws, &code, i, 0, None, at, &mut vars, out);
         }
-        if let Some(c) = re!(r"^(?:static\s+)?(func|signal)\s+(\w+)").captures(s) {
+        if let Some(c) = declared {
             let qualified = format!("{}.{}", out.defs[class].name, &c[2]);
             if &c[1] == "signal" {
                 out.define("signal", &qualified, s, line);
@@ -1508,7 +1533,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 function = Some((indent, idx, class));
                 if let Some(body) = params.scan(s, indent, &mut vars) {
                     let from = indent + s.len() - body.len();
-                    let at = (idx, class, &[][..]);
+                    let at = (idx, class, &binding[..]);
                     joined = read(&raws, &code, i, from, Some(indent + 1), at, &mut vars, out);
                 }
             }

@@ -435,7 +435,10 @@ looked up in its parents. Classes are found as inner classes of the same
 script, by `class_name` or by script path; a script without `class_name`
 cannot be named, and an untyped receiver gives no edge. Inline headers
 (`if a: if b: ...`) are read to any depth; past 64 lambdas nested on one
-line, the rest of that line gives no edge.
+line, the rest of that line gives no edge and the file reports an
+`E_PARSE_ERROR` partial failure, while its other lines keep their relations.
+A body written on the signature line is read like the same statements on the
+following lines, preloads into its variables included.
 
 The full profile records a connected signal as `LISTENS_ON` from the handler
 method to the signal declaration: `hit.connect(on_hit)`,

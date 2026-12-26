@@ -114,6 +114,42 @@ signal saved
 func save():
 	pass
 
+file "scripts/inline.gd" 815
+class_name Inline
+extends Node
+
+func preload_lines():
+	const T = preload("res://scripts/tool.gd")
+	T.smash()
+func preload_inline(): const T = preload("res://scripts/tool.gd"); T.smash()
+func preload_var_inline(): var T = preload("res://scripts/tool.gd"); T.smash()
+func preload_spanning(
+	a,
+): const T = preload("res://scripts/tool.gd"); T.smash()
+func typed_inline(e: Enemy): e.hurt()
+func built_inline(): var e := Enemy.new(); e.hurt()
+func if_inline(e: Enemy): if e: e.ping()
+func lambda_inline(): run(func(x: Enemy): x.hurt())
+func run(c):
+	pass
+func node_path(): $Enemy.hurt()
+func constructed(): const T = preload("res://scripts/tool.gd"); T.new().run()
+
+class Nested:
+	func first():
+		pass
+	func preload_inline(): const T = preload("res://scripts/tool.gd"); T.smash()
+	func typed_inline(e: Enemy): e.hurt()
+
+file "scripts/tool.gd" 63
+class_name Tool
+
+static func smash():
+	pass
+
+func run():
+	pass
+
 file "ui/hud.tscn" 54
 [gd_scene format=3]
 
