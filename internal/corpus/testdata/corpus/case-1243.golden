@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=9 relations=22 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=9 relations=24 partial_failures=0 completeness=ok
 languages Python=semantic TypeScript=semantic
 file "alias.ts" TypeScript
 file "app.py" Python
@@ -19,12 +19,14 @@ CALLS Python:app.py:function:main -> Python:pkg/core.py:function:compute import_
 CALLS Python:ctl.py:function:control -> Python:pkg/core.py:function:compute import_resolved 0.86 module/symbol
 CALLS Python:ctl.py:function:control -> Python:pkg/core.py:method:Engine.start type_inferred 0.85 module/symbol
 CALLS TypeScript:alias.ts:function:directCtl -> TypeScript:orig.ts:function:original import_resolved 0.86 module/symbol
+CALLS TypeScript:alias.ts:function:viaAlias -> TypeScript:orig.ts:function:original import_resolved 0.86 module/symbol
 CONSTRUCTS Python:app.py:function:main -> Python:pkg/core.py:class:Engine import_resolved 0.86 module/symbol
 CONSTRUCTS Python:ctl.py:function:control -> Python:pkg/core.py:class:Engine import_resolved 0.86 module/symbol
 CONTAINS Python:pkg/core.py:class:Engine -> Python:pkg/core.py:method:Engine.start exact 1 file/symbol
 DATA_FLOWS Python:pkg/core.py:function:compute -> Python:app.py:function:main import_resolved 0.75 module/symbol
 DATA_FLOWS Python:pkg/core.py:function:compute -> Python:ctl.py:function:control import_resolved 0.75 module/symbol
 DATA_FLOWS TypeScript:orig.ts:function:original -> TypeScript:alias.ts:function:directCtl import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:orig.ts:function:original -> TypeScript:alias.ts:function:viaAlias import_resolved 0.75 module/symbol
 DEFINES file:alias.ts -> TypeScript:alias.ts:function:directCtl exact 1 file/symbol
 DEFINES file:alias.ts -> TypeScript:alias.ts:function:viaAlias exact 1 file/symbol
 DEFINES file:alias.ts -> TypeScript:alias.ts:variable:aliased exact 1 file/symbol
@@ -37,4 +39,4 @@ DEFINES file:pkg/core.py -> Python:pkg/core.py:method:Engine.start exact 1 file/
 IMPORTS file:alias.ts -> file:orig.ts import_resolved 0.95 module/file
 IMPORTS file:app.py -> file:pkg/core.py import_resolved 0.88 module/file
 IMPORTS file:ctl.py -> file:pkg/core.py import_resolved 0.88 module/file
-records sha256 f978372e63f8e57a5036221baeabb55eed5285b70a3b46fb634b692547e82776
+records sha256 3b4b87c0eaa3bb1266584ffea445425997a08ebd0d32011d42ba8b9cc527dac5

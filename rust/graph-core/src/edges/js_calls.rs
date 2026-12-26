@@ -1,7 +1,321 @@
 use super::*;
-use crate::syntax::js_scopes::Scan;
+use crate::syntax::js_scopes::{ConstAlias, ModuleFacts, Scan};
 
 pub(super) type Scans<'a> = HashMap<&'a str, Scan>;
+
+// Longer chains of `const a = b` aliases stay unresolved.
+const ALIAS_DEPTH: usize = 8;
+pub(super) const SAME_FILE_ALIAS: &str = "call resolved through a same-file const alias";
+pub(super) const IMPORTED_ALIAS: &str = "call resolved through a const alias across modules";
+
+/// What `alias_target` asks of a file: its top-level const alias `name`,
+/// read from the parsed tree.
+pub(super) type AliasFacts<'f> = dyn FnMut(&str, &str) -> Option<ConstAlias> + 'f;
+
+/// Whether `file` can declare a top-level `const name = ...`. A top-level
+/// function or class of that name rules it out without a parse.
+fn may_alias(file: &File, name: &str) -> bool {
+    matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue")
+        && !file.symbols.iter().any(|s| {
+            s.name == name
+                && s.container_id.is_empty()
+                && !s.local
+                && matches!(s.kind.as_str(), "function" | "class")
+        })
+}
+
+/// Whether a file's bytes contain the keyword at all, so a file without
+/// one is never parsed for an alias. The syntax tree decides.
+fn has_const(file: &File) -> bool {
+    file.content.windows(5).any(|w| w == b"const")
+}
+
+/// Whether a use of `name` at `at` sees the module-scope alias rather than
+/// a nested binding of the same name, such as a parameter or a local.
+fn alias_visible(facts: &ModuleFacts, name: &str, at: usize) -> bool {
+    !facts
+        .bindings
+        .iter()
+        .any(|(bound, scope)| bound == name && scope.contains(&at) && *scope != facts.program)
+}
+
+// A function or class declared at the top level of its file: the values
+// a call, a construction or an extends clause can name through an alias.
+fn top_level_values<'a>(file: &'a File, name: &str) -> Option<&'a Symbol> {
+    let mut found: Vec<_> = file
+        .symbols
+        .iter()
+        .filter(|s| {
+            s.name == name
+                && s.container_id.is_empty()
+                && !s.local
+                && matches!(s.kind.as_str(), "function" | "class")
+        })
+        .collect();
+    if found.len() > 1 {
+        // An overloaded function has bodyless signatures and one body.
+        found.retain(|s| !s.bodyless);
+    }
+    match found.as_slice() {
+        [one] => Some(one),
+        _ => None,
+    }
+}
+
+/// Where an imported name leads: the files its module resolves to, after
+/// named re-exports and star re-exports, and the name it has there, as
+/// declared and as exported.
+pub(super) struct Imported<'a> {
+    files: Vec<&'a File>,
+    local: String,
+    public: String,
+}
+
+impl<'a> Imported<'a> {
+    /// An import binding of the calling file, already followed, naming
+    /// `name` in its target module.
+    pub(super) fn of_binding(
+        modules: &modules::Modules<'a>,
+        bound: &imports::Binding<'_>,
+        name: &str,
+    ) -> Self {
+        Self {
+            files: bound
+                .resolved
+                .iter()
+                .filter(|p| !bound.js_forwarders.contains(p))
+                .filter_map(|p| modules.file(p))
+                .collect(),
+            local: name.to_owned(),
+            public: bound
+                .js_export_key
+                .clone()
+                .unwrap_or_else(|| name.to_owned()),
+        }
+    }
+
+    /// `import { imported as local } from "module"` in `path`, followed as
+    /// the calling file's own import bindings are. A namespace is no value.
+    fn of_import(
+        modules: &modules::Modules<'a>,
+        path: &str,
+        (module, imported): &(String, String),
+        local: &str,
+    ) -> Option<Self> {
+        if imported == "*" {
+            return None;
+        }
+        let (start, ..) = modules.resolve(path, module)?;
+        let mut member = (imported != local).then(|| imported.clone());
+        let mut resolved = HashSet::new();
+        let mut forwarders = Vec::new();
+        let (target, key) = imports::follow_js_member(
+            modules,
+            start,
+            local,
+            &mut member,
+            &mut resolved,
+            &mut forwarders,
+        );
+        let local = member.unwrap_or_else(|| local.to_owned());
+        modules.follow(target, &local, 0, &mut resolved);
+        Some(Self {
+            files: resolved
+                .into_iter()
+                .filter(|p| !forwarders.contains(p))
+                .filter_map(|p| modules.file(p))
+                .collect(),
+            public: key.unwrap_or_else(|| local.clone()),
+            local,
+        })
+    }
+
+    /// The function or class this import names: one declared in the files
+    /// it reaches, or one an exported const alias there finally names.
+    pub(super) fn target(
+        self,
+        modules: &modules::Modules<'a>,
+        aliases: &mut AliasFacts<'_>,
+    ) -> Option<&'a Symbol> {
+        match self.reach(aliases)? {
+            Reached::Value(to) => Some(to),
+            Reached::Alias(file) => chain(modules, aliases, file, self.local, Some(self.public)),
+        }
+    }
+
+    // A declaration every reached file agrees on, else the one reached
+    // file that declares the name as a const alias.
+    fn reach(&self, aliases: &mut AliasFacts<'_>) -> Option<Reached<'a>> {
+        let mut values = self
+            .files
+            .iter()
+            .filter_map(|f| top_level_values(f, &self.local));
+        if let Some(to) = values.next() {
+            return values
+                .all(|other| other.id == to.id)
+                .then_some(Reached::Value(to));
+        }
+        let mut found = self
+            .files
+            .iter()
+            .filter(|f| aliases(&f.path, &self.local).is_some());
+        match (found.next(), found.next()) {
+            (Some(file), None) => Some(Reached::Alias(file)),
+            _ => None,
+        }
+    }
+}
+
+enum Reached<'a> {
+    Value(&'a Symbol),
+    Alias(&'a File),
+}
+
+/// The function or class a top-level `const name = target` in `file`
+/// finally names: a declaration in that file, another such alias there,
+/// or a name that file imports, followed for at most `ALIAS_DEPTH`
+/// aliases. Reached through an import, the file must export the alias
+/// under the imported name. A step that does not decide one declaration,
+/// such as an unknown name or a cycle, resolves nothing.
+pub(super) fn alias_target<'a>(
+    modules: &modules::Modules<'a>,
+    aliases: &mut AliasFacts<'_>,
+    file: &'a File,
+    name: &str,
+) -> Option<&'a Symbol> {
+    chain(modules, aliases, file, name.to_owned(), None)
+}
+
+fn chain<'a>(
+    modules: &modules::Modules<'a>,
+    aliases: &mut AliasFacts<'_>,
+    mut file: &'a File,
+    mut name: String,
+    mut public: Option<String>,
+) -> Option<&'a Symbol> {
+    let mut seen = HashSet::new();
+    for _ in 0..ALIAS_DEPTH {
+        if !seen.insert((file.path.as_str(), name.clone())) {
+            return None;
+        }
+        let alias = aliases(&file.path, &name)?;
+        if public.as_ref().is_some_and(|p| !alias.exported.contains(p)) {
+            return None;
+        }
+        if let Some(to) = top_level_values(file, &alias.target) {
+            return Some(to);
+        }
+        if aliases(&file.path, &alias.target).is_some() {
+            name = alias.target;
+            public = None;
+            continue;
+        }
+        let next = Imported::of_import(modules, &file.path, alias.import.as_ref()?, &alias.target)?;
+        match next.reach(aliases)? {
+            Reached::Value(to) => return Some(to),
+            Reached::Alias(found) => file = found,
+        }
+        name = next.local;
+        public = Some(next.public);
+    }
+    None
+}
+
+/// Module facts parsed for extends clauses before call resolution, once
+/// per file. Call resolution parses with its own cache; the two report a
+/// parse failure of one file once between them.
+pub(super) struct BaseFacts<'m, 'a> {
+    pub(super) modules: &'m modules::Modules<'a>,
+    pub(super) budget: Option<&'m (u64, String)>,
+    pub(super) cache: HashMap<String, Option<ModuleFacts>>,
+    // Import bindings of JavaScript files, which the hierarchy pass does
+    // not keep, read once per file.
+    pub(super) bindings: HashMap<String, imports::Bindings<'a>>,
+}
+
+impl<'a> BaseFacts<'_, 'a> {
+    fn get(&mut self, path: &str, failures: &mut Vec<Diagnostic>) -> Option<&ModuleFacts> {
+        let (modules, budget) = (self.modules, self.budget);
+        self.cache
+            .entry(path.to_owned())
+            .or_insert_with(|| {
+                let file = modules.file(path)?;
+                if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue") {
+                    return None;
+                }
+                let mut found = Vec::new();
+                let facts = Scan::module_facts(file, budget, &mut found);
+                failures.extend(found);
+                facts
+            })
+            .as_ref()
+    }
+
+    fn alias(
+        &mut self,
+        path: &str,
+        name: &str,
+        failures: &mut Vec<Diagnostic>,
+    ) -> Option<ConstAlias> {
+        let file = self.modules.file(path)?;
+        if !may_alias(file, name) || !self.cache.contains_key(path) && !has_const(file) {
+            return None;
+        }
+        self.get(path, failures)?.aliases.get(name).cloned()
+    }
+
+    /// The class an extends clause names through a `const Name = Base`
+    /// alias: imported through `binding`, or declared at the top level of
+    /// the class's own file and not hidden by a nested binding.
+    pub(super) fn base(
+        &mut self,
+        file: &File,
+        from: &Symbol,
+        spelling: &str,
+        binding: Option<&imports::Binding<'_>>,
+        failures: &mut Vec<Diagnostic>,
+    ) -> Option<&'a Symbol> {
+        if spelling.contains('.')
+            || !matches!(from.language.as_str(), "JavaScript" | "TypeScript" | "Vue")
+        {
+            return None;
+        }
+        let modules = self.modules;
+        let imported = |bound: &imports::Binding<'_>| {
+            Imported::of_binding(modules, bound, bound.member.as_deref().unwrap_or(spelling))
+        };
+        let to = if let Some(bound) = binding {
+            imported(bound).target(modules, &mut |p, n| self.alias(p, n, failures))?
+        } else if let Some(import) = (from.language == "JavaScript")
+            .then(|| {
+                let own = self.bindings.entry(file.path.clone()).or_insert_with(|| {
+                    imports::template_bindings(file, &edge_source(file), modules)
+                });
+                own.get(spelling).map(imported)
+            })
+            .flatten()
+        {
+            import.target(modules, &mut |p, n| self.alias(p, n, failures))?
+        } else {
+            self.alias(&file.path, spelling, failures)?;
+            if !alias_visible(
+                self.get(&file.path, failures)?,
+                spelling,
+                from.source_start_byte,
+            ) {
+                return None;
+            }
+            let file = modules.file(&file.path)?;
+            alias_target(
+                modules,
+                &mut |p, n| self.alias(p, n, failures),
+                file,
+                spelling,
+            )?
+        };
+        (to.kind == "class" && to.id != from.id).then_some(to)
+    }
+}
 
 // Parameters and other bindings can shadow an imported local name even
 // when there is no same-named callable symbol in this file.
@@ -34,6 +348,73 @@ pub(super) fn reachable(from: &Symbol, to: &Symbol) -> bool {
 }
 
 impl Calls<'_> {
+    fn const_alias(&self, path: &str, name: &str) -> Option<ConstAlias> {
+        let file = self.modules.file(path)?;
+        if !may_alias(file, name) {
+            return None;
+        }
+        let mut cache = self.js_scripts.borrow_mut();
+        if !cache.contains_key(path) && !has_const(file) {
+            return None;
+        }
+        self.module_facts(&mut cache, path)?
+            .aliases
+            .get(name)
+            .cloned()
+    }
+
+    /// The function or class `name` names in the caller only through a
+    /// const alias: one the import `binding` reaches, or, without one, one
+    /// this file declares at the top level that no nested binding hides.
+    /// The edge's target, confidence, reason, scope and resolution.
+    pub(super) fn alias_edge(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        binding: Option<&imports::Binding<'_>>,
+    ) -> Option<(&Symbol, f64, &'static str, &'static str, &'static str)> {
+        if !js(&self.source.language) {
+            return None;
+        }
+        let mut facts = |p: &str, n: &str| self.const_alias(p, n);
+        let to = match binding {
+            Some(bound) => {
+                Imported::of_binding(self.modules, bound, name).target(self.modules, &mut facts)?
+            }
+            None => self.local_alias(from, name)?,
+        };
+        if from.is_some_and(|caller| caller.id == to.id) {
+            return None;
+        }
+        Some(if to.file_path == self.source.path {
+            (to, 0.9, SAME_FILE_ALIAS, "file", "exact")
+        } else {
+            (to, 0.86, IMPORTED_ALIAS, "module", "import_resolved")
+        })
+    }
+
+    fn local_alias(&self, from: Option<&Symbol>, name: &str) -> Option<&Symbol> {
+        self.const_alias(&self.source.path, name)?;
+        {
+            let mut cache = self.js_scripts.borrow_mut();
+            let facts = self.module_facts(&mut cache, &self.source.path)?;
+            let inside = |at: usize| {
+                from.is_none_or(|caller| {
+                    caller.source_start_byte <= at && at < caller.source_end_byte
+                })
+            };
+            if !facts
+                .calls
+                .iter()
+                .any(|(used, at)| used == name && inside(*at) && alias_visible(facts, name, *at))
+            {
+                return None;
+            }
+        }
+        let file = self.modules.file(&self.source.path)?;
+        alias_target(self.modules, &mut |p, n| self.const_alias(p, n), file, name)
+    }
+
     pub(super) fn destructured(&self, name: &str, start: usize) -> Option<&imports::Binding<'_>> {
         self.bindings.get(name)?.destructured.as_ref()?.get(&start)
     }
@@ -281,6 +662,350 @@ impl Calls<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn inventory(files: &[(&str, &str)], full: bool) -> Inventory {
+        let mut inv = Inventory {
+            full,
+            key: "local/unit".into(),
+            ..Default::default()
+        };
+        for &(path, text) in files {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: if path.ends_with(".js") {
+                    "JavaScript"
+                } else {
+                    "TypeScript"
+                }
+                .into(),
+                content: text.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv
+    }
+
+    // CALLS, CONSTRUCTS and EXTENDS of a JavaScript and TypeScript project.
+    fn relations(files: &[(&str, &str)], full: bool) -> Vec<String> {
+        let inv = inventory(files, full);
+        let name = |id: &str| {
+            inv.files
+                .iter()
+                .flat_map(|f| f.symbols.iter().map(move |s| (f, s)))
+                .find(|(_, s)| s.id == id)
+                .map_or_else(
+                    || id.trim_start_matches("local/unit:").to_owned(),
+                    |(f, s)| format!("{}:{}", f.path, s.qualified_name),
+                )
+        };
+        let mut rows = Vec::new();
+        resolve(&inv, &mut |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "EXTENDS") {
+                rows.push(format!(
+                    "{} {} -> {} {}",
+                    r.kind,
+                    name(&r.from_id),
+                    name(&r.to_id),
+                    r.resolution
+                ));
+            }
+        });
+        rows.sort();
+        rows.dedup();
+        rows
+    }
+
+    fn assert_rows(rows: &[String], expected: &[&str]) {
+        for row in expected {
+            assert!(rows.contains(&row.to_string()), "{row} missing: {rows:#?}");
+        }
+    }
+
+    // No relation leaves `from`, so none of its calls was taken for an alias.
+    fn assert_silent(rows: &[String], from: &str) {
+        let prefix = format!(" {from} -> ");
+        assert!(
+            !rows.iter().any(|r| r.contains(&prefix)),
+            "{from}: {rows:#?}"
+        );
+    }
+
+    const BASE: &str = "export function baseRun(): number {\n  return 1;\n}\n\n\
+        export class BaseStore {}\n";
+
+    #[test]
+    fn a_const_alias_leads_to_its_target_through_imports() {
+        let alias = "import { baseRun, BaseStore } from \"./base\";\n\
+            export const run = baseRun;\n\
+            export const Store = BaseStore;\n\
+            const runLocal = baseRun;\n\
+            export { runLocal };\n\
+            const runTwice = run;\n\
+            export { runTwice as runAgain };\n";
+        let user = "import { run, Store, runLocal, runAgain } from \"./alias\";\n\
+            export function callRun(): void {\n  run();\n}\n\
+            export function callLocal(): void {\n  runLocal();\n}\n\
+            export function callRenamed(): void {\n  runAgain();\n}\n\
+            export function construct(): void {\n  new Store();\n}\n\
+            export class FileStore extends Store {}\n";
+        let files = [("base.ts", BASE), ("alias.ts", alias), ("use.ts", user)];
+        let calls = [
+            "CALLS use.ts:callRun -> base.ts:baseRun import_resolved",
+            "CALLS use.ts:callLocal -> base.ts:baseRun import_resolved",
+            "CALLS use.ts:callRenamed -> base.ts:baseRun import_resolved",
+            "CONSTRUCTS use.ts:construct -> base.ts:BaseStore import_resolved",
+        ];
+        let full = relations(&files, true);
+        assert_rows(&full, &calls);
+        assert_rows(
+            &full,
+            &["EXTENDS use.ts:FileStore -> base.ts:BaseStore name_only"],
+        );
+        assert!(!full.iter().any(|r| r.contains("external")), "{full:#?}");
+        // Fast resolves calls and constructions the same way.
+        assert_rows(&relations(&files, false), &calls);
+    }
+
+    #[test]
+    fn an_alias_reaches_through_re_exports_and_beside_a_type() {
+        // A barrel re-exports the aliases, by name and by star. A type of
+        // the same name may stand beside the value alias of a class.
+        let alias = "import { baseRun, BaseStore } from \"./base\";\n\
+            export const run = baseRun;\n\
+            export const Store = BaseStore;\n\
+            export const Typed = BaseStore;\n\
+            export type Typed = BaseStore;\n";
+        let named = "export { run, Store } from \"./alias\";\n";
+        let star = "export * from \"./alias\";\n";
+        let user = "import { run } from \"./named\";\n\
+            import { Store, Typed } from \"./star\";\n\
+            export function viaNamed(): void {\n  run();\n}\n\
+            export function viaStar(): void {\n  new Store();\n}\n\
+            export class Derived extends Typed {}\n";
+        for full in [true, false] {
+            let rows = relations(
+                &[
+                    ("base.ts", BASE),
+                    ("alias.ts", alias),
+                    ("named.ts", named),
+                    ("star.ts", star),
+                    ("use.ts", user),
+                ],
+                full,
+            );
+            assert_rows(
+                &rows,
+                &[
+                    "CALLS use.ts:viaNamed -> base.ts:baseRun import_resolved",
+                    "CONSTRUCTS use.ts:viaStar -> base.ts:BaseStore import_resolved",
+                ],
+            );
+            if full {
+                assert_rows(
+                    &rows,
+                    &["EXTENDS use.ts:Derived -> base.ts:BaseStore name_only"],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_extends_clause_follows_a_renaming_import() {
+        // A default import and a renaming re-export name a class under
+        // another name, as a const alias does.
+        let base = "export default class EsmBase {}\nexport class Base {}\n";
+        let named = "export { Base as Renamed } from \"./base\";\n";
+        let user = "import EsmLocal from \"./base\";\n\
+            import { Renamed } from \"./named\";\n\
+            export class ViaDefault extends EsmLocal {}\n\
+            export class ViaRename extends Renamed {}\n";
+        let rows = relations(
+            &[("base.ts", base), ("named.ts", named), ("use.ts", user)],
+            true,
+        );
+        assert_rows(
+            &rows,
+            &[
+                "EXTENDS use.ts:ViaDefault -> base.ts:EsmBase name_only",
+                "EXTENDS use.ts:ViaRename -> base.ts:Base name_only",
+            ],
+        );
+    }
+
+    #[test]
+    fn a_const_alias_leads_to_its_target_in_its_own_file() {
+        let alias = "import { baseRun, BaseStore } from \"./base\";\n\
+            const run = baseRun;\n\
+            const Store = BaseStore;\n\
+            function local(): number {\n  return 2;\n}\n\
+            const near = local;\n\
+            export function callImported(): void {\n  run();\n}\n\
+            export function callLocal(): void {\n  near();\n}\n\
+            export function construct(): void {\n  new Store();\n}\n\
+            export function shadowed(run: () => number): void {\n  run();\n}\n\
+            export function inner(): void {\n  const Store = Object;\n  new Store();\n}\n\
+            export class LocalStore extends Store {}\n";
+        let files = [("base.ts", BASE), ("alias.ts", alias)];
+        let calls = [
+            "CALLS alias.ts:callImported -> base.ts:baseRun import_resolved",
+            "CALLS alias.ts:callLocal -> alias.ts:local exact",
+            "CONSTRUCTS alias.ts:construct -> base.ts:BaseStore import_resolved",
+        ];
+        for full in [true, false] {
+            let rows = relations(&files, full);
+            assert_rows(&rows, &calls);
+            // A parameter or a local of the same name hides the alias.
+            assert_silent(&rows, "alias.ts:shadowed");
+            assert_silent(&rows, "alias.ts:inner");
+            if full {
+                assert_rows(
+                    &rows,
+                    &["EXTENDS alias.ts:LocalStore -> base.ts:BaseStore name_only"],
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn javascript_export_clauses_and_defaults_export_an_alias() {
+        let base = "export function baseRun() {\n  return 1;\n}\nexport class BaseStore {}\n";
+        let alias = "import { baseRun, BaseStore } from \"./base.js\";\n\
+            const run = baseRun;\n\
+            const Store = BaseStore;\n\
+            export { run, Store };\n\
+            export default run;\n";
+        let user = "import runDefault, { run, Store } from \"./alias.js\";\n\
+            export function callNamed() {\n  run();\n}\n\
+            export function callDefault() {\n  runDefault();\n}\n\
+            export function construct() {\n  return new Store();\n}\n\
+            export class FileStore extends Store {}\n";
+        let rows = relations(
+            &[("base.js", base), ("alias.js", alias), ("use.js", user)],
+            true,
+        );
+        assert_rows(
+            &rows,
+            &[
+                "CALLS use.js:callNamed -> base.js:baseRun import_resolved",
+                "CALLS use.js:callDefault -> base.js:baseRun import_resolved",
+                "CONSTRUCTS use.js:construct -> base.js:BaseStore import_resolved",
+                "EXTENDS use.js:FileStore -> base.js:BaseStore name_only",
+            ],
+        );
+    }
+
+    #[test]
+    fn other_declarations_are_values_not_aliases() {
+        // A call, a member access, an assertion, a cycle, an unknown name,
+        // let and var, a name the file does not export, one it exports
+        // under another name or only as a type: none decides a target.
+        let alias = "import { baseRun, BaseStore } from \"./base\";\n\
+            export const made = makeRunner();\n\
+            export const member = BaseStore.prototype.constructor;\n\
+            export const asserted = baseRun as () => number;\n\
+            export const loopA = loopB;\n\
+            export const loopB = loopA;\n\
+            export const unknown = missing;\n\
+            export let mutable = baseRun;\n\
+            export var hoisted = baseRun;\n\
+            export const Made = makeStore();\n\
+            const hidden = baseRun;\n\
+            const renamed = baseRun;\n\
+            export { renamed as other };\n\
+            const typed = baseRun;\n\
+            export type { typed };\n\
+            function makeRunner() {\n  return baseRun;\n}\n\
+            function makeStore() {\n  return BaseStore;\n}\n";
+        let names = [
+            "made", "member", "asserted", "loopA", "unknown", "mutable", "hoisted", "hidden",
+            "renamed", "typed",
+        ];
+        let mut user = format!(
+            "import {{ {}, Made }} from \"./alias\";\n",
+            names.join(", ")
+        );
+        for name in names {
+            user.push_str(&format!(
+                "export function use_{name}(): void {{\n  {name}();\n}}\n"
+            ));
+        }
+        user.push_str("export class Derived extends Made {}\n");
+        for full in [true, false] {
+            let rows = relations(
+                &[("base.ts", BASE), ("alias.ts", alias), ("use.ts", &user)],
+                full,
+            );
+            for name in names {
+                assert_silent(&rows, &format!("use.ts:use_{name}"));
+            }
+            assert!(
+                !rows.iter().any(|r| r.contains("use.ts:Derived -> base.ts")),
+                "{rows:#?}"
+            );
+        }
+    }
+
+    #[test]
+    fn alias_chains_are_followed_to_a_depth_limit() {
+        // A chain of `links` aliases, the last one reached through an import.
+        let chain = |links: usize| {
+            let mut text =
+                String::from("import { baseRun } from \"./base\";\nconst a0 = baseRun;\n");
+            for i in 1..links {
+                text.push_str(&format!("const a{i} = a{};\n", i - 1));
+            }
+            text.push_str(&format!("export {{ a{} as last }};\n", links - 1));
+            text
+        };
+        let user =
+            "import { last } from \"./chain\";\nexport function caller(): void {\n  last();\n}\n";
+        for full in [true, false] {
+            let within = chain(ALIAS_DEPTH);
+            let rows = relations(
+                &[("base.ts", BASE), ("chain.ts", &within), ("use.ts", user)],
+                full,
+            );
+            assert_rows(
+                &rows,
+                &["CALLS use.ts:caller -> base.ts:baseRun import_resolved"],
+            );
+            let beyond = chain(ALIAS_DEPTH + 1);
+            let rows = relations(
+                &[("base.ts", BASE), ("chain.ts", &beyond), ("use.ts", user)],
+                full,
+            );
+            assert_silent(&rows, "use.ts:caller");
+        }
+    }
+
+    #[test]
+    fn a_timed_out_alias_file_is_reported_once() {
+        // The inheritance pass and call resolution both parse this file for
+        // its module facts. Other scope walks report their own timeouts.
+        let source = format!(
+            "import {{ baseRun, BaseStore }} from \"./base\";\n\
+             const Store = BaseStore;\nconst run = baseRun;\n\
+             export class Local extends Store {{}}\n\
+             export function caller(): void {{\n{}}}\n",
+            "  run();\n".repeat(2000)
+        );
+        let mut inv = inventory(&[("base.ts", BASE), ("alias.ts", &source)], true);
+        inv.scope_timeout = Some((1, "1µs".into()));
+        let failures = resolve_masked(&inv, &mut |_| {}, &HashMap::new(), &HashSet::new());
+        let timeouts: Vec<_> = failures
+            .iter()
+            .filter(|d| {
+                d.file_path == "alias.ts"
+                    && d.code == "E_PARSE_TIMEOUT"
+                    && d.effect_on_semantic_completeness
+                        .contains("treated as a module")
+            })
+            .collect();
+        assert_eq!(timeouts.len(), 1, "{failures:?}");
+    }
 
     #[test]
     fn namespace_walk_skips_unrelated_bare_calls() {

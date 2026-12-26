@@ -411,6 +411,109 @@ pub(crate) struct ModuleFacts {
     /// Every identifier reference with its byte offset, including callees,
     /// constructors and callback arguments.
     pub calls: Vec<(String, usize)>,
+    /// Top-level `const name = target` declarations whose initialiser is
+    /// a bare identifier, by declared name.
+    pub aliases: HashMap<String, ConstAlias>,
+    /// The module scope, where those declarations bind.
+    pub program: std::ops::Range<usize>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ConstAlias {
+    /// The identifier the initialiser names.
+    pub target: String,
+    /// The public names export statements and clauses of this file give
+    /// the alias, `default` for a default export.
+    pub exported: Vec<String>,
+    /// The module and imported name when the target is a top-level import
+    /// of this file: `default` for a default import, `*` for a namespace.
+    pub import: Option<(String, String)>,
+}
+
+/// Collect top-level `const a = b` declarations. Any initialiser other
+/// than a single identifier, such as a call, a member access or a type
+/// assertion, is a value of its own and never an alias.
+fn const_aliases(root: Node, src: &[u8]) -> HashMap<String, ConstAlias> {
+    // The type-only keyword is its own syntax node.
+    let type_only = |n: Node| n.all_children().iter().any(|c| c.ty() == b"type");
+    let mut aliases = HashMap::new();
+    let mut exported: Vec<(&str, &str)> = Vec::new();
+    let mut imports = HashMap::new();
+    for stmt in root.children() {
+        if stmt.ty() == b"import_statement" {
+            jsx_imports(src, stmt, &mut imports);
+            continue;
+        }
+        let export = stmt.ty() == b"export_statement";
+        let decl = if !export {
+            stmt
+        } else if let Some(decl) = stmt.field(b"declaration") {
+            decl
+        } else {
+            // A clause with a source names another module's bindings, and
+            // a type-only clause exports no value.
+            if stmt.field(b"source").is_some() || type_only(stmt) {
+                continue;
+            }
+            if let Some(id) = stmt.field(b"value").filter(|n| n.ty() == b"identifier") {
+                exported.push(("default", text(src, id)));
+            }
+            for clause in stmt
+                .children()
+                .into_iter()
+                .filter(|n| n.ty() == b"export_clause")
+            {
+                for item in clause.children() {
+                    let Some(local) = item.field(b"name").filter(|n| n.ty() == b"identifier")
+                    else {
+                        continue;
+                    };
+                    if !type_only(item) {
+                        let public = item.field(b"alias").unwrap_or(local);
+                        exported.push((text(src, public), text(src, local)));
+                    }
+                }
+            }
+            continue;
+        };
+        if decl.ty() != b"lexical_declaration"
+            || decl.field(b"kind").is_none_or(|k| k.text(src) != b"const")
+        {
+            continue;
+        }
+        for item in decl.children() {
+            let (Some(name), Some(value)) = (item.field(b"name"), item.field(b"value")) else {
+                continue;
+            };
+            if name.ty() != b"identifier" || value.ty() != b"identifier" {
+                continue;
+            }
+            let name = text(src, name);
+            if export {
+                exported.push((name, name));
+            }
+            aliases.insert(
+                name.to_owned(),
+                ConstAlias {
+                    target: text(src, value).to_owned(),
+                    exported: Vec::new(),
+                    import: None,
+                },
+            );
+        }
+    }
+    for (public, local) in exported {
+        if let Some(alias) = aliases.get_mut(local) {
+            alias.exported.push(public.to_owned());
+        }
+    }
+    for alias in aliases.values_mut() {
+        // A name imported twice decides no single module.
+        if let Some([(module, name)]) = imports.get(alias.target.as_str()).map(Vec::as_slice) {
+            alias.import = Some((module.to_string(), name.to_string()));
+        }
+    }
+    aliases
 }
 
 impl ModuleFacts {
@@ -1768,6 +1871,8 @@ impl Scan {
                 .children()
                 .iter()
                 .any(|n| matches!(n.ty(), b"import_statement" | b"export_statement")),
+            aliases: const_aliases(root, src),
+            program: root.start()..root.end(),
             ..Default::default()
         };
         // A name is local where a binding's scope covers the use. `var` and

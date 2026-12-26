@@ -146,6 +146,18 @@ config governing a source references it.
 `extends` from a package in `node_modules` is not followed. The Go fallback
 reads only the repository-root config.
 
+A top-level `const` whose initialiser is a single identifier, as in
+`export const run = baseRun` or `const Store = BaseStore; export { Store }`,
+is an alias of what that identifier names: a call, a `new` expression or an
+`extends` clause that names the alias, in the same file or through an
+import, leads to the aliased function or class. Chains of such aliases are
+followed for at most eight steps; a longer chain, a cycle or an alias the
+importing file cannot see (one its module does not export under the
+imported name, exports only as a type, or one a nested binding of the same
+name hides) leads nowhere. A `const` initialised by a
+call, a member access, a type assertion or any other expression is a value
+of its own, not an alias.
+
 Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure

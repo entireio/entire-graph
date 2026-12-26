@@ -10,3 +10,9 @@
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
 corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.
+corpus/case-0848 full external external:type:Base # Base is the default import of EsmBase.ts; the extends clause now leads to that class.
+corpus/case-0848 full relation EXTENDS TypeScript:Esm.ts:class:Esm -> external:type:Base # Base is the default import of class EsmBase, not an external type.
+corpus/case-0848 full relation INHERITS TypeScript:Esm.ts:class:Esm -> external:type:Base # Base is the default import of class EsmBase, not an external type.
+corpus/case-1662 full external external:type:Renamed # Renamed is a renaming re-export of class Base; the extends clause now leads to it.
+corpus/case-1662 full relation EXTENDS TypeScript:src/use.ts:class:A5 -> external:type:Renamed # Renamed re-exports class Base under another name, not an external type.
+corpus/case-1662 full relation INHERITS TypeScript:src/use.ts:class:A5 -> external:type:Renamed # Renamed re-exports class Base under another name, not an external type.

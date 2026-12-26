@@ -1169,7 +1169,15 @@ pub(crate) fn resolve_masked_with_sites(
     if let Some(index) = go {
         failures.extend(index.failures());
     }
-    failures.extend(scope_failures.into_inner().into_values());
+    // The inheritance pass may already have reported the same scope parse.
+    for d in scope_failures.into_inner().into_values() {
+        if !failures.iter().any(|f| {
+            (&f.file_path, &f.code, &f.effect_on_semantic_completeness)
+                == (&d.file_path, &d.code, &d.effect_on_semantic_completeness)
+        }) {
+            failures.push(d);
+        }
+    }
     // After the ordinary scans: an edge they already emit keeps their row,
     // and this pass adds only what they do not resolve.
     failures.extend(references::resolve(inv, emit));
@@ -1466,6 +1474,12 @@ impl Calls<'_> {
             }
             if self.stores.pinia(name) {
                 // The local binding shadows the import; no external fallback.
+                continue;
+            }
+            let bound = self.bindings.get(name);
+            let member = bound.and_then(|b| b.member.as_deref()).unwrap_or(name);
+            if let Some((to, c, reason, _, resolution)) = self.alias_edge(from, member, bound) {
+                add(to, c, reason, resolution);
                 continue;
             }
             let local_name = name;

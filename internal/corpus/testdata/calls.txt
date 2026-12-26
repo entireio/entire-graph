@@ -35,6 +35,17 @@ cases/top-level-calls Python and Ruby module calls at file scope have file calle
 + file:toplevel.py -> Python:widget.py:function:tally
 + file:toplevel.rb -> Ruby:widget.rb:method:Widget.tally
 
+cases/ts-const-alias A TypeScript or JavaScript top-level const alias leads each call to the aliased function
++ TypeScript:ts/use.ts:function:callRun -> TypeScript:ts/base.ts:function:baseRun import_resolved
++ TypeScript:ts/use.ts:function:callLocal -> TypeScript:ts/base.ts:function:baseRun import_resolved
++ TypeScript:ts/use.ts:function:callChain -> TypeScript:ts/base.ts:function:baseRun import_resolved
++ TypeScript:ts/alias.ts:function:sameFile -> TypeScript:ts/base.ts:function:baseRun import_resolved
+- TypeScript:ts/alias.ts:function:shadowed -> TypeScript:ts/base.ts:function:baseRun
+- TypeScript:ts/use.ts:function:notAnAlias -> TypeScript:ts/base.ts:function:baseRun
+- TypeScript:ts/use.ts:function:notAnAlias -> TypeScript:ts/alias.ts:function:makeRunner
++ JavaScript:js/use.js:function:callNamed -> JavaScript:js/base.js:function:baseRun import_resolved
++ JavaScript:js/use.js:function:callDefault -> JavaScript:js/base.js:function:baseRun import_resolved
+
 cases/ts-static-block A TypeScript static block calls the imported boot function as its own block symbol in its class
 + TypeScript:c.ts:block:C.static -> TypeScript:h.ts:function:boot
 - TypeScript:c.ts:class:C -> TypeScript:h.ts:function:boot
