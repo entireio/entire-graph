@@ -411,9 +411,283 @@ pub(crate) struct ModuleFacts {
     /// Every identifier reference with its byte offset, including callees,
     /// constructors and callback arguments.
     pub calls: Vec<(String, usize)>,
+    /// Each name the file invokes, with its byte offset: a callee, the
+    /// class of a `new` expression or a callback argument of a call.
+    pub invoked: Vec<(String, usize)>,
+    /// Top-level `const name = target` declarations whose initialiser is
+    /// a bare identifier, by declared name.
+    pub aliases: HashMap<String, ConstAlias>,
+    /// The module scope, where those declarations bind.
+    pub program: std::ops::Range<usize>,
+    /// Every class declaration and expression: the class node's byte range
+    /// and, when its `extends` clause evaluates a bare name or a
+    /// parenthesized one, the byte range of that name. That is the value
+    /// position of a heritage; `implements`, an interface's `extends` and a
+    /// call such as a mixin application are not.
+    pub class_extends: Vec<(std::ops::Range<usize>, Option<std::ops::Range<usize>>)>,
+    /// Top-level value imports: each local name with the module and the
+    /// name imported from it, `default` or `*` for a namespace.
+    pub imports: HashMap<String, Vec<(String, String)>>,
+    /// Local names a type-only import introduces: `import type { A }` or
+    /// `import { type A }`. Such a binding carries no value.
+    pub type_imports: HashSet<String>,
+    /// Public names a type-only export clause gives, with or without a
+    /// source module, and `*` for `export type * from`.
+    pub type_exports: HashSet<String>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ConstAlias {
+    /// The identifier the initialiser names.
+    pub target: String,
+    /// The public names export statements and clauses of this file give
+    /// the alias, `default` for a default export.
+    pub exported: Vec<String>,
+    /// The module and imported name when the target is a top-level import
+    /// of this file: `default` for a default import, `*` for a namespace.
+    pub import: Option<(String, String)>,
+}
+
+/// Fill in the top-level statements' facts: `const a = b` aliases, value
+/// imports and type-only imports and exports. Any initialiser other than
+/// a single identifier, such as a call, a member access or a type
+/// assertion, is a value of its own and never an alias.
+fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
+    // The type-only keyword is its own syntax node.
+    let type_only = |n: Node| n.all_children().iter().any(|c| c.ty() == b"type");
+    let mut aliases = HashMap::new();
+    let mut exported: Vec<(&str, &str)> = Vec::new();
+    let mut imports = HashMap::new();
+    for stmt in root.children() {
+        if stmt.ty() == b"import_statement" {
+            jsx_imports(src, stmt, &mut imports);
+            type_only_imports(src, stmt, &mut facts.type_imports);
+            continue;
+        }
+        let export = stmt.ty() == b"export_statement";
+        let decl = if !export {
+            stmt
+        } else if let Some(decl) = stmt.field(b"declaration") {
+            decl
+        } else {
+            let clauses = || {
+                stmt.children()
+                    .into_iter()
+                    .filter(|n| n.ty() == b"export_clause")
+                    .flat_map(|clause| clause.children())
+            };
+            // The parser reads `export type *` with the keyword blanked;
+            // the original bytes between `export` and `*` still hold it.
+            let children = stmt.all_children();
+            let star_type = matches!(
+                children.as_slice(),
+                [export, star, ..] if export.ty() == b"export"
+                    && matches!(star.ty(), b"*" | b"namespace_export")
+                    && src.get(export.end()..star.start())
+                        .is_some_and(|gap| gap.trim_ascii() == b"type")
+            );
+            if star_type || type_only(stmt) {
+                let star = stmt
+                    .children()
+                    .into_iter()
+                    .find(|n| n.ty() == b"namespace_export")
+                    .and_then(|n| n.children().into_iter().next())
+                    .map_or("*", |name| text(src, name));
+                let mut any = false;
+                for item in clauses() {
+                    if let Some(local) = item.field(b"name") {
+                        any = true;
+                        let public = item.field(b"alias").unwrap_or(local);
+                        facts.type_exports.insert(text(src, public).to_owned());
+                    }
+                }
+                if !any {
+                    facts.type_exports.insert(star.to_owned());
+                }
+                continue;
+            }
+            for item in clauses().filter(|item| type_only(*item)) {
+                if let Some(local) = item.field(b"name") {
+                    let public = item.field(b"alias").unwrap_or(local);
+                    facts.type_exports.insert(text(src, public).to_owned());
+                }
+            }
+            // A clause with a source names another module's bindings.
+            if stmt.field(b"source").is_some() {
+                continue;
+            }
+            if let Some(id) = stmt.field(b"value").filter(|n| n.ty() == b"identifier") {
+                exported.push(("default", text(src, id)));
+            }
+            for item in clauses() {
+                let Some(local) = item.field(b"name").filter(|n| n.ty() == b"identifier") else {
+                    continue;
+                };
+                if !type_only(item) {
+                    let public = item.field(b"alias").unwrap_or(local);
+                    exported.push((text(src, public), text(src, local)));
+                }
+            }
+            continue;
+        };
+        if decl.ty() != b"lexical_declaration"
+            || decl.field(b"kind").is_none_or(|k| k.text(src) != b"const")
+        {
+            continue;
+        }
+        for item in decl.children() {
+            let (Some(name), Some(value)) = (item.field(b"name"), item.field(b"value")) else {
+                continue;
+            };
+            if name.ty() != b"identifier" || value.ty() != b"identifier" {
+                continue;
+            }
+            let name = text(src, name);
+            if export {
+                exported.push((name, name));
+            }
+            aliases.insert(
+                name.to_owned(),
+                ConstAlias {
+                    target: text(src, value).to_owned(),
+                    exported: Vec::new(),
+                    import: None,
+                },
+            );
+        }
+    }
+    for (public, local) in exported {
+        if let Some(alias) = aliases.get_mut(local) {
+            alias.exported.push(public.to_owned());
+        }
+    }
+    for alias in aliases.values_mut() {
+        // A name imported twice decides no single module.
+        if let Some([(module, name)]) = imports.get(alias.target.as_str()).map(Vec::as_slice) {
+            alias.import = Some((module.to_string(), name.to_string()));
+        }
+    }
+    facts.aliases = aliases;
+    facts.imports = imports
+        .into_iter()
+        .map(|(local, from)| {
+            let from = from
+                .into_iter()
+                .map(|(module, name)| (module.to_owned(), name.to_owned()))
+                .collect();
+            (local.to_owned(), from)
+        })
+        .collect();
+}
+
+/// The local names a type-only import statement or specifier binds.
+fn type_only_imports(src: &[u8], node: Node, out: &mut HashSet<String>) {
+    let type_only = |n: Node| n.all_children().iter().any(|c| c.ty() == b"type");
+    let whole = type_only(node);
+    for clause in node
+        .children()
+        .into_iter()
+        .filter(|n| n.ty() == b"import_clause")
+    {
+        for item in clause.children() {
+            match item.ty() {
+                b"identifier" if whole => {
+                    out.insert(text(src, item).to_owned());
+                }
+                b"namespace_import" if whole => {
+                    if let Some(id) = item.children().first() {
+                        out.insert(text(src, *id).to_owned());
+                    }
+                }
+                b"named_imports" => {
+                    for spec in item.children() {
+                        if let Some(name) = spec.field(b"name") {
+                            if whole || type_only(spec) {
+                                let local = spec.field(b"alias").unwrap_or(name);
+                                out.insert(text(src, local).to_owned());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The byte range of the bare name a class node's `extends` clause
+/// evaluates, with parentheses removed: in TypeScript the single value of
+/// its `extends_clause`, in JavaScript the heritage expression itself.
+fn class_extends(class: Node) -> (std::ops::Range<usize>, Option<std::ops::Range<usize>>) {
+    let mut values = Vec::new();
+    for heritage in class.children() {
+        if heritage.ty() != b"class_heritage" {
+            continue;
+        }
+        for part in heritage.children() {
+            match part.ty() {
+                b"extends_clause" => values.extend(
+                    part.children()
+                        .into_iter()
+                        .filter(|n| !matches!(n.ty(), b"type_arguments" | b"comment")),
+                ),
+                b"implements_clause" | b"comment" => {}
+                _ => values.push(part),
+            }
+        }
+    }
+    let name = match values.as_slice() {
+        [only] => {
+            let mut value = *only;
+            while value.ty() == b"parenthesized_expression" {
+                let inner = value.children();
+                let [only] = inner.as_slice() else {
+                    break;
+                };
+                value = *only;
+            }
+            (value.ty() == b"identifier").then(|| value.start()..value.end())
+        }
+        _ => None,
+    };
+    (class.start()..class.end(), name)
 }
 
 impl ModuleFacts {
+    /// The scope of the declaration `name` refers to at `at`: the innermost
+    /// scope of this file that declares it, a block, a function, a class
+    /// body, a catch clause, a loop head or the module. `let`, `const` and
+    /// classes bind in their whole block and `var` and function
+    /// declarations in their whole function, so a use before a block-scoped
+    /// declaration in the same block refers to that declaration. None when
+    /// no declaration of this file covers `at`: an import or a global.
+    pub fn declaration_at(&self, name: &str, at: usize) -> Option<&std::ops::Range<usize>> {
+        self.bindings
+            .iter()
+            .filter(|(bound, scope)| bound == name && scope.contains(&at))
+            .map(|(_, scope)| scope)
+            .min_by_key(|scope| scope.len())
+    }
+
+    /// Whether `name` at `at` refers to a module-level binding of this
+    /// file, a top-level declaration or an import, rather than a nested
+    /// one such as a parameter or a local.
+    pub fn module_level(&self, name: &str, at: usize) -> bool {
+        self.declaration_at(name, at)
+            .is_none_or(|scope| *scope == self.program)
+    }
+
+    /// Whether the module scope binds `name`: a top-level declaration or
+    /// an import, type-only or not.
+    pub fn binds(&self, name: &str) -> bool {
+        self.imports.contains_key(name)
+            || self.type_imports.contains(name)
+            || self
+                .bindings
+                .iter()
+                .any(|(bound, scope)| bound == name && *scope == self.program)
+    }
+
     /// The dotted namespace path that encloses a byte offset.
     pub fn namespace_at(&self, at: usize) -> &str {
         self.namespaces
@@ -1768,8 +2042,10 @@ impl Scan {
                 .children()
                 .iter()
                 .any(|n| matches!(n.ty(), b"import_statement" | b"export_statement")),
+            program: root.start()..root.end(),
             ..Default::default()
         };
+        module_bindings(root, src, &mut facts);
         // A name is local where a binding's scope covers the use. `var` and
         // plain function declarations (sloppy-mode hoisting) bind at the
         // nearest function or the program; let, const, classes and
@@ -1818,6 +2094,12 @@ impl Scan {
             } else {
                 block.clone()
             };
+            if matches!(
+                node.ty(),
+                b"class_declaration" | b"abstract_class_declaration" | b"class"
+            ) {
+                facts.class_extends.push(class_extends(node));
+            }
             match node.ty() {
                 b"ambient_declaration" => {
                     for child in node.children() {
@@ -1869,6 +2151,7 @@ impl Scan {
                 b"function_declaration" => bind(node.field(b"name"), &function),
                 b"generator_function_declaration"
                 | b"class_declaration"
+                | b"abstract_class_declaration"
                 | b"function_signature" => bind(node.field(b"name"), &block),
                 // A named function, generator or class expression binds
                 // its name only inside itself.
@@ -1896,7 +2179,27 @@ impl Scan {
                 b"identifier" | b"shorthand_property_identifier" => {
                     facts.calls.push((text(src, node).to_owned(), node.start()));
                 }
+                b"new_expression" => {
+                    if let Some(class) = node
+                        .field(b"constructor")
+                        .filter(|n| n.ty() == b"identifier")
+                    {
+                        facts
+                            .invoked
+                            .push((text(src, class).to_owned(), class.start()));
+                    }
+                }
                 b"call_expression" => {
+                    let callee = node.field(b"function").into_iter();
+                    let callbacks = node
+                        .field(b"arguments")
+                        .into_iter()
+                        .flat_map(|args| args.children());
+                    for name in callee.chain(callbacks).filter(|n| n.ty() == b"identifier") {
+                        facts
+                            .invoked
+                            .push((text(src, name).to_owned(), name.start()));
+                    }
                     // An AMD loader call, require([...], callback), does not
                     // make a script a CommonJS module.
                     let amd = node

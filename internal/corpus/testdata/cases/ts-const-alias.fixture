@@ -1,0 +1,98 @@
+fixture-archive v1
+file "js/alias.js" 138
+import { baseRun, BaseStore } from "./base.js";
+
+const run = baseRun;
+const Store = BaseStore;
+export { run, Store };
+export default run;
+
+file "js/base.js" 69
+export function baseRun() {
+  return 1;
+}
+
+export class BaseStore {}
+
+file "js/use.js" 242
+import runDefault, { run, Store } from "./alias.js";
+
+export function callNamed() {
+  run();
+}
+
+export function callDefault() {
+  runDefault();
+}
+
+export function construct() {
+  return new Store();
+}
+
+export class FileStore extends Store {}
+
+file "ts/alias.ts" 446
+import { baseRun, BaseStore } from "./base";
+
+export const run = baseRun;
+export const Store = BaseStore;
+
+const runLocal = baseRun;
+export { runLocal };
+
+const runTwice = run;
+export { runTwice };
+
+export const made = makeRunner();
+
+function makeRunner() {
+  return baseRun;
+}
+
+export function sameFile(): void {
+  run();
+  new Store();
+}
+
+export function shadowed(run: () => number): void {
+  run();
+}
+
+export class LocalStore extends Store {}
+
+file "ts/base.ts" 96
+export function baseRun(): number {
+  return 1;
+}
+
+export class BaseStore {
+  load(): void {}
+}
+
+file "ts/use.ts" 380
+import { run, Store, runLocal, runTwice, made } from "./alias";
+
+export function callRun(): void {
+  run();
+}
+
+export function callLocal(): void {
+  runLocal();
+}
+
+export function callChain(): void {
+  runTwice();
+}
+
+export function notAnAlias(): void {
+  made();
+}
+
+export function construct(): void {
+  new Store();
+}
+
+export class FileStore extends Store {
+  load(): void {}
+}
+

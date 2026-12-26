@@ -410,13 +410,26 @@ pub(crate) fn resolve_masked_with_sites(
         );
     }
 
+    // Files whose module facts could not be parsed, reported in path order.
+    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    // Each JavaScript or TypeScript file's module facts, among them where
+    // it declares global names, parsed once for the hierarchy and calls.
+    let js_scripts = std::cell::RefCell::new(HashMap::new());
     let mut extra = inv.full.then(|| {
-        full_calls::Index::new(inv, &vue, &modules, &mut failures, |path| {
-            prepared
-                .get(path)
-                .map(|p| &p.0)
-                .or_else(|| deferred.get(path).map(|p| &p.0))
-        })
+        full_calls::Index::new(
+            inv,
+            &vue,
+            &modules,
+            &mut failures,
+            &scope_failures,
+            &js_scripts,
+            |path| {
+                prepared
+                    .get(path)
+                    .map(|p| &p.0)
+                    .or_else(|| deferred.get(path).map(|p| &p.0))
+            },
+        )
     });
     let apex = apex::Index::new(inv);
     let powershell = powershell::Index::new(inv);
@@ -463,10 +476,6 @@ pub(crate) fn resolve_masked_with_sites(
         .filter(|s| s.kind == "function" || is_type(s) || inv.full && s.kind == "macro")
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-    // Where each JavaScript or TypeScript file declares global names.
-    let js_scripts = std::cell::RefCell::new(HashMap::new());
-    // Files whose module facts could not be parsed, reported in path order.
-    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
     let mut pending = flows::Pending::new(inv);
@@ -684,6 +693,7 @@ pub(crate) fn resolve_masked_with_sites(
             source: f,
             lexical: Default::default(),
             objc: Default::default(),
+            alias_gate: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -1233,6 +1243,7 @@ struct Calls<'a> {
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
     // Objective-C message facts of this source file, parsed on first use.
     objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
+    alias_gate: js_calls::AliasGate,
 }
 
 impl Calls<'_> {
@@ -1468,9 +1479,14 @@ impl Calls<'_> {
                 // The local binding shadows the import; no external fallback.
                 continue;
             }
+            let bound = self.bindings.get(name);
+            let member = bound.and_then(|b| b.member.as_deref());
             let local_name = name;
-            let member = self.bindings.get(name).and_then(|b| b.member.as_deref());
             let name = member.unwrap_or(name);
+            if let Some((to, c, reason, _, resolution)) = self.alias_edge(from, name, bound) {
+                add(to, c, reason, resolution);
+                continue;
+            }
             let bound_targets = targets
                 .into_iter()
                 .flatten()

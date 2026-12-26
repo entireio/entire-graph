@@ -317,12 +317,25 @@ impl<'a> Index<'a> {
         vue: &vue::Vue<'a>,
         modules: &modules::Modules<'a>,
         failures: &mut Vec<Diagnostic>,
+        scope_failures: &std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+        facts: &js_calls::FactsCache,
         bindings: impl Fn(&str) -> Option<&'b imports::Bindings<'b>>,
     ) -> Self {
         let type_imports = &modules.type_imports;
         let mut index = Self::default();
         index.cpp_externs(inv);
         let mut ambiguous = HashSet::new();
+        let without_const = std::cell::RefCell::new(HashSet::new());
+        let mut aliases = js_calls::BaseFacts {
+            aliases: js_calls::Aliases {
+                modules,
+                budget: inv.scope_timeout.as_ref(),
+                reported: scope_failures,
+                cache: facts,
+                without_const: &without_const,
+            },
+            bindings: HashMap::new(),
+        };
         let mut types: ByName<'a> = HashMap::new();
         let files = inv
             .files
@@ -526,6 +539,11 @@ impl<'a> Index<'a> {
                             s.file_path == from.file_path && s.relation_start() == line
                         })
                 });
+                // A JavaScript or TypeScript class's `extends` value that
+                // leads to a class through an import or a const alias. A
+                // class it decides wins over the type-import choice below,
+                // even a blocked one.
+                let aliased = aliases.base(file, from, &spelling, extends == Some(true), binding);
                 let choice = if let Some((module, member)) = &imported {
                     type_imports.python_type(
                         modules,
@@ -540,13 +558,14 @@ impl<'a> Index<'a> {
                 };
                 if matches!(choice, type_imports::Choice::Blocked)
                     && candidates.clone().next().is_some()
+                    && aliased.is_none()
                 {
                     continue;
                 }
                 let visible = kotlin
                     .then(|| type_imports.kotlin_type(file, from, &spelling, candidates.clone()))
                     .flatten();
-                let mut to = match visible {
+                let mut to = match aliased.map(Some).or(visible) {
                     Some(to) => to,
                     None => choice.or_else(|| {
                         candidates
