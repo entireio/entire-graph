@@ -74,7 +74,7 @@ pub(in crate::edges::full_calls) fn shadows(
                 range,
                 ty: ty.to_owned(),
                 source,
-                pointer: None,
+                rust: None,
             });
         }
     };

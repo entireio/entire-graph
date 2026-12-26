@@ -1538,6 +1538,138 @@ pub fn drifted() { Drift::make().bar(); }
     );
 }
 
+/// The value shapes a chained Rust call reads, each nested once in the
+/// next: the shape, the chained call `V.m()` and the let form
+/// `let x = V; x.m()`, for an ordinary method and for one a smart pointer
+/// answers itself, each written bare and in the arguments of a macro that
+/// evaluates them.
+fn rust_receiver_sweep() -> Vec<(String, String, String)> {
+    let bases = ["Held::new()", "Held {}", "Held::make()", "Held::shared()"];
+    let wraps: [fn(&str) -> String; 6] = [
+        |v| v.to_owned(),
+        |v| format!("&{v}"),
+        |v| format!("({v})"),
+        |v| format!("&({v})"),
+        |v| format!("(&{v})"),
+        |v| format!("dbg!({v})"),
+    ];
+    let mut pairs = Vec::new();
+    for base in bases {
+        for wrap in wraps {
+            let value = wrap(base);
+            for method in ["touch", "clone"] {
+                for evaluated in [false, true] {
+                    let call = |receiver: &str| {
+                        let call = format!("{receiver}.{method}()");
+                        if evaluated {
+                            format!("let _ = format!(\"{{:?}}\", {call});")
+                        } else {
+                            format!("{call};")
+                        }
+                    };
+                    let shape = format!(
+                        "{value}.{method}(){}",
+                        if evaluated { " in format!" } else { "" }
+                    );
+                    pairs.push((
+                        shape,
+                        call(&value),
+                        format!("let x = {value}; {}", call("x")),
+                    ));
+                }
+            }
+        }
+    }
+    pairs
+}
+
+/// The chained form and the let form give the same answer for the same
+/// value: the same target with the same kind of evidence, or no edge. The
+/// let form scores its evidence as a let binding does, the chained form as
+/// a declared receiver; the kind is the same.
+#[test]
+fn rust_chained_and_let_bound_forms_agree_on_every_value_shape() {
+    let pairs = rust_receiver_sweep();
+    let mut lib = String::from(
+        r#"use std::sync::Arc;
+#[derive(Debug)]
+pub struct Held {}
+impl Held {
+    pub fn new() -> Held { Held {} }
+    pub fn make() -> Self { Held {} }
+    pub fn shared() -> Arc<Self> { Arc::new(Held {}) }
+    pub fn touch(&self) {}
+    pub fn clone(&self) -> Held { Held {} }
+}
+"#,
+    );
+    for (i, (_, chained, bound)) in pairs.iter().enumerate() {
+        lib.push_str(&format!(
+            "pub fn chained_{i}() {{ {chained} }}\npub fn bound_{i}() {{ {bound} }}\n"
+        ));
+    }
+    let records = rust_call_records(&[("src/lib.rs", lib.as_bytes())]);
+    const TYPED: &[&str] = &[
+        "method call resolved from declared receiver type",
+        "method call resolved via inferred receiver type",
+        "method call resolved via assigned returned receiver type",
+    ];
+    // The calls of the pair's method: the target and the kind of
+    // evidence, a typed receiver whichever form typed it, or the reason.
+    let answer = |from: &str, method: &str| {
+        records
+            .iter()
+            .filter(|(f, to, _, _)| f == from && to.starts_with(&format!("Held.{method}@")))
+            .map(|(_, to, _, reason)| {
+                let kind = if TYPED.contains(&reason.as_str()) {
+                    "typed receiver"
+                } else {
+                    reason.as_str()
+                };
+                format!("{to} {kind}")
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut differ = Vec::new();
+    let mut bound = HashMap::new();
+    for (i, (shape, _, _)) in pairs.iter().enumerate() {
+        let method = if shape.contains(".touch()") {
+            "touch"
+        } else {
+            "clone"
+        };
+        let chained = answer(&format!("chained_{i}"), method);
+        let let_bound = answer(&format!("bound_{i}"), method);
+        if chained != let_bound {
+            differ.push(format!("{shape}: chained {chained:?}, let {let_bound:?}"));
+        }
+        bound.insert(shape.clone(), let_bound);
+    }
+    assert_eq!(pairs.len(), 96);
+    // `Arc` answers `clone` itself, so the tree decides neither form and
+    // both resolve as before it read them, each as its own pass did: the
+    // chained call has no pass for an associated call other than `new`,
+    // and the let form types `x` by its owner's name, as `Arc<Self>` names
+    // no type of the repository.
+    assert_eq!(
+        differ,
+        [
+            r#"Held::shared().clone(): chained [], let ["Held.clone@src/lib.rs:9 typed receiver"]"#,
+            r#"Held::shared().clone() in format!: chained [], let ["Held.clone@src/lib.rs:9 typed receiver"]"#,
+        ],
+    );
+    // Through `&` or parentheses, the pointee's methods bind its type and
+    // the pointer's own methods have no edge, chained or let-bound.
+    for shape in ["&Held::shared()", "(Held::shared())", "(&Held::shared())"] {
+        assert_eq!(
+            bound[&format!("{shape}.touch()")],
+            ["Held.touch@src/lib.rs:8 typed receiver"],
+            "{shape}"
+        );
+        assert!(bound[&format!("{shape}.clone()")].is_empty(), "{shape}");
+    }
+}
+
 #[test]
 fn cpp_references_and_out_of_line_members() {
     check(

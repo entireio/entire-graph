@@ -549,6 +549,8 @@ cases/rust-same-expression-receiver Rust binds a method call on a struct literal
 + Rust:src/answers.rs:function:shared_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
 + Rust:src/answers.rs:function:boxed_let -> Rust:src/answers.rs:method:Shared.touch type_inferred
 + Rust:src/answers.rs:function:boxed_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:referenced_let -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:referenced_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
 + Rust:src/answers.rs:function:counted_let -> Rust:src/answers.rs:method:Shared.touch type_inferred
 + Rust:src/answers.rs:function:counted_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
 + Rust:src/answers.rs:function:guarded -> Rust:src/answers.rs:method:Shared.check type_inferred

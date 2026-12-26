@@ -25,7 +25,7 @@ impl Engine {
     pub fn run(&self) {}
 }
 
-file "src/answers.rs" 1499
+file "src/answers.rs" 1638
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -127,6 +127,15 @@ pub fn outside_chain() {
 
 pub fn guarded(value: u8) -> bool {
     matches!(value, _ if Shared {}.check())
+}
+
+pub fn referenced_let() {
+    let x = &Shared::shared();
+    x.touch();
+}
+
+pub fn referenced_chain() {
+    (&Shared::shared()).touch();
 }
 
 file "src/bound.rs" 1428

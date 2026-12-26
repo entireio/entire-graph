@@ -261,9 +261,9 @@ repository are named, a prelude name, a name declared twice (as under
 cannot follow may supply. `extern crate a as b;` makes `b::` a path into `a`.
 A method a `Box`, `Rc`, `Arc` or `Pin` answers itself, such as `clone` on a
 function returning `Arc<Self>`, is Unknown, in the chained form and on a value
-bound with `let` alike; other methods on a value bound directly
-(`let x = Held::shared();`) stay Known, while one bound through `&` or
-parentheses is resolved as before for every method. `Self` in a
+bound with `let` alike, and is resolved as before; other methods on that
+value stay Known, whether it is bound directly (`let x = Held::shared();`) or
+through `&` or parentheses (`let x = &Held::shared();`). `Self` in a
 trait or in a function item nested in a body names nothing. A call inside a nested function
 item is attributed to that item only, not to the function around it.
 

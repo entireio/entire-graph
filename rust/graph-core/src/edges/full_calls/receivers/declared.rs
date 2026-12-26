@@ -680,19 +680,29 @@ impl<'a> Calls<'a> {
         }
     }
 
-    /// What the syntax tree tells of the type of the value the `let`
-    /// initializer starting at file offset `at` binds, for a call on it of
-    /// a method a smart pointer answers itself when `own`, read as
-    /// `rust_chains` reads a receiver built the same way. An initializer
-    /// the tree does not read so is `Unknown`.
-    fn rust_bound(&self, idx: &Index<'_>, at: usize, own: bool) -> Answer<'a> {
-        let Some(facts) = self.rust_facts(&self.source.path) else {
-            return Answer::Unknown;
+    /// How a call on the value the `let` initializer starting at file
+    /// offset `at` binds types it, read as `rust_chains` reads a receiver
+    /// built the same way: of an ordinary method, then of one a smart
+    /// pointer answers itself. A Known type is kept as its symbol's id, an
+    /// Outside value has no type; `None` where the tree cannot decide, or
+    /// does not read the initializer.
+    fn rust_bound(&self, idx: &Index<'_>, at: usize) -> [Option<(String, Source)>; 2] {
+        use crate::syntax::rust_receivers::Built;
+        let facts = self.rust_facts(&self.source.path);
+        let Some(bound) = facts.as_ref().and_then(|facts| facts.bound(at)) else {
+            return [None, None];
         };
-        match facts.bound(at) {
-            Some(bound) => self.rust_value(idx, &bound.ty, &bound.built, own),
-            None => Answer::Unknown,
-        }
+        let source = match bound.built {
+            Built::Literal => Source::Local,
+            Built::Call(_) | Built::Tried(_) => Source::Factory,
+        };
+        [false, true].map(
+            |own| match self.rust_value(idx, &bound.ty, &bound.built, own) {
+                Answer::Known(ty) => Some((ty.id.clone(), source)),
+                Answer::Outside => Some((String::new(), Source::Local)),
+                Answer::Unknown => None,
+            },
+        )
     }
 
     /// The type an associated function's signature names after `->`, found
@@ -900,6 +910,9 @@ impl<'a> Calls<'a> {
 
     // A let binding becomes visible only after its initializer. Delimiters
     // inside a struct literal or a call must not end the surrounding scope.
+    // A call on a binding takes the type a chained call on its initializer
+    // binds; where the syntax tree cannot decide that type, the binding
+    // reads as it did before the tree read it.
     fn rust_locals(
         &self,
         idx: &Index<'_>,
@@ -911,13 +924,20 @@ impl<'a> Calls<'a> {
         if !block.contains("let") {
             return;
         }
+        type Typed = Option<(String, Source)>;
         #[derive(Default)]
         struct Scope<'s> {
-            pending: Option<(&'s str, String, Source, Option<(String, Source)>)>,
+            pending: Option<(&'s str, [Typed; 2], Typed)>,
             active: Vec<(&'s str, usize)>,
         }
         let mut scopes = vec![Scope::default()];
+        // The names whose bindings a call reads, and among them those the
+        // name scan types, as it did before the tree read them.
         let mut tracked = HashSet::new();
+        let mut scanned = HashSet::new();
+        // Each binding: its name, its shadow, the tree's two answers and
+        // the name scan's type, when the scan types it.
+        let mut lets = Vec::new();
         let ctor =
             re!(r"^((?:\w+\s*::\s*)*)([A-Z]\w*)\s*(?:::\s*(\w+)(?:\s*::\s*<[^>\n]*>)?\s*\(|\{)");
         let returns = idx.returns.get(from.file_path.as_str());
@@ -927,86 +947,51 @@ impl<'a> Calls<'a> {
             let token = c.get(0).unwrap();
             if let Some(name) = c.get(1) {
                 let name = name.as_str();
-                let mut ty = String::new();
-                let mut source = Source::Local;
                 let value = &block[token.end()..];
-                let at = offset + token.end();
-                // A smart pointer answers some methods itself, ahead of its
-                // pointee: for a call of one, a value the tree reads as its
-                // pointee may be Unknown, and is then typed as before.
-                let own = self.rust_bound(idx, at, true);
-                let mut pointer = None;
-                if let Some(init) = ctor.captures(value) {
-                    tracked.insert(name);
-                    // A type the tree cannot decide: the owner and its
-                    // signature by name, as before the tree read it.
-                    let unknown = || {
-                        if let Some(method) = init.get(3) {
-                            if let Some(ret) = self
-                                .nearest(idx, from, &init[2], None)
-                                .and_then(|t| self.rust_signature_return(idx, t, method.as_str()))
-                            {
-                                return (ret.name.clone(), Source::Factory);
-                            }
-                            (init[2].to_owned(), Source::Local)
-                        } else if !rust_variant_prefix(&init[1]) {
-                            (init[2].to_owned(), Source::Local)
-                        } else {
-                            (String::new(), Source::Local)
+                // The name scan: the owner and its signature by name.
+                let scan = if let Some(init) = ctor.captures(value) {
+                    Some(if let Some(method) = init.get(3) {
+                        match self
+                            .nearest(idx, from, &init[2], None)
+                            .and_then(|t| self.rust_signature_return(idx, t, method.as_str()))
+                        {
+                            Some(ret) => (ret.name.clone(), Source::Factory),
+                            None => (init[2].to_owned(), Source::Local),
                         }
-                    };
-                    match self.rust_bound(idx, at, false) {
-                        // The type the chain built the same way binds,
-                        // kept as its symbol's id.
-                        Answer::Known(resolved) => {
-                            ty = resolved.id.clone();
-                            if init.get(3).is_some() {
-                                source = Source::Factory;
-                            }
-                            if matches!(own, Answer::Unknown) {
-                                pointer = Some(unknown());
-                            }
-                        }
-                        // Certainly no type of this repository: none.
-                        Answer::Outside => {
-                            if matches!(own, Answer::Unknown) {
-                                pointer = Some(unknown());
-                            }
-                        }
-                        Answer::Unknown => (ty, source) = unknown(),
-                    }
-                } else if let (answer @ (Answer::Known(_) | Answer::Outside), false) = (
-                    self.rust_bound(idx, at, false),
-                    matches!(own, Answer::Unknown),
-                ) {
-                    // A value the tree reads through `&` or parentheses,
-                    // as the chained form reads its receiver. One a smart
-                    // pointer's own methods leave Unknown is read as before.
-                    tracked.insert(name);
-                    if let Answer::Known(resolved) = answer {
-                        ty = resolved.id.clone();
-                    }
-                } else if let Some(ret) = returns.and_then(|types| {
-                    let factory = re!(r"^([a-z_]\w*)\s*\(").captures(value)?;
-                    types.get(&factory[1])?.first()
-                }) {
-                    tracked.insert(name);
-                    ty = ret.clone();
-                    source = Source::Factory;
+                    } else if !rust_variant_prefix(&init[1]) {
+                        (init[2].to_owned(), Source::Local)
+                    } else {
+                        (String::new(), Source::Local)
+                    })
+                } else {
+                    returns
+                        .and_then(|types| {
+                            let factory = re!(r"^([a-z_]\w*)\s*\(").captures(value)?;
+                            types.get(&factory[1])?.first()
+                        })
+                        .map(|ret| (ret.clone(), Source::Factory))
+                };
+                let tree = self.rust_bound(idx, offset + token.end());
+                if scan.is_some() {
+                    scanned.insert(name);
                 }
-                scopes.last_mut().unwrap().pending = Some((name, ty, source, pointer));
+                if scan.is_some() || tree.iter().any(Option::is_some) {
+                    tracked.insert(name);
+                }
+                scopes.last_mut().unwrap().pending = Some((name, tree, scan));
             } else if matches!(token.as_str(), "{" | "(" | "[") {
                 scopes.push(Scope::default());
             } else if token.as_str() == ";" {
                 let scope = scopes.last_mut().unwrap();
-                if let Some((name, ty, source, pointer)) = scope.pending.take() {
+                if let Some((name, tree, scan)) = scope.pending.take() {
                     let entries = vars.shadows.entry(name.to_owned()).or_default();
                     scope.active.push((name, entries.len()));
+                    lets.push((name, entries.len(), tree, scan));
                     entries.push(variables::Shadow {
                         range: token.end()..block.len(),
-                        ty,
-                        source,
-                        pointer,
+                        ty: String::new(),
+                        source: Source::Local,
+                        rust: None,
                     });
                 }
             } else if scopes.len() > 1 {
@@ -1015,14 +1000,29 @@ impl<'a> Calls<'a> {
                 }
             }
         }
-        // Other kinds of assignments keep their existing inference. Restore
-        // parameters hidden by the file-wide assignment scan outside a let.
+        // What the tree cannot decide reads as before: the name scan's type,
+        // no type for a binding of a name it types elsewhere, or else the
+        // file-wide assignment scan's type, as for a name never tracked.
+        for (name, index, tree, scan) in lets {
+            let before = scan.or_else(|| {
+                scanned
+                    .contains(name)
+                    .then(|| (String::new(), Source::Local))
+            });
+            let rust = tree.map(|answer| answer.or_else(|| before.clone()));
+            let shadow = &mut vars.shadows.get_mut(name).unwrap()[index];
+            (shadow.ty, shadow.source) = rust[0].clone().unwrap_or((String::new(), Source::Local));
+            shadow.rust = Some(rust);
+        }
         vars.shadows
             .retain(|name, _| tracked.contains(name.as_str()));
-        if !tracked.is_empty() {
+        // Restore parameters hidden by the file-wide assignment scan outside
+        // a let, for the names the name scan types; any other name keeps
+        // the file-wide type it read before.
+        if !scanned.is_empty() {
             let mut parameters = variables::Types::new();
             variables::parameter_types(&from.signature, &mut parameters);
-            for name in tracked {
+            for name in scanned {
                 vars.methods.remove(name);
                 if let Some(param) = parameters.remove(name) {
                     vars.methods.insert(name.to_owned(), param);
@@ -1102,7 +1102,7 @@ impl<'a> Calls<'a> {
                                 range: p.range.start - offset..p.range.end - offset,
                                 ty: ty.split_whitespace().collect(),
                                 source: Source::Parameter,
-                                pointer: None,
+                                rust: None,
                             });
                     }
                 }
@@ -1288,7 +1288,7 @@ impl<'a> Calls<'a> {
                                     range: range.start..visible,
                                     ty: String::new(),
                                     source: Source::Local,
-                                    pointer: None,
+                                    rust: None,
                                 });
                             }
                             shadows.push(variables::Shadow {
@@ -1304,7 +1304,7 @@ impl<'a> Calls<'a> {
                                     _ => entry.ty.clone(),
                                 },
                                 source: Source::Local,
-                                pointer: None,
+                                rust: None,
                             });
                         }
                     }
