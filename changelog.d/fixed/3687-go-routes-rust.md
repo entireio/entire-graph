@@ -1,0 +1,24 @@
+Go HTTP route extraction in the default Rust engine now matches the Go
+fallback's scoping, rewriting, router-field, and parameter rules. Function
+parameters, closure parameters, range variables, and reassigned package
+variables no longer resolve route paths or prefixes through a package constant
+of the same name; where a value is unknown, no route is emitted. Routes are
+suppressed when `http.StripPrefix` applies through router `Use` closures,
+local middleware variables, middleware functions or factories, or same-file
+helper functions (including transitive helpers), and when routers, groups, or
+middleware variables used in `Use` are rewritten or escape inside a closure.
+
+Struct-field routers (including `*chi.Mux`, `*echo.Echo`, `*gin.Engine`,
+`*fiber.App`, `*mux.Router`, `*httprouter.Router`, and fields assigned from
+constructors such as `mux.NewRouter()`) now support route extraction as well
+as `http.StripPrefix`, `Mount`, and `Use` suppression, while excluding
+non-router, ambiguous, or group-assigned fields and undeclared package
+selectors. Root router parameters including `*fiber.App` and `*chi.Mux`
+(emitted with `ROUTE_PREFIX_UNRESOLVED`, confidence 0.66 or 0.5, resolution
+`pattern`) as well as `*gin.Engine`, `*echo.Echo`, and `*httprouter.Router`
+are supported, with same-file caller taint propagation (for example, passing
+`app.Group("/api")` omits the parameter's routes). Returning a local
+`http.ServeMux` directly now omits its routes, matching `chi` and `fiber`.
+
+Go identity revision rises from 4 to 5, so cached Go graphs are rebuilt once
+with the corrected routes.

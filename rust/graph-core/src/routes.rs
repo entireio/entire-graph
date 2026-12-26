@@ -1,10 +1,7 @@
 // Route registrations precede the per-symbol literal scan. The scan must
 // ignore registration arguments even when no local handler can be named.
 use super::{tree_sitter_go, ts_node_start_point, ts_tree_root_node, Node, Parser};
-use crate::{
-    edges::routes::{constants, expression},
-    model::*,
-};
+use crate::model::*;
 use regex::Regex;
 use std::{
     collections::{HashMap, HashSet},
@@ -137,38 +134,64 @@ fn mux_path(pattern: &str) -> Option<&str> {
 
 // Store bindings in declaration order. Each expires at the lexical scope's
 // closing byte, including loop initializers, cases, and callback parameters.
+struct RouterBinding<'a> {
+    name: &'a str,
+    end: usize,
+    prefix: Option<String>,
+    unplaced: bool,
+    is_http: bool,
+    decl_start: usize,
+}
+
 #[derive(Default)]
 struct Routers<'a> {
-    bindings: Vec<(&'a str, usize, Option<String>)>,
+    bindings: Vec<RouterBinding<'a>>,
 }
 
 impl<'a> Routers<'a> {
     fn expire(&mut self, offset: usize) {
-        while self
-            .bindings
-            .last()
-            .is_some_and(|(_, end, _)| *end <= offset)
-        {
+        while self.bindings.last().is_some_and(|b| b.end <= offset) {
             self.bindings.pop();
         }
     }
 
-    fn prefix(&self, receiver: &str) -> Option<&str> {
-        self.bindings
-            .iter()
-            .rev()
-            .find(|(name, _, _)| *name == receiver)
-            .map_or(Some(""), |(_, _, path)| path.as_deref())
+    fn lookup(&self, receiver: &str) -> Option<&RouterBinding<'a>> {
+        self.bindings.iter().rev().find(|b| b.name == receiver)
+    }
+
+    fn prefix(&self, receiver: &str) -> Option<(&str, bool, bool, usize)> {
+        let b = self.lookup(receiver)?;
+        Some((b.prefix.as_deref()?, b.unplaced, b.is_http, b.decl_start))
+    }
+
+    fn push_binding(
+        &mut self,
+        name: &'a str,
+        end: usize,
+        prefix: Option<String>,
+        unplaced: bool,
+        is_http: bool,
+        decl_start: usize,
+    ) {
+        self.bindings.push(RouterBinding {
+            name,
+            end,
+            prefix,
+            unplaced,
+            is_http,
+            decl_start,
+        });
     }
 
     fn group(
         &self,
-        receiver: &str,
-        arg: &str,
-        values: &crate::edges::routes::Values,
+        parent: &str,
+        arg: Node,
+        src: &str,
+        locals: &[(&str, usize, Option<String>)],
+        pkg_consts: &HashMap<&str, String>,
     ) -> Option<String> {
-        let parent = self.prefix(receiver)?;
-        let prefix = expression(arg, values)?;
+        let prefix = go_placement::eval_go_string(arg, src, locals, pkg_consts)?;
         if !prefix.starts_with('/') || parent.len() + prefix.len() > 2048 {
             return None;
         }
@@ -199,6 +222,25 @@ fn mux_escapes(scope: Node, src: &str, name: &str, declaration_end: usize) -> bo
     false
 }
 
+// Extract `(receiver, first_arg)` from a `<receiver>.Group(<arg>, ...)` call.
+fn group_call_parts(node: Node, src: &str) -> Option<(Node, Node)> {
+    let node = go_placement::unparen(node);
+    if node.ty() != b"call_expression" {
+        return None;
+    }
+    let fun = go_placement::unparen(node.field(b"function")?);
+    if fun.ty() != b"selector_expression" {
+        return None;
+    }
+    let sel = fun.field(b"field")?;
+    if &src[sel.start()..sel.end()] != "Group" {
+        return None;
+    }
+    let recv = go_placement::unparen(fun.field(b"operand")?);
+    let first = go_placement::call_args(node).into_iter().next()?;
+    Some((recv, first))
+}
+
 fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Vec<Relation>) {
     let Ok(src) = std::str::from_utf8(&f.content) else {
         return;
@@ -217,33 +259,86 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
     }
     let mut pending = vec![(unsafe { ts_tree_root_node(tree.0) }, src.len(), 0usize)];
     let mut routers = Routers::default();
+    let mut locals: Vec<(&str, usize, Option<String>)> = Vec::new();
     let mut budget = (1usize << 21) + 64 * src.len();
     let named_start = named.len();
     let mut spans = Vec::new();
     let mut candidates = Vec::new();
     let text = |n: Node| &src[n.start()..n.end()];
-    let mut values = None;
     let mut roots = HashSet::new();
     let mut placed_roots = HashSet::new();
     let mut unknown = HashSet::new();
-    let mut scope = src;
     let mut scope_node = pending[0].0;
     let mut function_name = "";
     let malformed = scope_node.has_error();
-    let placements = go_placement::Placements::collect(scope_node, src, &mut values);
-    let mut fields = HashSet::new();
+    let placements = go_placement::Placements::collect(scope_node, src);
     let mut not_routers = HashSet::new();
     let mut clients = HashSet::new();
     for c in re!(r"\bvar\s+([A-Za-z_]\w*)\s*(?:=\s*&?|\*)?http\.Client\b").captures_iter(src) {
         clients.insert(c.get(1).unwrap().as_str());
     }
+    let mut deferred_locals: Vec<(usize, &str, usize, Option<String>)> = Vec::new();
+    let mut deferred_routers: Vec<(usize, &str, usize, Option<String>, bool, bool, usize)> =
+        Vec::new();
+    let mut deferred_unknowns: Vec<(usize, &str, bool)> = Vec::new();
+    let mut deferred_roots: Vec<(usize, &str, bool)> = Vec::new();
     while let Some((n, mut end, mut depth)) = pending.pop() {
         routers.expire(n.start());
+        while locals.last().is_some_and(|(_, e, _)| *e <= n.start()) {
+            locals.pop();
+        }
+        // Apply bindings declared by short_var_declaration / var_spec / const_spec
+        // once traversal advances past the declaration's RHS.
+        while deferred_locals
+            .last()
+            .is_some_and(|(at, _, _, _)| n.start() >= *at)
+        {
+            if let Some((_, name, bend, val)) = deferred_locals.pop() {
+                locals.push((name, bend, val));
+            }
+        }
+        while deferred_routers
+            .last()
+            .is_some_and(|(at, _, _, _, _, _, _)| n.start() >= *at)
+        {
+            if let Some((_, name, bend, prefix, unplaced, is_http, decl_start)) =
+                deferred_routers.pop()
+            {
+                routers.push_binding(name, bend, prefix, unplaced, is_http, decl_start);
+            }
+        }
+        while deferred_unknowns
+            .last()
+            .is_some_and(|(at, _, _)| n.start() >= *at)
+        {
+            if let Some((_, name, add)) = deferred_unknowns.pop() {
+                if add {
+                    unknown.insert(name);
+                } else {
+                    unknown.remove(name);
+                }
+            }
+        }
+        while deferred_roots
+            .last()
+            .is_some_and(|(at, _, _)| n.start() >= *at)
+        {
+            if let Some((_, name, add)) = deferred_roots.pop() {
+                if add {
+                    roots.insert(name);
+                } else {
+                    roots.remove(name);
+                }
+            }
+        }
         if matches!(
             n.ty(),
             b"block"
                 | b"if_statement"
                 | b"for_statement"
+                | b"expression_switch_statement"
+                | b"type_switch_statement"
+                | b"select_statement"
                 | b"communication_case"
                 | b"expression_case"
                 | b"func_literal"
@@ -287,111 +382,413 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                 placed_roots.clear();
                 not_routers.clear();
                 routers.bindings.clear();
+                locals.clear();
+                deferred_locals.clear();
+                deferred_routers.clear();
+                deferred_unknowns.clear();
+                deferred_roots.clear();
                 unknown.clear();
-                scope = text(n);
                 scope_node = n;
                 function_name = n.field(b"name").map(text).unwrap_or("");
             }
-            b"field_declaration" => {
-                if let (Some(name), Some(t)) = (n.field(b"name"), n.field(b"type")) {
-                    if text(t).ends_with("http.ServeMux") {
-                        fields.insert(text(name));
+            b"var_spec" => {
+                let names = {
+                    let value_start = n.field(b"value").map_or(n.end(), |v| v.start());
+                    let type_start = n.field(b"type").map_or(value_start, |t| t.start());
+                    n.children()
+                        .into_iter()
+                        .filter(|c| {
+                            c.ty() == b"identifier"
+                                && c.start() < type_start
+                                && c.start() < value_start
+                        })
+                        .collect::<Vec<_>>()
+                };
+                if !function_name.is_empty() {
+                    for id in names {
+                        deferred_locals.push((n.end(), text(id), end, None));
+                    }
+                }
+            }
+            b"const_spec" => {
+                if !function_name.is_empty() {
+                    let value_start = n.field(b"value").map_or(n.end(), |v| v.start());
+                    let type_start = n.field(b"type").map_or(value_start, |t| t.start());
+                    let names = n
+                        .children()
+                        .into_iter()
+                        .filter(|c| {
+                            c.ty() == b"identifier"
+                                && c.start() < type_start
+                                && c.start() < value_start
+                        })
+                        .collect::<Vec<_>>();
+                    let vals = n
+                        .field(b"value")
+                        .map(go_placement::list_items)
+                        .unwrap_or_default();
+                    for (i, id) in names.iter().enumerate() {
+                        let val = vals
+                            .get(i)
+                            .filter(|_| names.len() == vals.len())
+                            .and_then(|v| {
+                                go_placement::eval_go_string(
+                                    *v,
+                                    src,
+                                    &locals,
+                                    &placements.pkg_consts,
+                                )
+                            });
+                        deferred_locals.push((n.end(), text(*id), end, val));
+                    }
+                }
+            }
+            b"range_clause" => {
+                if n.children().iter().any(|c| c.ty() == b":=") {
+                    if let Some(left) = n.field(b"left") {
+                        for item in go_placement::list_items(left) {
+                            let item = go_placement::unparen(item);
+                            if item.ty() == b"identifier" {
+                                locals.push((text(item), end, None));
+                            }
+                        }
+                    }
+                }
+            }
+            b"type_switch_guard" => {
+                if let Some(alias) = n.field(b"alias") {
+                    locals.push((text(alias), end, None));
+                }
+            }
+            b"receive_statement" => {
+                if n.children().iter().any(|c| c.ty() == b":=") {
+                    if let Some(left) = n.field(b"left") {
+                        for item in go_placement::list_items(left) {
+                            if item.ty() == b"identifier" {
+                                locals.push((text(item), end, None));
+                            }
+                        }
                     }
                 }
             }
             b"short_var_declaration" | b"assignment_statement" => {
-                if let (Some(left), Some(right)) = (n.field(b"left"), n.field(b"right")) {
-                    placed_roots.remove(text(left));
-                    let rhs = text(right);
+                let is_short = n.ty() == b"short_var_declaration";
+                let lhs = n
+                    .field(b"left")
+                    .map(go_placement::list_items)
+                    .unwrap_or_default();
+                let rhs = n
+                    .field(b"right")
+                    .map(go_placement::list_items)
+                    .unwrap_or_default();
+                let is_local_declared = |id: &str| locals.iter().any(|(l, _, _)| *l == id);
+                let is_shadowed = is_local_declared;
+                if lhs.len() == 1 && rhs.len() == 1 {
+                    let left = go_placement::unparen(lhs[0]);
+                    let right = go_placement::unparen(rhs[0]);
                     let name = text(left);
+                    let decl_start = if is_short {
+                        left.start()
+                    } else {
+                        routers.lookup(name).map_or(left.start(), |b| b.decl_start)
+                    };
+                    placed_roots.remove(name);
                     not_routers.remove(name);
-                    if let Some((receiver, arg)) =
-                        rhs.strip_suffix(')').and_then(|s| s.split_once(".Group("))
-                    {
-                        let prefix = routers.group(
-                            receiver,
-                            arg.split(',').next().unwrap_or(""),
-                            values.get_or_insert_with(|| constants(src)),
-                        );
-                        routers.bindings.push((name, end, prefix));
-                        unknown.remove(name);
-                    } else if matches!(
-                        rhs,
-                        "chi.NewRouter()"
-                            | "chi.NewMux()"
-                            | "gin.New()"
-                            | "gin.Default()"
-                            | "echo.New()"
-                            | "fiber.New()"
-                    ) {
-                        // A returned mountable router can be served under a prefix
-                        // invisible in this file. Omit its bare paths.
-                        let opaque = (rhs.starts_with("chi.") || rhs.starts_with("fiber."))
-                            && scope.lines().any(|line| {
-                                line.trim()
-                                    .strip_prefix("return ")
-                                    .is_some_and(|v| v.trim() == name)
-                            });
-                        routers.bindings.push((
-                            name,
-                            end,
-                            if opaque {
+                    if is_short && left.ty() == b"identifier" {
+                        deferred_locals.push((n.end(), name, end, None));
+                    }
+                    let apply_at = if is_short { n.end() } else { n.start() };
+                    // Case 1: <recv>.Group(<arg>)
+                    if let Some((grp_recv, grp_arg)) = group_call_parts(right, src) {
+                        let parent_info = if grp_recv.ty() == b"identifier" {
+                            routers
+                                .prefix(text(grp_recv))
+                                .filter(|&(_, _, _, ds)| !placements.rewritten_decls.contains(&ds))
+                                .map(|(p, unp, ih, _)| (p, unp, ih))
+                        } else if let Some((field, fw)) = go_placement::field_router(
+                            grp_recv,
+                            src,
+                            &placements.router_fields,
+                            is_local_declared,
+                        ) {
+                            if placements.hidden_fields.contains(field) {
                                 None
                             } else {
-                                placements.mounted_path((function_name, name))
-                            },
-                        ));
-                        unknown.remove(name);
-                    } else if rhs.starts_with("http.NewServeMux(")
-                        || rhs.starts_with("&http.ServeMux{")
-                    {
-                        roots.insert(text(left));
-                        unknown.remove(text(left));
-                        // Local usage confined to selector calls cannot pass
-                        // the mux to another owner that might prepend a path.
+                                Some(("", true, fw == "http"))
+                            }
+                        } else {
+                            None
+                        };
+                        let (prefix, unplaced, is_http) = match parent_info {
+                            Some((parent, unp, ih)) => (
+                                routers.group(
+                                    parent,
+                                    grp_arg,
+                                    src,
+                                    &locals,
+                                    &placements.pkg_consts,
+                                ),
+                                unp,
+                                ih,
+                            ),
+                            None => (None, false, false),
+                        };
+                        if is_short {
+                            deferred_routers
+                                .push((apply_at, name, end, prefix, unplaced, is_http, decl_start));
+                            deferred_unknowns.push((apply_at, name, false));
+                        } else {
+                            routers.push_binding(name, end, prefix, unplaced, is_http, decl_start);
+                            unknown.remove(name);
+                        }
+                    } else if let Some((fw, mountable)) = go_placement::constructor_framework(
+                        right,
+                        src,
+                        &placements.imports,
+                        is_shadowed,
+                    ) {
                         let key = (function_name, name);
-                        if placements.served.contains(&key)
-                            || !mux_escapes(scope_node, src, name, n.end())
-                        {
-                            placed_roots.insert(name);
+                        if fw == "http" {
+                            if is_short {
+                                deferred_roots.push((apply_at, name, true));
+                                deferred_unknowns.push((
+                                    apply_at,
+                                    name,
+                                    placements.hidden.contains(&key),
+                                ));
+                            } else {
+                                roots.insert(name);
+                                unknown.remove(name);
+                                if placements.hidden.contains(&key) {
+                                    unknown.insert(name);
+                                }
+                            }
+                            if !placements.hidden.contains(&key)
+                                && (placements.served.contains(&key)
+                                    || !mux_escapes(scope_node, src, name, n.end()))
+                            {
+                                placed_roots.insert(name);
+                            }
+                        } else {
+                            // A mountable router that escapes to return or Mount/StripPrefix
+                            // gets its placement from Placements::collect.
+                            let _ = mountable;
+                            let prefix = placements.mounted_path(key);
+                            if is_short {
+                                deferred_routers
+                                    .push((apply_at, name, end, prefix, false, false, decl_start));
+                                deferred_unknowns.push((apply_at, name, false));
+                            } else {
+                                routers.push_binding(name, end, prefix, false, false, decl_start);
+                                unknown.remove(name);
+                            }
                         }
-                        if placements.hidden.contains(&key) {
-                            unknown.insert(name);
+                    } else if right.ty() == b"selector_expression" {
+                        // Alias of a struct-field router, e.g. `r := s.router`.
+                        if let Some((field, fw)) = go_placement::field_router(
+                            right,
+                            src,
+                            &placements.router_fields,
+                            is_local_declared,
+                        ) {
+                            let prefix =
+                                (!placements.hidden_fields.contains(field)).then(|| String::new());
+                            let is_http = fw == "http";
+                            if is_short {
+                                deferred_routers
+                                    .push((apply_at, name, end, prefix, true, is_http, decl_start));
+                                deferred_unknowns.push((apply_at, name, false));
+                                if is_http {
+                                    deferred_roots.push((apply_at, name, true));
+                                }
+                            } else {
+                                routers.push_binding(name, end, prefix, true, is_http, decl_start);
+                                unknown.remove(name);
+                                if is_http {
+                                    roots.insert(name);
+                                }
+                            }
+                        } else {
+                            if is_short {
+                                deferred_unknowns.push((apply_at, name, true));
+                                deferred_roots.push((apply_at, name, false));
+                            } else {
+                                unknown.insert(name);
+                                roots.remove(name);
+                            }
                         }
-                    } else if re!(r"^&?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\{").is_match(rhs) {
+                    } else if right.ty() == b"identifier" {
+                        // Alias of a local router/group variable, e.g. `alias := api`.
+                        if let Some(src_b) = routers.lookup(text(right)) {
+                            let key = (function_name, name);
+                            let mut prefix = src_b.prefix.clone();
+                            let unplaced = src_b.unplaced;
+                            let is_http = src_b.is_http;
+                            if placements.hidden.contains(&key)
+                                || placements.rewritten_decls.contains(&src_b.decl_start)
+                            {
+                                prefix = None;
+                            } else if let Some(mounted) = placements.mounted_path(key) {
+                                if !mounted.is_empty() {
+                                    prefix = Some(mounted);
+                                }
+                            }
+                            if is_short {
+                                deferred_routers.push((
+                                    apply_at, name, end, prefix, unplaced, is_http, decl_start,
+                                ));
+                                deferred_unknowns.push((apply_at, name, false));
+                            } else {
+                                routers
+                                    .push_binding(name, end, prefix, unplaced, is_http, decl_start);
+                                unknown.remove(name);
+                            }
+                        } else {
+                            if is_short {
+                                deferred_unknowns.push((apply_at, name, true));
+                                deferred_roots.push((apply_at, name, false));
+                            } else {
+                                unknown.insert(name);
+                                roots.remove(name);
+                            }
+                        }
+                    } else if re!(r"^&?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?\{").is_match(text(right)) {
                         not_routers.insert(name);
                     } else if text(right).contains('(') {
-                        unknown.insert(text(left));
-                        roots.remove(text(left));
+                        if is_short {
+                            deferred_unknowns.push((apply_at, name, true));
+                            deferred_roots.push((apply_at, name, false));
+                        } else {
+                            unknown.insert(name);
+                            roots.remove(name);
+                        }
+                    }
+                } else {
+                    for item in lhs {
+                        let item = go_placement::unparen(item);
+                        if item.ty() == b"identifier" {
+                            let name = text(item);
+                            if is_short {
+                                deferred_locals.push((n.end(), name, end, None));
+                                deferred_unknowns.push((n.end(), name, true));
+                                deferred_roots.push((n.end(), name, false));
+                            } else {
+                                unknown.insert(name);
+                                roots.remove(name);
+                            }
+                        }
                     }
                 }
             }
             b"parameter_declaration" => {
-                if let (Some(name), Some(t)) = (n.field(b"name"), n.field(b"type")) {
-                    if text(t).ends_with("http.ServeMux") {
-                        let key = (function_name, text(name));
-                        if placements.hidden.contains(&key)
-                            || n.start()
-                                >= scope_node
-                                    .field(b"body")
-                                    .map_or(scope_node.end(), |b| b.start())
+                if let Some(t) = n.field(b"type") {
+                    let names = go_placement::param_names(n, src);
+                    let in_body = n.start()
+                        >= scope_node
+                            .field(b"body")
+                            .map_or(scope_node.end(), |b| b.start());
+                    let in_receiver = scope_node
+                        .field(b"receiver")
+                        .is_some_and(|r| n.start() >= r.start() && n.end() <= r.end());
+                    for pname in names {
+                        if pname == "_" {
+                            continue;
+                        }
+                        locals.push((pname, end, None));
+                        if in_body {
+                            // func_literal parameter: preserve Route/Group binding
+                            // pushed at the enclosing call, otherwise shadow locally.
+                            if !routers
+                                .lookup(pname)
+                                .is_some_and(|b| b.decl_start == n.start())
+                            {
+                                routers.push_binding(pname, end, None, false, false, n.start());
+                            }
+                            continue;
+                        }
+                        if in_receiver {
+                            continue;
+                        }
+                        if let Some((fw, type_unplaced)) =
+                            go_placement::param_root_type(t, src, &placements.imports)
                         {
-                            unknown.insert(text(name));
+                            let key = (function_name, pname);
+                            if fw == "http" {
+                                if placements.hidden.contains(&key) {
+                                    unknown.insert(pname);
+                                } else {
+                                    roots.insert(pname);
+                                    if placements.served.contains(&key) {
+                                        placed_roots.insert(pname);
+                                    }
+                                }
+                            } else {
+                                let prefix =
+                                    (!placements.hidden.contains(&key)).then(|| String::new());
+                                let unplaced =
+                                    type_unplaced || placements.unplaced_params.contains(&key);
+                                routers.push_binding(
+                                    pname,
+                                    end,
+                                    prefix,
+                                    unplaced,
+                                    false,
+                                    n.start(),
+                                );
+                                unknown.remove(pname);
+                            }
+                        } else if matches!(
+                            text(t),
+                            "*gin.Context" | "*fiber.Ctx" | "*echo.Context" | "*http.Client"
+                        ) {
+                            not_routers.insert(pname);
+                        } else if (text(t).contains('.') || text(t).contains("Group"))
+                            && !routers.bindings.iter().any(|b| b.name == pname)
+                        {
+                            unknown.insert(pname);
                         } else {
-                            roots.insert(text(name));
-                            if placements.served.contains(&key) {
-                                placed_roots.insert(text(name));
+                            let bare = text(t).trim_start_matches('*');
+                            let is_builtin = matches!(
+                                bare,
+                                "string"
+                                    | "bool"
+                                    | "error"
+                                    | "any"
+                                    | "byte"
+                                    | "rune"
+                                    | "int"
+                                    | "int8"
+                                    | "int16"
+                                    | "int32"
+                                    | "int64"
+                                    | "uint"
+                                    | "uint8"
+                                    | "uint16"
+                                    | "uint32"
+                                    | "uint64"
+                                    | "uintptr"
+                                    | "float32"
+                                    | "float64"
+                                    | "complex64"
+                                    | "complex128"
+                            );
+                            if !is_builtin
+                                && !bare.is_empty()
+                                && !bare.contains(['.', '[', '(', '{', ' '])
+                                && !routers.bindings.iter().any(|b| b.name == pname)
+                            {
+                                // Unqualified local parameter type (e.g. *Router, *Echo):
+                                // keep the long-standing root heuristic.
+                                routers.push_binding(
+                                    pname,
+                                    end,
+                                    Some(String::new()),
+                                    false,
+                                    false,
+                                    n.start(),
+                                );
                             }
                         }
-                    } else if matches!(text(t), "*gin.Context" | "*fiber.Ctx" | "*http.Client") {
-                        not_routers.insert(text(name));
-                    } else if (text(t).contains('.') || text(t).contains("Group"))
-                        && !routers
-                            .bindings
-                            .iter()
-                            .any(|(key, _, _)| *key == text(name))
-                    {
-                        unknown.insert(text(name));
                     }
                 }
             }
@@ -411,6 +808,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             .filter(|n| n.ty() != b"comment")
             .collect();
         let Some(&first) = args.first() else { continue };
+        let is_local_declared = |id: &str| locals.iter().any(|(l, _, _)| *l == id);
         if matches!(
             method,
             "Group" | "Route" | "Mount" | "PathPrefix" | "StripPrefix"
@@ -419,22 +817,66 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                 spans.push((first.start(), first.end()));
             }
             if matches!(method, "Route" | "Group") {
-                if let Some(closure) = args.last().filter(|n| n.ty() == b"func_literal") {
+                if let Some(closure) = args.iter().copied().find(|n| n.ty() == b"func_literal") {
                     if let Some(param) = closure
                         .field(b"parameters")
                         .and_then(|p| p.children().first().copied())
-                        .and_then(|p| p.field(b"name"))
+                        .and_then(|p| {
+                            go_placement::param_names(p, src)
+                                .into_iter()
+                                .next()
+                                .map(|pname| (pname, p.start()))
+                        })
                     {
-                        let prefix = if first.ty() == b"func_literal" {
-                            routers.prefix(recv).map(str::to_owned)
+                        let recv_node = (fun.ty() == b"selector_expression")
+                            .then(|| fun.field(b"operand"))
+                            .flatten()
+                            .map(go_placement::unparen);
+                        let (parent, unplaced, is_http) = if let Some(rn) = recv_node {
+                            if rn.ty() == b"identifier" {
+                                match routers.prefix(text(rn)) {
+                                    Some((p, unp, ih, ds))
+                                        if !placements.rewritten_decls.contains(&ds)
+                                            && !placements
+                                                .hidden
+                                                .contains(&(function_name, text(rn))) =>
+                                    {
+                                        (Some(p), unp, ih)
+                                    }
+                                    _ => (None, false, false),
+                                }
+                            } else if let Some((field, fw)) = go_placement::field_router(
+                                rn,
+                                src,
+                                &placements.router_fields,
+                                is_local_declared,
+                            ) {
+                                if placements.hidden_fields.contains(field) {
+                                    (None, false, false)
+                                } else {
+                                    (Some(""), true, fw == "http")
+                                }
+                            } else {
+                                (None, false, false)
+                            }
                         } else {
-                            routers.group(
-                                recv,
-                                text(first),
-                                values.get_or_insert_with(|| constants(src)),
-                            )
+                            (None, false, false)
                         };
-                        routers.bindings.push((text(param), closure.end(), prefix));
+                        let prefix = parent.and_then(|p| {
+                            if first.ty() == b"func_literal" {
+                                Some(p.to_owned())
+                            } else {
+                                routers.group(p, first, src, &locals, &placements.pkg_consts)
+                            }
+                        });
+                        routers.push_binding(
+                            param.0,
+                            closure.end(),
+                            prefix,
+                            unplaced,
+                            is_http,
+                            param.1,
+                        );
                     }
                 }
             }
@@ -485,29 +927,49 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
         if method == "Handle" && !text(first).starts_with("\"/") {
             spans.push((args[1].start(), args[1].end()));
         }
-        let chained = recv.strip_suffix(')').and_then(|s| s.split_once(".Group("));
+        let fun_u = go_placement::unparen(fun);
+        let recv_node = (fun_u.ty() == b"selector_expression")
+            .then(|| fun_u.field(b"operand"))
+            .flatten()
+            .map(go_placement::unparen);
+        let chained_parts = recv_node.and_then(|rn| group_call_parts(rn, src));
+        let field_info = recv_node.and_then(|rn| {
+            go_placement::field_router(rn, src, &placements.router_fields, is_local_declared)
+        });
         if recv.is_empty()
             || unknown.contains(recv)
-            || chained.is_none()
+            || placements.hidden.contains(&(function_name, recv))
+            || chained_parts.is_none()
                 && recv.contains('.')
-                && !fields.contains(recv.rsplit('.').next().unwrap())
+                && field_info.is_none()
+                && recv != "http"
         {
             continue;
         }
-        let raw = text(arg);
-        let path =
-            if raw.starts_with(['"', '\x60']) && raw.ends_with(['"', '\x60']) && !raw.contains('+')
-            {
-                raw[1..raw.len() - 1].to_owned()
-            } else {
-                let Some(p) = expression(raw, values.get_or_insert_with(|| constants(src))) else {
+        if let Some((field, _)) = field_info {
+            if placements.hidden_fields.contains(field) {
+                continue;
+            }
+        }
+        // Check if a local router/group binding is shadowed (prefix: None)
+        // or was rewritten/addressed inside a closure.
+        if chained_parts.is_none() && field_info.is_none() {
+            if let Some(b) = routers.lookup(recv) {
+                if b.prefix.is_none() || placements.rewritten_decls.contains(&b.decl_start) {
                     continue;
-                };
-                p
-            };
-        let http =
-            recv == "http" || roots.contains(recv) || (recv.contains('.') && chained.is_none());
-        let verb = if http {
+                }
+            }
+        }
+        let path = match go_placement::eval_go_string(arg, src, &locals, &placements.pkg_consts) {
+            Some(p) => p,
+            None => continue,
+        };
+        let is_pkg_http = recv == "http" && !is_local_declared("http");
+        let is_http = is_pkg_http
+            || roots.contains(recv)
+            || field_info.is_some_and(|(_, fw)| fw == "http")
+            || (chained_parts.is_none() && routers.lookup(recv).is_some_and(|b| b.is_http));
+        let verb = if is_http {
             path.split_once([' ', '\t'])
                 .filter(|(method, _)| method.bytes().all(|c| c.is_ascii_uppercase()))
                 .map(|p| p.0)
@@ -515,17 +977,63 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             None
         };
         let composed;
-        let path = if http {
+        let binding_unplaced;
+        let path = if is_http {
             let Some(path) = mux_path(&path) else {
                 continue;
             };
+            binding_unplaced = if is_pkg_http {
+                false
+            } else if field_info.is_some() {
+                true
+            } else if let Some(b) = routers.lookup(recv) {
+                b.unplaced
+            } else {
+                !placed_roots.contains(recv)
+            };
             path
         } else {
-            let prefix = match chained {
-                Some((receiver, arg)) => {
-                    routers.group(receiver, arg, values.get_or_insert_with(|| constants(src)))
+            let (prefix, unp) = if let Some((grp_recv, grp_arg)) = chained_parts {
+                let parent_info = if grp_recv.ty() == b"identifier" {
+                    let gname = text(grp_recv);
+                    if placements.hidden.contains(&(function_name, gname)) {
+                        None
+                    } else {
+                        routers
+                            .prefix(gname)
+                            .filter(|&(_, _, _, ds)| !placements.rewritten_decls.contains(&ds))
+                            .map(|(p, unp, _, _)| (p, unp))
+                    }
+                } else if let Some((field, _fw)) = go_placement::field_router(
+                    grp_recv,
+                    src,
+                    &placements.router_fields,
+                    is_local_declared,
+                ) {
+                    if placements.hidden_fields.contains(field) {
+                        None
+                    } else {
+                        Some(("", true))
+                    }
+                } else {
+                    None
+                };
+                match parent_info {
+                    Some((parent, unp)) => (
+                        routers.group(parent, grp_arg, src, &locals, &placements.pkg_consts),
+                        unp,
+                    ),
+                    None => (None, false),
                 }
-                None => routers.prefix(recv).map(str::to_owned),
+            } else if field_info.is_some() {
+                (Some(String::new()), true)
+            } else {
+                match routers.prefix(recv) {
+                    Some((p, unp, _, ds)) if !placements.rewritten_decls.contains(&ds) => {
+                        (Some(p.to_owned()), unp)
+                    }
+                    _ => (None, false),
+                }
             };
             let Some(prefix) = prefix else {
                 continue;
@@ -533,10 +1041,11 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             if !path.starts_with('/') {
                 continue;
             }
+            binding_unplaced = unp;
             composed = crate::edges::routes::join(&prefix, &path);
             &composed
         };
-        if !path.starts_with('/') || http && order == 2 || malformed && !http {
+        if !path.starts_with('/') || is_http && order == 2 || malformed && !is_http {
             continue;
         }
         let mut h = if index == 0 && args.len() == 2 {
@@ -553,21 +1062,13 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                 .trim();
         }
         let is_name = re!(r"^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?$").is_match(h);
-        let unplaced = http
-            && recv != "http"
-            && !placed_roots.contains(recv)
-            && !scope.contains(&format!("{recv}.ServeHTTP("))
-            && !scope.contains(&format!("NewServer({recv})"))
-            && !scope.contains(&format!("NewTLSServer({recv})"))
-            && !scope.contains(&format!("NewUnstartedServer({recv})"))
-            && !scope.contains(&format!(", {recv})"))
-            && !scope.contains(&format!("Handler: {recv}"));
+        let unplaced = binding_unplaced;
         let detail = verb.map_or_else(|| path.to_string(), |v| format!("{v} {path}"));
         if let Some(s) = handler(f, h) {
             let kind = match order {
                 0 => "go_http_handle_func",
                 1 => "go_http_handler_func",
-                _ if chained.is_some() => "go_router_group_method",
+                _ if chained_parts.is_some() => "go_router_group_method",
                 _ => "go_router_method",
             };
             let mut r = edge(s, path, NAMED, unplaced);

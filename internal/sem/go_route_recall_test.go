@@ -41,16 +41,111 @@ func runGoRouteDetailCases(t *testing.T, cases []goRouteAccuracyCase) {
 	}
 }
 
-// A router held in a struct field, a router parameter of a mountable root
-// type, and a ServeMux handed to a wrapper are served under a prefix the file
-// does not show. Their routes are stated relative to the router and marked
-// unplaced instead of being dropped; a router the file shows being rewritten
-// or mounted stays omitted, and so does any field that may hold a group.
-func TestGoRouteRecallUnplacedRouters(t *testing.T) {
-	runGoRouteDetailCases(t, []goRouteAccuracyCase{
-		{
-			name: "struct-field ServeMux with call-expression and named handlers",
-			content: `package api
+// goRouteSnapshotDetailSet runs BuildProviderSnapshot on content (plus optional
+// stub declarations for named handlers referenced by content) and formats every
+// HANDLES_ROUTE relation using goRouteDetailSet's convention while asserting
+// exact confidence, resolution, warning codes, and handler symbol linkage.
+func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
+	t.Helper()
+	repo := t.TempDir()
+	src := content
+	if stubs != "" {
+		src += "\n" + stubs
+	}
+	writeFile(t, repo, "routes.go", src)
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, relation := range snapshot.Relations {
+		if relation.Type != "HANDLES_ROUTE" {
+			continue
+		}
+		if !strings.HasPrefix(relation.ToID, "external:route:") {
+			t.Fatalf("unexpected HANDLES_ROUTE target %q: %#v", relation.ToID, relation)
+		}
+		route := strings.TrimPrefix(relation.ToID, "external:route:")
+		if len(relation.Evidence) == 0 {
+			t.Fatalf("HANDLES_ROUTE missing evidence: %#v", relation)
+		}
+		unplaced := false
+		for _, code := range relation.WarningCodes {
+			if code == "ROUTE_PREFIX_UNRESOLVED" {
+				unplaced = true
+			}
+		}
+		if unplaced {
+			if len(relation.WarningCodes) != 1 || relation.WarningCodes[0] != "ROUTE_PREFIX_UNRESOLVED" {
+				t.Fatalf("unexpected unplaced warning codes for %s: %#v", route, relation)
+			}
+		} else if len(relation.WarningCodes) != 0 {
+			t.Fatalf("unexpected warning codes for placed route %s: %#v", route, relation)
+		}
+		mark := ""
+		if unplaced {
+			mark = " [unplaced]"
+		}
+		ev := relation.Evidence[0]
+		switch ev.Kind {
+		case "go_router_inline":
+			wantConf, wantRes := 0.7, "pattern"
+			if unplaced {
+				wantConf = 0.5
+			}
+			if relation.Confidence != wantConf || relation.Resolution != wantRes {
+				t.Fatalf("inline route %s metadata: got (%.2f, %q), want (%.2f, %q): %#v",
+					route, relation.Confidence, relation.Resolution, wantConf, wantRes, relation)
+			}
+			out = append(out, route+" (inline)"+mark)
+		case "go_http_handle_func", "go_http_handler_func", "go_router_method", "go_router_group_method":
+			wantConf, wantRes := 0.86, "exact"
+			if unplaced {
+				wantConf, wantRes = 0.66, "pattern"
+			}
+			if relation.Confidence != wantConf || relation.Resolution != wantRes {
+				t.Fatalf("named route %s metadata: got (%.2f, %q), want (%.2f, %q): %#v",
+					route, relation.Confidence, relation.Resolution, wantConf, wantRes, relation)
+			}
+			_, handler, ok := strings.Cut(ev.Detail, " -> ")
+			if !ok || handler == "" {
+				t.Fatalf("named route %s missing handler in evidence detail %q: %#v", route, ev.Detail, relation)
+			}
+			from := lastSegment(relation.FromID)
+			if _, method, hasDot := strings.Cut(handler, "."); hasDot {
+				if !strings.HasSuffix(from, "."+method) {
+					t.Fatalf("named route %s handler symbol %q does not match %q: %#v", route, from, handler, relation)
+				}
+			} else if from != handler {
+				t.Fatalf("named route %s handler symbol %q does not match %q: %#v", route, from, handler, relation)
+			}
+			out = append(out, route+" -> "+handler+mark)
+		default:
+			t.Fatalf("unexpected HANDLES_ROUTE evidence kind %q: %#v", ev.Kind, relation)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func runGoRouteSnapshotCases(t *testing.T, cases []goRouteAccuracyCase, stubs map[string]string) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := goRouteSnapshotDetailSet(t, tc.content, stubs[tc.name])
+			want := append([]string(nil), tc.want...)
+			sort.Strings(want)
+			if strings.Join(got, "\n") != strings.Join(want, "\n") {
+				t.Fatalf("snapshot routes:\n  got  %q\n  want %q", got, want)
+			}
+		})
+	}
+}
+
+var goRouteRecallUnplacedCases = []goRouteAccuracyCase{
+	{
+		name: "struct-field ServeMux with call-expression and named handlers",
+		content: `package api
 import "net/http"
 type Server struct {
 	mux  *http.ServeMux
@@ -64,11 +159,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/login", s.handleLogin)
 }
 `,
-			want: []string{"/ (inline) [unplaced]", "/admin/ (inline) [unplaced]", "/login -> s.handleLogin [unplaced]"},
-		},
-		{
-			name: "exported chi field, field Group and an echo field",
-			content: `package httpapi
+		want: []string{"/ (inline) [unplaced]", "/admin/ (inline) [unplaced]", "/login -> s.handleLogin [unplaced]"},
+	},
+	{
+		name: "exported chi field, field Group and an echo field",
+		content: `package httpapi
 import (
 	"github.com/go-chi/chi/v5"
 	"github.com/labstack/echo/v4"
@@ -87,11 +182,11 @@ func (s *Srv) routes() {
 	s.e.GET("/ping", ping)
 }
 `,
-			want: []string{"/healthz (inline) [unplaced]", "/ping -> ping [unplaced]", "/readyz -> readyz [unplaced]", "/v1/users -> listUsers [unplaced]"},
-		},
-		{
-			name: "field assigned a constructor, aliased into a local",
-			content: `package p
+		want: []string{"/healthz (inline) [unplaced]", "/ping -> ping [unplaced]", "/readyz -> readyz [unplaced]", "/v1/users -> listUsers [unplaced]"},
+	},
+	{
+		name: "field assigned a constructor, aliased into a local",
+		content: `package p
 func (s *server) init() {
 	s.router = mux.NewRouter()
 }
@@ -100,11 +195,11 @@ func (s *server) routes() {
 	r.HandleFunc("/items", s.items)
 }
 `,
-			want: []string{"/items -> s.items [unplaced]"},
-		},
-		{
-			name: "local ServeMux handed to wrappers: call-expression handlers",
-			content: `package server
+		want: []string{"/items -> s.items [unplaced]"},
+	},
+	{
+		name: "local ServeMux handed to wrappers: call-expression handlers",
+		content: `package server
 import "net/http"
 func (s *HTTPServer) newHTTPHandler() http.Handler {
 	mux := http.NewServeMux()
@@ -117,11 +212,11 @@ func registerExtra(mux *http.ServeMux, s *HTTPServer) {
 	mux.HandleFunc("/extra", s.handleExtra)
 }
 `,
-			want: []string{"/api/v1/ (inline) [unplaced]", "/debug/login -> s.handleDebugLogin [unplaced]", "/extra -> s.handleExtra [unplaced]"},
-		},
-		{
-			name: "fiber App and chi Mux parameters with a package const path",
-			content: `package p
+		want: []string{"/api/v1/ (inline) [unplaced]", "/debug/login -> s.handleDebugLogin [unplaced]", "/extra -> s.handleExtra [unplaced]"},
+	},
+	{
+		name: "fiber App and chi Mux parameters with a package const path",
+		content: `package p
 import (
 	"github.com/go-chi/chi/v5"
 	"github.com/gofiber/fiber/v3"
@@ -134,11 +229,11 @@ func RegisterPing(app *fiber.App) {
 }
 func RegisterChi(m *chi.Mux) { m.Get("/c", cH) }
 `,
-			want: []string{"/api/v -> version [unplaced]", "/c -> cH [unplaced]", "/ping -> PingHandler [unplaced]"},
-		},
-		{
-			name: "served routers stay placed",
-			content: `package main
+		want: []string{"/api/v -> version [unplaced]", "/c -> cH [unplaced]", "/ping -> PingHandler [unplaced]"},
+	},
+	{
+		name: "served routers stay placed",
+		content: `package main
 import "net/http"
 func main() {
 	mux := http.NewServeMux()
@@ -146,17 +241,14 @@ func main() {
 	http.ListenAndServe(":1", mux)
 }
 `,
-			want: []string{"/health -> health"},
-		},
-	})
+		want: []string{"/health -> health"},
+	},
 }
 
-// What must stay omitted after the recall change.
-func TestGoRouteRecallKeepsRewrittenAndGroupRoutersOmitted(t *testing.T) {
-	runGoRouteDetailCases(t, []goRouteAccuracyCase{
-		{
-			name: "field router wrapped in StripPrefix, mounted, or behind StripPrefix middleware",
-			content: `package p
+var goRouteRecallOmittedCases = []goRouteAccuracyCase{
+	{
+		name: "field router wrapped in StripPrefix, mounted, or behind StripPrefix middleware",
+		content: `package p
 import (
 	"net/http"
 	"github.com/go-chi/chi/v5"
@@ -175,12 +267,12 @@ func (s *S) routes(top *http.ServeMux, r chi.Router) {
 	s.main.Get("/orders", orders)
 }
 `,
-			// top is a root parameter: its own /api/ pattern is placed.
-			want: []string{"/api/ (inline)"},
-		},
-		{
-			name: "fields that may hold a group, or a non-router",
-			content: `package p
+		// top is a root parameter: its own /api/ pattern is placed.
+		want: []string{"/api/ (inline)"},
+	},
+	{
+		name: "fields that may hold a group, or a non-router",
+		content: `package p
 type S struct {
 	g   *gin.RouterGroup
 	r   chi.Router
@@ -197,11 +289,11 @@ func (s *S) a(e *gin.Engine) {
 func (u *U) b() { u.mux.HandleFunc("/ambiguous", ambiguousH) }
 func c() { server.mux.HandleFunc("/pkg", pkgH) }
 `,
-			want: nil,
-		},
-		{
-			name: "a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one",
-			content: `package p
+		want: nil,
+	},
+	{
+		name: "a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one",
+		content: `package p
 import "net/http"
 func strip(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
 func a() http.Handler {
@@ -215,11 +307,11 @@ func b() *http.ServeMux {
 	return m
 }
 `,
-			want: nil,
-		},
-		{
-			name: "an unplaced parameter fed a group by a same-file caller",
-			content: `package p
+		want: nil,
+	},
+	{
+		name: "an unplaced parameter fed a group by a same-file caller",
+		content: `package p
 func register(app *fiber.App) { app.Get("/x", xH) }
 func main() {
 	app := fiber.New()
@@ -227,9 +319,467 @@ func main() {
 	app.Listen(":1")
 }
 `,
-			want: nil,
-		},
+		want: nil,
+	},
+}
+
+var goRouteRecallSnapshotStubs = map[string]string{
+	"struct-field ServeMux with call-expression and named handlers":                         "func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {}\n",
+	"exported chi field, field Group and an echo field":                                     "func readyz() {}\nfunc listUsers() {}\nfunc ping() {}\n",
+	"field assigned a constructor, aliased into a local":                                    "func (s *server) items() {}\n",
+	"local ServeMux handed to wrappers: call-expression handlers":                           "func (s *HTTPServer) handleDebugLogin() {}\nfunc (s *HTTPServer) handleExtra() {}\n",
+	"fiber App and chi Mux parameters with a package const path":                            "func PingHandler() {}\nfunc version() {}\nfunc cH() {}\n",
+	"served routers stay placed":                                                            "func health() {}\n",
+	"field router wrapped in StripPrefix, mounted, or behind StripPrefix middleware":        "func users() {}\nfunc items() {}\nfunc orders() {}\n",
+	"fields that may hold a group, or a non-router":                                         "func gH() {}\nfunc rH() {}\nfunc subH() {}\nfunc ambiguousH() {}\nfunc pkgH() {}\n",
+	"a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one": "func aH() {}\nfunc bH() {}\n",
+	"an unplaced parameter fed a group by a same-file caller":                               "func xH() {}\n",
+}
+
+// A router held in a struct field, a router parameter of a mountable root
+// type, and a ServeMux handed to a wrapper are served under a prefix the file
+// does not show. Their routes are stated relative to the router and marked
+// unplaced instead of being dropped; a router the file shows being rewritten
+// or mounted stays omitted, and so does any field that may hold a group.
+func TestGoRouteRecallUnplacedRouters(t *testing.T) {
+	runGoRouteDetailCases(t, goRouteRecallUnplacedCases)
+}
+
+// What must stay omitted after the recall change.
+func TestGoRouteRecallKeepsRewrittenAndGroupRoutersOmitted(t *testing.T) {
+	runGoRouteDetailCases(t, goRouteRecallOmittedCases)
+}
+
+// TestGoRouteRecallSnapshotParity runs every recall case through
+// BuildProviderSnapshot so the Go and Rust engines stay aligned.
+func TestGoRouteRecallSnapshotParity(t *testing.T) {
+	t.Run("unplaced", func(t *testing.T) {
+		runGoRouteSnapshotCases(t, goRouteRecallUnplacedCases, goRouteRecallSnapshotStubs)
 	})
+	t.Run("omitted", func(t *testing.T) {
+		runGoRouteSnapshotCases(t, goRouteRecallOmittedCases, goRouteRecallSnapshotStubs)
+	})
+}
+
+// TestGoRouteTrail3687Parity covers Trail #3687 route parity criteria (a)-(e),
+// controls, and preserved existing routes through BuildProviderSnapshot.
+func TestGoRouteTrail3687Parity(t *testing.T) {
+	runGoRouteSnapshotCases(t, []goRouteAccuracyCase{
+		// (a) Path/prefix parameters and locals never resolve through a package const.
+		{
+			name: "a/shadowed prefix const by parameter",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const prefix = "/v1"
+func xH() {}
+func reg(r *gin.Engine, prefix string) { r.Group(prefix).GET("/x", xH) }
+`,
+		},
+		{
+			name: "a/shadowed prefix const by local",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const prefix = "/v1"
+func xH() {}
+func reg(r *gin.Engine) {
+	prefix := dynamic()
+	r.Group(prefix).GET("/x", xH)
+}
+`,
+		},
+		{
+			name: "a/shadowed path const by parameter",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const path = "/v1"
+func xH() {}
+func reg(r *gin.Engine, path string) { r.GET(path, xH) }
+`,
+		},
+		{
+			name: "a/shadowed path const by local",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const path = "/v1"
+func xH() {}
+func reg(r *gin.Engine) {
+	path := dynamic()
+	r.GET(path, xH)
+}
+`,
+		},
+		{
+			name: "a/control unshadowed prefix const",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const prefix = "/v1"
+func xH() {}
+func reg(r *gin.Engine) { r.Group(prefix).GET("/x", xH) }
+`,
+			want: []string{"/v1/x -> xH"},
+		},
+		{
+			name: "a/control unshadowed route path const",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const routePath = "/v1/x"
+func xH() {}
+func reg(r *gin.Engine) { r.GET(routePath, xH) }
+`,
+			want: []string{"/v1/x -> xH"},
+		},
+		// (b) Routers behind http.StripPrefix in Use closures or same-file helpers.
+		{
+			name: "b/chi Use StripPrefix closure",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func orders(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler { return http.StripPrefix("/api", next) })
+	r.Get("/orders", orders)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "b/gorilla mux Use StripPrefix closure",
+			content: `package p
+import (
+	"net/http"
+	"github.com/gorilla/mux"
+)
+func listUsers(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := mux.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			http.StripPrefix("/api", next).ServeHTTP(w, req)
+		})
+	})
+	r.HandleFunc("/users", listUsers)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "b/control gorilla mux without Use StripPrefix",
+			content: `package p
+import (
+	"net/http"
+	"github.com/gorilla/mux"
+)
+func listUsers(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := mux.NewRouter()
+	r.HandleFunc("/users", listUsers)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/users -> listUsers"},
+		},
+		{
+			name: "b/middleware closure held in local",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func orders(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	strip := func(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+	r.Use(strip)
+	r.Get("/orders", orders)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "b/same-file middleware func StripPrefix",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func stripAPI(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+func orders(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Use(stripAPI)
+	r.Get("/orders", orders)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "b/same-file middleware factory StripPrefix",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func strip(prefix string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler { return http.StripPrefix(prefix, next) }
+}
+func orders(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Use(strip("/api"))
+	r.Get("/orders", orders)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "b/same-file helper wrapping served router",
+			content: `package p
+import "net/http"
+func wrap(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+func users(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	m := http.NewServeMux()
+	m.HandleFunc("/users", users)
+	http.ListenAndServe(":1", wrap(m))
+}
+`,
+		},
+		{
+			name: "b/same-file transitive helper wrapping served router",
+			content: `package p
+import "net/http"
+func inner(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+func outer(h http.Handler) http.Handler { return inner(h) }
+func users(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	m := http.NewServeMux()
+	m.HandleFunc("/users", users)
+	http.ListenAndServe(":1", outer(m))
+}
+`,
+		},
+		{
+			name: "b/control Use closure not stripping",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func orders(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler { return logged(next) })
+	r.Get("/orders", orders)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/orders -> orders"},
+		},
+		{
+			name: "b/control helper stripping a different param",
+			content: `package p
+import "net/http"
+func register(m *http.ServeMux, files http.Handler) {
+	m.Handle("/static/", http.StripPrefix("/static", files))
+	m.HandleFunc("/users", users)
+}
+func users(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	m := http.NewServeMux()
+	register(m, http.FileServer(http.Dir(".")))
+	http.ListenAndServe(":1", m)
+}
+`,
+			want: []string{"/static/ (inline)", "/users -> users"},
+		},
+		// (c) Routers rewritten by a closure.
+		{
+			name: "c/closure reassigning captured group",
+			content: `package p
+import "github.com/gin-gonic/gin"
+func afterH() {}
+func reg(root *gin.Engine) {
+	g := root.Group("/a")
+	inner := func() { g = root.Group("/b") }
+	inner()
+	g.GET("/after", afterH)
+}
+`,
+		},
+		{
+			name: "c/closure mutating middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := middleware.Recoverer
+	use := func() { r.Use(mw) }
+	mw = middleware.StripPrefix("/api")
+	use()
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "c/closure taking address of group",
+			content: `package p
+import "github.com/gin-gonic/gin"
+func xH() {}
+func reg(e *gin.Engine) {
+	g := e.Group("/a")
+	later := func() { set(&g, e) }
+	g = e.Group("/c")
+	g.GET("/x", xH)
+	later()
+}
+`,
+		},
+		{
+			name: "c/control closure using stable group",
+			content: `package p
+import "github.com/gin-gonic/gin"
+func inH() {}
+func reg(root *gin.Engine) {
+	stable := root.Group("/s")
+	func() { stable.GET("/in", inH) }()
+}
+`,
+			want: []string{"/s/in -> inH"},
+		},
+		{
+			name: "c/control inner closure shadowing middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := middleware.StripPrefix("/outer")
+	use := func() {
+		mw := middleware.Recoverer
+		r.Use(mw)
+	}
+	_ = mw
+	use()
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		// (d) chi router held in a struct field.
+		{
+			name: "d/chi router in struct field",
+			content: `package httpapi
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+type Router struct { Mux *chi.Mux }
+func readyz(w http.ResponseWriter, r *http.Request) {}
+func (r *Router) registerHealth() {
+	r.Mux.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {})
+	r.Mux.Get("/readyz", readyz)
+}
+`,
+			want: []string{"/healthz (inline) [unplaced]", "/readyz -> readyz [unplaced]"},
+		},
+		{
+			name: "d/control ambiguous chi field across structs",
+			content: `package httpapi
+import (
+	"sync"
+	"github.com/go-chi/chi/v5"
+)
+type A struct { Mux *chi.Mux }
+type B struct { Mux sync.Mutex }
+func readyz() {}
+func (a *A) reg() { a.Mux.Get("/readyz", readyz) }
+`,
+		},
+		// (e) *fiber.App or *chi.Mux parameter routers.
+		{
+			name: "e/fiber App and chi Mux parameters",
+			content: `package p
+import (
+	"github.com/go-chi/chi/v5"
+	"github.com/gofiber/fiber/v3"
+)
+const PingPath = "/ping"
+func PingHandler() {}
+func version() {}
+func cH() {}
+func RegisterPing(app *fiber.App) {
+	app.Get(PingPath, PingHandler)
+	app.Group("/api").Get("/v", version)
+}
+func RegisterChi(m *chi.Mux) { m.Get("/c", cH) }
+`,
+			want: []string{"/api/v -> version [unplaced]", "/c -> cH [unplaced]", "/ping -> PingHandler [unplaced]"},
+		},
+		{
+			name: "e/control caller passing fiber group",
+			content: `package p
+import "github.com/gofiber/fiber/v3"
+func xH() {}
+func register(app *fiber.App) { app.Get("/x", xH) }
+func main() {
+	app := fiber.New()
+	register(app.Group("/api"))
+	app.Listen(":1")
+}
+`,
+		},
+		// Preserved existing right routes.
+		{
+			name: "preserved/struct-field ServeMux",
+			content: `package api
+import "net/http"
+type Server struct { mux *http.ServeMux }
+func (s *Server) routes() { s.mux.HandleFunc("/login", s.handleLogin) }
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {}
+`,
+			want: []string{"/login -> s.handleLogin [unplaced]"},
+		},
+		{
+			name: "preserved/local ServeMux with call-expression handler",
+			content: `package server
+import "net/http"
+func newHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/", repoapi.NewHandler(repo))
+	return otelhttp.NewHandler(mux, "srv")
+}
+`,
+			want: []string{"/api/v1/ (inline) [unplaced]"},
+		},
+		{
+			name: "preserved/constant path on local fiber.New()",
+			content: `package p
+import "github.com/gofiber/fiber/v3"
+const pingPath = "/ping"
+func ping(c fiber.Ctx) error { return nil }
+func main() {
+	app := fiber.New()
+	app.Get(pingPath, ping)
+	app.Listen(":3000")
+}
+`,
+			want: []string{"/ping -> ping"},
+		},
+	}, nil)
 }
 
 // The provider emits an unplaced route with a lowered confidence, a pattern
