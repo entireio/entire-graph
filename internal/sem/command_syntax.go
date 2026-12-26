@@ -325,6 +325,18 @@ func plainWord(n *sitter.Node, src []byte) bool {
 		if hasChildType(n, "file_redirect") || hasChildType(n, "herestring_redirect") || !heredocEnds(n, src) {
 			return false
 		}
+	case "file_redirect":
+		// The parser reads words after a redirect as more destinations,
+		// where the shell passes them to the command.
+		destinations := 0
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			if n.NamedChild(i).Type() != "file_descriptor" {
+				destinations++
+			}
+		}
+		if destinations > 1 {
+			return false
+		}
 	case "expansion":
 		// Only ${NAME}: an operator such as ${NAME:?} can stop the shell.
 		name := n.NamedChild(0)
@@ -337,7 +349,7 @@ func plainWord(n *sitter.Node, src []byte) bool {
 			return false
 		}
 	case "command_name", "number", "raw_string", "string", "string_content", "concatenation", "simple_expansion", "variable_name",
-		"special_variable_name", "variable_assignment", "file_redirect", "file_descriptor",
+		"special_variable_name", "variable_assignment", "file_descriptor",
 		"heredoc_start", "heredoc_body", "heredoc_content", "heredoc_end",
 		"herestring_redirect":
 	default:
