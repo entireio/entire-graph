@@ -322,7 +322,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
     // indexer or an event, declares its implicit `value` parameter.
     if ty == b"accessor_declaration"
         && n.field(b"name")
-            .is_some_and(|k| matches!(csharp_keyword(k, source), Some("set" | "init" | "add" | "remove")))
+            .is_some_and(|k| matches!(csharp_keyword(k), Some("set" | "init" | "add" | "remove")))
     {
         out.decls.push((span, "value".to_owned()));
     }

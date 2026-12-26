@@ -9,55 +9,18 @@
 //! access or a conditional access is an expression of unknown type.
 //!
 //! Every C# name the receiver chains and the lexical scopes read goes
-//! through `csharp_name`, and every keyword test through `csharp_keyword`:
-//! a verbatim identifier such as `@global` or `@this` spells a name, never
-//! the keyword.
+//! through `csharp_name`, and the two keyword tests they make, `global::`
+//! and an accessor's name, through `csharp_keyword`: a verbatim identifier
+//! such as `@global` spells a name, never the keyword.
 use super::*;
 use lexical::ReceiverChain;
 
-/// The contextual keywords: names that are keywords only in some places.
-/// The grammar parses some, such as `global` in `global::N` or `var`, as an
-/// `identifier` wrapping the keyword's own token, and others, such as
-/// `value`, `dynamic` or `nameof`, as a plain `identifier`. Their verbatim
-/// twins, `@global` or `@value`, are always a plain `identifier`.
-const CONTEXTUAL: &[&str] = &[
-    "add",
-    "alias",
-    "ascending",
-    "async",
-    "await",
-    "by",
-    "descending",
-    "dynamic",
-    "equals",
-    "file",
-    "from",
-    "get",
-    "global",
-    "group",
-    "init",
-    "into",
-    "join",
-    "let",
-    "managed",
-    "nameof",
-    "notnull",
-    "on",
-    "orderby",
-    "partial",
-    "record",
-    "remove",
-    "required",
-    "scoped",
-    "select",
-    "set",
-    "unmanaged",
-    "value",
-    "var",
-    "when",
-    "where",
-    "yield",
-];
+/// The contextual keywords the receiver chains and the lexical scopes test
+/// for: `global` in `global::N`, which the grammar parses as an
+/// `identifier` wrapping the keyword's own token, and the accessor names,
+/// which are keyword tokens. Their verbatim twins, such as `@global`, are
+/// a plain `identifier`.
+const CONTEXTUAL: &[&str] = &["add", "global", "init", "remove", "set"];
 
 /// The name a C# identifier node spells: its text, without the `@` of a
 /// verbatim identifier, which spells the same name as the plain one.
@@ -66,27 +29,17 @@ pub(crate) fn csharp_name(n: Node, src: &str) -> Option<&str> {
     Some(if verbatim(n, src) { &text[1..] } else { text })
 }
 
-/// The C# keyword `n` is, as opposed to a verbatim identifier of the same
-/// letters: a keyword token, such as `this`, `base` or an accessor's `set`,
-/// by its node kind; an `identifier` wrapping a contextual keyword's token,
-/// such as `global` or `var`, by that token's kind; `var` as an implicit
-/// type; and a plain `identifier` spelling a contextual keyword, such as
-/// `value`, `dynamic` or `nameof`, only when it is not verbatim. `@this`,
-/// `@global` and `@value` are identifiers, never keywords. A plain
-/// identifier `value` or `dynamic` is the keyword only where its context
-/// makes it one (`value` in a setter is also a name), so a caller decides
-/// from the node's position, not from this answer alone.
-pub(crate) fn csharp_keyword(n: Node, src: &str) -> Option<&'static str> {
+/// The keyword of `CONTEXTUAL` that `n` is, as opposed to a verbatim
+/// identifier of the same letters: an accessor name by its token's kind,
+/// and `global` by the kind of the token its `identifier` wraps. `@global`
+/// wraps no token, so it is never the keyword.
+pub(crate) fn csharp_keyword(n: Node) -> Option<&'static str> {
     let contextual = |kind: &[u8]| CONTEXTUAL.iter().find(|k| k.as_bytes() == kind).copied();
     match n.ty() {
         b"identifier" => match n.all_children()[..] {
             [token] if !unsafe { ts_node_is_named(token) } => contextual(token.ty()),
-            [] if !verbatim(n, src) => contextual(csharp_name(n, src)?.as_bytes()),
             _ => None,
         },
-        b"implicit_type" => Some("var"),
-        b"this" => Some("this"),
-        b"base" => Some("base"),
         kind if !unsafe { ts_node_is_named(n) } => contextual(kind),
         _ => None,
     }
@@ -135,7 +88,7 @@ pub(super) fn receiver_chain(n: Node, src: &str) -> Option<(usize, ReceiverChain
                 // extern alias names an assembly the inventory does not
                 // model, and a using alias `@global` is no keyword.
                 let alias = node.field(b"alias")?;
-                if csharp_keyword(alias, src) != Some("global") {
+                if csharp_keyword(alias) != Some("global") {
                     return None;
                 }
                 segments.push(identifier(node.field(b"name"))?);
@@ -233,8 +186,8 @@ mod tests {
         );
     }
 
-    // Every identifier, keyword token and implicit type in `src`, with the
-    // keyword `csharp_keyword` reads and the name `csharp_name` reads.
+    // Every identifier and accessor keyword in `src`, with the keyword
+    // `csharp_keyword` reads and the name `csharp_name` reads.
     fn words(src: &str) -> Vec<(String, Option<&'static str>, String)> {
         let file = File {
             path: "a.cs".into(),
@@ -245,13 +198,13 @@ mod tests {
         let mut pending = vec![unsafe { ts_tree_root_node(tree.0) }];
         let mut found = Vec::new();
         while let Some(n) = pending.pop() {
-            let interesting =
-                matches!(n.ty(), b"identifier" | b"this" | b"base" | b"implicit_type")
-                    || n.ty() == b"set";
-            if interesting {
+            if matches!(
+                n.ty(),
+                b"identifier" | b"set" | b"init" | b"add" | b"remove"
+            ) {
                 found.push((
                     src[n.start()..n.end()].to_owned(),
-                    csharp_keyword(n, src),
+                    csharp_keyword(n),
                     csharp_name(n, src).unwrap_or_default().to_owned(),
                 ));
             }
@@ -265,10 +218,9 @@ mod tests {
     #[test]
     fn a_keyword_and_its_verbatim_twin_differ() {
         let src = "using @global = Other;\n\
-                   class C : B { P Q { set { value.X(); @value.X(); } } \
-                   void M(dynamic d, @dynamic e) { global::N.T.Run(); @global::N.T.Run(); \
-                   this.X(); @this.X(); base.X(); @base.X(); var x = 1; @var y = 1; \
-                   nameof(x); @nameof(x); } }";
+                   class C { P Q { set { value.X(); @value.X(); } } P R { init {} } \
+                   event E F { add {} remove {} } \
+                   void M() { global::N.T.Run(); @global::N.T.Run(); @this.X(); } }";
         let found = words(src);
         let pick = |word: &str| {
             found
@@ -279,19 +231,14 @@ mod tests {
         };
         assert_eq!(pick("global"), [(Some("global"), "global")]);
         assert_eq!(pick("@global"), [(None, "global"), (None, "global")]);
-        assert_eq!(pick("this"), [(Some("this"), "this")]);
-        assert_eq!(pick("@this"), [(None, "this")]);
-        assert_eq!(pick("base"), [(Some("base"), "base")]);
-        assert_eq!(pick("@base"), [(None, "base")]);
-        assert_eq!(pick("value"), [(Some("value"), "value")]);
+        for accessor in ["set", "init", "add", "remove"] {
+            assert_eq!(pick(accessor), [(Some(accessor), accessor)]);
+        }
+        // Names outside the table are never keywords; a verbatim name
+        // spells the name without its `@`.
+        assert_eq!(pick("value"), [(None, "value")]);
         assert_eq!(pick("@value"), [(None, "value")]);
-        assert_eq!(pick("var"), [(Some("var"), "var")]);
-        assert_eq!(pick("@var"), [(None, "var")]);
-        assert_eq!(pick("dynamic"), [(Some("dynamic"), "dynamic")]);
-        assert_eq!(pick("@dynamic"), [(None, "dynamic")]);
-        assert_eq!(pick("nameof"), [(Some("nameof"), "nameof")]);
-        assert_eq!(pick("@nameof"), [(None, "nameof")]);
-        assert_eq!(pick("set"), [(Some("set"), "set")]);
+        assert_eq!(pick("@this"), [(None, "this")]);
         assert_eq!(pick("Other"), [(None, "Other")]);
     }
 }
