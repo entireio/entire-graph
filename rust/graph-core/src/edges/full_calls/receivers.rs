@@ -749,7 +749,10 @@ impl<'a> Calls<'a> {
                         .at(offset + raw.start(), raw.as_str(), &idx.parent)
                 }) {
                     use crate::syntax::js_scopes::PropertyType;
-                    let method = c.get(2).unwrap().as_str();
+                    let (Some(method), Some(call)) = (c.get(2), c.get(0)) else {
+                        continue;
+                    };
+                    let method = method.as_str();
                     let ty = match ty {
                         Some(PropertyType::Intersection { base, members }) => {
                             if members.iter().any(|key| key == method) {
@@ -775,7 +778,7 @@ impl<'a> Calls<'a> {
                         Site {
                             receiver: raw.as_str(),
                             method,
-                            arg_open: Some(c.get(0).unwrap().end() - 1),
+                            arg_open: Some(call.end() - 1),
                             resolved: false,
                         },
                         ty,

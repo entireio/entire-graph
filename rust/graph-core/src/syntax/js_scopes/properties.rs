@@ -15,12 +15,21 @@ pub(crate) enum PropertyType {
     Intersection { base: String, members: Vec<String> },
 }
 
+#[derive(Default)]
+struct Member {
+    // A prototype accessor intercepts assignment, but cannot intercept
+    // definition of an instance field by a base class initializer.
+    accessor: bool,
+    initialized_field: bool,
+    evidence: Option<Option<PropertyType>>,
+}
+
 /// Keep evidence in the declaring file. Use the existing resolved parent
 /// chain rather than matching base names in source text.
 #[derive(Default)]
 pub(crate) struct PropertyFacts {
     sites: HashMap<usize, Owner>,
-    types: HashMap<Owner, HashMap<String, Option<PropertyType>>>,
+    types: HashMap<Owner, HashMap<String, Member>>,
     bodies: HashMap<usize, usize>,
     ids: HashMap<usize, String>,
     by_id: HashMap<String, usize>,
@@ -50,9 +59,17 @@ impl PropertyFacts {
         parents: &HashMap<&str, &str>,
     ) -> Option<Option<&PropertyType>> {
         let mut owner = *self.sites.get(&pos)?;
+        let mut intercepted = false;
         for _ in 0..32 {
-            if let Some(ty) = self.types.get(&owner).and_then(|fields| fields.get(name)) {
-                return Some(ty.as_ref());
+            if let Some(member) = self.types.get(&owner).and_then(|fields| fields.get(name)) {
+                intercepted |= member.accessor;
+                if let Some(ty) = &member.evidence {
+                    return Some(if intercepted && !member.initialized_field {
+                        None
+                    } else {
+                        ty.as_ref()
+                    });
+                }
             }
             let Some(body) = self
                 .ids
@@ -74,6 +91,7 @@ pub(super) struct Properties<'a> {
     members: HashMap<usize, Owner>,
     types: HashMap<(Owner, &'a str), Option<PropertyType>>,
     initializers: Vec<(Owner, &'a str, usize)>,
+    facts: PropertyFacts,
     own_names: Vec<(Owner, &'a str)>,
     annotations: HashMap<(Owner, &'a str), Option<PropertyType>>,
     unpacked: HashMap<&'a str, HashMap<Span, (usize, Owner)>>,
@@ -184,7 +202,21 @@ impl<'a> Properties<'a> {
             .or_insert(ty);
     }
 
+    fn member(&mut self, owner: Owner, name: &str) -> &mut Member {
+        self.facts
+            .types
+            .entry(owner)
+            .or_default()
+            .entry(name.into())
+            .or_default()
+    }
+
     fn field(&mut self, owner: Owner, name: &'a str, src: &'a [u8], node: Node) {
+        if node.field(b"value").is_some()
+            && matches!(node.ty(), b"field_definition" | b"public_field_definition")
+        {
+            self.member(owner, name).initialized_field = true;
+        }
         if node.field(b"type").is_some() {
             // A constructor assignment from a parameter doesn't erase the
             // declared field type, even when its RHS is not a constructor.
@@ -238,6 +270,12 @@ impl<'a> Properties<'a> {
                     // A base instance field wins over a prototype member.
                     if owner.is_static {
                         self.own_names.push((owner, key));
+                    } else if n
+                        .all_children()
+                        .iter()
+                        .any(|m| matches!(m.ty(), b"get" | b"set"))
+                    {
+                        self.member(owner, key).accessor = true;
                     }
                 } else {
                     if let Some(params) = n.field(b"parameters") {
@@ -284,7 +322,7 @@ impl<'a> Properties<'a> {
                 if !self.unpacked.is_empty()
                     && n.field(b"object").is_some_and(|o| o.ty() == b"identifier") =>
             {
-                let id = n.field(b"object").unwrap();
+                let Some(id) = n.field(b"object") else { return };
                 if self.unpacked.contains_key(text(src, id)) {
                     self.candidates.push((id.start(), text(src, id)));
                 }
@@ -342,14 +380,15 @@ impl<'a> Properties<'a> {
             };
             let root = match ty.as_ref() {
                 Some(PropertyType::Named(path) | PropertyType::Factory(path)) => {
-                    path.split('.').next().unwrap()
+                    path.split_once('.').map_or(path.as_str(), |(root, _)| root)
                 }
                 _ => continue,
             };
-            if spans
-                .get(root)
-                .is_some_and(|locals| locals.iter().any(|s| s.contains(pos)))
-            {
+            if spans.get(root).is_some_and(|locals| {
+                locals
+                    .iter()
+                    .any(|s| s.0 >= owner.body as isize && s.contains(pos))
+            }) {
                 *ty = None;
             }
         }
@@ -377,10 +416,8 @@ impl<'a> Properties<'a> {
             self.types.entry(field).or_insert(None);
         }
         self.types.extend(self.annotations);
-        let mut facts = PropertyFacts {
-            bodies: self.bodies,
-            ..Default::default()
-        };
+        let mut facts = self.facts;
+        facts.bodies = self.bodies;
         for (pos, owner) in self.uses {
             facts.sites.insert(pos, owner);
         }
@@ -389,7 +426,9 @@ impl<'a> Properties<'a> {
                 .types
                 .entry(owner)
                 .or_default()
-                .insert(name.into(), ty);
+                .entry(name.into())
+                .or_default()
+                .evidence = Some(ty);
         }
         facts
     }

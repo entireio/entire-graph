@@ -550,3 +550,42 @@ class Unrelated {
     assert_calls(&calls, "Local.run", &[]);
     assert_calls(&calls, "Unrelated.run", &["Repo.save"]);
 }
+
+#[test]
+fn subclass_accessors_intercept_base_assignments() {
+    let calls = calls_full(&[(
+        "svc.js",
+        r#"
+class Repo { save() {} }
+class Other { save() {} }
+class Base { constructor() { this.repo = new Repo(); } }
+class Child extends Base {
+    set repo(value) {}
+    get repo() { return new Other(); }
+    run() { this.repo.save(); }
+}
+class Direct extends Base { run() { this.repo.save(); } }
+"#,
+    )]);
+    assert_calls(&calls, "Child.run", &[]);
+    assert_calls(&calls, "Direct.run", &["Repo.save"]);
+}
+
+#[test]
+fn classes_in_outer_scopes_are_visible_at_initialization() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+namespace App {
+    export class Repo { save() {} }
+    export class Svc { repo = new Repo(); run() { this.repo.save(); } }
+}
+function wrap() {
+    class Store { load() {} }
+    class Client { store = new Store(); run() { this.store.load(); } }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.run", &["Repo.save"]);
+    assert_calls(&calls, "Client.run", &["Store.load"]);
+}

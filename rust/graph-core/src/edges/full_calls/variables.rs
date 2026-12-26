@@ -237,7 +237,8 @@ pub(super) fn receiver_name<'a>(language: &str, name: &'a str) -> &'a str {
 // Such writes provide no evidence for a bare local named Repo.
 fn member_assignment(from: &Symbol, block: &str, c: &regex::Captures<'_>) -> bool {
     matches!(from.language.as_str(), "TypeScript" | "JavaScript")
-        && block[..c.get(1).unwrap().start()].trim_end().ends_with('.')
+        && c.get(1)
+            .is_some_and(|name| block[..name.start()].trim_end().ends_with('.'))
 }
 
 pub(in crate::edges) fn field_types(
