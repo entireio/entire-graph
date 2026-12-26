@@ -2458,6 +2458,27 @@ func looped(values):
         GameState.save()
         GameState.changed.connect(on_changed)
     GameState.save()
+func matched(value):
+    match value:
+        [var GameState]:
+            GameState.save()
+            GameState.changed.connect(on_changed)
+        {"state": var GameState}: GameState.save()
+        var GameState when GameState.save():
+            GameState.save()
+        var GameState:
+            GameState.changed.connect(on_changed)
+            GameState.save()
+func inline(value):
+    match value:
+        1: pass
+        var GameState: GameState.save()
+func unmatched(value):
+    match value:
+        [var GameState]:
+            pass
+        _:
+            GameState.save()
 func on_changed():
     pass
 "#;
@@ -2491,6 +2512,8 @@ func on_changed():
                 ("main.run".into(), "game_state.save".into()),
                 // After the loop its variable no longer hides the singleton.
                 ("main.looped".into(), "game_state.save".into()),
+                // A pattern's variable hides the singleton in its own arm only.
+                ("main.unmatched".into(), "game_state.save".into()),
                 ("user.go".into(), "state.save".into()),
             ]
         );

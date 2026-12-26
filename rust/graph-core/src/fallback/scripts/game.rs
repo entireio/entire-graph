@@ -765,18 +765,46 @@ fn suite(b: &Body, mut a: usize, end: usize, indent: usize, vars: &mut Vars, out
             continue;
         }
         // A match arm `pattern: body` has a colon before any assignment,
-        // outside a lambda.
+        // outside a lambda. A binding pattern `var name` is an arm only
+        // where no declaration reads the same: with a `when` guard, with
+        // nothing after its colon, or with a call after it, which no type
+        // holds, and no assignment.
         let first = b.find(a, end, |k| {
             matches!(
                 k,
                 Kind::Colon | Kind::Assign | Kind::Update | Kind::Walrus | Kind::Semicolon
             )
         });
+        let pattern = |c: usize| match b.word(a) {
+            Some("var") => {
+                b.word(a + 2) == Some("when")
+                    || c == a + 2
+                        && (c + 1 == end
+                            || b.find(c + 1, end, |k| matches!(k, Kind::Assign | Kind::Walrus))
+                                .is_none()
+                                && (c + 1..end).any(|j| b.is(j, Kind::Open(b'('))))
+            }
+            Some("const") => false,
+            _ => true,
+        };
         if let Some(colon) = first.filter(|&c| {
-            b.is(c, Kind::Colon)
-                && !matches!(b.word(a), Some("var" | "const"))
-                && !(a..c).any(|j| b.word(j) == Some("func"))
+            b.is(c, Kind::Colon) && pattern(c) && !(a..c).any(|j| b.word(j) == Some("func"))
         }) {
+            // Each `var name` of the pattern binds a local of the arm's body,
+            // in effect in its guard too, as a loop variable is in its loop.
+            for k in a..colon {
+                if let Some(name) = b.word(k + 1).filter(|_| b.word(k) == Some("var")) {
+                    vars.declare(Record {
+                        indent: indent + 1,
+                        name: name.to_owned(),
+                        import: None,
+                        class: None,
+                        typed: false,
+                        held: true,
+                        also: Vec::new(),
+                    });
+                }
+            }
             expression(b, a, colon, indent, vars, out);
             (a, indent) = (colon + 1, indent + 1);
             continue;
