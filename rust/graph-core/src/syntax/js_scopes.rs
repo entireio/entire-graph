@@ -443,6 +443,11 @@ pub(crate) struct Scan {
     // Retained only for measured exports. Keep the original property token
     // even when a namespace import expands into a longer qualified name.
     pub(crate) call_sites: Option<Box<HashMap<String, HashMap<String, Vec<usize>>>>>,
+    /// Typed locals and `this` aliases for this file. Outer `None` until the
+    /// binding parse runs; inner `None` after a failed parse.
+    locals: std::cell::RefCell<
+        Option<Option<std::sync::Arc<crate::syntax::js_properties::LocalBindings>>>,
+    >,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -1442,6 +1447,23 @@ impl Scan {
         self.shadows
             .get(name)
             .is_some_and(|ranges| ranges.iter().any(|range| range.contains(at)))
+    }
+
+    pub(crate) fn locals(
+        &self,
+    ) -> Option<std::sync::Arc<crate::syntax::js_properties::LocalBindings>> {
+        self.locals
+            .borrow()
+            .as_ref()
+            .and_then(|locals| locals.clone())
+    }
+
+    pub(crate) fn locals_ready(&self) -> bool {
+        self.locals.borrow().is_some()
+    }
+
+    pub(crate) fn set_locals(&self, locals: Option<crate::syntax::js_properties::LocalBindings>) {
+        *self.locals.borrow_mut() = Some(locals.map(std::sync::Arc::new));
     }
 
     // A require can be local to a function. Its own declaration is also

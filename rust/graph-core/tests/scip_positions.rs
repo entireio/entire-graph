@@ -518,15 +518,26 @@ fn typescript_coalesced_receiver_does_not_borrow_a_shadowed_binding() {
         "function ok(a: A){ a.work(); a.work() }\n",
     );
     let sites = for_kind(&measured(&[("app.ts", "TypeScript", src)]), "CALLS");
-    check(&sites, "A.work", &[[3, 21, 3, 25], [3, 31, 3, 35]]);
-    check(&sites, "B.work", &[]);
+    // Each occurrence keeps the binding visible at that call: the parameter
+    // `a: A` outside the inner block, and `const a = new B()` inside it.
+    check(
+        &sites,
+        "A.work",
+        &[
+            [3, 21, 3, 25],
+            [3, 31, 3, 35],
+            [2, 22, 2, 26],
+            [2, 63, 2, 67],
+        ],
+    );
+    check(&sites, "B.work", &[[2, 52, 2, 56]]);
     assert_eq!(
         sites
             .iter()
             .filter(|r| r["target"] == "B.work")
             .map(|r| r["sites_omitted"].as_u64().unwrap())
             .sum::<u64>(),
-        3
+        0
     );
 }
 

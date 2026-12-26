@@ -18,7 +18,14 @@ enum ExprType {
 #[derive(Clone, Debug)]
 pub(crate) enum BindingKind {
     Value(Option<String>),
-    ThisProperty { class_start: usize, prop: String },
+    ThisProperty {
+        class_start: usize,
+        prop: String,
+    },
+    /// `const that = this` (or `const that: this = this`) inside a class method.
+    ThisReceiver {
+        class_start: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +33,8 @@ pub(crate) enum BindingSource {
     Parameter,
     Local,
     Property,
+    /// Type inferred from a factory call such as `const widget = makeWidget()`.
+    Factory,
 }
 
 #[derive(Clone, Debug)]
@@ -38,9 +47,8 @@ pub(crate) struct LocalBinding {
 }
 
 /// Typed JS/TS locals, parameters, local classes, and `this` aliases from the
-/// syntax tree. `js_scopes` still answers namespace, CommonJS, and require
-/// visibility; this table adds the declared or inferred receiver type those
-/// scans omit.
+/// syntax tree. Owned by `js_scopes::Scan` so receiver lookup has one JS/TS
+/// scope path; Scan still answers namespace, CommonJS, and require visibility.
 #[derive(Default)]
 pub(crate) struct LocalBindings {
     entries: HashMap<String, Vec<LocalBinding>>,
@@ -61,27 +69,40 @@ impl LocalBindings {
             })
     }
 
-    /// True if `name` has any binding inside `scope` whose kind is untyped/unknown
-    /// or destructured from `this`.
-    pub(crate) fn has_special_in(&self, name: &str, scope: &std::ops::Range<usize>) -> bool {
-        self.entries.get(name).is_some_and(|list| {
-            list.iter().any(|b| {
-                b.range.start < scope.end
-                    && b.range.end > scope.start
-                    && matches!(
-                        b.kind,
-                        BindingKind::Value(None) | BindingKind::ThisProperty { .. }
-                    )
-            })
-        })
-    }
-
     /// True if `name` has any lexical binding overlapping `scope`.
     pub(crate) fn has_any_in(&self, name: &str, scope: &std::ops::Range<usize>) -> bool {
         self.entries.get(name).is_some_and(|list| {
             list.iter()
                 .any(|b| b.range.start < scope.end && b.range.end > scope.start)
         })
+    }
+
+    /// Record a lexical binding, keeping the pre-initialization span untyped so
+    /// a call before `const api = new Local()` cannot use the later type.
+    fn push_after_init(
+        &mut self,
+        name: &str,
+        scope: std::ops::Range<usize>,
+        initialized: usize,
+        binding: LocalBinding,
+    ) {
+        let ready = initialized.max(scope.start).min(scope.end);
+        if scope.start < ready {
+            self.push(
+                name,
+                LocalBinding {
+                    range: scope.start..ready,
+                    kind: BindingKind::Value(None),
+                    source: binding.source,
+                    declared: false,
+                },
+            );
+        }
+        if ready < scope.end {
+            let mut visible = binding;
+            visible.range = ready..scope.end;
+            self.push(name, visible);
+        }
     }
 
     /// Type of the identifier a right-hand expression names, if that local is typed.
@@ -359,6 +380,67 @@ fn extract_type_node(src: &[u8], node: Node) -> Option<String> {
         1 => names.pop(),
         _ => Some(names.join("|")),
     }
+}
+
+fn is_this_expr(mut node: Node) -> bool {
+    for _ in 0..8 {
+        match node.ty() {
+            b"parenthesized_expression" | b"non_null_expression" => {
+                let Some(inner) = node.children().into_iter().next() else {
+                    return false;
+                };
+                node = inner;
+            }
+            _ => break,
+        }
+    }
+    node.ty() == b"this"
+}
+
+fn annotated_this(src: &[u8], mut node: Node) -> bool {
+    for _ in 0..8 {
+        match node.ty() {
+            b"type_annotation" | b"readonly_type" | b"parenthesized_type" => {
+                let Some(inner) = node.children().into_iter().next() else {
+                    return false;
+                };
+                node = inner;
+            }
+            _ => break,
+        }
+    }
+    matches!(node.ty(), b"this" | b"this_type") || text(src, node).trim() == "this"
+}
+
+fn factory_initializer(src: &[u8], mut node: Node) -> bool {
+    for _ in 0..8 {
+        match node.ty() {
+            b"parenthesized_expression" | b"non_null_expression" => {
+                let Some(inner) = node.children().into_iter().next() else {
+                    return false;
+                };
+                node = inner;
+            }
+            b"await_expression" => {
+                let Some(inner) = node.field(b"argument").or_else(|| {
+                    node.children()
+                        .into_iter()
+                        .find(|child| child.ty() != b"await")
+                }) else {
+                    return false;
+                };
+                node = inner;
+            }
+            _ => break,
+        }
+    }
+    if node.ty() != b"call_expression" {
+        return false;
+    }
+    let Some(func) = node.field(b"function") else {
+        return false;
+    };
+    func.ty() == b"identifier" && text(src, func) != "inject"
 }
 
 fn this_member_property(src: &[u8], mut node: Node) -> Option<String> {
@@ -1136,7 +1218,11 @@ struct BindCtx {
     block: std::ops::Range<usize>,
     function: std::ops::Range<usize>,
     in_inner: bool,
+    /// Enclosing class whose instance properties `this.prop` may name.
+    /// Cleared in static methods, object-literal methods, and nested functions.
     this_class: Option<usize>,
+    /// Enclosing class that `this` itself names, including static methods.
+    this_owner: Option<usize>,
 }
 
 fn record_callable_params(
@@ -1295,6 +1381,7 @@ fn walk_bindings_node(
                 }
             }
             next_ctx.this_class = Some(node.start());
+            next_ctx.this_owner = Some(node.start());
             next_ctx.block = node.start()..node.end();
         }
         b"method_definition" => {
@@ -1305,8 +1392,12 @@ fn walk_bindings_node(
             next_ctx.block = body_range.clone();
             next_ctx.function = body_range;
             next_ctx.in_inner = true;
-            if static_method || !class_method {
+            if !class_method {
                 // Object-literal methods rebind `this` away from the enclosing class.
+                next_ctx.this_class = None;
+                next_ctx.this_owner = None;
+            } else if static_method {
+                // Static `this` is the class, not an instance with properties.
                 next_ctx.this_class = None;
             }
         }
@@ -1330,6 +1421,7 @@ fn walk_bindings_node(
             next_ctx.function = body_range;
             next_ctx.in_inner = true;
             next_ctx.this_class = None;
+            next_ctx.this_owner = None;
         }
         b"function_expression" | b"generator_function" => {
             let body_range = node.start()..node.end();
@@ -1339,6 +1431,7 @@ fn walk_bindings_node(
             next_ctx.function = body_range;
             next_ctx.in_inner = true;
             next_ctx.this_class = None;
+            next_ctx.this_owner = None;
         }
         b"arrow_function" => {
             let body_range = node.start()..node.end();
@@ -1347,7 +1440,7 @@ fn walk_bindings_node(
             next_ctx.block = body_range.clone();
             next_ctx.function = body_range;
             next_ctx.in_inner = true;
-            // Arrow functions inherit `this_class` from enclosing class/method.
+            // Arrow functions inherit `this_class` and `this_owner` from the enclosing class or method.
         }
         b"statement_block" => {
             // Only create a new lexical block when not the direct body of a callable
@@ -1404,20 +1497,46 @@ fn walk_bindings_node(
                         let annotated = annotated_type(child);
                         // An explicit annotation wins over a `this.prop` alias,
                         // including `any`/`unknown` and a typed local whose
-                        // property itself has no declared type.
-                        if annotated.is_none() {
-                            if let (Some(class_start), Some(value)) = (ctx.this_class, val) {
-                                if let Some(prop) = this_member_property(src, value) {
-                                    out.push(
+                        // property itself has no declared type. `this` itself
+                        // is not a receiver type name, so `const that: this = this`
+                        // still aliases the enclosing instance.
+                        let this_alias_ok = annotated.is_none_or(|ty| annotated_this(src, ty));
+                        if this_alias_ok {
+                            if let (Some(class_start), Some(value)) = (ctx.this_owner, val) {
+                                if is_this_expr(value) {
+                                    out.push_after_init(
                                         name,
+                                        scope.clone(),
+                                        child.end(),
                                         LocalBinding {
                                             range: scope.clone(),
-                                            kind: BindingKind::ThisProperty { class_start, prop },
-                                            source: BindingSource::Property,
-                                            declared: false,
+                                            kind: BindingKind::ThisReceiver { class_start },
+                                            source: BindingSource::Local,
+                                            declared: annotated.is_some(),
                                         },
                                     );
                                     continue;
+                                }
+                                if annotated.is_none() {
+                                    if let (Some(class_start), Some(prop)) =
+                                        (ctx.this_class, this_member_property(src, value))
+                                    {
+                                        out.push_after_init(
+                                            name,
+                                            scope.clone(),
+                                            child.end(),
+                                            LocalBinding {
+                                                range: scope.clone(),
+                                                kind: BindingKind::ThisProperty {
+                                                    class_start,
+                                                    prop,
+                                                },
+                                                source: BindingSource::Property,
+                                                declared: false,
+                                            },
+                                        );
+                                        continue;
+                                    }
                                 }
                             }
                         }
@@ -1427,12 +1546,22 @@ fn walk_bindings_node(
                             out.rhs_typed_locals(src, val, child.start())
                         };
                         let ty = inferred_value_type(src, annotated, val, &locals, returns);
-                        out.push(
+                        let source = if annotated.is_none()
+                            && ty.is_some()
+                            && val.is_some_and(|value| factory_initializer(src, value))
+                        {
+                            BindingSource::Factory
+                        } else {
+                            BindingSource::Local
+                        };
+                        out.push_after_init(
                             name,
+                            scope.clone(),
+                            child.end(),
                             LocalBinding {
                                 range: scope.clone(),
                                 kind: BindingKind::Value(ty),
-                                source: BindingSource::Local,
+                                source,
                                 declared: annotated.is_some(),
                             },
                         );
@@ -1537,10 +1666,23 @@ fn walk_bindings_node(
                             .at(name, node.start())
                             .map(|b| (b.range.end, b.source, b.kind.clone(), b.declared))
                         {
+                            let this_alias = (!declared)
+                                .then(|| ctx.this_owner.filter(|_| is_this_expr(right)))
+                                .flatten();
                             let alias = (!declared)
                                 .then(|| ctx.this_class.zip(this_member_property(src, right)))
                                 .flatten();
-                            if let Some((class_start, prop)) = alias {
+                            if let Some(class_start) = this_alias {
+                                out.push(
+                                    name,
+                                    LocalBinding {
+                                        range: node.start()..end,
+                                        kind: BindingKind::ThisReceiver { class_start },
+                                        source: BindingSource::Local,
+                                        declared: false,
+                                    },
+                                );
+                            } else if let Some((class_start, prop)) = alias {
                                 out.push(
                                     name,
                                     LocalBinding {
@@ -1561,6 +1703,15 @@ fn walk_bindings_node(
                                         keep_declared = true;
                                     }
                                 }
+                                let source = if keep_declared {
+                                    source
+                                } else if ty.is_some() && factory_initializer(src, right) {
+                                    BindingSource::Factory
+                                } else if ty.is_some() {
+                                    BindingSource::Local
+                                } else {
+                                    source
+                                };
                                 out.push(
                                     name,
                                     LocalBinding {
@@ -1610,6 +1761,7 @@ pub(crate) fn extract_bindings(
         function: program,
         in_inner: false,
         this_class: None,
+        this_owner: None,
     };
     let mut out = LocalBindings::default();
     walk_bindings(&file.content, root, None, None, 0, &ctx, returns, &mut out);

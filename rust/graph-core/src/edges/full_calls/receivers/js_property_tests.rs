@@ -2253,3 +2253,101 @@ class Svc {
         &["Store.save", "Repo.save", "Archive.save", "Disk.save"],
     );
 }
+
+#[test]
+fn this_alias_binds_through_scan_locals() {
+    let calls = calls_full(&[(
+        "job.ts",
+        r#"
+class Job {
+    hit() {}
+    run() {
+        const that = this;
+        that.hit();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Job.run", &["Job.hit"]);
+}
+
+#[test]
+fn annotated_this_alias_binds_enclosing_class() {
+    let calls = calls_full(&[(
+        "job.ts",
+        r#"
+class Job {
+    hit() {}
+    handle = () => {
+        const that: this = this;
+        that.hit();
+    };
+}
+"#,
+    )]);
+    assert_calls(&calls, "Job.handle", &["Job.hit"]);
+}
+
+#[test]
+fn constructor_local_binds_without_this_or_namespace() {
+    let calls = calls_full(&[(
+        "run.ts",
+        r#"
+class Repo {
+    save() {}
+}
+function run() {
+    const repo = new Repo();
+    repo.save();
+}
+"#,
+    )]);
+    assert_calls(&calls, "run", &["Repo.save"]);
+}
+
+#[test]
+fn static_this_alias_binds_static_method() {
+    let calls = calls_full(&[(
+        "job.ts",
+        r#"
+class Job {
+    static call() {}
+    static run() {
+        const that = this;
+        that.call();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Job.run", &["Job.call"]);
+}
+
+#[test]
+fn assigned_factory_keeps_returned_receiver_confidence() {
+    let (_, edges) = resolve_calls(
+        &[(
+            "widget.ts",
+            r#"
+class Widget {
+    label() {}
+}
+function makeWidget(): Widget {
+    return new Widget();
+}
+function labelFromAssignedFactory() {
+    const widget = makeWidget();
+    widget.label();
+}
+"#,
+        )],
+        true,
+    );
+    assert!(
+        edges.iter().any(|(from, to, resolution)| {
+            from == "labelFromAssignedFactory"
+                && to == "Widget.label"
+                && resolution == "type_inferred"
+        }),
+        "assigned factory receiver missing: {edges:?}"
+    );
+}

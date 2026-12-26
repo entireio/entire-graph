@@ -551,6 +551,13 @@ pub(crate) fn resolve_masked_with_sites(
                 }
                 (bindings, stores, tests, validation)
             };
+        if js(&f.language) {
+            // Keep a Scan so receiver resolution can attach locals later.
+            // Parse only when a callable actually needs those locals: an
+            // eager parse here would occupy the per-file timeout slot and
+            // hide the module-facts diagnostic for unparsed scripts.
+            js_scans.entry(original.path.as_str()).or_default();
+        }
         let lines = std::cell::OnceCell::new();
         let offsets = || {
             lines.get_or_init(|| {

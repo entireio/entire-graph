@@ -251,12 +251,18 @@ func TestSCIPNestedBindings(t *testing.T) {
 		repo := t.TempDir()
 		write(t, repo, "app.ts", "class A { work(){} }\nclass B { work(){} }\nfunction run(a: A){ a.work(); {const a = new B(); a.work()}; a.work() }\n")
 		index, note := exportSCIPSites(t, repo, "--worktree")
-		// The resolver groups all three calls under one edge. Its target
-		// cannot safely supply a binding for every occurrence.
-		checkSCIPSites(t, index, "app.ts", "A.work", nil)
-		checkSCIPSites(t, index, "app.ts", "B.work", nil)
-		if note.ReferenceSites == nil || note.ReferenceSites.OmittedSites != 3 {
-			t.Errorf("expected three rejected bindings, got %+v", note.ReferenceSites)
+		// Each occurrence keeps the binding visible at that call: the
+		// parameter `a: A` outside the inner block, and `const a = new B()`
+		// inside it.
+		checkSCIPSites(t, index, "app.ts", "A.work", []scippb.Range{
+			{Start: scippb.Position{Line: 2, Character: 22}, End: scippb.Position{Line: 2, Character: 26}},
+			{Start: scippb.Position{Line: 2, Character: 63}, End: scippb.Position{Line: 2, Character: 67}},
+		})
+		checkSCIPSites(t, index, "app.ts", "B.work", []scippb.Range{
+			{Start: scippb.Position{Line: 2, Character: 52}, End: scippb.Position{Line: 2, Character: 56}},
+		})
+		if note.ReferenceSites == nil || note.ReferenceSites.OmittedSites != 0 {
+			t.Errorf("expected per-site receiver bindings, got %+v", note.ReferenceSites)
 		}
 	})
 }

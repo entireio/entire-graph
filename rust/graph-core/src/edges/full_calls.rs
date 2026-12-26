@@ -41,9 +41,6 @@ pub(super) struct Index<'a> {
     js_properties: HashMap<&'a str, (&'a Symbol, HashMap<String, Option<String>>)>,
     js_static_properties: HashMap<&'a str, (&'a Symbol, HashMap<String, Option<String>>)>,
     js_class_by_start: HashMap<(&'a str, usize), &'a str>,
-    js_bindings: std::sync::Mutex<
-        HashMap<String, Option<std::sync::Arc<crate::syntax::js_properties::LocalBindings>>>,
-    >,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
     // Kotlin class members and function-body bindings read from each file's
     // syntax tree, parsed once and only for files that are asked about.
@@ -92,18 +89,18 @@ impl<'a> Index<'a> {
             .copied()
     }
 
-    pub(super) fn js_bindings(
+    /// Attach typed locals onto the file's `js_scopes` scan so receiver
+    /// resolution consults one JS/TS scope path.
+    pub(in crate::edges) fn attach_js_locals(
         &self,
+        scan: &crate::syntax::js_scopes::Scan,
         file: &File,
         budget: Option<&(u64, String)>,
         failures: &std::cell::RefCell<BTreeMap<String, Diagnostic>>,
-    ) -> Option<std::sync::Arc<crate::syntax::js_properties::LocalBindings>> {
-        let mut cache = self.js_bindings.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cached) = cache.get(&file.path) {
-            return cached.clone();
+    ) {
+        if scan.locals_ready() {
+            return;
         }
-        // Only the file currently being resolved needs its bindings.
-        cache.clear();
         let mut local_failures = Vec::new();
         let parsed = crate::syntax::js_properties::extract_bindings(
             file,
@@ -117,9 +114,7 @@ impl<'a> Index<'a> {
                 .entry(file.path.clone())
                 .or_insert(diagnostic);
         }
-        let bindings = parsed.map(std::sync::Arc::new);
-        cache.insert(file.path.clone(), bindings.clone());
-        bindings
+        scan.set_locals(parsed);
     }
 
     // A file that fails to parse is not cached, so it is never read as one

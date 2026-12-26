@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=26 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=27 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "a.js" JavaScript
 symbol JavaScript:a.js:class:K 1-11 "class K"
@@ -15,6 +15,7 @@ CALLS JavaScript:a.js:method:K.a_self -> JavaScript:a.js:method:K.h type_inferre
 CALLS JavaScript:a.js:method:K.b_that -> JavaScript:a.js:method:K.h type_inferred 0.85 file/symbol
 CALLS JavaScript:a.js:method:K.c_this -> JavaScript:a.js:method:K.h type_inferred 0.85 file/symbol
 CALLS JavaScript:a.js:method:K.d_me -> JavaScript:a.js:method:K.h type_inferred 0.85 file/symbol
+CALLS JavaScript:a.js:method:K.e_vm -> JavaScript:a.js:method:K.h type_inferred 0.85 file/symbol
 CALLS JavaScript:a.js:method:K.f_s0 -> JavaScript:a.js:method:K.h type_inferred 0.85 file/symbol
 CALLS JavaScript:a.js:method:K.g_nested -> JavaScript:a.js:method:K.h type_inferred 0.9 file/symbol
 CALLS JavaScript:a.js:method:K.i_arrow -> JavaScript:a.js:method:K.h type_inferred 0.9 file/symbol
@@ -37,4 +38,4 @@ DEFINES file:a.js -> JavaScript:a.js:method:K.f_s0 exact 1 file/symbol
 DEFINES file:a.js -> JavaScript:a.js:method:K.g_nested exact 1 file/symbol
 DEFINES file:a.js -> JavaScript:a.js:method:K.h exact 1 file/symbol
 DEFINES file:a.js -> JavaScript:a.js:method:K.i_arrow exact 1 file/symbol
-records sha256 4a040bfa24b28fe0ab71f13be46e7ca8f88badad12689fb973e904b7c120c035
+records sha256 2fe5c8297f3335098be58e3be43fee35358caf82518604304f553e559129a8a1

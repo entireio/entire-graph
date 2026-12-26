@@ -463,6 +463,25 @@ impl<'a> Calls<'a> {
         }
         self.receiver_owner(idx, declaring, ty, method)
     }
+    /// A qualified spelling such as `m.Item` may resolve through the import
+    /// or namespace root. An unknown root must not fall back to the leaf name.
+    fn js_qualified_type_known(&self, ty: &str) -> bool {
+        let Some((root, _)) = ty.split_once('.') else {
+            return true;
+        };
+        if self.bindings.contains_key(root) {
+            return true;
+        }
+        if self
+            .named(root)
+            .any(|s| is_type(s) || matches!(s.kind.as_str(), "module" | "namespace"))
+        {
+            return true;
+        }
+        self.js
+            .get(self.source.path.as_str())
+            .is_some_and(|scan| scan.namespace.contains_key(root))
+    }
     fn js_typed_owners(
         &self,
         idx: &Index<'_>,
@@ -472,6 +491,9 @@ impl<'a> Calls<'a> {
     ) -> Vec<&'a Symbol> {
         let mut owners = Vec::new();
         for member in ty.split('|').map(str::trim).filter(|part| !part.is_empty()) {
+            if !self.js_qualified_type_known(member) {
+                continue;
+            }
             if let Some(owner) = self.js_property_owner(idx, declaring, member, method) {
                 if !owners.iter().any(|seen: &&Symbol| seen.id == owner.id) {
                     owners.push(owner);
@@ -649,13 +671,12 @@ impl<'a> Calls<'a> {
         let Some(bindings) = js_bindings else {
             return false;
         };
-        bindings.has_special_in(root, callable_range)
-            || ((self.named(root).any(is_type) || self.bindings.contains_key(root))
-                && bindings.has_any_in(root, callable_range))
+        bindings.has_any_in(root, callable_range)
     }
 
-    /// One ordered JS/TS shadowing check: parameters, inferred locals, AST
-    /// bindings, live loaders, then the scope scan.
+    /// One JS/TS shadowing check against the file scan: parameters, typed
+    /// locals, live loaders, then lexical shadows. `vars.shadow_at` is only
+    /// the timeout fallback when the binding parse did not complete.
     fn js_receiver_shadowed(
         &self,
         from: &Symbol,
@@ -677,10 +698,11 @@ impl<'a> Calls<'a> {
             return true;
         }
         if let Some(pos) = open {
-            if vars.shadow_at(root, pos).is_some() {
-                return true;
-            }
-            if js_bindings.and_then(|b| b.at(root, offset + pos)).is_some() {
+            if let Some(bindings) = js_bindings {
+                if bindings.at(root, offset + pos).is_some() {
+                    return true;
+                }
+            } else if vars.shadow_at(root, pos).is_some() {
                 return true;
             }
             let live_local_loader = self.bindings.get(root).is_some_and(|binding| {
@@ -710,7 +732,6 @@ impl<'a> Calls<'a> {
         from: &Symbol,
         vars: &Variables,
         js_bindings: Option<&crate::syntax::js_properties::LocalBindings>,
-        callable_range: &std::ops::Range<usize>,
         offset: usize,
         call: &Site<'_>,
     ) -> bool {
@@ -718,9 +739,9 @@ impl<'a> Calls<'a> {
             return false;
         }
         let root = call.receiver.split('.').next().unwrap_or(call.receiver);
-        if self.js_binding_active(from, js_bindings, callable_range, call.receiver) {
+        if let Some(bindings) = js_bindings {
             call.arg_open
-                .and_then(|pos| js_bindings?.at(root, offset + pos))
+                .and_then(|pos| bindings.at(root, offset + pos))
                 .is_some_and(|b| {
                     !matches!(
                         b.kind,
@@ -1099,12 +1120,14 @@ impl<'a> Calls<'a> {
         let javascript = from.language == "JavaScript";
         let js_like = js(&from.language);
         let python = from.language == "Python";
-        let js_bindings = if js_like {
-            idx.js_bindings(self.source, self.scope_timeout, self.scope_failures)
-        } else {
-            None
-        };
         let callable_range = offset..offset + stripped.len();
+        let js_bindings = js_like
+            .then(|| {
+                let scan = self.js.get(self.source.path.as_str())?;
+                idx.attach_js_locals(scan, self.source, self.scope_timeout, self.scope_failures);
+                scan.locals()
+            })
+            .flatten();
         let js_bindings_ref = js_bindings.as_deref();
         let pattern = if javascript {
             js_receiver_calls()
@@ -1423,8 +1446,7 @@ impl<'a> Calls<'a> {
         // static methods whose receiver also names a type.
         for call in &mut calls {
             let root = call.receiver.split('.').next().unwrap_or(call.receiver);
-            let js_local_typed =
-                self.js_local_typed(from, &vars, js_bindings_ref, &callable_range, offset, call);
+            let js_local_typed = self.js_local_typed(from, &vars, js_bindings_ref, offset, call);
             if (js_like
                 && (is_this_dotted(call)
                     || js_local_typed
@@ -1606,17 +1628,7 @@ impl<'a> Calls<'a> {
             {
                 use crate::syntax::js_properties::{BindingKind, BindingSource};
                 let root = name.split('.').next().unwrap_or(name);
-                if let Some(alias) = call.arg_open.and_then(|pos| vars.shadow_at(name, pos)) {
-                    let Some(owner) = self.receiver_owner(idx, from, alias.0, Some(call.method))
-                    else {
-                        continue;
-                    };
-                    (
-                        &owner.id,
-                        0.85,
-                        "method call resolved via inferred receiver type",
-                    )
-                } else if let Some(binding) = call
+                if let Some(binding) = call
                     .arg_open
                     .and_then(|pos| js_bindings_ref?.at(root, offset + pos))
                 {
@@ -1638,6 +1650,10 @@ impl<'a> Calls<'a> {
                                 BindingSource::Local => {
                                     (0.85, "method call resolved via inferred receiver type")
                                 }
+                                BindingSource::Factory => (
+                                    0.77,
+                                    "method call resolved via assigned returned receiver type",
+                                ),
                             };
                             if owners.len() > 1 {
                                 self.emit_js_union_owners(
@@ -1649,6 +1665,17 @@ impl<'a> Calls<'a> {
                                 continue;
                             };
                             (&owner.id, score, why)
+                        }
+                        BindingKind::ThisReceiver { class_start } => {
+                            let Some(class_id) = idx.js_class_id(&from.file_path, *class_start)
+                            else {
+                                continue;
+                            };
+                            (
+                                class_id,
+                                0.85,
+                                "method call resolved via inferred receiver type",
+                            )
                         }
                         BindingKind::ThisProperty { class_start, prop } => {
                             let Some(class_id) = idx.js_class_id(&from.file_path, *class_start)
@@ -1876,9 +1903,10 @@ impl<'a> Calls<'a> {
                     || is_this_dotted(call)
                     || untyped_js_shadow
                     || self.bindings.contains_key(call.receiver)
-                    || call
-                        .arg_open
-                        .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+                    || (js_bindings_ref.is_none()
+                        && call
+                            .arg_open
+                            .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some()))
                     || (variable(call.receiver, call.arg_open).is_none()
                         && self.js_receiver_shadowed(
                             from,
@@ -1961,14 +1989,8 @@ impl<'a> Calls<'a> {
         for call in calls
             .iter()
             .filter(|call| {
-                let js_local_typed = self.js_local_typed(
-                    from,
-                    &vars,
-                    js_bindings_ref,
-                    &callable_range,
-                    offset,
-                    call,
-                );
+                let js_local_typed =
+                    self.js_local_typed(from, &vars, js_bindings_ref, offset, call);
                 !(js_like
                     && (is_this_dotted(call)
                         || js_local_typed
