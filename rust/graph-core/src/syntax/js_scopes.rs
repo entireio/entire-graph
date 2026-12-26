@@ -440,6 +440,10 @@ pub(crate) struct ModuleFacts {
     /// or a variable's class, function or arrow function initialiser. A
     /// class expression binds only the variable.
     pub values: HashMap<String, Vec<(usize, std::ops::Range<usize>)>>,
+    /// The kind, `function` or `class`, of the value a default export
+    /// statement gives when it is an anonymous function, arrow function or
+    /// class. Its symbol takes the name the module index maps `default` to.
+    pub anonymous_default: Option<&'static str>,
     /// Whether an `export * from` statement re-exports another module's
     /// values; `export type * from` does not.
     pub value_star: bool,
@@ -537,8 +541,22 @@ fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
             if stmt.field(b"source").is_some() {
                 continue;
             }
-            if let Some(id) = stmt.field(b"value").filter(|n| n.ty() == b"identifier") {
-                exported.push(("default", text(src, id)));
+            if let Some(value) = stmt.field(b"value") {
+                match value.ty() {
+                    b"identifier" => exported.push(("default", text(src, value))),
+                    b"class" if value.field(b"name").is_none() => {
+                        facts.anonymous_default = Some("class")
+                    }
+                    b"function"
+                    | b"function_expression"
+                    | b"generator_function"
+                    | b"arrow_function"
+                        if value.field(b"name").is_none() =>
+                    {
+                        facts.anonymous_default = Some("function")
+                    }
+                    _ => {}
+                }
             }
             for item in clauses() {
                 let Some(local) = item.field(b"name").filter(|n| n.ty() == b"identifier") else {
@@ -734,6 +752,23 @@ impl ModuleFacts {
         self.bindings
             .iter()
             .filter(|(bound, scope)| bound == name && scope.contains(&at))
+            .map(|(_, scope)| scope)
+            .min_by_key(|scope| scope.len())
+    }
+
+    /// The scope where a declared value's name binds, for a name declared
+    /// at `at` with the value at `value`: as `declaration_at`, but the
+    /// value's own scope, where a function's parameters bind, does not
+    /// cover the name the function declares.
+    pub fn declared_in(
+        &self,
+        name: &str,
+        at: usize,
+        value: &std::ops::Range<usize>,
+    ) -> Option<&std::ops::Range<usize>> {
+        self.bindings
+            .iter()
+            .filter(|(bound, scope)| bound == name && scope.contains(&at) && scope != value)
             .map(|(_, scope)| scope)
             .min_by_key(|scope| scope.len())
     }

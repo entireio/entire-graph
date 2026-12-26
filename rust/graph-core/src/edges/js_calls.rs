@@ -24,12 +24,13 @@ fn top_level_values<'a>(
     name: &str,
 ) -> Option<&'a Symbol> {
     // Visibility is decided where the name is declared: a named class or
-    // function expression's own name binds inside the value only.
+    // function expression's own name binds inside the value only, and a
+    // function's parameters bind inside the function, not at its name.
     let ranges: Vec<_> = aliases.with(&file.path, |facts| {
         let values = facts.values.get(name)?;
         values
             .iter()
-            .all(|(at, _)| facts.declaration_at(name, *at) == Some(&facts.program))
+            .all(|(at, r)| facts.declared_in(name, *at, r) == Some(&facts.program))
             .then(|| values.iter().map(|(_, r)| r.clone()).collect())
     })?;
     let candidates: Vec<_> = file
@@ -61,6 +62,35 @@ fn top_level_values<'a>(
     }
     match found.as_slice() {
         [one] => Some(one),
+        _ => None,
+    }
+}
+
+// The anonymous function or class `file` exports as its default, for an
+// import that reaches that export, under the name the module index maps
+// `default` to: the one top-level symbol of that name and of the kind the
+// module facts record, as a direct default import of the module binds it.
+// A file that declares a value of that name has no such export.
+fn anonymous_default<'a>(
+    aliases: &Aliases<'_, 'a>,
+    file: &'a File,
+    name: &str,
+) -> Option<&'a Symbol> {
+    let modules = aliases.modules;
+    if modules.local_export(modules.index(&file.path)?, "default") != Some(name) {
+        return None;
+    }
+    let kind = aliases.with(&file.path, |facts| {
+        facts
+            .anonymous_default
+            .filter(|_| !facts.values.contains_key(name))
+    })?;
+    let mut found = file
+        .symbols
+        .iter()
+        .filter(|s| s.container_id.is_empty() && !s.local && s.name == name && s.kind == kind);
+    match (found.next(), found.next()) {
+        (Some(one), None) => Some(one),
         _ => None,
     }
 }
@@ -394,10 +424,11 @@ impl<'a> Imported<'a> {
         {
             return None;
         }
-        let mut values = self
-            .files
-            .iter()
-            .filter_map(|f| top_level_values(aliases, f, &self.local));
+        let default = self.public == "default";
+        let mut values = self.files.iter().filter_map(|f| {
+            top_level_values(aliases, f, &self.local)
+                .or_else(|| default.then(|| anonymous_default(aliases, f, &self.local))?)
+        });
         if let Some(to) = values.next() {
             return values
                 .all(|other| other.id == to.id)
@@ -2100,5 +2131,198 @@ mod tests {
         let result = scan(&bindings);
         assert!(result.bare["file"].contains_key("second"));
         assert!(!result.bare["file"].contains_key("first"));
+    }
+
+    // The target and confidence class of the `kind` rows leaving `caller`
+    // of `path`, without the resolution, which names how the edge was
+    // found: a same-file alias edge has 0.9 where a direct local call has
+    // 0.92, both high.
+    fn targets(rows: &[String], kind: &str, path: &str, caller: &str) -> Vec<String> {
+        let from = format!("{kind} {path}:{caller}[");
+        rows.iter()
+            .filter(|r| r.starts_with(&from))
+            .filter_map(|r| {
+                let (_, to) = r.split_once(" -> ")?;
+                let mut parts = to.split(' ');
+                let target = parts.next()?;
+                let confidence: f64 = parts.nth(1)?.parse().ok()?;
+                let class = if confidence >= 0.85 {
+                    "high"
+                } else if confidence >= 0.6 {
+                    "mid"
+                } else {
+                    "low"
+                };
+                Some(format!("{target} {class}"))
+            })
+            .collect()
+    }
+
+    // Callers of a default import `d`/`D` directly, through a same-file
+    // alias and through an alias another module exports.
+    fn default_users(source_f: &str, source_c: &str) -> (String, String) {
+        let imports = format!("import d from \"./{source_f}\";\nimport D from \"./{source_c}\";\n");
+        let alias = format!("{imports}export const run = d;\nexport const K = D;\n");
+        let user = format!(
+            "{imports}import {{ run, K }} from \"./alias\";\n\
+             const lrun = d;\nconst LK = D;\n\
+             export function direct_call() {{ d(); }}\n\
+             export function local_call() {{ lrun(); }}\n\
+             export function imported_call() {{ run(); }}\n\
+             export function direct_new() {{ new D(); }}\n\
+             export function local_new() {{ new LK(); }}\n\
+             export function imported_new() {{ new K(); }}\n\
+             export class direct_ext extends D {{}}\n\
+             export class local_ext extends LK {{}}\n\
+             export class imported_ext extends K {{}}\n"
+        );
+        (alias, user)
+    }
+
+    #[test]
+    fn an_alias_of_a_default_import_leads_where_the_default_import_does() {
+        // For every default export form, the alias's call, construction
+        // and inheritance edges equal those of the default import itself.
+        let forms: &[(&str, &[(&str, &str)], &str, &str)] = &[
+            (
+                "anonymous",
+                &[
+                    ("fm.ts", "export default function () {}\n"),
+                    ("cm.ts", "export default class {}\n"),
+                ],
+                "fm",
+                "cm",
+            ),
+            (
+                "anonymous arrow and async",
+                &[
+                    ("fm.ts", "export default async () => {};\n"),
+                    ("cm.ts", "export default class {}\n"),
+                ],
+                "fm",
+                "cm",
+            ),
+            (
+                "named",
+                &[
+                    ("fm.ts", "export default function f() {}\n"),
+                    ("cm.ts", "export default class C {}\n"),
+                ],
+                "fm",
+                "cm",
+            ),
+            (
+                "export as default",
+                &[
+                    ("fm.ts", "function f() {}\nexport { f as default };\n"),
+                    ("cm.ts", "class C {}\nexport { C as default };\n"),
+                ],
+                "fm",
+                "cm",
+            ),
+            (
+                "re-exported anonymous",
+                &[
+                    ("fm.ts", "export default function () {}\n"),
+                    ("cm.ts", "export default class {}\n"),
+                    ("fb.ts", "export { default } from \"./fm\";\n"),
+                    ("cb.ts", "export { default } from \"./cm\";\n"),
+                ],
+                "fb",
+                "cb",
+            ),
+            (
+                "re-exported named",
+                &[
+                    ("fm.ts", "export default function f() {}\n"),
+                    ("cm.ts", "export default class C {}\n"),
+                    ("fb.ts", "export { default } from \"./fm\";\n"),
+                    ("cb.ts", "export { default } from \"./cm\";\n"),
+                ],
+                "fb",
+                "cb",
+            ),
+        ];
+        for (form, modules, f, c) in forms {
+            let (alias, user) = default_users(f, c);
+            let mut files: Vec<(&str, &str)> = modules.to_vec();
+            files.extend([("alias.ts", alias.as_str()), ("use.ts", user.as_str())]);
+            for full in [true, false] {
+                let rows = typed_in(&files, &["CALLS", "CONSTRUCTS", "EXTENDS"], full);
+                for (kind, verb) in [("CALLS", "call"), ("CONSTRUCTS", "new"), ("EXTENDS", "ext")] {
+                    let direct = targets(&rows, kind, "use.ts", &format!("direct_{verb}"));
+                    let bound = direct
+                        .iter()
+                        .any(|t| t.starts_with("fm.ts:") || t.starts_with("cm.ts:"));
+                    // Without the full profile's hierarchy pass, no class is
+                    // extended through an import.
+                    assert!(
+                        bound || (kind == "EXTENDS" && !full),
+                        "{form} full={full} {kind}: {rows:#?}"
+                    );
+                    if !bound {
+                        continue;
+                    }
+                    for via in ["local", "imported"] {
+                        assert_eq!(
+                            targets(&rows, kind, "use.ts", &format!("{via}_{verb}")),
+                            direct,
+                            "{form} full={full} {kind} {via}: {rows:#?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_anonymous_default_is_reached_only_through_its_default_export() {
+        // The anonymous default's symbol is named after its file, but
+        // nothing binds that name: a same-file alias of it, or of a named
+        // import the module does not export, names no value.
+        let module = "export default function () {}\n\
+            export const own = fm;\n\
+            export function inner() { own(); }\n";
+        let user = "import { fm } from \"./fm\";\n\
+            const viaNamed = fm;\n\
+            export function named() { viaNamed(); }\n";
+        let files = [("fm.ts", module), ("use.ts", user)];
+        for full in [true, false] {
+            let rows = typed_in(&files, &["CALLS"], full);
+            assert!(
+                targets(&rows, "CALLS", "fm.ts", "inner")
+                    .iter()
+                    .all(|t| !t.starts_with("fm.ts:fm[")),
+                "{rows:#?}"
+            );
+            assert_eq!(
+                targets(&rows, "CALLS", "use.ts", "named"),
+                Vec::<String>::new(),
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_function_named_like_its_parameter_is_an_alias_target() {
+        // A function declares its name where it stands; its parameters
+        // bind inside it, so a parameter of the same name does not hide it.
+        let src = "function Foo(Foo) { return Foo; }\n\
+            function Bar(x, Bar) { return Bar; }\n\
+            const ToFoo = Foo;\n\
+            const ToBar = Bar;\n\
+            export function direct() { Foo(); Bar(); }\n\
+            export function aliased() { ToFoo(); ToBar(); }\n";
+        let files = [("p.ts", src)];
+        for full in [true, false] {
+            let rows = typed_in(&files, &["CALLS"], full);
+            let direct = targets(&rows, "CALLS", "p.ts", "direct");
+            assert_eq!(direct.len(), 2, "{rows:#?}");
+            assert_eq!(
+                targets(&rows, "CALLS", "p.ts", "aliased"),
+                direct,
+                "full={full}"
+            );
+        }
     }
 }
