@@ -1,0 +1,2 @@
+TypeScript resolves imported functions declared in a relative declaration file
++ TypeScript:src/rel.ts:function:go -> TypeScript:src/types/api.d.ts:function:fetchUser

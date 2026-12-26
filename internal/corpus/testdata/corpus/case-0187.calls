@@ -1,0 +1,5 @@
+A JavaScript alias of this retains the enclosing receiver
++ JavaScript:a.js:method:K.e_vm -> JavaScript:a.js:method:K.h
++ JavaScript:a.js:method:K.a_self -> JavaScript:a.js:method:K.h
++ JavaScript:a.js:method:K.b_that -> JavaScript:a.js:method:K.h
++ JavaScript:a.js:method:K.c_this -> JavaScript:a.js:method:K.h

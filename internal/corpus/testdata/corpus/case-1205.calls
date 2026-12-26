@@ -1,0 +1,2 @@
+Zig excludes a free function from a method call on an unrelated struct
+- Zig:a.zig:method:Other.run -> Zig:a.zig:function:compute

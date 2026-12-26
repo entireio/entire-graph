@@ -2148,6 +2148,44 @@ fn import_marker(rows: &[Relation], from: &str, to: &str, marker: Option<(&str, 
 }
 
 #[test]
+fn breakable_shell_imports_share_eager_targets_across_path_forms() {
+    let files = [
+        ("scripts/lib.sh", "ping() { :; }"),
+        (
+            "scripts/lazy.sh",
+            r#"here=$(dirname "$0")
+load() { source "$here/lib.sh"; }"#,
+        ),
+        (
+            "scripts/eager.sh",
+            r#"here=$(dirname "$0")
+load() { source "$here/lib.sh"; }
+source ./lib.sh"#,
+        ),
+        (
+            "scripts/reverse.sh",
+            r#"here=$(dirname "$0")
+load() { source ./lib.sh; }
+source "$here/lib.sh""#,
+        ),
+        (
+            "scripts/hidden.sh",
+            r#"here=$(dirname "$0")
+source() { :; }
+load() { source ./lib.sh; source "$here/lib.sh"; }"#,
+        ),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        let lib = "scripts/lib.sh";
+        import_marker(&rows, "scripts/lazy.sh", lib, Some(("function", 2)));
+        import_marker(&rows, "scripts/eager.sh", lib, None);
+        import_marker(&rows, "scripts/reverse.sh", lib, None);
+        assert!(imports(&rows, "scripts/hidden.sh").is_empty());
+    }
+}
+
+#[test]
 fn breakable_python_loaders_preserve_decorators_defaults_and_nested_calls() {
     let files = [
         (

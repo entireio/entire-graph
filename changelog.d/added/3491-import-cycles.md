@@ -11,4 +11,6 @@ namespace and default imports from `module` or `node:module`. Default
 parameter values can load a dependency through an outer `require` even
 when the function body declares its own `require`. Revision 6 also restores
 dynamic imports whose paths come from a known assignment in the visible
-scope. An uncertain write prevents reuse of a stale path.
+scope. An uncertain write prevents reuse of a stale path. Bash revision 3
+refreshes function-local imports relative to the script directory. An eager
+import of the same file through either path form keeps the edge unmarked.

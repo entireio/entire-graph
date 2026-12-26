@@ -1,0 +1,2 @@
+JSX in a JavaScript file links the component use to its import
++ JavaScript:src/InJs.js:function:InJs -> TypeScript:src/PricingButton.tsx:function:PricingButton

@@ -1,0 +1,2 @@
+C++ binds a qualified static call to the matching header declaration
++ C++:User.cpp:function:UseIt -> C++:Helper.h:method:AHelper.FindNearest#sig:281ed2318cf4fdd8

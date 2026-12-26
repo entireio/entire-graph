@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 // Both IMPORTS and the incremental dependency planner use this spelling.
 pub(super) fn rust_use_pattern() -> &'static regex::Regex {
@@ -679,7 +679,13 @@ pub(super) fn declarations<'a>(
         _ if f.module_sites.is_some() => {
             if let Some(sites) = &f.module_sites {
                 specs.extend(sites.parts.iter().chain(&sites.part_of).cloned());
-                for import in sites.imports.iter().chain(&sites.exports) {
+                for import in sites
+                    .imports
+                    .iter()
+                    .filter(|i| i.base == crate::syntax::bash_scopes::Base::Caller)
+                    .filter(|i| !modules.shell_hidden(f, i.runner.as_deref()))
+                    .chain(&sites.exports)
+                {
                     imports_found.record_site(&import.spec, import.deferred);
                 }
             }
@@ -1147,7 +1153,27 @@ pub(super) fn emit_specs(
     // identical endpoints, so an eager spelling must veto the marker before
     // the first relation for that pair leaves the engine.
     let mut eager = HashSet::new();
-    if !specs.deferred.is_empty() {
+    // Resolve script-relative paths before emitting either spelling. A
+    // missing file here has no external name to stand for.
+    let mut own_dir = BTreeMap::new();
+    for import in (f.module_sites.iter().flat_map(|s| &s.imports))
+        .filter(|i| i.base != crate::syntax::bash_scopes::Base::Caller)
+        .filter(|i| !modules.shell_hidden(f, i.runner.as_deref()))
+    {
+        let Some(i) = modules
+            .import_file(f, import)
+            .filter(|&i| modules.id(i) != f.id)
+        else {
+            continue;
+        };
+        if import.deferred.is_none() {
+            eager.insert(i);
+        }
+        own_dir
+            .entry((import.spec.as_str(), i))
+            .or_insert(import.deferred);
+    }
+    if !specs.deferred.is_empty() || own_dir.values().any(Option::is_some) {
         for name in specs
             .names
             .iter()
@@ -1159,6 +1185,16 @@ pub(super) fn emit_specs(
             }
         }
     }
+    let marker = |i, site: Option<crate::syntax::import_context::Site>| {
+        let site = site.filter(|_| !eager.contains(&i))?;
+        Some(Evidence::new(
+            "breakable_import",
+            &f.path,
+            site.line,
+            site.line,
+            site.reason.as_str(),
+        ))
+    };
     let mut usings = BTreeSet::new();
     if ext == "cs" {
         usings.extend(modules.type_imports.csharp_usings(&f.path));
@@ -1260,17 +1296,27 @@ pub(super) fn emit_specs(
         r.evidence
             .push(Evidence::new(kind, &f.path, line, line, spec));
         if let Some((i, ..)) = found {
-            if let Some(site) = specs.deferred.get(spec).filter(|_| !eager.contains(&i)) {
-                r.evidence.push(Evidence::new(
-                    "breakable_import",
-                    &f.path,
-                    site.line,
-                    site.line,
-                    site.reason.as_str(),
-                ));
-            }
+            r.evidence
+                .extend(marker(i, specs.deferred.get(spec).copied()));
         }
         emit(r);
+    }
+    for ((spec, i), site) in own_dir {
+        let line = specs.lines.get(spec).copied().unwrap_or(0);
+        let mut evidence = vec![Evidence::new("import_statement", &f.path, line, line, spec)];
+        evidence.extend(marker(i, site));
+        emit(Relation {
+            from_id: f.id.clone(),
+            kind: "IMPORTS".into(),
+            to_id: modules.id(i).to_owned(),
+            confidence: 0.9,
+            reason: "module reference resolved to local file".into(),
+            relation_scope: "module".into(),
+            resolution: "import_resolved".into(),
+            target_kind: "file".into(),
+            evidence,
+            ..Default::default()
+        });
     }
 }
 

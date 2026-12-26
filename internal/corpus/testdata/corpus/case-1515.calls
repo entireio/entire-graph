@@ -1,0 +1,2 @@
+Rust resolves Cache.new as a local associated function
++ Rust:src/lib.rs:function:top -> Rust:src/lib.rs:method:Cache.new

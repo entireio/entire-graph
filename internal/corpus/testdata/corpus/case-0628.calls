@@ -1,0 +1,3 @@
+Elixir imports stay inside the declaring module and preserve nested ownership
+- Elixir:lib/pair.ex:method:Sibling.go -> Elixir:lib/helpers.ex:method:Helpers.fmt
+- Elixir:lib/pair.ex:module:Importer -> Elixir:lib/pair.ex:method:Nested.inner

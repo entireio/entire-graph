@@ -182,6 +182,55 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## C# calls through nested types
+
+In the full profile, a static call through a nested type, such as
+`Foo.Inner.Ping()`, gets a `CALLS` edge to the method of that nested type,
+also for a namespace-qualified path (`App.Core.Outer.Nested.Ping()`), a
+`global::` path and a using alias of the outer or the nested type. The first
+segment is looked up as C# does: locals and parameters, then the members of
+each enclosing type and of its bases, nearest level first, then each
+namespace declaration, innermost out, with a namespace of that name in it,
+its own types, its using alias, and together the types its usings import and
+the static members and nested types its `using static` directives import.
+Each later segment must be a type nested in the one before.
+
+- `using static T` brings T's accessible static members and nested types,
+  never an instance member or an extension method.
+- A value named like the first segment hides the type: a local, parameter,
+  field, property, method, event, constant or enum member, also one inherited
+  from a base or brought in by `using static`, and the implicit `value` of a
+  `set`, `init`, `add` or `remove` accessor. So does any member declared
+  under `#if`, `#elif` or `#else`, which only some builds hold: no edge.
+- A base is the type its full written path names (`A.Base`, not every type
+  named `Base`). A library base is assumed to hide nothing; a repository base
+  the lookup cannot settle gives no edge. An interface a class or a struct
+  implements, and an explicit interface implementation, hide nothing in it.
+- A declaration the caller cannot access (a `private` member outside its
+  type, a `protected` one outside its type and the types deriving from it, a
+  nested type of an inaccessible type, a `file` type of another file) neither
+  binds, hides nor makes the lookup ambiguous.
+- Namespace declarations and `using` directives are read from the syntax
+  tree. A `using` target is rooted where its first segment is first found,
+  from its namespace outward; when the whole target is no declared namespace
+  or type there, such as a nested type inherited from a base, it is not
+  followed.
+
+No edge is given where the engine cannot be sure which declaration C# picks:
+a type and a value, or two types, at one level; a generic namesake; two
+`file` types of one path in different files; a first segment no step finds;
+the compilation unit once some file holds a `global using`, cannot be
+parsed, or holds a compilation-unit directive the engine cannot read (as under
+`#if`); a `using static` target named like a repository type but not
+resolved to one; a level holding a directive under `#if`, with a syntax
+error, with a target that is no plain path, or with an `extern alias`; a
+`using` target inside a namespace that an outer alias, import or `global
+using` may answer; a type declared in a file the engine cannot parse or
+reads two ways; and a name written verbatim (`@Foo`) in the call's path, in
+a `using` directive or namespace name of the calling file, in a `global
+using`, or in the declaration of a type, value or namespace the lookup
+considers. A file whose parse fails is reported as a partial failure.
+
 ## Go composite literals
 
 In the fast and full profiles, the Rust engine links a named composite
@@ -527,6 +576,81 @@ the same resolution and evidence rules as JSX. Use the explicit `.astro` or
 expressions also count as renders. Other template expressions, style blocks
 and browser-side script tags in Astro are outside this analysis.
 
+## Shell scripts
+
+In Bash, a command that names a script file (`./b.sh`, `bash b.sh`) is a
+`CALLS` edge from the caller to that file, and `source` or `.` of a file is an
+`IMPORTS` edge through which its functions resolve. A literal path resolves
+beside the calling script, then from the repository root.
+
+A path built from the script's own directory resolves beside the script and
+nowhere else: `"$(dirname "$0")/b.sh"`, or `"$here/b.sh"` and
+`"${SCRIPT_DIR}/b.sh"` after `here=$(dirname "$0")` or
+`SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"`. This holds for
+commands, `source` and `.`, and interpreter arguments. The edge's evidence
+shows the path as the script spells it. A path to a file that does not exist
+there gives no edge. The engine gives such an edge only when the file alone
+shows the path holds the directory, and none when it cannot tell:
+
+- No path in a file has such an edge when the file anywhere runs `eval` or,
+  in this shell, a command whose name is computed (a name with a literal `/`,
+  such as `"$here/b.sh"`, runs a file and is not computed unless an unquoted
+  expansion comes first, as in `$here/b.sh`, which may split; `exec`, `env`,
+  `nohup`, `sudo` and `xargs` run another process), assigns `CDPATH` or
+  `BASH_ARGV0` (a prefix such as `CDPATH= cd` is fine), sources a here-document
+  or a here-string, writes a variable whose name it computes (also through a computed
+  option of `printf` or `wait` followed by more words) or a destination
+  with a subscript (`printf -v 'arr[i]'`), uses a nameref or an integer variable (`declare -i`), sets
+  `trap` code that is computed or does not parse, defines an `alias` or a
+  function named `dirname`, `pwd` or `cd`, or runs `bind`, `complete`,
+  `compgen` or `mapfile -C`. `command -v`, `command -V`, `type`, `hash` and `which` only look
+  a name up. An unquoted path such as `bash $here/b.sh` gives no edge: it
+  splits on a space in the directory or on any `IFS`; so does a bare
+  `dirname $0` or `cd $(dirname "$0")`.
+- A variable holds the directory only when every mention of its name in the
+  file is an assignment of the directory or a read. Any other assignment,
+  `unset`, a name in arithmetic (`(( ))`, `$(( ))`, `let`, a subscript,
+  `${x:off:len}`, `[[ a -lt b ]]`), a name argument of a builtin that takes
+  variable names (`read`, `printf -v`, `getopts`, `mapfile`, `wait -p`,
+  `declare` and the like), and a `readonly here` or `declare -r here`
+  without a value count as writes. A bare word argument of any other
+  command is no mention: `echo here` changes nothing. A name the shell
+  assigns itself (`REPLY`, `OPTARG`, `PWD`, `BASH_*`, ...) never holds it.
+- The assignment reaches the read: earlier at the top level, or earlier in
+  the read's own function. One in a child shell (a subshell, a pipeline
+  stage, a command substitution or a background job) is a write; a `local`
+  one stays in its function, where a `local here` without a value hides the
+  directory from every other function; one in a branch of `if`, `case`,
+  `&&` or `||`, or in a loop, reaches only that branch; a prefix such as
+  `here=... cmd` sets nothing.
+- A function body may run at any point from its definition on, whether and
+  wherever it is called; literal `trap` code may run at any point from its
+  `trap` on. Code for `EXIT` alone that is computed runs after every
+  top-level path, so it changes no earlier top-level read:
+  `trap "rm -f $tmp" EXIT` keeps the edge, but a path in a function, which
+  it may call, gets none.
+- `$(dirname "$0")` is relative to the working directory where it runs. A
+  form evaluated after a `cd`, `pushd` or `popd` that may have run, in a
+  child shell or not, or later in a loop around it, gives no edge; an
+  absolute value (`$(cd "$(dirname "$0")" && pwd)`) assigned before any move
+  keeps its directory, and a relative one holds only for reads before any
+  move.
+- A path after a `source` or `.` holds the directory only when the file
+  resolves to a shell script in the repository that, with the files it
+  sources in turn, leaves alone the variable and, for a relative directory,
+  the working directory, and defines no `dirname`, `pwd` or `cd`. In a file
+  that is itself sourced, `$0` names the script that sourced it, so
+  `BASH_SOURCE` is the exact form there.
+
+`python`, `python2`, `python3`, `node`, `nodejs`, `ruby`, `bash` and `sh`
+followed by a script path as their first argument are a `CALLS` edge to that
+file when it exists in the interpreter's language (Python, JavaScript, Ruby
+or Bash). An option before the path, as in `python3 -u tool.py`, gives no
+edge. A function or alias of the command's name anywhere in the script or in
+a file it sources may run instead: `python3() { ...; }` and `python3 tool.py`
+give no edge to the file, in either order, and the same holds for `bash`,
+`sh`, `source` and `.`.
+
 ## Verilog and SystemVerilog
 
 The default Rust engine advertises `optional_local_only_features.rust_verilog`
@@ -724,7 +848,69 @@ outside this parser's scope.
 
 GDScript (`.gd`) indexes script classes, functions and signals. It follows
 `extends` and literal script paths in `preload` and `load`, including
-repository-root `res://` paths. Godot scene files are outside this parser's scope.
+repository-root `res://` paths. A call on a receiver of known class binds to
+that class's method. A parameter, local, loop variable, constant or member of
+the calling class holds a class when it is declared with one (`e: Class`,
+also with `@onready` or any initializer): the annotation fixes the class for
+its whole scope, whatever is assigned. Anything else is inferred from an
+initializer, and holds only for a name written once, by its declaration: no
+other assignment, compound assignment, loop or pattern variable of that name
+anywhere in the scope where it is in effect, before or after the call, in a
+nested block or in a lambda. That covers the class of `var e = Class.new()`
+or `var e := Class.new()`, the script of `var S = preload("x.gd")` and the
+class built through it (`var e = S.new()`, which needs both `S` and `e`
+written once); a name written twice holds none of them. A built-in or unknown
+declared type gives no edge. The same rule holds for locals and members; a
+member is written once only when no method of its class writes it, bare or
+through `self`. A `const` is never written. A member of another script, such
+as a parent's, names no script through a `var`, since writes in other scripts
+are not read, while its `const` does. A constant that preloads a script names
+that script's class, also inside a function, and `Class.new().name()` binds
+as well. A receiver `e` is the innermost variable
+of that name, from its statement onward in its block, also after a `;` or in
+a one-line body; an untyped one, or an inferred one written twice, gives no
+edge rather than reaching an outer one. `self.e` is always the member; one
+that holds no class binds by its name as the bare member does, so a member
+that preloads a script names that script. A receiver in a node
+path (`$e`, `%e`, `$A/e`) or read from another value (`other.e`) binds to
+nothing by its name, while a division or remainder (`x / e.hurt()`) is no
+node path. `super.name()`
+starts at the parent script, and a method the class does not declare is
+looked up in its parents. Classes are found as inner classes of the same
+script, by `class_name` or by script path; a script without `class_name`
+cannot be named, and an untyped receiver gives no edge. A class written `A`
+or `A.B` names a class only where no parameter, local, loop, lambda or
+pattern variable, nor a member, named `A` is in effect where it is written;
+otherwise its constructor, static call or typed or inferred receiver gives no
+edge, since `A` may hold any value. Inline headers
+(`if a: if b: ...`) are read to any depth; past 64 lambdas nested on one
+line, the rest of that line gives no edge and the file reports an
+`E_PARSE_ERROR` partial failure, while its other lines keep their relations.
+A body written on the signature line is read like the same statements on the
+following lines, preloads into its variables included.
+
+The full profile records a connected signal as `LISTENS_ON` from the handler
+method to the signal declaration: `hit.connect(on_hit)`,
+`connect("hit", on_hit)`, the older `connect("hit", self, "on_hit")`, and
+`Callable(self, "on_hit")` as the handler, also in a one-line function body
+and with arguments spread over several lines. The signal is declared by the
+script or a parent, by the class of a typed receiver or member
+(`enemy.hit.connect`, `enemy.connect("hit", on_hit)`, with `self.enemy` always
+the member), or by an autoload singleton; the handler is a method of
+the connecting script or a parent. A local of the same name hides a bare
+signal or handler name but not `self.hit` or `self.on_hit`. A lambda, a bound
+or computed callable, or a signal or method name that is not a literal gives
+no edge.
+
+An autoload singleton resolves to its script: `GameState.save()` binds to
+`save` of the script that `[autoload]` in the nearest `project.godot` above the
+calling script declares as `GameState="*res://game_state.gd"`, with the path
+relative to that project file. Each project file applies to its own subtree.
+Only enabled entries (`*`) are global names. A scene entry, a missing
+script, a local, parameter or loop variable of the same name, a member the
+calling class declares or inherits from a parent script, or a class that code
+can name the same way gives no edge. Editing `project.godot` re-resolves the
+scripts. Godot scene files are outside this parser's scope.
 
 Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
 and Library settings create imports. Calls can match keywords in imported
