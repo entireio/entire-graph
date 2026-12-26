@@ -1323,7 +1323,7 @@ impl Calls<'_> {
                 .then(|| self.zig_call(offset + at))
                 .flatten()
             {
-                None | Some(zig_paths::Named::Value) => true,
+                None | Some(zig_paths::Named::Unknown) => true,
                 Some(zig_paths::Named::To(to)) => {
                     zig.push((to, at));
                     false

@@ -10,5 +10,9 @@ path into a package outside the repository, such as `std.mem.eql(...)`,
 `mem.eql(...)` after `const mem = std.mem;` or
 `std.heap.ArenaAllocator.init(...)`, no longer binds to a local function or
 type of the same last name, while a bare `eql(...)` still binds to the local
-`eql`. The declaration of a function in a container declared in a function
-body is no longer a call of a file-level function of the same name.
+`eql`. Neither does a path through a `usingnamespace` of such a package, or
+through `@import` of a package no `build.zig` of the repository declares. A
+path the syntax tree cannot decide, such as a call through a variable a
+container declares (`N.cache.clear()`), keeps the edges it had. The
+declaration of a function in a container declared in a function body is no
+longer a call of a file-level function of the same name.

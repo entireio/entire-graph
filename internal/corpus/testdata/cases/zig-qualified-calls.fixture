@@ -1,4 +1,22 @@
 fixture-archive v1
+file "answers.zig" 280
+const other = @import("other");
+const Cache = struct {
+    pub fn clear(self: *Cache) void {
+        _ = self;
+    }
+};
+fn eql() void {}
+fn viaOther() void {
+    other.eql();
+}
+fn viaValue() void {
+    const N = struct {
+        var cache = Cache{};
+    };
+    N.cache.clear();
+}
+
 file "box.zig" 35
 pub fn open() u8 {
     return 0;

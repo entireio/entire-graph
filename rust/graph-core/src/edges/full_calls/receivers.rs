@@ -839,7 +839,11 @@ impl<'a> Calls<'a> {
                 && c.get(2).is_some_and(|m| {
                     matches!(
                         self.zig_call(offset + m.start()),
-                        Some(zig_paths::Named::To(_) | zig_paths::Named::Nothing)
+                        Some(
+                            zig_paths::Named::To(_)
+                                | zig_paths::Named::Outside
+                                | zig_paths::Named::Absent
+                        )
                     )
                 })
             {

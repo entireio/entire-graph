@@ -339,6 +339,13 @@ fn repeated_python_module_uses_importing_tree() {
 }
 
 fn inventory(full: bool, files: &[(&str, &str, &str)]) -> Inventory {
+    let inv = parsed(full, files);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    inv
+}
+
+// The inventory of `files`, with whatever failures parsing them reports.
+fn parsed(full: bool, files: &[(&str, &str, &str)]) -> Inventory {
     let mut inv = Inventory {
         full,
         ..Default::default()
@@ -353,7 +360,6 @@ fn inventory(full: bool, files: &[(&str, &str, &str)]) -> Inventory {
         });
     }
     crate::populate_with_options(&mut inv, 1, false);
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     inv
 }
 
@@ -3940,6 +3946,10 @@ const mylib = @import("mylib");
 fn package() u8 { // package
     return mylib.parse();
 }
+const thirdparty = @import("thirdparty");
+fn undeclared() bool { // undeclared
+    return thirdparty.eql(1, 2);
+}
 const root = @import("root");
 const more = @import("more.zig");
 fn reexported() u8 { // reexported
@@ -3961,6 +3971,7 @@ test "eql" {
     let more = "pub usingnamespace @import(\"extra.zig\");\n";
     let extra = "pub fn extra() u8 { // extra.extra\n    return 4;\n}\n";
     let handler = "pub fn handler() u8 { // handler\n    return 5;\n}\n";
+    let build = "const std = @import(\"std\");\npub fn build(b: *std.Build) void {\n    _ = b.addModule(\"mylib\", .{ .root_source_file = b.path(\"mylib/root.zig\") });\n}\n";
     let files = [
         ("main.zig", main),
         ("util.zig", util),
@@ -3970,6 +3981,7 @@ test "eql" {
         ("more.zig", more),
         ("extra.zig", extra),
         ("app/root.zig", handler),
+        ("build.zig", build),
     ];
     // The file and line holding the marker comment `// <mark>`.
     let mark = |mark: &str| {
@@ -4051,9 +4063,11 @@ test "eql" {
         if !full {
             continue;
         }
-        // A module the build declares may be in the repository: the general
-        // rules decide, as for any other name.
+        // A module the build file declares may be in the repository: the
+        // general rules decide (Unknown). One no build file declares is a
+        // package outside it, never the same-file `eql` (Outside).
         assert_eq!(of("package"), [call("name_only", "mylib.parse")]);
+        assert_eq!(of("undeclared"), []);
         // `@import("root")` is the build's root source file: the general
         // rules decide. A member a file brings in through `usingnamespace`
         // of another file of the workspace is that file's.
@@ -4222,13 +4236,18 @@ fn zig_edges(
     full: bool,
     files: &[(&str, &str)],
 ) -> impl Fn(&str, usize) -> Vec<(String, String, (String, usize))> {
-    let inv = inventory(
+    zig_edges_of(inventory(
         full,
         &files
             .iter()
             .map(|&(p, s)| (p, "Zig", s))
             .collect::<Vec<_>>(),
-    );
+    ))
+}
+
+// Like `zig_edges`, for an inventory already parsed.
+fn zig_edges_of(inv: Inventory) -> impl Fn(&str, usize) -> Vec<(String, String, (String, usize))> {
+    let full = inv.full;
     let symbols: HashMap<_, _> = inv
         .files
         .iter()
@@ -4341,9 +4360,9 @@ fn zig_prefix_type_operators_apply_to_the_whole_path() {
 // A member a container lacks may come from a `usingnamespace` in it. Where
 // the operand names a file or a container of the workspace, directly, through
 // an alias or through another `usingnamespace`, the member is looked up
-// there, and a member none of them declares gives no edge. An operand that
-// names neither, such as a part of a package outside the repository, leaves
-// the call to the general rules.
+// there, and a member none of them declares gives no edge (Known). An
+// operand outside the repository, such as a part of `std`, brings in no
+// member of the workspace: no edge (Outside).
 #[test]
 fn zig_usingnamespace_in_a_container_brings_in_members() {
     let plugin = "pub fn plugged() void {}\n";
@@ -4404,12 +4423,8 @@ fn viaMissing() void {
         for name in ["viaContainer", "viaAlias", "viaTwoLevels"] {
             assert_eq!(from(name), based, "{name} full={full}");
         }
-        // The edge the general rules give.
-        assert_eq!(
-            from("viaPackage"),
-            call("exact", "using.zig", line("fn zap(")),
-            "full={full}"
-        );
+        // Never the same-file `zap`.
+        assert_eq!(from("viaPackage"), [], "full={full}");
         assert_eq!(from("viaMissing"), [], "full={full}");
     }
     // Many `usingnamespace` declarations at every step, here of the
@@ -4422,6 +4437,175 @@ fn viaMissing() void {
         let of = zig_edges(full, &[("cycle.zig", &cycle)]);
         assert_eq!(of("cycle.zig", line_of(&cycle, "fn f(")), [], "full={full}");
     }
+}
+
+// The three answers of a path lookup, each with its one consequence, in
+// signature types and calls alike. Known: what the path names is bound.
+// Outside: no edge, never a same-file namesake. Unknown: the general rules
+// decide, with the edges they give without the lookup.
+#[test]
+fn zig_path_answers_known_outside_unknown() {
+    let source = r#"const std = @import("std");
+const other = @import("other");
+const declared = @import("declared");
+const g = @import("globals.zig");
+const A = struct {
+    const Inner = struct { x: u8 }; // A.Inner
+};
+const Inner = struct { x: u8 }; // file Inner
+fn Gen(comptime X: type) type { // Gen
+    return struct { v: X };
+}
+fn r1() Gen(u8).Inner {
+    unreachable;
+}
+fn p1(x: Gen(u8).Inner) void {
+    _ = x;
+}
+fn r4() (A).Inner {
+    unreachable;
+}
+fn p4(x: ?(A).Inner) void {
+    _ = x;
+}
+fn eql() void {} // eql
+fn zap() void {}
+fn register() void {} // register
+fn tick() void {} // tick
+const X = struct {
+    pub usingnamespace std.mem;
+};
+fn viaStd() void {
+    X.zap();
+}
+fn viaOther() void {
+    other.eql();
+}
+fn viaDeclared() void {
+    declared.eql();
+}
+const Cache = struct {
+    pub fn clear(self: *Cache) void { // Cache.clear
+        _ = self;
+    }
+};
+fn local() void {
+    const N = struct {
+        var cache = Cache{};
+    };
+    N.cache.clear();
+}
+const Registry = struct {
+    pub fn tick(self: *Registry) void {
+        _ = self;
+    }
+};
+const State = struct {
+    var global: Registry = .{};
+};
+fn viaGlobals() void {
+    g.registry.register();
+}
+fn viaState() void {
+    State.global.tick();
+}
+"#;
+    let globals = "pub const Reg = struct {\n    pub fn register(self: *Reg) void {\n        _ = self;\n    }\n};\npub var registry: Reg = .{};\n";
+    let build = "pub fn build(b: *B) void {\n    _ = b.addModule(\"declared\", .{ .root_source_file = b.path(\"declared.zig\") });\n}\n";
+    let declared = "pub fn eql() void {}\n";
+    let wrap = format!(
+        "const A = struct {{\n    const Inner = struct {{ x: u8 }}; // A.Inner\n}};\nconst Inner = struct {{ x: u8 }};\nfn rw() {}A.Inner {{\n    unreachable;\n}}\n",
+        "?\n".repeat(10_000)
+    );
+    let line = |needle: &str| line_of(source, needle);
+    let types = |kind: &str, to: &[usize]| {
+        let mut want: Vec<_> = to
+            .iter()
+            .flat_map(|&l| {
+                [kind, "USES_TYPE"]
+                    .map(|k| (k.to_owned(), "exact".to_owned(), ("a.zig".to_owned(), l)))
+            })
+            .collect();
+        want.sort_unstable();
+        want
+    };
+    let of = zig_edges(
+        true,
+        &[
+            ("a.zig", source),
+            ("globals.zig", globals),
+            ("build.zig", build),
+            ("declared.zig", declared),
+        ],
+    );
+    let from = |name: &str| of("a.zig", line(&format!("fn {name}(")));
+    let (a, inner) = (line("const A ="), line("// A.Inner"));
+    // Known: parentheses are peeled like the prefix type operators, so
+    // `(A).Inner` names A's Inner, never the file-level Inner.
+    assert_eq!(from("r4"), types("RETURNS_TYPE", &[a, inner]));
+    assert_eq!(from("p4"), types("PARAM_TYPE", &[a, inner]));
+    // Unknown: a member of a call such as `Gen(u8).Inner` keeps the edges of
+    // the general rules, here A's Inner, beside the call of `Gen`.
+    let call = |to: &str| {
+        (
+            "CALLS".to_owned(),
+            "exact".to_owned(),
+            ("a.zig".to_owned(), line(to)),
+        )
+    };
+    for (name, kind) in [("r1", "RETURNS_TYPE"), ("p1", "PARAM_TYPE")] {
+        let mut want = types(kind, &[inner]);
+        want.push(call("// Gen"));
+        want.sort_unstable();
+        assert_eq!(from(name), want, "{name}");
+    }
+    // Unknown: past the limit of 5,000 wrappers, the general rules decide.
+    // The parser reports the nesting, and still reads the signature.
+    let inv = parsed(true, &[("wrap.zig", "Zig", &wrap)]);
+    let codes: Vec<_> = inv.failures.iter().map(|f| f.code.as_str()).collect();
+    assert_eq!(codes, ["E_PARSE_DEPTH_EXCEEDED"]);
+    let wrapped = zig_edges_of(inv);
+    let mut want: Vec<_> = [1, 2]
+        .into_iter()
+        .flat_map(|l| {
+            ["RETURNS_TYPE", "USES_TYPE"]
+                .map(|k| (k.to_owned(), "exact".to_owned(), ("wrap.zig".to_owned(), l)))
+        })
+        .collect();
+    want.sort_unstable();
+    assert_eq!(wrapped("wrap.zig", line_of(&wrap, "fn rw(")), want);
+    // Outside: `std` through a `usingnamespace`, and a package no build file
+    // declares, never name a same-file function.
+    assert_eq!(from("viaStd"), []);
+    assert_eq!(from("viaOther"), []);
+    // Unknown: a module a build file declares, a variable of a container
+    // and a variable of an imported file keep the edges of the general rules.
+    assert_eq!(from("viaDeclared"), [call("// eql")]);
+    assert_eq!(
+        from("local"),
+        [(
+            "CALLS".to_owned(),
+            "type_inferred".to_owned(),
+            ("a.zig".to_owned(), line("// Cache.clear"))
+        )]
+    );
+    assert_eq!(from("viaGlobals"), [call("// register")]);
+    assert_eq!(from("viaState"), [call("// tick")]);
+    // The fast profile gives the same calls, without the receiver pass.
+    let of = zig_edges(
+        false,
+        &[
+            ("a.zig", source),
+            ("globals.zig", globals),
+            ("build.zig", build),
+            ("declared.zig", declared),
+        ],
+    );
+    let from = |name: &str| of("a.zig", line(&format!("fn {name}(")));
+    assert_eq!(from("viaStd"), []);
+    assert_eq!(from("viaOther"), []);
+    assert_eq!(from("viaDeclared"), [call("// eql")]);
+    assert_eq!(from("local"), []);
 }
 
 // A container declared in a function body is found from the innermost block

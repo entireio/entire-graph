@@ -338,14 +338,17 @@ fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str
 
 // How a Zig signature spells `name` among the types its syntax tree names
 // for the declaration `s`, in the part of the signature `kind` reads: as a
-// bare name, as a member of a path the workspace resolves (`found`), or as a
-// member of a path from a value (`T.Inner` for a parameter `T`). A member of
-// a path that names nothing in the workspace, such as `std.mem.Allocator`,
-// gives nothing. `None` when the tree has no such spelling.
+// bare name, as a member of a path the lookup knows (`found`), or where what
+// it names is unknown (`unknown`): a member of a path from a value (`T.Inner`
+// for a parameter `T`) or a call (`Gen(u8).Inner`), past a walk limit, or a
+// spelling the tree does not read as a type. A member of a path outside the
+// repository, such as `std.mem.Allocator`, or of a path that names nothing
+// in the workspace, gives nothing. `None` when the tree did not read the
+// signature.
 struct ZigTypes<'a> {
     found: Vec<(&'a Symbol, &'static str)>,
     bare: bool,
-    value: bool,
+    unknown: bool,
 }
 
 fn zig_types<'a>(
@@ -365,7 +368,7 @@ fn zig_types<'a>(
     let mut out = ZigTypes {
         found: vec![],
         bare: false,
-        value: false,
+        unknown: false,
     };
     let mut spelled = false;
     for u in uses.iter().filter(|u| match kind {
@@ -376,6 +379,13 @@ fn zig_types<'a>(
         if matches!(&u.path.root, Root::Name(root) if root == name) {
             spelled = true;
             out.bare = true;
+        }
+        if u.path.root == Root::Unknown {
+            if u.path.members.iter().any(|m| m == name) {
+                spelled = true;
+                out.unknown = true;
+            }
+            continue;
         }
         for (k, member) in u.path.members.iter().enumerate() {
             if member != name {
@@ -396,12 +406,13 @@ fn zig_types<'a>(
                     };
                     out.found.push((to, res));
                 }
-                Named::Value => out.value = true,
+                Named::Unknown => out.unknown = true,
                 _ => {}
             }
         }
     }
-    spelled.then_some(out)
+    out.unknown |= !spelled;
+    Some(out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -455,7 +466,8 @@ pub(super) fn select<'a>(
         let choice = if let Some(Annotation::Imported { module, member }) = annotation {
             type_imports.python_type(modules, file, s, module, member, candidates.clone())
         } else if file.language == "Zig" && !scoped {
-            // A path from a value, such as `T.Inner` for a parameter `T`.
+            // A Zig spelling whose meaning is unknown, such as `T.Inner` for
+            // a parameter `T`: the general rules decide.
             type_imports::Choice::Unconstrained
         } else {
             type_imports.choose(
@@ -914,20 +926,26 @@ pub(crate) fn resolve_with_sites<'a>(
                             scoped,
                         )
                     };
-                    let zig = (f.language == "Zig" && !test)
-                        .then(|| zig_types(&modules.type_imports, &all, f, s, name, kind))
-                        .flatten();
                     let targets: Vec<_> = if apex {
                         target.into_iter().collect()
-                    } else if let Some(zig) = zig {
+                    } else if f.language == "Zig" {
                         // Each spelling of the name in a Zig signature, from
                         // its syntax tree: a bare name by scope, a member of a
-                        // path by what the path names.
-                        zig.found
-                            .into_iter()
-                            .chain(zig.bare.then(|| pick(true)).flatten())
-                            .chain(zig.value.then(|| pick(false)).flatten())
-                            .collect()
+                        // path by what the path names, and an unknown one, a
+                        // test name or a signature the tree did not read by
+                        // the general rules.
+                        let zig = (!test)
+                            .then(|| zig_types(&modules.type_imports, &all, f, s, name, kind))
+                            .flatten();
+                        match zig {
+                            Some(zig) => zig
+                                .found
+                                .into_iter()
+                                .chain(zig.bare.then(|| pick(true)).flatten())
+                                .chain(zig.unknown.then(|| pick(false)).flatten())
+                                .collect(),
+                            None => pick(false).into_iter().collect(),
+                        }
                     } else {
                         pick(true).into_iter().collect()
                     };

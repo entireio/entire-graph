@@ -1,26 +1,51 @@
-//! What a Zig name path names. A path through a field access binds only to
-//! what that path names: a member of a container declared in the file, or of
-//! a file `@import` brings in when the path leads there. A path rooted in an
-//! import of a package outside the repository (`std`, a dependency) names
-//! nothing here. A path rooted in a value (a variable, parameter or field)
-//! names no namespace, and the general rules decide. The paths and the
-//! aliases come from the syntax tree (`crate::syntax::zig_paths`).
+//! What a Zig name path names. The lookup gives one of three answers for a
+//! path `R.m...`, each with one consequence, in signature types and calls
+//! alike:
+//!
+//! - Known: the path names a declaration of the workspace (a member of a
+//!   container declared in the file, or of a file `@import` brings in), which
+//!   is bound; or the tree shows that it names none, such as a member that a
+//!   container and everything its `usingnamespace` brings in lack: no edge.
+//! - Outside: the root certainly names something outside the repository
+//!   (`std`, `builtin`, a package or module import that resolves to no
+//!   repository file, a `usingnamespace` of such): no edge, never a same-file
+//!   function or type of the last name.
+//! - Unknown: anything the tree cannot decide (a root that is a value or a
+//!   call, a member that is a variable or field, two equally near
+//!   candidates, a walk limit): the general rules decide, as without this
+//!   lookup.
+//!
+//! The paths and the aliases come from the syntax tree
+//! (`crate::syntax::zig_paths`).
 use super::*;
 use crate::syntax::zig_paths::{Facts, Path, Root};
 
 pub(super) enum Named<'s> {
-    /// The path starts at a value or a name the file does not declare.
-    Value,
-    /// `T.m` through a same-file container named directly, which the
+    /// Unknown: the general rules decide.
+    Unknown,
+    /// Outside: the path names something outside the repository.
+    Outside,
+    /// Known: the path names no declaration of the workspace.
+    Absent,
+    /// Known: `T.m` through a same-file container named directly, which the
     /// receiver pass binds by scope.
     Member,
-    /// A namespace path that names nothing in the workspace, such as a
-    /// member of a package outside it or a member no container declares.
-    Nothing,
+    /// Known: the declaration the path names.
     To(&'s Symbol),
-    /// A whole file of the workspace, as `@import("util.zig")` names it.
-    /// Only a step of a longer path: as an answer, it names nothing.
+    /// Known: a whole file of the workspace, as `@import("util.zig")` names
+    /// it. Only a step of a longer path: as an answer, it names nothing.
     File(&'s str),
+}
+
+// What a name means at a byte of its file, as a same-file type.
+enum Scoped<'s> {
+    /// The type declared in the innermost scope enclosing the byte.
+    Type(&'s Symbol),
+    /// Several types of that name, equally near.
+    Tied,
+    /// Only types declared later in an enclosing block, which are not
+    /// visible there.
+    Later,
 }
 
 // An alias chain longer than this names nothing.
@@ -70,6 +95,10 @@ pub(super) struct Paths<'a, 's> {
     all: &'a ByName<'s>,
     // The `usingnamespace` operands one lookup may still follow.
     budget: std::cell::Cell<usize>,
+    // The containers (by id, or `file:` and the path for a file level) whose
+    // `usingnamespace` declarations one lookup has followed, with the
+    // members looked up there: following them again brings in nothing new.
+    followed: std::cell::RefCell<HashSet<(String, Vec<String>)>>,
 }
 
 // The `usingnamespace` operands one lookup follows at most, so that several
@@ -82,17 +111,19 @@ impl<'a, 's> Paths<'a, 's> {
             types,
             all,
             budget: std::cell::Cell::new(USINGS),
+            followed: Default::default(),
         }
     }
 
     /// What `path` in `file` names.
     pub(super) fn named(&self, file: &'s File, path: &Path) -> Named<'s> {
         self.budget.set(USINGS);
+        self.followed.borrow_mut().clear();
         let Some(facts) = self.types.zig(&file.path) else {
-            return Named::Value;
+            return Named::Unknown;
         };
         match self.walk(file, facts, &path.root, path.at, &path.members, 0) {
-            Named::File(_) => Named::Nothing,
+            Named::File(_) => Named::Absent,
             named => named,
         }
     }
@@ -111,7 +142,8 @@ impl<'a, 's> Paths<'a, 's> {
                 .types
                 .zig(&file.path)
                 .is_some_and(|f| f.alias(name, path.at).is_some());
-            if let (false, Some(Some(ty))) = (aliased, self.container(file, name, path.at)) {
+            if let (false, Some(Scoped::Type(ty))) = (aliased, self.container(file, name, path.at))
+            {
                 let owner = self.types.zig_owner(ty);
                 let shared = self.all.get(name.as_str()).into_iter().flatten().any(|s| {
                     s.id != ty.id
@@ -159,19 +191,24 @@ impl<'a, 's> Paths<'a, 's> {
         depth: usize,
     ) -> Named<'s> {
         if depth > DEPTH {
-            return Named::Nothing;
+            return Named::Unknown;
         }
         match root {
-            // A file path names that file; `std` and `builtin` are the
-            // compiler's. Any other name, `root` (the build's root source
-            // file) among them, is a module the build declares, which may be
-            // in the repository: the general rules decide.
+            // A file path names that file, outside the repository when the
+            // path leaves it; `std` and `builtin` are the compiler's. `root`,
+            // the build's root source file, is in the repository but not
+            // known here. Any other name is a package or a module a build
+            // declares: outside the repository unless a build file of the
+            // repository declares a module of that name, which may map it to
+            // a file of the repository.
             Root::Import(spec) if spec.ends_with(".zig") => match join(&file.path, spec) {
                 Some(target) => self.inside(&target, None, members, depth),
-                None => Named::Nothing,
+                None => Named::Outside,
             },
-            Root::Import(spec) if matches!(spec.as_str(), "std" | "builtin") => Named::Nothing,
-            Root::Import(_) => Named::Value,
+            Root::Import(spec) if matches!(spec.as_str(), "std" | "builtin") => Named::Outside,
+            Root::Import(spec) if spec == "root" || self.types.zig_module(spec) => Named::Unknown,
+            Root::Import(_) => Named::Outside,
+            Root::Unknown => Named::Unknown,
             Root::This => {
                 let container = file
                     .symbols
@@ -194,9 +231,11 @@ impl<'a, 's> Paths<'a, 's> {
                     );
                 }
                 match self.container(file, name, at) {
-                    Some(Some(ty)) => self.inside(&file.path, Some(ty), members, depth),
-                    Some(None) => Named::Nothing,
-                    None => Named::Value,
+                    Some(Scoped::Type(ty)) => self.inside(&file.path, Some(ty), members, depth),
+                    // Zig allows no use before a declaration in a block,
+                    // nor shadowing: such a name names nothing.
+                    Some(Scoped::Later) => Named::Absent,
+                    Some(Scoped::Tied) | None => Named::Unknown,
                 }
             }
         }
@@ -205,9 +244,8 @@ impl<'a, 's> Paths<'a, 's> {
     // The same-file type `name` names at byte `at`: the one declared in the
     // innermost block, container or file that encloses `at`, where a
     // declaration in a block is visible only after it. `None` when no type
-    // of that name is declared there, `Some(None)` when several are equally
-    // near, or when the only ones are declared later in a block.
-    fn container(&self, file: &File, name: &str, at: usize) -> Option<Option<&'s Symbol>> {
+    // of that name is declared there.
+    fn container(&self, file: &File, name: &str, at: usize) -> Option<Scoped<'s>> {
         let facts = self.types.zig(&file.path)?;
         let mut best: Option<(usize, &'s Symbol)> = None;
         let mut tied = false;
@@ -235,15 +273,15 @@ impl<'a, 's> Paths<'a, 's> {
             }
         }
         let Some((_, ty)) = best else {
-            return later.then_some(None);
+            return later.then_some(Scoped::Later);
         };
-        Some((!tied).then_some(ty))
+        Some(if tied { Scoped::Tied } else { Scoped::Type(ty) })
     }
 
     // The member `members` names in the container `owner` of the file at
     // `path`, or at its file level. A name no declaration answers may be an
-    // alias declared there, which is followed, or come from a
-    // `usingnamespace` there.
+    // alias declared there, which is followed, a value declared there, which
+    // is unknown, or come from a `usingnamespace` there.
     fn inside(
         &self,
         path: &str,
@@ -252,7 +290,7 @@ impl<'a, 's> Paths<'a, 's> {
         depth: usize,
     ) -> Named<'s> {
         if depth > DEPTH {
-            return Named::Nothing;
+            return Named::Unknown;
         }
         let member_of = |s: &Symbol, owner: Option<&Symbol>| match owner {
             Some(o) => s.container_id == o.id,
@@ -274,22 +312,10 @@ impl<'a, 's> Paths<'a, 's> {
                 });
             match (found.next(), found.next()) {
                 (Some(s), None) => owner = Some(s),
-                (Some(_), Some(_)) => return Named::Nothing,
-                // A value declared there, such as a field or a variable,
-                // leaves the rest of the path to the general rules.
-                (None, _)
-                    if self.all.get(name.as_str()).into_iter().flatten().any(|s| {
-                        s.file_path == path
-                            && !is_type(s)
-                            && !matches!(s.kind.as_str(), "function" | "method" | "test")
-                            && member_of(s, owner)
-                    }) =>
-                {
-                    return Named::Value;
-                }
+                (Some(_), Some(_)) => return Named::Unknown,
                 (None, _) => {
                     let Some((file, facts)) = self.types.zig_file(path) else {
-                        return Named::Nothing;
+                        return Named::Outside;
                     };
                     // The alias must be declared directly in `owner`.
                     let Some(alias) = facts
@@ -297,6 +323,25 @@ impl<'a, 's> Paths<'a, 's> {
                         .iter()
                         .find(|a| a.name == *name && body_of(file, owner, &a.scope))
                     else {
+                        // Any other declaration there, such as a variable, a
+                        // field or a constant whose value is no path, is a
+                        // value: the rest of the path is unknown.
+                        let declared = |scopes: Option<&Vec<std::ops::Range<usize>>>| {
+                            scopes
+                                .into_iter()
+                                .flatten()
+                                .any(|scope| body_of(file, owner, scope))
+                        };
+                        if declared(facts.values.get(name.as_str()))
+                            || facts
+                                .constants
+                                .get(name.as_str())
+                                .into_iter()
+                                .flatten()
+                                .any(|c| body_of(file, owner, &c.scope))
+                        {
+                            return Named::Unknown;
+                        }
                         return self.using(file, facts, owner, &members[i..], depth);
                     };
                     let mut rest = alias.value.members.clone();
@@ -317,16 +362,17 @@ impl<'a, 's> Paths<'a, 's> {
             None => self
                 .types
                 .zig_file(path)
-                .map_or(Named::Nothing, |(f, _)| Named::File(&f.path)),
+                .map_or(Named::Outside, |(f, _)| Named::File(&f.path)),
         }
     }
 
     // The member `members` names through the `usingnamespace` declarations
     // directly in the container `owner` of `file`, or at its file level.
     // Each operand that names a container or a file of the workspace is
-    // looked in, following its own `usingnamespace`. An operand that names
-    // neither, such as a package outside the repository or an expression,
-    // may bring in any name: the general rules decide.
+    // looked in, following its own `usingnamespace`. An operand outside the
+    // repository, such as a part of `std`, brings in no member of the
+    // workspace. Any other operand, such as an expression, may bring in any
+    // name: unknown.
     fn using(
         &self,
         file: &'s File,
@@ -337,20 +383,27 @@ impl<'a, 's> Paths<'a, 's> {
     ) -> Named<'s> {
         // Past the step cap the lookup cannot tell what the name is.
         if depth >= DEPTH {
-            return Named::Nothing;
+            return Named::Unknown;
+        }
+        let key = owner.map_or_else(|| format!("file:{}", file.path), |o| o.id.clone());
+        if !self.followed.borrow_mut().insert((key, members.to_vec())) {
+            // A cycle, or a container reached twice: the first visit
+            // answers.
+            return Named::Absent;
         }
         let mut found: Option<Named<'s>> = None;
+        let mut outside = false;
         for (_, operand) in facts
             .usings
             .iter()
             .filter(|(scope, _)| body_of(file, owner, scope))
         {
             let Some(operand) = operand else {
-                return Named::Value;
+                return Named::Unknown;
             };
             // Past the budget the lookup cannot tell what the name is.
             let Some(left) = self.budget.get().checked_sub(1) else {
-                return Named::Nothing;
+                return Named::Unknown;
             };
             self.budget.set(left);
             let named = match self.walk(
@@ -365,19 +418,25 @@ impl<'a, 's> Paths<'a, 's> {
                     self.inside(&ty.file_path, Some(ty), members, depth + 1)
                 }
                 Named::File(path) => self.inside(path, None, members, depth + 1),
-                _ => return Named::Value,
+                named @ (Named::Outside | Named::Absent) => named,
+                _ => return Named::Unknown,
             };
             match (named, &found) {
-                (Named::Nothing, _) => {}
-                (Named::Value, _) => return Named::Value,
+                (Named::Absent, _) => {}
+                (Named::Outside, _) => outside = true,
+                (Named::Unknown, _) => return Named::Unknown,
                 (named, None) => found = Some(named),
-                // Two operands that bring in the name: nothing it names is
-                // certain.
-                (named, Some(first)) if !same(&named, first) => return Named::Nothing,
+                // Two operands that bring in different declarations of the
+                // name: which one it names is unknown.
+                (named, Some(first)) if !same(&named, first) => return Named::Unknown,
                 _ => {}
             }
         }
-        found.unwrap_or(Named::Nothing)
+        found.unwrap_or(if outside {
+            Named::Outside
+        } else {
+            Named::Absent
+        })
     }
 }
 
@@ -408,6 +467,33 @@ fn body_of(file: &File, owner: Option<&Symbol>, scope: &std::ops::Range<usize>) 
     }
 }
 
+/// `block`, which starts at byte `offset` of its file, with each of the
+/// function names `functions` (in source order) that lies in it blanked.
+/// Only the names in the block are visited; `steps` counts them. `None` when
+/// none lies in it.
+fn mask(
+    functions: &[std::ops::Range<usize>],
+    block: &str,
+    offset: usize,
+    steps: &mut usize,
+) -> Option<String> {
+    let first = functions.partition_point(|name| name.start < offset);
+    let end = offset + block.len();
+    let mut bytes: Option<Vec<u8>> = None;
+    for name in functions[first..]
+        .iter()
+        .take_while(|name| name.start < end)
+    {
+        *steps += 1;
+        if name.end > end {
+            continue;
+        }
+        let b = bytes.get_or_insert_with(|| block.as_bytes().to_vec());
+        b[name.start - offset..name.end - offset].fill(b' ');
+    }
+    String::from_utf8(bytes?).ok()
+}
+
 impl<'a> Calls<'a> {
     /// `block`, which starts at byte `offset` of the file, with the name of
     /// each function declared in it blanked, as in a container declared in
@@ -415,20 +501,7 @@ impl<'a> Calls<'a> {
     /// declares none.
     pub(super) fn zig_mask(&self, block: &str, offset: usize) -> Option<String> {
         let facts = self.type_imports.zig(&self.source.path)?;
-        let mut bytes: Option<Vec<u8>> = None;
-        for name in &facts.functions {
-            let (Some(start), Some(end)) =
-                (name.start.checked_sub(offset), name.end.checked_sub(offset))
-            else {
-                continue;
-            };
-            if end > block.len() {
-                continue;
-            }
-            let b = bytes.get_or_insert_with(|| block.as_bytes().to_vec());
-            b[start..end].fill(b' ');
-        }
-        String::from_utf8(bytes?).ok()
+        mask(&facts.functions, block, offset, &mut 0)
     }
 
     /// What the Zig call whose member name starts at byte `at` of the file
@@ -437,7 +510,7 @@ impl<'a> Calls<'a> {
     pub(super) fn zig_call(&self, at: usize) -> Option<Named<'a>> {
         let site = self.type_imports.zig(&self.source.path)?.calls.get(&at)?;
         let Some(path) = site else {
-            return Some(Named::Value);
+            return Some(Named::Unknown);
         };
         let paths = Paths::new(self.type_imports, self.global);
         Some(paths.call(self.source, path))
@@ -475,5 +548,44 @@ impl<'a> Calls<'a> {
             target_kind: "symbol".into(),
             ..Default::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Blanking the function names of each function's block visits only the
+    // names in that block: twice the functions cost at most twice the
+    // steps, however many names the file holds.
+    #[test]
+    fn masking_each_block_visits_only_its_own_names() {
+        let steps = |n: usize| {
+            let source: String = (0..n)
+                .map(|i| {
+                    format!(
+                        "fn f{i}() void {{ const S = struct {{ fn g{i}() void {{}} }}; _ = S; }}\n"
+                    )
+                })
+                .collect();
+            let facts = crate::syntax::zig_paths::read(source.as_bytes()).unwrap();
+            assert_eq!(facts.functions.len(), 2 * n);
+            let mut steps = 0;
+            let mut start = 0;
+            for (i, line) in source.split_inclusive('\n').enumerate() {
+                let masked = mask(&facts.functions, line, start, &mut steps).unwrap();
+                // Both names of the block are blank, the rest is unchanged.
+                let blank = |name: String| format!("{}(", " ".repeat(name.len()));
+                let want = line
+                    .replacen(&format!("f{i}("), &blank(format!("f{i}")), 1)
+                    .replacen(&format!("g{i}("), &blank(format!("g{i}")), 1);
+                assert_eq!(masked, want);
+                start += line.len();
+            }
+            steps
+        };
+        let (small, large) = (steps(2_000), steps(4_000));
+        assert_eq!(small, 4_000);
+        assert!(large <= 2 * small, "{small} {large}");
     }
 }

@@ -561,27 +561,36 @@ read from the syntax tree, in every profile that resolves it:
   through an alias or a further `usingnamespace`, `T.m()` binds to the `m`
   declared there.
 
-A prefix type operator before a path in a signature applies to the whole
-path: `?A.Inner`, `!A.Inner`, `E!A.Inner`, `*const A.Inner`, `[*]A.Inner`,
-`[]const A.Inner`, `[4]A.Inner` and any nesting of them name `A.Inner`, as
-`A.Inner` does. The names an error set such as `error{X}` lists are not types.
+A prefix type operator or parentheses before a path in a signature apply to
+the whole path: `?A.Inner`, `!A.Inner`, `E!A.Inner`, `*const A.Inner`,
+`[*]A.Inner`, `[]const A.Inner`, `[4]A.Inner`, `(A).Inner` and any nesting of
+them name `A.Inner`, as `A.Inner` does. The names an error set such as
+`error{X}` lists are not types.
 
-A path rooted in `@import("std")` or `@import("builtin")`
-names nothing in the repository and gives no edge,
-so `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never bind to a
-local `eql`, `init` or `ArenaAllocator`, and a parameter of type
-`std.mem.Allocator` never to a local `Allocator`. A member no container or
-file declares, and no `usingnamespace` there brings in, gives no edge either.
-Where the operand of such a `usingnamespace` names neither a file nor a
-container of the repository, as `usingnamespace std.mem;` does, it may bring
-in any name: then the general rules decide.
-A module imported by a name the build declares (`@import("mylib")`, or
-`@import("root")`, the build's root source file) may be in the repository, so
-a path from it,
-like a path through a field or variable a container declares, keeps the
-general rules. A bare call such as `eql(...)` still binds
-to the local `eql`, and a call through a value (a variable, parameter or
-field, as in `list.append()` or `self.helper()`) is resolved as before.
+The lookup gives one of three answers for a path, each with one consequence:
+
+- Known: the path names a declaration of the repository, which is bound, or
+  names none, as a member no container or file declares and no
+  `usingnamespace` there brings in: no edge.
+- Outside: the root names something outside the repository: no edge, never a
+  local function or type of the same last name. That is a path rooted in
+  `@import("std")` or `@import("builtin")`, so `std.mem.eql(...)` and
+  `std.heap.ArenaAllocator.init(...)` never bind to a local `eql`, `init` or
+  `ArenaAllocator`, and a parameter of type `std.mem.Allocator` never to a
+  local `Allocator`; a path through `@import("name")` of a package or module
+  that no `build.zig` of the repository declares; and a member a container
+  could only bring in through a `usingnamespace` of such a path, as
+  `usingnamespace std.mem;`.
+- Unknown: where the syntax tree cannot decide, the general rules decide as
+  before. That is a path rooted in a value (a variable, parameter or field,
+  as in `list.append()` or `self.helper()`) or in a call (`Gen(u8).Inner`), a
+  member that is a variable, field or constant a container or file declares
+  (`N.cache.clear()`), a module a `build.zig` declares (`b.addModule("mylib",
+  ...)`, `addImport`, or `.name = "mylib"`) or `@import("root")`, the build's
+  root source file, two equally near declarations of the name, and a path
+  past a walk limit.
+
+A bare call such as `eql(...)` still binds to the local `eql`.
 
 ## Source encodings
 
