@@ -780,15 +780,8 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
         } else {
             None
         };
-        if value_parent.is_some_and(ocaml_modules::packed_structure) {
-            // Even a hidden row would count as a duplicate when assigning
-            // the enclosing module's symbol IDs. Still visit the body.
-            ctx.local = true;
-            stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
-            continue;
-        }
-        if value_parent.is_some() && ctx.owner.is_some() {
-            if let Some(members) = ocaml_modules::recursive_members(n, value_parent, src) {
+        if let Some(item) = value_parent.and_then(|p| ocaml_modules::structure_item(n, p, src)) {
+            if let ocaml_modules::StructureItem::Group(members) = item {
                 for member in members {
                     let row = out.emit(
                         member.binding,
@@ -801,10 +794,12 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                     out.elements
                         .insert(row, (member.keyword.start(), member.binding.end(), line));
                 }
-                ctx.local = true;
-                stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
-                continue;
             }
+            // Even a hidden row for a private binding would count as a
+            // duplicate when assigning symbol IDs. Still visit its body.
+            ctx.local = true;
+            stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
+            continue;
         }
         if ctx.owner.is_some() {
             let names = fields(n, src, lang, ctx.local);

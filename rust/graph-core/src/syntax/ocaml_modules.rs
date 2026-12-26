@@ -261,21 +261,45 @@ impl Modules {
     }
 }
 
-/// A packed structure has no module declaration of its own. Its values
-/// bind inside the structure, never as members of the enclosing module.
-/// A type constraint or parentheses can wrap the structure being packed.
-pub(super) fn packed_structure(mut parent: Node) -> bool {
+/// Both the declaration walk and the binding scan must agree on which
+/// values get their own symbols. None keeps the ordinary single item.
+pub(super) enum StructureItem {
+    Private,
+    Group(Vec<Member>),
+}
+
+pub(super) fn structure_item(n: Node, parent: Node, src: &[u8]) -> Option<StructureItem> {
     if parent.ty() != b"structure" {
-        return false;
+        return None;
     }
-    while let Some(owner) = parent.parent() {
+    if structure_owner(parent)?.ty() == b"module_binding" {
+        return recursive_members(n, src).map(StructureItem::Group);
+    }
+    // Packed structures and functor arguments do not declare members
+    // of the enclosing module or the result of the application.
+    Some(StructureItem::Private)
+}
+
+/// Items from an inline include or open bind in the surrounding scope.
+/// At file scope there is no module to own separate member symbols.
+pub(super) fn structure_owner(mut body: Node) -> Option<Node> {
+    loop {
+        let owner = body.parent()?;
         match owner.ty() {
-            b"package_expression" => return true,
-            b"parenthesized_module_expression" | b"typed_module_expression" => parent = owner,
-            _ => break,
+            b"parenthesized_module_expression" | b"typed_module_expression" | b"functor" => {
+                body = owner;
+            }
+            b"include_module" | b"open_module" => {
+                let outer = owner.parent()?;
+                match outer.ty() {
+                    b"structure" => body = outer,
+                    b"compilation_unit" => return None,
+                    _ => return Some(owner),
+                }
+            }
+            _ => return Some(owner),
         }
     }
-    false
 }
 
 /// One binding in a module's `let rec ... and ...` item. The keyword is a
@@ -286,11 +310,9 @@ pub(super) struct Member {
     pub name: Node,
 }
 
-/// Split only intact groups of simple names directly in a structure.
-/// File-level definitions and local `let ... in` expressions keep their
-/// existing representation.
-pub(super) fn recursive_members(n: Node, parent: Option<Node>, src: &[u8]) -> Option<Vec<Member>> {
-    if parent?.ty() != b"structure" || n.has_error() {
+/// Split only intact groups of simple names in a module body.
+fn recursive_members(n: Node, src: &[u8]) -> Option<Vec<Member>> {
+    if n.has_error() {
         return None;
     }
     let children = n.all_children();

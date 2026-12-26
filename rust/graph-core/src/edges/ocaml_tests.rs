@@ -126,6 +126,114 @@ end
 }
 
 #[test]
+fn file_include_keeps_unsplit_recursive_bindings_in_scope() {
+    let source = r#"let g n = n
+let before n = g n
+include struct
+  let rec f n = g n
+  and g n = f (n - 1)
+  let after n = g n
+end
+"#;
+    assert_calls(
+        &[("included.ml", source)],
+        &["included.ml:function:before -> included.ml:function:g"],
+    );
+    let opened = source.replace("include struct", "open struct");
+    assert_calls(
+        &[("opened.ml", &opened)],
+        &["opened.ml:function:before -> opened.ml:function:g"],
+    );
+}
+
+#[test]
+fn included_recursive_shadowing_ends_at_the_next_definition() {
+    let source = r#"let g n = n
+include struct
+  let rec f n = g n and g n = f (n - 1)
+  let earlier n = g n
+  let g n = g n + 1
+  let current n = g n
+end
+"#;
+    assert_calls(
+        &[("again.ml", source)],
+        &["again.ml:function:current -> again.ml:function:g@5"],
+    );
+}
+
+#[test]
+fn functor_arguments_never_supply_members_of_the_result_or_enclosing_module() {
+    for group in [
+        "let rec entry n = step n and step n = n + 1",
+        "let rec step n = n + 1 and entry n = step n",
+        "include struct let rec entry n = step n and step n = n + 1 end",
+        "let step n = n + 1 let entry n = step n",
+    ] {
+        let source = format!(
+            r#"module type S = sig val entry : int -> int end
+module Make (X : S) = struct let run n = X.entry n end
+module Outer = struct
+  let step n = n + 1
+  include Make (struct {group} end)
+  let use n = step n
+end
+module Applied = Make ((struct {group} end : S))
+let use n = Applied.run n
+"#
+        );
+        for full in [false, true] {
+            let (inv, rows) = populated(&[("arg.ml", &source)], full);
+            let symbols = &inv.files[0].symbols;
+            assert!(
+                !symbols
+                    .iter()
+                    .any(|s| s.start_line == 5 || s.start_line == 8 && s.kind != "module"),
+                "full={full}, {group}"
+            );
+            let symbol = |id: &str| symbols.iter().find(|s| s.id == id).unwrap();
+            let mut calls: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS")
+                .map(|r| {
+                    assert_eq!(r.resolution, "exact");
+                    (symbol(&r.from_id).start_line, r.to_id.as_str())
+                })
+                .collect();
+            calls.sort_unstable();
+            assert_eq!(
+                calls,
+                [
+                    (6, "local/unit:OCaml:arg.ml:method:Outer.step"),
+                    (9, "local/unit:OCaml:arg.ml:method:Make.run"),
+                ],
+                "full={full}, {group}"
+            );
+        }
+    }
+}
+
+#[test]
+fn named_functor_and_included_module_keep_recursive_members() {
+    let source = r#"module Make = functor (X : sig end) -> struct
+  let rec a n = b n and b n = a n
+end
+module Outer = struct
+  include (struct let rec a n = b n and b n = a n end)
+end
+"#;
+    assert_calls(
+        &[("named.ml", source)],
+        &[
+            "named.ml:method:Make.a -> named.ml:method:Make.b",
+            "named.ml:method:Make.b -> named.ml:method:Make.a",
+            "named.ml:method:Outer.a -> named.ml:method:Outer.b",
+            "named.ml:method:Outer.b -> named.ml:method:Outer.a",
+        ],
+    );
+}
+
+#[test]
 fn same_line_recursive_siblings_own_only_their_own_calls() {
     let source = r#"module Pair = struct
   let rec left n = right n and right n = if n = 0 then 0 else left (n - 1)
