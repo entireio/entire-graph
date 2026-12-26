@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 const SCOPE_LIMIT: usize = 1024;
 
 /// The most enclosing scopes a reference is searched through; a reference
-/// nested deeper gets no edge.
+/// nested deeper is skipped like one over `SCOPE_LIMIT`.
 const DEPTH_LIMIT: usize = 32;
 
 /// Finding each reference's owner scans the file's symbols, so a file whose
@@ -143,7 +143,7 @@ fn budget_failure(file: &File) -> Diagnostic {
         file_path: file.path.to_string(),
         effect_scope: "file".into(),
         effect_on_semantic_completeness: "Protocol Buffers type resolution exceeded a size or work budget; the skipped references, or with a work budget all of the file's field and rpc type relations, are omitted".into(),
-        detail: "A type name or scope over 1024 bytes was skipped, references times symbols exceeded 50 million, or an import walk exceeded 4096 files".into(),
+        detail: "A type name or scope over 1024 bytes, or a reference nested over 32 scopes deep, was skipped, references times symbols exceeded 50 million, or an import walk exceeded 4096 files".into(),
         ..Default::default()
     }
 }
@@ -262,7 +262,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
             match index.resolve(i, &visible, r) {
                 Ok(Some(resolved)) => emit_reference(u.file, resolved, r, &mut emitted, emit),
                 Ok(None) => {}
-                Err(TooLong) => skipped = true,
+                Err(Skipped) => skipped = true,
             }
         }
         if skipped {
@@ -272,9 +272,10 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
     failures
 }
 
-/// A reference whose name, or a scope it is searched through, is over
-/// `SCOPE_LIMIT`.
-struct TooLong;
+/// A reference skipped by a limit: its name, or a scope it is searched
+/// through, is over `SCOPE_LIMIT`, or it is nested more than `DEPTH_LIMIT`
+/// scopes deep.
+struct Skipped;
 
 impl<'a> Index<'a> {
     // Import paths, packages and nested scopes.
@@ -339,9 +340,9 @@ impl<'a> Index<'a> {
         unit: usize,
         visible: &BTreeSet<usize>,
         r: &Ref,
-    ) -> Result<Option<(&'a str, &'a Symbol, RefKind)>, TooLong> {
+    ) -> Result<Option<(&'a str, &'a Symbol, RefKind)>, Skipped> {
         if r.name.len() > SCOPE_LIMIT {
-            return Err(TooLong);
+            return Err(Skipped);
         }
         let package = |t: usize| self.units[t].facts.module.as_deref().unwrap_or("");
         let full = |t: usize, s: &Symbol| {
@@ -376,16 +377,25 @@ impl<'a> Index<'a> {
             scopes.push(absolute.to_owned());
         } else {
             // A field resolves from inside its message, an rpc from its package.
-            let mut scope = if r.kind == RefKind::Field {
+            // The lengths are checked before the scope is built, so nothing
+            // over the limit is copied.
+            let field = r.kind == RefKind::Field;
+            let length = package(unit).len()
+                + if field {
+                    1 + from.qualified_name.len()
+                } else {
+                    0
+                };
+            if length > SCOPE_LIMIT {
+                return Err(Skipped);
+            }
+            let mut scope = if field {
                 full(unit, from)
             } else {
                 package(unit).to_owned()
             };
-            if scope.len() > SCOPE_LIMIT {
-                return Err(TooLong);
-            }
             if scope.split('.').count() > DEPTH_LIMIT {
-                return Ok(None);
+                return Err(Skipped);
             }
             loop {
                 scopes.push(if scope.is_empty() {
@@ -403,7 +413,7 @@ impl<'a> Index<'a> {
             // No declaration this long is indexed, so one could hide here:
             // stop rather than resolve to an outer scope.
             if name.len() > SCOPE_LIMIT {
-                return Err(TooLong);
+                return Err(Skipped);
             }
             if let Some(target) = lookup(name, &|t| visible.contains(&t)) {
                 return Ok(Some((from.id.as_str(), target, r.kind)));
@@ -843,7 +853,6 @@ mod tests {
         // A type name over the limit.
         let name = format!("{}.T", vec!["a"; SCOPE_LIMIT / 2 + 1].join("."));
         assert_eq!(count(&file("M", &name)), (0, 1));
-        // A package that is not a clean dotted name.
         // A package that is not a clean dotted name: the file offers no
         // targets and binds no name that is not fully qualified, and the
         // parser's own error is the only report.
@@ -892,13 +901,16 @@ mod tests {
         };
         let uses = |depth: usize| {
             let src = nested(depth);
-            edges("Protocol Buffers", true, &[("a.proto", src.as_str())])
+            let files = [("a.proto", src.as_str())];
+            let types = edges("Protocol Buffers", true, &files)
                 .into_iter()
                 .filter(|r| r.contains("USES_TYPE"))
-                .count()
+                .count();
+            (types, budget_failures(&files).len())
         };
-        assert_eq!(uses(3), 1);
-        assert_eq!(uses(DEPTH_LIMIT), 1);
-        assert_eq!(uses(DEPTH_LIMIT + 1), 0);
+        assert_eq!(uses(3), (1, 0));
+        assert_eq!(uses(DEPTH_LIMIT), (1, 0));
+        // Deeper than the limit: no edge and the once-per-file failure.
+        assert_eq!(uses(DEPTH_LIMIT + 1), (0, 1));
     }
 }

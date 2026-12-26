@@ -369,8 +369,8 @@ qualified name with a leading dot gets an edge: the import could declare any
 other. Type names are read from their identifiers, leaving comments out; a
 name that is not a clean dotted name gets no edge. A limit acts on the one
 name: a declaration, scope or reference over 1024 bytes, or a reference
-nested more than 32 scopes deep, gets no edge, and the rest of the file
-resolves as before. A file whose package is not a clean dotted name offers
+nested more than 32 scopes deep, gets no edge and counts as skipped, and the
+rest of the file resolves as before. A file whose package is not a clean dotted name offers
 no targets and binds only leading-dot names. A file whose references times
 symbols are over 50 million, or whose import walk visits more than 4096
 files, gets no type edges. A file where a name was skipped for size, or a
