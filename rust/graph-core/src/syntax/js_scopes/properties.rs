@@ -121,9 +121,11 @@ fn constructed(src: &[u8], expr: Node) -> Option<PropertyType> {
     }
     let ty = match expr.ty() {
         b"new_expression" => expr.field(b"constructor")?,
-        b"call_expression" if text(src, expr.field(b"function")?) == "inject" => {
-            expr.field(b"arguments")?.children().into_iter().next()?
-        }
+        b"call_expression" if text(src, expr.field(b"function")?) == "inject" => expr
+            .field(b"arguments")?
+            .children()
+            .into_iter()
+            .find(|child| child.ty() != b"comment")?,
         b"call_expression" => {
             let function = expr.field(b"function")?;
             return (function.ty() == b"identifier")

@@ -257,6 +257,12 @@ class InitializedField {
     direct() { Host.endGame(); }
 }
 
+class CommentedInjection {
+    Host = inject(/* dependency */ GameRoom);
+    disconnect() { this.Host.endGame(); }
+    direct() { Host.endGame(); }
+}
+
 class InjectedField {
     Host = inject(GameRoom);
     disconnect() { this.Host.endGame(); }
@@ -300,6 +306,7 @@ class OverrideParam extends BaseWithAny {
         "PlainField",
         "OptionalField",
         "InitializedField",
+        "CommentedInjection",
         "InjectedField",
         "PublicParam",
         "ProtectedParam",
