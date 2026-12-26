@@ -523,6 +523,12 @@ impl Calls<'_> {
             }
             return vec![build(best,0.62,&format!("ambiguous same-file call: nearest candidate among {count} same-name declarations"),"file","name_only")];
         }
+        if let Some((to, confidence, reason, scope, resolution)) = local_name
+            .filter(|_| binding.is_none())
+            .and_then(|name| self.alias_edge(from, name, None))
+        {
+            return vec![build(to, confidence, reason, scope, resolution)];
+        }
         let all = self.global.get(name).map_or(&[][..], Vec::as_slice);
         if lang == "C#" {
             // `using static T;` makes T's static members callable unqualified.
@@ -626,6 +632,11 @@ impl Calls<'_> {
                     .into_iter()
                     .map(|to| build(to, 0.62, &reason, "module", "name_only"))
                     .collect();
+            }
+            if let Some((to, confidence, reason, scope, resolution)) =
+                self.alias_edge(from, name, Some(bound))
+            {
+                return vec![build(to, confidence, reason, scope, resolution)];
             }
             if bound.member.is_some() {
                 return vec![];
@@ -914,31 +925,18 @@ impl Calls<'_> {
             })
     }
 
-    fn module_facts<'c>(
+    pub(in crate::edges) fn module_facts<'c>(
         &self,
         cache: &'c mut HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>,
         path: &str,
     ) -> Option<&'c crate::syntax::js_scopes::ModuleFacts> {
-        cache
-            .entry(path.to_owned())
-            .or_insert_with(|| {
-                let file = self.modules.file(path)?;
-                if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue") {
-                    return None;
-                }
-                let mut failures = Vec::new();
-                let facts = crate::syntax::js_scopes::Scan::module_facts(
-                    file,
-                    self.scope_timeout,
-                    &mut failures,
-                );
-                let mut reported = self.scope_failures.borrow_mut();
-                for d in failures {
-                    reported.entry(path.to_owned()).or_insert(d);
-                }
-                facts
-            })
-            .as_ref()
+        js_calls::module_facts(
+            self.modules,
+            self.scope_timeout,
+            self.scope_failures,
+            cache,
+            path,
+        )
     }
 
     /// Modules whose names reach this Python file through `from m import *`,

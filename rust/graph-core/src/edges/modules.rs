@@ -811,6 +811,9 @@ impl<'a> Modules<'a> {
         // This path is already resolved. A stem may name a different sibling.
         self.local.file(path).map(|i| self.source(i))
     }
+    pub(super) fn index(&self, path: &str) -> Option<usize> {
+        self.local.file(path)
+    }
     pub(super) fn file(&self, path: &str) -> Option<&'a File> {
         self.inv.files.get(self.local.file(path)?)
     }
