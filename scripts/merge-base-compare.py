@@ -23,7 +23,6 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SUFFIX = ".exe" if os.name == "nt" else ""
 INTENDED = "tools/mergebasecompare/intended-removals.txt"
 
 
@@ -41,7 +40,7 @@ def build(src, dest, target_dir):
     dest.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, CARGO_TARGET_DIR=str(target_dir))
     subprocess.run([sys.executable, str(src / "scripts/graph-core.py"), "build", str(dest)], check=True, env=env)
-    subprocess.run(["go", "build", "-buildvcs=false", "-o", str(dest / ("entire-graph" + SUFFIX)), "./cmd/entire-graph"],
+    subprocess.run(["go", "build", "-buildvcs=false", "-o", str(dest / ("entire-graph")), "./cmd/entire-graph"],
                    check=True, cwd=src)
 
 
@@ -64,6 +63,11 @@ def main():
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="fixtures compared at once")
     parser.add_argument("--summary", type=Path, help="also write the Markdown summary to this file")
     args = parser.parse_args()
+    if os.name == "nt":
+        # Checked before anything is built: tools/mergebasecompare refuses too.
+        print("merge-base-compare: the step that writes each corpus fixture to disk cannot create some of "
+              "its file names on Windows; run the comparison on Linux or macOS (CI runs it on Linux)", file=sys.stderr)
+        return 2
 
     remote, _, branch = args.base_ref.partition("/")
     if not args.no_fetch and branch and remote in git("remote").split():
@@ -86,15 +90,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix="head-", dir=cache) as tmp:
         head = Path(tmp)
         build(ROOT, head / "bin", target)
-        tool = head / ("mergebasecompare" + SUFFIX)
+        tool = head / ("mergebasecompare")
         subprocess.run(["go", "build", "-o", str(tool), "./tools/mergebasecompare"], check=True, cwd=ROOT)
         dirty = " with uncommitted changes" if git("status", "--porcelain") else ""
         command = [
             str(tool), "run",
-            "--base-graph", str(based / "bin" / ("entire-graph" + SUFFIX)),
-            "--base-core", str(based / "bin" / ("standalone-graph" + SUFFIX)),
-            "--head-graph", str(head / "bin" / ("entire-graph" + SUFFIX)),
-            "--head-core", str(head / "bin" / ("standalone-graph" + SUFFIX)),
+            "--base-graph", str(based / "bin" / ("entire-graph")),
+            "--base-core", str(based / "bin" / ("standalone-graph")),
+            "--head-graph", str(head / "bin" / ("entire-graph")),
+            "--head-core", str(head / "bin" / ("standalone-graph")),
             "--base-src", str(based / "src"), "--head-src", str(ROOT),
             "--base-label", base[:12], "--head-label", git("rev-parse", "--short=12", "HEAD") + dirty,
             "--intended-base", str(based / "src" / INTENDED), "--intended-head", str(ROOT / INTENDED),

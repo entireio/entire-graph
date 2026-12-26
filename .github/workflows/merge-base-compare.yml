@@ -65,18 +65,23 @@ jobs:
       # with the test workflow, so a merge base that main already built is
       # restored rather than compiled.
       - uses: ./.github/actions/graph-core
+      # Written outside dist/core, which the action above saves to the
+      # shared companion cache: that cache holds only the companion.
       - name: Build the host
         run: |
           set -euo pipefail
-          go build -o dist/core/entire-graph ./cmd/entire-graph
-          git rev-parse HEAD > dist/core/commit
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          go build -o "$out/entire-graph" ./cmd/entire-graph
+          cp dist/core/standalone-graph "$out/standalone-graph"
+          git rev-parse HEAD > "$out/commit"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: merge-base-compare-${{ matrix.side }}
           path: |
-            dist/core/entire-graph
-            dist/core/standalone-graph
-            dist/core/commit
+            ${{ runner.temp }}/out/entire-graph
+            ${{ runner.temp }}/out/standalone-graph
+            ${{ runner.temp }}/out/commit
           if-no-files-found: error
           retention-days: 1
 

@@ -9,7 +9,7 @@ import (
 // ignore or attributes file changes what `git add -A` stores, and only Git
 // applies those rules faithfully.
 func NeedsGit(files []File) bool {
-	return hasBase(files, ".gitignore") || hasBase(files, ".gitattributes")
+	return HasFile(files, ".gitignore") || HasFile(files, ".gitattributes")
 }
 
 // PlainEligible reports whether a snapshot of the fixture read from a plain
@@ -59,7 +59,8 @@ var untrackedSkippedDirs = map[string]bool{
 	".turbo": true, ".idea": true, ".vs": true, "DerivedData": true, "node_modules": true, "vendor": true,
 }
 
-func hasBase(files []File, base string) bool {
+// HasFile reports whether any file of the fixture has this base name.
+func HasFile(files []File, base string) bool {
 	for _, file := range files {
 		if path.Base(file.Path) == base {
 			return true

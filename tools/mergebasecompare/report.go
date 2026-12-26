@@ -71,6 +71,7 @@ func mergeShards(results []shardResult) (merged, error) {
 type outcome struct {
 	Blocking []removal // unlisted symbol and relation removals
 	Accepted []removal // removals an entry of the change lists
+	Other    []change  // removals that do not block and no entry lists
 	Unused   []entry   // entries of the change that accept nothing
 }
 
@@ -127,6 +128,8 @@ func judge(changes []change, entries []entry) outcome {
 				blockOrder = append(blockOrder, k)
 			}
 			r.Profiles = append(r.Profiles, c.Profile)
+		default:
+			out.Other = append(out.Other, c)
 		}
 	}
 	for _, k := range blockOrder {
@@ -241,12 +244,11 @@ func render(w io.Writer, m merged, o outcome) {
 		}
 		fmt.Fprintln(w)
 	}
-	other := func(title, what string) {
+	// Each change is listed in exactly one place: removals that block or
+	// are accepted above, the other removals, changed and added records here.
+	other := func(title string, changes []change) {
 		var lines []string
-		for _, c := range m.Changes {
-			if c.Change != what {
-				continue
-			}
+		for _, c := range changes {
 			line := quoteToken(c.Fixture) + " " + c.Profile + " " + c.Record
 			if c.Count > 1 {
 				line += fmt.Sprintf(" (x%d)", c.Count)
@@ -255,16 +257,6 @@ func render(w io.Writer, m merged, o outcome) {
 				line += " [" + strings.Join(c.Fields, ", ") + "]"
 			}
 			lines = append(lines, line)
-		}
-		if what == "removed" {
-			// Removals of files, externals and refusals do not block on
-			// their own; list them for review.
-			lines = lines[:0]
-			for _, c := range m.Changes {
-				if c.Change == "removed" && !c.blocking() {
-					lines = append(lines, quoteToken(c.Fixture)+" "+c.Profile+" "+c.Record)
-				}
-			}
 		}
 		if len(lines) == 0 {
 			return
@@ -279,9 +271,18 @@ func render(w io.Writer, m merged, o outcome) {
 		}
 		fmt.Fprintf(w, "```\n\n</details>\n\n")
 	}
-	other("Other removed records (files, externals, refused builds)", "removed")
-	other("Changed records, with the fields that differ", "changed")
-	other("Added records", "added")
+	of := func(what string) []change {
+		var out []change
+		for _, c := range m.Changes {
+			if c.Change == what {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	other("Other removed records (files, externals, diagnostics, refused builds)", o.Other)
+	other("Changed records, with the fields that differ", of("changed"))
+	other("Added records", of("added"))
 }
 
 // reportFlags are shared by report and run.

@@ -35,18 +35,28 @@ It runs on every pull request as the `merge-base compare` workflow
    fixture and profile by key: a symbol by its id, a relation by its type and
    its two endpoints, a file by its path. A key only the merge base has is
    *removed*, one only the head has is *added*, and one whose fields differ is
-   *changed*. The stream header and the closing summary are not compared, and
-   identity-revision fields are dropped from every record, so a revision bump
-   alone reports nothing. A build that refuses a fixture records the refusal
-   in place of its records.
+   *changed*. Where one key holds several records, the differing ones are
+   paired as changed and the unpaired ones on either side are removed or
+   added. The diagnostics of the closing summary (or of the header, when a
+   stream has no summary) are compared too: each partial failure by code and
+   file, each warning by code, and each language's tier. The rest of the
+   header (build metadata such as the identity revision and provider
+   version) and the summary's totals are not compared, and identity-revision
+   fields are dropped from every record, so a revision bump alone reports
+   nothing. A build that refuses a fixture records the refusal in place of
+   its records.
 4. Fails when a symbol or relation is removed and the change does not list it
-   as intended. Other differences are reported, not judged: whether an added
-   edge is correct is for review.
+   as intended. Other differences, diagnostics included, are reported, not
+   judged: whether an added edge is correct is for review.
 
 The summary (the job summary in CI, standard output locally) counts the
 records added, removed and changed by language and record type (the relation
 type for relations), lists every blocking removal, every removal accepted with
-its reason, and the other differences.
+its reason, and the other differences, each difference in one list only.
+
+The comparison runs on Linux and macOS. On Windows it stops before building
+anything, because the step that writes each fixture to disk cannot create
+some of the corpus's file names there.
 
 ## Intended removals
 

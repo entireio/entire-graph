@@ -404,6 +404,11 @@ func probe(ctx context.Context, s snapshotter, label, work string) error {
 	return nil
 }
 
+// errWindows refuses the comparison on Windows before any build or fixture
+// is touched: the step that writes each fixture to disk cannot create some
+// of the corpus's file names there. CI runs the comparison on Linux.
+var errWindows = errors.New("the step that writes each corpus fixture to disk cannot create some of its file names on Windows; run the comparison on Linux or macOS (CI runs it on Linux)")
+
 // collectFlags are shared by collect and run.
 type collectFlags struct {
 	baseGraph, baseCore, headGraph, headCore *string
@@ -428,6 +433,9 @@ func addCollectFlags(fs *flag.FlagSet) collectFlags {
 }
 
 func (c collectFlags) collect(ctx context.Context, shard, shards int) (shardResult, error) {
+	if runtime.GOOS == "windows" {
+		return shardResult{}, errWindows
+	}
 	for name, v := range map[string]string{"--base-graph": *c.baseGraph, "--base-core": *c.baseCore,
 		"--head-graph": *c.headGraph, "--head-core": *c.headCore, "--base-src": *c.baseSrc, "--head-src": *c.headSrc} {
 		if v == "" {

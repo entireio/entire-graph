@@ -361,7 +361,7 @@ var fullGitPath = os.Getenv("ENTIRE_GRAPH_CORPUS_GIT_PATH") == "1"
 // walk skips when it is not tracked (isAmbiguousVendoredDirName and
 // isInstalledDependencyDirName in internal/sem/provider.go).
 func plainPath(files []corpus.File) bool {
-	return !fullGitPath && !*update && !tempInsideRepository() && plainEligible(files)
+	return !fullGitPath && !*update && !tempInsideRepository() && corpus.PlainEligible(files)
 }
 
 var (
@@ -394,12 +394,6 @@ func tempInsideRepository() bool {
 		}
 	})
 	return tempInRepo
-}
-
-// plainEligible reports whether the plain-directory path gives this fixture
-// its Git-path output; see plainPath and corpus.PlainEligible.
-func plainEligible(files []corpus.File) bool {
-	return corpus.PlainEligible(files)
 }
 
 // buildFixture writes the fixture's files into a fresh directory, builds its
@@ -458,8 +452,8 @@ func buildFixtureWithCalls(t *testing.T, files []corpus.File, plain bool, name s
 func commitFixture(t *testing.T, dir string, files []corpus.File) {
 	t.Helper()
 	switch {
-	case !needsGit(files):
-	case !hasFile(files, ".gitattributes"):
+	case !corpus.NeedsGit(files):
+	case !corpus.HasFile(files, ".gitattributes"):
 		if err := initRepo(filepath.Join(dir, ".git")); err != nil {
 			t.Fatal(err)
 		}

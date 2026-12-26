@@ -16,6 +16,7 @@ import (
 type fakeBuild struct {
 	revision string
 	edit     func(fixture string, profile string, rels []string) []string
+	dropFile bool // leave out the file record
 }
 
 func (f fakeBuild) snapshot(_ context.Context, dir, profile string, _ bool, _ int) ([]byte, string, error) {
@@ -24,9 +25,6 @@ func (f fakeBuild) snapshot(_ context.Context, dir, profile string, _ bool, _ in
 		return nil, "", err
 	}
 	fixture := strings.TrimSpace(string(name))
-	if strings.HasPrefix(fixture, "refused") {
-		return nil, "exit 1: the fixture is refused", nil
-	}
 	rels := []string{
 		rel("DEFINES", "file:m.py", "Python:m.py:function:a"),
 		rel("DEFINES", "file:m.py", "Python:m.py:function:b"),
@@ -35,7 +33,11 @@ func (f fakeBuild) snapshot(_ context.Context, dir, profile string, _ bool, _ in
 	if f.edit != nil {
 		rels = f.edit(fixture, profile, rels)
 	}
-	return []byte(stream(f.revision, profile, rels)), "", nil
+	out := stream(f.revision, profile, rels)
+	if f.dropFile {
+		out = strings.Replace(out, `{"record_type":"file","id":"local/fixture:file:m.py","path":"m.py","language":"Python"}`+"\n", "", 1)
+	}
+	return []byte(out), "", nil
 }
 
 func rel(typ, from, to string) string {
@@ -312,5 +314,101 @@ func TestCorpusUnionKeepsDeletedFixtures(t *testing.T) {
 func TestIntendedFileParses(t *testing.T) {
 	if _, err := readEntries(filepath.Join("intended-removals.txt")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Where one key holds several records, the records that differ are paired:
+// the merge base's unpaired ones are removed and the head's unpaired ones
+// added, whichever side has more.
+func TestMultiRecordKeyReportsBothSurpluses(t *testing.T) {
+	recs := func(confidences ...string) []record {
+		var out []record
+		for _, c := range confidences {
+			out = append(out, record{Kind: "relation", Key: "CALLS a -> b", Language: "Go", Type: "CALLS",
+				Value: `{"confidence":` + c + `}`})
+		}
+		return out
+	}
+	count := func(cs []change) map[string]int {
+		got := map[string]int{}
+		for _, c := range cs {
+			n := c.Count
+			if n == 0 {
+				n = 1
+			}
+			got[c.Change] += n
+		}
+		return got
+	}
+	// Head grows: one pair changed, two added.
+	if got := count(diffRecords("f", "full", recs("1", "2"), recs("1", "3", "4", "5"))); got["changed"] != 1 || got["added"] != 2 || got["removed"] != 0 {
+		t.Fatalf("head surplus: %v", got)
+	}
+	// Merge base had more: one pair changed, two removed.
+	if got := count(diffRecords("f", "full", recs("1", "3", "4", "5"), recs("1", "2"))); got["changed"] != 1 || got["removed"] != 2 || got["added"] != 0 {
+		t.Fatalf("merge-base surplus: %v", got)
+	}
+	// Two pairs changed are counted as two.
+	if got := count(diffRecords("f", "full", recs("1", "2"), recs("3", "4"))); got["changed"] != 2 || len(got) != 1 {
+		t.Fatalf("two pairs: %v", got)
+	}
+}
+
+// Partial failures, warnings and language tiers of the summary are compared
+// and reported; they never block.
+func TestSummaryDiagnosticsAreReported(t *testing.T) {
+	const header = `{"repo_key":"local/fixture","partial_failures":[],"warnings":[]}` + "\n"
+	const file = `{"record_type":"file","id":"local/fixture:file:bad.js","path":"bad.js","language":"JavaScript"}` + "\n"
+	base, err := parseRecords([]byte(header + file +
+		`{"record_type":"summary","language_tiers":{"JavaScript":"semantic"},"warnings":[],"partial_failures":[]}` + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := parseRecords([]byte(header + file +
+		`{"record_type":"summary","language_tiers":{"JavaScript":"inventory-only"},"warnings":[{"code":"W_X"}],` +
+		`"partial_failures":[{"code":"E_PARSE_ERROR","file_path":"bad.js","identity_revision":"61"}]}` + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := diffRecords("cases/x", "full", base, head)
+	var got []string
+	for _, c := range cs {
+		got = append(got, c.Change+" "+c.Language+" "+c.Record)
+	}
+	want := []string{
+		"changed JavaScript language_tier JavaScript",
+		"added JavaScript partial_failure E_PARSE_ERROR bad.js",
+		"added - warning W_X",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("changes:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// The other way round, the removals do not block.
+	if o := judge(diffRecords("cases/x", "full", head, base), nil); len(o.Blocking) != 0 || len(o.Other) != 2 {
+		t.Fatalf("diagnostic removals: blocking %v, other %v", o.Blocking, o.Other)
+	}
+	// Without a summary, the header's diagnostics are compared.
+	recs, err := parseRecords([]byte(`{"repo_key":"local/fixture","warnings":[{"code":"W_Y"}]}` + "\n"))
+	if err != nil || len(recs) != 1 || recs[0].Kind+" "+recs[0].Key != "warning W_Y" {
+		t.Fatalf("header diagnostics: %+v %v", recs, err)
+	}
+}
+
+// A removal is listed once: one an entry accepts is not listed again among
+// the other removals.
+func TestAcceptedRemovalIsListedOnce(t *testing.T) {
+	base := fakeBuild{revision: "60"}
+	head := fakeBuild{revision: "60", dropFile: true}
+	intended := "corpus/case-0001 * file m.py # the file is no longer indexed\n"
+	code, summary := compare(t, base, head, intended, "corpus/case-0001")
+	if code != 0 || !strings.Contains(summary, "### Removed as intended") {
+		t.Fatalf("exit %d:\n%s", code, summary)
+	}
+	if strings.Contains(summary, "Other removed records") {
+		t.Fatalf("an accepted removal is listed twice:\n%s", summary)
+	}
+	code, summary = compare(t, base, head, "", "corpus/case-0001")
+	if code != 0 || !strings.Contains(summary, "Other removed records (files, externals, diagnostics, refused builds) (3)") {
+		t.Fatalf("an unlisted file removal is not listed once per profile (exit %d):\n%s", code, summary)
 	}
 }

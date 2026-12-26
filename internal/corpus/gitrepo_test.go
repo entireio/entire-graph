@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"hash/crc32"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -19,23 +18,6 @@ import (
 
 	"github.com/entireio/entire-graph/internal/corpus"
 )
-
-// hasFile reports whether any file of the fixture has this base name.
-func hasFile(files []corpus.File, base string) bool {
-	for _, file := range files {
-		if path.Base(file.Path) == base {
-			return true
-		}
-	}
-	return false
-}
-
-// needsGit reports whether committing these files needs Git itself: an
-// ignore or attributes file changes what `git add -A` stores, and only Git
-// applies those rules faithfully.
-func needsGit(files []corpus.File) bool {
-	return corpus.NeedsGit(files)
-}
 
 // writeRepo creates dir/.git holding one commit of exactly these files, in
 // a single pack, as `git init && git add -A && git commit` would commit them
@@ -222,7 +204,7 @@ func TestWriteRepoMatchesGit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !needsGit(files) && (runtime.GOOS != "windows" || allWindowsSafe(files)) {
+		if !corpus.NeedsGit(files) && (runtime.GOOS != "windows" || allWindowsSafe(files)) {
 			samples = append(samples, files)
 		}
 	}
@@ -236,7 +218,7 @@ func TestWriteRepoMatchesGit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if hasFile(files, ".gitignore") && (runtime.GOOS != "windows" || allWindowsSafe(files)) {
+		if corpus.HasFile(files, ".gitignore") && (runtime.GOOS != "windows" || allWindowsSafe(files)) {
 			samples = append(samples, files)
 		}
 	}
