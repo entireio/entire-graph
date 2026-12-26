@@ -54,6 +54,12 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 61 (trail #3516): a .h header the C grammar rejects is
+	// Objective-C when the Objective-C grammar reads a message, block or @
+	// literal in it, so its symbols are keyed by Objective-C rather than C, and
+	// declarations after a declaration macro with pointer arguments become
+	// symbols.
+	//
 	// Revision 60 (trail #3480): an OCaml `let () = ...` or `let _ = ...`
 	// binds no name and is no longer a function named after the first value
 	// in its body, so a real `main` beside `let () = main ()` keeps its plain
@@ -275,7 +281,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "60"
+	IdentityRevision     = "61"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
