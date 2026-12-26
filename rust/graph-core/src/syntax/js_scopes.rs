@@ -442,6 +442,9 @@ pub(crate) struct ModuleFacts {
     /// Whether an `export * from` statement re-exports another module's
     /// values; `export type * from` does not.
     pub value_star: bool,
+    /// The modules `export type * from` statements name, which export
+    /// types only.
+    pub type_stars: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -511,6 +514,10 @@ fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
                 }
                 if !any {
                     facts.type_exports.insert(star.to_owned());
+                    if let Some(spec) = stmt.field(b"source").filter(|_| star == "*") {
+                        let module = text(src, spec).trim_matches(['\'', '"']);
+                        facts.type_stars.push(module.to_owned());
+                    }
                 }
                 continue;
             }

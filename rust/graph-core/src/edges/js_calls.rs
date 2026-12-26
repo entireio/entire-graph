@@ -222,11 +222,11 @@ impl<'a> Aliases<'_, 'a> {
                 let exports = self.with(modules.path(target), |facts| {
                     Some((
                         facts.type_exports.contains(&current),
-                        // A type-only star hides nothing a value star exports.
-                        facts.type_exports.contains("*") && !facts.value_star,
+                        facts.type_exports.contains("*"),
+                        facts.value_star,
                     ))
                 });
-                let Some((typed, typed_star)) = exports else {
+                let Some((typed, typed_star, value_star)) = exports else {
                     return true;
                 };
                 if typed {
@@ -244,8 +244,9 @@ impl<'a> Aliases<'_, 'a> {
                     None => {
                         // The module exports a binding of its own, renamed
                         // or under its own name, which may be an import
-                        // again; else only a type-only star, with no value
-                        // star beside it, can export it.
+                        // again; else a star exports it. A type-only star
+                        // hides nothing a value star exports, unless the
+                        // type-only star's modules bind the name too.
                         if let Some(origin) = modules.local_export(target, &current) {
                             name = origin.to_owned();
                         } else if self
@@ -254,7 +255,8 @@ impl<'a> Aliases<'_, 'a> {
                         {
                             name = current;
                         } else {
-                            return typed_star;
+                            return typed_star
+                                && (!value_star || self.type_star_binds(target, &current));
                         }
                         break;
                     }
@@ -263,6 +265,28 @@ impl<'a> Aliases<'_, 'a> {
             file = modules.path(target).to_owned();
         }
         true
+    }
+
+    // Whether a module the `export type *` statements of module `i` name,
+    // or one it re-exports in turn, binds `name`. A module whose facts
+    // cannot be read counts as binding it.
+    fn type_star_binds(&self, i: usize, name: &str) -> bool {
+        let modules = self.modules;
+        let Some(sources) = self.with(modules.path(i), |facts| Some(facts.type_stars.clone()))
+        else {
+            return true;
+        };
+        let mut seen = HashSet::new();
+        for source in &sources {
+            match modules.resolve(modules.path(i), source) {
+                Some((start, ..)) => modules.follow(start, name, 0, &mut seen),
+                None => return true,
+            }
+        }
+        seen.into_iter().any(|path| {
+            self.with(path, |facts| Some(facts.binds(name)))
+                .unwrap_or(true)
+        })
     }
 }
 
@@ -356,6 +380,14 @@ impl<'a> Imported<'a> {
     // A declaration every reached file agrees on, else the one reached
     // file that declares the name as a const alias.
     fn reach(&self, aliases: &Aliases<'_, 'a>) -> Option<Reached<'a>> {
+        // A reached file whose facts cannot be read may declare the name.
+        if !self
+            .files
+            .iter()
+            .all(|f| aliases.with(&f.path, |_| Some(())).is_some())
+        {
+            return None;
+        }
         let mut values = self
             .files
             .iter()
@@ -1910,6 +1942,47 @@ mod tests {
                     "CALLS use.ts:u3[function] -> base.ts:baseRun[function] import_resolved 0.86",
                 ],
                 "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_a_type_only_star_also_supplies_decides_no_alias() {
+        // The value star supplies `Shape` through an alias, and the
+        // type-only star's module declares a class `Shape` too. Which one
+        // the import names is not decided: the result equals the ordinary
+        // resolution, with no edge through the alias.
+        let files = [
+            ("base.ts", "export class BaseShape {}\n"),
+            (
+                "other.ts",
+                "import { BaseShape } from \"./base\";\nexport const Shape = BaseShape;\n",
+            ),
+            ("types.ts", "export class Shape {}\n"),
+            (
+                "mixed.ts",
+                "export type * from \"./types\";\nexport * from \"./other\";\n",
+            ),
+            (
+                "use.ts",
+                "import { Shape } from \"./mixed\";\n\
+                 export class C extends Shape {}\n\
+                 export function k() { return new Shape(); }\n",
+            ),
+        ];
+        let kinds = ["CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"];
+        for full in [true, false] {
+            let rows = typed_in(&files, &kinds, full);
+            let from_use = leaving(&rows, "use.ts");
+            assert!(
+                !from_use.iter().any(|r| r.contains("-> base.ts:")),
+                "full={full}: {from_use:#?}"
+            );
+            assert!(
+                from_use.iter().any(
+                    |r| r.starts_with("CONSTRUCTS use.ts:k[function] -> types.ts:Shape[class]")
+                ),
+                "full={full}: {from_use:#?}"
             );
         }
     }
