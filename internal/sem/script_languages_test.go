@@ -43,6 +43,7 @@ func TestScriptLanguageEngines(t *testing.T) {
 					{"ledger.gd", "IMPORTS", "math.gd"},
 					{"Ledger", "EXTENDS", "Account"},
 					{"Ledger.double", "CALLS", "MathUtils.add"},
+					{"Ledger.on_changed", "LISTENS_ON", "Ledger.changed"},
 				}},
 			} {
 				t.Run(tc.dir, func(t *testing.T) {
@@ -94,10 +95,21 @@ func TestScriptLanguageEngines(t *testing.T) {
 						for _, r := range snap.Relations {
 							got[[3]string{names[r.FromID], r.Type, names[r.ToID]}] = true
 						}
+						// A relation type the language emits is one its
+						// capabilities declare, never reported as not computed.
+						if tc.dir == "gdscript" {
+							declared := relationSupportByLanguage()[lang]
+							for _, r := range snap.Relations {
+								if !slices.Contains(declared, r.Type) {
+									t.Errorf("%s: %s emits %s, which its capabilities %v do not declare", profile, lang, r.Type, declared)
+								}
+							}
+						}
 						for _, edge := range tc.edges {
 							// Fast keeps exact, package and import-bound calls. Parent
-							// relations and name-only calls are full-profile facts.
-							fullOnly := edge[1] == "EXTENDS" || (edge[1] == "CALLS" && edge[2] == "/datum/account.add")
+							// relations, signal listeners and name-only calls are
+							// full-profile facts.
+							fullOnly := edge[1] == "EXTENDS" || edge[1] == "LISTENS_ON" || (edge[1] == "CALLS" && edge[2] == "/datum/account.add")
 							want := profile == ProfileFull || (profile == ProfileFast && !fullOnly)
 							if got[edge] != want {
 								t.Errorf("%s: wrong presence of %v in %v", profile, edge, got)

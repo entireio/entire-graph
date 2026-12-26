@@ -1,0 +1,124 @@
+stats files=5 parsed=5 symbols=30 relations=85 partial_failures=0 completeness=ok
+languages GDScript=semantic
+file "scripts/arena.gd" GDScript
+file "scripts/boss.gd" GDScript
+file "scripts/elite.gd" GDScript
+file "scripts/enemy.gd" GDScript
+file "scripts/game_state.gd" GDScript
+external external:type:Node type "Node"
+symbol GDScript:scripts/arena.gd:class:Arena 1-45 "class Arena"
+symbol GDScript:scripts/arena.gd:signal:Arena.round_over 4-4 "signal round_over" qualified "Arena.round_over" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena._ready 6-14 "func _ready(enemy: Enemy, untyped):" qualified "Arena._ready" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena.disabled 16-17 "func disabled():" qualified "Arena.disabled" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena.scene 19-20 "func scene():" qualified "Arena.scene" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena.shadowed 22-24 "func shadowed():" qualified "Arena.shadowed" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena.on_round_over 26-27 "func on_round_over():" qualified "Arena.on_round_over" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena.on_two 29-30 "func on_two():" qualified "Arena.on_two" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena.on_hit 32-33 "func on_hit():" qualified "Arena.on_hit" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena.on_saved 35-36 "func on_saved():" qualified "Arena.on_saved" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena.on_callable 38-39 "func on_callable():" qualified "Arena.on_callable" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena.on_untyped 41-42 "func on_untyped():" qualified "Arena.on_untyped" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/arena.gd:function:Arena.on_lambda 44-45 "func on_lambda():" qualified "Arena.on_lambda" in GDScript:scripts/arena.gd:class:Arena
+symbol GDScript:scripts/boss.gd:class:Boss 1-23 "class Boss"
+symbol GDScript:scripts/boss.gd:function:Boss.ping 4-5 "func ping():" qualified "Boss.ping" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/boss.gd:function:Boss.typed 7-8 "func typed(e: Enemy):" qualified "Boss.typed" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/boss.gd:function:Boss.built 10-12 "func built():" qualified "Boss.built" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/boss.gd:function:Boss.untyped 14-15 "func untyped(e):" qualified "Boss.untyped" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/boss.gd:function:Boss.reassigned 17-20 "func reassigned():" qualified "Boss.reassigned" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/boss.gd:function:Boss.make 22-23 "func make():" qualified "Boss.make" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/elite.gd:class:Elite 1-8 "class Elite"
+symbol GDScript:scripts/elite.gd:function:Elite.ping 4-5 "func ping():" qualified "Elite.ping" in GDScript:scripts/elite.gd:class:Elite
+symbol GDScript:scripts/elite.gd:function:Elite.inherited 7-8 "func inherited(b: Boss):" qualified "Elite.inherited" in GDScript:scripts/elite.gd:class:Elite
+symbol GDScript:scripts/enemy.gd:class:Enemy 1-10 "class Enemy"
+symbol GDScript:scripts/enemy.gd:function:Enemy.hurt 4-5 "func hurt():" qualified "Enemy.hurt" in GDScript:scripts/enemy.gd:class:Enemy
+symbol GDScript:scripts/enemy.gd:function:Enemy.ping 7-8 "func ping():" qualified "Enemy.ping" in GDScript:scripts/enemy.gd:class:Enemy
+symbol GDScript:scripts/enemy.gd:signal:Enemy.hit 10-10 "signal hit" qualified "Enemy.hit" in GDScript:scripts/enemy.gd:class:Enemy
+symbol GDScript:scripts/game_state.gd:class:game_state 1-6 "class game_state"
+symbol GDScript:scripts/game_state.gd:signal:game_state.saved 3-3 "signal saved" qualified "game_state.saved" in GDScript:scripts/game_state.gd:class:game_state
+symbol GDScript:scripts/game_state.gd:function:game_state.save 5-6 "func save():" qualified "game_state.save" in GDScript:scripts/game_state.gd:class:game_state
+CALLS GDScript:scripts/arena.gd:function:Arena._ready -> GDScript:scripts/arena.gd:function:Arena.on_lambda exact 0.95 file/symbol
+CALLS GDScript:scripts/arena.gd:function:Arena._ready -> GDScript:scripts/game_state.gd:function:game_state.save name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/boss.gd:function:Boss.built -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/boss.gd:function:Boss.ping -> GDScript:scripts/enemy.gd:function:Enemy.ping name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/boss.gd:function:Boss.reassigned -> GDScript:scripts/boss.gd:function:Boss.make exact 0.95 file/symbol
+CALLS GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/elite.gd:function:Elite.ping -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena._ready exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.disabled exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.on_callable exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.on_hit exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.on_lambda exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.on_round_over exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.on_saved exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.on_two exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.on_untyped exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.scene exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:function:Arena.shadowed exact 1 file/symbol
+CONTAINS GDScript:scripts/arena.gd:class:Arena -> GDScript:scripts/arena.gd:signal:Arena.round_over exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.built exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.make exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.ping exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.reassigned exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.typed exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.untyped exact 1 file/symbol
+CONTAINS GDScript:scripts/elite.gd:class:Elite -> GDScript:scripts/elite.gd:function:Elite.inherited exact 1 file/symbol
+CONTAINS GDScript:scripts/elite.gd:class:Elite -> GDScript:scripts/elite.gd:function:Elite.ping exact 1 file/symbol
+CONTAINS GDScript:scripts/enemy.gd:class:Enemy -> GDScript:scripts/enemy.gd:function:Enemy.hurt exact 1 file/symbol
+CONTAINS GDScript:scripts/enemy.gd:class:Enemy -> GDScript:scripts/enemy.gd:function:Enemy.ping exact 1 file/symbol
+CONTAINS GDScript:scripts/enemy.gd:class:Enemy -> GDScript:scripts/enemy.gd:signal:Enemy.hit exact 1 file/symbol
+CONTAINS GDScript:scripts/game_state.gd:class:game_state -> GDScript:scripts/game_state.gd:function:game_state.save exact 1 file/symbol
+CONTAINS GDScript:scripts/game_state.gd:class:game_state -> GDScript:scripts/game_state.gd:signal:game_state.saved exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:class:Arena exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena._ready exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.disabled exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.on_callable exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.on_hit exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.on_lambda exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.on_round_over exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.on_saved exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.on_two exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.on_untyped exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.scene exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:function:Arena.shadowed exact 1 file/symbol
+DEFINES file:scripts/arena.gd -> GDScript:scripts/arena.gd:signal:Arena.round_over exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:class:Boss exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.built exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.make exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.ping exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.reassigned exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.typed exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.untyped exact 1 file/symbol
+DEFINES file:scripts/elite.gd -> GDScript:scripts/elite.gd:class:Elite exact 1 file/symbol
+DEFINES file:scripts/elite.gd -> GDScript:scripts/elite.gd:function:Elite.inherited exact 1 file/symbol
+DEFINES file:scripts/elite.gd -> GDScript:scripts/elite.gd:function:Elite.ping exact 1 file/symbol
+DEFINES file:scripts/enemy.gd -> GDScript:scripts/enemy.gd:class:Enemy exact 1 file/symbol
+DEFINES file:scripts/enemy.gd -> GDScript:scripts/enemy.gd:function:Enemy.hurt exact 1 file/symbol
+DEFINES file:scripts/enemy.gd -> GDScript:scripts/enemy.gd:function:Enemy.ping exact 1 file/symbol
+DEFINES file:scripts/enemy.gd -> GDScript:scripts/enemy.gd:signal:Enemy.hit exact 1 file/symbol
+DEFINES file:scripts/game_state.gd -> GDScript:scripts/game_state.gd:class:game_state exact 1 file/symbol
+DEFINES file:scripts/game_state.gd -> GDScript:scripts/game_state.gd:function:game_state.save exact 1 file/symbol
+DEFINES file:scripts/game_state.gd -> GDScript:scripts/game_state.gd:signal:game_state.saved exact 1 file/symbol
+EXTENDS GDScript:scripts/arena.gd:class:Arena -> external:type:Node name_only 0.75 external/external
+EXTENDS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.7 workspace/symbol
+EXTENDS GDScript:scripts/elite.gd:class:Elite -> GDScript:scripts/boss.gd:class:Boss import_resolved 0.9 module/symbol
+EXTENDS GDScript:scripts/enemy.gd:class:Enemy -> external:type:Node name_only 0.75 external/external
+EXTENDS GDScript:scripts/game_state.gd:class:game_state -> external:type:Node name_only 0.75 external/external
+IMPORTS file:scripts/elite.gd -> file:scripts/boss.gd import_resolved 1 module/file
+INHERITS GDScript:scripts/arena.gd:class:Arena -> external:type:Node name_only 0.75 external/external
+INHERITS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.7 workspace/symbol
+INHERITS GDScript:scripts/elite.gd:class:Elite -> GDScript:scripts/boss.gd:class:Boss import_resolved 0.9 module/symbol
+INHERITS GDScript:scripts/enemy.gd:class:Enemy -> external:type:Node name_only 0.75 external/external
+INHERITS GDScript:scripts/game_state.gd:class:game_state -> external:type:Node name_only 0.75 external/external
+LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_callable -> GDScript:scripts/arena.gd:signal:Arena.round_over exact 0.95 file/symbol
+LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_hit -> GDScript:scripts/enemy.gd:signal:Enemy.hit name_only 0.7 workspace/symbol
+LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_round_over -> GDScript:scripts/arena.gd:signal:Arena.round_over exact 0.95 file/symbol
+LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_saved -> GDScript:scripts/game_state.gd:signal:game_state.saved name_only 0.7 workspace/symbol
+LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_two -> GDScript:scripts/arena.gd:signal:Arena.round_over exact 0.95 file/symbol
+PARAM_TYPE GDScript:scripts/arena.gd:function:Arena._ready -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+PARAM_TYPE GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+PARAM_TYPE GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/boss.gd:class:Boss name_only 0.75 module/symbol
+USES_TYPE GDScript:scripts/arena.gd:function:Arena._ready -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+USES_TYPE GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+USES_TYPE GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/boss.gd:class:Boss name_only 0.75 module/symbol
+records sha256 4f0be2343ebbcb082ab13978225e929a8c32c049e43733a9315b25f129e3dc3c

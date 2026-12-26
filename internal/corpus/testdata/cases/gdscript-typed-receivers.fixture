@@ -1,0 +1,121 @@
+fixture-archive v1
+file "project.godot" 169
+config_version=5
+
+[application]
+
+config/name="Arena"
+
+[autoload]
+
+GameState="*res://scripts/game_state.gd"
+Loader="res://scripts/game_state.gd"
+Hud="*res://ui/hud.tscn"
+
+file "scripts/arena.gd" 650
+class_name Arena
+extends Node
+
+signal round_over
+
+func _ready(enemy: Enemy, untyped):
+	round_over.connect(on_round_over)
+	connect("round_over", on_two)
+	enemy.hit.connect(on_hit)
+	GameState.saved.connect(on_saved)
+	round_over.connect(Callable(self, "on_callable"))
+	untyped.hit.connect(on_untyped)
+	round_over.connect(func(): on_lambda())
+	GameState.save()
+
+func disabled():
+	Loader.save()
+
+func scene():
+	Hud.save()
+
+func shadowed():
+	var GameState = null
+	GameState.save()
+
+func on_round_over():
+	pass
+
+func on_two():
+	pass
+
+func on_hit():
+	pass
+
+func on_saved():
+	pass
+
+func on_callable():
+	pass
+
+func on_untyped():
+	pass
+
+func on_lambda():
+	pass
+
+file "scripts/boss.gd" 255
+class_name Boss
+extends Enemy
+
+func ping():
+	super.ping()
+
+func typed(e: Enemy):
+	e.hurt()
+
+func built():
+	var e = Enemy.new()
+	e.hurt()
+
+func untyped(e):
+	e.hurt()
+
+func reassigned():
+	var e = Enemy.new()
+	e = make()
+	e.hurt()
+
+func make():
+	return null
+
+file "scripts/elite.gd" 113
+class_name Elite
+extends "res://scripts/boss.gd"
+
+func ping():
+	super.hurt()
+
+func inherited(b: Boss):
+	b.hurt()
+
+file "scripts/enemy.gd" 82
+class_name Enemy
+extends Node
+
+func hurt():
+	pass
+
+func ping():
+	pass
+
+signal hit
+
+file "scripts/game_state.gd" 47
+extends Node
+
+signal saved
+
+func save():
+	pass
+
+file "ui/hud.tscn" 54
+[gd_scene format=3]
+
+[node name="Hud" type="Control"]
+
