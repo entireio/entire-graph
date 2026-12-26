@@ -121,7 +121,8 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 					b.conditional = true
 				}
 			}
-			if len(cmd.Pipe) > 0 || !silentShellCommand(shellCommandWord(stage)) {
+			// A cd that is not neutral, such as cd -, prints.
+			if len(cmd.Pipe) > 0 || !silentShellCommand(shellCommandWord(stage)) || cmd.Name == "cd" && !cmd.Neutral() {
 				b.ambiguous = true
 			}
 			// A command run through exec, eval or a nested shell is a
