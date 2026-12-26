@@ -720,7 +720,9 @@ impl<'a> Modules<'a> {
                 let target = match binding {
                     Some((member, module)) => match self.resolve(&file.path, module) {
                         Some((to, ..)) => PythonBinding::Forward(to, member.to_owned()),
-                        None if !module.starts_with('.') => {
+                        // A local suffix with multiple possible roots is
+                        // unresolved, but it is not a third-party export.
+                        None if !module.starts_with('.') && !self.python_module_exists(module) => {
                             PythonBinding::External(module.to_owned(), member.to_owned())
                         }
                         None => PythonBinding::Defined,
