@@ -66,7 +66,8 @@ pub(crate) struct Sourced {
 /// What a file may do to the shell that sources it.
 #[derive(Debug, Default)]
 pub(crate) struct Effects {
-    /// `eval`, a computed command name or a write to a computed name.
+    /// Code the engine does not follow: `eval`, a computed command name, a
+    /// write to a computed name, an `alias` and the like.
     pub opaque: bool,
     /// A function named `dirname`, `pwd` or `cd`.
     pub redefines: bool,
@@ -199,7 +200,8 @@ enum Kind {
     Move,
     // `source` or `.`: the nth of these is the file's nth source.
     Source,
-    // `eval`, a computed command name, or a write to a computed name.
+    // Code the engine does not follow: `eval`, a computed command name, a
+    // write to a computed name, an `alias` and the like.
     Opaque,
     // A function named `dirname`, `pwd` or `cd`.
     Redefine,
@@ -221,6 +223,10 @@ struct Events {
     sources: Vec<Option<(String, Base)>>,
     paths: HashMap<usize, (String, usize)>,
     sites: usize,
+    // The sites whose path is not quoted, and whether the file assigns
+    // `IFS`, which splits them.
+    split: HashSet<usize>,
+    splits: bool,
 }
 
 // One assignment, for arithmetic that may evaluate its value later: the
@@ -537,6 +543,15 @@ impl Events {
                     }
                     claimed.insert(v.start());
                     let name = text(v).to_owned();
+                    // `CDPATH` changes where every `cd` goes, and `IFS` how an
+                    // unquoted path splits; a prefix such as `CDPATH= cd`
+                    // sets them for that command only.
+                    if parent.ty() != b"command" {
+                        ev.splits |= name == "IFS";
+                        if name == "CDPATH" {
+                            ev.push(span.clone(), &scope, Kind::Opaque);
+                        }
+                    }
                     let value = n.field(b"value");
                     if let Some(value) = value {
                         let (text, reads) = value_parts(value, src);
@@ -686,6 +701,14 @@ impl Events {
         let site = self.sites;
         self.sites += 1;
         self.paths.insert(word.start(), (path, site));
+        let whole = unwrap(word, b"command_name");
+        let first = match whole.ty() {
+            b"concatenation" => whole.children().first().copied(),
+            _ => Some(whole),
+        };
+        if first.is_some_and(|f| !matches!(f.ty(), b"string" | b"raw_string")) {
+            self.split.insert(site);
+        }
         let span = word.start()..word.end();
         let kind = match head {
             Head::Variable(v) => {
@@ -738,7 +761,8 @@ impl Events {
         self.defines.extend(code.defines);
     }
 
-    // The events of a command, by its name after `builtin` and `command`.
+    // The events of a command, by its name after `builtin`, `command` and
+    // `time`.
     #[allow(clippy::too_many_arguments)]
     fn command(
         &mut self,
@@ -987,6 +1011,9 @@ impl Events {
                 _ => {}
             }
         }
+        for site in self.split.iter().filter(|_| self.splits) {
+            sites[*site].trusted = false;
+        }
         sites
     }
 
@@ -1038,8 +1065,8 @@ fn place_of(e: &Event) -> Place {
 // of them takes time in proportion to the file.
 struct Facts<'a> {
     loops: &'a [Range<usize>],
-    // `eval`, a computed command, or a redefined `dirname`, `pwd` or `cd`
-    // anywhere: then no form computes what it seems to.
+    // Code the engine does not follow, or a redefined `dirname`, `pwd` or
+    // `cd`, anywhere: then no form computes what it seems to.
     blocked: bool,
     // The first top-level position at which a `cd`, `pushd` or `popd`, in
     // a child shell or not, may already have run, and each loop around one.
@@ -1589,7 +1616,8 @@ mod tests {
 
     // The work of deciding every site of a script with `functions`
     // functions, each of which calls twenty others, moves and runs a
-    // sibling.
+    // sibling: the shape on which placing each body at its calls once grew
+    // faster than the file.
     fn steps(functions: usize) -> usize {
         let mut script = String::from("here=$(dirname \"$0\")\n");
         for i in 0..functions {

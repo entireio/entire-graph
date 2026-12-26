@@ -1032,6 +1032,11 @@ mod tests {
             // A destination's subscript is arithmetic, which may assign.
             ("here=$(dirname \"$0\")\nprintf -v 'arr[here=0]' x\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nread -r 'arr[here=0]' < x\n\"$here/b.sh\"\n", &[]),
+            // `CDPATH` moves the form's own `cd`; `IFS` splits an unquoted path.
+            ("CDPATH=/opt\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
+            ("export CDPATH=/opt\n\"$(cd \"$(dirname \"$0\")\" && pwd)/b.sh\"\n", &[]),
+            ("here=$(cd \"$(dirname \"$0\")\" && pwd)\nIFS=/\n$here/b.sh\n", &[]),
+            ("here=$(dirname \"$0\")\nIFS=/\n$(dirname \"$0\")/b.sh\n", &[]),
             ("here=$(dirname \"$0\")\nread -ahere < x\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nprintf -v\"$n\" /opt\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nwait -p \"$n\"\n\"$here/b.sh\"\n", &[]),
@@ -1206,6 +1211,11 @@ mod tests {
             ("here=$(dirname \"$0\")\nprintf \"here=%s\\n\" \"$here\"\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\nenv here=/opt ./setup\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\nlogger -t x \"here=$here\" 'here+=1'\n\"$here/b.sh\"\n", b),
+            // A prefix sets `CDPATH` or `IFS` for its command only, and a
+            // quoted path does not split.
+            ("here=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nwhile IFS= read -r l; do :; done < x\n$here/b.sh\n", b),
+            ("IFS=$'\\n\\t'\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", b),
             // A declaration without a value in a function starts an empty
             // variable there, and other options change the value.
             ("here=$(dirname \"$0\")\nf() { declare -r here; \"$here/b.sh\"; }\nf\n", &[]),
@@ -1708,6 +1718,11 @@ mod tests {
             (
                 "here=$(dirname \"$0\")\nsource \"$here/hooks.sh\"\ngo() { cd /tmp; }\n\"$here/b.sh\"\nrun_hooks\n",
                 &[("IMPORTS", "scripts/hooks.sh")],
+            ),
+            // The `source` path itself is read after the move may have run.
+            (
+                "here=$(dirname \"$0\")\ngo() { cd /tmp; }\nsource \"$here/callgo.sh\"\n\"$here/b.sh\"\n",
+                &[],
             ),
             // `eval` anywhere, even in a function never called.
             ("here=$(dirname \"$0\")\nrun() { eval \"$1\"; }\n\"$here/b.sh\"\n", &[]),

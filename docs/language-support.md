@@ -231,15 +231,17 @@ shows the path as the script spells it. A path to a file that does not exist
 there gives no edge. The engine gives such an edge only when the file alone
 shows the path holds the directory, and none when it cannot tell:
 
-- No path in a file has such an edge when the file anywhere runs `eval` or a
-  command whose name is computed (a name with a literal `/`, such as
-  `"$here/b.sh"`, runs a file and is not computed), sources a here-document
+- No path in a file has such an edge when the file anywhere runs `eval` or,
+  in this shell, a command whose name is computed (a name with a literal `/`,
+  such as `"$here/b.sh"`, runs a file and is not computed; `exec`, `env`,
+  `nohup`, `sudo` and `xargs` run another process), assigns `CDPATH` (a
+  prefix such as `CDPATH= cd` is fine), sources a here-document
   or a here-string, writes a variable whose name it computes or a
   destination with a subscript (`printf -v 'arr[i]'`), uses a nameref, sets
   `trap` code that is computed or does not parse, defines an `alias` or a
   function named `dirname`, `pwd` or `cd`, or runs `bind`, `complete` or
   `compgen`. `command -v`, `command -V`, `type`, `hash` and `which` only look
-  a name up.
+  a name up. A file that assigns `IFS` gives no edge for an unquoted path.
 - A variable holds the directory only when every mention of its name in the
   file is an assignment of the directory or a read. Any other assignment,
   `unset`, a name in arithmetic (`(( ))`, `$(( ))`, `let`, a subscript,
