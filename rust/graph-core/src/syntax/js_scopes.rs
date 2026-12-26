@@ -1415,8 +1415,12 @@ impl<'a> LexicalScopes<'a> {
             property_types: properties.finish(
                 hidden
                     .iter()
-                    .map(|&(name, span, _)| (name, span))
-                    .chain(declarations.iter().map(|&(name, _, span, _)| (name, span))),
+                    .map(|&(name, span, _)| (name, span, properties::Binding::Local))
+                    .chain(
+                        declarations.iter().map(|&(name, _, span, _)| {
+                            (name, span, properties::Binding::Declaration)
+                        }),
+                    ),
             ),
             hidden,
             declarations,

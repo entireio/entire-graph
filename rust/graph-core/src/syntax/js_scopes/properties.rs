@@ -85,6 +85,12 @@ impl PropertyFacts {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Binding {
+    Local,
+    Declaration,
+}
+
 #[derive(Default)]
 pub(super) struct Properties<'a> {
     bodies: HashMap<usize, usize>,
@@ -360,7 +366,7 @@ impl<'a> Properties<'a> {
 
     pub(super) fn finish(
         mut self,
-        bindings: impl Iterator<Item = (&'a str, Span)>,
+        bindings: impl Iterator<Item = (&'a str, Span, Binding)>,
     ) -> PropertyFacts {
         if self.uses.is_empty() && self.candidates.is_empty() {
             return PropertyFacts::default();
@@ -369,11 +375,19 @@ impl<'a> Properties<'a> {
         // binding spans. A local constructor or factory cannot be looked
         // up by its module-level spelling in another method.
         let mut spans = HashMap::<_, Vec<_>>::new();
-        for (name, span) in bindings {
+        for (name, span, kind) in bindings {
             if span.0 >= 0 {
-                spans.entry(name).or_default().push(span);
+                spans.entry(name).or_default().push((span, kind));
             }
         }
+        let nearest = |name: &str, pos| {
+            spans
+                .get(name)?
+                .iter()
+                .filter(|(s, _)| s.contains(pos))
+                .max_by_key(|(s, _)| s.0)
+                .copied()
+        };
         for (owner, name, pos) in self.initializers {
             let Some(ty) = self.types.get_mut(&(owner, name)) else {
                 continue;
@@ -384,26 +398,21 @@ impl<'a> Properties<'a> {
                 }
                 _ => continue,
             };
-            if spans.get(root).is_some_and(|locals| {
-                locals
-                    .iter()
-                    .any(|s| s.0 >= owner.body as isize && s.contains(pos))
-            }) {
-                *ty = None;
+            // A declaration surrounding the class is visible from its
+            // methods. A parameter or variable can shadow that declaration
+            // even outside the class, as in function wrap(Repo) { ... }.
+            if let Some((span, kind)) = nearest(root, pos) {
+                if matches!(kind, Binding::Local) || span.0 >= owner.body as isize {
+                    *ty = None;
+                }
             }
         }
         for (pos, name) in self.candidates {
-            if let Some(span) = spans
-                .get(name)
-                .into_iter()
-                .flatten()
-                .filter(|s| s.contains(pos))
-                .max_by_key(|s| s.0)
-            {
+            if let Some((span, Binding::Local)) = nearest(name, pos) {
                 if let Some(&(_, owner)) = self
                     .unpacked
                     .get(name)
-                    .and_then(|bindings| bindings.get(span))
+                    .and_then(|bindings| bindings.get(&span))
                     .filter(|(end, _)| *end <= pos)
                 {
                     self.uses.push((pos, owner));

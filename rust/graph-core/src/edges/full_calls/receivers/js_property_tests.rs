@@ -589,3 +589,27 @@ function wrap() {
     assert_calls(&calls, "Svc.run", &["Repo.save"]);
     assert_calls(&calls, "Client.run", &["Store.load"]);
 }
+
+#[test]
+fn enclosing_parameters_and_locals_shadow_outer_classes() {
+    let calls = calls_full(&[(
+        "svc.js",
+        r#"
+class Repo { save() {} }
+class Other { save() {} }
+function wrap(Repo) {
+    class Param { repo = new Repo(); run() { this.repo.save(); } }
+    return new Param();
+}
+function factory() {
+    const Repo = Other;
+    class Local { repo = new Repo(); run() { this.repo.save(); } }
+    return new Local();
+}
+class Outer { repo = new Repo(); run() { this.repo.save(); } }
+"#,
+    )]);
+    assert_calls(&calls, "Param.run", &[]);
+    assert_calls(&calls, "Local.run", &[]);
+    assert_calls(&calls, "Outer.run", &["Repo.save"]);
+}
