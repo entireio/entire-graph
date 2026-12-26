@@ -890,6 +890,9 @@ mod tests {
             // as `$launcher/x` with `launcher='eval here=/tmp #'` runs `eval`.
             ("here=$(dirname -- \"$BASH_SOURCE\")\nbash $here/b.sh\n", &[]),
             ("here=$(dirname -- \"$BASH_SOURCE\")\n$here/b.sh\n", &[]),
+            // `BASH_ARGV0` changes what `$0` is.
+            ("BASH_ARGV0=/tmp/other/a.sh\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("export BASH_ARGV0=/tmp/x\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
             // So do a bare script path and a bare `cd` operand.
             ("here=$(dirname $0)\n\"$here/b.sh\"\n", &[]),
             ("here=$(cd $(dirname \"$0\") && pwd)\n\"$here/b.sh\"\n", &[]),

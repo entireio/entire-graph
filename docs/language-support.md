@@ -421,8 +421,8 @@ shows the path holds the directory, and none when it cannot tell:
   in this shell, a command whose name is computed (a name with a literal `/`,
   such as `"$here/b.sh"`, runs a file and is not computed unless an unquoted
   expansion comes first, as in `$here/b.sh`, which may split; `exec`, `env`,
-  `nohup`, `sudo` and `xargs` run another process), assigns `CDPATH` (a
-  prefix such as `CDPATH= cd` is fine), sources a here-document
+  `nohup`, `sudo` and `xargs` run another process), assigns `CDPATH` or
+  `BASH_ARGV0` (a prefix such as `CDPATH= cd` is fine), sources a here-document
   or a here-string, writes a variable whose name it computes (also through a computed
   option of `printf` or `wait` followed by more words) or a destination
   with a subscript (`printf -v 'arr[i]'`), uses a nameref or an integer variable (`declare -i`), sets

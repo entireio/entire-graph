@@ -543,9 +543,11 @@ impl Events {
                     }
                     claimed.insert(v.start());
                     let name = text(v).to_owned();
-                    // `CDPATH` changes where every `cd` goes; a prefix such as
-                    // `CDPATH= cd` sets it for that command only.
-                    if parent.ty() != b"command" && name == "CDPATH" {
+                    // `CDPATH` changes where every `cd` goes and `BASH_ARGV0`
+                    // what `$0` is; a prefix such as `CDPATH= cd` sets them for
+                    // that command only.
+                    if parent.ty() != b"command" && matches!(name.as_str(), "CDPATH" | "BASH_ARGV0")
+                    {
                         ev.push(span.clone(), &scope, Kind::Opaque);
                     }
                     let value = n.field(b"value");
