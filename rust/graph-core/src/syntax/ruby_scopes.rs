@@ -197,16 +197,37 @@ struct At {
     bare: bool,
     /// Parameters of the enclosing blocks and lambdas in this body, which
     /// a bare name reads instead of calling a method.
-    locals: Rc<Vec<String>>,
+    locals: Locals,
 }
 
-// The names a block's or lambda's parameter list declares, adding to
-// `outer`.
-fn with_parameters(node: Node, src: &[u8], outer: &Rc<Vec<String>>) -> Rc<Vec<String>> {
-    let Some(params) = node.field(b"parameters") else {
+/// Parameter names of the enclosing blocks and lambdas, innermost first,
+/// each block's own set shared by everything inside it. Past `DEPTH`
+/// blocks no more are kept, so a name there counts as a call.
+#[derive(Clone, Default)]
+struct Locals(Option<Rc<Frame>>);
+
+struct Frame {
+    names: HashSet<String>,
+    depth: usize,
+    outer: Locals,
+}
+
+impl Locals {
+    fn contains(&self, name: &[u8]) -> bool {
+        let name = String::from_utf8_lossy(name);
+        std::iter::successors(self.0.as_deref(), |f| f.outer.0.as_deref())
+            .any(|f| f.names.contains(name.as_ref()))
+    }
+}
+
+// The names a block's or lambda's parameter list declares, in a frame
+// inside `outer`.
+fn with_parameters(node: Node, src: &[u8], outer: &Locals) -> Locals {
+    let depth = outer.0.as_ref().map_or(0, |f| f.depth);
+    let Some(params) = node.field(b"parameters").filter(|_| depth < DEPTH) else {
         return outer.clone();
     };
-    let mut names = (**outer).clone();
+    let mut names = HashSet::new();
     // `|(a, (b, c))|` nests its names.
     let mut todo = params.children();
     while let Some(p) = todo.pop() {
@@ -221,7 +242,11 @@ fn with_parameters(node: Node, src: &[u8], outer: &Rc<Vec<String>>) -> Rc<Vec<St
         };
         names.extend(name.map(|n| text(n, src)));
     }
-    Rc::new(names)
+    Locals(Some(Rc::new(Frame {
+        names,
+        depth: depth + 1,
+        outer: outer.clone(),
+    })))
 }
 
 // Whether `child`, a name in `parent`, is one that calls no method.
@@ -423,7 +448,7 @@ pub(crate) fn facts(
         nest: Some(Nesting::default()),
         assigned: false,
         bare: false,
-        locals: Rc::default(),
+        locals: Locals::default(),
     };
     let mut stack = vec![(root, top)];
     while let Some((n, at)) = stack.pop() {
@@ -491,7 +516,7 @@ pub(crate) fn facts(
                         nest: None,
                         assigned: false,
                         bare: false,
-                        locals: Rc::default(),
+                        locals: Locals::default(),
                     };
                     stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
                     continue;
@@ -532,7 +557,7 @@ pub(crate) fn facts(
                     nest,
                     assigned: false,
                     bare: false,
-                    locals: Rc::default(),
+                    locals: Locals::default(),
                 };
             }
             b"singleton_class" => {
@@ -588,6 +613,14 @@ pub(crate) fn facts(
                     let plain = (at.role == Role::Body).then_some(n.start());
                     add(&mut out, Fact::Singleton(name, plain));
                     inner.role = Role::Class;
+                } else if object.is_some_and(|o| o.ty() == b"self")
+                    && matches!(at.role, Role::Instance(_))
+                {
+                    // `def self.class` in an instance method changes the
+                    // instance, or whatever extends the module.
+                    add(&mut out, Fact::Meta);
+                    inner.owner = None;
+                    inner.role = Role::Other;
                 } else {
                     inner.owner = None;
                     inner.role = Role::Other;
@@ -630,7 +663,7 @@ pub(crate) fn facts(
                 if at.bare
                     && !at.assigned
                     && on_class(at.role)
-                    && !at.locals.iter().any(|l| l.as_bytes() == n.text(src)) =>
+                    && !at.locals.contains(n.text(src)) =>
             {
                 add(&mut out, Fact::Macro(text(n, src)));
                 // A bare `private` in `class << self` hides the class
@@ -719,8 +752,9 @@ pub(crate) fn facts(
                         classify(method, &arguments(n), src, at.nest.as_ref()),
                     ),
                 };
-                // `private` in `class << self` hides class methods.
-                if receiver.is_none()
+                // `private` in `class << self`, bare or on `self`, hides
+                // class methods.
+                if receiver.map_or(true, |r| r.ty() == b"self")
                     && facts.is_empty()
                     && matches!(at.role, Role::Singleton(_))
                     && matches!(method, b"private" | b"protected")

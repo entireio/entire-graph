@@ -151,8 +151,7 @@ impl<'a> Classes<'a> {
     /// so unless all `ruby_files` of the inventory were read no class can
     /// be checked against the allow-list and nothing binds. When a file
     /// read has a `self.class` call, one failure names the first such
-    /// file; it has no file path, as its effect is not confined to that
-    /// file.
+    /// file, with a code whose effect is not confined to that file.
     pub(super) fn finish<'f>(
         &mut self,
         mut ruby_files: impl Iterator<Item = &'f File>,
@@ -164,8 +163,9 @@ impl<'a> Classes<'a> {
                 return;
             }
             failures.push(Diagnostic {
-                code: "E_PARSE_ERROR".into(),
+                code: "E_RUBY_SELF_CLASS_UNBOUND".into(),
                 severity: "warning".into(),
+                file_path: unread.path.clone(),
                 language: "Ruby".into(),
                 effect_on_semantic_completeness:
                     "a Ruby file was not read in full; Ruby self.class calls get no edge".into(),
@@ -1030,6 +1030,26 @@ end
         assert!(!binds(&other(
             "  [1].each { |install| install }\n  install"
         )));
+        // `def self.x` in an instance method, and `self.private` in
+        // `class << self`.
+        let spoof = "class Target\n  def self.limit\n    2\n  end\nend\n";
+        for body in [
+            "  def initialize\n    def self.class\n      Target\n    end\n  end",
+            "  class << self\n    self.private :limit\n  end",
+        ] {
+            assert!(!binds(&(spoof.to_owned() + &other(body))), "{body}");
+        }
+        let module =
+            "module Inst\n  def install\n    def self.limit\n      2\n    end\n  end\nend\n";
+        assert!(!binds(&(module.to_owned() + &other("  extend Inst"))));
+        // Many nested blocks with parameters cost one frame each; past the
+        // bound a parameter counts as a call.
+        let nested = |n: usize| {
+            let open: String = (0..n).map(|i| format!("[1].map {{ |a{i}| ")).collect();
+            format!("  X = {open}a{}{}", n - 1, " }".repeat(n))
+        };
+        assert!(binds(&other(&nested(8))));
+        assert!(!binds(&other(&nested(80))));
         // Controls: attributes, visibility, constants and plain methods.
         let plain = "module Plain
   def other
@@ -1271,7 +1291,7 @@ end
                 failure.language.as_str(),
                 failure.effect_scope.as_str()
             ),
-            ("E_PARSE_ERROR", "", "Ruby", "snapshot"),
+            ("E_RUBY_SELF_CLASS_UNBOUND", path, "Ruby", "snapshot"),
             "{failure:?}"
         );
         assert!(
