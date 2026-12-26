@@ -2,11 +2,10 @@ name: merge-conflict
 
 # A branch push has no pull request draft state. Check same-repository
 # pull requests on synchronize instead, and keep the merge queue's pushes.
-# GitHub suppresses pull_request events while a merge conflict exists, so
-# there is no early diagnostic for an already conflicting head. The check
-# still catches a base that moves before the job runs or on a re-run.
-# The repository's event policy blocks pull_request_target. Keep the
-# read-only pull_request event and skip fork heads.
+# This read-only check names files when a base moves before the job runs
+# or on a re-run. GitHub suppresses pull_request runs for existing conflicts
+# and the event policy blocks pull_request_target. ready-conflicts.yml
+# reports these separately from the default branch using only API data.
 #
 # The job never builds or executes code from the branch beyond the check script
 # itself, which comes from the same commit as this file:

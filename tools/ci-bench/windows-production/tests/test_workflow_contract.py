@@ -56,7 +56,7 @@ COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 UNIT_TESTS = f'python -B -m unittest discover -s {H}/tests -p "test_*.py" -v'
 AGGREGATE_RUNNER = "ubuntu-latest"
 NOT_DRAFT = "${{ !github.event.pull_request.draft }}"
-AGGREGATE_IF = "always() && !github.event.pull_request.draft"
+AGGREGATE_IF = "${{ !cancelled() && !github.event.pull_request.draft }}"
 
 # One row per sharded target: everything that differs between them.
 TARGETS = {
@@ -472,8 +472,8 @@ def aggregate_job(prefix, target):
     )
     report["if"] = planned
     return {
-        # Outside drafts this required check must run even after a failed,
-        # skipped or cancelled dependency. A skipped check reads as passing.
+        # In a live run for a ready PR, inspect even failed, skipped or
+        # cancelled dependencies. A skipped required check reads as passing.
         "name": target["check"],
         "needs": [f"{prefix}-test-{component}" for component in target["components"]],
         "if": AGGREGATE_IF,
@@ -769,6 +769,10 @@ def per_target_mutations(prefix):
     # The leading newline anchors the job-level key, not a step's deeper `if`.
     job_if = f"\n    if: {AGGREGATE_IF}\n"
     yield "aggregate job-level if removed", replace_in_job(aggregate, job_if, "\n")
+    yield "aggregate ignores workflow cancellation", replace_in_job(
+        aggregate, job_if, "\n    if: always() && !github.event.pull_request.draft\n"
+    )
+    yield "aggregate skips failed dependencies", replace_in_job(aggregate, job_if, f"\n    if: {NOT_DRAFT}\n")
     yield "aggregate runs on drafts", replace_in_job(aggregate, job_if, "\n    if: always()\n")
     yield "prepare runs on drafts", replace_in_job(prepare, f"\n    if: {NOT_DRAFT}\n", "\n")
     yield "aggregate job-level if is !cancelled()", replace_in_job(

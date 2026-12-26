@@ -6,7 +6,7 @@ This comparison checks the other direction mechanically: every symbol and
 relation that the change's merge base records on the fixture corpus must still
 be recorded at the head, unless the change says it means to remove it.
 
-It runs on every pull request as the `merge-base compare` workflow
+It runs on pull requests ready for review as the `merge-base compare` workflow
 (`.github/workflows/merge-base-compare.yml`) and locally as
 
     mise run compare:merge-base            # against origin/main

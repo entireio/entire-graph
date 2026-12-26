@@ -17,8 +17,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Gate roots and jobs with status functions. Other jobs require successful
-# dependencies. The required aggregates must still run after any component
-# fails or is skipped on a ready PR. Non-PR events have no draft flag.
+# dependencies. !cancelled() lets the required aggregates inspect failed,
+# skipped or cancelled components while the workflow itself is still live.
+# A superseded run keeps its original draft flag, so that flag alone cannot
+# stop an aggregate already running. Non-PR events have no draft flag.
 jobs:
   # Compile in parallel with the Go test inventory. Every consumer gets
   # the companion for this run, even on a cold Actions cache.
@@ -422,7 +424,7 @@ jobs:
     name: test (ubuntu-latest)
     needs:
       [linux-test-prepare, linux-test-core, linux-test-shards, linux-test-other]
-    if: always() && !github.event.pull_request.draft
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -783,7 +785,7 @@ jobs:
     name: test (windows-latest)
     needs:
       [windows-test-prepare, windows-test-core, windows-test-shards, windows-test-other, windows-test-vet]
-    if: always() && !github.event.pull_request.draft
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1072,7 +1074,7 @@ jobs:
     name: test (macos-latest)
     needs:
       [macos-test-prepare, macos-test-core, macos-test-shards, macos-test-other]
-    if: always() && !github.event.pull_request.draft
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

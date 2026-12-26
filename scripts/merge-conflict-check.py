@@ -26,8 +26,9 @@ annotations and, when GITHUB_STEP_SUMMARY is set, in the job summary.
 
 On a ``pull_request`` event, only ready pull requests count. If none remain,
 skip the check. Merge queue pushes keep the default branch fallback.
-GitHub suppresses ``pull_request`` workflows for an already conflicting head,
-but this check can still report conflicts introduced by a later base change.
+This check can report conflicts introduced by a later base change. The
+scheduled ready-conflicts workflow diagnoses heads for which GitHub
+suppresses the pull request event entirely.
 
 Standard library only; it needs Git 2.38 or later for ``merge-tree
 --write-tree`` and the GitHub CLI for ``--branch``.
