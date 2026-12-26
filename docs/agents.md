@@ -383,11 +383,14 @@ and model, so verify the behavior rather than assuming it.
 Each layer has an observable check:
 
 1. **Installation.** `entire version` and `entire graph version` both succeed.
-2. **Files.** The three managed paths exist. Each independent instruction file
-   has exactly one ordered marker pair, and
+2. **Files.** For Codex alone, confirm `AGENTS.md` points to
+   `.entire/agent-guide.md` and that
+   `entire graph setup install codex --repo . --dry-run` reports `no changes`.
+   For standard setup, check all three paths. Each independent instruction
+   file has one live marker pair, and
    `diff <(entire graph agent-guide) .entire/agent-guide.md` is empty. If
    `CLAUDE.md` imports `AGENTS.md`, confirm its managed block contains the
-   inheritance notice rather than another direct guide import.
+   inheritance notice.
 3. **Instruction load.** Start a fresh agent session and give it a
    code-location task. The client-side signal depends on the client; behavior
    is checked in the next step.

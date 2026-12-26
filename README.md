@@ -75,8 +75,17 @@ Ubuntu 22.04. Each archive carries a signed build provenance attestation; see
 
 ### Activate it for your agent
 
-Activation is per repository. The standard setup covers **Codex** through
-`AGENTS.md` and **Claude Code** through `CLAUDE.md` and its local settings.
+Activation is per repository. Choose the installation that fits your team.
+
+- **Codex only.** Use `entire graph setup detect` to check for Codex on
+  `PATH`. Run `entire graph setup install codex --repo .` to add the guide
+  and its `AGENTS.md` pointer. Undo that named installation with
+  `entire graph setup uninstall codex --repo .`. Both actions accept
+  `--dry-run` and leave Claude Code settings and hooks alone. See
+  [Codex installation and removal](docs/agents.md#codex).
+- **Standard setup.** This already covers Codex through `AGENTS.md` and
+  **Claude Code** through `CLAUDE.md` and its local settings. To enable both,
+  run the following command.
 
 ```sh
 entire graph setup --repo .
@@ -111,19 +120,6 @@ The command creates or updates these files:
 
 Review the three instruction files, then commit them together when the instructions should
 apply to your team.
-
-For Codex alone, check which named installers have an executable on `PATH`,
-then install just the guide and its `AGENTS.md` pointer.
-
-```sh
-entire graph setup detect
-entire graph setup install codex --repo .
-```
-
-Use `entire graph setup uninstall codex --repo .` to undo that named install.
-Both actions accept `--dry-run`. They leave Claude Code settings and hooks
-alone. See [Codex installation and removal](docs/agents.md#codex) for how
-setup preserves existing instructions.
 
 After that, the interface is your coding agent: start it with the new instructions,
 then you ask a code question in plain language, the agent runs graph queries,
