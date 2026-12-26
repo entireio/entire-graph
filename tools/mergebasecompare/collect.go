@@ -204,15 +204,18 @@ func lastLine(s string) string {
 
 // collectOptions configures one collect run.
 type collectOptions struct {
-	Base, Head   snapshotter
-	BaseLabel    string
-	HeadLabel    string
-	Fixtures     []fixture
-	Total        int
-	Shard        int
-	Shards       int
-	Jobs         int
-	Work         string
+	Base, Head snapshotter
+	BaseLabel  string
+	HeadLabel  string
+	Fixtures   []fixture
+	Total      int
+	Shard      int
+	Shards     int
+	Jobs       int
+	Work       string
+	// Progress, when set, is called after each fixture with the number
+	// compared so far. Calls are serialised under collect's lock, one at a
+	// time and with done increasing, so the callback may keep unguarded state.
 	Progress     func(done, total int)
 	gitCommitter func(dir string) error
 }
@@ -236,7 +239,7 @@ func collect(ctx context.Context, opt collectOptions) (shardResult, error) {
 	var (
 		mu       sync.Mutex
 		firstErr error
-		done     atomic.Int64
+		done     int
 		next     atomic.Int64
 		wg       sync.WaitGroup
 	)
@@ -267,10 +270,11 @@ func collect(ctx context.Context, opt collectOptions) (shardResult, error) {
 				res.Changes = append(res.Changes, changes...)
 				res.BaseRecords += baseN
 				res.HeadRecords += headN
-				mu.Unlock()
+				done++
 				if opt.Progress != nil {
-					opt.Progress(int(done.Add(1)), len(opt.Fixtures))
+					opt.Progress(done, len(opt.Fixtures))
 				}
+				mu.Unlock()
 			}
 		}(w)
 	}
@@ -485,6 +489,7 @@ func (c collectFlags) collect(ctx context.Context, shard, shards int) (shardResu
 		Base: base, Head: head, BaseLabel: *c.baseLabel, HeadLabel: *c.headLabel,
 		Fixtures: mine, Total: len(all), Shard: shard, Shards: shards, Jobs: *c.jobs,
 		Work: filepath.Join(work, "fixtures"),
+		// collect serialises Progress calls, so last needs no lock.
 		Progress: func(done, total int) {
 			if done == total || time.Since(last) > 15*time.Second {
 				last = time.Now()

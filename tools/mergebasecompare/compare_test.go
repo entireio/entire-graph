@@ -412,3 +412,36 @@ func TestAcceptedRemovalIsListedOnce(t *testing.T) {
 		t.Fatalf("an unlisted file removal is not listed once per profile (exit %d):\n%s", code, summary)
 	}
 }
+
+// TestProgressCallsAreSerialised runs many workers with a callback that keeps
+// unguarded state, as the collect command's rate limiter does. Under the race
+// detector, a call made outside collect's lock fails the test; without it, the
+// counts must still arrive one at a time and in order.
+func TestProgressCallsAreSerialised(t *testing.T) {
+	var names []string
+	for i := 0; i < 32; i++ {
+		names = append(names, fmt.Sprintf("corpus/case-%04d", i))
+	}
+	fx := fixtures(names...)
+	var seen []int
+	total := 0
+	_, err := collect(context.Background(), collectOptions{
+		Base: fakeBuild{revision: "1"}, Head: fakeBuild{revision: "1"},
+		Fixtures: fx, Total: len(fx), Shards: 1, Jobs: 8, Work: t.TempDir(),
+		Progress: func(done, n int) {
+			seen = append(seen, done)
+			total = n
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != len(fx) || len(seen) != len(fx) {
+		t.Fatalf("progress called %d times with total %d, want %d", len(seen), total, len(fx))
+	}
+	for i, d := range seen {
+		if d != i+1 {
+			t.Fatalf("progress counts %v, want 1..%d in order", seen, len(fx))
+		}
+	}
+}

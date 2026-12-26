@@ -35,6 +35,38 @@ def default_cache():
     return Path(base) / "entire-graph-merge-base-compare"
 
 
+def enclosing_repository(path):
+    """Return the nearest directory at or above path holding a .git entry, or None.
+
+    The same walk tools/mergebasecompare makes before it writes a fixture:
+    a fixture inside a repository would be read as part of that repository,
+    under its ignore rules, so the comparer refuses such a scratch directory.
+    """
+    path = Path(path).resolve()
+    for d in (path, *path.parents):
+        if os.path.lexists(d / ".git"):
+            return d
+    return None
+
+
+def scratch_dir():
+    """Create the comparer's scratch directory in the system temporary directory.
+
+    The cache directory is not used: it usually sits under the home
+    directory, which may itself be a Git repository. Returns None, after
+    printing why, when the system temporary directory lies inside a
+    repository, so the run stops before anything is built.
+    """
+    parent = Path(tempfile.gettempdir()).resolve()
+    repo = enclosing_repository(parent)
+    if repo is not None:
+        print(f"merge-base-compare: the temporary directory {parent} lies inside the Git repository {repo}, "
+              "where fixtures would be read as part of it; set TMPDIR to a directory outside any Git repository",
+              file=sys.stderr)
+        return None
+    return Path(tempfile.mkdtemp(prefix="entire-graph-merge-base-compare-", dir=parent))
+
+
 def build(src, dest, target_dir):
     """Build entire-graph and standalone-graph from src into dest."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -68,7 +100,16 @@ def main():
         print("merge-base-compare: the step that writes each corpus fixture to disk cannot create some of "
               "its file names on Windows; run the comparison on Linux or macOS (CI runs it on Linux)", file=sys.stderr)
         return 2
+    work = scratch_dir()
+    if work is None:
+        return 2
+    try:
+        return compare(args, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
+
+def compare(args, work):
     remote, _, branch = args.base_ref.partition("/")
     if not args.no_fetch and branch and remote in git("remote").split():
         subprocess.run(["git", "fetch", "--quiet", remote, branch], check=True, cwd=ROOT)
@@ -102,7 +143,7 @@ def main():
             "--base-src", str(based / "src"), "--head-src", str(ROOT),
             "--base-label", base[:12], "--head-label", git("rev-parse", "--short=12", "HEAD") + dirty,
             "--intended-base", str(based / "src" / INTENDED), "--intended-head", str(ROOT / INTENDED),
-            "--jobs", str(args.jobs), "--work", str(head / "work"),
+            "--jobs", str(args.jobs), "--work", str(work),
         ]
         if args.summary:
             args.summary.unlink(missing_ok=True)

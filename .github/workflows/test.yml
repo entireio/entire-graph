@@ -1197,6 +1197,7 @@ jobs:
           echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - run: go build -o entire-graph ./cmd/entire-graph
       - run: python3 scripts/graph-evidence_test.py
+      - run: python3 -I scripts/merge-base-compare_test.py
       - run: python3 scripts/entire-graph-prompt-context_test.py
       - run: ENTIRE_GRAPH_TEST_BIN=./entire-graph python3 scripts/entire-graph-prompt-context_integration_test.py
 
