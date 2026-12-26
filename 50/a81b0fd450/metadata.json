@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "50a81b0fd450",
   "strategy": "manual-commit",
-  "branch": "graph/3635-zig-nested-type-lookup",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "rust/graph-core/src/edges/type_imports/tests.rs"
   ],
@@ -14,32 +13,38 @@
       "compact_transcript": "/50/a81b0fd450/0/transcript.jsonl",
       "content_hash": "/50/a81b0fd450/0/content_hash.txt",
       "prompt": "/50/a81b0fd450/0/prompt.txt"
+    },
+    {
+      "metadata": "/50/a81b0fd450/1/metadata.json",
+      "transcript": "/50/a81b0fd450/1/full.jsonl",
+      "compact_transcript": "/50/a81b0fd450/1/transcript.jsonl",
+      "content_hash": "/50/a81b0fd450/1/content_hash.txt",
+      "prompt": "/50/a81b0fd450/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 14,
-    "cache_creation_tokens": 8135,
-    "cache_read_tokens": 1353975,
-    "output_tokens": 3714,
-    "api_call_count": 7,
+    "input_tokens": 132,
+    "cache_creation_tokens": 119371,
+    "cache_read_tokens": 6358342,
+    "output_tokens": 33719,
+    "api_call_count": 66,
     "subagent_tokens": {
       "input_tokens": 20,
       "cache_creation_tokens": 60323,
       "cache_read_tokens": 419936,
       "output_tokens": 11025,
       "api_call_count": 10
-    },
-    "subagent_tokens_complete": true
+    }
   },
   "redaction": {
-    "replacements": 0,
+    "replacements": 2,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 0,
+      "entropy": 2,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
@@ -47,5 +52,6 @@
   },
   "written_by_commits": [
     "04c3dcb8ea4fb3a46ab985dd47e7e9fd0667d9ce"
-  ]
+  ],
+  "has_review": true
 }
