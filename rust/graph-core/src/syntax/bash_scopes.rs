@@ -849,22 +849,18 @@ impl Events {
                         opaque |= lead.is_empty() && rest.len() > 0;
                         break;
                     };
-                    // `printf "-$o" here x` computes its option letters.
-                    if unquoted(*arg, src).is_none() {
+                    // `printf "-$o" here x` computes its option letters, and
+                    // `-v"$name"` the name it stores into.
+                    let Some(word) = unquoted(*arg, src) else {
                         opaque = true;
                         break;
-                    }
+                    };
                     let letters: String = flags
                         .chars()
                         .take_while(char::is_ascii_alphabetic)
                         .collect();
                     let Some(at) = letters.find(letter) else {
                         continue;
-                    };
-                    // `-v"$name"` stores into a computed name.
-                    let Some(word) = unquoted(*arg, src) else {
-                        opaque = true;
-                        break;
                     };
                     let attached = &word[1 + at + letter.len_utf8()..];
                     if attached.is_empty() {
