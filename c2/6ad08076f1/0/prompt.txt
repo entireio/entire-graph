@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b3jqklvra</task-id>
+<tool-use-id>toolu_015wcTAJ5UnN6Amr9F61YygA</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/b00d6919-a70f-44d4-86d9-799d7662d1e6/tasks/b3jqklvra.output</output-file>
+<status>completed</status>
+<summary>Background command "Regenerate stream expectations on merged branch" completed (exit code 0)</summary>
+</task-notification>
