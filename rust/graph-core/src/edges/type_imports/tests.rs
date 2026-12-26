@@ -4412,6 +4412,16 @@ fn viaMissing() void {
         );
         assert_eq!(from("viaMissing"), [], "full={full}");
     }
+    // Many `usingnamespace` declarations at every step, here of the
+    // container itself, end within a bounded number of steps with no edge.
+    let cycle = format!(
+        "const A = struct {{\n{}}};\nfn nope() void {{}}\nfn f() void {{\n    A.nope();\n}}\n",
+        "    pub usingnamespace A;\n".repeat(10)
+    );
+    for full in [true, false] {
+        let of = zig_edges(full, &[("cycle.zig", &cycle)]);
+        assert_eq!(of("cycle.zig", line_of(&cycle, "fn f(")), [], "full={full}");
+    }
 }
 
 // A container declared in a function body is found from the innermost block

@@ -246,8 +246,7 @@ fn type_paths(n: Node, src: &[u8], returned: bool, out: &mut Vec<TypeUse>) {
                         returned,
                     }),
                     // Not a path: only the root expression's own paths count.
-                    _ if peeled == 0 => stack.push((base, depth + 1)),
-                    _ => {}
+                    _ => stack.push((base, depth + 1)),
                 }
                 continue;
             }
@@ -512,6 +511,13 @@ const A = struct {
             ),
             (
                 "std.ArrayList(Inner).Slice",
+                vec![
+                    (name("std"), vec!["ArrayList".into()]),
+                    (name("Inner"), vec![]),
+                ],
+            ),
+            (
+                "?*const std.ArrayList(Inner).Slice",
                 vec![
                     (name("std"), vec!["ArrayList".into()]),
                     (name("Inner"), vec![]),

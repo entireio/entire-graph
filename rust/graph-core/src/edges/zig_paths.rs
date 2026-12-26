@@ -66,13 +66,28 @@ pub(super) fn targets<'s>(
 }
 
 pub(super) struct Paths<'a, 's> {
-    pub(super) types: &'a type_imports::Index<'s>,
-    pub(super) all: &'a ByName<'s>,
+    types: &'a type_imports::Index<'s>,
+    all: &'a ByName<'s>,
+    // The `usingnamespace` operands one lookup may still follow.
+    budget: std::cell::Cell<usize>,
 }
 
-impl<'s> Paths<'_, 's> {
+// The `usingnamespace` operands one lookup follows at most, so that several
+// of them at each of the nested steps cannot multiply.
+const USINGS: usize = 32;
+
+impl<'a, 's> Paths<'a, 's> {
+    pub(super) fn new(types: &'a type_imports::Index<'s>, all: &'a ByName<'s>) -> Self {
+        Paths {
+            types,
+            all,
+            budget: std::cell::Cell::new(USINGS),
+        }
+    }
+
     /// What `path` in `file` names.
     pub(super) fn named(&self, file: &'s File, path: &Path) -> Named<'s> {
+        self.budget.set(USINGS);
         let Some(facts) = self.types.zig(&file.path) else {
             return Named::Value;
         };
@@ -320,6 +335,10 @@ impl<'s> Paths<'_, 's> {
         members: &[String],
         depth: usize,
     ) -> Named<'s> {
+        // Past the step cap the lookup cannot tell what the name is.
+        if depth >= DEPTH {
+            return Named::Nothing;
+        }
         let mut found: Option<Named<'s>> = None;
         for (_, operand) in facts
             .usings
@@ -329,6 +348,11 @@ impl<'s> Paths<'_, 's> {
             let Some(operand) = operand else {
                 return Named::Value;
             };
+            // Past the budget the lookup cannot tell what the name is.
+            let Some(left) = self.budget.get().checked_sub(1) else {
+                return Named::Nothing;
+            };
+            self.budget.set(left);
             let named = match self.walk(
                 file,
                 facts,
@@ -415,10 +439,7 @@ impl<'a> Calls<'a> {
         let Some(path) = site else {
             return Some(Named::Value);
         };
-        let paths = Paths {
-            types: self.type_imports,
-            all: self.global,
-        };
+        let paths = Paths::new(self.type_imports, self.global);
         Some(paths.call(self.source, path))
     }
 

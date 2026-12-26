@@ -361,7 +361,7 @@ fn zig_types<'a>(
     let uses = types
         .zig(&f.path)?
         .signature(s.source_start_byte..s.source_end_byte)?;
-    let paths = zig_paths::Paths { types, all };
+    let paths = zig_paths::Paths::new(types, all);
     let mut out = ZigTypes {
         found: vec![],
         bare: false,
