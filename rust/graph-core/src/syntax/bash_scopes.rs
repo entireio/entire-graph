@@ -1341,14 +1341,16 @@ fn runs_file(cmd: Node, src: &str) -> bool {
 // before it removed: `command eval x` runs `eval` with `x`. No name when it
 // is computed. None for `command -v` and `-V`, which only look a name up.
 fn command_words(command: Node, src: &str) -> Option<(Option<String>, Vec<Node>)> {
-    let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
     let mut args = arguments(command);
     let mut name = command
         .field(b"name")
         .and_then(|c| unquoted(unwrap(c, b"command_name"), src));
     while matches!(name.as_deref(), Some("builtin" | "command" | "time")) {
         let lookup = name.as_deref() == Some("command");
-        while args.first().is_some_and(|a| text(*a).starts_with('-')) {
+        // Options after quote removal: `command "-p" eval` runs `eval`; a
+        // computed word is the name.
+        while (args.first()).is_some_and(|a| unquoted(*a, src).is_some_and(|w| w.starts_with('-')))
+        {
             let option = unquoted(args.remove(0), src).unwrap_or_default();
             if option == "--" {
                 break;
@@ -1568,6 +1570,15 @@ fn own_dir(value: Node, src: &str) -> Option<Form> {
     // The single operand after the options a command accepts here.
     let operand = |command: Node, name: &str, options: &[&str]| {
         if command.ty() != b"command" || command.field(b"name").map(text) != Some(name) {
+            return None;
+        }
+        // A prefix such as `CDPATH=x cd` may change where it goes; only an
+        // empty `CDPATH=` keeps it.
+        let prefixes = command
+            .children()
+            .into_iter()
+            .filter(|c| c.ty() == b"variable_assignment");
+        if prefixes.into_iter().any(|p| text(p) != "CDPATH=") {
             return None;
         }
         let args = arguments(command);
