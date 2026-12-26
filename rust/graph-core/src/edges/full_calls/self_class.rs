@@ -40,6 +40,8 @@ struct Module {
     hook: bool,
     /// Instance methods it defines by name.
     defines: HashSet<String>,
+    /// It may define instance methods whose names the tree does not spell.
+    opaque: bool,
     /// It defines an instance method named `class`.
     defines_class: bool,
     /// Modules it includes or prepends.
@@ -227,6 +229,7 @@ impl<'a> Classes<'a> {
                     let entry = self.modules.entry(path.clone()).or_default();
                     entry.hook |= class.hook;
                     entry.defines.extend(class.defines.iter().cloned());
+                    entry.opaque |= class.opaque;
                     entry.defines_class |= class.defines_class;
                     entry
                         .mixins
@@ -521,7 +524,8 @@ impl<'a> Classes<'a> {
         if self.unknown.contains(leaf(path)) {
             return true;
         }
-        module.defines.contains(name)
+        module.opaque
+            || module.defines.contains(name)
             || module
                 .mixins
                 .iter()
@@ -1278,6 +1282,34 @@ end
                     assert_eq!(binds(&code), kept, "{name} {module}: {code}");
                 }
             }
+        }
+        // A module that defines methods by computed names, and the
+        // singleton class written with parentheses.
+        for module in [
+            "module Wrap\n  %i[limit].each { |m| define_method(m) { 2 } }\nend\n",
+            "module Wrap\n  delegate :limit, to: :config\nend\n",
+        ] {
+            for body in [
+                "  class << self\n    prepend Wrap\n  end",
+                "  singleton_class().prepend(Wrap)",
+            ] {
+                let code = format!("{module}{}", class(body, ""));
+                assert!(!binds(&code), "{code}");
+            }
+        }
+        assert!(!binds(
+            &(wrap.to_owned() + &class("  singleton_class().prepend(Wrap)", ""))
+        ));
+        // A hook that passes an anonymous parameter on.
+        for hook in [
+            "def self.included(*)\n    Setup.call(*)\n  end",
+            "def self.included(...)\n    Setup.call(...)\n  end",
+        ] {
+            let code = format!(
+                "module Hooked\n  {hook}\nend\n{}",
+                class("  include Hooked", "")
+            );
+            assert!(!binds(&code), "{code}");
         }
         // A module it includes defines the name too.
         let nested = format!("module Outer\n  include Wrap\nend\n{wrap}");

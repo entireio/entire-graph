@@ -65,6 +65,10 @@ pub(crate) struct Class {
     pub(crate) defines_class: bool,
     /// Instance methods a module body defines by name.
     pub(crate) defines: Vec<String>,
+    /// A module body may define instance methods whose names the tree does
+    /// not spell out: `define_method(name)`, a macro such as `delegate`, or
+    /// `method_missing`.
+    pub(crate) opaque: bool,
     /// A module body that may add or replace class methods of the class
     /// that mixes it in: an `included`, `extended` or `prepended` hook whose
     /// body can, or an `extend` that may bring one. A hook whose body
@@ -455,7 +459,9 @@ fn singleton_class_call<'s>(call: Node, src: &'s [u8]) -> Option<&'s [u8]> {
         b"identifier" => receiver.text(src) == b"singleton_class",
         b"call" => {
             self_call(receiver, src) == Some(b"singleton_class")
-                && receiver.field(b"arguments").is_none()
+                && receiver
+                    .field(b"arguments")
+                    .map_or(true, |a| a.children().is_empty())
         }
         _ => false,
     };
@@ -473,14 +479,18 @@ fn children_but(n: Node, field: &[u8]) -> Vec<Node> {
 }
 
 // The name of a hook's first parameter, `base` in `included(base)`,
-// `*args` or `|base|`.
-fn first_parameter(params: Option<Node>, src: &[u8]) -> Option<&[u8]> {
+// `*args` or `|base|`: `None` without parameters, `Some(None)` for one
+// without a name, such as `*` or `...`, which the body can pass on unseen.
+fn first_parameter(params: Option<Node>, src: &[u8]) -> Option<Option<&[u8]>> {
     let first = params?.children().into_iter().next()?;
-    match first.ty() {
+    Some(match first.ty() {
         b"identifier" => Some(first.text(src)),
         _ => first.field(b"name").map(|n| n.text(src)),
-    }
+    })
 }
+
+// Calls that reach the hook's local variables by name at run time.
+const REFLECTS: &[&[u8]] = &[b"eval", b"binding", b"local_variable_get"];
 
 // Whether a hook body may add or replace class methods of the class that
 // mixes the module in: it uses the hook's parameter, which is that class,
@@ -493,11 +503,18 @@ fn hook_mutates(body: Vec<Node>, param: Option<&[u8]>, on_self: bool, src: &[u8]
         let found = match n.ty() {
             b"identifier" => {
                 let text = n.text(src);
-                Some(text) == param || text == b"singleton_class" || on_self
+                Some(text) == param
+                    || text == b"singleton_class"
+                    || REFLECTS.contains(&text)
+                    || on_self
             }
             b"super" => true,
             b"self" => on_self,
-            b"call" => on_self && n.field(b"receiver").is_none(),
+            b"call" => {
+                let method = n.field(b"method").map_or(&b""[..], |m| m.text(src));
+                let bare = n.field(b"receiver").is_none();
+                method == b"singleton_class" || (bare && (on_self || REFLECTS.contains(&method)))
+            }
             _ => false,
         };
         if found {
@@ -515,7 +532,10 @@ fn hook_mutates(body: Vec<Node>, param: Option<&[u8]>, on_self: bool, src: &[u8]
 // `def self.included(base)` and its siblings.
 fn def_hook_mutates(method: Node, src: &[u8]) -> bool {
     let params = method.field(b"parameters");
-    let param = first_parameter(params, src);
+    let Some(param) = first_parameter(params, src).unwrap_or(Some(b"")) else {
+        return true;
+    };
+    let param = (!param.is_empty()).then_some(param);
     let skip: Vec<_> = [method.field(b"name"), method.field(b"object"), params]
         .into_iter()
         .flatten()
@@ -532,7 +552,10 @@ fn def_hook_mutates(method: Node, src: &[u8]) -> bool {
 // `included do ... end`, whose block runs with the class as `self`.
 fn block_hook_mutates(block: Node, src: &[u8]) -> bool {
     let params = block.field(b"parameters");
-    let param = first_parameter(params, src);
+    let Some(param) = first_parameter(params, src).unwrap_or(Some(b"")) else {
+        return true;
+    };
+    let param = (!param.is_empty()).then_some(param);
     hook_mutates(children_but(block, b"parameters"), param, true, src)
 }
 
@@ -683,6 +706,7 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                         let i = decls[&module];
                         let entry = &mut out.classes[i];
                         entry.defines_class |= name == Some(b"class");
+                        entry.opaque |= name == Some(b"method_missing");
                         entry
                             .defines
                             .extend(name.map(|m| String::from_utf8_lossy(m).into_owned()));
@@ -939,6 +963,13 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                         } else if let Some(method) = self_call(n, src) {
                             let names = defined_names(method, n, src);
                             entry.defines_class |= names.iter().any(|m| m == "class");
+                            entry.opaque |= match method {
+                                b"define_method" | b"alias_method" => names.is_empty(),
+                                _ if ATTRS.contains(&method) => names.len() < arguments(n).len(),
+                                b"include" | b"prepend" | b"included" | b"extended"
+                                | b"prepended" => false,
+                                _ => !PLAIN.contains(&method) && !HOOK_CALLS.contains(&method),
+                            };
                             entry.defines.extend(names);
                             match method {
                                 b"include" => entry.mixins.extend(mixins(n, src, Mix::Include)),
@@ -1275,6 +1306,10 @@ mod tests {
             "module M\n  included do\n    def self.limit; end\n  end\nend\n",
             "module M\n  included do\n    class << self\n      def limit; end\n    end\n  end\nend\n",
             "module M\n  included do |base|\n    Registry.add(base)\n  end\nend\n",
+            "module M\n  def self.included(*)\n    Setup.call(*)\n  end\nend\n",
+            "module M\n  def self.included(...)\n    Setup.call(...)\n  end\nend\n",
+            "module M\n  def self.included(base)\n    eval(\"base.extend(Limits)\")\n  end\nend\n",
+            "module M\n  def self.included(base)\n    singleton_class().prepend(Wrap)\n  end\nend\n",
             "module M\n  extend Concern\nend\n",
             "module M\n  included do\n    scope :x\n  end\nend\n",
             "module M\n  class_methods do\n    def limit; end\n  end\nend\n",
@@ -1295,11 +1330,21 @@ mod tests {
         for src in inert {
             assert!(!facts(src.as_bytes()).classes[0].hook, "{src}");
         }
+        // Instance methods whose names the tree does not spell out.
+        for src in [
+            "module M\n  %i[limit].each { |m| define_method(m) { 2 } }\nend\n",
+            "module M\n  delegate :limit, to: :config\nend\n",
+            "module M\n  attr_reader *NAMES\nend\n",
+            "module M\n  def method_missing(name, *args); end\nend\n",
+        ] {
+            assert!(facts(src.as_bytes()).classes[0].opaque, "{src}");
+        }
         let plain = "module M\n  include Other\n  def self.helper; end\n  class << self\n    attr_accessor :config\n  end\n  \
                      def limit; end\nend\n";
         let facts = facts(plain.as_bytes());
         let module = &facts.classes[0];
         assert!(!module.hook);
+        assert!(!module.opaque);
         assert_eq!(module.defines, ["limit"]);
         assert_eq!(
             module.mixins,
