@@ -1010,7 +1010,9 @@ impl<'a> Calls<'a> {
                     .then(|| (String::new(), Source::Local))
             });
             let rust = tree.map(|answer| answer.or_else(|| before.clone()));
-            let shadow = &mut vars.shadows.get_mut(name).unwrap()[index];
+            let Some(shadow) = vars.shadows.get_mut(name).and_then(|s| s.get_mut(index)) else {
+                continue;
+            };
             (shadow.ty, shadow.source) = rust[0].clone().unwrap_or((String::new(), Source::Local));
             shadow.rust = Some(rust);
         }
