@@ -459,7 +459,8 @@ That includes:
   `exit`, `return`, `alias`, `shopt` or a coprocess anywhere in the script;
 - a branch, loop, `case`, group, subshell, background job, negation, command
   or process substitution around the command;
-- any other command before it, and a script that does not parse;
+- any other command before it, and a script that does not parse, including
+  a stray `;;` or a reserved word such as `fi` or `}` out of place;
 - an expansion other than a literal or a simple variable, such as `${X:?}`, an
   ANSI-C string or an unquoted backslash, and a command that spans lines;
 - a quote in the words that select a graph lookup, and an unquoted glob

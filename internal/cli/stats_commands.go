@@ -241,7 +241,7 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 func textFilters(pipe []sem.ShellStage) bool {
 	for _, stage := range pipe {
 		// A redirect of the filter's own may replace the piped input.
-		if stage.Redirected {
+		if stage.Redirected || stage.Name != shellCommandWord(stage.Command) {
 			return false
 		}
 		switch stage.Name {
@@ -278,7 +278,7 @@ func textFilters(pipe []sem.ShellStage) bool {
 				case len(arg) > 1 && arg[0] == '-' && arg[1] != '-':
 					// Options that add or reshape bytes, such as -n or -c,
 					// would put bytes the lookup never wrote into its result.
-					if strings.Trim(arg[1:], "iEFvwxos") != "" {
+					if strings.Trim(arg[1:], "iEFvwxs") != "" {
 						return false
 					}
 				case strings.HasPrefix(arg, "--"):

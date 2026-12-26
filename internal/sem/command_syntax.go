@@ -84,6 +84,11 @@ type ShellStage struct {
 var shellStateCommands = map[string]bool{
 	"set": true, "trap": true, "exec": true, "eval": true, "source": true, ".": true,
 	"exit": true, "return": true, "alias": true, "shopt": true, "coproc": true,
+	// A reserved word the parser leaves as a command name is a syntax
+	// error to the shell, which then runs nothing.
+	"{": true, "}": true, "if": true, "then": true, "elif": true, "else": true, "fi": true,
+	"case": true, "esac": true, "for": true, "select": true, "while": true, "until": true,
+	"do": true, "done": true, "in": true, "function": true, "[[": true, "]]": true,
 }
 
 // WalkShellStages visits the simple commands of a script in order and
@@ -434,8 +439,23 @@ func pipeTail(n *sitter.Node) bool {
 	return up != nil && up.Type() == "pipeline" && up.NamedChild(0).StartByte() != n.StartByte()
 }
 
+// strayCaseEnd reports a ;; outside a case item, which the parser accepts
+// and the shell rejects with the whole script.
+func strayCaseEnd(n *sitter.Node) bool {
+	for i := 0; i < int(n.ChildCount()); i++ {
+		child := n.Child(i)
+		if child.Type() == ";;" && n.Type() != "case_item" || strayCaseEnd(child) {
+			return true
+		}
+	}
+	return false
+}
+
 // shellState reports a function definition or a shell-state command.
 func shellState(ctx context.Context, root *sitter.Node, src []byte) (found bool) {
+	if strayCaseEnd(root) {
+		return true
+	}
 	walkCommandSyntax(ctx, root, src, func(n *sitter.Node, src []byte) bool {
 		switch n.Type() {
 		case "function_definition":
