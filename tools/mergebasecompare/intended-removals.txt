@@ -10,3 +10,5 @@
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
 corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.
+cases/objc-header-expressions full symbol C:sample.h:function:value # Re-keyed, not lost: the header holds an Objective-C string literal the C grammar rejects, so the full profile now labels it Objective-C and records the same function as Objective-C:sample.h:function:value.
+cases/objc-header-expressions full relation DEFINES file:sample.h -> C:sample.h:function:value # Re-keyed, not lost: replaced by its twin DEFINES file:sample.h -> Objective-C:sample.h:function:value after the header is labelled Objective-C.
