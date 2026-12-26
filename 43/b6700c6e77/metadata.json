@@ -3,7 +3,7 @@
   "checkpoint_id": "43b6700c6e77",
   "strategy": "manual-commit",
   "branch": "graph/3584-objective-cpp",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "rust/graph-core/src/syntax/objc.rs"
   ],
@@ -14,24 +14,31 @@
       "compact_transcript": "/43/b6700c6e77/0/transcript.jsonl",
       "content_hash": "/43/b6700c6e77/0/content_hash.txt",
       "prompt": "/43/b6700c6e77/0/prompt.txt"
+    },
+    {
+      "metadata": "/43/b6700c6e77/1/metadata.json",
+      "transcript": "/43/b6700c6e77/1/full.jsonl",
+      "compact_transcript": "/43/b6700c6e77/1/transcript.jsonl",
+      "content_hash": "/43/b6700c6e77/1/content_hash.txt",
+      "prompt": "/43/b6700c6e77/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 891533,
+    "input_tokens": 1027801,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 54345710,
-    "output_tokens": 161594,
-    "api_call_count": 383
+    "cache_read_tokens": 58142172,
+    "output_tokens": 173232,
+    "api_call_count": 428
   },
   "redaction": {
-    "replacements": 55,
+    "replacements": 71,
     "layers": {
-      "betterleaks": 146,
+      "betterleaks": 194,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 3,
-      "credentialed_uri": 36,
-      "entropy": 14,
+      "credential_value": 4,
+      "credentialed_uri": 48,
+      "entropy": 17,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
