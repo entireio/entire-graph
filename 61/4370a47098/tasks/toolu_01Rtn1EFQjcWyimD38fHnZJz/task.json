@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Rtn1EFQjcWyimD38fHnZJz",
+  "agent_id": "a08f93aaf7ee6435c",
+  "subagent_type": "general-purpose",
+  "task_description": "Cold review of trail 3516 diff",
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 93044,
+    "cache_read_tokens": 1416690,
+    "output_tokens": 21384,
+    "api_call_count": 23
+  },
+  "started_at": "2026-12-25T20:42:45.478428-08:00",
+  "completed_at": "2026-12-25T20:46:36.024206-08:00"
+}
