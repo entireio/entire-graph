@@ -9,3 +9,16 @@
 #
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
+cases/zig-nested-type-lookup full relation CALLS Zig:nested.zig:method:A.make -> "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c" # wrong: the file-level Inner.init; the caller's enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation CALLS Zig:nested.zig:method:B.make -> "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c" # wrong: the file-level Inner.init; the caller's enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation CALLS Zig:nested.zig:method:Deep.make -> "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c" # wrong: the file-level Inner.init; the caller's enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE Zig:nested.zig:method:A.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE Zig:nested.zig:method:B.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE Zig:nested.zig:method:Deep.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE Zig:nested.zig:method:A.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE Zig:nested.zig:method:B.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE Zig:nested.zig:method:Deep.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
