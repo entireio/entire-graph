@@ -595,6 +595,34 @@ func main() {
 `,
 			want: []string{"/static/ (inline)", "/users -> users"},
 		},
+		{
+			name: "b/promoted and interface-typed stripping method helper",
+			content: `package p
+import "net/http"
+type Base struct{}
+func (Base) Wrap(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+type Srv struct{ Base }
+type Wrapper interface { Wrap(http.Handler) http.Handler }
+func users(w http.ResponseWriter, r *http.Request) {}
+func ok(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	var s Srv
+	m1 := http.NewServeMux()
+	m1.HandleFunc("/users-embed", users)
+	http.ListenAndServe(":1", s.Wrap(m1))
+
+	var w Wrapper = Base{}
+	m2 := http.NewServeMux()
+	m2.HandleFunc("/users-iface", users)
+	http.ListenAndServe(":2", w.Wrap(m2))
+
+	m3 := http.NewServeMux()
+	m3.HandleFunc("/ok", ok)
+	http.ListenAndServe(":3", m3)
+}
+`,
+			want: []string{"/ok -> ok"},
+		},
 		// (c) Routers rewritten by a closure.
 		{
 			name: "c/closure reassigning captured group",
