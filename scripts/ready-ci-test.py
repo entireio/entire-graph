@@ -44,9 +44,12 @@ class ReadyCITest(unittest.TestCase):
             group = "${{ github.event_name == 'pull_request' && 'pr-release' || 'release' }}-${{ github.ref_name }}"
         elif pr_only:
             group = name + "-${{ github.event.pull_request.number }}"
+        elif name == "merge-conflict":
+            # Direct events and the reusable update check need separate groups.
+            group = ("merge-conflict-${{ github.event.pull_request.number || github.sha }}"
+                     "${{ inputs.check_update && '-update' || '' }}")
         else:
-            fallback = "github.sha" if name == "merge-conflict" else "github.run_id"
-            group = name + "-${{ github.event.pull_request.number || " + fallback + " }}"
+            group = name + "-${{ github.event.pull_request.number || github.run_id }}"
         self.assertEqual(concurrency["group"], group)
         self.assertEqual(concurrency["cancel-in-progress"],
                          True if pr_only else "${{ github.event_name == 'pull_request' }}")

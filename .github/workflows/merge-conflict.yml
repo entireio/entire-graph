@@ -34,7 +34,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: merge-conflict-${{ github.event.pull_request.number || github.sha }}
+  # A direct edit must not cancel the diagnostic called by semantic-diff.
+  # That caller cancels its own fallback on a new head or a return to draft.
+  group: merge-conflict-${{ github.event.pull_request.number || github.sha }}${{ inputs.check_update && '-update' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
