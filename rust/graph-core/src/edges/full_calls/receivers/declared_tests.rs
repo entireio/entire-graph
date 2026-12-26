@@ -1670,6 +1670,47 @@ impl Held {
     }
 }
 
+/// A binding through `&` or parentheses beside other bindings of its name:
+/// a name the name scan also types, a parameter, an inner block. Each call
+/// keeps main's edge, a pointee method binds the pointee, and no pointer
+/// method binds `Held.clone`.
+#[test]
+fn rust_bindings_through_a_reference_keep_their_neighbours_main_edges() {
+    let lib = br#"use std::sync::Arc;
+pub struct Held {}
+impl Held {
+    pub fn new() -> Held { Held {} }
+    pub fn shared() -> Arc<Self> { Arc::new(Held {}) }
+    pub fn touch(&self) {}
+    pub fn clone(&self) -> Held { Held {} }
+}
+pub struct Other {}
+impl Other {
+    pub fn touch(&self) {}
+    pub fn clone(&self) -> Other { Other {} }
+}
+pub fn mixed() { let x = Held::new(); x.touch(); let x = &Held::shared(); x.touch(); x.clone(); }
+pub fn param(x: &Other) { x.touch(); let x = &Held::new(); x.touch(); }
+pub fn param_own(x: &Other) { x.clone(); let x = &Held::shared(); x.clone(); }
+pub fn nested() { let x = &Held::shared(); { let x = Other {}; x.touch(); } x.touch(); x.clone(); }
+pub fn later() { let y = Other {}; y.touch(); let y = (Held::shared()); y.touch(); y.clone(); }
+"#;
+    let edges = rust_calls(&[("src/lib.rs", lib)]);
+    let methods = |from: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".touch@") || to.contains(".clone@"))
+            .collect::<Vec<_>>()
+    };
+    const HELD: &str = "Held.touch@src/lib.rs:6";
+    const OTHER: &str = "Other.touch@src/lib.rs:11";
+    assert_eq!(methods("mixed"), [HELD]);
+    assert_eq!(methods("param"), [HELD, OTHER]);
+    assert_eq!(methods("param_own"), ["Other.clone@src/lib.rs:12"]);
+    assert_eq!(methods("nested"), [HELD, OTHER]);
+    assert_eq!(methods("later"), [HELD, OTHER]);
+}
+
 #[test]
 fn cpp_references_and_out_of_line_members() {
     check(
