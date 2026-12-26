@@ -18,9 +18,8 @@ It runs on every pull request as the `merge-base compare` workflow
    commits (the `entire-graph` host and its `standalone-graph` companion). CI
    takes the merge base from the pull request's own commits and builds it in
    the run; no baseline build or record set comes from anywhere else. The
-   local task keeps each merge-base build under its cache directory
-   (`~/.cache/entire-graph-merge-base-compare`, or `ENTIRE_GRAPH_COMPARE_CACHE`),
-   keyed by commit. The fixtures go to a scratch directory in the system
+   local task [caches completed merge-base builds](#local-build-cache) by
+   commit. The fixtures go to a scratch directory in the system
    temporary directory. The comparison runs on Linux and macOS and refuses,
    with one message before any fixture is written, on Windows or when that
    directory lies inside a Git repository (set `TMPDIR` or pass `--work`
@@ -68,6 +67,29 @@ outside every Git repository. Otherwise the tool refuses with one message
 before any fixture is written; the local task has already built both trees
 by then. On Windows the step that writes each fixture to disk cannot create
 some of the corpus's file names.
+
+## Local build cache
+
+Each Rust build gets private Cargo target and intermediate directories, even
+when the shell or Cargo configuration sets paths for them. Sharing either
+directory can make Cargo reuse the other tree's code when a source file has
+an older timestamp. The local task leaves ordinary builds alone and discards
+its Cargo directories after copying each companion.
+
+The cache defaults to `$XDG_CACHE_HOME/entire-graph-merge-base-compare`
+(usually `~/.cache/entire-graph-merge-base-compare`). Set
+`ENTIRE_GRAPH_COMPARE_CACHE` or pass `--cache-dir` to choose another location.
+The first run for a commit builds both sides. Later runs reuse the merge
+base's source and binaries in `v2/<commit>` and rebuild the working tree.
+Concurrent runs can build the same missing baseline. The first to finish
+publishes the whole directory in one rename and the others use that copy.
+
+Older `<commit>/` entries may contain a companion from the wrong tree.
+The task ignores them and leaves them in place. They can be removed when
+no older version of the task is using them.
+
+Run `mise run test:merge-base-compare` to check isolation with a small
+offline Rust crate and concurrent publication with simulated builds.
 
 ## Intended removals
 

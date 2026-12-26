@@ -1,0 +1,166 @@
+"""Offline regressions for the local merge-base comparison driver."""
+from concurrent.futures import ThreadPoolExecutor
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+
+SCRIPT = Path(__file__).resolve().with_name("merge-base-compare.py")
+spec = importlib.util.spec_from_file_location("compare", SCRIPT)
+compare = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(compare)
+
+
+class LocalBuilds(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.cache = self.root / "cache"
+
+    @unittest.skipIf(os.name == "nt", "the local comparison requires Linux or macOS")
+    def test_older_working_tree_with_cold_and_warm_cache(self):
+        # Use the real driver, Git archive and Cargo. A path assertion alone
+        # would miss Cargo reusing intermediates under another configured path.
+        repo = self.root / "repo"
+        crate = repo / "rust/graph-core"
+        (crate / "src").mkdir(parents=True)
+        (repo / "scripts").mkdir()
+        for script in (SCRIPT, SCRIPT.with_name("graph-core.py")):
+            shutil.copy2(script, repo / "scripts")
+        (crate / "Cargo.toml").write_text(
+            '[package]\nname = "standalone-graph"\nversion = "0.1.0"\nedition = "2021"\n')
+        source = crate / "src/main.rs"
+
+        # Only the Go host and corpus runner are doubles. Report what the
+        # selected companions actually execute, including the equal-input case.
+        go = self.root / "go"
+        go.write_text("""#!/bin/sh
+set -eu
+if [ "$1" = mod ]; then echo '{"Dir":"."}'; exit 0; fi
+while [ "$1" != -o ]; do shift; done
+case "$2" in
+    */entire-graph) touch "$2" ;;
+    */mergebasecompare) cp "$RUNNER" "$2" ;;
+    *) exit 1 ;;
+esac
+""")
+        runner = self.root / "runner"
+        runner.write_text("""#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --base-core) base=$2 ;;
+        --head-core) head=$2 ;;
+    esac
+    shift
+done
+"$base"
+"$head"
+""")
+        go.chmod(0o755)
+        runner.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(CARGO_HOME=str(self.root / "cargo"), CARGO_NET_OFFLINE="true",
+                   PATH=str(self.root) + os.pathsep + os.environ["PATH"], RUNNER=str(runner),
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        for key in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"):
+            env.pop(key, None)
+
+        def run(*args):
+            return subprocess.check_output(args, cwd=repo, text=True, env=env).splitlines()
+
+        def write(value):
+            source.write_text(f'fn main() {{ println!("{value}"); }}\n')
+
+        def commit_source(value):
+            write(value)
+            run("git", "add", "scripts", "rust/graph-core/Cargo.toml", "rust/graph-core/Cargo.lock", source)
+            run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "-qm", value)
+
+        run("git", "init", "-q")
+        write("ordinary")
+        run("cargo", "build", "--quiet", "--release", "--manifest-path", crate / "Cargo.toml")
+        normal = crate / "target/release/standalone-graph"
+        before = normal.read_bytes(), normal.stat().st_mtime_ns
+        commit_source("base")
+        commit, = run("git", "rev-parse", "HEAD")
+        commit_source("head")
+        legacy = self.cache / commit
+        legacy.mkdir(parents=True)
+        (legacy / ".built").touch()
+        overrides = self.root / "overrides"
+        env.update(CARGO_TARGET_DIR=str(overrides / "target"),
+                   CARGO_BUILD_TARGET_DIR=str(overrides / "other-target"),
+                   CARGO_BUILD_BUILD_DIR=str(overrides / "build"))
+        command = (sys.executable, "-I", "scripts/merge-base-compare.py",
+                   "--no-fetch", "--base-ref", commit, "--cache-dir", self.cache)
+        for value in ("head", "changed", "base"):
+            write(value)
+            os.utime(source, (946684800, 946684800))
+            self.assertEqual(run(*command), ["base", value])
+            self.assertEqual((normal.read_bytes(), normal.stat().st_mtime_ns), before)
+            self.assertFalse(overrides.exists())
+            self.assertTrue((legacy / ".built").is_file())
+        self.assertCountEqual([p.name for p in self.cache.iterdir()], [commit, "v2"])
+
+    def test_concurrent_publication_and_reuse(self):
+        # Hold both private builds halfway through, then race the real rename.
+        # Neither a real compiler nor a scheduling delay is needed here.
+        commit = "a" * 40
+        barrier = threading.Barrier(2, timeout=10)
+
+        def extract(revision, src):
+            src.mkdir(parents=True)
+            (src / "revision").write_text(revision)
+
+        def run(command, *, env=None, **kwargs):
+            label = threading.current_thread().name
+            if command[0] == "go":
+                Path(command[command.index("-o") + 1]).write_text(label)
+                return
+            dest = Path(command[-1])
+            self.assertEqual(env["CARGO_TARGET_DIR"], env["CARGO_BUILD_TARGET_DIR"])
+            for key in ("CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"):
+                directory = Path(env[key])
+                self.assertIn(self.cache, directory.parents)
+                directory.mkdir(parents=True)  # fails if either builder shares a path
+            (dest / "standalone-graph").write_text(label)
+            barrier.wait()
+            self.assertFalse((self.cache / "v2" / commit).exists())
+            barrier.wait()
+
+        with patch.object(compare, "extract", extract), patch.object(compare.subprocess, "run", run), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            a, b = [pool.submit(compare.merge_base_build, self.cache, commit) for _ in range(2)]
+            entry = a.result()
+            self.assertEqual(entry, b.result())
+        self.assertEqual((entry / "src/revision").read_text(), commit)
+        self.assertEqual((entry / "bin/standalone-graph").read_text(), (entry / "bin/entire-graph").read_text())
+        self.assertCountEqual([p.name for p in entry.iterdir()], ["src", "bin", ".built"])
+        self.assertEqual(list(entry.parent.iterdir()), [entry])
+        with patch.object(compare, "extract", side_effect=AssertionError("rebuilt warm cache")):
+            self.assertEqual(compare.merge_base_build(self.cache, commit), entry)
+
+    def test_failed_build_never_published(self):
+        def fail(src, dest):
+            dest.mkdir(parents=True)
+            (dest / "standalone-graph").touch()
+            raise RuntimeError("failed")
+
+        with patch.object(compare, "extract"), patch.object(compare, "build", fail):
+            with self.assertRaisesRegex(RuntimeError, "failed"):
+                compare.merge_base_build(self.cache, "b" * 40)
+        self.assertEqual(list((self.cache / "v2").iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
