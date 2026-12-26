@@ -456,3 +456,30 @@ class Svc {
     assert_calls(&calls, "Svc.unchanged", &["Repo.load"]);
     assert_calls(&calls, "Svc.union", &[]);
 }
+
+#[test]
+fn uninitialized_own_field_blocks_inheritance_but_allows_assignment() {
+    let calls = calls_full(&[(
+        "svc.js",
+        r#"
+class Repo { save() {} }
+class Other { save() {} }
+class Base { repo = new Repo(); }
+class Child extends Base {
+    repo;
+    run() { this.repo.save(); }
+}
+class Initialized extends Base {
+    repo;
+    constructor() { super(); this.repo = new Other(); }
+    run() { this.repo.save(); }
+}
+class Inherited extends Base {
+    run() { this.repo.save(); }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Child.run", &[]);
+    assert_calls(&calls, "Initialized.run", &["Other.save"]);
+    assert_calls(&calls, "Inherited.run", &["Repo.save"]);
+}

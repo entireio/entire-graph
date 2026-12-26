@@ -73,6 +73,7 @@ pub(super) struct Properties<'a> {
     bodies: HashMap<usize, usize>,
     members: HashMap<usize, Owner>,
     types: HashMap<(Owner, &'a str), Option<PropertyType>>,
+    uninitialized: Vec<(Owner, &'a str)>,
     annotations: HashMap<(Owner, &'a str), Option<PropertyType>>,
     unpacked: HashMap<&'a str, HashMap<Span, (usize, Owner)>>,
     candidates: Vec<(usize, &'a str)>,
@@ -188,6 +189,8 @@ impl<'a> Properties<'a> {
             self.annotations.insert((owner, name), declared(src, node));
         } else if node.field(b"value").is_some() {
             self.record(owner, name, declared(src, node));
+        } else {
+            self.uninitialized.push((owner, name));
         }
     }
 
@@ -319,6 +322,11 @@ impl<'a> Properties<'a> {
                     self.uses.push((pos, owner));
                 }
             }
+        }
+        // An own field hides a base field. Fill gaps only after collecting
+        // assignments so a constructor can still establish the field type.
+        for field in self.uninitialized {
+            self.types.entry(field).or_insert(None);
         }
         self.types.extend(self.annotations);
         let mut facts = PropertyFacts {
