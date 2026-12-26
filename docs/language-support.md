@@ -356,6 +356,97 @@ The Rust engine excludes method definition names from call scans, including
 methods in nested classes and modules. In the full profile, a resolved
 `Invoice.new` call targets the class’s `initialize` method.
 
+## Ruby `self.class` calls
+
+In the full profile, `self.class.limit` in an instance method declared
+directly in a class body calls the class method `limit` of that class, or of
+the nearest superclass that defines it. The edge is emitted only when, for
+each class from the enclosing one up to the one that defines `limit`, in all
+its reopenings:
+
+- every superclass written is exactly one class in the repository;
+- every module it includes, extends or prepends is one repository module
+  that defines no hook, no `limit` and no `class`, keeps to the same rule for
+  calls in its body, and mixes in only such modules;
+- it defines no instance method `class`, no hook as a class method, and
+  `limit` only as `def self.limit` or in `class << self`;
+- no call on it, from its body or outside, uses metaprogramming such as
+  `define_method`, `class_eval`, `send` with a computed name, or
+  `class_attribute :limit`;
+- its body, and its `class << self`, call on the class itself, bare or on
+  `self`, as a statement or inside any expression, only the core helpers
+  `private`, `protected`, `public`, `private_constant`, `public_constant`,
+  `attr`, `attr_reader`,
+  `attr_writer`, `attr_accessor`, `alias_method`, `include`, `extend`,
+  `prepend`, `lambda`, `proc` and the conversions `Integer`, `Float`,
+  `String`, `Array`, `Hash`, `Rational` and `Complex`, and none of these is
+  a method that the class, its superclasses or a module it mixes in defines.
+  Any other call there, such as `has_many`, `validates` or a macro the
+  repository defines, leaves the call unbound; so does reading a local
+  variable by a bare name, except a parameter of the enclosing block or
+  lambda;
+- none of its instance methods makes a metaprogramming call on `self`, such
+  as `define_singleton_method(:class)`, `extend` or `class << self`, which may
+  change the instance's `class`.
+
+How receivers are read:
+
+- `self` and `self.class` are the same receivers inside any parentheses, as
+  in `(self).define_singleton_method`, `((self))` or `(self).class.limit`.
+- In the class body and its methods, a metaprogramming call on any other
+  receiver that is not a constant counts as one on `self`, since it may be
+  `self` under another name: a local variable assigned from `self`,
+  `itself`, a block parameter of `then`, or the result of `send` with a
+  computed name.
+- Where `self` is the class (the body, its blocks, `class << self` and
+  singleton methods), handing `self` to other code counts as
+  metaprogramming on the class, as `Registry.register(self)`, `ME = self`,
+  `[self].each { |k| }`, `x == self`, `self || x` and `yield self` do.
+  `self` hands nothing on as the receiver of a call, as the left operand of
+  another operator, in `class << self`, `def self.x` and `self::NAME`, or
+  as the value a method returns as its last statement.
+- In the body, a call on a value with an instance, class or global variable
+  in it, as in `[@me].first.has_many :items`, or on the constant that names
+  the class, as `C.has_many :items` in `class C`, counts as a call on the
+  class by the rule for the body. Text, symbols and numbers are values of
+  their own, so a constant list such as `%w[a b].freeze` changes nothing,
+  and code that only uses the class, such as `Client.new` in a spec, a
+  script or another class's body, leaves it bound.
+
+The repository's superclasses above the defining class, reopenings of
+`Object`, `BasicObject`, `Kernel`, `Module` and `Class`, and top-level code
+must not define `class` or a hook either, nor a method named like a core
+helper the chain calls, nor make a metaprogramming call, in a top-level
+method too. A module whose instance methods make a metaprogramming call on
+`self` counts as one that makes it on itself, since such a method runs on
+whatever extends or includes the module. A module from outside the
+repository, such as `include Comparable`, leaves the call unbound.
+
+Any Ruby file the analysis does not read in full leaves every `self.class`
+call in the repository unbound, since it may reopen or change any class: a
+file skipped as minified, too large or in an undecodable encoding, one that
+does not parse within the time budget, one with a syntax error, and one that
+is not valid UTF-8. When a file read has a `self.class` call, the run then
+reports one `E_RUBY_SELF_CLASS_UNBOUND` partial failure without a file path
+(effect scope `snapshot`), language `Ruby`, whose detail names the first such
+file and says that `self.class` call binding is off for the repository. A
+class or module whose lexical path is longer than 1,024 bytes, has more than
+64 segments, or is nested in 64 or more declarations cannot be placed, which
+leaves calls in every class of that name unbound.
+
+Stated limits, which the analysis does not see:
+
+- a superclass outside the repository above the defining class;
+- a change made through a variable that holds another class, or by
+  top-level code outside a method through a variable;
+- a change to an instance from code outside its class, such as a method of
+  another class it is passed to that calls
+  `define_singleton_method(:class)` on it;
+- a change to the class through its constant handed to other code as a
+  value, as in `Hooks.each(C) { |k| }`;
+- a method that evaluates the calling block with another `self`;
+- a subclass that redefines the class method, which is not followed.
+
 ## Rust calls on a value built in the same expression
 
 In the full profile, a Rust method call whose receiver is a struct literal or
@@ -484,6 +575,81 @@ the same resolution and evidence rules as JSX. Use the explicit `.astro` or
 `.svelte` extension when importing a component. Astro component tags inside
 expressions also count as renders. Other template expressions, style blocks
 and browser-side script tags in Astro are outside this analysis.
+
+## Shell scripts
+
+In Bash, a command that names a script file (`./b.sh`, `bash b.sh`) is a
+`CALLS` edge from the caller to that file, and `source` or `.` of a file is an
+`IMPORTS` edge through which its functions resolve. A literal path resolves
+beside the calling script, then from the repository root.
+
+A path built from the script's own directory resolves beside the script and
+nowhere else: `"$(dirname "$0")/b.sh"`, or `"$here/b.sh"` and
+`"${SCRIPT_DIR}/b.sh"` after `here=$(dirname "$0")` or
+`SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"`. This holds for
+commands, `source` and `.`, and interpreter arguments. The edge's evidence
+shows the path as the script spells it. A path to a file that does not exist
+there gives no edge. The engine gives such an edge only when the file alone
+shows the path holds the directory, and none when it cannot tell:
+
+- No path in a file has such an edge when the file anywhere runs `eval` or,
+  in this shell, a command whose name is computed (a name with a literal `/`,
+  such as `"$here/b.sh"`, runs a file and is not computed unless an unquoted
+  expansion comes first, as in `$here/b.sh`, which may split; `exec`, `env`,
+  `nohup`, `sudo` and `xargs` run another process), assigns `CDPATH` or
+  `BASH_ARGV0` (a prefix such as `CDPATH= cd` is fine), sources a here-document
+  or a here-string, writes a variable whose name it computes (also through a computed
+  option of `printf` or `wait` followed by more words) or a destination
+  with a subscript (`printf -v 'arr[i]'`), uses a nameref or an integer variable (`declare -i`), sets
+  `trap` code that is computed or does not parse, defines an `alias` or a
+  function named `dirname`, `pwd` or `cd`, or runs `bind`, `complete`,
+  `compgen` or `mapfile -C`. `command -v`, `command -V`, `type`, `hash` and `which` only look
+  a name up. An unquoted path such as `bash $here/b.sh` gives no edge: it
+  splits on a space in the directory or on any `IFS`; so does a bare
+  `dirname $0` or `cd $(dirname "$0")`.
+- A variable holds the directory only when every mention of its name in the
+  file is an assignment of the directory or a read. Any other assignment,
+  `unset`, a name in arithmetic (`(( ))`, `$(( ))`, `let`, a subscript,
+  `${x:off:len}`, `[[ a -lt b ]]`), a name argument of a builtin that takes
+  variable names (`read`, `printf -v`, `getopts`, `mapfile`, `wait -p`,
+  `declare` and the like), and a `readonly here` or `declare -r here`
+  without a value count as writes. A bare word argument of any other
+  command is no mention: `echo here` changes nothing. A name the shell
+  assigns itself (`REPLY`, `OPTARG`, `PWD`, `BASH_*`, ...) never holds it.
+- The assignment reaches the read: earlier at the top level, or earlier in
+  the read's own function. One in a child shell (a subshell, a pipeline
+  stage, a command substitution or a background job) is a write; a `local`
+  one stays in its function, where a `local here` without a value hides the
+  directory from every other function; one in a branch of `if`, `case`,
+  `&&` or `||`, or in a loop, reaches only that branch; a prefix such as
+  `here=... cmd` sets nothing.
+- A function body may run at any point from its definition on, whether and
+  wherever it is called; literal `trap` code may run at any point from its
+  `trap` on. Code for `EXIT` alone that is computed runs after every
+  top-level path, so it changes no earlier top-level read:
+  `trap "rm -f $tmp" EXIT` keeps the edge, but a path in a function, which
+  it may call, gets none.
+- `$(dirname "$0")` is relative to the working directory where it runs. A
+  form evaluated after a `cd`, `pushd` or `popd` that may have run, in a
+  child shell or not, or later in a loop around it, gives no edge; an
+  absolute value (`$(cd "$(dirname "$0")" && pwd)`) assigned before any move
+  keeps its directory, and a relative one holds only for reads before any
+  move.
+- A path after a `source` or `.` holds the directory only when the file
+  resolves to a shell script in the repository that, with the files it
+  sources in turn, leaves alone the variable and, for a relative directory,
+  the working directory, and defines no `dirname`, `pwd` or `cd`. In a file
+  that is itself sourced, `$0` names the script that sourced it, so
+  `BASH_SOURCE` is the exact form there.
+
+`python`, `python2`, `python3`, `node`, `nodejs`, `ruby`, `bash` and `sh`
+followed by a script path as their first argument are a `CALLS` edge to that
+file when it exists in the interpreter's language (Python, JavaScript, Ruby
+or Bash). An option before the path, as in `python3 -u tool.py`, gives no
+edge. A function or alias of the command's name anywhere in the script or in
+a file it sources may run instead: `python3() { ...; }` and `python3 tool.py`
+give no edge to the file, in either order, and the same holds for `bash`,
+`sh`, `source` and `.`.
 
 ## Verilog and SystemVerilog
 
