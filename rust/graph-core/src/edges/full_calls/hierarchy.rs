@@ -362,7 +362,9 @@ impl<'a> Index<'a> {
                             .extend(returns);
                     }
                 }
-                if s.container_id.is_empty() {
+                // A Dart local function in a method has the class as its
+                // container, yet no receiver reaches it.
+                if s.container_id.is_empty() || s.local && s.language == "Dart" {
                     continue;
                 }
                 if s.kind == "method" {

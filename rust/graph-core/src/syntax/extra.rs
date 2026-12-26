@@ -881,6 +881,17 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 }
             } else if callable && ctx.local {
                 LOCAL
+            } else if lang == Language::Dart
+                && callable
+                && n.parent().is_some_and(|p| {
+                    p.ty() == b"lambda_expression"
+                        && p.parent()
+                            .is_some_and(|d| d.ty() == b"local_function_declaration")
+                })
+            {
+                // A Dart body is a sibling of its signature, so the walk
+                // never enters it as a callable: mark the declaration itself.
+                LOCAL
             } else {
                 0
             };
