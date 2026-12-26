@@ -744,16 +744,13 @@ pub(crate) fn parse(file: &File) -> Parsed {
     let mut parser = Parser::new(grammar);
     let mut parsed = Parsed::default();
     let mut masked = mask::mask(src, cpp);
-    let timeout = |mut parsed: Parsed| {
+    let Some(mut tree) = parser.parse(&masked) else {
         parsed.failures.push(diagnostic(
             path,
             "E_PARSE_TIMEOUT",
             "tree-sitter parse exceeded 5s".into(),
         ));
-        parsed
-    };
-    let Some(mut tree) = parser.parse(&masked) else {
-        return timeout(parsed);
+        return parsed;
     };
     let mut root = unsafe { ts_tree_root_node(tree.0) };
     if root.has_error() {
