@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01DAUQJfnkFPNfqDvNyZq2RU",
+  "agent_id": "a385a1182cfdd3a5f",
+  "subagent_type": "general-purpose",
+  "task_description": "Cold review of trail 3637 fix diff",
+  "token_usage": {
+    "input_tokens": 54,
+    "cache_creation_tokens": 101511,
+    "cache_read_tokens": 1999533,
+    "output_tokens": 20878,
+    "api_call_count": 27
+  },
+  "started_at": "2026-12-26T03:36:12.68617-08:00",
+  "completed_at": "2026-12-26T03:39:58.333156-08:00"
+}
