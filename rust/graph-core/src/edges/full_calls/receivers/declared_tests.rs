@@ -1381,6 +1381,67 @@ pub fn standard_literal() { dbg!(Holder {}.hold()); }
 }
 
 #[test]
+fn rust_repository_types_named_like_the_standard_wrappers_resolve_as_main() {
+    // A `Result` or `Box` of this repository is not the standard wrapper
+    // whose name it shares: what the call is made on is Unknown, and the
+    // call gets exactly the edge it had before the tree read it, the
+    // owner's signature read by name. The standard wrappers, written as
+    // paths into `std`, are still read through.
+    let lib = br#"pub mod types;
+use crate::types::{Boxed as Box, Result};
+pub struct Foo {}
+impl Foo { pub fn touch(&self) {} }
+pub struct Maker {}
+impl Maker {
+    pub fn make() -> Result<Foo> { todo!() }
+    pub fn boxed() -> Box<Foo> { todo!() }
+    pub fn standard() -> std::result::Result<Foo, ()> { todo!() }
+    pub fn pointer() -> std::boxed::Box<Foo> { todo!() }
+}
+pub fn result_chain() { Maker::make().touch(); }
+pub fn result_let() { let x = Maker::make(); x.touch(); }
+pub fn boxed_chain() { Maker::boxed().touch(); }
+pub fn boxed_let() { let x = Maker::boxed(); x.touch(); }
+pub fn standard_chain() -> std::result::Result<(), ()> { Maker::standard()?.touch(); Ok(()) }
+pub fn pointer_chain() { Maker::pointer().touch(); }
+"#;
+    let types = br#"pub struct Result<T> { pub value: T }
+impl<T> Result<T> { pub fn touch(&self) {} }
+pub struct Boxed<T> { pub value: T }
+impl<T> Boxed<T> { pub fn touch(&self) {} }
+"#;
+    let records = rust_call_records(&[("src/lib.rs", lib), ("src/types.rs", types)]);
+    let touch = |from: &str| {
+        records
+            .iter()
+            .filter(|(f, to, _, _)| f == from && to.contains(".touch@"))
+            .map(|(_, to, confidence, reason)| (to.as_str(), *confidence, reason.as_str()))
+            .collect::<Vec<_>>()
+    };
+    const FOO: &str = "Foo.touch@src/lib.rs:4";
+    const RETURNED: &str = "method call resolved via returned receiver type";
+    for (from, before) in [
+        ("result_chain", vec![(FOO, 0.78, RETURNED)]),
+        (
+            "result_let",
+            vec![(
+                "Result.touch@src/types.rs:2",
+                0.77,
+                "method call resolved via assigned returned receiver type",
+            )],
+        ),
+        ("boxed_chain", vec![(FOO, 0.78, RETURNED)]),
+        ("boxed_let", vec![]),
+    ] {
+        assert_eq!(touch(from), before, "{from}");
+    }
+    const DECLARED: &str = "method call resolved from declared receiver type";
+    for from in ["standard_chain", "pointer_chain"] {
+        assert_eq!(touch(from), [(FOO, 0.81, DECLARED)], "{from}");
+    }
+}
+
+#[test]
 fn rust_chain_edges_respect_type_parameters_futures_and_later_hops() {
     let lib = br#"
 pub struct T {}

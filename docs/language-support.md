@@ -248,7 +248,9 @@ of that name such as `io::Result<T>`, has the type `T` once `?`, `.unwrap()`
 or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
 `let x = Foo::open().unwrap();`). The answer is Unknown for `impl Trait`,
 `dyn Trait`, a type alias, any other generic type of another crate such as
-`Vec<Self>` or `Cow<Foo>` (it may dereference to a repository type), an
+`Vec<Self>` or `Cow<Foo>` (it may dereference to a repository type), a
+`Result`, `Option`, `Box`, `Rc`, `Arc` or `Pin` that the scope resolves to a
+type of the repository rather than the prelude or another crate, an
 associated type the `impl` does not declare, a function the type does not
 declare (such as a derived `default()`), a crate that two packages of the
 repository are named, a prelude name, a name declared twice (as under

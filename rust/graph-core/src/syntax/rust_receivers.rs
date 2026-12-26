@@ -430,6 +430,26 @@ impl Scopes<'_> {
         }
     }
 
+    /// Whether a wrapper's path written in `scope`, such as `Result`,
+    /// `io::Result` or `Box`, certainly names no type of this repository:
+    /// nothing declares or imports the name, so it is the prelude's, or
+    /// the path leads into a crate no package of this repository is.
+    fn standard(&self, scope: usize, segments: &[String]) -> bool {
+        self.steps.set(0);
+        let found = self.resolve(scope, segments, 0, true);
+        if self.steps.get() > MAX_STEPS {
+            return false;
+        }
+        match found {
+            Found::Outside(Root::Crate(head), _)
+            | Found::Type(TypeRef::Elsewhere {
+                module: (Root::Crate(head), _),
+                ..
+            }) => !(self.workspace)(&head),
+            _ => false,
+        }
+    }
+
     /// `globs` says whether glob imports are followed; never inside the
     /// resolution of a glob import, which keeps the search linear.
     fn resolve(&self, scope: usize, segments: &[String], depth: u8, globs: bool) -> Found {
@@ -645,6 +665,10 @@ enum PendingReturn {
     /// A generic type other than the smart pointers, `Result` and `Option`.
     Generic(usize, Vec<String>),
     Tried(Box<PendingReturn>),
+    /// The type read through the smart pointers, `Result` or `Option`
+    /// whose paths are written in the scope: it holds only if each of them
+    /// is the standard one, not a type of this repository by that name.
+    Wrapped(usize, Vec<Vec<String>>, Box<PendingReturn>),
     Outside,
     Unknown,
 }
@@ -880,7 +904,20 @@ pub(crate) fn facts(
         })
         .collect();
     out.bound.sort_unstable_by_key(|(start, _)| *start);
-    let one = |declared: PendingReturn| match declared {
+    // A type read through wrappers that may be types of this repository by
+    // their names is Unknown.
+    let checked = |mut declared: PendingReturn| loop {
+        match declared {
+            PendingReturn::Wrapped(scope, wrappers, inner) => {
+                if !wrappers.iter().all(|w| scopes.standard(scope, w)) {
+                    return PendingReturn::Unknown;
+                }
+                declared = *inner;
+            }
+            declared => return declared,
+        }
+    };
+    let one = |declared: PendingReturn| match checked(declared) {
         PendingReturn::SelfType => Returns::SelfType,
         PendingReturn::Path(scope, path) => scopes
             .type_at(scope, &path)
@@ -896,9 +933,11 @@ pub(crate) fn facts(
             None => Returns::Unknown,
         },
         PendingReturn::Outside => Returns::Outside,
-        PendingReturn::Tried(_) | PendingReturn::Unknown => Returns::Unknown,
+        PendingReturn::Tried(_) | PendingReturn::Wrapped(..) | PendingReturn::Unknown => {
+            Returns::Unknown
+        }
     };
-    let resolve = |declared: PendingReturn| match declared {
+    let resolve = |declared: PendingReturn| match checked(declared) {
         PendingReturn::Tried(inner) => Returns::Tried(Box::new(one(*inner))),
         declared => one(declared),
     };
@@ -1228,8 +1267,11 @@ fn declared_type(ty: Node, src: &[u8], cx: &Context) -> PendingReturn {
             PendingReturn::Path(cx.scope, path)
         }
     };
-    let declared = |ty: Node| {
-        let ty = held(ty, src)?;
+    // The paths of the wrappers read through, checked once the scopes are
+    // complete.
+    let mut wrappers = Vec::new();
+    let declared = |ty: Node, wrappers: &mut Vec<Vec<String>>| {
+        let ty = held(ty, src, wrappers)?;
         if matches!(
             ty.ty(),
             b"unit_type"
@@ -1244,26 +1286,33 @@ fn declared_type(ty: Node, src: &[u8], cx: &Context) -> PendingReturn {
         }
         Some((ty, Some(segments(ty, src)?)))
     };
-    let Some((ty, path)) = declared(ty) else {
+    let Some((ty, path)) = declared(ty, &mut wrappers) else {
         return PendingReturn::Unknown;
     };
-    let Some(path) = path else {
-        return PendingReturn::Outside;
+    let read = match path {
+        None => PendingReturn::Outside,
+        Some(path)
+            if ty.ty() == b"generic_type"
+                && matches!(path.last().map(String::as_str), Some("Result" | "Option")) =>
+        {
+            wrappers.push(path);
+            let inner = ty
+                .field(b"type_arguments")
+                .and_then(|args| args.children().into_iter().next())
+                .and_then(|ty| declared(ty, &mut wrappers));
+            PendingReturn::Tried(Box::new(match inner {
+                Some((ty, Some(path))) => generic(ty, named(path)),
+                Some((_, None)) => PendingReturn::Outside,
+                None => PendingReturn::Unknown,
+            }))
+        }
+        Some(path) => generic(ty, named(path)),
     };
-    if ty.ty() == b"generic_type"
-        && matches!(path.last().map(String::as_str), Some("Result" | "Option"))
-    {
-        let inner = ty
-            .field(b"type_arguments")
-            .and_then(|args| args.children().into_iter().next())
-            .and_then(declared);
-        return PendingReturn::Tried(Box::new(match inner {
-            Some((ty, Some(path))) => generic(ty, named(path)),
-            Some((_, None)) => PendingReturn::Outside,
-            None => PendingReturn::Unknown,
-        }));
+    if wrappers.is_empty() {
+        read
+    } else {
+        PendingReturn::Wrapped(cx.scope, wrappers, Box::new(read))
     }
-    generic(ty, named(path))
 }
 
 /// A path that a generic type names, marked as such.
@@ -1278,21 +1327,24 @@ fn generic(ty: Node, declared: PendingReturn) -> PendingReturn {
 
 /// A type seen through references and the smart pointers a method call
 /// dereferences: `&'a Foo`, `Box<Foo>`, `Rc<Foo>`, `Arc<Foo>` and
-/// `Pin<&mut Foo>` are `Foo`.
-fn held(mut ty: Node, src: &[u8]) -> Option<Node> {
+/// `Pin<&mut Foo>` are `Foo`. The path of each smart pointer read through
+/// is added to `wrappers`.
+fn held(mut ty: Node, src: &[u8], wrappers: &mut Vec<Vec<String>>) -> Option<Node> {
     for _ in 0..LIMIT {
         ty = match ty.ty() {
             b"reference_type" => ty.field(b"type")?,
-            b"generic_type"
-                if segments(ty, src).is_some_and(|path| {
-                    matches!(
+            b"generic_type" => match segments(ty, src) {
+                Some(path)
+                    if matches!(
                         path.last().map(String::as_str),
                         Some("Box" | "Rc" | "Arc" | "Pin")
-                    )
-                }) =>
-            {
-                ty.field(b"type_arguments")?.children().into_iter().next()?
-            }
+                    ) =>
+                {
+                    wrappers.push(path);
+                    ty.field(b"type_arguments")?.children().into_iter().next()?
+                }
+                _ => return Some(ty),
+            },
             _ => return Some(ty),
         };
     }
