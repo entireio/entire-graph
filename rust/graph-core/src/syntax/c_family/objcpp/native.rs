@@ -367,6 +367,8 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
             | b"for_range_loop"
             | b"catch_clause"
             | b"if_statement"
+            | b"while_statement"
+            | b"switch_statement"
             | b"lambda_expression" => {
                 if n.ty() == b"compound_statement" {
                     if let Some(&method) = embedded.bodies.get(&n.start()) {

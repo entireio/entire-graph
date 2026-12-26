@@ -703,6 +703,33 @@ int use() {{ Motor m; return m.run() + Motor::count(); }}
 }
 
 #[test]
+fn while_and_switch_bindings_shadow_free_functions_only_within_the_statement() {
+    let src = r#"int pulse() { return 1; }
+int afterWhile(int value) {
+    while (int pulse = value) return pulse;
+    return pulse();
+}
+int afterSwitch(int value) {
+    switch (int pulse = value) { case 1: return pulse; }
+    return pulse();
+}
+int insideWhile(int (*callback)()) {
+    while (auto pulse = callback) return pulse();
+    return 0;
+}
+int insideSwitch(int (*callback)(), int key) {
+    switch (auto pulse = callback; key) { case 1: return pulse(); }
+    return 0;
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["afterSwitch -> pulse", "afterWhile -> pulse"]);
+    }
+}
+
+#[test]
 fn callback_fields_hide_free_functions_throughout_the_class() {
     let field = "int (*signal)() = other;";
     for (before, after) in [(field, ""), ("", field)] {
