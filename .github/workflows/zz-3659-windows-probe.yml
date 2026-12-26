@@ -114,17 +114,76 @@ jobs:
           compression-level: 0
           retention-days: 3
 
-  windows-test-shards:
+  windows-test-shards-a:
     name: probe / run ${{ matrix.repeat }} / shard ${{ matrix.shard }}
     needs: [windows-test-prepare, windows-test-core]
     runs-on: windows-latest
     timeout-minutes: 11
     strategy:
       fail-fast: false
-      max-parallel: 16
+      max-parallel: 8
       matrix:
         shard: ${{ fromJSON(needs.windows-test-prepare.outputs.shard-matrix) }}
-        repeat: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        repeat: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-test-bundle
+          path: ${{ runner.temp }}/windows-test-bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-core
+          path: ${{ runner.temp }}/core
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "ENTIRE_GRAPH_RUST_BINARY=$env:RUNNER_TEMP/core/standalone-graph.exe" >> $env:GITHUB_ENV
+      - name: Execute the assigned compiled roots
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repository = (Resolve-Path -LiteralPath '.').Path
+          $bundle = (Resolve-Path -LiteralPath '${{ runner.temp }}/windows-test-bundle').Path
+          $output = Join-Path $env:RUNNER_TEMP 'windows-test-shard-${{ matrix.shard }}'
+          & python -B tools/ci-bench/windows-production/run_shard.py `
+            --repository $repository `
+            --bundle $bundle `
+            --output $output `
+            --shard-index '${{ matrix.shard }}' `
+            --test-timeout 5m `
+            --shard-budget 9m `
+            --expected-repository-sha '${{ github.sha }}'
+          exit $LASTEXITCODE
+      - name: Upload shard evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-test-shard-${{ matrix.shard }}-run-${{ matrix.repeat }}
+          path: ${{ runner.temp }}/windows-test-shard-${{ matrix.shard }}
+          if-no-files-found: error
+          retention-days: 3
+
+  windows-test-shards-b:
+    name: probe / run ${{ matrix.repeat }} / shard ${{ matrix.shard }}
+    needs: [windows-test-prepare, windows-test-core]
+    runs-on: windows-latest
+    timeout-minutes: 11
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: ${{ fromJSON(needs.windows-test-prepare.outputs.shard-matrix) }}
+        repeat: [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
