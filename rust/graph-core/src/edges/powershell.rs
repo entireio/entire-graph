@@ -176,19 +176,26 @@ impl<'a> Index<'a> {
             .unwrap_or_default()
     }
 
+    fn module_at(&self, base: &str) -> Option<&'a File> {
+        *self
+            .paths
+            .get(&format!("{base}.psd1"))
+            .or_else(|| self.paths.get(&format!("{base}.psm1")))?
+    }
+
     fn target(&self, from: &File, invocation: &Invocation) -> Option<&'a File> {
         let (spec, module) = match invocation {
             Invocation::Source(path) => (literal(path)?, false),
             Invocation::Module(import) => {
                 let mut spec = literal(&import.path)?;
                 if import.using {
-                    // Resolve explicit filenames relative to the script even
-                    // without "./". A missing file must not trigger a name search.
-                    if spec.path.ends_with(".psm1") || spec.path.ends_with(".psd1") {
-                        let base = directory(&from.path).to_lowercase();
-                        return *self.paths.get(&modules::clean(&base, &spec.path))?;
+                    // Without a separator the entire literal is a module
+                    // name. Never retry it as a filename or a shorter name.
+                    if !spec.path.contains('/') {
+                        let base = self.modules.get(&spec.path)?.as_deref()?;
+                        return self.module_at(base);
                     }
-                    spec.script_relative = spec.path.contains('/');
+                    spec.script_relative = true;
                 }
                 (spec, true)
             }
@@ -202,8 +209,8 @@ impl<'a> Index<'a> {
             ""
         };
         let spec = spec.path;
-        // A bare module name must be unique across the repository. Trying
-        // root-relative candidates first would silently prefer a root copy.
+        // Import-Module accepts both names and filenames. Check uniqueness
+        // before trying the working directory to avoid preferring a root copy.
         if module && !spec.contains('/') {
             let name = spec
                 .strip_suffix(".psm1")
@@ -215,10 +222,7 @@ impl<'a> Index<'a> {
                 if !suffix.is_empty() {
                     return *self.paths.get(&format!("{base}{suffix}"))?;
                 }
-                return *self
-                    .paths
-                    .get(&format!("{base}.psd1"))
-                    .or_else(|| self.paths.get(&format!("{base}.psm1")))?;
+                return self.module_at(base);
             }
         }
         let path = modules::clean(&base.to_lowercase(), &spec);
@@ -227,6 +231,13 @@ impl<'a> Index<'a> {
                 return None;
             }
             return *target;
+        }
+        // An explicit using path to a missing file cannot name a
+        // different file with another extension appended.
+        if matches!(invocation, Invocation::Module(import) if import.using)
+            && (spec.ends_with(".psm1") || spec.ends_with(".psd1"))
+        {
+            return None;
         }
         if module {
             let name = spec.rsplit('/').next()?;
@@ -938,11 +949,11 @@ function Invoke-Test { Get-ItemCount; Get-More; Hidden }"#,
     }
 
     #[test]
-    fn using_module_filenames_select_siblings_among_duplicates() {
+    fn explicit_using_module_paths_select_siblings_among_duplicates() {
         let edges = run(&[
             (
                 "scripts/run.ps1",
-                "using module Weights.psm1\nusing module \"Rates.PSD1\"\nGet-Weight\nGet-Rate",
+                "using module ./Weights.psm1\nusing module \".\\Rates.PSD1\"\nGet-Weight\nGet-Rate",
             ),
             ("scripts/Weights.psm1", "function Get-Weight {}"),
             ("other/Weights.psm1", "function Get-Weight {}"),
@@ -971,11 +982,11 @@ function Invoke-Test { Get-ItemCount; Get-More; Hidden }"#,
     }
 
     #[test]
-    fn using_module_filenames_require_an_exact_sibling() {
+    fn explicit_using_module_files_must_exist_as_written() {
         let edges = run(&[
             (
                 "scripts/run.ps1",
-                "using module Weights.psm1\nusing module 'Rates.psd1'\nGet-Weight\nGet-Rate",
+                "using module ./Weights.psm1\nusing module './Rates.psd1'\nGet-Weight\nGet-Rate",
             ),
             ("other/Weights.psm1", "function Get-Weight {}"),
             ("scripts/Weights.psm1.psm1", "function Get-Weight {}"),
@@ -984,14 +995,61 @@ function Invoke-Test { Get-ItemCount; Get-More; Hidden }"#,
         ]);
         assert_eq!(edges.len(), 2, "{edges:?}");
         for (edge, name, key) in [
-            (&edges[0], "Weights.psm1", "weights.psm1"),
-            (&edges[1], "Rates.psd1", "rates.psd1"),
+            (&edges[0], "./Weights.psm1", "./weights.psm1"),
+            (&edges[1], "./Rates.psd1", "./rates.psd1"),
         ] {
             assert_eq!(edge.kind, "IMPORTS");
             assert_eq!(edge.to_id, format!("external:import:{key}"));
             assert_eq!(edge.evidence[0].detail, name);
             assert_eq!(edge.resolution, "name_only");
         }
+    }
+
+    #[test]
+    fn bare_using_names_never_bind_to_matching_filenames() {
+        for dir in ["scripts/", "", "other/"] {
+            let edges = run(&[
+                (
+                    "scripts/run.ps1",
+                    "using module Weights.psm1\nusing module 'Rates.PSD1'\nusing module WEIGHTS.PSM1\nGet-Weight\nGet-Rate",
+                ),
+                (&format!("{dir}Weights.psm1"), "function Get-Weight {}"),
+                (&format!("{dir}Rates.psd1"), "@{RootModule='Values.psm1'}"),
+                (&format!("{dir}Values.psm1"), "function Get-Rate {}"),
+            ]);
+            assert_eq!(edges.len(), 2, "{dir}: {edges:?}");
+            for (edge, name, key) in [
+                (&edges[0], "Weights.psm1", "weights.psm1"),
+                (&edges[1], "Rates.PSD1", "rates.psd1"),
+            ] {
+                assert_eq!(edge.kind, "IMPORTS");
+                assert_eq!(edge.to_id, format!("external:import:{key}"));
+                assert_eq!(edge.resolution, "name_only");
+                assert_eq!(edge.evidence[0].detail, name);
+            }
+        }
+    }
+
+    #[test]
+    fn bare_using_names_include_the_suffix_in_module_lookup() {
+        let edges = run(&[
+            (
+                "scripts/run.ps1",
+                "using module \"Weights.psm1\"\nGet-Weight\nGet-Sibling",
+            ),
+            ("scripts/Weights.psm1", "function Get-Sibling {}"),
+            (
+                "lib/Weights.psm1/Weights.psm1.psm1",
+                "function Get-Weight {}",
+            ),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert_eq!(edges[0].to_id, "lib/Weights.psm1/Weights.psm1.psm1");
+        assert_eq!(
+            edges[1].to_id,
+            ":PowerShell:lib/Weights.psm1/Weights.psm1.psm1:function:Get-Weight"
+        );
+        assert!(edges.iter().all(|r| r.resolution == "import_resolved"));
     }
 
     #[test]

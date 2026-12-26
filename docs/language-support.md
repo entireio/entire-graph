@@ -514,9 +514,11 @@ ID so imports that differ only in case share an endpoint across files.
 The full profile keeps the original spelling in the import evidence.
 
 Relative paths in `using module` use the declaring script's directory.
-This includes filenames such as `Rates.psm1` and `Rates.psd1` without
-a directory prefix. A bare name such as `Rates` requires a unique module
-location in the repository.
+Use `./Rates.psm1` or `.\Rates.psd1` to select a file beside the script.
+A bare specifier such as `Rates` or `Rates.psm1` names a module. Graph
+looks up the whole name, including any suffix, and requires a unique
+module location in the repository.
+
 For `Import-Module` and dot-sourcing, Graph assumes the working directory
 is the repository root, even inside a dot-sourced script. In those two
 forms, `$PSScriptRoot` uses the directory of the script containing the
