@@ -1,0 +1,5 @@
+Grok Build has been failing to get trail 3632 green and with no findings. Review the trail, the changes it made, and the findings and evals. What do we do to solve this?
+
+---
+
+Go ahead and do that. Take over trail 3632, reimplement the fix on latest main, keep Grok’s useful tests, and loop until CI is green and there are no open findings.
