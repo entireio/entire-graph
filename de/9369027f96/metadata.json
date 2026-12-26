@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "de9369027f96",
+  "strategy": "manual-commit",
+  "branch": "codex/3493-semantic-tier-five",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "internal/sem/rust_provider.go",
+    "internal/sem/semantic_tier_test.go",
+    "rust/graph-core/src/edges/references.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/de/9369027f96/0/metadata.json",
+      "transcript": "/de/9369027f96/0/full.jsonl",
+      "compact_transcript": "/de/9369027f96/0/transcript.jsonl",
+      "content_hash": "/de/9369027f96/0/content_hash.txt",
+      "prompt": "/de/9369027f96/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 48,
+    "cache_creation_tokens": 28910,
+    "cache_read_tokens": 8705818,
+    "output_tokens": 13745,
+    "api_call_count": 24
+  },
+  "redaction": {
+    "replacements": 33,
+    "layers": {
+      "betterleaks": 3,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 30,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "4b788a1f885fa6111d1d8dd7df82f117fbd2a41e"
+  ]
+}
