@@ -4,8 +4,11 @@ use crate::syntax::module_sites::{Guard, Sourced};
 use std::borrow::Cow;
 
 // The `source` checks under way: a file, the `source` in it (none for the
-// file as a whole), the variable, and whether the file is itself sourced.
-type Seen = HashSet<(String, Option<usize>, String, bool)>;
+// file as a whole), the guard, and whether the file is itself sourced.
+type Seen = HashSet<(String, Option<usize>, Guarded, bool)>;
+// What a sourced file must leave alone: a variable, and the directory the
+// shell is in when the read is relative.
+type Guarded = (Option<String>, bool);
 
 impl Modules<'_> {
     pub(super) fn module_file(&self, f: &File, spec: &str) -> Option<usize> {
@@ -105,7 +108,8 @@ impl Modules<'_> {
         let shell = f.module_sites.as_deref().and_then(|s| s.shell.as_ref());
         guard.sources.iter().all(|&i| {
             shell.and_then(|s| s.sources.get(i)).is_some_and(|command| {
-                self.leaves((f, sourced), i, command, &guard.variable, seen, depth)
+                let what = (guard.variable.clone(), guard.relative);
+                self.leaves((f, sourced), i, command, &what, seen, depth)
             })
         })
     }
@@ -118,7 +122,7 @@ impl Modules<'_> {
         (f, sourced): (&File, bool),
         index: usize,
         command: &Sourced,
-        name: &str,
+        what: &Guarded,
         seen: &mut Seen,
         depth: usize,
     ) -> bool {
@@ -126,7 +130,7 @@ impl Modules<'_> {
         if depth >= DEPTH {
             return false;
         }
-        if !seen.insert((f.path.clone(), Some(index), name.to_owned(), sourced)) {
+        if !seen.insert((f.path.clone(), Some(index), what.clone(), sourced)) {
             return true;
         }
         let Some(spec) = command.spec.as_ref().filter(|_| !(sourced && command.zero)) else {
@@ -140,7 +144,7 @@ impl Modules<'_> {
         let Some(target) = self.module_file(f, spec).map(|i| &self.inv.files[i]) else {
             return false;
         };
-        if !seen.insert((target.path.clone(), None, name.to_owned(), true)) {
+        if !seen.insert((target.path.clone(), None, what.clone(), true)) {
             return true;
         }
         let Some(shell) = target
@@ -150,10 +154,13 @@ impl Modules<'_> {
         else {
             return false;
         };
+        let (name, relative) = what;
         !shell.opaque
-            && !shell.written.contains(name)
+            && !shell.redefines
+            && !name.as_ref().is_some_and(|n| shell.written.contains(n))
+            && !(*relative && shell.moves)
             && (shell.sources.iter().enumerate())
-                .all(|(i, s)| self.leaves((target, true), i, s, name, seen, depth + 1))
+                .all(|(i, s)| self.leaves((target, true), i, s, what, seen, depth + 1))
     }
 
     // The Dart library a file belongs to: the file named by its `part of`,
@@ -1117,6 +1124,13 @@ mod tests {
             ("here=$(dirname \"$0\")\nbuiltin export \"here=/opt\"\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\n$cmd \"here=/opt\"\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nmsg=\"here=1\"\n: $((msg))\n\"$here/b.sh\"\n", &[]),
+            // A read-only name rejects a later assignment and stays empty.
+            ("readonly here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("declare -r here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("typeset -rx here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("f() { readonly here; }\nf\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nreadonly here\ng() { here=$(dirname \"$0\"); }\n\"$here/b.sh\"\n", &[]),
+            ("export here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", b),
         ];
         own_dir_cases(&targets, cases);
     }
@@ -1178,6 +1192,11 @@ mod tests {
                 "source \"$(dirname \"$0\")/clean.sh\"\n",
             ),
             ("scripts/sub/clean.sh", "true\n"),
+            // Files that move the shell, or redefine what computes the
+            // directory.
+            ("scripts/mv.sh", "cd /tmp\n"),
+            ("scripts/mvf.sh", "go() { cd /tmp; }\n"),
+            ("scripts/redef.sh", "dirname() { echo /opt; }\n"),
             // A file in another language, which never names the variable.
             ("scripts/settings.yaml", "name: x\n"),
         ];
@@ -1221,6 +1240,35 @@ mod tests {
             (
                 "here=$(dirname \"$0\")\nsource \"$here/sub/z.sh\"\n\"$here/b.sh\"\n",
                 &[("IMPORTS", "scripts/sub/z.sh")],
+            ),
+            // A sourced file that moves the shell changes a relative
+            // directory, not an absolute one.
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/mv.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/mv.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/mvf.sh\"\ngo\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/mvf.sh")],
+            ),
+            (
+                "source \"$(dirname \"$0\")/mv.sh\"\n\"$(dirname \"$0\")/b.sh\"\n",
+                &[("IMPORTS", "scripts/mv.sh")],
+            ),
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nsource \"$here/mv.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/mv.sh"), ("CALLS", "scripts/b.sh")],
+            ),
+            ("source \"$(dirname \"$0\")/lib.sh\"\n\"$(dirname \"$0\")/b.sh\"\n", lib),
+            // A sourced file that redefines `dirname`.
+            (
+                "source \"$(dirname \"$0\")/redef.sh\"\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/redef.sh")],
+            ),
+            // A `source` later in a loop runs before the read's next pass.
+            (
+                "here=$(dirname \"$0\")\nfor t in x y; do\n  \"$here/b.sh\"\n  source \"$CONFIG\"\ndone\n",
+                &[],
             ),
             // A file outside the repository: the read before it keeps its
             // edge; the one after it, and a later import, do not.
@@ -1293,6 +1341,16 @@ mod tests {
                 &[],
             ),
             ("run() { \"$(dirname \"$0\")/b.sh\"; }\ncd /tmp\nrun\n", &[]),
+            // A move later in a loop runs before the read's next pass.
+            ("here=$(dirname \"$0\")\nfor t in x y; do\n  \"$here/b.sh\"\n  cd sub\ndone\n", &[]),
+            ("while read -r t; do\n  \"$(dirname \"$0\")/b.sh\"\n  pushd sub\ndone\n", &[]),
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nfor t in x y; do\n  \"$here/b.sh\"\n  cd sub\ndone\n",
+                b,
+            ),
+            // A redefined `dirname` computes something else.
+            ("dirname() { echo /opt; }\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("pwd() { echo /opt; }\n\"$(cd \"$(dirname \"$0\")\" && pwd)/b.sh\"\n", &[]),
         ];
         own_dir_cases(&targets, cases);
     }

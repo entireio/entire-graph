@@ -236,7 +236,11 @@ names it is a read (`$here`, `${here}`), a declaration that keeps its value
 directory: plain, or through `local`, `declare`, `typeset`, `export` or
 `readonly` with no options other than `-r` and `-x`, including `local here`
 declared apart from its assignment. In a function, `local here` or
-`declare -r here` without a value starts an empty variable there. Any other
+`declare -r here` without a value starts an empty variable there. A name
+made read-only (`readonly`, or `-r`) before an assignment of the directory,
+or by a function that may run first, rejects that assignment and gets no
+edge. A file that defines a function named `dirname`, `pwd` or `cd` gives
+no own-directory edge at all. Any other
 mention of the name by any command (`let`, `read`, `printf -v`, `unset`,
 `declare -g`, `export -n`, a `for` or `select` loop, an arithmetic
 expression, a default such as `${here:=x}`, a nameref, or a command the
@@ -261,9 +265,12 @@ that never names the variable other than by a read, and when the files it
 sources in turn, to a depth of 16 and through cycles, do the same. A process
 substitution, a path from any other variable, a file outside the repository
 or in another language, or a path built from `$0` inside a file that is
-itself sourced leaves every later read without an edge. A `source`
-in a function or a branch counts from its first possible run: it affects
-every read after it and every read in a function. Reads before it are
+itself sourced leaves every later read without an edge, and so does a
+sourced file that defines `dirname`, `pwd` or `cd` as a function or, for a
+relative directory, runs `cd`, `pushd` or `popd` outside a child shell. A
+`source` in a function or a branch counts from its first possible run: it
+affects every read after it and every read in a function. One in a loop
+also affects the reads earlier in the same loop. Reads before it are
 unaffected.
 
 `$(dirname "$0")` is relative to the directory the script was started from.
@@ -271,8 +278,9 @@ After a `cd`, `pushd` or `popd`, a read of a variable assigned that way, or
 a direct `"$(dirname "$0")/b.sh"`, gives no edge; the absolute
 `$(cd "$(dirname "$0")" && pwd)` is unaffected. A move in a subshell, a
 pipeline stage, a command substitution or a background job affects only
-reads inside it. A move in a function affects every read in the file, and a
-read in a function is affected by every move outside a child shell.
+reads inside it. A move in a function affects every read in the file, a
+read in a function is affected by every move outside a child shell, and a
+move in a loop affects the reads earlier in the same loop.
 
 A directory write must also reach the read and come first: earlier in the
 same function or at the top level, or anywhere at the top level for a read

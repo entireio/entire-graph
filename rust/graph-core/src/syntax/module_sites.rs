@@ -29,6 +29,12 @@ pub(crate) struct Shell {
     pub opaque: bool,
     // Every `source` or `.` in the file, in source order.
     pub sources: Vec<Sourced>,
+    // A `cd`, `pushd` or `popd` outside a child shell: a relative directory
+    // names another place after the file runs.
+    pub moves: bool,
+    // A function named `dirname`, `pwd` or `cd`, which changes what every
+    // own-directory form computes.
+    pub redefines: bool,
 }
 
 /// One `source` or `.`: the file it runs, when that is a static path.
@@ -47,7 +53,10 @@ pub(crate) struct Sourced {
 /// variable alone. Which files those are is known only after parsing.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Guard {
-    pub variable: String,
+    // None for a direct `"$(dirname "$0")/b.sh"`.
+    pub variable: Option<String>,
+    // Relative to where the script started, so a move changes it too.
+    pub relative: bool,
     // Indexes into the file's `Shell::sources`.
     pub sources: Vec<usize>,
 }
@@ -172,6 +181,13 @@ struct OwnDirs {
     // a process substitution, a here-document or a here-string.
     sources: Vec<(Range<usize>, Option<Node>)>,
     moves: Vec<Move>,
+    // Loop bodies, which run again after any command in them.
+    loops: Vec<Range<usize>>,
+    // Declarations that make a name read-only, by name: their span and
+    // whether they are in a function. A later assignment fails.
+    frozen: HashMap<String, Vec<(Range<usize>, bool)>>,
+    // A function named `dirname`, `pwd` or `cd`.
+    redefines: bool,
 }
 
 // The builtins that run an argument as code or as an assignment, where
@@ -476,10 +492,18 @@ impl OwnDirs {
             }
             let function = if n.ty() == b"function_definition" {
                 dirs.functions.push(n.start()..n.end());
+                let name = n.field(b"name").and_then(|c| unquoted(c, src));
+                dirs.redefines |= matches!(name.as_deref(), Some("dirname" | "pwd" | "cd"));
                 Some(n.start()..n.end())
             } else {
                 function
             };
+            if matches!(
+                n.ty(),
+                b"while_statement" | b"for_statement" | b"c_style_for_statement"
+            ) {
+                dirs.loops.push(n.start()..n.end());
+            }
             // Each of these runs in a child shell, whose writes stay there.
             let inner = matches!(
                 n.ty(),
@@ -601,6 +625,7 @@ impl OwnDirs {
                     // `-g` writes from a function, `-i`, `-l` and `-u`
                     // change what is stored, `-a` and `-A` make an array.
                     let mut keeps = true;
+                    let mut readonly = keyword == b"readonly";
                     for c in n.children() {
                         match c.ty() {
                             b"word"
@@ -611,6 +636,7 @@ impl OwnDirs {
                                     .is_some_and(|f| {
                                         !f.is_empty() && f.chars().all(|l| matches!(l, 'r' | 'x'))
                                     });
+                                readonly |= text(c).starts_with('-') && text(c).contains('r');
                                 // A nameref writes whatever variable it names.
                                 if local && text(c).contains('n') {
                                     dirs.opaque = true;
@@ -625,6 +651,19 @@ impl OwnDirs {
                         continue;
                     }
                     let local = local && function.is_some();
+                    for c in n.children() {
+                        let name = match c.ty() {
+                            b"variable_assignment" => c.field(b"name"),
+                            b"variable_name" => Some(c),
+                            _ => None,
+                        };
+                        if let Some(name) = name.filter(|_| readonly) {
+                            dirs.frozen
+                                .entry(text(name).into())
+                                .or_default()
+                                .push((n.start()..n.end(), function.is_some()));
+                        }
+                    }
                     for c in n.children() {
                         match c.ty() {
                             b"variable_assignment" => {
@@ -832,6 +871,20 @@ impl OwnDirs {
                 _ => {}
             }
         }
+        // An assignment after a name became read-only fails and leaves the
+        // value it had, so the name holds nothing known.
+        for (name, frozen) in &dirs.frozen {
+            let writes = dirs.writes.get(name).into_iter().flatten();
+            let mut dir = writes.filter(|w| w.value == Value::Dir);
+            if dir.any(|w| {
+                frozen.iter().any(|(span, in_function)| {
+                    !span.contains(&w.at)
+                        && (w.at >= span.end || w.function.is_some() || *in_function)
+                })
+            }) {
+                dirs.unknown.insert(name.clone());
+            }
+        }
         dirs
     }
 
@@ -887,20 +940,32 @@ impl OwnDirs {
         let in_function = self.in_function(at);
         self.moves.iter().any(|m| {
             m.confine.as_ref().is_none_or(|c| c.contains(&at))
-                && (m.end <= at || m.in_function || in_function)
+                && (m.end <= at || m.in_function || in_function || self.looped(m.end, at))
         })
     }
 
-    // The `source` and `.` commands that may run before a read of `name` at
-    // `at`: every one before it, and every one for a read in a function.
-    fn guard(&self, name: &str, at: usize) -> Option<Guard> {
+    // Whether a loop holds both positions, so the command at `end` may run
+    // again before the read at `at`.
+    fn looped(&self, end: usize, at: usize) -> bool {
+        self.loops
+            .iter()
+            .any(|l| l.contains(&at) && l.start < end && end <= l.end)
+    }
+
+    // The `source` and `.` commands that may run before a read at `at`:
+    // every one before it, every one in a loop around it, and every one for
+    // a read in a function.
+    fn guard(&self, name: Option<&str>, dir: Dir, at: usize) -> Option<Guard> {
         let in_function = self.in_function(at);
         let sources: Vec<_> = (self.sources.iter().enumerate())
-            .filter(|(_, (span, _))| span.end <= at || (in_function && !span.contains(&at)))
+            .filter(|(_, (span, _))| {
+                !span.contains(&at) && (span.end <= at || in_function || self.looped(span.end, at))
+            })
             .map(|(i, _)| i)
             .collect();
         (!sources.is_empty()).then(|| Guard {
-            variable: name.into(),
+            variable: name.map(String::from),
+            relative: !dir.absolute,
             sources,
         })
     }
@@ -915,7 +980,10 @@ impl OwnDirs {
         let mut parts = vec![];
         flatten(unwrap(word, b"command_name"), &mut parts);
         let (head, rest) = parts.split_first()?;
-        let (dir, guard) = match head.ty() {
+        if self.redefines {
+            return None;
+        }
+        let (dir, name) = match head.ty() {
             b"command_substitution" => (own_dir(*head, src)?, None),
             b"simple_expansion" | b"expansion" => {
                 let name = text(plain_variable(*head)?);
@@ -930,10 +998,11 @@ impl OwnDirs {
                     absolute: dirs().all(|d| d.absolute),
                     zero: dirs().any(|d| d.zero),
                 };
-                (dir, self.guard(name, head.start()))
+                (dir, Some(name))
             }
             _ => return None,
         };
+        let guard = self.guard(name, dir, head.start());
         if !dir.absolute && self.moved(head.start()) {
             return None;
         }
@@ -1663,6 +1732,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             written: written.collect(),
             opaque: dirs.opaque,
             sources,
+            moves: dirs.moves.iter().any(|m| m.confine.is_none()),
+            redefines: dirs.redefines,
         });
     }
     Some(Box::new(sites))
