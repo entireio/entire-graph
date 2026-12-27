@@ -606,6 +606,10 @@ impl<'a> Index<'a> {
         let mut imported = HashSet::new();
         let mut unbound = HashSet::new();
         let mut bindings = HashMap::<(Option<usize>, String), Option<&Symbol>>::new();
+        // A `global:` declaration beside one other of the same name in the
+        // same scope. Only a `global:` call reaches it.
+        let mut global_twins = HashMap::<(Option<usize>, String), &Symbol>::new();
+        let mut declared = HashMap::<(Option<usize>, String), Vec<&Symbol>>::new();
         let ids: HashMap<_, _> = file
             .symbols
             .iter()
@@ -629,10 +633,21 @@ impl<'a> Index<'a> {
                     globals.entry(owner).or_default().push((name.clone(), s));
                 }
             }
-            bindings
-                .entry((scope, name))
-                .and_modify(|v| *v = None)
-                .or_insert(Some(s));
+            declared.entry((scope, name)).or_default().push(s);
+        }
+        for (key, symbols) in declared {
+            let global = |s: &&Symbol| self.visibility(s) == Visibility::Global;
+            let binding = match symbols[..] {
+                [only] => Some(only),
+                // Any other lookup finds the inner declaration first.
+                [a, b] if global(&a) != global(&b) => {
+                    let (twin, other) = if global(&a) { (a, b) } else { (b, a) };
+                    global_twins.insert(key.clone(), twin);
+                    Some(other)
+                }
+                _ => None,
+            };
+            bindings.insert(key, binding);
         }
         for cmd in &script.commands {
             let Some(target) = self.target(file, &cmd.kind) else {
@@ -725,7 +740,18 @@ impl<'a> Index<'a> {
                     key.0 == cmd.scope
                         || !candidate.is_some_and(|s| self.visibility(s) == Visibility::Private)
                 };
-                let bound = bindings.get(&key).copied().filter(visible);
+                let bound = bindings.get(&key).copied();
+                let bound = match global_twins.get(&key) {
+                    // Only while no import has rebound the name here.
+                    Some(&twin)
+                        if cmd.selector == Some(Visibility::Global)
+                            && matches!(bound, Some(Some(_))) =>
+                    {
+                        Some(Some(twin))
+                    }
+                    _ => bound,
+                }
+                .filter(visible);
                 let Some(i) = key.0 else {
                     // Dot-sourced scripts share this scope. A different
                     // declaration in a sibling can replace our own function.
@@ -1578,10 +1604,16 @@ function Run {
             ("src/Other.psm1", "function Invoke-Other {}"),
         ]);
         let targets: Vec<_> = edges.iter().map(|r| r.to_id.as_str()).collect();
+        // The call operator with a quoted literal name is a call.
         assert_eq!(
             targets,
-            ["external:import:missing", "external:import:./other.psm1"]
+            [
+                "external:import:missing",
+                "external:import:./other.psm1",
+                ":PowerShell:deploy.ps1:function:Test-Local"
+            ]
         );
+        assert_eq!(calls(&edges), [(10, "Test-Local", "exact")]);
         assert_eq!(edges[1].evidence[0].detail, "$PSScriptRoot/Other.psm1");
     }
 
@@ -1911,6 +1943,134 @@ global:Get-X
                 (7, "Run.Get-X", "exact"),
                 (13, "Run", "exact")
             ]
+        );
+    }
+
+    #[test]
+    fn call_and_dot_operators_run_a_literal_command_name() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                r#"function Write-Log {}
+function global:Helper {}
+function Run {
+    Write-Log "x"
+    & Write-Log "x"
+    & "Write-Log" "x"
+    & 'Write-Log' "x"
+    . Write-Log "x"
+    . 'Write-Log'
+    & "global:Helper"
+    & 'GLOBAL:Helper'
+    global:Helper
+    Helper
+    & $cmd
+    & (Get-Command x)
+    & "$dir\tool.ps1"
+    & "Write-$x"
+    & "$(Get-Name)"
+    & Mod\Write-Log
+    & ./lib.ps1
+    & 'lib.ps1'
+    & { Write-Log }
+}
+"#,
+            ),
+            ("lib.ps1", "function Write-Log {}"),
+            ("Mod.psm1", "function Write-Log {}"),
+        ]);
+        assert!(!edges.iter().any(|r| r.kind == "IMPORTS"), "{edges:?}");
+        // The script block is a separate command; its body still calls.
+        assert_eq!(
+            calls(&edges),
+            [
+                (4, "Write-Log", "exact"),
+                (5, "Write-Log", "exact"),
+                (6, "Write-Log", "exact"),
+                (7, "Write-Log", "exact"),
+                (8, "Write-Log", "exact"),
+                (9, "Write-Log", "exact"),
+                (10, "Helper", "exact"),
+                (11, "Helper", "exact"),
+                (12, "Helper", "exact"),
+                (13, "Helper", "exact"),
+                (22, "Write-Log", "exact"),
+            ]
+        );
+    }
+
+    #[test]
+    fn dot_operator_paths_stay_file_sources() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                ". ./lib.ps1\n. Deploy\n. 'Tools.ps1'\nStart-Work\nGet-Tool\n",
+            ),
+            ("lib.ps1", "function Start-Work {}"),
+            ("Deploy.ps1", "function Deploy-Thing {}"),
+            ("Tools.ps1", "function Get-Tool {}"),
+        ]);
+        let imports: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "IMPORTS")
+            .map(|r| r.to_id.as_str())
+            .collect();
+        // `. Deploy` names a command, never the file Deploy.ps1.
+        assert_eq!(imports, ["lib.ps1", "Tools.ps1"], "{edges:?}");
+        assert_eq!(
+            calls(&edges),
+            [(4, "Start-Work", "import_resolved"), (5, "Get-Tool", "import_resolved")]
+        );
+    }
+
+    #[test]
+    fn a_global_and_a_plain_declaration_split_their_calls() {
+        let source = "function global:Helper { 1 }\nfunction Helper { 2 }\nfunction Run {\n    global:Helper\n    Helper\n    & 'global:Helper'\n    script:Helper\n}\n";
+        let ids = symbols(&[("a.ps1", source)]);
+        let edges = run(&[("a.ps1", source)]);
+        let targets: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .map(|r| {
+                let id = r.to_id.trim_start_matches(":PowerShell:");
+                let (_, _, signature) = ids.iter().find(|(s, _, _)| s == id).unwrap();
+                (r.evidence[0].start_line, signature.as_str())
+            })
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                (4, "function global:Helper"),
+                (5, "function Helper"),
+                (6, "function global:Helper"),
+                (7, "function Helper"),
+            ]
+        );
+        // Two `global:` declarations, or a third one, stay ambiguous.
+        for source in [
+            "function global:Helper {}\nfunction global:Helper {}\nglobal:Helper\nHelper\n",
+            "function global:Helper {}\nfunction Helper {}\nfunction Helper {}\nglobal:Helper\nHelper\n",
+            "function global:Helper {}\nfunction Helper {}\nfunction global:Helper {}\nglobal:Helper\nHelper\n",
+        ] {
+            assert_eq!(calls(&run(&[("a.ps1", source)])), [], "{source}");
+        }
+        // A dot-sourced declaration of the name leaves `global:` unbound.
+        let edges = run(&[
+            (
+                "a.ps1",
+                "function global:Helper {}\nfunction Helper {}\n. ./lib.ps1\nglobal:Helper\nHelper\n",
+            ),
+            ("lib.ps1", "function global:Helper {}"),
+        ]);
+        assert_eq!(calls(&edges), []);
+    }
+
+    #[test]
+    fn a_lone_global_declaration_binds_both_call_forms() {
+        let source = "function global:Helper {}\nglobal:Helper\nHelper\n& 'global:Helper'\n";
+        assert_eq!(
+            calls(&run(&[("a.ps1", source)])),
+            [(2, "Helper", "exact"), (3, "Helper", "exact"), (4, "Helper", "exact")]
         );
     }
 

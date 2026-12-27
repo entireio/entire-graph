@@ -977,8 +977,16 @@ It follows top-level dot-sources transitively and applies static
 `Export-ModuleMember -Function` and `FunctionsToExport` restrictions to
 module imports. Dot-sourced scripts share their caller's scope. Lookup
 walks enclosing functions before file scope and compares command names
-case-insensitively. Graph skips external cmdlets, dynamic invocations
-and ambiguous call targets. It never runs PowerShell or loads installed
+case-insensitively. The call operator `&` and dot-sourcing `.` call a
+literal command name: a bare name, or a quoted string with no variable
+and no subexpression, with its quotes removed before a scope modifier is
+read. A name with `/` or `\`, or one ending in `.ps1` or `.psm1`, is a
+path: `.` sources the file and `&` gives no edge. Graph skips other
+dynamic invocations (`& $cmd`, `& (Get-Command x)`, `& "$dir\tool.ps1"`),
+module-qualified names behind `&`, external cmdlets and ambiguous call
+targets. Two declarations of one name in one scope are ambiguous, except a
+`global:` declaration beside one other: a `global:` call reaches the first
+and any other call the second. It never runs PowerShell or loads installed
 modules.
 
 ## Templates
