@@ -70,6 +70,7 @@ fn entity(decl: Node, name: String, src: &[u8], end: usize, end_line: usize) -> 
 #[derive(Debug, Default)]
 pub(crate) struct Sites {
     pub php: Vec<Section>,
+    pub php_returns: HashMap<usize, PhpReturn>,
     pub using: Vec<Using>,
     pub forwards: HashMap<String, usize>,
     pub includes: Vec<Include>,
@@ -124,12 +125,56 @@ pub(crate) struct Section {
     pub name: String,
     pub imports: Vec<PhpImport>,
     pub bindings: HashMap<String, Vec<PhpBinding>>,
+    blocks: Vec<PhpBlock>,
+}
+
+#[derive(Debug)]
+pub(crate) struct PhpReturn {
+    pub path: String,
+    pub guarded_after: Option<usize>,
+}
+
+#[derive(Debug)]
+struct PhpBlock {
+    parent: Option<usize>,
+    end: usize,
+    // A write in one arm of an if cannot reach a sibling arm.
+    join: usize,
+    loop_start: Option<usize>,
+}
+
+impl Section {
+    pub(crate) fn reaching_write<'a>(
+        &self,
+        writes: &'a [PhpBinding],
+        at: usize,
+    ) -> Option<&'a PhpBinding> {
+        let end = writes.partition_point(|w| w.at <= at);
+        'writes: for write in writes[..end].iter().rev() {
+            let mut block = write.block;
+            while let Some(id) = block {
+                let scope = &self.blocks[id];
+                if (scope.end..scope.join).contains(&at) {
+                    continue 'writes;
+                }
+                block = scope.parent;
+            }
+            // After a join this write can invalidate an older owner, but
+            // cannot establish a new one on every path to the call.
+            return write
+                .block
+                .is_none_or(|id| at < self.blocks[id].end)
+                .then_some(write);
+        }
+        None
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct PhpBinding {
     pub at: usize,
     pub value: Option<PhpValue>,
+    block: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -201,6 +246,16 @@ pub(crate) struct PhpImport {
     pub kind: &'static str,
     pub name: String,
     pub alias: Option<String>,
+}
+
+impl PhpImport {
+    pub(crate) fn binds(&self, at: usize, kind: &str, name: &str) -> bool {
+        let alias = self
+            .alias
+            .as_deref()
+            .unwrap_or_else(|| self.name.rsplit('\\').next().unwrap_or_default());
+        self.at <= at && self.kind == kind && alias.eq_ignore_ascii_case(name)
+    }
 }
 
 fn php_kind(node: Node) -> Option<&'static str> {
@@ -311,14 +366,211 @@ fn php_value(mut n: Node, src: &[u8]) -> Option<PhpValue> {
     None
 }
 
+// Only a PHPDoc node immediately preceding this declaration can describe
+// its result. A second tag or a compound type cannot establish one owner.
+fn php_doc_return(comment: Node, src: &[u8]) -> Option<&str> {
+    if comment.ty() != b"comment" {
+        return None;
+    }
+    let doc = std::str::from_utf8(comment.text(src))
+        .ok()?
+        .strip_prefix("/**")?
+        .strip_suffix("*/")?;
+    let mut result = None;
+    for line in doc.lines() {
+        let mut words = line.trim_start().trim_start_matches('*').split_whitespace();
+        if words.next() != Some("@return") {
+            continue;
+        }
+        let ty = words.next()?;
+        if result.is_some() || words.any(|s| s == "@return" || s.starts_with(['|', '&', '<', '[']))
+        {
+            return None;
+        }
+        let ty = ty.strip_prefix('?').unwrap_or(ty);
+        let mut types = ty
+            .split('|')
+            .filter(|name| !name.eq_ignore_ascii_case("null"));
+        let class = types.next()?;
+        if types.next().is_some() || class.is_empty() || class.contains(['[', '<', '&']) {
+            return None;
+        }
+        result = Some(class);
+    }
+    result
+}
+
+fn php_return(decl: Node, previous: Option<Node>, src: &[u8]) -> Option<&str> {
+    let Some(ty) = decl.field(b"return_type") else {
+        let comment = previous?;
+        if decl.has_error()
+            || !src
+                .get(comment.end()..decl.start())?
+                .iter()
+                .all(u8::is_ascii_whitespace)
+        {
+            return None;
+        }
+        return php_doc_return(comment, src);
+    };
+    if ty.has_error() {
+        return None;
+    }
+    let named = match ty.ty() {
+        b"named_type" => ty,
+        b"optional_type" | b"union_type" => {
+            let mut parts = ty.children().into_iter().filter(|child| {
+                child.ty() != b"comment" && !child.text(src).eq_ignore_ascii_case(b"null")
+            });
+            let class = parts.next()?;
+            if class.ty() != b"named_type" || parts.next().is_some() {
+                return None;
+            }
+            class
+        }
+        _ => return None,
+    };
+    std::str::from_utf8(named.text(src)).ok()
+}
+
+fn php_only_child(node: Node) -> Option<Node> {
+    let mut children = node.children().into_iter().filter(|n| n.ty() != b"comment");
+    let child = children.next()?;
+    children.next().is_none().then_some(child)
+}
+
+// Conditional declarations are not hoisted. Recognize only a literal
+// existence check for the very function declared by its body.
+fn php_guarded_factory(stmt: Node, section: &Section, src: &[u8]) -> Option<(Node, Option<Node>)> {
+    let body = stmt.field(b"body")?;
+    let decl = php_only_child(body)?;
+    if decl.ty() != b"function_definition" || stmt.has_error() {
+        return None;
+    }
+    let test = php_only_child(stmt.field(b"condition")?)?;
+    if test.ty() != b"unary_op_expression" || test.all_children().first()?.ty() != b"!" {
+        return None;
+    }
+    let call = test.field(b"argument")?;
+    let name = call.field(b"function")?.text(src);
+    if call.ty() != b"function_call_expression"
+        || !name
+            .strip_prefix(b"\\")
+            .unwrap_or(name)
+            .eq_ignore_ascii_case(b"function_exists")
+    {
+        return None;
+    }
+    if !name.starts_with(b"\\")
+        && section
+            .imports
+            .iter()
+            .any(|i| i.binds(stmt.start(), "function", "function_exists"))
+    {
+        return None;
+    }
+    let arg = php_only_child(call.field(b"arguments")?)?;
+    let literal = php_only_child(arg)?;
+    let content = php_only_child(literal)?;
+    if !matches!(literal.ty(), b"string" | b"encapsed_string") || content.ty() != b"string_content"
+    {
+        return None;
+    }
+    let checked = std::str::from_utf8(content.text(src)).ok()?;
+    let declared = std::str::from_utf8(decl.field(b"name")?.text(src)).ok()?;
+    let qualified = format!("{}\\{declared}", section.name.replace('.', "\\"));
+    if !checked
+        .trim_start_matches('\\')
+        .eq_ignore_ascii_case(qualified.trim_start_matches('\\'))
+    {
+        return None;
+    }
+    let previous = body
+        .children()
+        .into_iter()
+        .take_while(|n| n.start() < decl.start())
+        .last();
+    Some((decl, previous))
+}
+
+#[derive(Clone, Copy, Default)]
+struct PhpFlow {
+    block: Option<usize>,
+    if_end: usize,
+}
+
+impl PhpFlow {
+    fn child(mut self, section: &mut Section, node: Node, child: Node) -> Self {
+        let kind = node.ty();
+        let is_loop = matches!(
+            kind,
+            b"for_statement" | b"foreach_statement" | b"while_statement" | b"do_statement"
+        );
+        if kind == b"if_statement" {
+            self.if_end = node.end();
+        }
+        let arm = matches!(kind, b"if_statement" | b"else_if_clause");
+        let conditional =
+            arm || is_loop || matches!(kind, b"else_clause" | b"try_statement" | b"catch_clause");
+        if (conditional
+            && node
+                .field(b"body")
+                .is_some_and(|body| body.start() == child.start()))
+            || matches!(child.ty(), b"case_statement" | b"default_statement")
+        {
+            let id = section.blocks.len();
+            section.blocks.push(PhpBlock {
+                parent: self.block,
+                end: child.end(),
+                join: if arm { self.if_end } else { child.end() },
+                // A foreach evaluates its iterable once, before the first body.
+                loop_start: is_loop.then(|| {
+                    if kind == b"foreach_statement" {
+                        child.start()
+                    } else {
+                        node.start()
+                    }
+                }),
+            });
+            self.block = Some(id);
+        }
+        self
+    }
+}
+
 // A destructuring key is read. A foreach key and value are both written.
 // Do not descend into arbitrary expressions such as a property receiver.
-fn php_write(section: &mut Section, target: Node, src: &[u8], at: usize, value: Option<PhpValue>) {
+fn php_write(
+    flow: PhpFlow,
+    section: &mut Section,
+    target: Node,
+    src: &[u8],
+    at: usize,
+    value: Option<PhpValue>,
+) {
     let mut pending = vec![(target, value)];
     while let Some((n, value)) = pending.pop() {
         if let Some(name) = php_variable(n, src) {
             let writes = section.bindings.entry(name.to_owned()).or_default();
-            writes.push(PhpBinding { at, value });
+            // On a later iteration even a textually later write can reach
+            // an earlier read. A completed in-loop assignment supersedes it.
+            let mut block = flow.block;
+            while let Some(id) = block {
+                let scope = &section.blocks[id];
+                block = scope.parent;
+                if let Some(at) = scope.loop_start {
+                    writes.push(PhpBinding {
+                        at,
+                        block,
+                        value: None,
+                    });
+                }
+            }
+            writes.push(PhpBinding {
+                at,
+                value,
+                block: flow.block,
+            });
         } else if matches!(n.ty(), b"by_ref" | b"pair" | b"array_creation_expression") {
             pending.extend(n.children().into_iter().map(|child| (child, None)));
         } else if matches!(n.ty(), b"list_literal" | b"array_element_initializer") {
@@ -336,27 +588,36 @@ fn php_write(section: &mut Section, target: Node, src: &[u8], at: usize, value: 
     }
 }
 
-fn php_statement(stmt: Node, src: &[u8], section: &mut Section, sites: &mut Sites) {
+fn php_statement(
+    stmt: Node,
+    previous: Option<Node>,
+    src: &[u8],
+    section: &mut Section,
+    sites: &mut Sites,
+) {
     if stmt.ty() == b"namespace_use_declaration" {
         php_imports(stmt, src, &mut section.imports);
         return;
     }
-    if stmt.ty() == b"function_definition" {
-        if let Some(ty) = stmt
-            .field(b"return_type")
-            .filter(|n| n.ty() == b"named_type" && !n.has_error())
-        {
-            if let Ok(name) = std::str::from_utf8(ty.text(src)) {
-                sites
-                    .signatures
-                    .insert(stmt.start(), vec![(false, name.to_owned())]);
-            }
+    let factory = match stmt.ty() {
+        b"function_definition" => Some((stmt, previous)),
+        b"if_statement" => php_guarded_factory(stmt, section, src),
+        _ => None,
+    };
+    if let Some((decl, comment)) = factory {
+        if let Some(path) = php_return(decl, comment, src) {
+            sites.php_returns.insert(
+                decl.start(),
+                PhpReturn {
+                    path: path.to_owned(),
+                    guarded_after: (stmt.ty() == b"if_statement").then_some(stmt.end()),
+                },
+            );
         }
-        return;
     }
-    let direct = stmt.ty() == b"expression_statement" && !stmt.has_error();
-    let mut pending = vec![(stmt, direct)];
-    while let Some((node, direct)) = pending.pop() {
+    let mut pending = vec![(stmt, PhpFlow::default(), false)];
+    while let Some((node, flow, assigned)) = pending.pop() {
+        let assigned = assigned || (node.ty() == b"expression_statement" && !node.has_error());
         let mut rhs = None;
         match node.ty() {
             b"function_definition"
@@ -366,30 +627,31 @@ fn php_statement(stmt: Node, src: &[u8], section: &mut Section, sites: &mut Site
             | b"arrow_function" => continue,
             b"unset_statement" => {
                 for target in node.children() {
-                    php_write(section, target, src, node.end(), None);
+                    php_write(flow, section, target, src, node.end(), None);
                 }
             }
             b"foreach_statement" => {
                 let mut parts = node.all_children().into_iter();
                 if parts.any(|c| c.ty() == b"as") {
                     if let Some(target) = parts.find(|c| c.ty() != b"comment") {
-                        php_write(section, target, src, target.end(), None);
+                        php_write(flow, section, target, src, target.end(), None);
                     }
                 }
             }
             b"catch_clause" | b"update_expression" => {
                 if let Some(target) = node.field(b"name").or_else(|| node.field(b"argument")) {
-                    php_write(section, target, src, target.end(), None);
+                    php_write(flow, section, target, src, target.end(), None);
                 }
             }
             b"assignment_expression"
             | b"augmented_assignment_expression"
             | b"reference_assignment_expression" => {
-                if direct && node.ty() == b"assignment_expression" {
+                if assigned && node.ty() == b"assignment_expression" {
                     rhs = node.field(b"right");
                 }
                 if let Some(target) = node.field(b"left") {
                     php_write(
+                        flow,
                         section,
                         target,
                         src,
@@ -400,7 +662,7 @@ fn php_statement(stmt: Node, src: &[u8], section: &mut Section, sites: &mut Site
             }
             _ => {}
         }
-        let group = direct
+        let group = assigned
             && matches!(
                 node.ty(),
                 b"expression_statement" | b"parenthesized_expression"
@@ -408,6 +670,7 @@ fn php_statement(stmt: Node, src: &[u8], section: &mut Section, sites: &mut Site
         pending.extend(node.children().into_iter().map(|child| {
             (
                 child,
+                flow.child(section, node, child),
                 group || rhs.is_some_and(|n| n.start() == child.start()),
             )
         }));
@@ -431,9 +694,11 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
     }];
     let mut declarations = Vec::new();
     let mut current = 0;
+    let mut previous = None;
     for n in root.children() {
+        let preceding = previous.replace(n);
         if n.ty() != b"namespace_definition" {
-            php_statement(n, src, &mut sections[current], &mut sites);
+            php_statement(n, preceding, src, &mut sections[current], &mut sites);
             continue;
         }
         if current != 0 {
@@ -449,8 +714,15 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
         };
         if let Some(body) = n.field(b"body") {
             section.span.end = body.end();
+            let mut previous = None;
             for child in body.children() {
-                php_statement(child, src, &mut section, &mut sites);
+                php_statement(
+                    child,
+                    previous.replace(child),
+                    src,
+                    &mut section,
+                    &mut sites,
+                );
             }
             current = 0;
         } else {

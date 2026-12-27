@@ -1057,6 +1057,13 @@ $outside->send();",
     assert!(file_targets(&rows, "main.php").is_empty(), "{rows:#?}");
 }
 
+fn php_send_targets(rows: &[Relation], path: &str) -> Vec<String> {
+    file_targets(rows, path)
+        .into_iter()
+        .filter(|name| name.ends_with(".send"))
+        .collect()
+}
+
 #[test]
 fn php_factory_receivers_use_the_last_write_and_the_declared_return_scope() {
     let (_, rows) = snapshot(&[
@@ -1105,17 +1112,217 @@ $c = change(); $c->send();
 $c = unknown(); $c->send();",
         ),
     ]);
-    let sends = |path| {
-        file_targets(&rows, path)
-            .into_iter()
-            .filter(|name| name.ends_with(".send"))
-            .collect::<Vec<_>>()
-    };
+    let sends = |path| php_send_targets(&rows, path);
     assert_eq!(sends("same.php"), ["A.Client.send"]);
     assert_eq!(sends("different.php"), ["B.Other.send"]);
     assert_eq!(sends("import.php"), ["B.Other.send"]);
     assert_eq!(sends("prefix.php"), ["B.Other.send"]);
     assert_eq!(sends("times.php"), ["A.Client.send", "B.Other.send"]);
+}
+
+#[test]
+fn php_top_level_writes_reach_calls_in_their_block() {
+    let types = r"<?php
+namespace Real; class Client { function send() {} } class Db { function connect() {} }
+namespace Other; class Client { function send() {} } class Db { function connect() {} }";
+    for (body, target) in [
+        (
+            "if ($x) { $c = new Client(); $c->send(); }",
+            Some("Real.Client.send"),
+        ),
+        (
+            "try { $db = new Db(); $db->connect(); } catch (Exception $e) {}",
+            Some("Real.Db.connect"),
+        ),
+        (
+            "foreach ($xs as $x) { $c = new Client(); $c->send(); }",
+            Some("Real.Client.send"),
+        ),
+        (
+            "if ($x): $c = new Client(); if ($y) { $c->send(); } endif;",
+            Some("Real.Client.send"),
+        ),
+        (
+            "$c = new Client(); if ($x) { $c = unknown(); } else { $c->send(); }",
+            Some("Real.Client.send"),
+        ),
+        ("if ($x) { $c = new Client(); } $c->send();", None),
+        (
+            "$c = new Client(); foreach ($xs as $x) { $c->send(); $c = unknown(); }",
+            None,
+        ),
+        (
+            "$c = new Client(); while ($x) { $c->send(); while ($y) { $c = unknown(); } }",
+            None,
+        ),
+        (
+            "$c = new Client(); foreach ($xs as $x) { $c->send(); $other = unknown(); }",
+            Some("Real.Client.send"),
+        ),
+        (
+            "$c = new Client(); foreach ($c->send() as $x) { $c = unknown(); }",
+            Some("Real.Client.send"),
+        ),
+        ("if ($x) { $c = new Client(); } else { $c->send(); }", None),
+        (
+            "try { $c = new Client(); } catch (Exception $e) {} $c->send();",
+            None,
+        ),
+        (
+            "foreach ($xs as $x) { $c = new Client(); } $c->send();",
+            None,
+        ),
+        (
+            "if ($x) { $c = new Client(); if ($y) { $c = unknown(); } $c->send(); }",
+            None,
+        ),
+        ("if ($x) { $y && ($c = new Client()); $c->send(); }", None),
+        ("if ($x) { $c->send(); $c = new Client(); }", None),
+    ] {
+        let main = format!(r"<?php use Real\Client; use Real\Db; {body}");
+        let (_, rows) = snapshot(&[("types.php", types), ("main.php", &main)]);
+        assert_eq!(
+            file_targets(&rows, "main.php"),
+            target.into_iter().collect::<Vec<_>>(),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn php_top_level_factories_require_one_attached_return_type() {
+    for (declaration, expected) in [
+        ("function build(): ?Client {}", true),
+        ("function build(): Client|null {}", true),
+        ("function build(): null|Client {}", true),
+        ("/** @return Client */ function build() {}", true),
+        ("/** @return Client|null */ function build() {}", true),
+        ("/** @return Client | Other */ function build() {}", false),
+        (
+            "/**\n * @return Client result\n */ function build() {}",
+            true,
+        ),
+        (r"/** @return \Real\Client */ function build() {}", true),
+        (r"/** @return \\Real\Client */ function build() {}", false),
+        (
+            r"/** @return \Other\Client */ function build(): ?Client {}",
+            true,
+        ),
+        ("/** @return Client */ function build(): mixed {}", false),
+        (r"function build(): Client|\Other\Client {}", false),
+        (
+            r"/** @return Client|\Other\Client */ function build() {}",
+            false,
+        ),
+        ("/** @return Client[] */ function build() {}", false),
+        (
+            "/** @return Client\n * @return Client */ function build() {}",
+            false,
+        ),
+        ("/* @return Client */ function build() {}", false),
+        (
+            "/** @return Client */ function unrelated() {} function build() {}",
+            false,
+        ),
+        (
+            "$text = '/** @return Client */'; function build() {}",
+            false,
+        ),
+    ] {
+        let factory = format!(r"<?php namespace Maker; use Real\Client; {declaration}");
+        let (_, rows) = snapshot(&[
+            (
+                "types.php",
+                r"<?php namespace Real; class Client { function send() {} }
+                namespace Other; class Client { function send() {} }",
+            ),
+            ("factory.php", &factory),
+            (
+                "main.php",
+                r"<?php namespace App; use Other\Client; use function Maker\build;
+                $c = build(); $c->send();",
+            ),
+        ]);
+        let sends = php_send_targets(&rows, "main.php");
+        assert_eq!(
+            sends,
+            if expected {
+                vec!["Real.Client.send"]
+            } else {
+                vec![]
+            },
+            "{declaration}"
+        );
+    }
+}
+
+#[test]
+fn php_guarded_factories_require_a_matching_unique_declaration() {
+    let check = "!function_exists('build')";
+    let shadow = r"use function Other\check as function_exists;";
+    let call = "$c = build(); $c->send();";
+    for (guard, prefix, duplicate, expected) in [
+        (r#"!function_exists("build")"#, "", false, true),
+        (check, "", false, true),
+        ("!function_exists('other')", "", false, false),
+        ("!function_exists($name)", "", false, false),
+        ("$flag", "", false, false),
+        (check, call, false, false),
+        (check, "", true, false),
+        (check, shadow, false, false),
+        (r"!\function_exists('build')", shadow, false, true),
+    ] {
+        let after = if prefix == call { "" } else { call };
+        let main = format!("<?php class Client {{ function send() {{}} }}
+            {prefix} if ({guard}) {{ function build(): Client {{ return new Client(); }} }} {after}");
+        let duplicate = if duplicate {
+            r"function build(): \Other\Client {}"
+        } else {
+            ""
+        };
+        let other = format!("<?php namespace {{ {duplicate} }} namespace Other {{ class Client {{ function send() {{}} }} }}");
+        let (_, rows) = snapshot(&[("main.php", &main), ("other.php", &other)]);
+        let sends = php_send_targets(&rows, "main.php");
+        let want = expected.then_some("Client.send");
+        assert_eq!(
+            sends,
+            want.into_iter().collect::<Vec<_>>(),
+            "{main} {duplicate}"
+        );
+    }
+}
+
+#[test]
+fn php_absolute_factories_bypass_conflicting_namespace_imports() {
+    let (_, rows) = snapshot(&[
+        (
+            "factories.php",
+            r"<?php
+namespace Factory; class Client { function send() {} } function create(): Client {}
+namespace Other\Factory; class Client { function send() {} } function create(): Client {}
+namespace App\Factory; class Client { function send() {} } function create(): Client {}",
+        ),
+        (
+            "absolute.php",
+            r"<?php namespace App; use Other\Factory; $c = \Factory\create(); $c->send();",
+        ),
+        (
+            "relative.php",
+            r"<?php namespace App; use Other\Factory; $c = Factory\create(); $c->send();",
+        ),
+        (
+            "local.php",
+            r"<?php namespace App; $c = Factory\create(); $c->send();",
+        ),
+    ]);
+    for (path, target) in [
+        ("absolute.php", "Factory.Client.send"),
+        ("relative.php", "Other.Factory.Client.send"),
+        ("local.php", "App.Factory.Client.send"),
+    ] {
+        let sends = php_send_targets(&rows, path);
+        assert_eq!(sends, [target], "{path}");
+    }
 }
 
 #[test]
