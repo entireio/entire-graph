@@ -730,9 +730,12 @@ argument of another command (`echo ./scripts/x.sh`), nor a bare name such as
 `build.sh`, which the shell looks up on the search path. A step gives none
 when its working directory is computed, when its `shell` is not `bash` or
 `sh`, when its text is folded (`>`) or quoted with escapes, does not parse,
-changes directory (`cd`, `pushd`, `popd`), runs code the engine does not
-follow (`eval`, a computed command name), or defines a function of the
-interpreter's name.
+runs code the engine does not follow (`eval`, a computed command name), or
+changes its own context anywhere in its text: it changes directory (`cd`,
+`pushd`, `popd`, also behind `builtin` or `command`), sources a file
+(`source`, `.`), assigns `PATH`, `PWD` or `CDPATH`, or defines a function.
+Then the whole step gives no script edge, whatever the order of its lines;
+shell options (`set -e`) do not count.
 
 ## Verilog and SystemVerilog
 

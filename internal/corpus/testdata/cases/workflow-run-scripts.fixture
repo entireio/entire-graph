@@ -94,7 +94,7 @@ jobs:
     steps:
       - run: ./app/build.sh
 
-file ".github/workflows/context.yml" 387
+file ".github/workflows/context.yml" 476
 on: push
 jobs:
   sourced:
@@ -103,13 +103,18 @@ jobs:
       - run: |
           ./app/build.sh
           source ./scripts/env.sh
-          ./scripts/build.sh
-  moved:
+  builtin:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          cd app
+          builtin cd app
           ./scripts/build.sh
+  later:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          ./scripts/build.sh
+          cd app
   plain:
     runs-on: ubuntu-latest
     steps:

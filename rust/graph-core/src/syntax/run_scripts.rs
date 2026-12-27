@@ -40,35 +40,13 @@ pub(crate) fn scripts(text: &str) -> Vec<Script> {
     let Some(effects) = sites.shell.as_ref().map(|s| &s.effects) else {
         return vec![];
     };
-    if effects.opaque || effects.redefines {
+    if effects.opaque || effects.moves || effects.redefines || changes_context(root, src) {
         return vec![];
-    }
-    // The first line on which the block changes its own context: sources a
-    // file, changes directory, sets the search path or working directory,
-    // or defines a function. Shell options (`set -e`) change neither. Script calls from that line on give no edge.
-    let mut changed = usize::MAX;
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        let line = unsafe { ts_node_start_point(n).row as usize + 1 };
-        let changes = match n.ty() {
-            b"function_definition" => true,
-            b"command" => n.field(b"name").is_some_and(|c| {
-                matches!(c.text(src), b"source" | b"." | b"cd" | b"pushd" | b"popd")
-            }),
-            b"variable_assignment" => n
-                .field(b"name")
-                .is_some_and(|v| matches!(v.text(src), b"PATH" | b"PWD" | b"CDPATH")),
-            _ => false,
-        };
-        if changes {
-            changed = changed.min(line);
-        }
-        stack.extend(n.children());
     }
     sites
         .calls
         .iter()
-        .filter(|c| c.script && c.base == Base::Caller && c.line < changed)
+        .filter(|c| c.script && c.base == Base::Caller)
         .filter(|c| {
             !c.runner
                 .as_ref()
@@ -84,6 +62,32 @@ pub(crate) fn scripts(text: &str) -> Vec<Script> {
             line: c.line,
         })
         .collect()
+}
+
+/// Whether the snippet changes its own context anywhere besides a move the
+/// shell scopes already report: sources a file (`source`, `.`), assigns the
+/// search path or the working directory (`PATH`, `PWD`, `CDPATH`) or defines
+/// a function. Shell options (`set -e`) change neither. Any of these makes
+/// every script path of the snippet uncertain, wherever it stands.
+fn changes_context(root: Node, src: &[u8]) -> bool {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        let changes = match n.ty() {
+            b"function_definition" => true,
+            b"command" => n
+                .field(b"name")
+                .is_some_and(|c| matches!(c.text(src), b"source" | b".")),
+            b"variable_assignment" => n
+                .field(b"name")
+                .is_some_and(|v| matches!(v.text(src), b"PATH" | b"PWD" | b"CDPATH")),
+            _ => false,
+        };
+        if changes {
+            return true;
+        }
+        stack.extend(n.children());
+    }
+    false
 }
 
 #[cfg(test)]

@@ -107,3 +107,10 @@ export function viaImported(id) {
   return axios.get(`/api/users/${id}`, opts);
 }
 
+file "web/post_body.ts" 104
+import axios from "axios";
+
+export function saveUser(user) {
+  return axios.post("/api/users", user);
+}
+

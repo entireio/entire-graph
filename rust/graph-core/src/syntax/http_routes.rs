@@ -222,12 +222,20 @@ fn call(n: Node, src: &[u8], apps: &[String]) -> (Option<Call>, Option<Route>) {
     }
     let receiver = object.text(src);
     if receiver == b"axios" {
-        // Every argument after the URL is an object literal written in
-        // place with plain keys, none of which redirects the request.
-        if args
-            .iter()
-            .skip(1)
-            .all(|a| plain_object(*a, src, &["baseURL", "url", "params", "transformRequest"]))
+        // The config is the second argument of get and delete, the third of
+        // post, put and patch, whose second is the body and may be anything.
+        // A config must be an object literal written in place with plain
+        // keys, none of which redirects the request; an argument past it
+        // gives no edge.
+        let config = if matches!(verb, "post" | "put" | "patch") {
+            2
+        } else {
+            1
+        };
+        if args.len() <= config + 1
+            && args.get(config).is_none_or(|a| {
+                plain_object(*a, src, &["baseURL", "url", "params", "transformRequest"])
+            })
             && args
                 .first()
                 .and_then(|a| parts(*a, src, &mut url))
