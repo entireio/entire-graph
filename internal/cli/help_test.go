@@ -16,7 +16,7 @@ import (
 var dispatchCommands = []string{
 	"diff", "commit", "checkpoint", "analyze", "doctor", "cache", "capabilities",
 	"snapshot", "snapshot-query", "symbols", "edges", "query", "search", "context", "store", "index", "health", "def",
-	"explain", "neighbors", "impact", "file", "path", "entry-points", "relation-diff",
+	"explain", "neighbors", "impact", "file", "path", "entry-points", "cycles", "check-imports", "relation-diff",
 	"risk", "stats", "statusline", "agent-guide",
 	"setup", "hook", "version", "help",
 }
@@ -119,6 +119,14 @@ func TestNewPublicCommandsRenderSpecificHelp(t *testing.T) {
 		{
 			name: "snapshot",
 			want: []string{"--format ndjson|compact-ndjson|scip"},
+		},
+		{
+			name: "check-imports",
+			want: []string{
+				"Usage:\n  entire graph check-imports --from PATH --forbid-import PATH",
+				"--repo", "--profile", "--head", "--cache-dir", "--no-cache", "--format", "--json",
+				"--ignore-file", "--include-file", "Exit 5", "4 for incomplete coverage",
+			},
 		},
 	}
 

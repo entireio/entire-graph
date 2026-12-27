@@ -154,7 +154,8 @@ var languageMatrixLanguages = map[string]string{
 	"zsh": "Zsh", "verilog": "Verilog", "systemverilog": "SystemVerilog",
 	"blade": "Blade", "liquid": "Liquid", "razor": "Razor",
 	"common-lisp": "Common Lisp", "dreammaker": "DreamMaker", "robot": "Robot Framework", "gdscript": "GDScript",
-	"vbnet": "Visual Basic .NET", "xaml": "XAML", "msbuild": "MSBuild Project",
+	"matlab": "MATLAB",
+	"vbnet":  "Visual Basic .NET", "xaml": "XAML", "msbuild": "MSBuild Project",
 }
 
 func engineLanguageMatrix() []languageFixture {
@@ -184,6 +185,9 @@ func engineLanguageMatrix() []languageFixture {
 			dir: "robot", symbols: []string{"test:Ledger Balance", "keyword:Double Value"}, relations: []string{"DEFINES", "CALLS", "IMPORTS"},
 		}, languageFixture{
 			dir: "gdscript", symbols: []string{"class:Ledger", "class:Balance", "function:double", "signal:changed"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		}, languageFixture{
+			dir: "matlab", symbols: []string{"class:Ledger", "property:Total", "method:post", "class:Base", "method:audit", "function:twice", "script:report", "function:open_ledger"},
+			relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"},
 		}, languageFixture{
 			dir: "svelte", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},
 		}, languageFixture{
@@ -549,6 +553,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				delete(documented, "Liquid")
 				delete(documented, "Solidity")
 				delete(documented, "Pascal")
+				delete(documented, "MATLAB")
 				for _, language := range []string{"Common Lisp", "GDScript", "DreamMaker", "Robot Framework"} {
 					delete(documented, language)
 				}
@@ -560,6 +565,7 @@ func TestDocumentedLanguageListsMatchTheRegistry(t *testing.T) {
 				documented["Objective-C++"] = true
 				documented["Solidity"] = true
 				documented["Pascal"] = true
+				documented["MATLAB"] = true
 				documented["Common Lisp"], documented["GDScript"], documented["DM"] = true, true, true
 				documented["Blade"], documented["Razor"] = true, true
 				// Rust-only names and languages selected from content.

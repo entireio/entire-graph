@@ -46,7 +46,13 @@ func main() {
 		// string, nothing at this sink can tell which of them git wrote. A
 		// one-line report that is honest about its breaks beats a multi-line
 		// one a repository can append to.
-		fmt.Fprintln(os.Stderr, termsafe.Line(err.Error()))
+		// A result status promises that the entire answer was delivered.
+		if _, writeErr := fmt.Fprintln(os.Stderr, termsafe.Line(err.Error())); writeErr != nil {
+			var result *cli.ResultError
+			if errors.As(err, &result) {
+				err = writeErr
+			}
+		}
 	}
 	atExit()
 	os.Exit(exitCode(err))

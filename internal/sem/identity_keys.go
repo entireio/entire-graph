@@ -34,12 +34,13 @@ import (
 // extensions, flavours of one file name). Languages without a revision of
 // their own need no entry: the core revision covers them.
 var keyContentLanguages = map[string][]string{
-	"C":         {"C++", "Objective-C"},
-	"C++":       {"C", "Objective-C"},
-	"BitBake":   {"Clojure"},
-	"Puppet":    {"Pascal"},
-	"V":         {"Verilog"},
-	"Kustomize": {"YAML"},
+	"C":           {"C++", "Objective-C"},
+	"C++":         {"C", "Objective-C"},
+	"Objective-C": {"MATLAB"},
+	"BitBake":     {"Clojure"},
+	"Puppet":      {"Pascal"},
+	"V":           {"Verilog"},
+	"Kustomize":   {"YAML"},
 }
 
 // keyEmbeddedLanguages lists the other extractors that read each file.

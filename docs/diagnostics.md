@@ -36,6 +36,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `E_REPO_IGNORE_COUNT_INCOMPLETE` | `snapshot` | The tree the repository's ignore rules excluded was larger than the bounded count, so the `repo_ignored` count is a lower bound. |
 | `E_REPO_IGNORE_GIT_UNAVAILABLE` | `snapshot` | Git could not list the checkout, so the ignore rules were applied by a filesystem walk and tracked files they removed are not counted. |
 | `E_REPO_IGNORE_UNREADABLE` | `snapshot` | Counting an excluded tree met something unreadable, so the `repo_ignored` count is a lower bound and names the paths responsible. |
+| `E_RUBY_SELF_CLASS_UNBOUND` | `snapshot` | A Ruby file, the one its detail names, was not read in full (skipped, not UTF-8, a syntax error or a parse over its time budget) while another has a `self.class` call, so no Ruby `self.class` call in the repository gets an edge. Reported once per run. |
 | `E_TSCONFIG_PARSE` | `snapshot` | A `tsconfig.json` or `jsconfig.json` could not be parsed, so its path aliases are not used for resolution. |
 | `E_TSCONFIG_PATTERN_LIMIT` | `snapshot` | A tsconfig has more include or exclude patterns, or longer ones, than the limit; the rest were skipped, so file membership may be wrong. |
 | `E_UNSUPPORTED_ENCODING` | `file` | The file's bytes contradict its byte-order mark, so it has a file record and no symbols. |
@@ -66,6 +67,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_MERGED_BRANCH_FALLBACK` | `snapshot` | The head was already merged into the base, so it was compared with its merge base against the merge's first parent. |
 | `W_MERGE_BASE_COMPARISON` | `snapshot` | `A...B` or `--merge-base` compared the head with the merge base, not the base's tip. |
 | `W_MOVE_AMBIGUOUS` | `snapshot` | A moved entity had several equally similar destinations, so it is reported as a removal and an addition. |
+| `W_M_LANGUAGE_FALLBACK` | `snapshot` | The companion could not decide the language of `.m` files for the repository, so every `.m` file is read as Objective-C. |
 | `W_NEWER_SCHEMA_MINOR` | `snapshot` | The artifact was written with a newer schema minor; fields this build does not know were ignored. |
 | `W_PATH_FILTER_NO_MATCH` | `snapshot` | A `diff` path filter matched no changed file the graph indexes. |
 | `W_QUOTED_SOURCE_REWRITTEN` | `file` | Quoted source from the file was rewritten for display (credentials masked, control characters neutralised); read the file before using it as an edit anchor. |

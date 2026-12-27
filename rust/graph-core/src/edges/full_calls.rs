@@ -7,15 +7,19 @@ mod direct;
 mod hierarchy;
 mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};
+#[cfg(test)]
+pub(in crate::edges) use scope_chain::parse_counter;
+pub(in crate::edges) use scope_chain::CsharpTrees;
 mod nominal;
 mod objc;
 mod python_calls;
 mod receivers;
+mod self_class;
 #[cfg(test)]
 mod sites_tests;
 pub(super) mod sql;
 pub(in crate::edges) use direct::{FromImports, PythonStars};
-pub(in crate::edges) use receivers::{php_mask, rank};
+pub(in crate::edges) use receivers::{php_mask, rank, ZigSites};
 pub(super) mod variables;
 
 #[derive(Default)]
@@ -28,9 +32,10 @@ pub(super) struct Index<'a> {
     fields: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     parent: HashMap<&'a str, &'a str>,
     python_multiple_bases: HashSet<&'a str>,
+    ruby: self_class::Classes<'a>,
     children: HashMap<&'a str, Vec<&'a str>>,
     // Every resolved supertype, interfaces included, in declaration order.
-    supers: HashMap<&'a str, Vec<&'a str>>,
+    pub(super) supers: HashMap<&'a str, Vec<&'a str>>,
     // Types whose methods dispatch to implementations: declared interfaces
     // and Python protocols or abstract base classes.
     interfaces: HashSet<&'a str>,
@@ -178,14 +183,14 @@ impl Calls<'_> {
             self.java_qualified_constructors(owner, block, offset, index.is_some(), emit);
         }
         let Some(index) = index else {
-            return self.scan(from, block, emit);
+            return self.scan(from, block, offset, emit);
         };
         let lang = self.source.language.as_str();
         if from.is_none() && js(lang) {
             self.commonjs_top_level(index, block, emit);
         }
         if matches!(lang, "C" | "C++" | "Go") {
-            return self.scan(from, block, emit);
+            return self.scan(from, block, offset, emit);
         }
         let direct = |emit: &mut dyn FnMut(Relation)| {
             if lang == "Python" {
@@ -480,7 +485,14 @@ impl Calls<'_> {
             .then(|| modules::mask_codegen(block))
             .flatten();
         let ruby = (lang == "Ruby").then(|| ruby::mask(block));
-        let block = ruby.as_deref().or(template.as_deref()).unwrap_or(block);
+        let zig_mask = (lang == "Zig")
+            .then(|| self.zig_mask(block, offset))
+            .flatten();
+        let block = ruby
+            .as_deref()
+            .or(template.as_deref())
+            .or(zig_mask.as_deref())
+            .unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
         let mut tokens = self.sites.map(|_| scip::Tokens::default());
@@ -488,6 +500,8 @@ impl Calls<'_> {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
             self.php_names(from, block, true, emit, tokens.as_mut())
+        } else if lang == "Scala" {
+            self.scala_names(block, offset, tokens.as_mut())
         } else {
             // These grammars have their own call syntax. Their dedicated
             // passes distinguish commands and forms from declarations.
@@ -504,12 +518,38 @@ impl Calls<'_> {
                 bare,
             )
         };
+        // A Zig call through a namespace path binds only to what the path
+        // names, never to a bare name of its last segment. Its edge comes
+        // first: the first edge to a target is the one kept. Nor is a method
+        // call on a value whose type the tree decides a bare name: the
+        // receiver pass binds it.
+        let mut zig = vec![];
         call_forms::extend(
             lang,
             julia_mask.as_deref().unwrap_or(block),
             &mut names,
             tokens.as_mut(),
+            &mut |at| match (lang == "Zig")
+                .then(|| self.zig_call(offset + at))
+                .flatten()
+            {
+                Some(zig_paths::Named::Unknown) if self.zig_typed_site(from, offset + at) => false,
+                None | Some(zig_paths::Named::Unknown) => true,
+                Some(zig_paths::Named::To(to)) => {
+                    zig.push((to, at));
+                    false
+                }
+                Some(_) => false,
+            },
         );
+        for (to, offsets) in zig_paths::targets(from, zig) {
+            let mut r = self.zig_relation(from, to);
+            self.call_site(&mut r, from, &to.name);
+            if let Some(output) = self.sites {
+                output.record_offsets(&r, &to.name, offset, offsets);
+            }
+            emit(r);
+        }
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
             // Inside the scope of a Kotlin parameter or local named like a
@@ -637,6 +677,9 @@ impl Calls<'_> {
                 continue;
             }
             if self.skip_name(from, name, block) {
+                if let Some(r) = self.recursion(from, name, block, offset) {
+                    emit(r);
+                }
                 continue;
             }
             if let (Some(scope), Some(from)) = (&scope, from) {
@@ -928,8 +971,9 @@ mod tests {
             } else {
                 crate::parse(&f)
             };
-            // Keep syntax call exclusions, as populate does.
+            // Match the parsed inputs that populate passes to the resolver.
             f.call_exclusions = parsed.call_exclusions;
+            f.import_sites = parsed.import_sites;
             f.symbols = crate::symbols::records(&inv.key, &f, parsed.entities);
             inv.files.push(f)
         }
@@ -1230,7 +1274,7 @@ async function shadow(work){ work() }"#,
                     &rows,
                     "CALLS",
                     "App.php:function:app",
-                    "User.php:method:User.speak"
+                    "User.php:method:Lib.User.speak"
                 ),
                 "{modifier}: {rows:?}"
             );
@@ -1238,7 +1282,7 @@ async function shadow(work){ work() }"#,
                 &rows,
                 "CALLS",
                 "App.php:function:app",
-                "Other.php:method:User.speak"
+                "Other.php:method:Other.User.speak"
             ));
         }
     }
@@ -1263,7 +1307,12 @@ async function shadow(work){ work() }"#,
             true,
         );
         assert!(
-            !has_edge(&rows, "CALLS", ":function:app", "Foo.php:method:Foo.bar"),
+            !has_edge(
+                &rows,
+                "CALLS",
+                ":function:app",
+                "Foo.php:method:Lib.Foo.bar"
+            ),
             "{rows:?}"
         );
     }
@@ -2731,8 +2780,8 @@ def shadow(limit):
         ],true);
         for (from, to) in [
             ("main.rs:function:main", "worker.rs:function:real"),
-            ("App.php:function:app", "Functions.php:function:greet"),
-            ("App.php:function:app", "User.php:method:User.speak"),
+            ("App.php:function:app", "Functions.php:function:Lib.greet"),
+            ("App.php:function:app", "User.php:method:Lib.User.speak"),
         ] {
             assert!(has_edge(&rows, "CALLS", from, to), "{rows:?}");
         }

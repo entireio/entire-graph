@@ -150,7 +150,8 @@ func selectSearchCalleeHopSites(
 			continue
 		}
 		position, isAnchor := byAnchor[relation.FromID]
-		if !isAnchor {
+		// A recursive self-call names no callee and spends no slot.
+		if !isAnchor || RecursiveCall(relation) {
 			continue
 		}
 		if inspected[position] >= searchCalleeHopCandidateLimit {

@@ -2,6 +2,7 @@
 //! listing, including when a path contains a newline or collides on disk.
 pub(crate) mod history;
 mod languages;
+pub(crate) mod m_verdict;
 mod platform;
 mod shared;
 mod vendor;
@@ -654,7 +655,7 @@ fn unsupported_extension(path: &str) -> Option<&str> {
 fn manifest_input(path: &str) -> bool {
     matches!(
         path.rsplit('/').next(),
-        Some("go.work" | "go.sum" | "setup.cfg")
+        Some("go.work" | "go.sum" | "setup.cfg" | "project.godot")
     )
 }
 
@@ -723,7 +724,10 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     if size <= LIMIT && language == "Apex" && crate::syntax::apex::unrelated_class(path, &data) {
         return;
     }
-    let language = classify_content(path, language, &data);
+    let language = match inv.m_verdicts.get(path) {
+        Some(&v) => m_verdict::read_as(v, &data),
+        _ => classify_content(path, language, &data),
+    };
     if language == "Go Module" && size <= LIMIT {
         // Full Go import resolution reads the manifests independently of symbols.
         inv.manifests.insert(path.to_owned(), data.clone());
@@ -894,6 +898,28 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
             .iter()
             .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path)),
     );
+    // The language of `.m` files, from the whole listing first; only the
+    // files whose content the verdict needs are read for it.
+    let plan = m_verdict::plan(
+        paths
+            .iter()
+            .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path))
+            .map(|b| b.path),
+    );
+    let needs: std::collections::BTreeSet<String> = plan.needs().into_iter().collect();
+    let wanted: Vec<_> = selected
+        .iter()
+        .copied()
+        .filter(|b| needs.contains(b.path))
+        .collect();
+    // Each needed file is classified as it is read; only that is kept.
+    let mut named: std::collections::BTreeMap<String, Option<bool>> =
+        std::collections::BTreeMap::new();
+    batch(&root, &wanted, |path, blob| {
+        named.insert(path.to_owned(), m_verdict::classify_bytes(&blob.data));
+        Ok(())
+    })?;
+    inv.m_verdicts = plan.decide_classified(&named);
     batch(&root, &selected, |path, blob| {
         include(&mut inv, path, blob);
         Ok(())
@@ -904,6 +930,16 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
 // Classifies in-memory files exactly as load does, without a repository.
 #[cfg(test)]
 pub(crate) fn fixture_files(files: &[(String, String)]) -> Inventory {
+    let files: Vec<_> = files
+        .iter()
+        .map(|(path, code)| (path.as_str(), code.as_bytes()))
+        .collect();
+    fixture_bytes(&files)
+}
+
+// The same for content that need not be UTF-8.
+#[cfg(test)]
+pub(crate) fn fixture_bytes(files: &[(&str, &[u8])]) -> Inventory {
     let mut inv = Inventory {
         full: true,
         key: "fixture".into(),
@@ -914,9 +950,9 @@ pub(crate) fn fixture_files(files: &[(String, String)]) -> Inventory {
     for (path, code) in files {
         include(
             &mut inv,
-            &path,
+            path,
             Contents {
-                data: code.as_bytes().to_vec(),
+                data: code.to_vec(),
                 size: code.len(),
                 digest: None,
             },
@@ -1530,7 +1566,9 @@ mod tests {
             let inv = fixture(path, source);
             assert_eq!(inv.files[0].language, language, "{path}");
             assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
-            assert_eq!(inv.files[0].symbols[0].kind, "document", "{path}");
+            // MATLAB is parsed; GLSL and Forth are inventoried.
+            let kind = if language == "MATLAB" { "function" } else { "document" };
+            assert_eq!(inv.files[0].symbols[0].kind, kind, "{path}");
         }
         // Controls keep the extension's parsed language.
         let inv = fixture(

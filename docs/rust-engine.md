@@ -40,11 +40,76 @@ follows solution-config `references` and reports an unparseable config as
 `E_TSCONFIG_PARSE`. The Go fallback still uses only the repository-root
 config.
 
+The Rust engine uses the importing TypeScript file's project to select
+`customConditions` for workspace package `exports` and private `#` imports.
+An explicit list, even an empty one, replaces the list inherited through
+`extends`. A source outside nested projects uses the root config.
+The nearest `package.json` supplies the private `imports` map and the base
+directory for its relative targets. This package boundary can differ from
+the project boundary. Active conditions follow the order in `package.json`.
+An inactive condition or missing target file lets the next active branch
+of that key resolve. An active `null` target blocks later conditions.
+An existing target ends selection even when it is the importing file.
+The engine omits the self-edge without trying another branch. This also
+applies when a private alias points to a package.
+An exhausted export map never falls through to an unrelated package
+index or subpath. An explicit filename cannot select a directory.
+A top-level `"exports": null` leaves ordinary package lookup available.
+
+When every active target file is absent, a matching TypeScript export
+can still use the ordinary package entry. A self-import at the repository
+root can retain `index.ts` for a missing `dist/index.js`. A nested package
+checks its own root before `src/`. For example, an omitted `dist/main.js`
+can keep that package's `index.ts` or `src/index.ts`. It cannot redirect an
+import to `src/main.ts`. A subpath must match the requested entry. Competing
+source extensions at the selected location leave the entry unresolved.
+
+The exporting package's inherited or explicit `outDir` and `rootDir` can
+rule out a conflicting entry. They never supply a new target. For example,
+setting `rootDir` to `code` cannot turn an absent `generated/index.js` into
+an import of `code/index.ts`.
+
+An explicit TypeScript `paths` match with a local target takes precedence
+over either package map. Scoped and global import maps take precedence
+over both `paths` and workspace packages, even without a matching path.
+If no map or path target exists, package lookup continues. These mappings
+apply once to the original specifier. When a private import such as
+`#via` names a workspace package, its exports use the importing file's
+conditions directly, even if a path alias shadows the package name.
+
+Static imports in `.cts` select `require` and those in `.mts` select
+`import`. In Node16 and NodeNext projects, `.ts` and `.tsx` use the nearest
+`package.json`. Its `"type": "module"` selects `import`, otherwise they
+select `require`. Legacy CommonJS projects keep the `import` branch for
+static `.ts` and `.tsx` imports. Explicit `require` and dynamic `import()` use their own
+conditions. A local namespace loader can shadow a static import without
+changing which implementation callers outside its scope reach. A
+destructured constructor selects its class at the `new` expression.
+The first parameter of a direct `import().then()` fulfillment callback
+receives the imported namespace. Type assertions, `satisfies` and non-null
+assertions preserve the loader's value. A type query alone cannot create
+a binding, and asserting an unawaited promise does not unwrap it.
+When no runtime branch matches, `types` can supply a target. Projects
+without `customConditions` keep the `module` and `browser` fallbacks.
+JavaScript keeps using the root config and root private imports map.
+
 Rust filters call-like text in SQL comments and literals, C
 prototypes and unreachable statements, Clojure quoted and discarded forms,
 and PHP first-class callable references. TypeScript dynamic imports in text
 or comments produce no import edge. Rust also separates C# declarations on
 one line and respects Kotlin lambda parameters and Python import rebinding.
+
+In Scala, direct calls use the parsed callee and each method's byte range.
+A method sharing the line with a class header cannot inherit its parameter
+defaults. An extractor pattern such as `case Box(n)` produces no construction.
+Both `new Service(r)` and a case class application such as `Box(n)` retain
+their `CONSTRUCTS` edges. This includes explicit type arguments such as
+`new Box[Int](n)` and `Box[Int](n)`. Both `this save(1)` and
+`this save(1).toInt` call the infix method `save`. An infix operator
+cannot construct a class of the same name. A recovered subtree can still
+supply calls while the file reports `E_PARSE_ERROR`. Restoring cached Scala
+call sites shares the bounded parse retry. A persistent timeout keeps the
+cached symbols and reports that direct relations may be missing.
 
 In the multilang-relations fixture, the Kotlin declaration
 `class Session(val token: String)` does not instantiate `Session`.
@@ -75,6 +140,39 @@ The selected engine also forms part of the cache key. A released engine's
 output for a language may change only together with that language's
 revision or the core revision, because a release does not key its caches
 on the companion's bytes (see `writeCacheEngine` and AGENTS.md).
+
+### PHP and C++ namespaces
+
+The Rust parser emits named namespaces in all three profiles. A PHP
+semicolon declaration owns the statements up to the next namespace.
+A braced declaration owns its body, and `namespace { ... }` selects the
+global scope. C++ nesting and `namespace shop::billing` both yield
+`shop` and `shop.billing`. Reopening a namespace creates a separate
+source range. Each member belongs to the block that declared it.
+
+In `fast` and `syntax-only`, C++ files with a named namespace use
+the grammar for declaration ranges and ownership. These files can
+therefore list methods, overloads and aliases that the line scanner
+omits in plain files. A `using namespace` directive alone does not
+switch readers. If the namespace probe times out, the scanner or the
+original C header reader still supplies declarations.
+
+`Invoice` in `shop.billing` has the qualified name `shop.billing.Invoice`.
+The class owns its inline methods. An out-of-line definition written in
+that namespace keeps the class path, as in `shop.billing.Invoice.~Invoice`,
+and belongs to the block where it appears.
+
+The full profile follows PHP `use` and C++ `using` declarations when
+selecting a type for a signature, a construction or a receiver. A PHP
+import takes effect after its declaration in that section. A C++ import
+at namespace scope remains visible when the namespace reopens in the
+same file. A literal file-level include also makes the included
+header's namespace-scope imports visible after the include, including
+imports from nested headers. A block-local import ends with its block.
+An out-of-line definition uses its written scope for lookup, and an
+inline namespace can be omitted when calling its functions. The namespace
+participates in the compound ID. Files without namespaces keep their
+existing IDs.
 
 ## Syntax recovery
 
@@ -112,17 +210,37 @@ the Go fallback's exclusion of these files.
 ```sh
 mise run build
 ./entire-graph symbols --repo . --worktree
-mise run check
 ```
 
-`mise run check` is the local gate. It runs the Go tests CI runs: the plain
-suite, the race-detector equivalence guard
-(`TestLookupsAnswerIdenticallyFromSidecarAndFullLoad`, as
-`mise run test:race:guard`) and the cache-encoder tests built with
-`GOEXPERIMENT=nojsonv2`. It does not run the whole suite under the race
-detector, which outlasts the 30-minute package limit on an 8-core machine.
-After changing Go code that shares state across goroutines, also run
-`mise run test:race`.
+Both `check` and `check:full` in [mise.toml](../mise.toml) run formatting,
+vet, builds, Rust tests and lints, and script tests. They differ in Go coverage.
+
+- `check` selects `test:local` for language behavior, golden output, the
+  engine boundary, CLI commands, corpus replay and the small packages.
+- `check:full` runs the plain Go suite once across both tiers, plus the
+  sidecar and full-load equivalence guard under the race detector
+  (`test:race:guard`) and the cache encoder with `GOEXPERIMENT=nojsonv2`
+  (`test:nojsonv2`). CI runs both tiers through its existing native shards
+  and package jobs, plus those two steps. The whole race suite (`test:race`)
+  remains opt-in.
+
+For a change in a CI-tier area, use the matching task to exercise it separately.
+
+| Affected behavior | Task |
+| --- | --- |
+| Search, including exact-name sweeps | `mise run test:search` |
+| Repository and worktree access, including Git operations | `mise run test:repo` |
+| Caches, records, stores and indexes | `mise run test:cache` |
+| Diff, risk and comparison tooling | `mise run test:diff-risk` |
+| Robustness, resource limits and the benchmark command | `mise run test:robustness` |
+
+Each Go test file has one entry in the [tier list](../scripts/go-test-tiers.txt).
+Use `local` or the area name following `test:` in the table. Update the list
+when a file is added, moved or removed. `mise run test:tiers` validates it on
+every host, including files excluded by build tags. To inspect the selected
+commands without running tests, use `python3 -B scripts/go_test_tiers.py -plan`.
+The selection follows the target's Go build constraints and includes all
+subtests of a selected root.
 
 For a local edit, run a named regression, for example
 `mise run test:focus -- ./internal/sem TestCacheEngineTracksCompanionContents`.
@@ -229,9 +347,9 @@ output is known to be wrong. `TestCorpus00` to `TestCorpus15` run it in
 moves a fixture's output fails it until the golden is regenerated and
 reviewed; see that directory's README.
 
-A regenerated golden passes whatever it removed, so CI also replays the corpus
-through a build of each pull request's merge base and a build of its head, in
-all three profiles. The `merge-base compare` check fails when a symbol or
+A regenerated golden passes whatever it removed. When a pull request is ready
+for review, CI replays the corpus through builds of its merge base and head
+in all three profiles. The `merge-base compare` check fails when a symbol or
 relation recorded at the merge base is absent at the head and not listed, with
 a reason, as an intended removal. Run it locally with
 `mise run compare:merge-base`; see `tools/mergebasecompare/README.md`.

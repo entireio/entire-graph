@@ -1,0 +1,444 @@
+//! Java call sites owned by a scoped declaration, a superclass or an
+//! overload set. Keep each invocation separate until its target is known.
+use super::*;
+use crate::syntax::java_scopes::{self, Argument, Call, Method, Receiver};
+
+#[cfg(test)]
+mod tests;
+
+mod overloads;
+use overloads::Resolver;
+
+// Files are indexed by their symbols. Read syntax on the first use of a
+// caller or a declaration, including a declaration in a later file.
+struct JavaFile<'a> {
+    file: &'a File,
+    facts: std::sync::OnceLock<Option<java_scopes::Facts>>,
+}
+
+impl JavaFile<'_> {
+    fn facts(
+        &self,
+        budget: Option<&(u64, String)>,
+        failures: &std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+    ) -> Option<&java_scopes::Facts> {
+        self.facts
+            .get_or_init(|| {
+                let source = crate::edges::edge_source(self.file);
+                java_scopes::read(self.file, &source, budget)
+                    .map_err(|diagnostic| {
+                        failures
+                            .borrow_mut()
+                            .insert(self.file.path.clone(), diagnostic);
+                    })
+                    .ok()
+            })
+            .as_ref()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Declarations<'a> {
+    owners: HashMap<&'a str, &'a Symbol>,
+    files: HashMap<&'a str, JavaFile<'a>>,
+    methods: HashMap<(&'a str, &'a str), Vec<&'a Symbol>>,
+}
+
+impl<'a> Declarations<'a> {
+    pub(super) fn index_java(&mut self, file: &'a File) {
+        self.owners.extend(
+            file.symbols
+                .iter()
+                .filter(|s| is_type(s))
+                .map(|s| (s.id.as_str(), s)),
+        );
+        // A file with no methods can still forward type arguments between
+        // two interfaces. Keep it available for lazy hierarchy lookup.
+        self.files.insert(
+            &file.path,
+            JavaFile {
+                file,
+                facts: Default::default(),
+            },
+        );
+        for method in file.symbols.iter().filter(|s| s.kind == "method") {
+            self.methods
+                .entry((&method.container_id, &method.name))
+                .or_default()
+                .push(method);
+        }
+    }
+
+    pub(super) fn parameters(
+        &self,
+        calls: &Calls<'_>,
+    ) -> Option<Option<&[java_scopes::Parameter]>> {
+        let file = self.files.get(calls.source.path.as_str())?;
+        Some(
+            file.facts(calls.scope_timeout, calls.scope_failures)
+                .map(|facts| facts.parameters.as_slice()),
+        )
+    }
+}
+
+impl Index<'_> {
+    // Later files can use this file's declarations, never its local scopes
+    // or invocation arguments. Release both as soon as its scan is over.
+    pub(in crate::edges) fn finish_java_file(&mut self, path: &str) {
+        let Some(file) = self.declared.java.files.get_mut(path) else {
+            return;
+        };
+        if let Some(Some(facts)) = file.facts.get_mut() {
+            facts.parameters = Vec::new();
+            for method in facts.methods.values_mut() {
+                method.calls = Vec::new();
+            }
+        }
+    }
+}
+
+impl<'ctx, 'a> Resolver<'ctx, 'a> {
+    fn facts(&self, symbol: &Symbol) -> Option<&java_scopes::Facts> {
+        self.idx
+            .declared
+            .java
+            .files
+            .get(symbol.file_path.as_str())?
+            .facts(self.calls.scope_timeout, self.calls.scope_failures)
+    }
+
+    fn method(&self, symbol: &Symbol) -> Option<&Method> {
+        self.facts(symbol)?.methods.get(&symbol.source_start_byte)
+    }
+
+    fn field_type(&self, name: &str) -> Option<(&'a Symbol, &str)> {
+        let field = self.idx.field_declaration(&self.from.container_id, name)?;
+        let fields = self.facts(field)?.fields.get(&field.source_start_byte)?;
+        Some((field, fields.get(name)?))
+    }
+
+    fn named_methods<'s>(
+        &'s self,
+        owner: &'s str,
+        name: &'s str,
+    ) -> impl Iterator<Item = &'a Symbol> + 's + use<'s, 'ctx, 'a> {
+        self.idx
+            .declared
+            .java
+            .methods
+            .get(&(owner, name))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|m| self.method(m).is_none_or(|d| !d.anonymous))
+    }
+}
+
+impl<'a> Calls<'a> {
+    // Resolve a type in its own declaration file. With no import binding
+    // a lone name in an unrelated package is not evidence of visibility.
+    fn java_type(&self, origin: &Symbol, ty: &str) -> Option<&'a str> {
+        if ty.is_empty() || ty.ends_with("[]") {
+            return None;
+        }
+        let source = if origin.file_path == self.source.path {
+            self.source
+        } else {
+            self.modules.file(&origin.file_path)?
+        };
+        let (choice, candidates) = self.receiver_types(false, source, origin, ty);
+        let owner = choice.or_else(|| {
+            let namespace = self
+                .type_imports
+                .namespace(&origin.file_path, origin.source_start_byte);
+            let mut visible = candidates.filter(|s| {
+                s.language == "Java"
+                    && self
+                        .type_imports
+                        .namespace(&s.file_path, s.source_start_byte)
+                        == namespace
+                    && (s.container_id.is_empty() || s.file_path == origin.file_path)
+            });
+            let only = visible.next()?;
+            visible.next().is_none().then_some(only)
+        })?;
+        (owner.language == "Java").then_some(&owner.id)
+    }
+
+    // Multi-catch alternatives may share an inherited method. Every
+    // alternative must independently reach the same declaration.
+    fn java_catch(
+        &self,
+        idx: &Index<'a>,
+        from: &Symbol,
+        types: &[String],
+        name: &str,
+        call: &Call,
+    ) -> Option<&'a str> {
+        let (first, rest) = types.split_first()?;
+        let owner = self.java_type(from, first)?;
+        if !rest.is_empty() {
+            let resolver = Resolver {
+                calls: self,
+                idx,
+                from,
+            };
+            let target = |id: &str| {
+                resolver
+                    .select(call, &resolver.candidates(id, name, &call.receiver))
+                    .map(|s| s.target)
+            };
+            let expected = target(owner)?;
+            for ty in rest {
+                if target(self.java_type(from, ty)?)?.id != expected.id {
+                    return None;
+                }
+            }
+        }
+        Some(owner)
+    }
+
+    /// Hand the other scanners the original block except for the method
+    /// tokens already accounted for here. Argument calls keep their offsets.
+    pub(in crate::edges) fn java_receivers(
+        &self,
+        idx: &Index<'a>,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) -> Option<String> {
+        if from.kind != "method" || from.bodyless {
+            return None;
+        }
+        let resolver = Resolver {
+            calls: self,
+            idx,
+            from,
+        };
+        let caller = resolver.method(from)?;
+        let mut masked = None;
+        // Each selected method supplies its declared return type to later
+        // calls on the result, including a local initialized with that call.
+        let mut results: HashMap<usize, (&Symbol, bool)> = HashMap::new();
+        for call in &caller.calls {
+            let (Some(start), Some(end)) = (
+                call.name.start.checked_sub(offset),
+                call.name.end.checked_sub(offset),
+            ) else {
+                continue;
+            };
+            let Some(name) = block.get(start..end) else {
+                continue;
+            };
+            if caller.anonymous
+                && matches!(
+                    call.receiver,
+                    Receiver::Implicit
+                        | Receiver::This
+                        | Receiver::Super
+                        | Receiver::QualifiedSuper
+                        | Receiver::Field
+                        | Receiver::Name
+                )
+            {
+                continue;
+            }
+            let qualified_super = matches!(call.receiver, Receiver::QualifiedSuper);
+            let mut static_call = false;
+            let (owner, special) = match &call.receiver {
+                Receiver::Super => (idx.parent.get(from.container_id.as_str()).copied(), true),
+                Receiver::QualifiedSuper => {
+                    // Only a direct superinterface can supply an explicit
+                    // default call. An enclosing class qualifier is distinct.
+                    let Some(id) = self.java_type(from, &call.label) else {
+                        continue;
+                    };
+                    if !idx.interfaces.contains(id) {
+                        continue;
+                    }
+                    let direct = idx
+                        .supers
+                        .get(from.container_id.as_str())
+                        .is_some_and(|supers| supers.contains(&id));
+                    (direct.then_some(id), true)
+                }
+                Receiver::Inferred(ty) | Receiver::Element(ty) => (self.java_type(from, ty), true),
+                Receiver::FieldElement(field) => (
+                    resolver
+                        .field_type(field)
+                        .and_then(|(origin, ty)| self.java_type(origin, ty.strip_suffix("[]")?)),
+                    true,
+                ),
+                Receiver::Catch(types) => (self.java_catch(idx, from, types, name, call), true),
+                Receiver::Implicit | Receiver::This => (Some(from.container_id.as_str()), false),
+                Receiver::Parameter(ty) | Receiver::Variable(ty) | Receiver::Constructed(ty) => {
+                    (self.java_type(from, ty), false)
+                }
+                Receiver::Result(site) => {
+                    let Some(&(factory, claimed)) = results.get(site) else {
+                        continue;
+                    };
+                    let owner = resolver
+                        .method(factory)
+                        .and_then(|m| self.java_type(factory, &m.result));
+                    (owner, claimed)
+                }
+                Receiver::Field | Receiver::Name => {
+                    let owner = if let Some((field, ty)) = resolver.field_type(&call.label) {
+                        self.java_type(field, ty)
+                    } else if matches!(call.receiver, Receiver::Name) {
+                        static_call = true;
+                        self.java_type(from, &call.label)
+                    } else {
+                        None
+                    };
+                    (owner, false)
+                }
+            };
+            let Some(owner) = owner else {
+                if special && !matches!(call.receiver, Receiver::Result(_)) {
+                    masked.get_or_insert_with(|| block.as_bytes().to_vec())[start..end].fill(b' ');
+                }
+                continue;
+            };
+            let mut candidates = resolver.candidates(owner, name, &call.receiver);
+            // The direct scanner already resolves a unique same-file name
+            // exactly. Only take over when it needs the hierarchy to choose.
+            let inherited = matches!(call.receiver, Receiver::Implicit)
+                && matches!(candidates.methods.as_slice(), [only]
+                    if only.container_id != from.container_id
+                    && (self.bindings.contains_key(name)
+                        || !matches!(self.file.get(name).map(Vec::as_slice), Some([local]) if local.id == only.id)));
+            // Name-only lookup can otherwise restore a protected method
+            // even when no accessible overload remains.
+            let claimed = special
+                || candidates.excluded_protected
+                || inherited
+                || candidates.methods.len() > 1
+                || resolver.named_methods(owner, name).nth(1).is_some();
+            if claimed {
+                masked.get_or_insert_with(|| block.as_bytes().to_vec())[start..end].fill(b' ');
+            } else if candidates.methods.is_empty() {
+                continue;
+            }
+            if static_call {
+                candidates
+                    .methods
+                    .retain(|m| resolver.method(m).is_some_and(|d| d.is_static));
+            }
+            let Some(selection) = resolver.select(call, &candidates) else {
+                continue;
+            };
+            let target = selection.target;
+            // An abstract interface method can win overload selection, but
+            // only a default has a body that super can invoke.
+            if matches!(call.receiver, Receiver::Super | Receiver::QualifiedSuper)
+                && idx.interfaces.contains(target.container_id.as_str())
+                && !resolver.method(target).is_some_and(|m| m.is_default)
+            {
+                continue;
+            }
+            // An ordinary call stays with the existing scanner, but its
+            // result can still be the receiver of a later overload.
+            results.insert(call.name.start, (target, claimed));
+            if !claimed || target.id == from.id {
+                continue;
+            }
+            let (mut confidence, mut reason): (f64, _) = if selection.used_factory {
+                (
+                    0.78,
+                    "receiver overload resolved via nested argument return type",
+                )
+            } else if candidates.methods.len() > 1 {
+                // A choice between overloads does not erase the evidence
+                // for the receiver itself.
+                let confidence = match call.receiver {
+                    Receiver::Variable(_) | Receiver::Inferred(_) | Receiver::FieldElement(_) => {
+                        0.85
+                    }
+                    Receiver::Parameter(_) | Receiver::Element(_) | Receiver::Catch(_) => 0.83,
+                    Receiver::Super | Receiver::QualifiedSuper => 0.88,
+                    Receiver::Field => 0.81,
+                    _ => 0.8,
+                };
+                (
+                    confidence,
+                    "receiver overload resolved from declared parameters and call arguments",
+                )
+            } else {
+                match call.receiver {
+                    Receiver::Super => (0.88, "base call resolved to the declared parent type"),
+                    Receiver::QualifiedSuper => {
+                        (0.88, "base call resolved to the declared interface default")
+                    }
+                    Receiver::Inferred(_) | Receiver::FieldElement(_) => {
+                        (0.85, "method call resolved via inferred receiver type")
+                    }
+                    Receiver::Catch(_) => {
+                        (0.83, "method call resolved via typed parameter receiver")
+                    }
+                    Receiver::Element(_) => {
+                        (0.83, "method call resolved via the varargs element type")
+                    }
+                    Receiver::Result(_) => (0.78, "method call resolved via declared return type"),
+                    Receiver::Implicit => (0.82, "method call resolved on the enclosing type"),
+                    _ => (
+                        0.8,
+                        "method call resolved to the accessible receiver declaration",
+                    ),
+                }
+            };
+            let inherited_reason;
+            if target.container_id != owner {
+                inherited_reason = format!("{reason} (inherited from a base type)");
+                reason = &inherited_reason;
+                confidence = confidence.min(0.82);
+            }
+            let detail = if call.label.is_empty() {
+                name.to_owned()
+            } else if qualified_super {
+                format!("{}.super.{name}", call.label)
+            } else if matches!(call.receiver, Receiver::Element(_)) {
+                format!("{}[].{name}", call.label)
+            } else {
+                format!("{}.{name}", call.label)
+            };
+            let mut send = |to: &Symbol, confidence, reason: &str| {
+                let mut r = resolved_call(
+                    from,
+                    to,
+                    confidence,
+                    reason,
+                    scope(from, to),
+                    "type_inferred",
+                );
+                evidence(&mut r, from, "call_site", &detail);
+                if let Some(output) = self.sites {
+                    output.token(&r, name, call.name.start);
+                }
+                emit(r);
+            };
+            send(target, confidence, reason);
+            if idx.interfaces.contains(owner) && !qualified_super {
+                for implementation in idx.implementations(owner, name, Some(target)) {
+                    // A possible implementation cannot supply missing type
+                    // arguments for the caller's interface receiver.
+                    if let Some(method) = resolver
+                        .candidates(&implementation.container_id, name, &call.receiver)
+                        .methods
+                        .into_iter()
+                        .find(|m| {
+                            !m.bodyless && resolver.same_signature(m, target, &candidates.bindings)
+                        })
+                    {
+                        if method.id != from.id {
+                            send(method, 0.7, INTERFACE_IMPL);
+                        }
+                    }
+                }
+            }
+        }
+        String::from_utf8(masked?).ok()
+    }
+}

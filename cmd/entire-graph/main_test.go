@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 // runMainEnv makes the test binary re-execute its own main() instead of running
@@ -25,7 +27,63 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
-	os.Exit(m.Run())
+	os.Exit(testenv.OfflineGit(m.Run))
+}
+
+// Only real standard descriptors exercise the runtime's SIGPIPE behavior.
+func TestCheckClosedPipe(t *testing.T) {
+	// A clean checkout can answer from the committed tree without a warning.
+	// Use files outside Git so even a clean rule emits W_WORKTREE_SNAPSHOT.
+	repo := t.TempDir()
+	if err := os.CopyFS(repo, os.DirFS(filepath.Join("..", "..", "internal", "cli", "testdata", "import-check"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		stderr   bool
+		openExit int
+	}{
+		{"help", []string{"check-imports", "--help"}, false, 0},
+		{"help command", []string{"help", "check-imports"}, false, 0},
+		{"report", []string{"check-imports", "--repo", repo, "--from", "ui", "--forbid-import", "storage"}, false, 5},
+		{"diagnostic", []string{"check-imports", "--repo", repo, "--from", "ui/safe.ts", "--forbid-import", "storage"}, true, 0},
+		{"result", []string{"check-imports", "--repo", repo, "--from", "ui", "--forbid-import", "storage", "--json"}, true, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runWith := func(out io.Writer, want int) {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), os.Args[0], tc.args...)
+				cmd.Env = append(os.Environ(), runMainEnv+"=1")
+				if tc.stderr {
+					cmd.Stderr = out
+				} else {
+					cmd.Stdout = out
+				}
+				if err := cmd.Run(); cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want {
+					t.Fatalf("want exit %d, got %v", want, err)
+				}
+			}
+			// A bad invocation could otherwise produce exit 1 before any write.
+			var open bytes.Buffer
+			runWith(&open, tc.openExit)
+			if open.Len() == 0 {
+				t.Fatal("expected output on the selected descriptor")
+			}
+			if tc.name == "diagnostic" && !strings.Contains(open.String(), "W_WORKTREE_SNAPSHOT") {
+				t.Fatalf("missing working-tree warning: %q", open.String())
+			}
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			if err := reader.Close(); err != nil {
+				t.Fatal(err)
+			}
+			runWith(writer, 1)
+		})
+	}
 }
 
 // TestFatalErrorEscapesTerminalControlBytes pins the last unescaped sink.

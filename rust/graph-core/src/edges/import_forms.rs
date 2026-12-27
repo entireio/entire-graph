@@ -9,6 +9,11 @@ fn language(path: &str) -> &'static str {
         "rs" => "Rust",
         "dart" => "Dart",
         "js" => "JavaScript",
+        "astro" => "Astro",
+        "svelte" => "Svelte",
+        "lua" => "Lua",
+        "sh" => "Bash",
+        "ts" => "TypeScript",
         "py" => "Python",
         "toml" => "TOML",
         "yaml" => "YAML",
@@ -683,6 +688,331 @@ fn rust_child_names_an_inline_module_redeclares_stay_unresolved() {
     );
 }
 
+#[test]
+fn breakable_python_imports_use_the_function_body_or_positive_guard() {
+    let source = r#"import typing
+if (typing.TYPE_CHECKING):
+    from guarded import (
+        Item as Other,
+    )
+else:
+    import fallback
+if not TYPE_CHECKING:
+    import negative
+if flags.TYPE_CHECKING:
+    import unrelated
+class Eager:
+    import immediate
+    async def load(self, value=__import__("default")):
+        import local as renamed, mixed
+        return renamed
+import mixed
+"#;
+    let mut files = vec![("source.py", source)];
+    for path in [
+        "guarded.py",
+        "fallback.py",
+        "negative.py",
+        "unrelated.py",
+        "immediate.py",
+        "default.py",
+        "local.py",
+        "mixed.py",
+    ] {
+        files.push((path, "class Item: pass\n"));
+    }
+    let rows = snapshot(&files, true);
+    for (path, _) in &files[1..] {
+        let import = edge(&rows, "IMPORTS", "file:source.py", path)
+            .unwrap_or_else(|| panic!("lost {path}: {rows:?}"));
+        assert_eq!(import.resolution, "import_resolved");
+        assert_eq!(import.evidence[0].kind, "python_module_import");
+        let markers: Vec<_> = import
+            .evidence
+            .iter()
+            .filter(|e| e.kind == "breakable_import")
+            .map(|e| (e.detail.as_str(), e.start_line))
+            .collect();
+        match *path {
+            "guarded.py" => assert_eq!(markers, [("TYPE_CHECKING", 3)]),
+            "local.py" => assert_eq!(markers, [("function", 15)]),
+            _ => assert!(markers.is_empty(), "{import:?}"),
+        }
+    }
+}
+
+#[test]
+fn breakable_guards_follow_typing_bindings_at_the_condition() {
+    let source = r#"from typing import TYPE_CHECKING as check
+import typing_extensions as hints
+if check:
+    import first
+if hints.TYPE_CHECKING:
+    import second
+check = True
+if check:
+    import rebound
+TYPE_CHECKING = True
+if TYPE_CHECKING:
+    import local
+import other as typing
+if typing.TYPE_CHECKING:
+    import unrelated
+"#;
+    let rows = snapshot(
+        &[
+            ("source.py", source),
+            ("first.py", "value = 1"),
+            ("second.py", "value = 2"),
+            ("rebound.py", "value = 3"),
+            ("local.py", "value = 4"),
+            ("unrelated.py", "value = 5"),
+        ],
+        true,
+    );
+    for (target, line) in [
+        ("first.py", Some(4)),
+        ("second.py", Some(6)),
+        ("rebound.py", None),
+        ("local.py", None),
+        ("unrelated.py", None),
+    ] {
+        let import = edge(&rows, "IMPORTS", "source.py", target)
+            .unwrap_or_else(|| panic!("lost import of {target}"));
+        let site = import
+            .evidence
+            .iter()
+            .find(|e| e.kind == "breakable_import");
+        assert_eq!(
+            site.map(|e| (e.detail.as_str(), e.start_line)),
+            line.map(|n| ("TYPE_CHECKING", n)),
+            "{import:?}"
+        );
+    }
+}
+
+#[test]
+fn breakable_javascript_defaults_run_when_called() {
+    let rows = snapshot(
+        &[
+            (
+                "load.js",
+                "function load(value = require('./a.js')) { return value; }",
+            ),
+            ("read.ts", "const read = (value = import('./b')) => value;"),
+            ("a.js", "export const a = 1;"),
+            ("b.ts", "export const b = 2;"),
+        ],
+        true,
+    );
+    for (source, target) in [("load.js", "a.js"), ("read.ts", "b.ts")] {
+        let import = edge(&rows, "IMPORTS", source, target)
+            .unwrap_or_else(|| panic!("lost {source} -> {target}"));
+        assert!(
+            import.evidence.iter().any(|e| e.kind == "breakable_import"
+                && e.detail == "function"
+                && e.start_line == 1),
+            "{import:?}"
+        );
+    }
+}
+
+#[test]
+fn breakable_loaders_keep_eager_aliases_and_ignore_lookalikes() {
+    let files = [
+        (
+            "app.js",
+            r#"import './both.js'; import './eager.js';
+const text = "require('./quoted.js')";
+function load() {
+    require('./both'); require('./eager.js');
+    obj.require('./method.js');
+    return import('./late.js');
+}
+const open = () => require('./arrow.js');
+// import('./comment.js')
+"#,
+        ),
+        ("late.js", "export const late = 1;"),
+        ("arrow.js", "export const arrow = 1;"),
+        ("both.js", "export const both = 1;"),
+        ("eager.js", "export const eager = 1;"),
+        ("method.js", "export const method = 1;"),
+        ("quoted.js", "export const quoted = 1;"),
+        ("comment.js", "export const comment = 1;"),
+    ];
+    let rows = snapshot(&files, true);
+    assert_eq!(
+        imports(&rows, "app.js"),
+        [
+            "file:arrow.js",
+            "file:both.js",
+            "file:eager.js",
+            "file:late.js"
+        ]
+    );
+    for import in rows.iter().filter(|r| r.kind == "IMPORTS") {
+        let site = import
+            .evidence
+            .iter()
+            .find(|e| e.kind == "breakable_import");
+        let line = match import.to_id.as_str() {
+            "file:late.js" => Some(6),
+            "file:arrow.js" => Some(8),
+            _ => None,
+        };
+        assert_eq!(site.map(|e| e.start_line), line, "{import:?}");
+    }
+}
+
+#[test]
+fn breakable_imports_use_resolved_expressions_and_lexical_loader_scope() {
+    let rows = snapshot(&[
+        ("main.ts", r#"const early = './early';
+const late = './late';
+import(early);
+function load() {
+    import('./early');
+    return import(late);
+}
+function wrap(require) { return require('./local'); }
+function chain() { return import('./more').then(m => m.value); }
+"#),
+        ("early.ts", "export const early = 1;"),
+        ("late.ts", "export const late = 1;"),
+        ("local.ts", "export const local = 1;"),
+        ("more.ts", "export const value = 1;"),
+        ("source.py", "from importlib import import_module as load\n\ndef fetch():\n    return load('lazy')\n"),
+        ("lazy.py", "item = 1\n"),
+    ], true);
+    for (from, to, line) in [
+        ("main.ts", "early.ts", None),
+        ("main.ts", "late.ts", Some(6)),
+        ("main.ts", "more.ts", Some(9)),
+        ("source.py", "lazy.py", Some(4)),
+    ] {
+        let import = edge(&rows, "IMPORTS", from, to)
+            .unwrap_or_else(|| panic!("lost {from} -> {to}: {rows:?}"));
+        let site = import
+            .evidence
+            .iter()
+            .find(|e| e.kind == "breakable_import");
+        assert_eq!(site.map(|e| e.start_line), line, "{import:?}");
+    }
+    absent(&rows, "IMPORTS", "main.ts", "local.ts");
+}
+
+#[test]
+fn breakable_inline_imports_use_real_statements_and_unshadowed_calls() {
+    let future = snapshot(
+        &[("source.py", "from __future__ import annotations\n")],
+        true,
+    );
+    assert_eq!(
+        imports(&future, "source.py"),
+        [
+            "external:import:__future__",
+            "external:import:__future__.annotations"
+        ]
+    );
+    let source = r#""""
+import doc
+from example import ghost
+"""
+from typing import TYPE_CHECKING as TC
+from importlib import import_module as load
+import importlib as lib
+def go(): import body; from sibling import item
+if TC: import guarded
+def shadow(load): return load("parameter")
+def shadow_module(lib): return lib.import_module("receiver")
+def shadow_builtin(__import__): return __import__("named")
+def import_local(): return lib.import_module("real")
+def local():
+    load("reassigned")
+    load = own_loader
+"#;
+    let mut files = vec![("source.py", source)];
+    for name in [
+        "body.py",
+        "sibling.py",
+        "guarded.py",
+        "real.py",
+        "doc.py",
+        "example.py",
+        "parameter.py",
+        "receiver.py",
+        "named.py",
+        "reassigned.py",
+    ] {
+        files.push((name, "item = 1\n"));
+    }
+    let rows = snapshot(&files, true);
+    for (to, line, reason) in [
+        ("body.py", 8, "function"),
+        ("sibling.py", 8, "function"),
+        ("guarded.py", 9, "TYPE_CHECKING"),
+        ("real.py", 13, "function"),
+    ] {
+        let import = edge(&rows, "IMPORTS", "source.py", to)
+            .unwrap_or_else(|| panic!("lost import to {to}"));
+        assert!(
+            import.evidence.iter().any(|e| e.kind == "breakable_import"
+                && e.start_line == line
+                && e.detail == reason),
+            "{import:?}"
+        );
+    }
+    for target in [
+        "doc.py",
+        "example.py",
+        "parameter.py",
+        "receiver.py",
+        "named.py",
+        "reassigned.py",
+    ] {
+        absent(&rows, "IMPORTS", "source.py", target);
+    }
+}
+
+#[test]
+fn breakable_component_scripts_and_module_loaders_keep_file_lines() {
+    let rows = snapshot(&[
+        ("first.svelte", "<script context=\"module\">\nexport function load() { return import('./part.js'); }\n</script>\n<script>\nconst f = () => import('./next.js');\n</script>"),
+        ("second.astro", "---\nconst g = () => import('./part.js');\n---\n"),
+        ("both.svelte", "<script context=\"module\">\nconst f = () => import('./part');\n</script>\n<script>\nimport './part.js';\n</script>"),
+        ("part.js", "export const p = 1;"), ("next.js", "export const q = 1;"),
+        ("index.php", "<?php\nfunction visit() { return require_once __DIR__ . '/page.php'; }\nclass Client { function get() { include 'other.php'; } }\nrequire 'other.php';"),
+        ("page.php", "<?php function run() {}"), ("other.php", "<?php function get() {}"),
+        ("read.lua", "local function read()\n    return require('root')\nend\nreturn read"),
+        ("root.lua", "return {}"),
+        ("main.sh", "read_item() {\n  source './helper.sh'\n}"),
+        ("helper.sh", "item() { echo item; }"),
+    ], true);
+    for (source, target, line) in [
+        ("first.svelte", "part.js", Some(2)),
+        ("first.svelte", "next.js", Some(5)),
+        ("second.astro", "part.js", Some(2)),
+        ("both.svelte", "part.js", None),
+        ("index.php", "page.php", Some(2)),
+        ("index.php", "other.php", None),
+        ("read.lua", "root.lua", Some(2)),
+        ("main.sh", "helper.sh", Some(2)),
+    ] {
+        let import = edge(&rows, "IMPORTS", source, target)
+            .unwrap_or_else(|| panic!("lost {source} -> {target}: {:?}", imports(&rows, source)));
+        let mark = import
+            .evidence
+            .iter()
+            .find(|e| e.kind == "breakable_import");
+        assert_eq!(
+            mark.map(|e| (e.detail.as_str(), e.start_line)),
+            line.map(|n| ("function", n)),
+            "{import:?}"
+        );
+    }
+}
+
 // The binding itself is delivered by trail #3459 (star imports bound
 // through `__all__`, or public names without it); this is the fixture.
 #[test]
@@ -982,16 +1312,19 @@ fn a_php_include_does_not_import_its_namespace() {
         ("other_fns.php", "<?php\nfunction helper() {}"),
     ];
     let rows = snapshot(&files, true);
-    assert!(
-        edge(&rows, "CALLS", "function:page", "vendor.php:function:work")
-            .is_none_or(|r| r.resolution != "import_resolved")
-    );
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:page",
+        "vendor.php:function:Vendor.work"
+    )
+    .is_none_or(|r| r.resolution != "import_resolved"));
     resolved(&rows, "CALLS", "function:page", "mine.php:function:own");
     resolved(
         &rows,
         "CALLS",
-        "function:handler",
-        "app_fns.php:function:helper",
+        "function:App.handler",
+        "app_fns.php:function:App.helper",
     );
 }
 
@@ -1279,8 +1612,18 @@ fn php_namespace_lookup_follows_transitive_includes() {
         ("app_fns.php", "<?php\nnamespace App;\nfunction work() {}"),
     ];
     let rows = snapshot(&files, true);
-    resolved(&rows, "CALLS", "function:page", "app_fns.php:function:work");
-    absent(&rows, "CALLS", "function:page", "global.php:function:work");
+    resolved(
+        &rows,
+        "CALLS",
+        "function:App.page",
+        "app_fns.php:function:App.work",
+    );
+    absent(
+        &rows,
+        "CALLS",
+        "function:App.page",
+        "global.php:function:work",
+    );
 }
 
 #[test]
@@ -1467,8 +1810,13 @@ fn shadowing_round_rust_php_js() {
         ],
         true,
     );
-    assert!(edge(&rows, "CALLS", "function:page", "a.php:function:work")
-        .is_none_or(|r| r.reason != "PHP function call resolved through included file"));
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:App.page",
+        "a.php:function:App.work"
+    )
+    .is_none_or(|r| r.reason != "PHP function call resolved through included file"));
     // A file's own `function require` is not the CommonJS loader.
     let main = "const { foo } = require('./lib');\nfunction run() { return foo(); }\nfunction require(p) { return mocks[p]; }";
     let rows = snapshot(
@@ -1587,10 +1935,13 @@ fn a_qualified_php_call_is_not_bound_to_an_included_namesake() {
         ],
         true,
     );
-    assert!(
-        edge(&rows, "CALLS", "function:page", "app.php:function:work")
-            .is_none_or(|r| r.reason != "PHP function call resolved through included file")
-    );
+    assert!(edge(
+        &rows,
+        "CALLS",
+        "function:App.page",
+        "app.php:function:App.work"
+    )
+    .is_none_or(|r| r.reason != "PHP function call resolved through included file"));
 }
 
 // The scope chain: every nearer declaration hides a `using static` member.
@@ -1794,4 +2145,537 @@ fn a_php_dir_concatenation_without_a_slash_links_no_file() {
     ];
     let rows = snapshot(&files, true);
     assert_eq!(imports(&rows, "app/index.php"), ["file:app/real.php"]);
+}
+
+// Check every spelling of a file pair: one unmarked edge cannot hide a
+// second, incorrectly marked one before the host coalesces the two.
+fn import_marker(rows: &[Relation], from: &str, to: &str, marker: Option<(&str, usize)>) {
+    let mut found = false;
+    for row in rows.iter().filter(|r| {
+        r.kind == "IMPORTS"
+            && r.from_id == format!("file:{from}")
+            && r.to_id == format!("file:{to}")
+    }) {
+        found = true;
+        let markers = row
+            .evidence
+            .iter()
+            .filter(|e| e.kind == "breakable_import")
+            .map(|e| (e.detail.as_str(), e.start_line))
+            .collect::<Vec<_>>();
+        assert_eq!(markers, marker.as_slice(), "{row:?}");
+    }
+    assert!(found, "lost {from} -> {to}: {:?}", imports(rows, from));
+}
+
+#[test]
+fn breakable_shell_imports_share_eager_targets_across_path_forms() {
+    let files = [
+        ("scripts/lib.sh", "ping() { :; }"),
+        (
+            "scripts/lazy.sh",
+            r#"here=$(dirname "$0")
+load() { source "$here/lib.sh"; }"#,
+        ),
+        (
+            "scripts/eager.sh",
+            r#"here=$(dirname "$0")
+load() { source "$here/lib.sh"; }
+source ./lib.sh"#,
+        ),
+        (
+            "scripts/reverse.sh",
+            r#"here=$(dirname "$0")
+load() { source ./lib.sh; }
+source "$here/lib.sh""#,
+        ),
+        (
+            "scripts/hidden.sh",
+            r#"here=$(dirname "$0")
+source() { :; }
+load() { source ./lib.sh; source "$here/lib.sh"; }"#,
+        ),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        let lib = "scripts/lib.sh";
+        import_marker(&rows, "scripts/lazy.sh", lib, Some(("function", 2)));
+        import_marker(&rows, "scripts/eager.sh", lib, None);
+        import_marker(&rows, "scripts/reverse.sh", lib, None);
+        assert!(imports(&rows, "scripts/hidden.sh").is_empty());
+    }
+}
+
+#[test]
+fn breakable_python_loaders_preserve_decorators_defaults_and_nested_calls() {
+    let files = [
+        (
+            "use.py",
+            r#"from importlib import import_module as load
+import importlib as lib
+@__import__("decorated").track
+class Top: pass
+@load("aliased").track
+class Other: pass
+def choose(default=__import__("early")):
+    import early
+    import decorated
+    @load("inside").track
+    class Nested: pass
+    return wrap(__import__("wrapped"))
+value = str(lib.import_module("outer"))
+def again(): import outer
+def shadow(__import__):
+    @__import__("masked").mark
+    class Local: pass
+def continued():
+    import os, \
+        continued_target
+"#,
+        ),
+        ("decorated.py", "import use"),
+        ("aliased.py", "import use"),
+        ("early.py", "import use"),
+        ("inside.py", "import use"),
+        ("wrapped.py", "import use"),
+        ("outer.py", "import use"),
+        ("masked.py", "import use"),
+        ("continued_target.py", "import use"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for to in ["decorated.py", "aliased.py", "early.py", "outer.py"] {
+            import_marker(&rows, "use.py", to, None);
+        }
+        for (to, line) in [
+            ("inside.py", 10),
+            ("wrapped.py", 12),
+            ("continued_target.py", 19),
+        ] {
+            resolved(&rows, "IMPORTS", "use.py", to);
+            if full {
+                import_marker(&rows, "use.py", to, Some(("function", line)));
+            }
+        }
+        absent(&rows, "IMPORTS", "use.py", "masked.py");
+    }
+}
+
+#[test]
+fn breakable_python_paths_use_the_complete_argument_and_lexical_value() {
+    let rows = snapshot(
+        &[
+            (
+                "paths.py",
+                r#"from importlib import import_module as read
+from typing import TYPE_CHECKING
+path = "prefix"
+def load(path):
+    read("prefix" + "_full")
+    __import__("prefix" "_adjacent")
+    __import__(path)
+    __import__("prefix" + unknown)
+if TYPE_CHECKING: read("prefix" + "_guarded")
+def local():
+    path = "prefix_local"
+    return read(path)
+"#,
+            ),
+            ("prefix.py", "import paths"),
+            ("prefix_full.py", "import paths"),
+            ("prefix_adjacent.py", "import paths"),
+            ("prefix_guarded.py", "import paths"),
+            ("prefix_local.py", "import paths"),
+        ],
+        true,
+    );
+    absent(&rows, "IMPORTS", "paths.py", "prefix.py");
+    for (to, reason, line) in [
+        ("prefix_full.py", "function", 5),
+        ("prefix_adjacent.py", "function", 6),
+        ("prefix_guarded.py", "TYPE_CHECKING", 9),
+        ("prefix_local.py", "function", 12),
+    ] {
+        import_marker(&rows, "paths.py", to, Some((reason, line)));
+    }
+}
+
+#[test]
+fn breakable_python_loaders_see_later_outer_bindings_only() {
+    let files = [
+        (
+            "use.py",
+            r#"def load(): return lib.import_module("late")
+def outer():
+    def nested(): return read(path)
+    from importlib import import_module as read
+    path = "captured"
+    return nested()
+def masked(lib): return lib.import_module("shadow")
+def local():
+    lib.import_module("shadow")
+    import importlib as lib
+import importlib as lib
+load()
+outer()
+"#,
+        ),
+        (
+            "eager.py",
+            "def f(x=lib.import_module('early')): pass\nimport importlib as lib",
+        ),
+        ("late.py", "import use"),
+        ("captured.py", "import use"),
+        ("shadow.py", "import use"),
+        ("early.py", "import eager"),
+    ];
+    // These are resolver rows, before the fast writer strips evidence.
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (to, line) in [("late.py", 1), ("captured.py", 3)] {
+            resolved(&rows, "IMPORTS", "use.py", to);
+            import_marker(&rows, "use.py", to, Some(("function", line)));
+        }
+        absent(&rows, "IMPORTS", "use.py", "shadow.py");
+        absent(&rows, "IMPORTS", "eager.py", "early.py");
+    }
+}
+
+#[test]
+fn breakable_guards_require_a_positive_unmodified_typing_flag() {
+    let rows = snapshot(
+        &[
+            (
+                "use.py",
+                r#"from typing import TYPE_CHECKING as tc
+import typing as hints
+if tc and ok: import first
+if ok and (hints.TYPE_CHECKING and ready): import second
+if tc or ok: import either
+if not tc: import negative
+hints.TYPE_CHECKING = True
+if hints.TYPE_CHECKING: import changed
+from typing import TYPE_CHECKING as later
+if later: import after
+if tc: import original
+"#,
+            ),
+            ("first.py", "import use"),
+            ("second.py", "import use"),
+            ("either.py", "import use"),
+            ("negative.py", "import use"),
+            ("changed.py", "import use"),
+            ("after.py", "import use"),
+            ("original.py", "import use"),
+        ],
+        true,
+    );
+    for (to, line) in [("first.py", 3), ("second.py", 4), ("original.py", 11)] {
+        import_marker(&rows, "use.py", to, Some(("TYPE_CHECKING", line)));
+    }
+    for to in ["either.py", "negative.py", "changed.py", "after.py"] {
+        import_marker(&rows, "use.py", to, None);
+    }
+}
+
+#[test]
+fn breakable_script_defaults_see_parameters_but_not_body_declarations() {
+    let files = [
+        (
+            "load.js",
+            r#"function load(x = require("./dep")) {
+    require("./hidden");
+    var require;
+}
+function masked(require, x = require("./hidden")) {}
+function outer() {
+    function inner(x = require("./hidden")) {}
+    var require;
+}
+"#,
+        ),
+        (
+            "read.ts",
+            r#"const path = "./dep";
+const read = (x: unknown = require(path)) => {
+    var path = "./hidden";
+    function require() {}
+};
+const masked = (x = require("./hidden"), require = other) => x;
+"#,
+        ),
+        ("dep.js", "require('./load'); require('./read');"),
+        ("hidden.js", "export const hidden = true;"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (from, line) in [("load.js", 1), ("read.ts", 2)] {
+            resolved(&rows, "IMPORTS", from, "dep.js");
+            absent(&rows, "IMPORTS", from, "hidden.js");
+            if full {
+                import_marker(&rows, from, "dep.js", Some(("function", line)));
+            }
+        }
+    }
+}
+
+#[test]
+fn breakable_script_loaders_distinguish_runtime_bindings_and_ambient_types() {
+    let files = [
+        ("ambient.ts","declare const require: (path: string) => unknown;\nconst get = () => require('./part');"),
+        ("factory.js",r#"import { createRequire as make } from "node:module";
+const require = make(import.meta.url);
+function load() { return require("./part"); }
+function local(require) { return require("./masked"); }
+"#),
+        ("fake.js", "function createRequire() {} const require = createRequire(); require('./masked');"),
+        ("local.js", "function require(x) { return x; } require('./masked');"),
+        ("part.js","export const ok = 1;"), ("masked.js","export const ok = 0;"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (from, line) in [("ambient.ts", 2), ("factory.js", 3)] {
+            resolved(&rows, "IMPORTS", from, "part.js");
+            if full {
+                import_marker(&rows, from, "part.js", Some(("function", line)));
+            }
+        }
+        for from in ["factory.js", "fake.js", "local.js"] {
+            absent(&rows, "IMPORTS", from, "masked.js");
+        }
+    }
+}
+
+#[test]
+fn breakable_script_loaders_verify_create_require_receivers() {
+    let files = [
+        (
+            "namespace.js",
+            r#"import * as Module from "node:module";
+const require = Module.createRequire(import.meta.url);
+require("./part");
+function read() { return require("./part"); }
+function shadow(Module) {
+    const require = Module.createRequire(import.meta.url);
+    return require("./masked");
+}"#,
+        ),
+        (
+            "default.ts",
+            r#"import Mod, { builtinModules } from "module";
+const require = Mod /* receiver */ .createRequire(import.meta.url);
+export const read = () => require("./part");"#,
+        ),
+        (
+            "alias.js",
+            r#"import { default as Kit } from "node:module";
+const require = Kit.createRequire(import.meta.url);
+require("./part");"#,
+        ),
+        (
+            "negative.ts",
+            r#"import * as Other from "./other";
+import Mod, { createRequire as make } from "module";
+import type * as Types from "node:module";
+import { type default as Alias } from "module";
+{ const require = Other.createRequire(import.meta.url); require("./masked"); }
+{ const require = Types.createRequire(import.meta.url); require("./masked"); }
+{ const require = Alias.createRequire(import.meta.url); require("./masked"); }
+{ const require = Mod.other(import.meta.url); require("./masked"); }
+{ const require = make.createRequire(import.meta.url); require("./masked"); }
+{ const require = Mod(import.meta.url); require("./masked"); }
+{ const Mod = local; const require = Mod.createRequire(import.meta.url); require("./masked"); }"#,
+        ),
+        (
+            "part.js",
+            "import './namespace'; import './default'; import './alias';",
+        ),
+        ("masked.js", "import './negative'; import './namespace';"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (from, marker) in [
+            ("namespace.js", None),
+            ("default.ts", Some(("function", 3))),
+            ("alias.js", None),
+        ] {
+            resolved(&rows, "IMPORTS", "part.js", from);
+            import_marker(&rows, from, "part.js", marker);
+        }
+        for from in ["namespace.js", "negative.ts"] {
+            resolved(&rows, "IMPORTS", "masked.js", from);
+            absent(&rows, "IMPORTS", from, "masked.js");
+        }
+    }
+}
+
+#[test]
+fn breakable_script_loaders_see_later_outer_bindings_only() {
+    let files = [
+        (
+            "use.js",
+            r#"const load = () => import(path);
+function outer() {
+    const nested = () => require(local);
+    const local = "./captured";
+    return nested();
+}
+const masked = (other) => import(other);
+function local() { import(other); const other = "./local"; }
+const path = "./late", other = "./shadow";
+load();
+outer();
+"#,
+        ),
+        (
+            "factory.ts",
+            r#"import { createRequire as make } from "node:module";
+const load = () => require("./late");
+const require = make(import.meta.url);
+const changed = () => import(path);
+let path = "./shadow";
+path = unknown();
+"#,
+        ),
+        (
+            "eager.js",
+            "const get = () => import(p); const p = q; import(q); const q = './early';",
+        ),
+        ("late.js", "import './use';"),
+        ("captured.js", "import './use';"),
+        ("shadow.js", "import './use';"),
+        ("local.js", "import './use';"),
+        ("early.js", "import './eager';"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (from, to, line) in [
+            ("use.js", "late.js", 1),
+            ("use.js", "captured.js", 3),
+            ("factory.ts", "late.js", 2),
+        ] {
+            resolved(&rows, "IMPORTS", from, to);
+            import_marker(&rows, from, to, Some(("function", line)));
+        }
+        absent(&rows, "IMPORTS", "factory.ts", "shadow.js");
+        absent(&rows, "IMPORTS", "eager.js", "early.js");
+        for to in ["shadow.js", "local.js"] {
+            absent(&rows, "IMPORTS", "use.js", to);
+        }
+    }
+}
+
+#[test]
+fn breakable_script_imports_follow_known_assignments() {
+    let files = [
+        ("start.js", "let target; target = './dep'; import(target);"),
+        ("dep.js", "import './start';"),
+        (
+            "use.ts",
+            r#"const base = './local';
+let target = './wrong';
+function load() {
+    let target: string;
+    target = base;
+    return import(target);
+}
+target = './dep';
+{ let target; target = './wrong'; }
+for (let target of paths) { target = './wrong'; }
+require(target);
+let shared;
+function setAndLoad() { shared = './inside'; return import(shared); }
+let once; once = './stable';
+const lazy = () => import(once);
+let prefix = './'; prefix = prefix + 'joined'; import(prefix);
+"#,
+        ),
+        ("local.ts", "import './use';"),
+        ("inside.ts", "import './use';"),
+        ("stable.ts", "import './use';"),
+        ("joined.ts", "import './use';"),
+        ("wrong.ts", "import './use';"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (from, to) in [
+            ("start.js", "dep.js"),
+            ("dep.js", "start.js"),
+            ("use.ts", "dep.js"),
+            ("use.ts", "joined.ts"),
+        ] {
+            resolved(&rows, "IMPORTS", from, to);
+            import_marker(&rows, from, to, None);
+        }
+        import_marker(&rows, "use.ts", "local.ts", Some(("function", 6)));
+        import_marker(&rows, "use.ts", "inside.ts", Some(("function", 13)));
+        import_marker(&rows, "use.ts", "stable.ts", Some(("function", 15)));
+        absent(&rows, "IMPORTS", "use.ts", "wrong.ts");
+    }
+}
+
+#[test]
+fn breakable_script_imports_reject_uncertain_writes() {
+    let files = [
+        (
+            "use.js",
+            r#"let a; if (flag) a = './wrong'; import(a);
+let b; b = './wrong'; b = choose(); import(b);
+let c; c = './wrong'; c += suffix; import(c);
+let d; d = './wrong'; if (flag) d = choose(); import(d);
+let e; e = './wrong'; function change() { e = choose(); } import(e);
+let f; f = './wrong'; const load = () => import(f); f = choose();
+let g; g = './wrong'; [g] = values; import(g);
+let h; h = './wrong'; h++; import(h);
+let i; import(i); i = './wrong';
+let j; flag && (j = './wrong'); import(j);
+let k; k = './wrong'; k = './right'; import(k); k = choose();
+let l; l = './wrong'; for (l of paths) {} import(l);
+let m; if (flag) { m = './wrong'; } import(m);
+let n; n = './wrong'; ({path: n} = data); import(n);
+let p; p = './wrong'; const nested = () => import(p); function update() { p = other; }
+function shadow() { let require; require = custom; require('./wrong'); }
+"#,
+        ),
+        ("wrong.js", "import './use';"),
+        ("right.js", "import './use';"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        absent(&rows, "IMPORTS", "use.js", "wrong.js");
+        import_marker(&rows, "use.js", "right.js", None);
+    }
+}
+
+#[test]
+fn breakable_script_loaders_use_parsed_arguments_and_visible_paths() {
+    let rows = snapshot(
+        &[
+            (
+                "use.js",
+                r#"// const commented = './wrong.js';
+const path = './wrong.js';
+const later = () => import('./early');
+require /* eager */ ('./early.js');
+const next = () => require('./other');
+require('./other.js' /* eager */);
+const load = () => require/* delayed */('./real');
+function masked(path) { import(path); import(commented); }
+function nested() { const path = './right.js'; return import(path); }
+"#,
+            ),
+            ("wrong.js", "import './use.js'"),
+            ("early.js", "import './use.js'"),
+            ("other.js", "import './use.js'"),
+            ("real.js", "import './use.js'"),
+            ("right.js", "import './use.js'"),
+        ],
+        true,
+    );
+    absent(&rows, "IMPORTS", "use.js", "wrong.js");
+    for to in ["early.js", "other.js"] {
+        import_marker(&rows, "use.js", to, None);
+    }
+    import_marker(&rows, "use.js", "real.js", Some(("function", 7)));
+    import_marker(&rows, "use.js", "right.js", Some(("function", 9)));
 }

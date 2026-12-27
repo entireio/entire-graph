@@ -1,0 +1,2 @@
+A C function prototype in an Objective-C header produces no file call
+- file:ToolEvent.h -> Objective-C:ToolEvent.m:function:helper_c

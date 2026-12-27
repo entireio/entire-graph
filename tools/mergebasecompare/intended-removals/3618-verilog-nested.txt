@@ -1,0 +1,1 @@
+cases/systemverilog-nested fast,full relation CONSTRUCTS SystemVerilog:a.sv:module:Outer -> SystemVerilog:a.sv:module:Leaf # Outer instantiates its nested Outer.Leaf. Only Global instantiates the top-level Leaf.

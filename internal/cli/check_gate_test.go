@@ -18,6 +18,9 @@ type miseTask struct {
 	Run     any               `toml:"run"`
 }
 
+// loadMiseTasks builds the full-gate fixture for TestCheckRunsTheGoTestsCIRunsAndNoMore
+// and TestFullRaceSuiteStaysOptIn. Both use the original gate name "check".
+// test_go_test_tiers.py checks the local gate against the unmodified task table.
 func loadMiseTasks(t *testing.T) map[string]miseTask {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "mise.toml"))
@@ -30,6 +33,11 @@ func loadMiseTasks(t *testing.T) map[string]miseTask {
 	if err := toml.Unmarshal(raw, &cfg); err != nil {
 		t.Fatalf("parse mise.toml: %v", err)
 	}
+	if cfg.Tasks == nil {
+		t.Fatal("mise.toml has no tasks")
+	}
+	// Keep the real check:full task and all its transitive dependencies intact.
+	cfg.Tasks["check"] = miseTask{Depends: []string{"check:full"}}
 	return cfg.Tasks
 }
 
@@ -151,7 +159,7 @@ func workflowGoTestProblems(workflow string, tests []ciGoTest) []string {
 	return problems
 }
 
-// TestCheckRunsTheGoTestsCIRunsAndNoMore pins `mise run check` to the Go test
+// TestCheckRunsTheGoTestsCIRunsAndNoMore pins `check:full` to the Go test
 // steps CI runs. The full suite under -race outlasts the 30-minute package
 // limit on an 8-core machine, so it must stay the opt-in `test:race` task and
 // out of the gate.

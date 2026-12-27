@@ -6,7 +6,7 @@ This comparison checks the other direction mechanically: every symbol and
 relation that the change's merge base records on the fixture corpus must still
 be recorded at the head, unless the change says it means to remove it.
 
-It runs on every pull request as the `merge-base compare` workflow
+It runs on pull requests ready for review as the `merge-base compare` workflow
 (`.github/workflows/merge-base-compare.yml`) and locally as
 
     mise run compare:merge-base            # against origin/main
@@ -18,9 +18,8 @@ It runs on every pull request as the `merge-base compare` workflow
    commits (the `entire-graph` host and its `standalone-graph` companion). CI
    takes the merge base from the pull request's own commits and builds it in
    the run; no baseline build or record set comes from anywhere else. The
-   local task keeps each merge-base build under its cache directory
-   (`~/.cache/entire-graph-merge-base-compare`, or `ENTIRE_GRAPH_COMPARE_CACHE`),
-   keyed by commit. The fixtures go to a scratch directory in the system
+   local task [caches completed merge-base builds](#local-build-cache) by
+   commit. The fixtures go to a scratch directory in the system
    temporary directory. The comparison runs on Linux and macOS and refuses,
    with one message before any fixture is written, on Windows or when that
    directory lies inside a Git repository (set `TMPDIR` or pass `--work`
@@ -35,7 +34,7 @@ It runs on every pull request as the `merge-base compare` workflow
    of two builds on one input, and fixtures the base branch added or changed
    after the merge base are not read. In CI only the comparison tool and
    `ci-inputs.sh`, which checks out each commit's corpus and reads its
-   intended-removals list, come from the commit the workflow runs on (the
+   intended-removals lists, come from the commit the workflow runs on (the
    pull request merged into its base), so a head that predates the tool is
    compared too. A fixture is read from a plain directory, or committed to a new
    repository when its committed tree differs from the plain directory
@@ -63,26 +62,61 @@ records added, removed and changed by language and record type (the relation
 type for relations), lists every blocking removal, every removal accepted with
 its reason, and the other differences, each difference in one list only.
 
-The comparison runs on Linux and macOS, with the system temporary directory
-outside every Git repository. Otherwise the tool refuses with one message
-before any fixture is written; the local task has already built both trees
-by then. On Windows the step that writes each fixture to disk cannot create
-some of the corpus's file names.
+The comparison runs on Linux and macOS. On Windows the local task stops
+before fetching or building either tree and prints one message explaining
+that some fixture file names cannot be created. The system temporary
+directory must also be outside every Git repository. The comparison tool
+checks this after both builds and before writing any fixture.
+
+## Local build cache
+
+The merge base, the working tree and ordinary Rust builds use separate Cargo
+target and intermediate directories, even when the shell or Cargo configuration
+sets paths for them. Sharing either directory can make Cargo reuse the other
+tree's code when a source file has an older timestamp.
+
+The cache defaults to `$XDG_CACHE_HOME/entire-graph-merge-base-compare`
+(usually `~/.cache/entire-graph-merge-base-compare`). Set
+`ENTIRE_GRAPH_COMPARE_CACHE` or pass `--cache-dir` to choose another location.
+
+The first run for a commit builds the baseline in a temporary directory.
+The first concurrent builder to finish publishes the source and binaries
+in `v2/<commit>` with one rename. Other runs reuse that complete copy.
+
+Each checkout keeps its own Cargo directories under `v2/worktrees/`, keyed by
+the checkout path. Every run asks Cargo to build the working tree. If the
+Rust sources or local build script inputs changed, the task cleans just
+`standalone-graph` so even backdated edits take effect. Cargo can reuse its
+compiled dependencies. Comparisons in the same checkout take turns until
+each has copied its companion into a private directory.
+
+Older `<commit>/` entries may contain a companion from the wrong tree.
+The task ignores them and leaves them in place. They can be removed when
+no older version of the task is using them.
+
+Run `mise run test:merge-base-compare` to check isolation and dependency reuse
+with a small offline Rust crate and concurrent publication with simulated builds.
 
 ## Intended removals
 
-A change that means to remove a record lists it in
-[`intended-removals.txt`](intended-removals.txt), one line per record, copied
-from the summary's list of removals and followed by the reason:
+A change that means to remove a record lists it in a file of its own under
+[`intended-removals/`](intended-removals), named
+`<trail or pull request number>-<name>.txt`, one line per record, copied from
+the summary's list of removals and followed by the reason:
 
     corpus/case-0001 fast,full relation CALLS Python:m.py:function:a -> Python:m.py:function:b # resolved through a dynamic table, never right
 
 The second field is a comma-separated list of profiles, or `*` for all three.
 A token that contains a space, `"`, `#` or `\` is written Go-quoted, as the
-summary prints it. Only lines the change adds count: lines already present at
-the merge base were added by earlier changes and accept nothing, so the file
-can be cleared whenever it grows. A line that matches no removal is reported
-as a warning.
+summary prints it. Lines starting with `#` and blank lines are ignored. Every
+`*.txt` file of the directory is read; because each change adds its own file,
+two changes never edit the same one and merge without conflict. Only lines
+the change adds count: lines already present at the merge base, in whichever
+file, were added by earlier changes and accept nothing, so the files can be
+deleted whenever they pile up. A line that matches no removal is reported as
+a warning, with its file and line. A merge base from before the directory
+existed holds the single list `intended-removals.txt` instead, which is read
+the same way.
 
 ## Shards and run time
 
@@ -97,4 +131,4 @@ the companion cache that the test workflow fills on `main`.
 
 0 nothing blocks; 1 an unlisted symbol or relation was removed; 2 the
 comparison could not run (a build failed its probe, a shard is missing, the
-intended-removals file does not parse).
+file of intended removals does not parse).

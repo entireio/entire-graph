@@ -1,0 +1,16 @@
+A TypeScript invoke of the desktop bridge package calls the Rust command function of that literal name, a renamed command under its literal new name only; a computed name, a name two commands share, a plain Rust function and an invoke imported from elsewhere bind nothing
++ TypeScript:src/app.ts:function:greetUser -> Rust:src-tauri/src/main.rs:function:greet exact
++ TypeScript:src/app.ts:function:saveFile -> Rust:src-tauri/src/main.rs:function:write_file exact
+- TypeScript:src/app.ts:function:byOriginalName -> Rust:src-tauri/src/main.rs:function:write_file
+- TypeScript:src/app.ts:function:computedName -> Rust:src-tauri/src/main.rs:function:greet
+- TypeScript:src/app.ts:function:ambiguousName -> Rust:src-tauri/src/main.rs:function:duplicate
+- TypeScript:src/app.ts:function:ambiguousName -> Rust:src-tauri/src/files.rs:function:duplicate
+- TypeScript:src/app.ts:function:notACommand -> Rust:src-tauri/src/main.rs:function:helper
+- TypeScript:src/local.ts:function:localInvoke -> Rust:src-tauri/src/main.rs:function:greet
+- TypeScript:src/store.ts:function:readStore -> Rust:plugins/store/src/lib.rs:function:read_store
++ file:src/store.ts -> Rust:src-tauri/src/main.rs:function:greet exact
++ TypeScript:src/oneline.ts:function:second -> Rust:app/src/main.rs:function:open_app exact
+- TypeScript:src/oneline.ts:function:first -> Rust:app/src/main.rs:function:open_app
+- TypeScript:src/plugins.ts:function:viaGrouped -> Rust:grouped/src/lib.rs:function:grouped_cmd
+- TypeScript:src/plugins.ts:function:viaRenamed -> Rust:renamed/src/lib.rs:function:renamed_cmd
+- TypeScript:src/plugins.ts:function:viaGlob -> Rust:glob/src/lib.rs:function:glob_cmd

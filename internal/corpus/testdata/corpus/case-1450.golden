@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=22 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=27 partial_failures=0 completeness=ok
 languages Python=semantic
 file "src/notify.py" Python
 file "tests/test_notify.py" Python
@@ -35,4 +35,9 @@ DEFINES file:tests/test_notify.py -> Python:tests/test_notify.py:function:test_s
 IMPORTS file:src/notify.py -> external:import:datetime name_only 0.8 external/external
 IMPORTS file:src/notify.py -> external:import:datetime.timedelta name_only 0.8 external/external
 IMPORTS file:tests/test_notify.py -> file:src/notify.py import_resolved 0.88 module/file
-records sha256 f8d0c8b3f5b9db012dd0c24f1021d282a546e9400326864577ba8e3f2d0da7b8
+TESTS Python:tests/test_notify.py:function:test_fire_date_computed_for_cycle_day -> Python:src/notify.py:function:compute_fire_date import_resolved 0.8 module/symbol
+TESTS Python:tests/test_notify.py:function:test_notification_cycle_day_bad_hour -> Python:src/notify.py:function:compute_fire_date import_resolved 0.8 module/symbol
+TESTS Python:tests/test_notify.py:function:test_schedule_notification_cycle_day_default -> Python:src/notify.py:function:schedule_default_cycle_day_notification import_resolved 0.8 module/symbol
+TESTS Python:tests/test_notify.py:function:test_schedule_notification_fire_date_next_day -> Python:src/notify.py:function:compute_fire_date import_resolved 0.8 module/symbol
+TESTS Python:tests/test_notify.py:function:test_schedule_notification_for_cycle_day_fire_date -> Python:src/notify.py:function:schedule_notification_for_cycle_day import_resolved 0.8 module/symbol
+records sha256 49073e59b74f4cee26bdf7c19d16f766433b87df3a70ea88cad05cd7a8a52103

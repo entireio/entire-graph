@@ -1,0 +1,136 @@
+stats files=37 parsed=37 symbols=26 relations=66 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "base.json" JSON
+file "common.cts" TypeScript
+file "dual.ts" TypeScript
+file "main.ts" TypeScript
+file "node/esm/main.ts" TypeScript
+file "node/esm/package.json" JSON
+file "node/main.ts" TypeScript
+file "node/package.json" JSON
+file "node/tsconfig.json" JSON
+file "package.json" JSON
+file "packages/debug/main.ts" TypeScript
+file "packages/debug/tsconfig.json" JSON
+file "packages/inherited/main.ts" TypeScript
+file "packages/inherited/tsconfig.json" JSON
+file "packages/lib/debug.ts" TypeScript
+file "packages/lib/dist.ts" TypeScript
+file "packages/lib/package.json" JSON
+file "packages/lib/run.cts" TypeScript
+file "packages/lib/src.ts" TypeScript
+file "packages/web/dist.ts" TypeScript
+file "packages/web/package.json" JSON
+file "packages/web/paths/direct.ts" TypeScript
+file "packages/web/paths/private.ts" TypeScript
+file "packages/web/paths/tsconfig.json" JSON
+file "packages/web/plain/blocked.ts" TypeScript
+file "packages/web/plain/only.ts" TypeScript
+file "packages/web/plain/private.ts" TypeScript
+file "packages/web/plain/tsconfig.json" JSON
+file "packages/web/src.ts" TypeScript
+file "packages/web/src/blocked.ts" TypeScript
+file "packages/web/src/main.ts" TypeScript
+file "packages/web/src/only.ts" TypeScript
+file "packages/web/src/private.ts" TypeScript
+file "packages/web/src/via.ts" TypeScript
+file "packages/web/tsconfig.json" JSON
+file "tsconfig.json" JSON
+file "typed.ts" TypeScript
+external external:import:#blocked import "#blocked"
+external external:import:#only import "#only"
+external external:symbol:#blocked.local symbol "#blocked.local"
+external external:symbol:#only.local symbol "#only.local"
+symbol TypeScript:common.cts:function:common 2-2 "function common()"
+symbol TypeScript:dual.ts:function:useImport 3-3 "function useImport()"
+symbol TypeScript:dual.ts:function:useRequire 4-4 "function useRequire()"
+symbol TypeScript:main.ts:function:outside 2-2 "function outside()"
+symbol TypeScript:node/esm/main.ts:function:fromModule 2-2 "function fromModule()"
+symbol TypeScript:node/esm/main.ts:function:fromLocal 3-3 "function fromLocal()"
+symbol TypeScript:node/main.ts:function:fromCommon 2-2 "function fromCommon()"
+symbol TypeScript:packages/debug/main.ts:function:debug 2-2 "function debug()"
+symbol TypeScript:packages/inherited/main.ts:function:inherited 2-2 "function inherited()"
+symbol TypeScript:packages/lib/debug.ts:function:run 1-1 "function run()"
+symbol TypeScript:packages/lib/dist.ts:function:run 1-1 "function run()"
+symbol TypeScript:packages/lib/run.cts:function:run 1-1 "function run()"
+symbol TypeScript:packages/lib/src.ts:function:run 1-1 "function run()"
+symbol TypeScript:packages/web/dist.ts:function:local 1-1 "function local()"
+symbol TypeScript:packages/web/paths/direct.ts:function:mappedPackage 2-2 "function mappedPackage()"
+symbol TypeScript:packages/web/paths/private.ts:function:mappedPrivate 2-2 "function mappedPrivate()"
+symbol TypeScript:packages/web/plain/blocked.ts:function:allowed 2-2 "function allowed()"
+symbol TypeScript:packages/web/plain/only.ts:function:disabled 2-2 "function disabled()"
+symbol TypeScript:packages/web/plain/private.ts:function:cleared 2-2 "function cleared()"
+symbol TypeScript:packages/web/src.ts:function:local 1-1 "function local()"
+symbol TypeScript:packages/web/src/blocked.ts:function:blocked 2-2 "function blocked()"
+symbol TypeScript:packages/web/src/main.ts:function:web 2-2 "function web()"
+symbol TypeScript:packages/web/src/only.ts:function:enabled 2-2 "function enabled()"
+symbol TypeScript:packages/web/src/private.ts:function:active 2-2 "function active()"
+symbol TypeScript:packages/web/src/via.ts:function:via 2-2 "function via()"
+symbol TypeScript:typed.ts:function:typed 2-2 "function typed()"
+CALLS TypeScript:common.cts:function:common -> TypeScript:packages/lib/run.cts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:dual.ts:function:useImport -> TypeScript:packages/lib/dist.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:dual.ts:function:useRequire -> TypeScript:packages/lib/run.cts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:function:outside -> TypeScript:packages/lib/dist.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:node/esm/main.ts:function:fromLocal -> TypeScript:packages/lib/run.cts:function:run import_resolved 0.84 module/symbol
+CALLS TypeScript:node/esm/main.ts:function:fromModule -> TypeScript:packages/lib/dist.ts:function:run import_resolved 0.84 module/symbol
+CALLS TypeScript:node/main.ts:function:fromCommon -> TypeScript:packages/lib/run.cts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/debug/main.ts:function:debug -> TypeScript:packages/lib/debug.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/inherited/main.ts:function:inherited -> TypeScript:packages/lib/src.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/paths/direct.ts:function:mappedPackage -> TypeScript:packages/lib/dist.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/paths/private.ts:function:mappedPrivate -> TypeScript:packages/web/src.ts:function:local import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/plain/blocked.ts:function:allowed -> TypeScript:packages/web/dist.ts:function:local import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/plain/only.ts:function:disabled -> external:symbol:#only.local import_external 0.78 external/external
+CALLS TypeScript:packages/web/plain/private.ts:function:cleared -> TypeScript:packages/web/dist.ts:function:local import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/src/blocked.ts:function:blocked -> external:symbol:#blocked.local import_external 0.78 external/external
+CALLS TypeScript:packages/web/src/main.ts:function:web -> TypeScript:packages/lib/src.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/src/only.ts:function:enabled -> TypeScript:packages/web/src.ts:function:local import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/src/private.ts:function:active -> TypeScript:packages/web/src.ts:function:local import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/src/via.ts:function:via -> TypeScript:packages/lib/src.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:typed.ts:function:typed -> TypeScript:packages/lib/src.ts:function:run import_resolved 0.86 module/symbol
+DEFINES file:common.cts -> TypeScript:common.cts:function:common exact 1 file/symbol
+DEFINES file:dual.ts -> TypeScript:dual.ts:function:useImport exact 1 file/symbol
+DEFINES file:dual.ts -> TypeScript:dual.ts:function:useRequire exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:outside exact 1 file/symbol
+DEFINES file:node/esm/main.ts -> TypeScript:node/esm/main.ts:function:fromLocal exact 1 file/symbol
+DEFINES file:node/esm/main.ts -> TypeScript:node/esm/main.ts:function:fromModule exact 1 file/symbol
+DEFINES file:node/main.ts -> TypeScript:node/main.ts:function:fromCommon exact 1 file/symbol
+DEFINES file:packages/debug/main.ts -> TypeScript:packages/debug/main.ts:function:debug exact 1 file/symbol
+DEFINES file:packages/inherited/main.ts -> TypeScript:packages/inherited/main.ts:function:inherited exact 1 file/symbol
+DEFINES file:packages/lib/debug.ts -> TypeScript:packages/lib/debug.ts:function:run exact 1 file/symbol
+DEFINES file:packages/lib/dist.ts -> TypeScript:packages/lib/dist.ts:function:run exact 1 file/symbol
+DEFINES file:packages/lib/run.cts -> TypeScript:packages/lib/run.cts:function:run exact 1 file/symbol
+DEFINES file:packages/lib/src.ts -> TypeScript:packages/lib/src.ts:function:run exact 1 file/symbol
+DEFINES file:packages/web/dist.ts -> TypeScript:packages/web/dist.ts:function:local exact 1 file/symbol
+DEFINES file:packages/web/paths/direct.ts -> TypeScript:packages/web/paths/direct.ts:function:mappedPackage exact 1 file/symbol
+DEFINES file:packages/web/paths/private.ts -> TypeScript:packages/web/paths/private.ts:function:mappedPrivate exact 1 file/symbol
+DEFINES file:packages/web/plain/blocked.ts -> TypeScript:packages/web/plain/blocked.ts:function:allowed exact 1 file/symbol
+DEFINES file:packages/web/plain/only.ts -> TypeScript:packages/web/plain/only.ts:function:disabled exact 1 file/symbol
+DEFINES file:packages/web/plain/private.ts -> TypeScript:packages/web/plain/private.ts:function:cleared exact 1 file/symbol
+DEFINES file:packages/web/src.ts -> TypeScript:packages/web/src.ts:function:local exact 1 file/symbol
+DEFINES file:packages/web/src/blocked.ts -> TypeScript:packages/web/src/blocked.ts:function:blocked exact 1 file/symbol
+DEFINES file:packages/web/src/main.ts -> TypeScript:packages/web/src/main.ts:function:web exact 1 file/symbol
+DEFINES file:packages/web/src/only.ts -> TypeScript:packages/web/src/only.ts:function:enabled exact 1 file/symbol
+DEFINES file:packages/web/src/private.ts -> TypeScript:packages/web/src/private.ts:function:active exact 1 file/symbol
+DEFINES file:packages/web/src/via.ts -> TypeScript:packages/web/src/via.ts:function:via exact 1 file/symbol
+DEFINES file:typed.ts -> TypeScript:typed.ts:function:typed exact 1 file/symbol
+IMPORTS file:common.cts -> file:packages/lib/run.cts import_resolved 0.91 module/file
+IMPORTS file:dual.ts -> file:packages/lib/dist.ts import_resolved 0.91 module/file
+IMPORTS file:dual.ts -> file:packages/lib/run.cts import_resolved 0.91 module/file
+IMPORTS file:main.ts -> file:packages/lib/dist.ts import_resolved 0.91 module/file
+IMPORTS file:node/esm/main.ts -> file:packages/lib/dist.ts import_resolved 0.91 module/file
+IMPORTS file:node/esm/main.ts -> file:packages/lib/run.cts import_resolved 0.91 module/file
+IMPORTS file:node/main.ts -> file:packages/lib/run.cts import_resolved 0.91 module/file
+IMPORTS file:packages/debug/main.ts -> file:packages/lib/debug.ts import_resolved 0.91 module/file
+IMPORTS file:packages/inherited/main.ts -> file:packages/lib/src.ts import_resolved 0.91 module/file
+IMPORTS file:packages/web/paths/direct.ts -> file:packages/lib/dist.ts import_resolved 0.9 module/file
+IMPORTS file:packages/web/paths/private.ts -> file:packages/web/src.ts import_resolved 0.9 module/file
+IMPORTS file:packages/web/plain/blocked.ts -> file:packages/web/dist.ts import_resolved 0.91 module/file
+IMPORTS file:packages/web/plain/only.ts -> external:import:#only name_only 0.8 external/external
+IMPORTS file:packages/web/plain/private.ts -> file:packages/web/dist.ts import_resolved 0.91 module/file
+IMPORTS file:packages/web/src/blocked.ts -> external:import:#blocked name_only 0.8 external/external
+IMPORTS file:packages/web/src/main.ts -> file:packages/lib/src.ts import_resolved 0.91 module/file
+IMPORTS file:packages/web/src/only.ts -> file:packages/web/src.ts import_resolved 0.91 module/file
+IMPORTS file:packages/web/src/private.ts -> file:packages/web/src.ts import_resolved 0.91 module/file
+IMPORTS file:packages/web/src/via.ts -> file:packages/lib/src.ts import_resolved 0.91 module/file
+IMPORTS file:typed.ts -> file:packages/lib/src.ts import_resolved 0.91 module/file
+records sha256 2e2651ba289806667c8bb0e9a9f349ef070caa2c14c1197645465fed6e7894b5

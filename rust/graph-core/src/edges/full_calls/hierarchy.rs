@@ -187,8 +187,8 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
     out
 }
 impl<'a> Index<'a> {
-    // Namespace transitions use source offsets because C++ free-function
-    // symbols have unqualified names, including in reopened namespaces.
+    // Extern variables can be outside any recorded declaration. Use their
+    // source offsets to distinguish reopened C++ namespace blocks.
     pub(super) fn cpp_namespace(&self, path: &str, offset: usize) -> &str {
         let Some(scopes) = self.cpp_namespaces.get(path) else {
             return "";
@@ -347,6 +347,11 @@ impl<'a> Index<'a> {
                     .declared
                     .collect(file, type_imports, inv.scope_timeout.as_ref(), failures);
             }
+            if file.language == "Ruby" && !file.skip {
+                index
+                    .ruby
+                    .collect(file, inv.scope_timeout.as_ref(), failures);
+            }
             if file.language == "Swift" && !file.skip {
                 let (props, cases) = receivers::swift_annotations(file);
                 index.properties.insert(&file.path, props);
@@ -409,6 +414,8 @@ impl<'a> Index<'a> {
                 }
             }
         }
+        let ruby_files = inv.files.iter().filter(|f| f.language == "Ruby");
+        index.ruby.finish(ruby_files, failures);
         vue.merge(&mut index.methods);
         for file in files {
             if file.language == "Vue" {

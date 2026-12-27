@@ -1,0 +1,6 @@
+TypeScript resolves generator calls and equivalent import-equals and namespace calls.
++ TypeScript:src/gen.ts:function:useGen -> TypeScript:src/gen.ts:function:gen
++ IMPORTS file:src/req.ts -> file:src/m.ts import_resolved
++ TypeScript:src/req.ts:function:r -> TypeScript:src/m.ts:function:mfn import_resolved
++ IMPORTS file:src/esm.ts -> file:src/m.ts import_resolved
++ TypeScript:src/esm.ts:function:r2 -> TypeScript:src/m.ts:function:mfn import_resolved

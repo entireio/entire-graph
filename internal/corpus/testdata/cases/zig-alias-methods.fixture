@@ -1,0 +1,57 @@
+fixture-archive v1
+file "control.go" 100
+package control
+
+type Lexer struct{}
+
+func (l *Lexer) Close() {}
+
+func use(l *Lexer) {
+	l.Close()
+}
+
+file "lexer.zig" 849
+const ext = @import("ext");
+const Impl = struct {
+    pub fn cleanup(self: *Lexer) void {
+        _ = self;
+    }
+    pub fn release(self: *Buffer) void {
+        _ = self;
+    }
+};
+pub const Lexer = struct {
+    pub const deinit = Impl.cleanup;
+    pub const close = deinit;
+    pub const drop = ext.drop;
+    pub const lost = missing.lost;
+    pub const kind = Buffer;
+    pub fn reset(self: *Lexer) void {
+        self.deinit();
+    }
+};
+pub const Buffer = struct {
+    pub const deinit = Impl.release;
+};
+fn drop() void {}
+fn lost() void {}
+fn kind() void {}
+fn viaAlias(l: *Lexer) void {
+    l.deinit();
+}
+fn viaChain(l: *Lexer) void {
+    l.close();
+}
+fn viaPackage(l: *Lexer) void {
+    l.drop();
+}
+fn viaMissing(l: *Lexer) void {
+    l.lost();
+}
+fn viaType(l: *Lexer) void {
+    l.kind();
+}
+fn viaBuffer(b: *Buffer) void {
+    b.deinit();
+}
+

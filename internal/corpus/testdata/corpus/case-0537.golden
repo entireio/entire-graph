@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=7 relations=12 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=7 relations=14 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Aaa.cs" C#
 file "Holder.cs" C#
@@ -10,6 +10,8 @@ symbol C#:Holder.cs:class:Job 3-6 "public class Job" in C#:Holder.cs:class:Engin
 symbol C#:Holder.cs:method:Job.Run 4-5 "public void Run()" qualified "Job.Run" in C#:Holder.cs:class:Job
 symbol C#:U.cs:class:U 3-8 "public class U"
 symbol C#:U.cs:method:U.Go 4-7 "public void Go()" qualified "U.Go" in C#:U.cs:class:U
+CALLS C#:U.cs:method:U.Go -> C#:Holder.cs:method:Job.Run type_inferred 0.85 module/symbol
+CONSTRUCTS C#:U.cs:method:U.Go -> C#:Holder.cs:class:Job import_resolved 0.86 module/symbol
 CONTAINS C#:Aaa.cs:class:Job -> C#:Aaa.cs:method:Job.Run exact 1 file/symbol
 CONTAINS C#:Holder.cs:class:Engine -> C#:Holder.cs:class:Job exact 1 file/symbol
 CONTAINS C#:Holder.cs:class:Job -> C#:Holder.cs:method:Job.Run exact 1 file/symbol
@@ -22,4 +24,4 @@ DEFINES file:Holder.cs -> C#:Holder.cs:method:Job.Run exact 1 file/symbol
 DEFINES file:U.cs -> C#:U.cs:class:U exact 1 file/symbol
 DEFINES file:U.cs -> C#:U.cs:method:U.Go exact 1 file/symbol
 IMPORTS file:U.cs -> file:Holder.cs import_resolved 0.86 module/file
-records sha256 5e80e4cd55cec13bfc7313a4d2cbcbb7b2f4e152561166fcbd39c67413e3f28e
+records sha256 3f44fdfc7698df7dd8cf814bbdb51012fcd2eae2a4b83c4823dc78c114c9e9c0

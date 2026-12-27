@@ -194,7 +194,7 @@ func providerRecordsKeyForVersions(cacheVersion, schemaVersion, absRepo, reposit
 		ctx = contexts[0]
 	}
 	if tree != "" {
-		if err := writeLanguageRevisionsKey(ctx, hash, absRepo, tree, false); err != nil {
+		if err := writeSnapshotRevisionsKey(ctx, hash, absRepo, tree, false); err != nil {
 			return "", err
 		}
 	}
@@ -518,7 +518,7 @@ func (transaction *ProviderRecordsCacheTransaction) Store(spool *ProviderRecords
 		spool.Abandon()
 		return ErrRunDependentSnapshotNotCacheable
 	}
-	if summary != nil {
+	if summary != nil && !observed.hasIndexedCheckout() {
 		if err := refuseUncoveredLanguages(transaction.tree, summary.Languages); err != nil {
 			spool.Abandon()
 			return err

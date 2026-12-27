@@ -1,40 +1,51 @@
-stats files=3 parsed=3 symbols=10 relations=24 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=13 relations=32 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "base.php" PHP
 file "c.php" PHP
 file "t.php" PHP
-symbol PHP:base.php:class:Animal 3-3 "class Animal"
-symbol PHP:base.php:method:Animal.breathe 3-3 "public function breathe(): string" qualified "Animal.breathe" in PHP:base.php:class:Animal
-symbol PHP:base.php:class:Dog 4-6 "class Dog extends Animal"
-symbol PHP:base.php:method:Dog.live 5-5 "public function live(): string" qualified "Dog.live" in PHP:base.php:class:Dog
-symbol PHP:base.php:function:outside 7-7 "function outside(Person $p): string"
-symbol PHP:c.php:class:Person 3-7 "class Person"
-symbol PHP:c.php:method:Person.hello 5-5 "public function hello(): string" qualified "Person.hello" in PHP:c.php:class:Person
-symbol PHP:c.php:method:Person.own 6-6 "public function own(): string" qualified "Person.own" in PHP:c.php:class:Person
-symbol PHP:t.php:trait:Greets 3-5 "trait Greets"
-symbol PHP:t.php:method:Greets.greet 4-4 "public function greet(): string" qualified "Greets.greet" in PHP:t.php:trait:Greets
-CALLS PHP:base.php:function:outside -> PHP:t.php:method:Greets.greet type_inferred 0.83 module/symbol
-CALLS PHP:base.php:method:Dog.live -> PHP:base.php:method:Animal.breathe type_inferred 0.82 file/symbol
-CALLS PHP:c.php:method:Person.hello -> PHP:t.php:method:Greets.greet type_inferred 0.9 module/symbol
-CALLS PHP:c.php:method:Person.own -> PHP:c.php:method:Person.hello type_inferred 0.9 file/symbol
-CONTAINS PHP:base.php:class:Animal -> PHP:base.php:method:Animal.breathe exact 1 file/symbol
-CONTAINS PHP:base.php:class:Dog -> PHP:base.php:method:Dog.live exact 1 file/symbol
-CONTAINS PHP:c.php:class:Person -> PHP:c.php:method:Person.hello exact 1 file/symbol
-CONTAINS PHP:c.php:class:Person -> PHP:c.php:method:Person.own exact 1 file/symbol
-CONTAINS PHP:t.php:trait:Greets -> PHP:t.php:method:Greets.greet exact 1 file/symbol
-DEFINES file:base.php -> PHP:base.php:class:Animal exact 1 file/symbol
-DEFINES file:base.php -> PHP:base.php:class:Dog exact 1 file/symbol
-DEFINES file:base.php -> PHP:base.php:function:outside exact 1 file/symbol
-DEFINES file:base.php -> PHP:base.php:method:Animal.breathe exact 1 file/symbol
-DEFINES file:base.php -> PHP:base.php:method:Dog.live exact 1 file/symbol
-DEFINES file:c.php -> PHP:c.php:class:Person exact 1 file/symbol
-DEFINES file:c.php -> PHP:c.php:method:Person.hello exact 1 file/symbol
-DEFINES file:c.php -> PHP:c.php:method:Person.own exact 1 file/symbol
-DEFINES file:t.php -> PHP:t.php:method:Greets.greet exact 1 file/symbol
-DEFINES file:t.php -> PHP:t.php:trait:Greets exact 1 file/symbol
-EXTENDS PHP:base.php:class:Dog -> PHP:base.php:class:Animal exact 0.9 file/symbol
-INHERITS PHP:base.php:class:Dog -> PHP:base.php:class:Animal exact 0.9 file/symbol
-INHERITS PHP:c.php:class:Person -> PHP:t.php:trait:Greets name_only 0.85 module/symbol
-PARAM_TYPE PHP:base.php:function:outside -> PHP:c.php:class:Person import_resolved 0.85 module/symbol
-USES_TYPE PHP:base.php:function:outside -> PHP:c.php:class:Person import_resolved 0.85 module/symbol
-records sha256 a5f16d0563ced1121fd537d9a802f5c67e9e7b8fffc1dc4ef34fb46fe90b668f
+symbol PHP:base.php:namespace:App 2-7 "namespace App"
+symbol PHP:base.php:class:App.Animal 3-3 "class Animal" qualified "App.Animal" in PHP:base.php:namespace:App
+symbol PHP:base.php:method:App.Animal.breathe 3-3 "public function breathe(): string" qualified "App.Animal.breathe" in PHP:base.php:class:App.Animal
+symbol PHP:base.php:class:App.Dog 4-6 "class Dog extends Animal" qualified "App.Dog" in PHP:base.php:namespace:App
+symbol PHP:base.php:method:App.Dog.live 5-5 "public function live(): string" qualified "App.Dog.live" in PHP:base.php:class:App.Dog
+symbol PHP:base.php:function:App.outside 7-7 "function outside(Person $p): string" qualified "App.outside" in PHP:base.php:namespace:App
+symbol PHP:c.php:namespace:App 2-7 "namespace App"
+symbol PHP:c.php:class:App.Person 3-7 "class Person" qualified "App.Person" in PHP:c.php:namespace:App
+symbol PHP:c.php:method:App.Person.hello 5-5 "public function hello(): string" qualified "App.Person.hello" in PHP:c.php:class:App.Person
+symbol PHP:c.php:method:App.Person.own 6-6 "public function own(): string" qualified "App.Person.own" in PHP:c.php:class:App.Person
+symbol PHP:t.php:namespace:App 2-5 "namespace App"
+symbol PHP:t.php:trait:App.Greets 3-5 "trait Greets" qualified "App.Greets" in PHP:t.php:namespace:App
+symbol PHP:t.php:method:App.Greets.greet 4-4 "public function greet(): string" qualified "App.Greets.greet" in PHP:t.php:trait:App.Greets
+CALLS PHP:base.php:function:App.outside -> PHP:t.php:method:App.Greets.greet type_inferred 0.83 module/symbol
+CALLS PHP:base.php:method:App.Dog.live -> PHP:base.php:method:App.Animal.breathe type_inferred 0.82 file/symbol
+CALLS PHP:c.php:method:App.Person.hello -> PHP:t.php:method:App.Greets.greet type_inferred 0.9 module/symbol
+CALLS PHP:c.php:method:App.Person.own -> PHP:c.php:method:App.Person.hello type_inferred 0.9 file/symbol
+CONTAINS PHP:base.php:class:App.Animal -> PHP:base.php:method:App.Animal.breathe exact 1 file/symbol
+CONTAINS PHP:base.php:class:App.Dog -> PHP:base.php:method:App.Dog.live exact 1 file/symbol
+CONTAINS PHP:base.php:namespace:App -> PHP:base.php:class:App.Animal exact 1 file/symbol
+CONTAINS PHP:base.php:namespace:App -> PHP:base.php:class:App.Dog exact 1 file/symbol
+CONTAINS PHP:base.php:namespace:App -> PHP:base.php:function:App.outside exact 1 file/symbol
+CONTAINS PHP:c.php:class:App.Person -> PHP:c.php:method:App.Person.hello exact 1 file/symbol
+CONTAINS PHP:c.php:class:App.Person -> PHP:c.php:method:App.Person.own exact 1 file/symbol
+CONTAINS PHP:c.php:namespace:App -> PHP:c.php:class:App.Person exact 1 file/symbol
+CONTAINS PHP:t.php:namespace:App -> PHP:t.php:trait:App.Greets exact 1 file/symbol
+CONTAINS PHP:t.php:trait:App.Greets -> PHP:t.php:method:App.Greets.greet exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:class:App.Animal exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:class:App.Dog exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:function:App.outside exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:method:App.Animal.breathe exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:method:App.Dog.live exact 1 file/symbol
+DEFINES file:base.php -> PHP:base.php:namespace:App exact 1 file/symbol
+DEFINES file:c.php -> PHP:c.php:class:App.Person exact 1 file/symbol
+DEFINES file:c.php -> PHP:c.php:method:App.Person.hello exact 1 file/symbol
+DEFINES file:c.php -> PHP:c.php:method:App.Person.own exact 1 file/symbol
+DEFINES file:c.php -> PHP:c.php:namespace:App exact 1 file/symbol
+DEFINES file:t.php -> PHP:t.php:method:App.Greets.greet exact 1 file/symbol
+DEFINES file:t.php -> PHP:t.php:namespace:App exact 1 file/symbol
+DEFINES file:t.php -> PHP:t.php:trait:App.Greets exact 1 file/symbol
+EXTENDS PHP:base.php:class:App.Dog -> PHP:base.php:class:App.Animal exact 0.9 file/symbol
+INHERITS PHP:base.php:class:App.Dog -> PHP:base.php:class:App.Animal exact 0.9 file/symbol
+INHERITS PHP:c.php:class:App.Person -> PHP:t.php:trait:App.Greets name_only 0.85 module/symbol
+PARAM_TYPE PHP:base.php:function:App.outside -> PHP:c.php:class:App.Person import_resolved 0.85 module/symbol
+USES_TYPE PHP:base.php:function:App.outside -> PHP:c.php:class:App.Person import_resolved 0.85 module/symbol
+records sha256 90cdb83bc5dcba744b491999adf488bb4fd53045bff532ec465bfbc2fbacdf3e

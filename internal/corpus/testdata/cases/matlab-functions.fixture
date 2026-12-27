@@ -1,0 +1,49 @@
+fixture-archive v1
+file "compute.m" 357
+function y = compute(x)
+% compute doubles, scales and adjusts a value
+y = helper(x);
+y = scale(y, 2);
+y = adjust(y);
+hold on
+total = 0;
+total(1) = 5;
+y = y + total(1);
+  function z = adjust(w)
+    if w > 0
+      z = w(end) + offset(w);
+    else
+      z = 0;
+    end
+  end
+end
+
+function r = helper(v)
+r = v * 2;
+end
+
+function k = offset(v)
+k = numel(v);
+end
+
+file "legacy.m" 53
+function legacy(x)
+step(x)
+
+function step(x)
+disp(x)
+
+file "lib/on.m" 18
+function on()
+end
+
+file "lib/scale.m" 44
+function out = scale(v, k)
+out = v * k;
+end
+
+file "lib/total.m" 38
+function t = total(v)
+t = sum(v);
+end
+

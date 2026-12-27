@@ -17,6 +17,15 @@ func TestSweepQueueCapacityDoesNotOverflowAtMaxInt(t *testing.T) {
 }
 
 func TestTrackedDirSetBoundsAncestorExpansion(t *testing.T) {
+	trackedDirSetFromFiles := func(files []string, maxDirectories, maxBytes int) (map[string]struct{}, error) {
+		dirs := trackedDirectorySet{paths: make(map[string]struct{})}
+		for _, file := range files {
+			if err := dirs.addFile(file, maxDirectories, maxBytes); err != nil {
+				return nil, err
+			}
+		}
+		return dirs.paths, nil
+	}
 	files := []string{"a/b/file.go", "c/file.go"}
 	dirs, err := trackedDirSetFromFiles(files, 3, 5)
 	if err != nil {

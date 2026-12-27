@@ -155,7 +155,7 @@ fn field_types_relate_the_holding_type() {
                 "src/Order.php",
                 "<?php\nnamespace Shop;\nclass Customer {}\nclass Repo {}\nclass Order {\n    private Customer $buyer;\n    public function __construct(private Repo $repo) {}\n    public function m(Customer $c) { $x = 1; }\n}\n",
             )],
-            &["Order USES_TYPE Customer", "Order USES_TYPE Repo"],
+            &["Shop.Order USES_TYPE Shop.Customer", "Shop.Order USES_TYPE Shop.Repo"],
         ),
         (
             "Python",
@@ -247,7 +247,7 @@ fn annotations_attributes_and_decorators_relate_what_they_mark() {
                 "src/A.php",
                 "<?php\nnamespace Shop;\n#[\\Attribute]\nclass Marker {}\n#[Marker, Deprecated('x')]\nclass Home {\n    #[Marker]\n    public function run() {}\n}\n",
             )],
-            &["Home USES_TYPE Marker", "Home.run USES_TYPE Marker"],
+            &["Shop.Home USES_TYPE Shop.Marker", "Shop.Home.run USES_TYPE Shop.Marker"],
         ),
         (
             "Kotlin",
@@ -301,13 +301,13 @@ fn php_type_operators_relate_the_code_that_names_them() {
     assert_eq!(
         rows,
         want(&[
-            "Svc.run READS_FIELD ConstT.LIMIT",
-            "Svc.run READS_FIELD Svc.OWN",
-            "Svc.run USES_TYPE CatchT",
-            "Svc.run USES_TYPE ConstT",
-            "Svc.run USES_TYPE InstT",
-            "Svc.run USES_TYPE OtherT",
-            "Svc.run USES_TYPE RefT",
+            "App.Svc.run READS_FIELD App.ConstT.LIMIT",
+            "App.Svc.run READS_FIELD App.Svc.OWN",
+            "App.Svc.run USES_TYPE App.CatchT",
+            "App.Svc.run USES_TYPE App.ConstT",
+            "App.Svc.run USES_TYPE App.InstT",
+            "App.Svc.run USES_TYPE App.OtherT",
+            "App.Svc.run USES_TYPE App.RefT",
         ])
     );
 }
@@ -903,7 +903,7 @@ fn a_php_catch_without_a_variable_names_its_type() {
             "<?php\nnamespace App;\nclass NotFound extends \\Exception {}\nclass Svc {\n    public function run() { try { work(); } catch (NotFound) {} }\n}\n",
         )],
     );
-    assert_eq!(rows, want(&["Svc.run USES_TYPE NotFound"]));
+    assert_eq!(rows, want(&["App.Svc.run USES_TYPE App.NotFound"]));
 }
 
 // Many block-scoped declarations of a name cost one pass over the scope.

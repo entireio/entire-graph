@@ -159,3 +159,51 @@ func TestDartManifestChangesInvalidateWorktreeReuse(t *testing.T) {
 		}
 	}
 }
+
+// A project file outside the selection still declares the autoloads of the
+// scripts below it, so a change to it declines worktree reuse.
+func TestGodotProjectChangesInvalidateWorktreeReuse(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	for _, tracked := range []bool{true, false} {
+		repo, cache := cacheTestRepo(t), t.TempDir()
+		write(t, repo, "game/main.gd", "extends Node\nfunc run():\n\tGameState.save()\n")
+		write(t, repo, "game/state.gd", "extends Node\nfunc save():\n\tpass\n")
+		if tracked {
+			write(t, repo, ".graphignore", "project.godot\n")
+			write(t, repo, "game/project.godot", "[autoload]\nGameState=\"res://state.gd\"\n")
+		} else {
+			write(t, repo, ".gitignore", "project.godot\n")
+		}
+		ancestorTestCommit(t, repo, "GDScript sources")
+		opts := ProviderSnapshotOptions{Profile: ProfileFull}
+		base, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.Worktree = true
+		if compareWorktree(t.Context(), repo, opts) == nil {
+			t.Fatalf("unchanged project file prevented reuse (tracked=%t)", tracked)
+		}
+		write(t, repo, "game/project.godot", "[autoload]\nGameState=\"*res://state.gd\"\n")
+		got, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", opts, cache, false)
+		if err != nil || hit {
+			t.Fatalf("changed project file (tracked=%t): hit=%t err=%v", tracked, hit, err)
+		}
+		hasCall := func(snapshot ProviderSnapshot) bool {
+			for _, r := range snapshot.Relations {
+				if r.Type == "CALLS" && strings.Contains(r.FromID, ":game/main.gd:") && strings.Contains(r.ToID, ":game/state.gd:") {
+					return true
+				}
+			}
+			return false
+		}
+		for _, f := range got.Files {
+			if strings.HasSuffix(f.Path, "project.godot") {
+				t.Fatalf("project file became endpoint: %q", f.Path)
+			}
+		}
+		if hasCall(base) || !hasCall(got) {
+			t.Fatalf("enabled autoload did not bind the call (tracked=%t)", tracked)
+		}
+	}
+}

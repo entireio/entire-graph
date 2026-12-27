@@ -23,6 +23,7 @@ const (
 )
 
 type neighborFlags struct {
+	checkoutFlags
 	In              sem.DirectoryScope
 	Repo            string
 	Symbol          string
@@ -180,7 +181,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return err
 	}
@@ -368,6 +369,12 @@ func parseNeighborFlags(args []string) (neighborFlags, error) {
 				return flags, valueErr
 			}
 			flags.IgnoreFile = append(flags.IgnoreFile, item)
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, index)
+			if err != nil {
+				return flags, err
+			}
+			index = next
 		case "--include-file":
 			item, valueErr := value()
 			if valueErr != nil {
@@ -533,7 +540,7 @@ func buildNeighborResponseFromReader(
 	outgoingTotals := make(map[string]int, len(focuses))
 	requested := flags.relations()
 	for _, relation := range snapshot.Relations {
-		if !neighborRelationMatches(requested, relation.Type) {
+		if !neighborRelationMatches(requested, relation.Type) || sem.RecursiveCall(relation) {
 			continue
 		}
 		if flags.Direction != "out" && focusIDs[relation.ToID] {

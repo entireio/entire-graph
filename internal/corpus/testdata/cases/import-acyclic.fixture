@@ -1,0 +1,7 @@
+fixture-archive v1
+file "leaf.js" 37
+export function leaf() { return 1; }
+
+file "root.js" 75
+import { leaf } from './leaf.js';
+export function root() { return leaf(); }

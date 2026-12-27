@@ -140,6 +140,32 @@ func openSnapshotLineReaderWith(
 	worktree bool,
 	rewrite func(path string, lines []string) []string,
 ) (lineReader, func() error, error) {
+	read, closeSource, err := openParentLineReader(ctx, snapshot, worktree, rewrite)
+	if err != nil || !sem.HasCheckouts(ctx) {
+		return read, closeSource, err
+	}
+	cache := map[string][]string{}
+	return func(path string) ([]string, bool) {
+		if lines, found := cache[path]; found {
+			return lines, lines != nil
+		}
+		text, ok, handled := sem.ReadCheckoutFile(ctx, snapshot.Header.RepoRoot, path, callSiteMaxFileBytes)
+		if !handled {
+			return read(path)
+		}
+		if !ok {
+			return nil, false
+		}
+		lines, ok := sourceLines([]byte(text))
+		if ok {
+			lines = rewrite(path, lines)
+		}
+		cache[path] = lines
+		return lines, ok
+	}, closeSource, nil
+}
+
+func openParentLineReader(ctx context.Context, snapshot sem.ProviderSnapshot, worktree bool, rewrite func(path string, lines []string) []string) (lineReader, func() error, error) {
 	if worktree || snapshot.Header.Commit == "" {
 		return newRepoLineReaderWith(snapshot.Header.RepoRoot, rewrite), nil, nil
 	}

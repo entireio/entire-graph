@@ -1,14 +1,35 @@
-stats files=3 parsed=3 symbols=3 relations=5 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=19 partial_failures=0 completeness=ok
 languages SystemVerilog=semantic Verilog=semantic
 file "defs.vh" Verilog
 file "top.v" Verilog
 file "x.sv" SystemVerilog
 symbol Verilog:defs.vh:module:hdr 2-4 "module hdr(input a, output b)"
+symbol Verilog:defs.vh:port:hdr.a 2-2 "input a" qualified "hdr.a" in Verilog:defs.vh:module:hdr
+symbol Verilog:defs.vh:port:hdr.b 2-2 "output b" qualified "hdr.b" in Verilog:defs.vh:module:hdr
 symbol Verilog:top.v:module:top 2-4 "module top(input a, output b)"
+symbol Verilog:top.v:port:top.a 2-2 "input a" qualified "top.a" in Verilog:top.v:module:top
+symbol Verilog:top.v:port:top.b 2-2 "output b" qualified "top.b" in Verilog:top.v:module:top
+symbol Verilog:top.v:instance:top.h 3-3 "hdr h(.a(a), .b(b))" qualified "top.h" in Verilog:top.v:module:top
 symbol SystemVerilog:x.sv:module:svm 1-2 "module svm(input a, output b)"
+symbol SystemVerilog:x.sv:port:svm.a 1-1 "input a" qualified "svm.a" in SystemVerilog:x.sv:module:svm
+symbol SystemVerilog:x.sv:port:svm.b 1-1 "output b" qualified "svm.b" in SystemVerilog:x.sv:module:svm
 CONSTRUCTS Verilog:top.v:module:top -> Verilog:defs.vh:module:hdr exact 1 module/symbol
+CONTAINS SystemVerilog:x.sv:module:svm -> SystemVerilog:x.sv:port:svm.a exact 1 file/symbol
+CONTAINS SystemVerilog:x.sv:module:svm -> SystemVerilog:x.sv:port:svm.b exact 1 file/symbol
+CONTAINS Verilog:defs.vh:module:hdr -> Verilog:defs.vh:port:hdr.a exact 1 file/symbol
+CONTAINS Verilog:defs.vh:module:hdr -> Verilog:defs.vh:port:hdr.b exact 1 file/symbol
+CONTAINS Verilog:top.v:module:top -> Verilog:top.v:instance:top.h exact 1 file/symbol
+CONTAINS Verilog:top.v:module:top -> Verilog:top.v:port:top.a exact 1 file/symbol
+CONTAINS Verilog:top.v:module:top -> Verilog:top.v:port:top.b exact 1 file/symbol
 DEFINES file:defs.vh -> Verilog:defs.vh:module:hdr exact 1 file/symbol
+DEFINES file:defs.vh -> Verilog:defs.vh:port:hdr.a exact 1 file/symbol
+DEFINES file:defs.vh -> Verilog:defs.vh:port:hdr.b exact 1 file/symbol
+DEFINES file:top.v -> Verilog:top.v:instance:top.h exact 1 file/symbol
 DEFINES file:top.v -> Verilog:top.v:module:top exact 1 file/symbol
+DEFINES file:top.v -> Verilog:top.v:port:top.a exact 1 file/symbol
+DEFINES file:top.v -> Verilog:top.v:port:top.b exact 1 file/symbol
 DEFINES file:x.sv -> SystemVerilog:x.sv:module:svm exact 1 file/symbol
+DEFINES file:x.sv -> SystemVerilog:x.sv:port:svm.a exact 1 file/symbol
+DEFINES file:x.sv -> SystemVerilog:x.sv:port:svm.b exact 1 file/symbol
 IMPORTS file:top.v -> file:defs.vh import_resolved 1 module/file
-records sha256 273f985da585c49a907149b2897c9151f541e4b389ec8c1c51f0555f8d0770b4
+records sha256 298d7ede5efd7636985fd7a7a4fca20c8c9c5819c8bac76bea9ec6f9c41c0274

@@ -24,6 +24,7 @@ const (
 // neighbors snapshot/caching machinery, so the shared flags carry the same
 // semantics (--head vs worktree, --profile, --cache-dir, --exclude-tests).
 type impactFlags struct {
+	checkoutFlags
 	Repo            string
 	Symbol          string
 	File            string
@@ -209,7 +210,7 @@ func runImpact(ctx context.Context, opts Options, args []string) error {
 
 func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report impactProgressReporter) (impactResponse, error) {
 	report.update("Opening repository", "")
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return impactResponse{}, err
 	}
@@ -391,6 +392,12 @@ func parseImpactFlags(args []string) (impactFlags, error) {
 				return flags, valueErr
 			}
 			flags.IgnoreFile = append(flags.IgnoreFile, item)
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, index)
+			if err != nil {
+				return flags, err
+			}
+			index = next
 		case "--include-file":
 			item, valueErr := value()
 			if valueErr != nil {
@@ -621,6 +628,9 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		})
 	}
 	for _, relation := range snapshot.Relations {
+		if sem.RecursiveCall(relation) {
+			continue
+		}
 		switch {
 		case impactCallRelation(relation.Type):
 			callsIn[relation.ToID] = append(callsIn[relation.ToID], relation)

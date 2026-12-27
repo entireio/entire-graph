@@ -6,6 +6,7 @@ fn check(language: &str, source: &str, chosen: &str, other: &str, expected: &[(&
     let ext = match language {
         "Java" => "java",
         "C#" => "cs",
+        "C++" => "cpp",
         "PHP" => "php",
         "Swift" => "swift",
         "Python" => "py",
@@ -339,6 +340,13 @@ fn repeated_python_module_uses_importing_tree() {
 }
 
 fn inventory(full: bool, files: &[(&str, &str, &str)]) -> Inventory {
+    let inv = parsed(full, files);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    inv
+}
+
+// The inventory of `files`, with whatever failures parsing them reports.
+fn parsed(full: bool, files: &[(&str, &str, &str)]) -> Inventory {
     let mut inv = Inventory {
         full,
         ..Default::default()
@@ -353,7 +361,6 @@ fn inventory(full: bool, files: &[(&str, &str, &str)]) -> Inventory {
         });
     }
     crate::populate_with_options(&mut inv, 1, false);
-    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     inv
 }
 
@@ -2887,13 +2894,22 @@ TXT;
 
 #[test]
 fn php_function_aliases_are_local_to_each_namespace_block() {
-    for caller in [
-        r"<?php namespace A; use function Good\first as invoke; function a() { invoke(); } invoke();
+    for (caller, second) in [
+        (
+            r"<?php namespace A; use function Good\first as invoke; function a() { invoke(); } invoke();
 namespace B; use function Other\second as invoke; function b() { invoke(); } invoke();",
-        r"<?php namespace A { use Good\{function first as invoke}; function a() { invoke(); } invoke(); }
+            "B.b",
+        ),
+        (
+            r"<?php namespace A { use Good\{function first as invoke}; function a() { invoke(); } invoke(); }
 namespace B { use function Other\{second as invoke}; function b() { invoke(); } invoke(); }",
-        r"<?php namespace A { use function Good\first as invoke; function a() { invoke(); } invoke(); }
+            "B.b",
+        ),
+        (
+            r"<?php namespace A { use function Good\first as invoke; function a() { invoke(); } invoke(); }
 namespace A { use function Other\second as invoke; function b() { invoke(); } invoke(); }",
+            "A.b",
+        ),
     ] {
         both_orders(
             &[
@@ -2912,8 +2928,18 @@ namespace A { use function Other\second as invoke; function b() { invoke(); } in
             |files| {
                 for full in [false, true] {
                     let edges = fixture(full, files);
-                    targets(&edges, ":function:a", "CALLS", "Good.php:function:first");
-                    targets(&edges, ":function:b", "CALLS", "Other.php:function:second");
+                    targets(
+                        &edges,
+                        ":function:A.a",
+                        "CALLS",
+                        "Good.php:function:Good.first",
+                    );
+                    targets(
+                        &edges,
+                        &format!(":function:{second}"),
+                        "CALLS",
+                        "Other.php:function:Other.second",
+                    );
                     let top: Vec<_> = edges
                         .iter()
                         .filter(|r| r.from_id == "file:Caller.php" && r.kind == "CALLS")
@@ -2954,17 +2980,22 @@ namespace C { function c() { invoke(); } }",
                 ),
             ],
         );
-        targets(&edges, ":function:a", "CALLS", "Good.php:function:first");
+        targets(
+            &edges,
+            ":function:A.a",
+            "CALLS",
+            "Good.php:function:Good.first",
+        );
         assert!(
             !edges
                 .iter()
-                .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:c")),
+                .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:C.c")),
             "{edges:?}"
         );
         if full {
             targets(
                 &edges,
-                ":function:b",
+                ":function:B.b",
                 "CALLS",
                 r"external:symbol:Missing.second",
             );
@@ -2972,7 +3003,7 @@ namespace C { function c() { invoke(); } }",
             assert!(
                 !edges
                     .iter()
-                    .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:b")),
+                    .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:B.b")),
                 "{edges:?}"
             );
         }
@@ -3007,7 +3038,12 @@ fn php_external_function_identity_ignores_local_aliases() {
             r"<?php namespace A; use function \strlen as size; function run() { size('x'); }",
         )],
     );
-    targets(&global, ":function:run", "CALLS", "external:symbol:strlen");
+    targets(
+        &global,
+        ":function:A.run",
+        "CALLS",
+        "external:symbol:strlen",
+    );
 }
 
 #[test]
@@ -3073,18 +3109,30 @@ function namesakes($p) { new \Good\Item($p); new \Other\Item($p); }
                 flows,
                 [
                     (
-                        "mixed",
-                        "Good.php:class:Item",
+                        "Client.mixed",
+                        "Good.php:class:Good.Item",
                         vec!["a -> Entry()", "shared -> Entry()"]
                     ),
                     (
-                        "mixed",
-                        "Good.php:function:make",
+                        "Client.mixed",
+                        "Good.php:function:Good.make",
                         vec!["b -> Entry()", "shared -> Entry()"]
                     ),
-                    ("namesakes", "Good.php:class:Item", vec!["p -> Item()"]),
-                    ("namesakes", "Other.php:class:Item", vec!["p -> Item()"]),
-                    ("qualified", "Good.php:class:Item", vec!["p -> Item()"]),
+                    (
+                        "Client.namesakes",
+                        "Good.php:class:Good.Item",
+                        vec!["p -> Item()"]
+                    ),
+                    (
+                        "Client.namesakes",
+                        "Other.php:class:Other.Item",
+                        vec!["p -> Item()"]
+                    ),
+                    (
+                        "Client.qualified",
+                        "Good.php:class:Good.Item",
+                        vec!["p -> Item()"]
+                    ),
                 ],
                 "{edges:?}"
             );
@@ -3119,7 +3167,7 @@ function mixed($a, $b, $obj) { $obj->invoke($a); invoke($b); }
     for kind in ["DATA_FLOWS", "CALLS"] {
         let related: Vec<_> = edges
             .iter()
-            .filter(|r| r.kind == kind && r.to_id.ends_with("Good.php:function:first"))
+            .filter(|r| r.kind == kind && r.to_id.ends_with("Good.php:function:Good.first"))
             .collect();
         assert_eq!(related.len(), 2, "{kind}: {related:?}");
         for caller in ["bare", "mixed"] {
@@ -3503,13 +3551,13 @@ class User {
         let edges = fixture(true, &files);
         let uses: Vec<_> = edges
             .iter()
-            .filter(|r| r.kind == "INHERITS" && r.from_id.ends_with(":User"))
+            .filter(|r| r.kind == "INHERITS" && r.from_id.ends_with(":class:App.User"))
             .collect();
         assert_eq!(uses.len(), 5, "{uses:?}");
         for (target, kind, detail) in [
-            (":chosen.php:trait:Actual", "symbol", "Alias"),
-            (":one.php:trait:Slot", "symbol", "Slot"),
-            (":two.php:trait:Slot", "symbol", "Slot"),
+            (":chosen.php:trait:Good.Actual", "symbol", "Alias"),
+            (":one.php:trait:First.Slot", "symbol", "Slot"),
+            (":two.php:trait:Second.Slot", "symbol", "Slot"),
             ("external:type:Missing", "external", "Missing"),
             ("external:type:Ambiguous", "external", "Ambiguous"),
         ] {
@@ -3587,19 +3635,19 @@ enum Mode {
                 }
                 facts.sort_unstable();
                 let expected = [
-                    ("Current", "INHERITS", "Actual"),
-                    ("Current", "INHERITS", "Local"),
-                    ("Current.run", "CALLS", "Actual.hit"),
-                    ("Current.run", "CALLS", "Local.local"),
-                    ("Current.run", "CALLS", "Worker.work"),
-                    ("Imported", "INHERITS", "Actual"),
-                    ("Imported.run", "CALLS", "Actual.hit"),
-                    ("Legacy", "INHERITS", "Actual"),
-                    ("Legacy", "INHERITS", "Local"),
-                    ("Legacy.run", "CALLS", "Actual.hit"),
-                    ("Legacy.run", "CALLS", "Local.local"),
-                    ("Legacy.run", "CALLS", "Worker.work"),
-                    ("Mode", "INHERITS", "Local"),
+                    ("App.Current", "INHERITS", "App.Local"),
+                    ("App.Current", "INHERITS", "Features.Actual"),
+                    ("App.Current.run", "CALLS", "App.Local.local"),
+                    ("App.Current.run", "CALLS", "Features.Actual.hit"),
+                    ("App.Current.run", "CALLS", "Features.Worker.work"),
+                    ("App.Imported", "INHERITS", "Features.Actual"),
+                    ("App.Imported.run", "CALLS", "Features.Actual.hit"),
+                    ("App.Legacy", "INHERITS", "App.Local"),
+                    ("App.Legacy", "INHERITS", "Features.Actual"),
+                    ("App.Legacy.run", "CALLS", "App.Local.local"),
+                    ("App.Legacy.run", "CALLS", "Features.Actual.hit"),
+                    ("App.Legacy.run", "CALLS", "Features.Worker.work"),
+                    ("App.Mode", "INHERITS", "App.Local"),
                 ];
                 assert_eq!(facts, if full { &expected[..] } else { &[] });
             }
@@ -3645,4 +3693,3254 @@ class User {{
             );
         });
     }
+}
+
+// A Zig type name is looked up from the innermost scope (container,
+// function or test) enclosing the use outwards to the file level. A namesake
+// declared in a scope that does not enclose the use is out of scope.
+#[test]
+fn zig_nested_types_resolve_from_the_innermost_scope() {
+    let source = r#"const Inner = struct { // file
+    fn init() Inner { return .{}; } // file.init
+};
+const A = struct { // struct A
+    const Inner = struct { // A
+        fn init() Inner { return .{}; } // A.init
+    };
+    fn make() Inner { return Inner.init(); } // A.make
+    const Deep = struct {
+        fn make() Inner { return Inner.init(); } // A.Deep.make
+    };
+};
+const B = enum {
+    one,
+    const Inner = union { // B
+        x: u8,
+        fn init() Inner { return .{ .x = 0 }; } // B.init
+    };
+    fn make() Inner { return Inner.init(); } // B.make
+};
+const C = struct {
+    fn make() Inner { return Inner.init(); } // C.make
+};
+const E = struct {
+    const Inner = struct { // E
+        fn init() Inner { return .{}; } // E.init
+    };
+    fn other() A.Inner { return A.Inner.init(); } // E.other
+    fn mixed(x: Inner) A.Inner { _ = x; return A.Inner.init(); } // E.mixed
+};
+const F = struct {
+    test "in F" {
+        const Hidden = struct {
+            fn init() void {} // F.Hidden.init
+        };
+        Hidden.init();
+    }
+    fn use() void { Hidden.init(); } // F.use
+};
+const G = struct {
+    const Hidden = struct {
+        fn init() void {} // G.Hidden.init
+    };
+};
+fn local() void { // local
+    const Box = struct { // local.Box
+        fn init() Box { return .{}; } // local.Box.init
+    };
+    _ = Box.init();
+}
+fn other() void { // other
+    const Box = struct { // other.Box
+        fn init() Box { return .{}; } // other.Box.init
+    };
+    _ = Box.init();
+}
+test "first" { // first
+    const S = struct {
+        fn a() void {} // first.S.a
+    };
+    S.a();
+}
+test "second" { // second
+    const S = struct {
+        fn b() void {} // second.S.b
+    };
+    S.b();
+}
+fn blocks(x: bool) void { // blocks
+    if (x) {
+        const T = struct {
+            fn p() void {} // blocks.T.p
+        };
+        T.p();
+    } else {
+        const T = struct {
+            fn q() void {} // blocks.T.q
+        };
+        T.q();
+    }
+}
+fn twins(x: bool) void { // twins
+    if (x) {
+        const T = struct {
+            fn p() void {} // twins.first.p
+        };
+        T.p();
+    } else {
+        const T = struct {
+            fn p() void {} // twins.second.p
+        };
+        T.p();
+    }
+}
+const Solo = struct {
+    fn init() Solo { return .{}; } // Solo.init
+};
+fn solo() void { // solo
+    _ = Solo.init();
+}
+const D = struct {
+    const Hidden = struct {
+        fn init() void {} // D.Hidden.init
+    };
+};
+fn outside() void { // outside
+    _ = Hidden.init();
+}
+"#;
+    // The line holding the marker comment `// <mark>`.
+    let line = |mark: &str| {
+        let tag = format!("// {mark}");
+        let found: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.ends_with(&tag))
+            .map(|(i, _)| i + 1)
+            .collect();
+        assert_eq!(found.len(), 1, "{mark}");
+        found[0]
+    };
+    let inv = inventory(true, &[("nested.zig", "Zig", source)]);
+    let symbols: HashMap<_, _> = inv.files[0].symbols.iter().map(|s| (&s.id, s)).collect();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    signature::resolve(&inv, &mut |r| edges.push(r));
+    // The relations leaving the symbol on the marked line, as (relation,
+    // resolution, target line).
+    let of = |mark: &str| {
+        let at = line(mark);
+        let mut found: Vec<_> = edges
+            .iter()
+            .filter(|r| {
+                symbols
+                    .get(&r.from_id)
+                    .is_some_and(|s| s.relation_start() == at)
+            })
+            .filter_map(|r| {
+                let to = symbols.get(&r.to_id)?;
+                Some((r.kind.as_str(), r.resolution.as_str(), to.relation_start()))
+            })
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    let call = |resolution, init: &str| ("CALLS", resolution, line(init));
+    let typed = |ty: &str| {
+        [
+            ("RETURNS_TYPE", "exact", line(ty)),
+            ("USES_TYPE", "exact", line(ty)),
+        ]
+    };
+    let sorted = |mut v: Vec<(&'static str, &'static str, usize)>| {
+        v.sort_unstable();
+        v
+    };
+    let make = |init: &str, ty: &str| {
+        let mut v = vec![call("type_inferred", init)];
+        v.extend(typed(ty));
+        sorted(v)
+    };
+    // A's and B's own nested Inner, the nearest enclosing one for A.Deep,
+    // and the file-level Inner where no container declares one. B is an
+    // enum and its Inner a union.
+    assert_eq!(of("A.make"), make("A.init", "A"));
+    assert_eq!(of("B.make"), make("B.init", "B"));
+    assert_eq!(of("A.Deep.make"), make("A.init", "A"));
+    assert_eq!(of("C.make"), make("file.init", "file"));
+    // Each nested init returns its own container's Inner.
+    for (init, ty) in [("file.init", "file"), ("A.init", "A"), ("B.init", "B")] {
+        assert_eq!(of(init), sorted(typed(ty).to_vec()));
+    }
+    // `A.Inner` names A's member, as a call receiver and as a signature
+    // type: the Inner in scope inside E is not it.
+    // The root `A` is a type use too.
+    let mut other = vec![call("exact", "A.init")];
+    other.extend(typed("A"));
+    other.extend(typed("struct A"));
+    assert_eq!(of("E.other"), sorted(other));
+    // A bare `Inner` beside `A.Inner` in one signature still binds by scope.
+    let mut mixed = vec![
+        call("exact", "A.init"),
+        ("PARAM_TYPE", "exact", line("E")),
+        ("RETURNS_TYPE", "exact", line("A")),
+        ("USES_TYPE", "exact", line("E")),
+        ("USES_TYPE", "exact", line("A")),
+    ];
+    mixed.extend(typed("struct A"));
+    let mixed = sorted(mixed);
+    assert_eq!(of("E.mixed"), mixed);
+    // A type declared in a container's test belongs to that test, and a
+    // sibling method sees no declaration of the name in any enclosing scope:
+    // the path is unknown, so the general rules decide, as without the
+    // lookup.
+    assert_eq!(of("F.use"), [call("type_inferred", "F.Hidden.init")]);
+    // A type declared in a function or test body belongs to that body.
+    assert_eq!(of("local"), [call("type_inferred", "local.Box.init")]);
+    assert_eq!(of("other"), [call("type_inferred", "other.Box.init")]);
+    assert_eq!(of("local.Box.init"), sorted(typed("local.Box").to_vec()));
+    assert_eq!(of("other.Box.init"), sorted(typed("other.Box").to_vec()));
+    assert_eq!(of("first"), [call("type_inferred", "first.S.a")]);
+    assert_eq!(of("second"), [call("type_inferred", "second.S.b")]);
+    // Sibling blocks of one function each declare their own T: each call
+    // reaches its own block's method, also when both have the same name.
+    let mut blocks: Vec<_> = of("blocks").into_iter().map(|(_, _, to)| to).collect();
+    blocks.sort_unstable();
+    blocks.dedup();
+    assert_eq!(blocks, [line("blocks.T.p"), line("blocks.T.q")]);
+    assert_eq!(
+        of("twins"),
+        [
+            call("exact", "twins.first.p"),
+            call("exact", "twins.second.p")
+        ]
+    );
+    // The only same-file declaration keeps the general lookup, with its
+    // same-file qualified method edge.
+    let solo = of("solo");
+    assert!(solo.contains(&call("exact", "Solo.init")), "{solo:?}");
+    assert!(
+        solo.iter().all(|&(_, _, to)| to == line("Solo.init")),
+        "{solo:?}"
+    );
+    // D.Hidden is not visible at file level, where no scope declares the
+    // name either: unknown, left to the general rules.
+    assert_eq!(of("outside"), [call("type_inferred", "F.Hidden.init")]);
+}
+
+// A Zig call through a path binds only to what the path names: a member of a
+// container declared in the file, or of a file `@import` brings in. A path
+// rooted in an import of a package outside the repository names nothing
+// here, so it never falls back to a same-file namesake of its last name. A
+// bare call, and a call through a value, keep the general rules.
+#[test]
+fn zig_qualified_calls_bind_only_to_what_their_path_names() {
+    let main = r#"const std = @import("std");
+const mem = std.mem;
+const util = @import("util.zig");
+const sub = @import("lib/sub.zig");
+const Self = @This();
+
+fn eql(a: u8, b: u8) bool { // eql
+    return a == b;
+}
+fn init() u8 { // init
+    return 0;
+}
+fn helper() u8 { // helper
+    return 1;
+}
+const Allocator = struct { x: u8 }; // Allocator
+const ArenaAllocator = struct {
+    fn init() ArenaAllocator { return .{}; } // ArenaAllocator.init
+};
+const A = struct {
+    const Inner = struct { // A.Inner
+        fn init() Inner { return .{}; } // A.Inner.init
+    };
+    const Me = @This();
+    fn make() A.Inner { return A.Inner.init(); } // A.make
+    fn again() A.Inner { return Me.make(); } // A.again
+};
+const Alias = A.Inner;
+fn qualified() bool { // qualified
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    _ = arena;
+    _ = @import("std").debug.print("é→", .{});
+    _ = std.mem.eql(u8, "é", "b");
+    return mem.eql(u8, "a", "b");
+}
+fn bare() bool { // bare
+    return eql(1, 2);
+}
+fn imported() u8 { // imported
+    _ = util.eql(1, 2);
+    _ = util.Box.open();
+    _ = util.missing();
+    return sub.run();
+}
+fn local() u8 { // local
+    _ = Self.helper();
+    _ = Alias.init();
+    return Self.init();
+}
+fn library(a: std.mem.Allocator) void { // library
+    _ = a;
+}
+const mylib = @import("mylib");
+fn package() u8 { // package
+    return mylib.parse();
+}
+const thirdparty = @import("thirdparty");
+fn undeclared() bool { // undeclared
+    return thirdparty.eql(1, 2);
+}
+const root = @import("root");
+const more = @import("more.zig");
+fn reexported() u8 { // reexported
+    _ = more.extra();
+    return root.handler();
+}
+"#;
+    let util = r#"pub const Box = @import("box.zig");
+pub fn eql(a: u8, b: u8) bool { // util.eql
+    return a != b;
+}
+test "eql" {
+    _ = eql(1, 2);
+}
+"#;
+    let parse = "pub fn parse() u8 { // mylib.parse\n    return 3;\n}\n";
+    let boxed = "pub fn open() u8 { // box.open\n    return 0;\n}\n";
+    let sub = "pub fn run() u8 { // sub.run\n    return 2;\n}\n";
+    let more = "pub usingnamespace @import(\"extra.zig\");\n";
+    let extra = "pub fn extra() u8 { // extra.extra\n    return 4;\n}\n";
+    let handler = "pub fn handler() u8 { // handler\n    return 5;\n}\n";
+    let build = "const std = @import(\"std\");\npub fn build(b: *std.Build) void {\n    _ = b.addModule(\"mylib\", .{ .root_source_file = b.path(\"mylib/root.zig\") });\n}\n";
+    let files = [
+        ("main.zig", main),
+        ("util.zig", util),
+        ("box.zig", boxed),
+        ("lib/sub.zig", sub),
+        ("mylib/root.zig", parse),
+        ("more.zig", more),
+        ("extra.zig", extra),
+        ("app/root.zig", handler),
+        ("build.zig", build),
+    ];
+    // The file and line holding the marker comment `// <mark>`.
+    let mark = |mark: &str| {
+        let tag = format!("// {mark}");
+        let found: Vec<_> = files
+            .iter()
+            .flat_map(|(path, source)| {
+                source
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, l)| l.ends_with(&tag))
+                    .map(move |(i, _)| (*path, i + 1))
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "{mark}");
+        found[0]
+    };
+    for full in [true, false] {
+        let inv = inventory(full, &files.map(|(path, source)| (path, "Zig", source)));
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s))
+            .collect();
+        let mut edges = vec![];
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        if full {
+            signature::resolve(&inv, &mut |r| edges.push(r));
+        }
+        // The relations leaving the symbol at the mark, as (relation,
+        // resolution, target mark position).
+        let of = |from: &str| {
+            let at = mark(from);
+            let mut found: Vec<_> = edges
+                .iter()
+                .filter(|r| {
+                    symbols
+                        .get(&r.from_id)
+                        .is_some_and(|s| (s.file_path.as_str(), s.relation_start()) == at)
+                })
+                .filter_map(|r| {
+                    let to = symbols.get(&r.to_id)?;
+                    Some((
+                        r.kind.as_str(),
+                        r.resolution.as_str(),
+                        (to.file_path.as_str(), to.relation_start()),
+                    ))
+                })
+                .collect();
+            found.sort_unstable();
+            found
+        };
+        let call = |resolution, to: &str| ("CALLS", resolution, mark(to));
+        // The three qualified calls give no edge to the local functions,
+        // nor a local type of the same name.
+        assert_eq!(of("qualified"), [], "full={full}");
+        // A bare call still binds to the local function.
+        assert_eq!(of("bare"), [call("exact", "eql")], "full={full}");
+        // A path into an imported file binds there, also through an alias
+        // the imported file declares, and beside a test of the same name;
+        // a member it lacks gives no edge.
+        let mut imported = vec![
+            call("import_resolved", "util.eql"),
+            call("import_resolved", "box.open"),
+            call("import_resolved", "sub.run"),
+        ];
+        imported.sort_unstable();
+        assert_eq!(of("imported"), imported, "full={full}");
+        // `@This()` at file level is the file, and an alias of a path is
+        // that path: Alias.init() is A.Inner's init, never the file's init.
+        let mut local = vec![
+            call("exact", "helper"),
+            call("exact", "init"),
+            call("exact", "A.Inner.init"),
+        ];
+        local.sort_unstable();
+        assert_eq!(of("local"), local, "full={full}");
+        if !full {
+            continue;
+        }
+        // A module may be in the repository whether or not a build file of
+        // the inventory declares it: the general rules decide (Unknown).
+        assert_eq!(of("package"), [call("name_only", "mylib.parse")]);
+        assert_eq!(of("undeclared"), [call("exact", "eql")]);
+        // `@import("root")` is the build's root source file: the general
+        // rules decide. A member a file brings in through `usingnamespace`
+        // of another file of the workspace is that file's.
+        let reexported = of("reexported");
+        assert!(
+            reexported.contains(&call("import_resolved", "extra.extra")),
+            "{reexported:?}"
+        );
+        let mut reexported: Vec<_> = reexported.into_iter().map(|(_, _, to)| to).collect();
+        reexported.sort_unstable();
+        assert_eq!(
+            reexported,
+            [mark("handler"), mark("extra.extra")],
+            "{reexported:?}"
+        );
+        // `@This()` in a container is that container.
+        let again = of("A.again");
+        assert!(again.contains(&call("exact", "A.make")), "{again:?}");
+        // `A.Inner` names A's Inner, as a receiver and as a return type.
+        let make = of("A.make");
+        assert!(make.contains(&call("exact", "A.Inner.init")), "{make:?}");
+        for kind in ["RETURNS_TYPE", "USES_TYPE"] {
+            assert!(make.contains(&(kind, "exact", mark("A.Inner"))), "{make:?}");
+        }
+        // A type in a package outside the repository is not the local one.
+        assert_eq!(of("library"), []);
+    }
+}
+
+// The receiver path of a Zig call comes from the syntax tree. Text that is
+// not ASCII just before a call, even where the tree has an error, neither
+// stops the run nor changes the receiver.
+#[test]
+fn zig_receivers_beside_text_that_is_not_ascii() {
+    let source = r#"const Inner = struct {
+    fn init() void {} // Inner.init
+};
+fn run() void { // run
+    _ = ×.Inner.init();
+    _ = "→"; _ = Inner.init();
+    const s =
+        \\é→
+    ; _ = Inner.init();
+    _ = s;
+}
+"#;
+    let mut inv = Inventory {
+        full: true,
+        ..Default::default()
+    };
+    inv.files.push(File {
+        id: "file:run.zig".into(),
+        path: "run.zig".into(),
+        language: "Zig".into(),
+        content: source.as_bytes().to_vec(),
+        ..Default::default()
+    });
+    crate::populate_with_options(&mut inv, 1, false);
+    let symbols: HashMap<_, _> = inv.files[0].symbols.iter().map(|s| (&s.id, s)).collect();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    let line = |mark: &str| {
+        source
+            .lines()
+            .position(|l| l.ends_with(&format!("// {mark}")))
+            .unwrap()
+            + 1
+    };
+    let calls: Vec<_> = edges
+        .iter()
+        .filter(|r| r.kind == "CALLS")
+        .filter_map(|r| {
+            Some((
+                symbols.get(&r.from_id)?.relation_start(),
+                symbols.get(&r.to_id)?.relation_start(),
+            ))
+        })
+        .collect();
+    // Every call from run reaches Inner.init and nothing else.
+    assert!(!calls.is_empty(), "{calls:?}");
+    assert!(
+        calls
+            .iter()
+            .all(|&call| call == (line("run"), line("Inner.init"))),
+        "{calls:?}"
+    );
+}
+
+// A Zig file with a very long member chain, or very deeply nested
+// containers, indexes without exhausting the stack. The paths are read with
+// loops and bounded walks (the limit itself is tested in `syntax::zig_paths`),
+// and the calls in the other files still resolve. The nesting is indexed
+// once: walking it is slow in every profile.
+#[test]
+fn zig_deep_paths_and_nesting_index_without_a_crash() {
+    // One chain to a file, so each parse stays well inside its time budget;
+    // the calls that must still resolve are in a file of their own.
+    let chain = format!("a{}", ".b".repeat(100_000));
+    let call = format!("fn chained() void {{ _ = {chain}(); }}\n");
+    let alias = format!("const deep = {chain};\n");
+    let param = format!("fn take(x: {chain}) void {{ _ = x; }}\n");
+    let ok = "const Inner = struct {\n    fn init() void {}\n};\nfn run() void { Inner.init(); }\nfn helper() void {}\nfn bare() void { helper(); }\n"
+        .to_string();
+    let nested = format!(
+        "{}fn init() void {{}}\nfn go() void {{ S.init(); }}\n{}fn top() void {{}}\nfn call() void {{ top(); }}\n",
+        "const S = struct {\n".repeat(10_000),
+        "};\n".repeat(10_000)
+    );
+    for full in [true, false] {
+        let mut inv = Inventory {
+            full,
+            ..Default::default()
+        };
+        let mut files = vec![
+            ("call.zig", &call),
+            ("alias.zig", &alias),
+            ("param.zig", &param),
+            ("ok.zig", &ok),
+        ];
+        if full {
+            files.push(("nested.zig", &nested));
+        }
+        for (path, source) in files {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "Zig".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut edges = vec![];
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        if full {
+            signature::resolve(&inv, &mut |r| edges.push(r));
+        }
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .filter_map(|r| Some((*symbols.get(&r.from_id)?, *symbols.get(&r.to_id)?)))
+            .collect();
+        // The receiver call binds only in the full profile, as before.
+        let expected: &[_] = if full {
+            &[("bare", "helper"), ("call", "top"), ("run", "Inner.init")]
+        } else {
+            &[("bare", "helper")]
+        };
+        // The caller deduplicates relations, so compare distinct pairs.
+        let mut found = calls.clone();
+        found.sort_unstable();
+        found.dedup();
+        assert_eq!(found, expected, "full={full} {:?}", inv.failures);
+    }
+}
+
+// The relations leaving each symbol of a set of Zig files, by the file and
+// line of the symbol, as (relation, resolution, target file and line).
+fn zig_edges(
+    full: bool,
+    files: &[(&str, &str)],
+) -> impl Fn(&str, usize) -> Vec<(String, String, (String, usize))> {
+    zig_edges_of(inventory(
+        full,
+        &files
+            .iter()
+            .map(|&(p, s)| (p, "Zig", s))
+            .collect::<Vec<_>>(),
+    ))
+}
+
+// Like `zig_edges`, for an inventory already parsed.
+fn zig_edges_of(inv: Inventory) -> impl Fn(&str, usize) -> Vec<(String, String, (String, usize))> {
+    let full = inv.full;
+    let symbols: HashMap<_, _> = inv
+        .files
+        .iter()
+        .flat_map(|f| &f.symbols)
+        .map(|s| (s.id.clone(), (s.file_path.to_string(), s.relation_start())))
+        .collect();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    if full {
+        signature::resolve(&inv, &mut |r| edges.push(r));
+    }
+    move |file, line| {
+        let mut found: Vec<_> = edges
+            .iter()
+            .filter(|r| {
+                symbols
+                    .get(&r.from_id)
+                    .is_some_and(|(f, l)| f == file && *l == line)
+            })
+            .filter_map(|r| {
+                Some((
+                    r.kind.to_string(),
+                    r.resolution.to_string(),
+                    symbols.get(&r.to_id)?.clone(),
+                ))
+            })
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
+// A name is looked up from the innermost scope enclosing the use outwards,
+// whatever its declaration: a container's own `Inner` hides a file-level
+// `@import` alias of that name, of a repository file or of `std`, and the
+// alias still decides where no nearer scope declares the name. A call
+// through a generic type path (`Gen(u8).Inner`, a constant initialised by
+// such a call, `Wrap.Gen(u8).Inner`) is unknown: the general rules give
+// their edges, as without the lookup.
+#[test]
+fn zig_names_resolve_from_the_innermost_declaring_scope() {
+    let helper = "pub fn init() void {}\n";
+    let file = r#"const Inner = @import("helper.zig");
+const B = struct {
+    const Inner = struct {
+        fn init() void {} // [B.Inner.init]
+    };
+    fn make() void { // [B.make]
+        Inner.init();
+    }
+};
+fn top() void { // [top]
+    Inner.init();
+}
+"#;
+    let std = file
+        .replace("@import(\"helper.zig\")", "@import(\"std\")")
+        .replace("fn top() void { // [top]\n    Inner.init();\n}\n", "");
+    let gen = r#"fn Gen(comptime T: type) type { // [Gen]
+    _ = T;
+    return struct {
+        const Inner = struct {
+            fn init() void {} // [Gen.Inner.init]
+        };
+    };
+}
+fn b() void { // [b]
+    Gen(u8).Inner.init();
+}
+const G = Gen(u8);
+fn b2() void { // [b2]
+    G.Inner.init();
+}
+"#;
+    let wrap = r#"const Wrap = struct {
+    fn Gen(comptime T: type) type { // [Wrap.Gen]
+        _ = T;
+        return struct {
+            const Inner = struct {
+                fn start() void {} // [Wrap.Inner.start]
+            };
+        };
+    }
+};
+fn c() void { // [c]
+    Wrap.Gen(u8).Inner.start();
+}
+"#;
+    for full in [false, true] {
+        let edges = zig_edges(
+            full,
+            &[
+                ("helper.zig", helper),
+                ("shadowfile.zig", file),
+                ("shadowstd.zig", &std),
+                ("gen.zig", gen),
+                ("gen2.zig", wrap),
+            ],
+        );
+        let calls = |path: &str, source: &str, mark: &str| -> Vec<_> {
+            edges(path, line_of(source, &format!("// [{mark}]")))
+                .into_iter()
+                .filter(|(kind, _, _)| kind == "CALLS")
+                .map(|(_, _, to)| to)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        let to = |path: &str, source: &str, mark: &str| {
+            (path.to_string(), line_of(source, &format!("// [{mark}]")))
+        };
+        // The receiver pass, which binds `B.Inner`, runs in full only. The
+        // resolutions are checked by the corpus case zig-path-scopes.
+        let only_full = |v: Vec<_>| if full { v } else { vec![] };
+        assert_eq!(
+            calls("shadowfile.zig", file, "B.make"),
+            only_full(vec![to("shadowfile.zig", file, "B.Inner.init")]),
+            "full={full}"
+        );
+        assert_eq!(
+            calls("shadowfile.zig", file, "top"),
+            [("helper.zig".to_string(), 1)],
+            "full={full}"
+        );
+        assert_eq!(
+            calls("shadowstd.zig", &std, "B.make"),
+            only_full(vec![to("shadowstd.zig", &std, "B.Inner.init")]),
+            "full={full}"
+        );
+        // In full, the general rules also give the bare-name edge to the
+        // only free function `init`.
+        let helper_init = ("helper.zig".to_string(), 1);
+        let mut b = vec![to("gen.zig", gen, "Gen")];
+        if full {
+            b.push(to("gen.zig", gen, "Gen.Inner.init"));
+            b.push(helper_init.clone());
+        }
+        assert_eq!(calls("gen.zig", gen, "b"), b, "full={full}");
+        assert_eq!(
+            calls("gen.zig", gen, "b2"),
+            only_full(vec![to("gen.zig", gen, "Gen.Inner.init"), helper_init]),
+            "full={full}"
+        );
+        let c = only_full(vec![
+            to("gen2.zig", wrap, "Wrap.Gen"),
+            to("gen2.zig", wrap, "Wrap.Inner.start"),
+        ]);
+        assert_eq!(calls("gen2.zig", wrap, "c"), c, "full={full}");
+    }
+}
+
+// `@This()` names the innermost container enclosing it. In an anonymous
+// container, such as the struct a generic function returns, it names no
+// type symbol: unknown, never the enclosing named type, so `Self.helper()`
+// there gets no edge to that type's `helper`. In a named container it is
+// that container.
+#[test]
+fn zig_this_in_an_anonymous_container_names_no_enclosing_type() {
+    let source = r#"const Outer = struct {
+    fn helper() void {} // [Outer.helper]
+    fn Gen(comptime T: type) type {
+        _ = T;
+        return struct {
+            const Self = @This();
+            fn run() void { // [run]
+                Self.helper();
+            }
+        };
+    }
+};
+const Named = struct {
+    const Me = @This();
+    fn tool() void {} // [Named.tool]
+    fn use() void { // [Named.use]
+        Me.tool();
+    }
+};
+"#;
+    for full in [false, true] {
+        let edges = zig_edges(full, &[("this.zig", source)]);
+        let calls = |mark: &str| -> Vec<_> {
+            edges("this.zig", line_of(source, &format!("// [{mark}]")))
+                .into_iter()
+                .filter(|(kind, _, _)| kind == "CALLS")
+                .map(|(_, _, to)| to)
+                .collect()
+        };
+        assert_eq!(calls("run"), [], "full={full}");
+        assert_eq!(
+            calls("Named.use"),
+            [("this.zig".to_string(), line_of(source, "// [Named.tool]"))],
+            "full={full}"
+        );
+    }
+}
+
+// The line of `needle` in `source`, which must hold it once.
+fn line_of(source: &str, needle: &str) -> usize {
+    let found: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains(needle))
+        .map(|(i, _)| i + 1)
+        .collect();
+    assert_eq!(found.len(), 1, "{needle}");
+    found[0]
+}
+
+// A prefix type operator before a path (`?A.Inner`, `*const A.Inner`,
+// `E!A.Inner`, ...) applies to the whole path: the signature names A's
+// Inner, as without the operator, never a file-level Inner, and the path
+// still names it where the file declares no namesake.
+#[test]
+fn zig_prefix_type_operators_apply_to_the_whole_path() {
+    let operators = [
+        "?",
+        "!",
+        "E!",
+        "*",
+        "*const ",
+        "[*]",
+        "[*:0]",
+        "[]",
+        "[]const ",
+        "[4]",
+        "?*",
+        "?[]const ",
+        "anyerror!?*",
+    ];
+    for namesake in [true, false] {
+        let mut source = "const A = struct {\n    const Inner = struct { x: u8 };\n};\n".to_owned();
+        if namesake {
+            source.push_str("const Inner = struct { x: u8 }; // file\n");
+        }
+        let mut spellings: Vec<(String, String)> = operators
+            .iter()
+            .map(|op| (format!("{op}A.Inner"), (*op).to_owned()))
+            .collect();
+        spellings.push(("?(A.Inner)".into(), "paren".into()));
+        spellings.push(("A.Inner".into(), "none".into()));
+        for (i, (ty, _)) in spellings.iter().enumerate() {
+            source.push_str(&format!("fn r{i}() {ty} {{ unreachable; }}\n"));
+            source.push_str(&format!("fn p{i}(x: {ty}) void {{ _ = x; }}\n"));
+        }
+        let of = zig_edges(true, &[("w.zig", &source)]);
+        let at = |line| ("w.zig".to_owned(), line);
+        let (a, inner) = (1, 2);
+        for (i, (ty, op)) in spellings.iter().enumerate() {
+            for (decl, kind) in [
+                (format!("fn r{i}("), "RETURNS_TYPE"),
+                (format!("fn p{i}("), "PARAM_TYPE"),
+            ] {
+                let mut want: Vec<_> = [
+                    (kind, a),
+                    (kind, inner),
+                    ("USES_TYPE", a),
+                    ("USES_TYPE", inner),
+                ]
+                .into_iter()
+                .map(|(k, l)| (k.to_owned(), "exact".to_owned(), at(l)))
+                .collect();
+                want.sort_unstable();
+                assert_eq!(
+                    of("w.zig", line_of(&source, &decl)),
+                    want,
+                    "{ty} ({op}), namesake={namesake}"
+                );
+            }
+        }
+    }
+}
+
+// A member a container lacks may come from a `usingnamespace` in it. Where
+// the operand names a file or a container of the workspace, directly, through
+// an alias or through another `usingnamespace`, the member is looked up
+// there, and a member none of them declares gives no edge (Known). An
+// operand outside the repository, such as a part of `std`, brings in no
+// member of the workspace: no edge (Outside).
+#[test]
+fn zig_usingnamespace_in_a_container_brings_in_members() {
+    let plugin = "pub fn plugged() void {}\n";
+    let using = r#"const std = @import("std");
+const T = struct {
+    pub usingnamespace @import("plugin.zig");
+};
+const Base = struct {
+    pub fn based() void {}
+};
+const U = struct {
+    pub usingnamespace Base;
+};
+const BaseAlias = Base;
+const V = struct {
+    pub usingnamespace BaseAlias;
+};
+const W = struct {
+    pub usingnamespace U;
+};
+const X = struct {
+    pub usingnamespace std.mem;
+};
+fn zap() void {}
+fn nothere() void {}
+fn viaImport() void {
+    T.plugged();
+}
+fn viaContainer() void {
+    U.based();
+}
+fn viaAlias() void {
+    V.based();
+}
+fn viaTwoLevels() void {
+    W.based();
+}
+fn viaPackage() void {
+    X.zap();
+}
+fn viaMissing() void {
+    U.nothere();
+}
+"#;
+    let line = |needle: &str| line_of(using, needle);
+    for full in [true, false] {
+        let of = zig_edges(full, &[("plugin.zig", plugin), ("using.zig", using)]);
+        let call = |res: &str, file: &str, at: usize| {
+            vec![("CALLS".to_owned(), res.to_owned(), (file.to_owned(), at))]
+        };
+        let from = |name: &str| of("using.zig", line(&format!("fn {name}(")));
+        assert_eq!(
+            from("viaImport"),
+            call("import_resolved", "plugin.zig", 1),
+            "full={full}"
+        );
+        let based = call("exact", "using.zig", line("fn based("));
+        for name in ["viaContainer", "viaAlias", "viaTwoLevels"] {
+            assert_eq!(from(name), based, "{name} full={full}");
+        }
+        // Never the same-file `zap`.
+        assert_eq!(from("viaPackage"), [], "full={full}");
+        assert_eq!(from("viaMissing"), [], "full={full}");
+    }
+    // A container reached twice in one lookup, once finished and once again
+    // from a nested container, answers the same both times: `A.k.m()` is
+    // C's `m`.
+    let revisit = r#"const D = struct {
+    pub const C = struct {
+        pub const k = struct {
+            pub usingnamespace B.C;
+        };
+        pub fn m() void {} // C.m
+    };
+};
+const B = struct {
+    pub usingnamespace D;
+};
+const A = struct {
+    pub usingnamespace B.C;
+};
+fn m() void {}
+fn f() void {
+    A.k.m();
+}
+"#;
+    for full in [true, false] {
+        let of = zig_edges(full, &[("revisit.zig", revisit)]);
+        assert_eq!(
+            of("revisit.zig", line_of(revisit, "fn f(")),
+            [(
+                "CALLS".to_owned(),
+                "exact".to_owned(),
+                ("revisit.zig".to_owned(), line_of(revisit, "// C.m"))
+            )],
+            "full={full}"
+        );
+    }
+    // Many `usingnamespace` declarations at every step, here of the
+    // container itself, end within a bounded number of steps with no edge.
+    let cycle = format!(
+        "const A = struct {{\n{}}};\nfn nope() void {{}}\nfn f() void {{\n    A.nope();\n}}\n",
+        "    pub usingnamespace A;\n".repeat(10)
+    );
+    for full in [true, false] {
+        let of = zig_edges(full, &[("cycle.zig", &cycle)]);
+        assert_eq!(of("cycle.zig", line_of(&cycle, "fn f(")), [], "full={full}");
+    }
+}
+
+// The three answers of a path lookup, each with its one consequence, in
+// signature types and calls alike. Known: what the path names is bound.
+// Outside: no edge, never a same-file namesake. Unknown: the general rules
+// decide, with the edges they give without the lookup.
+#[test]
+fn zig_path_answers_known_outside_unknown() {
+    let source = r#"const std = @import("std");
+const other = @import("other");
+const declared = @import("declared");
+const g = @import("globals.zig");
+const A = struct {
+    const Inner = struct { x: u8 }; // A.Inner
+};
+const Inner = struct { x: u8 }; // file Inner
+fn Gen(comptime X: type) type { // Gen
+    return struct { v: X };
+}
+fn r1() Gen(u8).Inner {
+    unreachable;
+}
+fn p1(x: Gen(u8).Inner) void {
+    _ = x;
+}
+fn r4() (A).Inner {
+    unreachable;
+}
+fn p4(x: ?(A).Inner) void {
+    _ = x;
+}
+fn eql() void {} // eql
+fn zap() void {}
+fn register() void {} // register
+fn tick() void {} // tick
+const X = struct {
+    pub usingnamespace std.mem;
+};
+fn viaStd() void {
+    X.zap();
+}
+fn viaOther() void {
+    other.eql();
+}
+fn viaDeclared() void {
+    declared.eql();
+}
+const Cache = struct {
+    pub fn clear(self: *Cache) void { // Cache.clear
+        _ = self;
+    }
+};
+fn local() void {
+    const N = struct {
+        var cache = Cache{};
+    };
+    N.cache.clear();
+}
+const Registry = struct {
+    pub fn tick(self: *Registry) void {
+        _ = self;
+    }
+};
+const State = struct {
+    var global: Registry = .{};
+};
+fn viaGlobals() void {
+    g.registry.register();
+}
+fn viaState() void {
+    State.global.tick();
+}
+"#;
+    let globals = "pub const Reg = struct {\n    pub fn register(self: *Reg) void {\n        _ = self;\n    }\n};\npub var registry: Reg = .{};\n";
+    let build = "pub fn build(b: *B) void {\n    _ = b.addModule(\"declared\", .{ .root_source_file = b.path(\"declared.zig\") });\n}\n";
+    let declared = "pub fn eql() void {}\n";
+    let wrap = format!(
+        "const A = struct {{\n    const Inner = struct {{ x: u8 }}; // A.Inner\n}};\nconst Inner = struct {{ x: u8 }};\nfn rw() {}A.Inner {{\n    unreachable;\n}}\n",
+        "?\n".repeat(10_000)
+    );
+    let line = |needle: &str| line_of(source, needle);
+    let types = |kind: &str, to: &[usize]| {
+        let mut want: Vec<_> = to
+            .iter()
+            .flat_map(|&l| {
+                [kind, "USES_TYPE"]
+                    .map(|k| (k.to_owned(), "exact".to_owned(), ("a.zig".to_owned(), l)))
+            })
+            .collect();
+        want.sort_unstable();
+        want
+    };
+    let of = zig_edges(
+        true,
+        &[
+            ("a.zig", source),
+            ("globals.zig", globals),
+            ("build.zig", build),
+            ("declared.zig", declared),
+        ],
+    );
+    let from = |name: &str| of("a.zig", line(&format!("fn {name}(")));
+    let (a, inner) = (line("const A ="), line("// A.Inner"));
+    // Known: parentheses are peeled like the prefix type operators, so
+    // `(A).Inner` names A's Inner, never the file-level Inner.
+    assert_eq!(from("r4"), types("RETURNS_TYPE", &[a, inner]));
+    assert_eq!(from("p4"), types("PARAM_TYPE", &[a, inner]));
+    // Unknown: a member of a call such as `Gen(u8).Inner` keeps the edges of
+    // the general rules, here A's Inner, beside the call of `Gen`.
+    let call = |to: &str| {
+        (
+            "CALLS".to_owned(),
+            "exact".to_owned(),
+            ("a.zig".to_owned(), line(to)),
+        )
+    };
+    for (name, kind) in [("r1", "RETURNS_TYPE"), ("p1", "PARAM_TYPE")] {
+        let mut want = types(kind, &[inner]);
+        want.push(call("// Gen"));
+        want.sort_unstable();
+        assert_eq!(from(name), want, "{name}");
+    }
+    // Unknown: past the limit of 5,000 wrappers, the general rules decide.
+    // The parser reports the nesting, and still reads the signature.
+    let inv = parsed(true, &[("wrap.zig", "Zig", &wrap)]);
+    let codes: Vec<_> = inv.failures.iter().map(|f| f.code.as_str()).collect();
+    assert_eq!(codes, ["E_PARSE_DEPTH_EXCEEDED"]);
+    let wrapped = zig_edges_of(inv);
+    let mut want: Vec<_> = [1, 2]
+        .into_iter()
+        .flat_map(|l| {
+            ["RETURNS_TYPE", "USES_TYPE"]
+                .map(|k| (k.to_owned(), "exact".to_owned(), ("wrap.zig".to_owned(), l)))
+        })
+        .collect();
+    want.sort_unstable();
+    assert_eq!(wrapped("wrap.zig", line_of(&wrap, "fn rw(")), want);
+    // Outside: `std` through a `usingnamespace` never names a same-file
+    // function.
+    assert_eq!(from("viaStd"), []);
+    // Unknown: a package or module, declared by a build file or not, a
+    // variable of a container and a variable of an imported file keep the
+    // edges of the general rules.
+    assert_eq!(from("viaOther"), [call("// eql")]);
+    assert_eq!(from("viaDeclared"), [call("// eql")]);
+    assert_eq!(
+        from("local"),
+        [(
+            "CALLS".to_owned(),
+            "type_inferred".to_owned(),
+            ("a.zig".to_owned(), line("// Cache.clear"))
+        )]
+    );
+    assert_eq!(from("viaGlobals"), [call("// register")]);
+    assert_eq!(from("viaState"), [call("// tick")]);
+    // The fast profile gives the same calls, without the receiver pass.
+    let of = zig_edges(
+        false,
+        &[
+            ("a.zig", source),
+            ("globals.zig", globals),
+            ("build.zig", build),
+            ("declared.zig", declared),
+        ],
+    );
+    let from = |name: &str| of("a.zig", line(&format!("fn {name}(")));
+    assert_eq!(from("viaStd"), []);
+    assert_eq!(from("viaOther"), [call("// eql")]);
+    assert_eq!(from("viaDeclared"), [call("// eql")]);
+    assert_eq!(from("local"), []);
+}
+
+// A container declared in a function body is found from the innermost block
+// outwards, visible from its declaration to the end of its block, as Zig
+// scopes a local constant: `L.lf()` names the local L's lf, sibling blocks
+// each their own K, and a container declared after the call is not visible
+// there. A declaration `fn lf()` in such a container is not a call of the
+// file-level `lf`, nor is a member a container lacks.
+#[test]
+fn zig_containers_declared_in_a_function_body_scope_by_block() {
+    let source = r#"const L = struct {
+    fn lf() void {} // file L
+};
+fn lf() void {} // file
+fn outer() void {
+    const L = struct {
+        fn lf() void {} // outer L
+    };
+    L.lf();
+}
+fn lacks() void {
+    const M = struct {
+        fn other() void {}
+    };
+    M.lf();
+}
+fn siblings(x: bool) void {
+    if (x) {
+        const K = struct {
+            fn lf() void {} // first K
+        };
+        K.lf();
+    } else {
+        const K = struct {
+            fn lf() void {} // second K
+        };
+        K.lf();
+    }
+}
+fn before() void {
+    N.lf();
+    const N = struct {
+        fn lf() void {}
+    };
+    _ = N;
+}
+fn beforeOuter() void {
+    L.lf();
+    const L = struct {
+        fn lf() void {}
+    };
+    _ = L;
+}
+fn declaresOnly() void {
+    const P = struct {
+        fn lf() void {}
+    };
+    _ = P;
+}
+"#;
+    let line = |needle: &str| line_of(source, needle);
+    for full in [true, false] {
+        let of = zig_edges(full, &[("local.zig", source)]);
+        let from = |name: &str| of("local.zig", line(&format!("fn {name}(")));
+        let call = |res: &str, mark: &str| {
+            (
+                "CALLS".to_owned(),
+                res.to_owned(),
+                ("local.zig".to_owned(), line(mark)),
+            )
+        };
+        // The receiver pass of the full profile binds the local L.
+        let outer = if full {
+            vec![call("type_inferred", "// outer L")]
+        } else {
+            vec![]
+        };
+        assert_eq!(from("outer"), outer, "full={full}");
+        assert_eq!(from("lacks"), [], "full={full}");
+        assert_eq!(
+            from("siblings"),
+            [call("exact", "// first K"), call("exact", "// second K")],
+            "full={full}"
+        );
+        assert_eq!(from("before"), [], "full={full}");
+        // The local L is declared after the call: the file-level L is the
+        // one in scope there.
+        assert_eq!(
+            from("beforeOuter"),
+            [call("exact", "// file L")],
+            "full={full}"
+        );
+        assert_eq!(from("declaresOnly"), [], "full={full}");
+    }
+}
+
+// Outside is the answer only where the repository cannot hold what a path
+// names; every other path the lookup cannot resolve is Unknown, and keeps
+// the edges of the general rules, as without the lookup: here the call of
+// the same-file `eql`. One case per place that answers Outside, each beside
+// the evidence that keeps it Outside.
+#[test]
+fn zig_outside_only_where_the_repository_cannot_hold_the_path() {
+    let build = "pub fn build(b: *B) void {\n    _ = b;\n}\n";
+    // The edges of `f` in `sub/a.zig`, which calls `m.<path>()` for
+    // `const m = <root>`, beside `files`, with `edit` applied to the
+    // inventory.
+    let edges = |call: &str, files: &[(&str, &str)], full: bool, edit: &dyn Fn(&mut Inventory)| {
+        let (root, path) = call.split_once(").").unwrap();
+        let path = path.trim_end_matches("();");
+        let caller = format!(
+            "const m = {root});\nfn eql() void {{}} // eql\nfn f() void {{\n    m.{path}();\n}}\n"
+        );
+        let mut all = vec![("sub/a.zig", "Zig", caller.as_str())];
+        all.extend(files.iter().map(|&(p, s)| (p, "Zig", s)));
+        let mut inv = parsed(full, &all);
+        edit(&mut inv);
+        let of = zig_edges_of(inv);
+        of("sub/a.zig", line_of(&caller, "fn f("))
+    };
+    let local = || {
+        vec![(
+            "CALLS".to_owned(),
+            "exact".to_owned(),
+            ("sub/a.zig".to_owned(), 2),
+        )]
+    };
+    let none = |_: &mut Inventory| {};
+    for full in [true, false] {
+        // A file path above the repository's root: Outside. One in the
+        // repository that names no Zig file of the workspace (a generated
+        // file, a `.zon` file, a spelling that differs in case only on a
+        // file system that ignores case) is Unknown.
+        let up = edges(
+            "@import(\"../../x.zig\").eql();",
+            &[("build.zig", build)],
+            full,
+            &none,
+        );
+        assert_eq!(up, [], "full={full}");
+        for import in ["../gen.zig", "missing.zig", "data.zon", "Util.zig"] {
+            let call = format!("@import(\"{import}\").eql();");
+            let got = edges(
+                &call,
+                &[
+                    ("build.zig", build),
+                    ("sub/util.zig", "pub fn go() void {}\n"),
+                ],
+                full,
+                &none,
+            );
+            assert_eq!(got, local(), "{import} full={full}");
+        }
+        // A committed link beside its target names the target; a link in
+        // another directory imports relative to the link: Unknown.
+        let real = "pub fn eql() void {} // real\n";
+        let link = |link: &'static str, target: &'static str| {
+            move |inv: &mut Inventory| {
+                inv.aliases.insert(link.into(), target.into());
+            }
+        };
+        let through = edges(
+            "@import(\"link.zig\").eql();",
+            &[("build.zig", build), ("sub/real.zig", real)],
+            full,
+            &link("sub/link.zig", "sub/real.zig"),
+        );
+        assert_eq!(
+            through,
+            [(
+                "CALLS".to_owned(),
+                "import_resolved".to_owned(),
+                ("sub/real.zig".to_owned(), 1)
+            )],
+            "full={full}"
+        );
+        let away = edges(
+            "@import(\"link.zig\").eql();",
+            &[("build.zig", build), ("lib/real.zig", real)],
+            full,
+            &link("sub/link.zig", "lib/real.zig"),
+        );
+        assert_eq!(away, local(), "full={full}");
+        // A file such a link names may be compiled from the link's
+        // directory: its relative paths, also one above the root from its
+        // own place, are unknown.
+        let named_away = edges(
+            "@import(\"../../lib.zig\").eql();",
+            &[("build.zig", build), ("lib/x/link.zig", "")],
+            full,
+            &|inv: &mut Inventory| {
+                inv.aliases
+                    .insert("lib/x/y/z/a.zig".into(), "sub/a.zig".into());
+            },
+        );
+        assert_eq!(named_away, local(), "full={full}");
+        // A file the inventory skipped has no syntax facts: Unknown.
+        let skip = |inv: &mut Inventory| {
+            for f in inv.files.iter_mut().filter(|f| f.path == "sub/big.zig") {
+                f.skip = true;
+                f.content.clear();
+                f.symbols.clear();
+            }
+        };
+        let big = [
+            ("build.zig", build),
+            ("sub/big.zig", "pub fn go() void {}\n"),
+        ];
+        assert_eq!(
+            edges("@import(\"big.zig\").eql();", &big, full, &skip),
+            local(),
+            "full={full}"
+        );
+        // So does a `usingnamespace` of such a file.
+        let using = "const U = struct {\n    pub usingnamespace @import(\"missing.zig\");\n};\n";
+        let got = edges(
+            "@import(\"u.zig\").U.eql();",
+            &[("build.zig", build), ("sub/u.zig", using)],
+            full,
+            &none,
+        );
+        assert_eq!(got, local(), "full={full}");
+        // `std`: Outside, unless the workspace holds a file of a standard
+        // library of its own, in a directory named `std`, which a call into
+        // it could bind. `builtin` is always the compiler's.
+        let std_lib =
+            |file: &'static str| [("build.zig", build), (file, "pub const mem = struct {};\n")];
+        assert_eq!(
+            edges(
+                "@import(\"std\").mem.eql();",
+                &[("build.zig", build), ("stdx.zig", "")],
+                full,
+                &none
+            ),
+            [],
+            "full={full}"
+        );
+        for file in ["lib/std/std.zig", "lib/std/mem.zig", "std/os/linux.zig"] {
+            let got = edges("@import(\"std\").mem.eql();", &std_lib(file), full, &none);
+            assert_eq!(got, local(), "{file} full={full}");
+        }
+        assert_eq!(
+            edges(
+                "@import(\"builtin\").eql();",
+                &std_lib("lib/std/std.zig"),
+                full,
+                &none
+            ),
+            [],
+            "full={full}"
+        );
+        // A package or module: Unknown, whether or not a build file of the
+        // inventory declares it, since the step that maps it to a file of
+        // the repository may be in a file the inventory left out.
+        let declares = "pub fn build(b: *B) void {\n    _ = b.addModule(\"core\", .{});\n}\n";
+        for files in [
+            &[][..],
+            &[("build.zig", build)][..],
+            &[("build.zig", declares)][..],
+        ] {
+            let got = edges("@import(\"core\").eql();", files, full, &none);
+            assert_eq!(got, local(), "full={full}");
+        }
+    }
+}
+
+#[test]
+fn php_import_clauses_follow_the_parsed_section() {
+    let chosen = r"<?php namespace Shop\Billing; class Invoice { function net() {} }";
+    let other = r"<?php namespace Other; class Invoice { function net() {} }";
+    check(
+        "PHP",
+        r"<?php namespace Payment { use Shop\Billing\{Invoice /* alias */ as Bill};
+        function pay(Bill $bill): Bill { $bill->net(); return new Bill(); } }",
+        chosen,
+        other,
+        &[
+            ("CALLS", "net"),
+            ("USES_TYPE", "Invoice"),
+            ("PARAM_TYPE", "Invoice"),
+            ("RETURNS_TYPE", "Invoice"),
+            ("CONSTRUCTS", "Invoice"),
+        ],
+    );
+    for prefix in [
+        r"namespace Refund;",
+        "",
+        r"namespace Refund; use Missing\Invoice;",
+    ] {
+        check(
+            "PHP",
+            &format!(
+                r"<?php {prefix} /* use Shop\Billing\Invoice; */ function run(Invoice $x): Invoice {{ $x->net(); return new Invoice(); }}"
+            ),
+            chosen,
+            "<?php class Other {}",
+            &[],
+        );
+    }
+}
+
+#[test]
+fn php_only_imports_preceding_the_use_are_visible() {
+    let source = r"<?php namespace Checkout;
+    Invoice::stamp();
+    function before(Invoice $b): Invoice { $b->pay(); return new Invoice(); }
+    use Shop\Invoice;
+    Invoice::stamp();
+    function after(Invoice $b): Invoice { $b->pay(); return new Invoice(); }";
+    let rows = fixture(
+        true,
+        &[
+            ("app.php", "PHP", source),
+            (
+                "shop.php",
+                "PHP",
+                r"<?php namespace Shop; class Invoice { function pay(){} static function stamp(){} }",
+            ),
+            (
+                "local.php",
+                "PHP",
+                r"<?php namespace Checkout; class Invoice { function pay(){} static function stamp(){} }",
+            ),
+        ],
+    );
+    let mut stamps: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == "file:app.php")
+        .map(|r| r.to_id.rsplit(':').next().unwrap())
+        .collect();
+    stamps.sort_unstable();
+    assert_eq!(stamps, ["Checkout.Invoice.stamp", "Shop.Invoice.stamp"]);
+    for (caller, owner) in [
+        ("Checkout.before", "Checkout.Invoice"),
+        ("Checkout.after", "Shop.Invoice"),
+    ] {
+        for kind in [
+            "PARAM_TYPE",
+            "RETURNS_TYPE",
+            "USES_TYPE",
+            "CONSTRUCTS",
+            "CALLS",
+        ] {
+            let actual: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+                .map(|r| r.to_id.rsplit(':').next().unwrap())
+                .collect();
+            let target = if kind == "CALLS" {
+                format!("{owner}.pay")
+            } else {
+                owner.to_owned()
+            };
+            assert_eq!(actual, [target], "{caller} {kind}");
+        }
+    }
+}
+
+#[test]
+fn cpp_includes_and_using_declarations_share_the_import_target() {
+    for (spec, target) in [
+        ("<near.hpp>", "src/near.hpp"),
+        ("\"public.hpp\"", "include/public.hpp"),
+        ("<kit/tools.hpp>", "vendor/kit/tools.hpp"),
+        ("\"support.hpp\"", "test/support.hpp"),
+        ("\"link.hpp\"", "actual.hpp"),
+    ] {
+        let mut inv = inventory(
+            true,
+            &[
+                (target, "C++", "namespace kit { struct Gauge { int read() {return 1;} }; } using kit::Gauge;"),
+                ("near.hpp", "C++", "namespace other { struct Gauge { int read() {return 0;} }; } using other::Gauge;"),
+                ("unrelated.cpp", "C++", "struct Gauge { int read() {return 5;} };"),
+                ("src/app.cpp", "C++", &format!("#include {spec}\nint run(Gauge& g) {{ return g.read(); }}")),
+            ],
+        );
+        inv.aliases.insert("src/link.hpp".into(), target.into());
+        let mut rows = vec![];
+        super::super::resolve(&inv, &mut |r| rows.push(r));
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        targets(
+            &rows,
+            "file:src/app.cpp",
+            "IMPORTS",
+            &format!("file:{target}"),
+        );
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, ":function:run", kind, ":struct:kit.Gauge");
+        }
+        targets(&rows, ":function:run", "CALLS", ":method:kit.Gauge.read");
+    }
+}
+
+#[test]
+fn cpp_open_namespaces_participate_at_the_common_enclosing_scope() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+struct Dial { int read() {return 0;} };
+namespace cabin {
+    namespace panel { struct Dial { int read() {return 1;} }; }
+    using namespace panel;
+    int speed(Dial& d) { return d.read(); }
+    namespace seat {
+        struct Dial { int read() {return 2;} };
+        int local(Dial& d) { return d.read(); }
+    }
+    namespace rear { struct Dial { int read() {return 3;} }; }
+    using namespace rear;
+    int ambiguous(Dial& d) { return d.read(); }
+}
+namespace deck {
+    struct Dial { int read() {return 4;} };
+    namespace bridge {
+        using namespace ::cabin::panel;
+        int outer(Dial& d) { return d.read(); }
+    }
+}
+"#,
+        )],
+    );
+    for (caller, owner) in [
+        ("cabin.speed", "cabin.panel.Dial"),
+        ("cabin.seat.local", "cabin.seat.Dial"),
+        ("deck.bridge.outer", "deck.Dial"),
+    ] {
+        let from = format!(":function:{caller}");
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, &from, kind, &format!(":struct:{owner}"));
+        }
+        targets(&rows, &from, "CALLS", &format!(":method:{owner}.read"));
+    }
+    assert!(!rows
+        .iter()
+        .any(|r| r.from_id.ends_with(":function:cabin.ambiguous")
+            && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE" | "CALLS")));
+}
+
+#[test]
+fn cpp_qualified_template_functions_keep_their_namespace() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace n { template<class T> int value() { return 1; } }
+namespace other { template<class T> int value() { return 2; } struct Tag {}; }
+int run() { return n::value<int>(); }
+int global() { return ::n::value<other::Tag>(); }
+int second() { return other::value<int>(); }
+"#,
+        )],
+    );
+    targets(&rows, ":function:run", "CALLS", ":function:n.value");
+    targets(&rows, ":function:global", "CALLS", ":function:n.value");
+    targets(&rows, ":function:second", "CALLS", ":function:other.value");
+}
+
+#[test]
+fn cpp_using_declarations_follow_namespace_imports() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace a { struct S { int get() {return 1;} }; }
+namespace other { struct S { int get() {return 2;} }; }
+namespace b { using a::S; }
+using b::S;
+void consume(S& s) {}
+namespace c { using ::b::S; using a::S; }
+int read(c::S& s) { return s.get(); }
+namespace client { using c::S; S make(S& s) { return S(); } }
+"#,
+        )],
+    );
+    for caller in [
+        ":function:consume",
+        ":function:read",
+        ":function:client.make",
+    ] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, caller, kind, ":struct:a.S");
+        }
+    }
+    targets(&rows, ":function:read", "CALLS", ":method:a.S.get");
+    for kind in ["RETURNS_TYPE", "CONSTRUCTS"] {
+        targets(&rows, ":function:client.make", kind, ":struct:a.S");
+    }
+}
+
+#[test]
+fn cpp_chained_using_declarations_observe_scope_order_and_ambiguity() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "base.hpp",
+                "C++",
+                "namespace a { struct S {}; } namespace b { using a::S; }",
+            ),
+            (
+                "api.hpp",
+                "C++",
+                "#include \"base.hpp\"\nnamespace api { using b::S; }",
+            ),
+            (
+                "app.cpp",
+                "C++",
+                r#"
+namespace other { struct S {}; }
+namespace local { void f() { using other::S; } }
+namespace hidden { using local::S; void block(S&) {} }
+namespace early { using api::S; }
+#include "api.hpp"
+namespace early { void before(S&) {} }
+namespace ok { using api::S; void after(S&) {} }
+namespace api { using other::S; }
+namespace bad { using api::S; void ambiguous(S&) {} }
+"#,
+            ),
+        ],
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:ok.after", kind, ":struct:a.S");
+    }
+    for caller in ["hidden.block", "early.before", "bad.ambiguous"] {
+        assert!(!rows.iter().any(|r| r.from_id.ends_with(caller)
+            && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE")));
+    }
+}
+
+#[test]
+fn cpp_namespace_aliases_bind_at_the_declaration_and_preserve_qualified_targets() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "parts.hpp",
+                "C++",
+                r#"
+namespace works::parts {
+    struct Pin { int size() { return 1; } static void check() {} };
+    void stamp() {}
+}
+namespace depot = ::works /* separator */ ::parts;
+namespace supply { namespace stock = depot; using stock::Pin; using stock::stamp; }
+"#,
+            ),
+            (
+                "app.cpp",
+                "C++",
+                r#"
+namespace other { struct Pin {}; void stamp() {} }
+void before() { depot::stamp(); }
+#include "parts.hpp"
+namespace api = supply;
+void direct(depot::Pin& p) { depot::stamp(); }
+void chained(api::stock::Pin& p) { api::stock::stamp(); }
+int read(api::Pin& p) { return p.size(); }
+void imported() { using api::Pin; Pin::check(); }
+void local() { namespace depot = other; depot::stamp(); }
+void absolute() { namespace depot = other; ::depot::stamp(); }
+void saved() { namespace save = depot; namespace depot = other; save::stamp(); }
+void outside() { depot::stamp(); }
+void missing() { namespace api = other; api::stock::stamp(); }
+"#,
+            ),
+        ],
+    );
+    for caller in ["direct", "chained", "read"] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(
+                &rows,
+                &format!(":function:{caller}"),
+                kind,
+                ":struct:works.parts.Pin",
+            );
+        }
+    }
+    for caller in ["direct", "chained", "absolute", "saved", "outside"] {
+        targets(
+            &rows,
+            &format!(":function:{caller}"),
+            "CALLS",
+            ":function:works.parts.stamp",
+        );
+    }
+    targets(&rows, ":function:local", "CALLS", ":function:other.stamp");
+    targets(
+        &rows,
+        ":function:read",
+        "CALLS",
+        ":method:works.parts.Pin.size",
+    );
+    targets(
+        &rows,
+        ":function:imported",
+        "CALLS",
+        ":method:works.parts.Pin.check",
+    );
+    for caller in [":function:before", ":function:missing"] {
+        assert!(!rows
+            .iter()
+            .any(|r| r.from_id.ends_with(caller) && r.kind == "CALLS"));
+    }
+}
+
+#[test]
+fn cpp_aliases_bind_before_later_namespaces_and_keep_visible_prototypes() {
+    let rows = fixture(
+        true,
+        &[(
+            "order.cpp",
+            "C++",
+            r#"
+namespace store { void send(); struct Box; }
+namespace client {
+    namespace saved = store;
+    namespace store { void send() {} struct Box {}; }
+    void run(saved::Box& item) { saved::send(); }
+}
+namespace store { void send() {} struct Box {}; }
+"#,
+        )],
+    );
+    targets(
+        &rows,
+        ":function:client.run",
+        "CALLS",
+        ":function:store.send",
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:client.run", kind, ":struct:store.Box");
+    }
+}
+
+#[test]
+fn cpp_header_aliases_bind_before_later_namespaces_in_the_same_header() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "names.hpp",
+                "C++",
+                r#"
+namespace a { void f() {} struct Item {}; }
+namespace b {
+    namespace saved = a;
+    namespace a { void f() {} struct Item {}; }
+    namespace recent = a;
+}
+"#,
+            ),
+            (
+                "client.cpp",
+                "C++",
+                r#"#include "names.hpp"
+void first(b::saved::Item&) { b::saved::f(); }
+void second(b::recent::Item&) { b::recent::f(); }
+"#,
+            ),
+        ],
+    );
+    for (caller, owner) in [("first", "a"), ("second", "b.a")] {
+        let from = format!(":function:{caller}");
+        targets(&rows, &from, "CALLS", &format!(":function:{owner}.f"));
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, &from, kind, &format!(":struct:{owner}.Item"));
+        }
+    }
+}
+
+#[test]
+fn cpp_included_forwards_make_later_definitions_visible_only_after_the_include() {
+    let rows = fixture(
+        true,
+        &[
+            ("api.h", "C++", "namespace n { void helper(); class Impl; }"),
+            (
+                "impl.cpp",
+                "C++",
+                r#"
+namespace n { void before(Impl&) { helper(); } }
+#include "api.h"
+namespace n {
+    void run(Impl&) { helper(); }
+    void helper() {}
+    class Impl {};
+}
+"#,
+            ),
+        ],
+    );
+    targets(
+        &rows,
+        ":function:n.run",
+        "CALLS",
+        ":impl.cpp:function:n.helper",
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:n.run", kind, ":impl.cpp:class:n.Impl");
+    }
+    assert!(!rows
+        .iter()
+        .any(|r| r.from_id.ends_with(":function:n.before")
+            && matches!(r.kind.as_str(), "CALLS" | "PARAM_TYPE" | "USES_TYPE")));
+}
+
+#[test]
+fn cpp_nested_headers_resume_lookup_in_the_including_file() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "names.hpp",
+                "C++",
+                r#"#pragma once
+namespace hub { namespace early = api; }
+#include "inner.hpp"
+namespace hub { namespace late = api; }
+"#,
+            ),
+            (
+                "inner.hpp",
+                "C++",
+                r#"#pragma once
+#include "names.hpp"
+namespace hub::api { void send() {} }
+namespace n { struct Part; void work(); }
+"#,
+            ),
+            (
+                "app.cpp",
+                "C++",
+                r#"namespace api { void send() {} }
+#include "names.hpp"
+void first() { hub::early::send(); }
+void second() { hub::late::send(); }
+namespace n { void run(Part&) { work(); } void work() {} struct Part {}; }
+"#,
+            ),
+        ],
+    );
+    targets(
+        &rows,
+        ":function:first",
+        "CALLS",
+        ":app.cpp:function:api.send",
+    );
+    targets(
+        &rows,
+        ":function:second",
+        "CALLS",
+        ":inner.hpp:function:hub.api.send",
+    );
+    targets(
+        &rows,
+        ":function:n.run",
+        "CALLS",
+        ":app.cpp:function:n.work",
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:n.run", kind, ":app.cpp:struct:n.Part");
+    }
+}
+
+#[test]
+fn cpp_transitive_directives_follow_visible_paths_once_and_preserve_overloads() {
+    let rows = fixture(
+        true,
+        &[(
+            "routes.cpp",
+            "C++",
+            r#"
+namespace source { struct Item {}; void send(int) {} void send(double) {} }
+namespace other { struct Item {}; void send(int) {} }
+namespace via = source;
+namespace left { using namespace via; }
+namespace right { using via::Item; using via::send; }
+namespace hub {}
+namespace relay { using namespace hub; using namespace left; using namespace right; }
+void before() { using namespace hub; send(1); }
+namespace hub { using namespace relay; }
+void after() { using namespace hub; send(1); }
+void qualified(hub::Item&) { hub::send(1); }
+namespace panel { using hub::Item; using hub::send; }
+void saved(panel::Item&) { panel::send(1); }
+namespace hub { using namespace other; }
+void ambiguous() { using namespace hub; send(1); }
+void mixed(hub::Item&) { hub::send(1); }
+void imported() { using namespace hub; using other::send; send(1); }
+"#,
+        )],
+    );
+    for caller in [":function:after", ":function:qualified", ":function:saved"] {
+        let calls: Vec<_> = rows
+            .iter()
+            .filter(|r| r.from_id.ends_with(caller) && r.kind == "CALLS")
+            .collect();
+        assert_eq!(calls.len(), 2, "{caller} {calls:?}");
+        assert_ne!(calls[0].to_id, calls[1].to_id);
+        assert!(calls
+            .iter()
+            .all(|r| r.to_id.contains(":function:source.send#sig:")));
+    }
+    for caller in [":function:qualified", ":function:saved"] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, caller, kind, ":struct:source.Item");
+        }
+    }
+    targets(&rows, ":function:imported", "CALLS", ":function:other.send");
+    for caller in [":function:before", ":function:ambiguous", ":function:mixed"] {
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(caller)
+                && matches!(r.kind.as_str(), "CALLS" | "USES_TYPE" | "PARAM_TYPE")),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn cpp_transitive_directives_respect_each_common_scope_and_qualified_hiding() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace external { void open() {} void close() {} }
+namespace area {
+    void open() {}
+    namespace route { using namespace external; }
+    namespace gate {
+        using namespace route;
+        void enter() { open(); }
+        void exit() { close(); }
+    }
+    namespace route { void close() {} }
+}
+void direct() { area::route::close(); }
+namespace first { namespace view = external; }
+namespace second { namespace view = area; }
+void ambiguous() { using namespace first; using namespace second; view::open(); }
+"#,
+        )],
+    );
+    targets(
+        &rows,
+        ":function:area.gate.enter",
+        "CALLS",
+        ":function:area.open",
+    );
+    targets(
+        &rows,
+        ":function:area.gate.exit",
+        "CALLS",
+        ":function:external.close",
+    );
+    targets(
+        &rows,
+        ":function:direct",
+        "CALLS",
+        ":function:area.route.close",
+    );
+    assert!(!rows
+        .iter()
+        .any(|r| r.from_id.ends_with(":function:ambiguous") && r.kind == "CALLS"));
+}
+
+#[test]
+fn cpp_qualified_template_types_keep_their_namespace_and_skip_arguments() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace other { template<class T> struct Box { int size() {return 1;} }; }
+namespace n { template<class T> struct Box { int size() {return 2;} }; }
+void consume(n::Box<int> b) {}
+::n::Box<int> keep(::n::Box<int>& b) { b.size(); return b; }
+"#,
+        )],
+    );
+    for caller in [":function:consume", ":function:keep"] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, caller, kind, ":struct:n.Box");
+        }
+    }
+    targets(&rows, ":function:keep", "RETURNS_TYPE", ":struct:n.Box");
+    targets(&rows, ":function:keep", "CALLS", ":method:n.Box.size");
+}
+
+#[test]
+fn cpp_included_usings_bind_signatures_construction_and_calls_in_source_order() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "src/types.hpp",
+                "C++",
+                r#"#pragma once
+#include "public.hpp"
+namespace coast { struct Parcel { int weight() {return 3;} }; }
+namespace other { struct Parcel { int weight() {return 4;} }; struct Box {}; }
+using coast::Parcel;
+void local() { using other::Box; }
+"#,
+            ),
+            (
+                "src/public.hpp",
+                "C++",
+                "#pragma once\n#include \"types.hpp\"\n",
+            ),
+            ("types.hpp", "C++", "using other::Parcel;"),
+            (
+                "src/use.cpp",
+                "C++",
+                r#"void before(Parcel& p) {}
+// #include "../types.hpp"
+#if 0
+#include "../types.hpp"
+#endif
+#include "public.hpp"
+Parcel send(Parcel& p) { p.weight(); return Parcel(); }
+void hidden(Box& b) {}
+void overrideHere() { using other::Parcel; Parcel p; p.weight(); }
+"#,
+            ),
+            ("unrelated.cpp", "C++", "void unrelated(Parcel& p) {}"),
+        ],
+    );
+    for kind in [
+        "PARAM_TYPE",
+        "USES_TYPE",
+        "RETURNS_TYPE",
+        "CONSTRUCTS",
+        "CALLS",
+    ] {
+        let name = if kind == "CALLS" {
+            "coast.Parcel.weight"
+        } else {
+            "coast.Parcel"
+        };
+        targets(&rows, ":function:send", kind, name);
+    }
+    targets(
+        &rows,
+        ":function:overrideHere",
+        "CALLS",
+        "other.Parcel.weight",
+    );
+    for caller in ["before", "hidden", "unrelated"] {
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.from_id.ends_with(&format!(":function:{caller}"))
+                    && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE" | "CALLS")),
+            "{caller}: {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_header_namespace_imports_are_visible_only_in_their_owner() {
+    let rows = fixture(
+        true,
+        &[
+            ("source.hpp", "C++", "namespace east {struct Crate {}; int cost() {return 4;}} namespace shop {using east::Crate; using namespace east;}"),
+            ("other.hpp", "C++", "namespace west {struct Crate {}; int cost() {return 2;}} namespace shop {using west::Crate; using namespace west;}"),
+            ("app.cpp", "C++", "#include \"source.hpp\"\nnamespace shop {int use(Crate& c) {return cost();}}\nvoid outside(Crate& c) {}\n#include \"other.hpp\"\nnamespace shop {int ambiguous(Crate& c) {return cost();}}"),
+        ],
+    );
+    targets(&rows, ":function:shop.use", "PARAM_TYPE", "east.Crate");
+    targets(&rows, ":function:shop.use", "CALLS", "east.cost");
+    for caller in [":function:outside", ":function:shop.ambiguous"] {
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(caller)
+                && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE" | "CALLS")),
+            "{rows:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_out_of_line_scope_uses_the_declarator_without_changing_the_short_id() {
+    let rows = fixture(
+        true,
+        &[
+            ("desk.hpp", "C++", "namespace depot { struct Slip {}; int reserve() {return 1;} struct Desk { int open(Slip&); }; }"),
+            ("else.hpp", "C++", "namespace other { struct Slip {}; int reserve() {return 2;} }"),
+            ("app.cpp", "C++", "#include \"desk.hpp\"\nint depot::Desk::open(Slip& s) {return reserve();}"),
+        ],
+    );
+    targets(&rows, "app.cpp:function:open", "PARAM_TYPE", "depot.Slip");
+    // The written qualifier also references Desk. Neither type may
+    // resolve to a namesake from the other namespace.
+    let uses: HashSet<_> = rows
+        .iter()
+        .filter(|r| r.from_id.ends_with("app.cpp:function:open") && r.kind == "USES_TYPE")
+        .map(|r| r.to_id.as_str())
+        .collect();
+    assert_eq!(
+        uses,
+        HashSet::from([
+            ":C++:desk.hpp:struct:depot.Desk",
+            ":C++:desk.hpp:struct:depot.Slip",
+        ])
+    );
+    targets(&rows, "app.cpp:function:open", "CALLS", "depot.reserve");
+}
+
+#[test]
+fn cpp_inline_function_owners_allow_elision_but_do_not_open_siblings() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace api { inline namespace v1 { int value() {return 1;} } }
+namespace api { namespace hidden { int value() {return 2;} } }
+int short_call() {return api::value();}
+int explicit_call() {return api::v1::value();}
+int other_call() {return api::hidden::value();}
+"#,
+        )],
+    );
+    for name in [":function:short_call", ":function:explicit_call"] {
+        targets(&rows, name, "CALLS", "api.v1.value");
+    }
+    targets(&rows, ":function:other_call", "CALLS", "api.hidden.value");
+}
+
+#[test]
+fn cpp_forward_class_keys_bind_only_one_matching_definition() {
+    for key in ["struct", "class"] {
+        let source = format!("namespace n {{ {key} S; struct S {{ int read() {{return 3;}} }}; int use(S& s) {{ return s.read(); }} }}");
+        let rows = fixture(true, &[("one.cpp", "C++", &source)]);
+        for kind in ["USES_TYPE", "PARAM_TYPE"] {
+            targets(&rows, ":function:n.use", kind, ":struct:n.S");
+        }
+        targets(&rows, ":function:n.use", "CALLS", ":method:n.S.read");
+        let rows = fixture(
+            true,
+            &[
+                ("one.cpp", "C++", &source),
+                ("two.cpp", "C++", "namespace n {struct S {};}"),
+            ],
+        );
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(":function:n.use")
+                && matches!(r.kind.as_str(), "USES_TYPE" | "PARAM_TYPE" | "CALLS")),
+            "{rows:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_site_recovery_failure_preserves_plain_calls_and_the_diagnostic() {
+    let mut inv = inventory(
+        true,
+        &[(
+            "one.cpp",
+            "C++",
+            "int first() {return 1;}\nint second() {return first();}\n",
+        )],
+    );
+    inv.files[0].namespace_sites = Err(Box::new(Diagnostic {
+        file_path: "one.cpp".into(),
+        code: "E_PARSE_TIMEOUT".into(),
+        ..Default::default()
+    }))
+    .into();
+    let mut rows = Vec::new();
+    let failures = super::super::resolve_masked_with_sites(
+        &inv,
+        &mut |r| rows.push(r),
+        &HashMap::new(),
+        &HashSet::new(),
+        None,
+    );
+    targets(&rows, ":function:second", "CALLS", ":function:first");
+    assert!(failures
+        .iter()
+        .any(|d| d.code == "E_PARSE_TIMEOUT" && d.file_path == "one.cpp"));
+}
+
+#[test]
+fn cpp_top_level_initializer_uses_its_lexical_namespace() {
+    for global in ["", "int fee() {return 0;}"] {
+        let source =
+            format!("{global}\nnamespace shop {{ int fee() {{return 1;}} int cost=fee(); }}");
+        let rows = fixture(true, &[("run.cpp", "C++", &source)]);
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.starts_with("file:"))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        assert_eq!(targets, ["shop.fee"], "{global}");
+    }
+}
+
+#[test]
+fn cpp_a_forward_declaration_does_not_hide_the_class_definition() {
+    let rows = fixture(
+        true,
+        &[
+            ("first.hpp", "C++", "namespace shop { class Invoice; }"),
+            (
+                "bill.hpp",
+                "C++",
+                "namespace shop { class Invoice { public: void pay() {} }; }",
+            ),
+            ("other.hpp", "C++", "namespace other { class Invoice {}; }"),
+            (
+                "app.cpp",
+                "C++",
+                "using shop::Invoice; void run(Invoice& b) { b.pay(); }",
+            ),
+        ],
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE", "CALLS"] {
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(":function:run"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        let end = if kind == "CALLS" {
+            "bill.hpp:method:shop.Invoice.pay"
+        } else {
+            "bill.hpp:class:shop.Invoice"
+        };
+        assert_eq!(targets.len(), 1, "{kind} {targets:?}");
+        assert!(targets[0].ends_with(end), "{kind} {targets:?}");
+    }
+}
+
+// Compare the entire call set, including the absence of edges from
+// ambiguous and shadowed sites. Keep cross-file targets explicit.
+fn cpp_call_edges<'a>(rows: &'a [Relation], file: &str) -> Vec<(&'a str, &'a str, &'a str)> {
+    let prefix = format!(":C++:{file}:");
+    let mut calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS")
+        .map(|r| {
+            (
+                r.from_id.trim_start_matches(&prefix),
+                r.to_id.trim_start_matches(&prefix),
+                r.resolution.as_str(),
+            )
+        })
+        .collect();
+    calls.sort_unstable();
+    calls
+}
+
+#[test]
+fn cpp_argument_lookup_uses_the_visible_type_at_each_call() {
+    let source = r#"
+namespace n { struct C {}; void consume(C&) {} }
+void run(n::C& c) { consume(c); }
+namespace other { struct C {}; void consume(C&) {} }
+void local() { n::C c; consume(c); }
+void imported() { using n::C; C c; { using other::C; consume(c); } }
+void both(n::C& c) { { other::C c; consume(c); } consume(c); }
+struct Handler { void consume(n::C&) {} void invoke(n::C& c) { consume(c); } };
+void qualified(n::C& c) { n::consume(c); }
+"#;
+    let rows = fixture(true, &[("adl.cpp", "C++", source)]);
+    assert_eq!(
+        cpp_call_edges(&rows, "adl.cpp"),
+        [
+            ("function:both", "function:n.consume", "type_inferred"),
+            ("function:both", "function:other.consume", "type_inferred"),
+            ("function:imported", "function:n.consume", "type_inferred"),
+            ("function:local", "function:n.consume", "type_inferred"),
+            (
+                "function:qualified",
+                "function:n.consume",
+                "import_resolved"
+            ),
+            ("function:run", "function:n.consume", "type_inferred"),
+            (
+                "method:Handler.invoke",
+                "method:Handler.consume",
+                "type_inferred"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_requires_complete_inheritance() {
+    let source = r#"
+namespace n { struct C {}; void update(C&) {} }
+#include "support.hpp"
+struct W : ext::Base { void f(n::C& c) { update(c); } void later(n::C& c); };
+void W::later(n::C& c) { update(c); }
+struct Child : W { void run(n::C& c) { update(c); } };
+struct Empty {};
+struct Mixed : Empty, ext::Base { void run(n::C& c) { update(c); } };
+struct NoBase { void good(n::C& c) { update(c); } };
+struct Complete : public Empty { void good(n::C& c) { update(c); } };
+struct Parent { void update(n::C&) {} };
+struct Inherited : Parent { void run(n::C& c) { update(c); } };
+void free_call(n::C& c) { update(c); }
+"#;
+    let rows = fixture(true, &[("lookup.cpp", "C++", source)]);
+    assert_eq!(
+        cpp_call_edges(&rows, "lookup.cpp"),
+        [
+            ("function:free_call", "function:n.update", "type_inferred"),
+            ("method:Complete.good", "function:n.update", "type_inferred"),
+            (
+                "method:Inherited.run",
+                "method:Parent.update",
+                "type_inferred"
+            ),
+            ("method:NoBase.good", "function:n.update", "type_inferred"),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_does_not_bypass_an_unlinked_header_base() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "support.hpp",
+                "C++",
+                "namespace ext { struct Base { void update(n::C&) {} }; }",
+            ),
+            (
+                "lookup.cpp",
+                "C++",
+                r#"
+namespace n { struct C {}; void update(C&) {} }
+#include "support.hpp"
+struct W : ext::Base {
+    void inherited(n::C& c) { update(c); }
+    void explicit_call(n::C& c) { n::update(c); }
+};
+void free_call(n::C& c) { update(c); }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "lookup.cpp"),
+        [
+            ("function:free_call", "function:n.update", "type_inferred"),
+            (
+                "method:W.explicit_call",
+                "function:n.update",
+                "import_resolved"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_rejects_dependent_bases_even_with_indexed_namesakes() {
+    let source = r#"
+namespace n { struct C {}; void update(C&) {} }
+struct T {};
+template<class T> struct Direct : T { void f(n::C& c) { update(c); } };
+template<class T> struct Base {};
+template<class T> struct Derived : Base<T> { void f(n::C& c) { update(c); } };
+struct Plain : T { void f(n::C& c) { update(c); } };
+template<class U = T> struct Known : T { void f(n::C& c) { update(c); } };
+"#;
+    let rows = fixture(true, &[("dependent.cpp", "C++", source)]);
+    assert_eq!(
+        cpp_call_edges(&rows, "dependent.cpp"),
+        [
+            ("method:Known.f", "function:n.update", "type_inferred"),
+            ("method:Plain.f", "function:n.update", "type_inferred"),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_requires_one_visible_associated_target() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "adl.cpp",
+                "C++",
+                r#"
+namespace n { struct C {}; void consume(C&) {} }
+namespace other { struct D {}; void unrelated(n::C&) {} }
+void shadow(n::C& c) { { int c = 0; consume(c); } }
+void unknown(n::C& c) { consume(missing); }
+void wrong(n::C& c) { unrelated(c); }
+void late(n::C& c) { later(c); }
+namespace n { void later(C&) {} void pair(C&, other::D&) {} }
+namespace other { void pair(n::C&, D&) {} }
+void ambiguous(n::C& c, other::D& d) { pair(c, d); }
+void hidden(n::C& c) { int consume = 0; consume(c); }
+void prototype(n::C& c) { void consume(n::C&); consume(c); }
+void partial(n::C& c) { pair(c, missing); }
+void conflict(n::C& c) { using other::consume; consume(c); }
+void invisible(n::C& c) { elsewhere(c); }
+void control(n::C& c) { consume(c); }
+"#,
+            ),
+            (
+                "separate.cpp",
+                "C++",
+                "namespace n { struct C; void elsewhere(C&) {} }",
+            ),
+        ],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "adl.cpp"),
+        [("function:control", "function:n.consume", "type_inferred"),]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_uses_included_declarations_and_ignores_unrelated_namesakes() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "items.hpp",
+                "C++",
+                "namespace shop { struct Item {}; void send(Item&) {} }",
+            ),
+            (
+                "order.cpp",
+                "C++",
+                r#"
+#include "items.hpp"
+namespace spare { void send(shop::Item&) {} }
+void post(shop::Item& item) { send(item); }
+void explicit_call(shop::Item& item) { spare::send(item); }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "order.cpp"),
+        [
+            (
+                "function:explicit_call",
+                "function:spare.send",
+                "import_resolved"
+            ),
+            (
+                "function:post",
+                ":C++:items.hpp:function:shop.send",
+                "type_inferred"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_does_not_guess_parameter_types_or_overloads() {
+    let rows = fixture(
+        true,
+        &[(
+            "proof.cpp",
+            "C++",
+            r#"
+namespace n {
+struct C {}; struct D {};
+void same(C&) {} void different(D&) {} void raw(int) {}
+void overload(C&) {} void overload(D&) {} void two(C&, C&) {}
+void mixed(C&, int) {} void expects_ptr(C*) {}
+void early(C&) {}
+}
+void earliest(n::C& c) { early(c); }
+namespace n { void early(D&) {} }
+void test(n::C& c) { same(c); different(c); raw(c); overload(c); two(c); mixed(c); expects_ptr(c); }
+void isptr(n::C* c) { same(c); }
+void nested(n::C& c) { auto f = [](int c) { same(c); }; }
+void pointer(n::C& c, void (*same)(n::C&)) { same(c); }
+void loop(n::C& c) { for (int c = 0; c < 1; ++c) { same(c); } }
+void condition(n::C& c) { if (int c = 1) same(c); }
+void range(n::C& c) { for (auto c : values) { same(c); } }
+void inner(int c) { { n::C c; same(c); } }
+void after(n::C& c) { { int same; } same(c); }
+void mix(n::C& c) { two(c, c); }
+"#,
+        )],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "proof.cpp"),
+        [
+            ("function:after", "function:n.same", "type_inferred"),
+            (
+                "function:earliest",
+                "function:n.early#sig:dfee395e41f73be8",
+                "type_inferred"
+            ),
+            ("function:inner", "function:n.same", "type_inferred"),
+            ("function:mix", "function:n.two", "type_inferred"),
+            ("function:test", "function:n.same", "type_inferred"),
+        ]
+    );
+}
+
+#[test]
+fn cpp_failed_aggregate_paths_preserve_plain_ids_and_diagnostics() {
+    for (source, errors) in [
+        ("struct Outer { struct Inner; }; struct Outer::@Inner { void hit() {} struct Child {}; };", 1),
+        ("struct Outer { template<class> struct Inner; }; template<> struct Outer::template Inner<int> { void hit() {} struct Child {}; };", 0),
+    ] {
+        let inv = parsed(true, &[("plain.cpp", "C++", source)]);
+        let mut ids: Vec<_> = inv.files[0].symbols.iter().map(|s| s.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [
+            ":C++:plain.cpp:method:Inner.hit",
+            ":C++:plain.cpp:struct:Child",
+            ":C++:plain.cpp:struct:Inner",
+            ":C++:plain.cpp:struct:Outer",
+        ]);
+        assert_eq!(inv.failures.len(), errors);
+        assert!(inv.failures.iter().all(|f| f.code == "E_PARSE_ERROR"));
+    }
+}
+
+#[test]
+fn cpp_qualified_class_definition_owns_its_members_outside_the_namespace() {
+    let source = r#"
+namespace n { class C; }
+namespace other { class C { public: void hit() {} }; }
+class n::C { public: void hit() {} };
+void use(n::C& c) { c.hit(); }
+"#;
+    let mut inv = inventory(true, &[("owner.cpp", "C++", source)]);
+    let mut rows = Vec::new();
+    crate::symbols::structural(&mut inv, &mut |r| rows.push(r));
+    super::super::resolve(&inv, &mut |r| rows.push(r));
+    signature::resolve(&inv, &mut |r| rows.push(r));
+    for (kind, expected) in [
+        ("PARAM_TYPE", ":class:n.C"),
+        ("USES_TYPE", ":class:n.C"),
+        ("CALLS", ":method:n.C.hit"),
+    ] {
+        let ids: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(":function:use"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert_eq!(ids, [format!(":C++:owner.cpp{expected}")], "{kind}");
+    }
+    targets(&rows, ":class:n.C", "CONTAINS", ":method:n.C.hit");
+}
+
+#[test]
+fn cpp_definition_after_an_included_forward_keeps_its_short_id() {
+    let rows = fixture(
+        true,
+        &[
+            ("box.hpp", "C++", "namespace n { class C; }"),
+            (
+                "box.cpp",
+                "C++",
+                r#"
+#include "box.hpp"
+class n::C { public: void hit() {} };
+void use(n::C& c) { c.hit(); }
+"#,
+            ),
+            (
+                "other.cpp",
+                "C++",
+                "namespace other { class C { public: void hit() {} }; }",
+            ),
+        ],
+    );
+    targets(&rows, ":function:use", "PARAM_TYPE", ":box.cpp:class:C");
+    targets(&rows, ":function:use", "CALLS", ":box.cpp:method:C.hit");
+}
+
+#[test]
+fn cpp_qualified_definition_does_not_shadow_the_global_class() {
+    let source = r#"
+#include "box.hpp"
+class n::C { public: void hit(); };
+void n::C::hit() {}
+class C { public: void local() {} };
+void use(n::C& c) { c.hit(); }
+void plain(C& c) { c.local(); }
+"#;
+    let rows = fixture(
+        true,
+        &[
+            ("box.hpp", "C++", "namespace n { class C; }"),
+            ("box.cpp", "C++", source),
+        ],
+    );
+    targets(&rows, ":function:use", "CALLS", ":box.cpp:function:hit");
+    targets(&rows, ":function:plain", "CALLS", ":box.cpp:method:C.local");
+}
+
+#[test]
+fn cpp_relative_aggregate_owner_includes_the_enclosing_namespace_once() {
+    let source = r#"
+namespace outer {
+namespace inner { struct Box; }
+struct inner::Box { void open(); };
+void inner::Box::open() {}
+void use(inner::Box& b) { b.open(); }
+}
+"#;
+    let rows = fixture(true, &[("box.cpp", "C++", source)]);
+    targets(
+        &rows,
+        ":function:outer.use",
+        "PARAM_TYPE",
+        ":struct:outer.inner.Box",
+    );
+    targets(
+        &rows,
+        ":function:outer.use",
+        "CALLS",
+        ":function:outer.inner.Box.open",
+    );
+}
+
+#[test]
+fn cpp_plain_member_call_retains_same_file_evidence() {
+    let rows = fixture(
+        true,
+        &[(
+            "plain.cpp",
+            "C++",
+            "struct S { void f() {} void run() { f(); } };",
+        )],
+    );
+    let calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":method:S.run"))
+        .collect();
+    assert_eq!(calls.len(), 1);
+    let call = calls[0];
+    assert!(call.to_id.ends_with(":method:S.f"));
+    assert_eq!(call.resolution, "exact");
+    assert_eq!(call.relation_scope, "file");
+    assert_eq!(call.confidence, 0.92);
+}
+
+#[test]
+fn cpp_member_lookup_uses_the_namespace_in_an_included_header() {
+    let header = r#"
+namespace other { struct Meter { void read() {} }; }
+namespace station { struct Meter { void read() {} void run(); }; }
+"#;
+    let source = r#"
+#include "meter.hpp"
+void station::Meter::run() { read(); }
+"#;
+    let rows = fixture(
+        true,
+        &[("meter.hpp", "C++", header), ("meter.cpp", "C++", source)],
+    );
+    targets(
+        &rows,
+        ":function:run",
+        "CALLS",
+        ":method:station.Meter.read",
+    );
+}
+
+#[test]
+fn cpp_qualified_overload_set_excludes_other_owners() {
+    let source = r#"
+namespace shop { int fee(int x) {return x;} int fee(double x) {return 2;} }
+namespace other { int fee(int x) {return x;} }
+namespace shop { struct Desk { static int tax(int); static int tax(double); }; }
+namespace other { struct Desk { static int tax(int); }; }
+int run() { return shop::fee(2); }
+int charge() { return shop::Desk::tax(3); }
+"#;
+    let rows = fixture(true, &[("app.cpp", "C++", source)]);
+    for (caller, target) in [
+        (":function:run", ":function:shop.fee#sig:"),
+        (":function:charge", ":method:shop.Desk.tax#sig:"),
+    ] {
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(caller))
+            .collect();
+        assert_eq!(targets.len(), 2, "{caller} {targets:?}");
+        assert_ne!(targets[0].to_id, targets[1].to_id);
+        for r in targets {
+            assert!(r.to_id.contains(target), "{r:?}");
+            assert_eq!(r.resolution, "name_only");
+        }
+    }
+}
+
+#[test]
+fn cpp_class_members_hide_namespace_functions_at_each_call_site() {
+    let source = r#"
+namespace other { int read() { return 0; } }
+namespace yard {
+int read() { return 1; }
+struct Meter {
+    int read() { return 2; }
+    int local() { return read(); }
+    int qualified() { return yard::read(); }
+    int imported() { using other::read; return read(); }
+};
+int outside() { return read(); }
+}
+"#;
+    let rows = fixture(true, &[("meter.cpp", "C++", source)]);
+    targets(
+        &rows,
+        ":method:yard.Meter.local",
+        "CALLS",
+        ":method:yard.Meter.read",
+    );
+    targets(
+        &rows,
+        ":method:yard.Meter.qualified",
+        "CALLS",
+        ":function:yard.read",
+    );
+    targets(
+        &rows,
+        ":method:yard.Meter.imported",
+        "CALLS",
+        ":function:other.read",
+    );
+    targets(
+        &rows,
+        ":function:yard.outside",
+        "CALLS",
+        ":function:yard.read",
+    );
+    let returned: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "DATA_FLOWS" && r.to_id.ends_with(":method:yard.Meter.local"))
+        .map(|r| r.from_id.as_str())
+        .collect();
+    assert_eq!(returned, [":C++:meter.cpp:method:yard.Meter.read"]);
+}
+
+#[test]
+fn cpp_inherited_members_hide_namespace_functions_without_guessing_between_bases() {
+    let source = r#"
+namespace yard {
+void signal() {}
+struct Base { void signal() {} };
+struct Relay : Base {};
+struct Child : Relay { void send() { signal(); } void repeat(); };
+void Child::repeat() { signal(); }
+struct Local : Base { void signal() {} void send() { signal(); } };
+struct Other { void signal() {} };
+struct Mixed : Base, Other { void send() { signal(); } };
+}
+"#;
+    let rows = fixture(true, &[("signal.cpp", "C++", source)]);
+    for caller in [":method:yard.Child.send", ":function:yard.Child.repeat"] {
+        targets(&rows, caller, "CALLS", ":method:yard.Base.signal");
+    }
+    targets(
+        &rows,
+        ":method:yard.Local.send",
+        "CALLS",
+        ":method:yard.Local.signal",
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":method:yard.Mixed.send")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn cpp_deduced_shadow_keeps_its_qualified_type_until_the_block_ends() {
+    let source = r#"
+namespace first { struct Bill { void pay() {} }; }
+namespace second { struct Bill { void pay() {} }; }
+void inner(first::Bill& b) { { auto b = second::Bill(); b.pay(); } }
+void local() { first::Bill b; { auto b = second::Bill{}; b.pay(); } }
+void both(first::Bill& b) { { auto b = second::Bill(); b.pay(); } b.pay(); }
+void nested(first::Bill& b) {
+    { auto b = second::Bill(); { first::Bill b; b.pay(); } }
+}
+"#;
+    let rows = fixture(true, &[("bill.cpp", "C++", source)]);
+    targets(&rows, ":function:inner", "CALLS", ":method:second.Bill.pay");
+    targets(&rows, ":function:local", "CALLS", ":method:second.Bill.pay");
+    targets(&rows, ":function:nested", "CALLS", ":method:first.Bill.pay");
+    let mut calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:both"))
+        .map(|r| r.to_id.as_str())
+        .collect();
+    calls.sort_unstable();
+    assert_eq!(
+        calls,
+        [
+            ":C++:bill.cpp:method:first.Bill.pay",
+            ":C++:bill.cpp:method:second.Bill.pay"
+        ]
+    );
+}
+
+#[test]
+fn cpp_factory_shadow_uses_the_return_scope_and_expires_with_the_block() {
+    let source = r#"
+namespace n {
+struct Client { void send() {} };
+Client make() { return {}; }
+void same(Client& c) { { auto c = make(); c.send(); } }
+}
+namespace outer {
+struct Client { void send() {} void after() {} };
+Client make() { return {}; }
+void run(Client& c) { { auto c = n::make(); c.send(); } c.after(); }
+void restored(Client& c) { { auto c = n::make(); } c.send(); }
+void locals() { auto c = make(); { auto c = n::make(); c.send(); } c.after(); }
+}
+"#;
+    let rows = fixture(true, &[("client.cpp", "C++", source)]);
+    let methods = |caller: &str| {
+        let mut names: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(caller))
+            .filter_map(|r| r.to_id.split_once(":method:").map(|(_, name)| name))
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(methods(":function:n.same"), ["n.Client.send"]);
+    assert_eq!(
+        methods(":function:outer.run"),
+        ["n.Client.send", "outer.Client.after"]
+    );
+    assert_eq!(methods(":function:outer.restored"), ["outer.Client.send"]);
+    assert_eq!(
+        methods(":function:outer.locals"),
+        ["n.Client.send", "outer.Client.after"]
+    );
+}
+
+#[test]
+fn cpp_factory_shadow_requires_a_unique_factory_and_return_type() {
+    let source = r#"
+namespace n {
+struct Client { void send() {} };
+Client make() { return {}; }
+Client make(int i = 0) { return {}; }
+auto opaque() { return Client{}; }
+Client create() { return {}; }
+void ambiguous(Client& c) { { auto c = make(); c.send(); } }
+void unknown(Client& c) { { auto c = opaque(); c.send(); } }
+void blocked(Client& c) { { auto c = missing::make(); c.send(); } }
+void hidden(Client& c, Client& create) { { auto c = create(); c.send(); } }
+}
+"#;
+    let rows = fixture(true, &[("client.cpp", "C++", source)]);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id.ends_with(".send")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn cpp_unknown_shadow_cannot_borrow_an_outer_receiver() {
+    let source = r#"
+namespace shop { struct Bill { void pay() {} }; }
+struct Other { void pay() {} };
+Other factory();
+void run(shop::Bill& b) { { auto b = factory(); b.pay(); } }
+void copy(shop::Bill& b, Other& other) { { auto b = other; b.pay(); } }
+"#;
+    let rows = fixture(true, &[("bill.cpp", "C++", source)]);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id.ends_with(":method:shop.Bill.pay")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn cpp_local_shadowing_applies_to_every_declarator() {
+    let source = r#"
+namespace first { struct Bill { void pay() {} }; }
+namespace second { struct Bill { void pay() {} }; }
+void run(first::Bill& b) { { second::Bill a, b; b.pay(); } }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let targets: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:run"))
+        .map(|r| r.to_id.rsplit(':').next().unwrap())
+        .collect();
+    assert_eq!(targets, ["second.Bill.pay"]);
+}
+
+#[test]
+fn cpp_methods_sharing_a_declaration_keep_their_own_parameter_types() {
+    let source = r#"
+namespace first { struct Bill {}; }
+namespace second { struct Bill {}; }
+namespace shop { struct Desk { void buy(first::Bill), refund(second::Bill); }; }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    for (method, owner) in [("buy", "first.Bill"), ("refund", "second.Bill")] {
+        let id = format!(":method:shop.Desk.{method}#sig:");
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            let targets: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == kind && r.from_id.contains(&id))
+                .map(|r| r.to_id.rsplit(':').next().unwrap())
+                .collect();
+            assert_eq!(targets, [owner], "{method} {kind}");
+        }
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.from_id.contains(&id)),
+            "{method}"
+        );
+    }
+}
+
+#[test]
+fn cpp_parsed_calls_include_unparenthesized_new_and_qualified_namesakes() {
+    let source = r#"
+namespace first { class Bill {}; int fee() { return 3; } }
+namespace second { class Bill {}; int fee() { return first::fee(); } }
+using first::Bill;
+Bill* make() { return new Bill; }
+Bill* empty() { return new Bill{}; }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    for (caller, kind, owner) in [
+        ("second.fee", "CALLS", "first.fee"),
+        ("make", "CONSTRUCTS", "first.Bill"),
+        ("empty", "CONSTRUCTS", "first.Bill"),
+    ] {
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        assert_eq!(targets, [owner], "{caller} {kind}");
+    }
+}
+
+#[test]
+fn cpp_using_selects_type_in_signatures_construction_and_calls() {
+    let chosen =
+        "namespace shop::billing { class Invoice { public: int amount() { return 7; } }; }";
+    let other = "namespace returns { class Invoice { public: int amount() { return 2; } }; }";
+    for using in [
+        "using shop::billing::Invoice;",
+        "using namespace shop::billing;",
+    ] {
+        check(
+            "C++",
+            &format!(
+                "{using}\nInvoice issue(Invoice& bill) {{ bill.amount(); return Invoice(); }}"
+            ),
+            chosen,
+            other,
+            &[
+                ("CALLS", "amount"),
+                ("USES_TYPE", "Invoice"),
+                ("PARAM_TYPE", "Invoice"),
+                ("RETURNS_TYPE", "Invoice"),
+                ("CONSTRUCTS", "Invoice"),
+            ],
+        );
+    }
+    for absent in [
+        "using absent::Invoice;",
+        "using shop::billing::Invoice; using returns::Invoice;",
+        "// using shop::billing::Invoice;",
+        "const char* text = \"using shop::billing::Invoice;\";",
+    ] {
+        check(
+            "C++",
+            &format!(
+                "{absent}\nInvoice issue(Invoice& bill) {{ bill.amount(); return Invoice(); }}"
+            ),
+            chosen,
+            other,
+            &[],
+        );
+    }
+}
+
+#[test]
+fn cpp_qualified_parameters_and_nested_using_keep_their_declared_types() {
+    let source = r#"
+namespace first { struct Invoice { int net() {return 2;} }; int tax() {return 3;} }
+namespace second { struct Invoice { int net() {return 5;} }; int tax() {return 7;} }
+using first::Invoice;
+int both(first::Invoice& a, second::Invoice& b) { return a.net()+b.net(); }
+int local() { using second::Invoice; Invoice bill; return bill.net() + second::tax(); }
+int outer(Invoice& bill) { using second::Invoice; return bill.net() + first::tax(); }
+"#;
+    let rows = fixture(true, &[("app.cpp", "C++", source)]);
+    let targets = |caller: &str, kind: &str| {
+        let mut actual: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        actual.sort_unstable();
+        actual
+    };
+    assert_eq!(
+        targets(":function:both", "PARAM_TYPE"),
+        ["first.Invoice", "second.Invoice"]
+    );
+    assert_eq!(
+        targets(":function:both", "CALLS"),
+        ["first.Invoice.net", "second.Invoice.net"]
+    );
+    assert_eq!(
+        targets(":function:local", "CALLS"),
+        ["second.Invoice.net", "second.tax"]
+    );
+    assert_eq!(
+        targets(":function:outer", "CALLS"),
+        ["first.Invoice.net", "first.tax"]
+    );
+}
+
+#[test]
+fn cpp_class_alias_keeps_both_type_references_beside_namespaced_namesake() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "client.cpp",
+                "C++",
+                "struct Rate {\n using Amount = int;\n};\nstruct Bill { Rate::Amount total(); };",
+            ),
+            ("other.cpp", "C++", "namespace other { struct Amount {}; }"),
+        ],
+    );
+    for kind in ["USES_TYPE", "RETURNS_TYPE"] {
+        let mut targets = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.contains(":method:Bill.total"))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect::<Vec<_>>();
+        targets.sort_unstable();
+        assert_eq!(targets, ["Amount", "Rate"], "{kind}");
+    }
+}
+
+#[test]
+fn cpp_nearer_declarations_hide_outer_imports_and_absolute_paths_bypass_them() {
+    let source = r#"
+namespace primary { struct Bill { void pay() {} static void mark() {} }; }
+namespace shop {
+    void before(Bill b) { b.pay(); }
+    using primary::Bill;
+    namespace local {
+        struct Bill { void pay() {} static void mark() {} };
+        void inside(Bill b) { b.pay(); Bill::mark(); }
+        void absolute(::primary::Bill b) { b.pay(); ::primary::Bill::mark(); }
+    }
+}
+namespace shop { void reopened(Bill b) { b.pay(); Bill::mark(); } }
+namespace shopfront { void outside(Bill b) { b.pay(); } }
+namespace nearby { void local() { using primary::Bill; Bill::mark(); } }
+namespace nearby { void later(Bill b) { b.pay(); } }
+namespace orders { using namespace primary; }
+namespace orders { void again(Bill b) { b.pay(); Bill::mark(); } }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    for (caller, owner) in [
+        ("shop.local.inside", "shop.local.Bill"),
+        ("shop.local.absolute", "primary.Bill"),
+        ("shop.reopened", "primary.Bill"),
+        ("orders.again", "primary.Bill"),
+    ] {
+        let mut actual = rows
+            .iter()
+            .filter(|r| {
+                r.from_id.ends_with(caller) && matches!(r.kind.as_str(), "PARAM_TYPE" | "CALLS")
+            })
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            [
+                owner.to_owned(),
+                format!("{owner}.mark"),
+                format!("{owner}.pay")
+            ],
+            "{caller}"
+        );
+    }
+    for caller in ["shop.before", "shopfront.outside", "nearby.later"] {
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(caller)
+                && matches!(r.kind.as_str(), "CALLS" | "PARAM_TYPE" | "USES_TYPE")),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn cpp_return_flow_uses_only_the_call_in_the_return_statement() {
+    let source = r#"
+namespace first { int value() { return 3; } }
+namespace second { int value() { return 5; } }
+int total() {
+    { using first::value; value(); }
+    { using second::value; return value(); }
+}
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let mut calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:total"))
+        .map(|r| r.to_id.rsplit(':').next().unwrap())
+        .collect();
+    calls.sort_unstable();
+    assert_eq!(calls, ["first.value", "second.value"]);
+    let returns: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "DATA_FLOWS" && r.to_id.ends_with(":function:total"))
+        .map(|r| r.from_id.rsplit(':').next().unwrap())
+        .collect();
+    assert_eq!(returns, ["second.value"]);
+}
+
+#[test]
+fn cpp_qualified_static_call_selects_the_matching_out_of_line_definition() {
+    let source = r#"
+namespace first { struct Invoice { static int tax(); }; int Invoice::tax() { return 3; } }
+namespace second { struct Invoice { static int tax(); }; int Invoice::tax() { return 5; } }
+int total() { return second::Invoice::tax(); }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:total"))
+        .map(|r| r.to_id.as_str())
+        .collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].ends_with(":function:second.Invoice.tax"),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn cpp_using_controls_static_calls_and_the_named_constructor() {
+    let source = r#"
+namespace shop { struct Bill { Bill() {} static int tax() {return 7;} }; }
+namespace alt { struct Bill { Bill() {} static int tax() {return 2;} }; }
+using shop::Bill;
+int run() { auto bill = new Bill(); return Bill::tax(); }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let mut targets: Vec<_> = rows
+        .iter()
+        .filter(|r| {
+            r.from_id.ends_with(":function:run")
+                && matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS")
+        })
+        .map(|r| (r.kind.as_str(), r.to_id.rsplit(':').next().unwrap()))
+        .collect();
+    targets.sort_unstable();
+    assert_eq!(
+        targets,
+        [
+            ("CALLS", "shop.Bill.Bill"),
+            ("CALLS", "shop.Bill.tax"),
+            ("CONSTRUCTS", "shop.Bill")
+        ]
+    );
 }

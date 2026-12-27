@@ -2033,6 +2033,8 @@ type nestedIgnoreLevel struct {
 	graph   bool
 	dir     string
 	matcher ignoreMatcher
+	// A selected checkout still uses this level after the walk leaves it.
+	retained bool
 }
 
 func newNestedIgnoreStack(repo string, base ignoreMatcher) *nestedIgnoreStack {
@@ -2155,11 +2157,10 @@ func (s *nestedIgnoreStack) enterCharged(ledger *repoIgnoreLedger, dir string) (
 			kept = append(kept, level)
 			continue
 		}
-		// The walk has left this directory, so this matcher and its compiled
-		// expressions are no longer retained. Return exactly that level's external
-		// rules to the operation allowance; the base rules remain charged for the
-		// lifetime of the operation.
-		s.budget.release(level.matcher.parsedRuleCount)
+		// Return the allowance only when the walk owns the last reference.
+		if !level.retained {
+			s.budget.release(level.matcher.parsedRuleCount)
+		}
 	}
 	s.levels = kept
 	if dir == "" {

@@ -996,7 +996,7 @@ fn jsx_imports<'a>(
     }
 }
 
-fn write_target(n: Node) -> Option<Node> {
+pub(super) fn write_target(n: Node) -> Option<Node> {
     let mut target = match n.ty() {
         b"assignment_expression" | b"augmented_assignment_expression" | b"for_in_statement" => {
             n.field(b"left")
@@ -1325,6 +1325,7 @@ impl<'a> InlineBindings<'a> {
             None,
             None,
             None,
+            None,
             false,
             ScopeRequest::bare(&HashSet::new()),
         );
@@ -1498,6 +1499,7 @@ impl<'a> LexicalScopes<'a> {
     fn collect<const INLINE: bool>(
         root: Node,
         src: &'a [u8],
+        ts_sites: Option<&super::import_context::Sites>,
         mut stores: Option<&mut stores::Stores>,
         ref_scope: Option<Span>,
         mut specs: Option<&mut specs::Specs>,
@@ -1697,7 +1699,12 @@ impl<'a> LexicalScopes<'a> {
                                                     name == "require" && span.contains(f.start())
                                                 })
                                         });
-                                if name.is_some_and(|n| n.ty() == b"object_pattern") && loader {
+                                // TypeScript has already associated assertion-wrapped
+                                // loaders with their exact variable declarator.
+                                if name.is_some_and(|n| n.ty() == b"object_pattern")
+                                    && (loader
+                                        || ts_sites.is_some_and(|sites| sites.binds_loader(*child)))
+                                {
                                     // Retain the declaration offset so a destructured
                                     // import or require can resolve only in its
                                     // lexical scope.
@@ -2139,8 +2146,15 @@ impl Scan {
             failures.push(d);
             return None;
         };
-        let root = unsafe { ts_tree_root_node(tree.0) };
-        let src = &file.content;
+        Some(Self::module_facts_from_tree(
+            unsafe { ts_tree_root_node(tree.0) },
+            &file.content,
+        ))
+    }
+
+    // A loader site can check the same lexical bindings while the original
+    // tree is still available, without reparsing the file.
+    pub(super) fn module_facts_from_tree(root: Node, src: &[u8]) -> ModuleFacts {
         let mut facts = ModuleFacts {
             module: root
                 .children()
@@ -2352,11 +2366,16 @@ impl Scan {
                 }
                 _ => {}
             }
-            stack.extend(
-                node.children()
-                    .into_iter()
-                    .map(|c| (c, inner.clone(), own_function.clone(), own_block.clone())),
-            );
+            stack.extend(node.children().into_iter().map(|child| {
+                // Parameters cover the defaults and the body. Declarations
+                // hoisted from the body cannot shadow a default initializer.
+                let scope = if callable && child.ty() == b"statement_block" {
+                    child.start()..child.end()
+                } else {
+                    own_function.clone()
+                };
+                (child, inner.clone(), scope, own_block.clone())
+            }));
         }
         facts.module |= uses.iter().any(|(name, at)| {
             !bindings
@@ -2369,7 +2388,7 @@ impl Scan {
         facts.globals.sort_unstable_by_key(|r| r.start);
         facts.hidden.sort_unstable_by_key(|r| r.start);
         facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);
-        Some(facts)
+        facts
     }
 
     // The scope walk and lazily resolved spec exports must see the same
@@ -2542,6 +2561,9 @@ impl Scan {
         } = LexicalScopes::collect::<false>(
             root,
             src,
+            file.import_sites
+                .as_deref()
+                .filter(|_| file.language == "TypeScript"),
             stores.as_deref_mut(),
             ref_scope,
             specs.as_deref_mut(),

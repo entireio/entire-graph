@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=20 relations=46 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=20 relations=48 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/lib.rs" Rust
@@ -78,4 +78,6 @@ READS_FIELD Rust:src/lib.rs:method:Cache.get -> Rust:src/lib.rs:field:Cache.v ty
 SIMILAR_TO Rust:src/lib.rs:method:Cache.get -> Rust:src/lib.rs:method:Cache.new pattern 1 workspace/symbol
 TESTS Rust:src/lib.rs:function:t -> Rust:src/lib.rs:function:top exact 0.92 file/symbol
 TESTS Rust:src/lib.rs:function:t -> file:src/lib.rs exact 1 module/file
-records sha256 b8389b61055343ee0bdc8738350fe58c97dd8a6afd29ca4ce1d2bff529b073df
+TESTS Rust:tests/it.rs:function:it -> Rust:src/lib.rs:function:top import_resolved 0.8 module/symbol
+TESTS Rust:tests/it.rs:function:it -> Rust:src/worker.rs:function:run import_resolved 0.8 module/symbol
+records sha256 35213fdd4bd1e2d78f7a053d6dfab3bda8b75dc4eab36f714a0e2e7f2ca12d08

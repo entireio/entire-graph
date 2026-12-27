@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=7 relations=16 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=7 relations=18 partial_failures=0 completeness=ok
 languages Bash=semantic JSON=inventory-only JavaScript=semantic YAML=semantic
 file ".github/workflows/ci.yml" YAML
 file "docker-compose.yml" YAML
@@ -20,6 +20,8 @@ symbol YAML:.github/workflows/ci.yml:job:jobs.test 10-15 "job jobs.test" qualifi
 symbol YAML:docker-compose.yml:section:services 1-7 "section services"
 symbol YAML:docker-compose.yml:resource:compose.service.web 2-7 "docker compose service web" qualified "compose.service.web"
 symbol YAML:settings.yaml:section:key 1-2 "section key"
+CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/deploy.sh exact 0.9 workspace/file
+CALLS YAML:.github/workflows/ci.yml:job:jobs.test -> file:scripts/deploy.sh exact 0.9 workspace/file
 CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/build pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.test -> external:config:github-actions/test pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/ci.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
@@ -36,4 +38,4 @@ DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:section:services exac
 DEFINES file:settings.yaml -> YAML:settings.yaml:section:key exact 1 file/symbol
 RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
 RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.test -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
-records sha256 73e1ae6027c417ac101f35ff4dcd7ee28c8e237ed8f479dc3ff6d6ab6684a145
+records sha256 6b8080b04efccbd33397e93c46d2419b8266440b126f892929eefa5dfe6d9cfb

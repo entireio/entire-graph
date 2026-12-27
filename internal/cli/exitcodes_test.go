@@ -297,6 +297,8 @@ func TestCommandArgSpecsMatchParsers(t *testing.T) {
 		"snapshot-query": {[]string{"--input", "x", "--symbol", "X"}, func(a []string) error { _, err := parseSnapshotQueryFlags(a); return err }},
 		"diff":           {nil, func(a []string) error { _, _, err := parseDiffFlags(a); return err }},
 		"risk":           {nil, func(a []string) error { _, err := parseRiskFlags(a); return err }},
+		"cycles":         {nil, func(a []string) error { _, err := parseCyclesFlags(a); return err }},
+		"check-imports":  {[]string{"--from", "ui", "--forbid-import", "storage"}, func(a []string) error { _, err := parseCheckImportsFlags(a); return err }},
 		"stats":          {nil, func(a []string) error { _, _, err := parseStatsFlags(a); return err }},
 	}
 	for command, parser := range parsers {

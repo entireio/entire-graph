@@ -1,0 +1,56 @@
+Each TypeScript project selects its own workspace exports and package-private imports.
++ IMPORTS file:main.ts -> file:packages/lib/dist.ts import_resolved
++ TypeScript:main.ts:function:outside -> TypeScript:packages/lib/dist.ts:function:run import_resolved
+- TypeScript:main.ts:function:outside -> TypeScript:packages/lib/src.ts:function:run
++ IMPORTS file:packages/web/src/main.ts -> file:packages/lib/src.ts import_resolved
++ TypeScript:packages/web/src/main.ts:function:web -> TypeScript:packages/lib/src.ts:function:run import_resolved
+- TypeScript:packages/web/src/main.ts:function:web -> TypeScript:packages/lib/dist.ts:function:run
++ IMPORTS file:packages/inherited/main.ts -> file:packages/lib/src.ts import_resolved
++ TypeScript:packages/inherited/main.ts:function:inherited -> TypeScript:packages/lib/src.ts:function:run import_resolved
++ IMPORTS file:packages/debug/main.ts -> file:packages/lib/debug.ts import_resolved
++ TypeScript:packages/debug/main.ts:function:debug -> TypeScript:packages/lib/debug.ts:function:run import_resolved
+- TypeScript:packages/debug/main.ts:function:debug -> TypeScript:packages/lib/src.ts:function:run
++ IMPORTS file:packages/web/src/private.ts -> file:packages/web/src.ts import_resolved
++ TypeScript:packages/web/src/private.ts:function:active -> TypeScript:packages/web/src.ts:function:local import_resolved
+- TypeScript:packages/web/src/private.ts:function:active -> TypeScript:packages/web/dist.ts:function:local
++ IMPORTS file:packages/web/plain/private.ts -> file:packages/web/dist.ts import_resolved
++ TypeScript:packages/web/plain/private.ts:function:cleared -> TypeScript:packages/web/dist.ts:function:local import_resolved
+- TypeScript:packages/web/plain/private.ts:function:cleared -> TypeScript:packages/web/src.ts:function:local
++ IMPORTS file:packages/web/src/only.ts -> file:packages/web/src.ts import_resolved
++ TypeScript:packages/web/src/only.ts:function:enabled -> TypeScript:packages/web/src.ts:function:local import_resolved
+- IMPORTS file:packages/web/plain/only.ts -> file:packages/web/src.ts
+- TypeScript:packages/web/plain/only.ts:function:disabled -> TypeScript:packages/web/src.ts:function:local
+- IMPORTS file:packages/web/src/blocked.ts -> file:packages/web/dist.ts
+- TypeScript:packages/web/src/blocked.ts:function:blocked -> TypeScript:packages/web/dist.ts:function:local
++ IMPORTS file:packages/web/plain/blocked.ts -> file:packages/web/dist.ts import_resolved
++ TypeScript:packages/web/plain/blocked.ts:function:allowed -> TypeScript:packages/web/dist.ts:function:local import_resolved
++ IMPORTS file:packages/web/src/via.ts -> file:packages/lib/src.ts import_resolved
++ TypeScript:packages/web/src/via.ts:function:via -> TypeScript:packages/lib/src.ts:function:run import_resolved
+- IMPORTS file:packages/web/src/via.ts -> file:packages/lib/dist.ts
+- TypeScript:packages/web/src/via.ts:function:via -> TypeScript:packages/lib/dist.ts:function:run
++ IMPORTS file:typed.ts -> file:packages/lib/src.ts import_resolved
++ TypeScript:typed.ts:function:typed -> TypeScript:packages/lib/src.ts:function:run import_resolved
++ IMPORTS file:common.cts -> file:packages/lib/run.cts import_resolved
++ TypeScript:common.cts:function:common -> TypeScript:packages/lib/run.cts:function:run import_resolved
++ IMPORTS file:dual.ts -> file:packages/lib/dist.ts import_resolved
++ IMPORTS file:dual.ts -> file:packages/lib/run.cts import_resolved
++ TypeScript:dual.ts:function:useImport -> TypeScript:packages/lib/dist.ts:function:run import_resolved
++ TypeScript:dual.ts:function:useRequire -> TypeScript:packages/lib/run.cts:function:run import_resolved
+- TypeScript:dual.ts:function:useImport -> TypeScript:packages/lib/run.cts:function:run
+- TypeScript:dual.ts:function:useRequire -> TypeScript:packages/lib/dist.ts:function:run
++ IMPORTS file:node/main.ts -> file:packages/lib/run.cts import_resolved
++ TypeScript:node/main.ts:function:fromCommon -> TypeScript:packages/lib/run.cts:function:run import_resolved
+- TypeScript:node/main.ts:function:fromCommon -> TypeScript:packages/lib/dist.ts:function:run
++ IMPORTS file:node/esm/main.ts -> file:packages/lib/dist.ts import_resolved
++ IMPORTS file:node/esm/main.ts -> file:packages/lib/run.cts import_resolved
++ TypeScript:node/esm/main.ts:function:fromModule -> TypeScript:packages/lib/dist.ts:function:run import_resolved
++ TypeScript:node/esm/main.ts:function:fromLocal -> TypeScript:packages/lib/run.cts:function:run import_resolved
+- TypeScript:node/esm/main.ts:function:fromModule -> TypeScript:packages/lib/run.cts:function:run
+- TypeScript:node/esm/main.ts:function:fromLocal -> TypeScript:packages/lib/dist.ts:function:run
++ IMPORTS file:packages/web/paths/direct.ts -> file:packages/lib/dist.ts import_resolved
++ TypeScript:packages/web/paths/direct.ts:function:mappedPackage -> TypeScript:packages/lib/dist.ts:function:run import_resolved
+- IMPORTS file:packages/web/paths/direct.ts -> file:packages/lib/debug.ts
+- TypeScript:packages/web/paths/direct.ts:function:mappedPackage -> TypeScript:packages/lib/debug.ts:function:run
++ IMPORTS file:packages/web/paths/private.ts -> file:packages/web/src.ts import_resolved
++ TypeScript:packages/web/paths/private.ts:function:mappedPrivate -> TypeScript:packages/web/src.ts:function:local import_resolved
+- TypeScript:packages/web/paths/private.ts:function:mappedPrivate -> TypeScript:packages/web/dist.ts:function:local
