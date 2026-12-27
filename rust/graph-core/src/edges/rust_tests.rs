@@ -276,7 +276,7 @@ fn test_item_lines(code: &[u8]) -> Vec<usize> {
 
 /// `#[test]`, a runner's `#[tokio::test(...)]`-style attribute, `#[rstest]` or
 /// `#[test_case(...)]`: the attribute path, ignoring arguments.
-fn is_test_attribute(attribute: &[u8]) -> bool {
+pub(crate) fn is_test_attribute(attribute: &[u8]) -> bool {
     let path: Vec<u8> = attribute
         .iter()
         .copied()

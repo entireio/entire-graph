@@ -57,6 +57,7 @@ pub(crate) mod rust_receivers;
 mod secondary;
 pub(crate) mod solidity;
 mod sql;
+mod test_markers;
 pub(crate) use sql::tables as sql_tables;
 pub(crate) mod zig_paths;
 
@@ -949,6 +950,7 @@ fn parse_masked(
                     parameter_names(row.node, src)
                 };
                 entity.signature_types = signature_types(row.node, src);
+                entity.test_marker = test_markers::marked(row.node, src, lang);
             }
         }
         blocks::entities(root, src, lang, &mut parsed.entities);

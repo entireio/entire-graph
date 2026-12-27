@@ -291,6 +291,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             js_object_owner: e.js_object_owner,
             parameter_names: e.parameter_names.clone().map(Vec::into_boxed_slice),
             signature_types: e.signature_types.clone(),
+            test_marker: e.test_marker,
         });
     }
     if file.language == "OCaml" {

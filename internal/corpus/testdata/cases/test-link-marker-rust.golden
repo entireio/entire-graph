@@ -1,0 +1,25 @@
+stats files=3 parsed=3 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+file "src/ops.rs" Rust
+file "src/ops_test.rs" Rust
+symbol Rust:src/ops.rs:function:add 1-3 "pub fn add(a: u32, b: u32) -> u32"
+symbol Rust:src/ops.rs:function:unused 5-7 "pub fn unused() -> u32"
+symbol Rust:src/ops_test.rs:function:sums_two_numbers 4-6 "fn sums_two_numbers()"
+symbol Rust:src/ops_test.rs:function:sums_in_a_runtime 9-11 "async fn sums_in_a_runtime()"
+symbol Rust:src/ops_test.rs:function:mentions_only 14-17 "fn mentions_only()"
+symbol Rust:src/ops_test.rs:function:doubled 19-21 "fn doubled(a: u32) -> u32"
+CALLS Rust:src/ops_test.rs:function:doubled -> Rust:src/ops.rs:function:add import_resolved 0.86 module/symbol
+CALLS Rust:src/ops_test.rs:function:sums_in_a_runtime -> Rust:src/ops.rs:function:add import_resolved 0.86 module/symbol
+CALLS Rust:src/ops_test.rs:function:sums_two_numbers -> Rust:src/ops.rs:function:add import_resolved 0.86 module/symbol
+DATA_FLOWS Rust:src/ops_test.rs:function:doubled -> Rust:src/ops.rs:function:add import_resolved 0.7 module/symbol
+DEFINES file:src/ops.rs -> Rust:src/ops.rs:function:add exact 1 file/symbol
+DEFINES file:src/ops.rs -> Rust:src/ops.rs:function:unused exact 1 file/symbol
+DEFINES file:src/ops_test.rs -> Rust:src/ops_test.rs:function:doubled exact 1 file/symbol
+DEFINES file:src/ops_test.rs -> Rust:src/ops_test.rs:function:mentions_only exact 1 file/symbol
+DEFINES file:src/ops_test.rs -> Rust:src/ops_test.rs:function:sums_in_a_runtime exact 1 file/symbol
+DEFINES file:src/ops_test.rs -> Rust:src/ops_test.rs:function:sums_two_numbers exact 1 file/symbol
+IMPORTS file:src/ops_test.rs -> file:src/ops.rs import_resolved 0.88 module/file
+TESTS Rust:src/ops_test.rs:function:sums_in_a_runtime -> Rust:src/ops.rs:function:add import_resolved 0.8 module/symbol
+TESTS Rust:src/ops_test.rs:function:sums_two_numbers -> Rust:src/ops.rs:function:add import_resolved 0.8 module/symbol
+records sha256 efcaaf2d1f85008775c118237987165cb248c09aa566523e3e9182b39dfa2d76

@@ -501,6 +501,10 @@ type SymbolRecord struct {
 	// ambiguous same-name definitions. Private, so the frozen schema and the
 	// compound-v1 IDs are unchanged.
 	bodyless bool
+	// testMarker: an annotation, attribute or decorator makes this callable a
+	// test whatever its name. The companion reads it to link the test to
+	// what it calls; private, and carried by the caches like bodyless.
+	testMarker bool
 	// cPlusPlusOwners carry legal lexical namespace/class owner spellings used
 	// only to match a bodyless declaration to its out-of-line C++ definition.
 	cPlusPlusOwners         []string

@@ -1,0 +1,5 @@
+A C# test method marked with a test attribute, short or with its Attribute suffix, links to the static method it calls through a static using whatever its name; a marked test that only names an imported method in a comment or string gets no link, and an unmarked helper of the test class is no test
++ TESTS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsTwoNumbers -> C#:src/Calc/Ops.cs:method:Ops.Add import_resolved
++ TESTS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsWithTheLongName -> C#:src/Calc/Ops.cs:method:Ops.Add import_resolved
+- TESTS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.MentionsOnly -> C#:src/Calc/Ops.cs:method:Ops.Unused
+- TESTS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Doubled -> C#:src/Calc/Ops.cs:method:Ops.Add

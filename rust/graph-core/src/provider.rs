@@ -59,6 +59,8 @@ struct Cached {
     linkage: bool,
     owners: Option<Vec<String>>,
     definition: String,
+    #[serde(default)]
+    test: bool,
 }
 
 // Restore declaration frames on the same bounded workers as the parse misses.
@@ -85,6 +87,7 @@ impl Cached {
         s.js_object_owner = self.js_object_owner;
         s.parameter_names = self.params;
         s.signature_types = self.types;
+        s.test_marker = self.test;
         if self.linkage || self.owners.is_some() || !self.definition.is_empty() {
             s.cpp = Some(Box::new(CppMetadata {
                 c_linkage: self.linkage,
@@ -116,6 +119,8 @@ struct Metadata<'a> {
     linkage: bool,
     owners: &'a [String],
     definition: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    test: bool,
 }
 
 // The private index transport can avoid JSON field discovery for the
@@ -474,6 +479,7 @@ fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<()> {
                     linkage: cpp.is_some_and(|c| c.c_linkage),
                     owners: cpp.map_or(&[], |c| c.owners.as_slice()),
                     definition: cpp.map_or("", |c| c.definition_name.as_str()),
+                    test: s.test_marker,
                 },
             )?;
         }

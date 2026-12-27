@@ -1,0 +1,34 @@
+fixture-archive v1
+file "calc.py" 61
+def add(a, b):
+    return a + b
+
+
+def unused():
+    return 0
+
+file "tests/test_calc.py" 361
+from calc import add, unused
+from checks import istest
+import checks
+
+
+@istest
+def sums_two_numbers():
+    assert add(1, 2) == 3
+
+
+@checks.istest
+def sums_with_a_qualified_marker():
+    assert add(2, 2) == 4
+
+
+@istest
+def mentions_only():
+    # unused() is imported but only named here and in a string.
+    s = "unused()"
+
+
+def doubled(a):
+    return add(a, a)
+

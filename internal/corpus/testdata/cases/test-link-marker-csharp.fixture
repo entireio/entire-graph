@@ -1,0 +1,53 @@
+fixture-archive v1
+file "src/Calc/Ops.cs" 227
+namespace Calc
+{
+    public static class Ops
+    {
+        public static int Add(int a, int b)
+        {
+            return a + b;
+        }
+
+        public static int Unused()
+        {
+            return 0;
+        }
+    }
+}
+
+file "tests/Calc.Tests/OpsTests.cs" 634
+using static Calc.Ops;
+
+namespace Calc.Tests
+{
+    public class OpsTests
+    {
+        [Fact]
+        public void SumsTwoNumbers()
+        {
+            Assert(Add(1, 2) == 3);
+        }
+
+        [TestMethodAttribute]
+        public void SumsWithTheLongName()
+        {
+            Assert(Add(2, 2) == 4);
+        }
+
+        [Fact]
+        public void MentionsOnly()
+        {
+            // Unused() is imported but only named here and in a string.
+            var s = "Unused()";
+        }
+
+        public int Doubled(int a)
+        {
+            return Add(a, a);
+        }
+
+        private static void Assert(bool ok) { }
+    }
+}
+

@@ -1,0 +1,29 @@
+stats files=2 parsed=2 symbols=6 relations=16 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "src/main/kotlin/calc/Calc.kt" Kotlin
+file "src/test/kotlin/app/CalcTest.kt" Kotlin
+external external:import:calc.add import "calc.add"
+external external:import:calc.unused import "calc.unused"
+symbol Kotlin:src/main/kotlin/calc/Calc.kt:function:add 3-3 "fun add(a: Int, b: Int): Int"
+symbol Kotlin:src/main/kotlin/calc/Calc.kt:function:unused 5-5 "fun unused(): Int"
+symbol Kotlin:src/test/kotlin/app/CalcTest.kt:class:CalcTest 6-21 "class CalcTest"
+symbol Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.sumsTwoNumbers 7-10 "@Test fun sumsTwoNumbers()" qualified "CalcTest.sumsTwoNumbers" in Kotlin:src/test/kotlin/app/CalcTest.kt:class:CalcTest
+symbol Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.mentionsOnly 12-16 "@Test fun mentionsOnly()" qualified "CalcTest.mentionsOnly" in Kotlin:src/test/kotlin/app/CalcTest.kt:class:CalcTest
+symbol Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.doubled 18-20 "fun doubled(a: Int): Int" qualified "CalcTest.doubled" in Kotlin:src/test/kotlin/app/CalcTest.kt:class:CalcTest
+CALLS Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.doubled -> Kotlin:src/main/kotlin/calc/Calc.kt:function:add import_resolved 0.86 module/symbol
+CALLS Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.sumsTwoNumbers -> Kotlin:src/main/kotlin/calc/Calc.kt:function:add import_resolved 0.86 module/symbol
+CONTAINS Kotlin:src/test/kotlin/app/CalcTest.kt:class:CalcTest -> Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.doubled exact 1 file/symbol
+CONTAINS Kotlin:src/test/kotlin/app/CalcTest.kt:class:CalcTest -> Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.mentionsOnly exact 1 file/symbol
+CONTAINS Kotlin:src/test/kotlin/app/CalcTest.kt:class:CalcTest -> Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.sumsTwoNumbers exact 1 file/symbol
+DATA_FLOWS Kotlin:src/main/kotlin/calc/Calc.kt:function:add -> Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.doubled import_resolved 0.75 module/symbol
+DATA_FLOWS Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.doubled -> Kotlin:src/main/kotlin/calc/Calc.kt:function:add import_resolved 0.7 module/symbol
+DEFINES file:src/main/kotlin/calc/Calc.kt -> Kotlin:src/main/kotlin/calc/Calc.kt:function:add exact 1 file/symbol
+DEFINES file:src/main/kotlin/calc/Calc.kt -> Kotlin:src/main/kotlin/calc/Calc.kt:function:unused exact 1 file/symbol
+DEFINES file:src/test/kotlin/app/CalcTest.kt -> Kotlin:src/test/kotlin/app/CalcTest.kt:class:CalcTest exact 1 file/symbol
+DEFINES file:src/test/kotlin/app/CalcTest.kt -> Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.doubled exact 1 file/symbol
+DEFINES file:src/test/kotlin/app/CalcTest.kt -> Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.mentionsOnly exact 1 file/symbol
+DEFINES file:src/test/kotlin/app/CalcTest.kt -> Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.sumsTwoNumbers exact 1 file/symbol
+IMPORTS file:src/test/kotlin/app/CalcTest.kt -> external:import:calc.add name_only 0.8 external/external
+IMPORTS file:src/test/kotlin/app/CalcTest.kt -> external:import:calc.unused name_only 0.8 external/external
+TESTS Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.sumsTwoNumbers -> Kotlin:src/main/kotlin/calc/Calc.kt:function:add import_resolved 0.8 module/symbol
+records sha256 57b7aa4db6bbab596662b51f9a9f30e41207a971b78d6b76237cb91e54bfd2a0

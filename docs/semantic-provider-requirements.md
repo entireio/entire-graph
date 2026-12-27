@@ -525,7 +525,16 @@ Relation vocabulary:
     spec file and resolved subject. The `test_call` evidence points to the
     line where the callback exercises the imported subject.
   - With `test_import_call` evidence (full profile), `from_id` identifies a
-    test-named function or method in a conventional test file, and `to_id` a
+    test function or method in a conventional test file: one named like a
+    test, or one a test marker makes a test whatever its name (an annotation
+    `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or
+    `@TestTemplate` on a Java or Kotlin method; an attribute `Test`,
+    `TestMethod`, `DataTestMethod`, `Fact`, `Theory`, `TestCase` or
+    `TestCaseSource` on a C# method, with or without the `Attribute`
+    suffix; a test attribute on a Rust function, `#[test]` or a runtime's
+    `#[...::test]`, `#[rstest]`, `#[test_case]`; a decorator `istest` or
+    `test` on a Python function), each matched by the last segment of its
+    name. `to_id` is a
     symbol of a file that is not a test file. The test calls it through an
     import the engine resolved (an `import_resolved` call), or a Go test
     calls it in its own package (a `package` call), either itself (detail
@@ -537,10 +546,13 @@ Relation vocabulary:
     host's conventional test-path rule names; the engine keeps one copy of
     that rule for these links and the spec passes.
   - With `test_name` evidence, a name links a test only to code of its own
-    language family (C, C++ and Objective-C; the JVM languages; the .NET
-    languages; JavaScript, TypeScript and the component formats) or to code
-    its file imports under that name, never to a same-named symbol of
-    another language.
+    language family (C, C++, Objective-C, CUDA and Swift; the JVM languages;
+    the .NET languages; JavaScript, TypeScript and the component formats),
+    to native C, C++ or CUDA code (a harness of any language can exercise it
+    through an extension or a binary), or to code its file imports under
+    that name. It never links a test to a same-named symbol of any other
+    language: a Python test is not linked to a Go or Swift function, nor a
+    Swift test to a Go one.
 - `SIMILAR_TO` — near-duplicate symbol bodies, found by MinHash+LSH over
   normalized function/method bodies. Tiny bodies are suppressed and only pairs
   above an estimated-Jaccard threshold are emitted, with the estimate as

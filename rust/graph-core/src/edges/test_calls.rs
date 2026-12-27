@@ -18,7 +18,8 @@ const PACKAGE_REASON: &str = "test calls the unit under test in its own package"
 
 #[derive(Default)]
 pub(crate) struct Calls {
-    // Test functions by id: whose name names a unit under test, in a test file.
+    // Test functions by id, in a test file: whose name names a unit under
+    // test, or that carry a test marker.
     tests: HashMap<String, (String, usize, usize)>,
     // The other functions of test files: helpers a test may call.
     helpers: HashSet<String>,
@@ -48,7 +49,8 @@ impl Calls {
                 if !matches!(s.kind.as_str(), "function" | "method") {
                     continue;
                 }
-                if super::signature::subject(&s.name).is_some() {
+                // A marker makes a callable a test whatever its name.
+                if s.test_marker || super::signature::subject(&s.name).is_some() {
                     this.tests
                         .insert(s.id.clone(), (f.path.clone(), s.start_line, s.end_line));
                 } else {
