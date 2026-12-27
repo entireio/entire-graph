@@ -509,7 +509,9 @@ pub(super) fn resolve_package_with_budget(
 
                     if matches!(n.ty(), b"function_declaration" | b"method_declaration") {
                         if let Some((recv_ty, fname)) = fn_key(n, src) {
-                            current_fn = if recv_ty.is_empty() {
+                            current_fn = if recv_ty.is_empty() && fname == "init" {
+                                init_decl_fn_key(pidx, n.start())
+                            } else if recv_ty.is_empty() {
                                 FnKey::func(fname)
                             } else {
                                 FnKey::method(recv_ty, fname)
@@ -1327,10 +1329,19 @@ fn bind_local_rhs<'a>(
             Some(LocalRouter::NotRouter)
         } else if rhs_node.ty() == b"identifier" {
             let rname = node_text(src, rhs_node);
-            if let Some(fl) = scopes.lookup_factory(rname) {
-                new_factory_local = Some(fl);
+            let bkey = (current_fn.clone(), name.to_owned());
+            let alias_touched = facts.hidden.contains(&bkey)
+                || facts.mounts.contains_key(&bkey)
+                || (at_fn_body_scope
+                    && (returned_names.contains(name) || wrapped_returned_names.contains(name)));
+            if alias_touched {
+                Some(LocalRouter::Unknown)
+            } else {
+                if let Some(fl) = scopes.lookup_factory(rname) {
+                    new_factory_local = Some(fl);
+                }
+                Some(scopes.lookup_router(rname, facts))
             }
-            Some(scopes.lookup_router(rname, facts))
         } else if rhs_node.ty() == b"selector_expression" {
             Some(
                 resolve_receiver_node(rhs_node, src, scopes, facts, 0)

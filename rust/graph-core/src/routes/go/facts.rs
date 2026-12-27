@@ -985,7 +985,9 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                 let Some((recv_ty, fname)) = fn_key(decl, src) else {
                     continue;
                 };
-                let fkey = if recv_ty.is_empty() {
+                let fkey = if recv_ty.is_empty() && fname == "init" {
+                    init_decl_fn_key(pidx, decl.start())
+                } else if recv_ty.is_empty() {
                     FnKey::func(fname)
                 } else {
                     FnKey::method(recv_ty, fname)

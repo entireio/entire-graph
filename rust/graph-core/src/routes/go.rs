@@ -346,6 +346,12 @@ fn var_init_fn_key(pidx: usize, start_byte: usize) -> FnKey {
     FnKey::func(&format!("\0varinit:{pidx}:{start_byte}"))
 }
 
+/// Unique synthetic function key for a `func init()` declaration so separate
+/// initializers across files never share local placement/hide/served keys.
+fn init_decl_fn_key(pidx: usize, start_byte: usize) -> FnKey {
+    FnKey::func(&format!("\0init:{pidx}:{start_byte}"))
+}
+
 /// Extract `(identifier_names, introduces_new_binding)` for Go declaration and
 /// range/receive/type-switch nodes.
 fn decl_binding_idents<'a>(node: Node, src: &'a str) -> (Vec<&'a str>, bool) {

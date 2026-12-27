@@ -2374,14 +2374,40 @@ func register() {
 		repo := t.TempDir()
 		writeFile(t, repo, "app.go", `package app
 
-import "github.com/gin-gonic/gin"
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/go-chi/chi/v5"
+)
 
 func handler(c *gin.Context) {}
+func chiH(w http.ResponseWriter, r *http.Request) {}
 
 func register() {
 	r := gin.New()
 	api := r
 	api.GET("/x", handler)
+}
+
+func registerMountedAndHidden() {
+	root := chi.NewRouter()
+	sub := chi.NewRouter()
+	api := sub
+	api.Get("/mounted", chiH)
+	root.Mount("/v1", api)
+
+	hsub := chi.NewRouter()
+	hapi := hsub
+	hapi.Get("/hidden", chiH)
+	http.Handle("/", http.StripPrefix("/p", hapi))
+}
+
+func newFactoryAlias() *chi.Mux {
+	r := chi.NewRouter()
+	api := r
+	api.Get("/returned", chiH)
+	return api
 }
 `)
 		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
@@ -2390,6 +2416,57 @@ func register() {
 		}
 		if _, ok := findHandlesRoute(snapshot, "handler", "/x"); !ok {
 			t.Fatalf("missing /x from local router alias api := r (routes: %v)", routeRelationKeys(snapshot))
+		}
+		for _, forbidden := range []string{"/mounted", "/hidden", "/returned"} {
+			if hasAnyRoute(snapshot, forbidden) {
+				t.Fatalf("alias that was mounted/hidden/returned emitted bare %s (routes: %v)", forbidden, routeRelationKeys(snapshot))
+			}
+		}
+	})
+
+	t.Run("separate_init_functions_do_not_share_local_placement", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "a.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func hidden(w http.ResponseWriter, r *http.Request) {}
+
+func init() {
+	r := chi.NewRouter()
+	r.Get("/hidden", hidden)
+	http.Handle("/", http.StripPrefix("/p", r))
+}
+`)
+		writeFile(t, repo, "b.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func okHandler(w http.ResponseWriter, r *http.Request) {}
+
+func init() {
+	r := chi.NewRouter()
+	r.Get("/ok", okHandler)
+	http.ListenAndServe(":8080", r)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/hidden") {
+			t.Fatalf("StripPrefix init leaked /hidden (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findHandlesRoute(snapshot, "okHandler", "/ok"); !ok {
+			t.Fatalf("hidden local r in a.go init suppressed /ok in b.go init (routes: %v)", routeRelationKeys(snapshot))
 		}
 	})
 
