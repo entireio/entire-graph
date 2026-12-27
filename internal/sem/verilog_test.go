@@ -141,7 +141,11 @@ func TestRustVerilogBodyOverlay(t *testing.T) {
 	}
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	write(t, repo, "chip.v", "module chip; function integer size; size = 1; endfunction endmodule\n")
-	write(t, repo, "board.sv", "interface bus; endinterface\nmodule board(bus link); chip u_chip(); endmodule\n")
+	write(t, repo, "board.sv", `interface bus; endinterface
+package types; typedef logic [7:0] bus; endpackage
+module packet import types::bus; (input bus value); endmodule
+module board((* keep = "true" *) bus link); chip u_chip(); endmodule
+`)
 	ancestorTestCommit(t, repo, "board")
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
 	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
@@ -155,5 +159,8 @@ func TestRustVerilogBodyOverlay(t *testing.T) {
 	}
 	if !hasRelationByLastSegment(snap.Relations, "USES_TYPE", "board.link", "bus") {
 		t.Fatal("missing interface binding from cached port")
+	}
+	if hasRelationByLastSegment(snap.Relations, "USES_TYPE", "packet.value", "bus") {
+		t.Fatal("cached port bound an imported data type to an unrelated interface")
 	}
 }

@@ -2,7 +2,7 @@
 //! declaration boundaries without expanding macros or elaborating parameters.
 use super::*;
 use regex::bytes::Regex;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 // Comments, strings, numeric constants and continued macro definitions are
@@ -136,6 +136,21 @@ fn direction(word: &str) -> bool {
     matches!(word, "input" | "output" | "inout" | "ref")
 }
 
+// Skip balanced (* ... *) attributes, including their nested expressions.
+// They decorate one port and are not part of the inherited type.
+fn after_attributes(ts: &[Token<'_>], mut i: usize, end: usize) -> usize {
+    while i < end
+        && ts[i].text == "("
+        && ts[i].after >= i + 5
+        && ts[i].after <= end
+        && ts[i + 1].text == "*"
+        && ts[ts[i].after - 2].text == "*"
+    {
+        i = ts[i].after;
+    }
+    i
+}
+
 // Only a simple type or a named interface with a modport is a candidate.
 // The repository index must still identify a unique interface declaration.
 fn port_type<'a>(mut prefix: &[Token<'a>]) -> Option<&'a str> {
@@ -151,6 +166,10 @@ fn port_type<'a>(mut prefix: &[Token<'a>]) -> Option<&'a str> {
     }
 }
 
+// A non-ANSI header can expose a signal under multiple external names.
+// Each entry is either a plain reference or the start of a .name(signal).
+type PendingPorts<'a> = HashMap<&'a str, Vec<Option<usize>>>;
+
 // Split only at declaration-level commas. A name inherits the previous
 // prefix until a new direction or type starts a declaration. In a non-ANSI
 // header the bare names are completed by declarations in the module body.
@@ -160,7 +179,7 @@ fn ports<'a>(
     range: std::ops::Range<usize>,
     owner: usize,
     entities: &mut Vec<Entity>,
-    pending: &mut HashSet<&'a str>,
+    pending: &mut PendingPorts<'a>,
     in_header: bool,
 ) {
     let mut prefix = String::new();
@@ -178,11 +197,28 @@ fn ports<'a>(
             }
             end = t.after;
         }
-        let first = start;
+        let first = after_attributes(ts, start, end);
         start = end + 1;
         let Some(n) = name else { continue };
         let id = ts[n];
-        if ts[first].text == "." || direction(id.text) || end > range.end {
+        if first > n || direction(id.text) || end > range.end {
+            continue;
+        }
+        if ts[first].text == "." {
+            // A concatenation or arbitrary expression has no single
+            // declaration from which to take a direction.
+            if in_header
+                && end == first + 5
+                && n == first + 1
+                && ts[first + 2].text == "("
+                && ts[first + 4].text == ")"
+                && identifier(ts[first + 3].text)
+            {
+                pending
+                    .entry(ts[first + 3].text)
+                    .or_default()
+                    .push(Some(first));
+            }
             continue;
         }
         if n > first {
@@ -193,39 +229,52 @@ fn ports<'a>(
                 interface = port_type(&ts[first..n]);
             }
         } else if in_header && prefix.is_empty() {
-            pending.insert(id.text);
+            pending.entry(id.text).or_default().push(None);
             continue;
         }
-        if !in_header && !pending.remove(id.text) {
-            continue;
+        let mut record = |alias: Option<usize>| {
+            let (begin, name, suffix, last) = match alias {
+                Some(dot) => (ts[dot], ts[dot + 1], ts[dot], ts[dot + 4]),
+                None => (ts[first], id, id, ts[end - 1]),
+            };
+            let declaration = normalize(&String::from_utf8_lossy(
+                &file.content[suffix.start..last.start + last.text.len()],
+            ));
+            let mut port = member(
+                &entities[owner].name,
+                "port",
+                begin,
+                name,
+                last,
+                format!("{prefix} {declaration}"),
+            );
+            port.signature_types = interface.map(|ty| Box::new((ty.to_owned(), String::new())));
+            entities.push(port);
+        };
+        if in_header {
+            record(None);
+        } else if let Some(names) = pending.remove(id.text) {
+            names.into_iter().for_each(record);
         }
-        let last = ts[end - 1];
-        let suffix = normalize(&String::from_utf8_lossy(
-            &file.content[id.start..last.start + last.text.len()],
-        ));
-        let mut port = member(
-            &entities[owner].name,
-            "port",
-            ts[first],
-            id,
-            last,
-            format!("{prefix} {suffix}"),
-        );
-        port.signature_types = interface.map(|ty| Box::new((ty.to_owned(), String::new())));
-        entities.push(port);
     }
 }
 
 // A parameter override belongs to the whole declaration. Each instance
 // has its own name, optional dimensions and balanced connection list.
-pub(crate) fn instance_list(ts: &[Token<'_>], ty: usize) -> Option<Vec<(usize, usize)>> {
+pub(crate) fn instance_list(
+    ts: &[Token<'_>],
+    ty: usize,
+    language: &str,
+) -> Option<Vec<(usize, usize)>> {
     let word = ts[ty].text;
     // A procedural keyword followed by a call is not a type and a name.
     // A block label can also immediately precede a call without a semicolon.
     if !identifier(word)
         || matches!(
             ts.get(ty.wrapping_sub(1)).map(|t| t.text),
-            Some("." | "::" | "#" | "@")
+            // A conditional directive owns its macro name. The next
+            // statement may start with a task call on the following line.
+            Some("." | "::" | "#" | "@" | "`ifdef" | "`ifndef" | "`elsif" | "`undef")
         )
     {
         return None;
@@ -240,17 +289,16 @@ pub(crate) fn instance_list(ts: &[Token<'_>], ty: usize) -> Option<Vec<(usize, u
         return None;
     }
     match word {
-        "initial" | "always" | "always_comb" | "always_ff" | "always_latch" | "final" => {
+        "initial" | "always" | "begin" | "end" | "else" | "forever" | "fork" | "join"
+        | "assign" | "generate" | "endgenerate" | "endcase" | "function" | "task" => return None,
+        // These words are legal identifiers in plain Verilog.
+        "always_comb" | "always_ff" | "always_latch" | "final" | "join_any" | "join_none"
+        | "return" | "assert" | "assume" | "cover" | "restrict" | "modport" | "property"
+        | "sequence" | "typedef" | "virtual" | "extern"
+            if language == "SystemVerilog" =>
+        {
             return None
         }
-        "begin" | "end" | "else" | "forever" | "fork" | "join" | "join_any" | "join_none" => {
-            return None
-        }
-        "return" | "assign" | "generate" | "endgenerate" | "endcase" => return None,
-        "assert" | "assume" | "cover" | "restrict" | "modport" | "property" | "sequence" => {
-            return None
-        }
-        "function" | "task" | "typedef" | "virtual" | "extern" => return None,
         _ => {}
     }
     let mut j = ty + 1;
@@ -283,13 +331,34 @@ pub(crate) fn instance_list(ts: &[Token<'_>], ty: usize) -> Option<Vec<(usize, u
 // Non-ANSI interface declarations have no direction keyword. Require a
 // header name in the declarator position, not a reference in an expression
 // or an ordinary net redeclaration that could precede its direction.
-fn interface_declaration(ts: &[Token<'_>], i: usize, pending: &HashSet<&str>) -> bool {
-    if i == 0
-        || ts[i - 1].text != ";"
-        || !identifier(ts[i].text)
+fn interface_declaration(ts: &[Token<'_>], i: usize, pending: &PendingPorts<'_>) -> bool {
+    if i == 0 || ts[i - 1].text != ";" {
+        return false;
+    }
+    let i = after_attributes(ts, i, ts.len());
+    let Some(ty) = ts.get(i) else { return false };
+    if !identifier(ty.text)
         || matches!(
-            ts[i].text,
-            "wire" | "reg" | "logic" | "bit" | "tri" | "integer" | "time" | "assign"
+            ty.text,
+            "wire"
+                | "uwire"
+                | "wand"
+                | "wor"
+                | "tri"
+                | "tri0"
+                | "tri1"
+                | "triand"
+                | "trior"
+                | "trireg"
+                | "supply0"
+                | "supply1"
+                | "interconnect"
+                | "reg"
+                | "logic"
+                | "bit"
+                | "integer"
+                | "time"
+                | "assign"
         )
     {
         return false;
@@ -299,7 +368,7 @@ fn interface_declaration(ts: &[Token<'_>], i: usize, pending: &HashSet<&str>) ->
     } else {
         i + 1
     };
-    if !ts.get(name).is_some_and(|t| pending.contains(t.text)) {
+    if !ts.get(name).is_some_and(|t| pending.contains_key(t.text)) {
         return false;
     }
     let mut end = name + 1;
@@ -314,7 +383,7 @@ fn design_item<'a>(
     ts: &[Token<'a>],
     i: usize,
     owner: usize,
-    pending: &mut HashSet<&'a str>,
+    pending: &mut PendingPorts<'a>,
     entities: &mut Vec<Entity>,
 ) -> Option<usize> {
     if !pending.is_empty()
@@ -328,7 +397,7 @@ fn design_item<'a>(
         ports(file, ts, i..end, owner, entities, pending, false);
         return Some(end + 1);
     }
-    let instances = instance_list(ts, i)?;
+    let instances = instance_list(ts, i, &file.language)?;
     let prefix = normalize(&String::from_utf8_lossy(
         &file.content[ts[i].start..ts[instances.first()?.0].start],
     ));
@@ -357,7 +426,7 @@ pub(crate) fn parse(file: &File) -> Parsed {
     let src = &file.content;
     let (tokens, mut error) = tokens(src);
     let mut parsed = Parsed::default();
-    let mut stack = Vec::<(usize, HashSet<&str>)>::new();
+    let mut stack = Vec::<(usize, PendingPorts<'_>)>::new();
     let mut i = 0;
     while i < tokens.len() {
         let start = tokens[i];
@@ -500,7 +569,7 @@ pub(crate) fn parse(file: &File) -> Parsed {
             source_end_byte: tokens[end].start + 1,
             ..Default::default()
         });
-        let mut pending = HashSet::new();
+        let mut pending = PendingPorts::new();
         if matches!(kind, "module" | "interface") {
             if let Some(open) = port_list {
                 let close = tokens[open].after - 1;
@@ -576,6 +645,60 @@ endmodule"#
                 ("port", "legacy.z", "inout wire z"),
             ]
         );
+    }
+
+    #[test]
+    fn named_ports_keep_external_names_and_body_directions() {
+        let parsed = parse(&File {
+            language: "Verilog".into(),
+            content: b"module named(.A(a), .B(b), .Mirror(a), other);
+                input a; output b; inout other;
+            endmodule
+            module plain(a, b); input a; output b; endmodule"
+                .to_vec(),
+            ..Default::default()
+        });
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let ports: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "port")
+            .map(|e| (e.name.as_str(), e.signature.as_str()))
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                ("named.A", "input .A(a)"),
+                ("named.Mirror", "input .Mirror(a)"),
+                ("named.B", "output .B(b)"),
+                ("named.other", "inout other"),
+                ("plain.a", "input a"),
+                ("plain.b", "output b"),
+            ]
+        );
+    }
+
+    #[test]
+    fn net_redeclarations_leave_ports_pending_for_their_direction() {
+        let parsed = parse(&File {
+            language: "SystemVerilog".into(),
+            content: b"module Legacy(x, y, z, w);
+                tri0 x; input x;
+                wire y; input y;
+                tri1 z; output z;
+                wand w; inout w;
+            endmodule"
+                .to_vec(),
+            ..Default::default()
+        });
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let ports: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "port")
+            .map(|e| e.signature.as_str())
+            .collect();
+        assert_eq!(ports, ["input x", "input y", "output z", "inout w"]);
     }
 
     #[test]

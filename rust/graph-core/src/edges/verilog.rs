@@ -265,7 +265,7 @@ impl<'a> Index<'a> {
             }
             let instance = declarations.next().unwrap();
             // Only the first member of a group starts at its type token.
-            let Some(group) = instance_list(ts, i) else {
+            let Some(group) = instance_list(ts, i, &file.language) else {
                 continue;
             };
             let scope = scopes.entry(&instance.container_id).or_default();
@@ -283,13 +283,53 @@ impl<'a> Index<'a> {
         scopes
     }
 
-    fn scan(&self, file: &'a File, emit: &mut dyn FnMut(Relation)) {
+    fn interface_port(&self, file: &File, port: &Symbol, scopes: &[Scope]) -> Option<Relation> {
+        let (ty, _) = port.signature_types.as_deref()?;
+        // A package item shadows a design unit, even when the imported
+        // typedef itself has no symbol or its package is unresolved.
+        if scopes
+            .iter()
+            .any(|s| s.imports.contains_key(&Import::Explicit(ty)))
+        {
+            return None;
+        }
+        let target = self.design_unit(ty).filter(|s| s.kind == "interface")?;
+        Some(Relation {
+            from_id: port.id.clone(),
+            to_id: target.id.clone(),
+            kind: "USES_TYPE".into(),
+            confidence: 1.,
+            reason: "SystemVerilog interface port".into(),
+            relation_scope: "module".into(),
+            resolution: "exact".into(),
+            target_kind: "symbol".into(),
+            evidence: vec![Evidence::new(
+                "source",
+                &file.path,
+                port.start_line,
+                port.end_line,
+                ty,
+            )],
+            ..Default::default()
+        })
+    }
+
+    fn scan(&self, file: &'a File, full: bool, emit: &mut dyn FnMut(Relation)) {
         let (ts, _) = tokens(&file.content);
         let word = |i: usize| ts.get(i).map_or("", |t| t.text);
         let mut bindings = self.instances(file, &ts);
         let mut scopes = vec![Scope::default()];
         let mut owners = Vec::<&Symbol>::new();
         let mut declarations = declarations(file).peekable();
+        let mut ports = file
+            .symbols
+            .iter()
+            .filter(|s| {
+                full && file.language == "SystemVerilog"
+                    && s.kind == "port"
+                    && s.signature_types.is_some()
+            })
+            .peekable();
         let mut header = false;
         let mut default_end = 0;
         let mut case_label = false;
@@ -316,6 +356,13 @@ impl<'a> Index<'a> {
                 scopes.push(bindings.remove(owner.id.as_str()).unwrap_or_default());
                 owners.push(owner);
                 header = true;
+            }
+            // Use the imports visible at the declaration, including imports
+            // between the module name and the port list.
+            while let Some(port) = ports.next_if(|p| p.source_start_byte <= token.start) {
+                if let Some(edge) = self.interface_port(file, port, &scopes) {
+                    emit(edge);
+                }
             }
             // Prototypes have no body symbol to enter. Only default values
             // in an argument list can contribute calls to the current owner.
@@ -582,41 +629,179 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         index.bind_externs(f);
     }
     for f in files {
-        if inv.full && f.language == "SystemVerilog" {
-            for port in f.symbols.iter().filter(|s| s.kind == "port") {
-                let Some((ty, _)) = port.signature_types.as_deref() else {
-                    continue;
-                };
-                let Some(target) = index.design_unit(ty).filter(|s| s.kind == "interface") else {
-                    continue;
-                };
-                emit(Relation {
-                    from_id: port.id.clone(),
-                    to_id: target.id.clone(),
-                    kind: "USES_TYPE".into(),
-                    confidence: 1.,
-                    reason: "SystemVerilog interface port".into(),
-                    relation_scope: "module".into(),
-                    resolution: "exact".into(),
-                    target_kind: "symbol".into(),
-                    evidence: vec![Evidence::new(
-                        "source",
-                        &f.path,
-                        port.start_line,
-                        port.end_line,
-                        ty,
-                    )],
-                    ..Default::default()
-                });
-            }
-        }
-        index.scan(f, emit);
+        index.scan(f, inv.full, emit);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn design(language: &str, path: &str, src: &str) -> Inventory {
+        let mut inv = Inventory {
+            files: vec![File {
+                id: path.into(),
+                path: path.into(),
+                language: language.into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        inv
+    }
+
+    #[test]
+    fn systemverilog_keywords_can_be_verilog_instantiation_types() {
+        let mut inv = design(
+            "Verilog",
+            "design.v",
+            "module sequence; task tick; begin end endtask endmodule
+             module worker; task tick; begin end endtask endmodule
+             module outer;
+               sequence u_seq();
+               worker u_work();
+               initial begin u_seq.tick(); u_work.tick(); end
+             endmodule",
+        );
+        let symbols = &inv.files[0].symbols;
+        let instances: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(instances, ["outer.u_seq", "outer.u_work"]);
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut targets = Vec::new();
+            resolve(&inv, &mut |r| {
+                assert_eq!(names[&r.from_id], "outer");
+                assert_eq!(r.resolution, "exact");
+                targets.push((r.kind, names[&r.to_id]));
+            });
+            targets.sort();
+            assert_eq!(
+                targets,
+                [
+                    ("CALLS".to_string(), "sequence.tick"),
+                    ("CALLS".to_string(), "worker.tick"),
+                    ("CONSTRUCTS".to_string(), "sequence"),
+                    ("CONSTRUCTS".to_string(), "worker"),
+                ]
+            );
+        }
+        let sv = design(
+            "SystemVerilog",
+            "property.sv",
+            "module check_seq; sequence valid(); 1; endsequence endmodule",
+        );
+        assert!(!sv.files[0].symbols.iter().any(|s| s.kind == "instance"));
+    }
+
+    #[test]
+    fn conditional_directives_leave_task_calls_and_real_instances_intact() {
+        let mut inv = design(
+            "SystemVerilog",
+            "board.sv",
+            "`define FEATURE
+             module Leaf; endmodule
+             module Board;
+               task tick(); endtask
+               `ifdef FEATURE
+                 Leaf actual();
+               `endif
+               initial begin
+                 tick();
+                 `ifdef FEATURE
+                   tick();
+                 `elsif OTHER
+                   tick();
+                 `endif
+                 `ifndef DISABLED
+                   tick();
+                 `endif
+               end
+             endmodule",
+        );
+        let symbols = &inv.files[0].symbols;
+        let instances: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(instances, ["Board.actual"]);
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = 0;
+            let mut constructs = 0;
+            resolve(&inv, &mut |r| {
+                assert_eq!(names[&r.from_id], "Board");
+                match (r.kind.as_str(), names[&r.to_id]) {
+                    ("CALLS", "Board.tick") => calls += 1,
+                    ("CONSTRUCTS", "Leaf") => constructs += 1,
+                    other => panic!("unexpected reference {other:?}"),
+                }
+            });
+            assert_eq!((calls, constructs), (4, 1));
+        }
+    }
+
+    #[test]
+    fn interface_ports_respect_attributes_and_explicit_type_imports() {
+        let mut inv = design(
+            "SystemVerilog",
+            "bus.sv",
+            r#"interface Bus; logic value; modport view(input value); endinterface
+            package types; typedef logic [7:0] Bus; endpackage
+            module Packet import types::Bus; (input Bus value, Bus other); endmodule
+            module Unknown import missing::Bus; (Bus value); endmodule
+            module Attr((* keep = "true" *) Bus.view source,
+                        (* keep *) (* width = (2 + 1) *) Bus link, spare); endmodule
+            module Control(Bus.view source, Bus sink); endmodule
+            module Legacy(link); (* keep *) Bus.view link; endmodule"#,
+        );
+        inv.full = true;
+        let symbols = &inv.files[0].symbols;
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        assert_eq!(symbols.iter().filter(|s| s.kind == "port").count(), 9);
+        let mut bound = Vec::new();
+        let mut imports = Vec::new();
+        resolve(&inv, &mut |r| match r.kind.as_str() {
+            "IMPORTS" => imports.push((names[&r.from_id], names[&r.to_id])),
+            "USES_TYPE" => {
+                assert_eq!(names[&r.to_id], "Bus");
+                assert_eq!(r.resolution, "exact");
+                bound.push(names[&r.from_id]);
+            }
+            other => panic!("unexpected relation {other}"),
+        });
+        assert_eq!(imports, [("Packet", "types")]);
+        bound.sort();
+        assert_eq!(
+            bound,
+            [
+                "Attr.link",
+                "Attr.source",
+                "Attr.spare",
+                "Control.sink",
+                "Control.source",
+                "Legacy.link"
+            ]
+        );
+    }
 
     #[test]
     fn interface_ports_bind_only_unique_interfaces_in_full() {

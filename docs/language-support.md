@@ -723,13 +723,16 @@ The structural parser recognizes modules, interfaces, packages, classes,
 functions and tasks. `symbols` lists ports and named instances under their
 enclosing module or interface. Port signatures include the declared direction,
 including when several names share one declaration or the direction appears
-in the module body.
+in the module body. A named non-ANSI port such as `.A(a)` appears under
+its external name `A` with the direction declared for `a`.
 
 In fast and full profiles, `CONSTRUCTS` links a module to the module or
 interface it instantiates. For `adder32 u_add (...);` inside `top`, the
 instance is `top.u_add` and `impact --symbol adder32` lists `top`.
 In the full profile, a SystemVerilog port declared as `data_bus source` or
 `data_bus.sink source` has a `USES_TYPE` edge to the `data_bus` interface.
+Port attributes do not change the binding. An explicitly imported type
+shadows a same-named interface.
 Missing or ambiguous definitions leave the member visible without a binding.
 
 `IMPORTS` links includes to repository files and package imports to packages.
