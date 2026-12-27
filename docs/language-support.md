@@ -735,6 +735,10 @@ An instance uses the nearest visible module declaration. If `Outer` defines
 a nested `Leaf`, its `Leaf child()` resolves to `Outer.Leaf`. A module
 outside `Outer` can still instantiate a global `Leaf`.
 
+SystemVerilog properties and sequences retain calls in their expressions.
+For example, `not valid()` in a property calls the local function `valid`,
+while `not inv(y, x);` in the module declares a gate instance named `inv`.
+
 In the full profile, a SystemVerilog port declared as `data_bus source` or
 `data_bus.sink source` has a `USES_TYPE` edge to the `data_bus` interface.
 Port attributes do not change the binding. A direction keyword marks a

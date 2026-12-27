@@ -543,6 +543,29 @@ pub(crate) fn parse(file: &File) -> Parsed {
         let prev = if i > 0 { tokens[i - 1].text } else { "" };
         let kind = match start.text {
             "macromodule" => "module",
+            // In a named assertion body, "not f()" calls f. A module item
+            // of the same shape can declare a gate. Skip the body only in
+            // this declaration pass so the resolver still sees every call.
+            "property" | "sequence"
+                if file.language == "SystemVerilog"
+                    && tokens.get(i + 1).is_some_and(|t| identifier(t.text)) =>
+            {
+                let mut closed = false;
+                i += 2;
+                while let Some(token) = tokens.get(i) {
+                    // Recover at the enclosing declaration if the closer is missing.
+                    if matches!(token.text, "endmodule" | "endinterface" | "endpackage") {
+                        break;
+                    }
+                    i = token.after;
+                    if token.text.strip_prefix("end") == Some(start.text) {
+                        closed = true;
+                        break;
+                    }
+                }
+                error |= !closed;
+                continue;
+            }
             "class"
                 if prev == "typedef"
                     || (prev == "interface" && i >= 2 && tokens[i - 2].text == "typedef") =>
@@ -1102,6 +1125,28 @@ module Board; endmodule"
             spans,
             [("Bus", 1, 4), ("Bus.sample", 3, 3), ("Board", 5, 5)]
         );
+    }
+
+    #[test]
+    fn unterminated_assertion_stops_at_its_design_unit() {
+        let file = File {
+            path: "broken.sv".into(),
+            language: "SystemVerilog".into(),
+            content: b"module Broken; property p; not valid(); endmodule
+                       module Next; not inv(x, y); endmodule"
+                .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert_eq!(parsed.failures.len(), 1);
+        assert_eq!(parsed.failures[0].code, "E_PARSE_ERROR");
+        let instances: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "instance")
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(instances, ["Next.inv"]);
     }
 
     #[test]

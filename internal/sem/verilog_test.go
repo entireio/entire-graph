@@ -161,6 +161,10 @@ module resumed(.External(link), direct);
   module Child; endmodule : Child
   bus link;
 endmodule
+module checked;
+  function bit valid(); return 1; endfunction
+  property p; not valid(); endproperty
+endmodule
 `)
 	ancestorTestCommit(t, repo, "board")
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
@@ -172,6 +176,9 @@ endmodule
 	snap, _ := overlayCompare(t, repo, cache, opts, 1)
 	if !hasRelationByLastSegment(snap.Relations, "CONSTRUCTS", "board", "chip") {
 		t.Fatal("missing instantiation from cached board")
+	}
+	if !hasRelationByLastSegment(snap.Relations, "CALLS", "checked", "checked.valid") {
+		t.Fatal("cached assertion lost its call to valid")
 	}
 	if !hasRelationByLastSegment(snap.Relations, "USES_TYPE", "board.link", "bus") {
 		t.Fatal("missing interface binding from cached port")

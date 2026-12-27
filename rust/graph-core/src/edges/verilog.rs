@@ -898,6 +898,109 @@ mod tests {
     }
 
     #[test]
+    fn assertion_operators_preserve_function_calls() {
+        for item in [
+            "property p; not valid(); endproperty",
+            "property p; nexttime valid(); endproperty",
+            "property p; s_nexttime valid(); endproperty",
+            "property p; s_eventually valid(); endproperty",
+            "property p; always valid(); endproperty",
+            "property p; s_always [1:3] valid(); endproperty",
+            "property p; 1 until valid(); endproperty",
+            "property p; 1 s_until valid(); endproperty",
+            "property p; 1 until_with valid(); endproperty",
+            "property p; 1 s_until_with valid(); endproperty",
+            "property p; 1 implies valid(); endproperty",
+            "property p; 1 iff valid(); endproperty",
+            "property p; 1 and valid(); endproperty",
+            "property p; 1 or valid(); endproperty",
+            "sequence s; 1 and valid(); endsequence",
+            "sequence s; 1 or valid(); endsequence",
+            "sequence s; 1 intersect valid(); endsequence",
+            "sequence s; 1 throughout valid(); endsequence",
+            "sequence s; 1 within valid(); endsequence",
+            "assert property (not valid());",
+            "cover sequence (1 and valid());",
+        ] {
+            let source = format!(
+                "module Top;
+                   function bit valid(); return 1; endfunction
+                   {item}
+                 endmodule"
+            );
+            let mut inv = design("SystemVerilog", "check.sv", &source);
+            let symbols = &inv.files[0].symbols;
+            assert!(!symbols.iter().any(|s| s.kind == "instance"), "{item}");
+            let names: HashMap<_, _> = symbols
+                .iter()
+                .map(|s| (&s.id, s.qualified_name.as_str()))
+                .collect();
+            for full in [false, true] {
+                inv.full = full;
+                let mut calls = Vec::new();
+                resolve(&inv, &mut |r| {
+                    assert_eq!(r.kind, "CALLS", "{item}");
+                    assert_eq!(r.resolution, "exact", "{item}");
+                    calls.push((names[&r.from_id], names[&r.to_id], r.evidence[0].start_line));
+                });
+                assert_eq!(calls, [("Top", "Top.valid", 3)], "{item}");
+            }
+        }
+    }
+
+    #[test]
+    fn assertion_declarations_leave_real_gates_and_instances_intact() {
+        let mut inv = design(
+            "SystemVerilog",
+            "mixed.sv",
+            "module Cell; task tick; endtask endmodule
+             module Top(input logic a, b);
+               not inv(x, a);
+               property p(bit v); not missing(v); endproperty : p
+               and both(y, a, b);
+               sequence s; a or missing(); endsequence : s
+               or either(z, a, b);
+               assert property (p(a));
+               if (1) begin : gen
+                 Cell child();
+                 initial child.tick();
+               end
+             endmodule",
+        );
+        let symbols = &inv.files[0].symbols;
+        let instances: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(
+            instances,
+            ["Top.inv", "Top.both", "Top.either", "Top.child"]
+        );
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut targets = Vec::new();
+            resolve(&inv, &mut |r| {
+                assert_eq!(names[&r.from_id], "Top");
+                assert_eq!(r.resolution, "exact");
+                targets.push((r.kind, names[&r.to_id]));
+            });
+            targets.sort();
+            assert_eq!(
+                targets,
+                [
+                    ("CALLS".to_string(), "Cell.tick"),
+                    ("CONSTRUCTS".to_string(), "Cell"),
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn deferred_header_aliases_belong_to_their_module() {
         let inv = design(
             "Verilog",
