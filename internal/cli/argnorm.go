@@ -10,6 +10,14 @@ import (
 // command's own parser sees its arguments:
 //
 //   - --flag=value is the same as --flag value;
+//   - a value flag written without "=" takes the next token as its value only
+//     when that token does not start with "--": a next flag, or no next token,
+//     is "<flag> requires a value; use <flag>=<value>". Free-text flags
+//     (freeTextValueFlags) take any next token, and a lone "--" is still a
+//     value, so diff --repo -- names a directory called "--". Commands whose
+//     parser is a flag.FlagSet also accept -flag, and the same rule covers it;
+//   - a path or duration flag (nonEmptyValueFlags) given an empty value is an
+//     error, not "not given";
 //   - a flag that takes one value may be given once; a second occurrence is an
 //     error rather than a silent last-one-wins (repeatable flags such as
 //     --ignore-file are exempt);
@@ -45,6 +53,8 @@ type commandArgSpec struct {
 	json       jsonSpelling
 	// Let writers report EPIPE when an incomplete answer needs a distinct exit code.
 	reportBrokenPipe bool
+	// singleDash: the parser is a flag.FlagSet, which also reads -flag for --flag.
+	singleDash bool
 }
 
 var (
@@ -52,6 +62,18 @@ var (
 	importValueFlags  = []string{"--repo", "--format", "--profile", "--cache-dir", "--ignore-file", "--include-file"}
 	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--workers", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation", "--min-confidence", "--confidence-below", "--resolution", "--provenance"}
 	analyzeArgValues  = []string{"--max-seconds", "--repo", "--base", "--head", "--ignore-file", "--include-file"}
+
+	// freeTextValueFlags take whatever token follows as their value, even one
+	// that starts with "--": the text of a search, a task or a VERIFY prefix
+	// may say anything. --assert is not among them: its value is a command line
+	// that starts with a command word.
+	freeTextValueFlags = []string{"--query", "--task", "--verify-prefix", "--verify-prefix-status"}
+	// nonEmptyValueFlags name a path or a duration, which an empty value cannot be.
+	nonEmptyValueFlags = []string{
+		"--repo", "--cache-dir", "--output", "--report", "--ignore-file", "--include-file", "--nested-repo",
+		"--query-file", "--task-file", "--input-file", "--input", "--in", "--file", "--path",
+		"--sessions-dir", "--transcript", "--older-than", "--since",
+	}
 )
 
 var commandArgSpecs = map[string]commandArgSpec{
@@ -134,11 +156,13 @@ var commandArgSpecs = map[string]commandArgSpec{
 		values:     []string{"--repo", "--task", "--task-file", "--limit", "--tests-limit", "--relations-limit", "--profile", "--cache-dir", "--allow-ancestor", "--ignore-file", "--include-file", "--format"},
 		repeatable: policyFlags,
 		json:       jsonAlways,
+		singleDash: true,
 	},
 	"store": {
 		values:     []string{"--repo", "--profile", "--cache-dir", "--ignore-file", "--include-file", "--format"},
 		repeatable: policyFlags,
 		json:       jsonAlways,
+		singleDash: true,
 	},
 	"snapshot":       {values: providerArgValues, repeatable: append([]string{"--relation", "--resolution", "--provenance"}, policyFlags...), json: jsonNone},
 	"symbols":        {values: providerArgValues, repeatable: append([]string{"--relation", "--resolution", "--provenance"}, policyFlags...), json: jsonNone},
@@ -157,10 +181,10 @@ var commandArgSpecs = map[string]commandArgSpec{
 		json:   jsonViaFormat,
 	},
 	"statusline":   {values: []string{"--cache-dir"}},
-	"setup":        {values: []string{"--repo"}},
-	"agent-guide":  {values: []string{"--repo"}},
+	"setup":        {values: []string{"--repo"}, singleDash: true},
+	"agent-guide":  {values: []string{"--repo"}, singleDash: true},
 	"doctor":       {values: []string{"--assert", "--cache-dir", "--repo"}, repeatable: []string{"--assert"}, json: jsonViaBool},
-	"cache":        {values: []string{"--repo", "--cache-dir", "--older-than", "--format"}, json: jsonViaFormat},
+	"cache":        {values: []string{"--repo", "--cache-dir", "--older-than", "--format"}, json: jsonViaFormat, singleDash: true},
 	"capabilities": {json: jsonViaBool},
 	"version":      {json: jsonViaBool},
 }
@@ -192,6 +216,24 @@ func containsFlag(list []string, flag string) bool {
 	return false
 }
 
+// flagValue reads the value of the value flag name at args[index], written as
+// spelling: from value when the flag carried "=", otherwise from the next
+// token. It returns the value and the index of the last token it used.
+func flagValue(command, spelling, name string, args []string, index int, value string, hasValue bool) (string, int, error) {
+	if !hasValue {
+		// A next token that is a flag is not this flag's value: taking it would drop that flag.
+		if index+1 >= len(args) || (args[index+1] != "--" && strings.HasPrefix(args[index+1], "--") && !containsFlag(freeTextValueFlags, name)) {
+			return "", index, fmt.Errorf("%s %s requires a value; use %s=<value>", command, spelling, spelling)
+		}
+		index++
+		value = args[index]
+	}
+	if value == "" && containsFlag(nonEmptyValueFlags, name) {
+		return "", index, fmt.Errorf("%s %s requires a non-empty value", command, spelling)
+	}
+	return value, index, nil
+}
+
 // normalizeCommandArgs applies the shared conventions to one command's
 // arguments. Commands without a spec, and everything after a "--" terminator,
 // pass through untouched.
@@ -213,6 +255,16 @@ func normalizeCommandArgs(command string, args []string) ([]string, error) {
 			break
 		}
 		if !strings.HasPrefix(arg, "--") {
+			if spelling, value, hasValue := strings.Cut(arg, "="); spec.singleDash && len(spelling) > 1 && spelling[0] == '-' && containsFlag(spec.values, "-"+spelling) {
+				// The flag.FlagSet parser reads -flag itself; check its value and pass it on as written.
+				_, next, err := flagValue(command, spelling, "-"+spelling, args, index, value, hasValue)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, args[index:next+1]...)
+				index = next
+				continue
+			}
 			out = append(out, arg)
 			continue
 		}
@@ -231,14 +283,9 @@ func normalizeCommandArgs(command string, args []string) ([]string, error) {
 				return nil, fmt.Errorf("%s %s was given more than once; pass it once", command, name)
 			}
 			seen[name] = true
-			if !hasValue {
-				if index+1 >= len(args) {
-					// Leave the missing value for the command's parser to report in its own words.
-					out = append(out, name)
-					continue
-				}
-				index++
-				value = args[index]
+			var err error
+			if value, index, err = flagValue(command, name, name, args, index, value, hasValue); err != nil {
+				return nil, err
 			}
 			if name == "--format" {
 				format, formatGiven = value, true

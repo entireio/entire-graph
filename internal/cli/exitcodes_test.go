@@ -257,7 +257,7 @@ func TestNormalizeCommandArgs(t *testing.T) {
 		{"context", []string{"--format", "text"}, nil, "only writes JSON"},
 		{"impact", []string{"--head=true"}, []string{"--head=true"}, ""},
 		{"impact", []string{"--unknown=1"}, []string{"--unknown=1"}, ""},
-		{"impact", []string{"--symbol"}, []string{"--symbol"}, ""},
+		{"impact", []string{"--symbol"}, nil, "impact --symbol requires a value; use --symbol=<value>"},
 		{"hook", []string{"--x=y"}, []string{"--x=y"}, ""},
 		{"search", []string{"--top-k=3"}, []string{"--top-k", "3"}, ""},
 		{"analyze", []string{"--format=json"}, []string{"--json"}, ""},

@@ -35,7 +35,7 @@ func TestDirectoryScopeErrorsAndViews(t *testing.T) {
 				reason string
 			}{
 				{[]string{"--in"}, "--in requires a value"},
-				{[]string{"--in="}, "--in requires a directory"},
+				{[]string{"--in="}, "--in requires a non-empty value"},
 				{[]string{"--in", "../api"}, "--in requires a directory"},
 				{[]string{"--in", repo}, "--in requires a directory"},
 				{[]string{"--in", "api", "--in=api"}, "--in was given more than once"},
