@@ -40,3 +40,7 @@ passed or stored) leaves its parameter routes out.
 A route registered in a closure is lost when its middleware variable is later
 assigned a stripping helper, even if the closure runs only before that
 assignment; `main` emits that route today.
+
+A struct field that is ever given a stripping helper in the file gives no
+route where it is used as middleware, even after it is overwritten with a
+middleware that does not strip.

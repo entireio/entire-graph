@@ -31,9 +31,11 @@ func goRouteDetailSet(content string) []string {
 func runGoRouteDetailCases(t *testing.T, cases []goRouteAccuracyCase) {
 	t.Helper()
 	for _, tc := range cases {
-		if _, differs := goRouteEngineDifferences[tc.name]; differs {
-			// The Go engine is meant to differ here; the parity test checks it.
-			continue
+		if goWant, ok := goRouteGoEngineWant[tc.name]; ok {
+			// A listed difference: the Go engine keeps its own expectation.
+			tc.want = goWant
+		} else if _, differs := goRouteEngineDifferences[tc.name]; differs {
+			t.Fatalf("%s is a listed difference without a Go-engine expectation", tc.name)
 		}
 		t.Run(tc.name, func(t *testing.T) {
 			got := goRouteDetailSet(tc.content)
@@ -137,6 +139,12 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
+	"stripping field assigned in a function walked after its use":                           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"field assigned a stripping helper after its use":                                       "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"field given a stripping helper in a composite literal":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"slice built by append of a stripping helper":                                           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"slice given a stripping helper by index after its use":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"undeclared receiver keeps its route":                                                   "kept as on main: a router declared in another file of the package is placed at the root; the Go engine omits it",
 	"a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one": "kept as on main: a ServeMux built and returned keeps its unplaced route; the Go engine omits it",
 	"review 2b spread slice holding a stripping helper":                                     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"review 2c stripping closure stored in a field":                                         "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -173,9 +181,16 @@ var goRouteEngineDifferences = map[string]string{
 	"middleware argument: With of a named stripping function":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 }
 
+// goRouteGoEngineWant holds the Go engine's own routes for listed cases that
+// the Go-only detail runner also checks.
+var goRouteGoEngineWant = map[string][]string{
+	"a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one": nil,
+}
+
 // goRouteKnownRecallLosses names the cases where the Go engine keeps a route
 // the Rust engine loses: a known gap, not intended, tracked by a follow-up.
 var goRouteKnownRecallLosses = map[string]string{
+	"field overwritten with a pass-through before use":     "a field ever assigned a stripping helper gives no route",
 	"With closure called before the write":                 "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
 	"Use closure called before the write":                  "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
 	"With inside a closure called before the reassignment": "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
@@ -3542,7 +3557,200 @@ func reg(r *chi.Mux, s *S) {
 }
 func set(s *S) { s.strip = func(h http.Handler) http.Handler { return http.StripPrefix("/api", h) } }
 `,
+		},
+		{
+			name: "field assigned a stripping helper after its use",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func (s *S) init() { s.strip = stripAPI }
+`,
+		},
+		{
+			name: "field given a stripping helper in a composite literal",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+type S struct{ strip func(http.Handler) http.Handler }
+var conf = S{strip: stripAPI}
+func routes(r *chi.Mux, s S) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "field never given a stripping value",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func (s *S) init() { s.strip = pass }
+`,
 			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "field overwritten with a pass-through before use",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	s.strip = stripAPI
+	s.strip = pass
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "slice built by append of a stripping helper",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func routes(r *chi.Mux) {
+	var mws []func(http.Handler) http.Handler
+	mws = append(mws, stripAPI)
+	r.Use(mws...)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "slice built by append of a non-stripping middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func routes(r *chi.Mux) {
+	var mws []func(http.Handler) http.Handler
+	mws = append(mws, pass)
+	r.Use(mws...)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "slice received as a parameter",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func routes(r *chi.Mux, mws []func(http.Handler) http.Handler) {
+	r.Use(mws...)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "slice given a stripping helper by index after its use",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func routes(r *chi.Mux) {
+	mws := make([]func(http.Handler) http.Handler, 1)
+	r.Use(mws...)
+	mws[0] = stripAPI
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "undeclared receiver keeps its route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func routes() { api.Get("/remote", xH) }
+`,
+			want: []string{"/remote -> xH"},
+		},
+		{
+			name: "undeclared receiver behind a stripping helper",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func routes() {
+	api.Use(stripAPI)
+	api.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "undeclared receiver mounted here",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func routes() {
+	root := chi.NewRouter()
+	root.Mount("/api", api)
+	api.Get("/x", xH)
+	http.ListenAndServe(":1", root)
+}
+`,
 		},
 	}, nil)
 }

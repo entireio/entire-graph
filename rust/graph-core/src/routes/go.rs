@@ -1753,9 +1753,11 @@ struct Resolver<'a> {
     param_value_use: HashSet<&'a str>,
     /// Declared types of package variables, for closures that capture them.
     pkg_var_types: HashMap<&'a str, &'a str>,
-    /// Field names assigned a stripping middleware earlier in the walk; a use
-    /// in a function walked before the assignment is not covered.
+    /// Field names given a stripping middleware anywhere in the file
+    /// (`collect_strip_fields`); order and overwrites are not analysed.
     strip_fields: HashSet<&'a str>,
+    /// Origins of names this file does not declare, one per name.
+    undeclared_origins: HashMap<&'a str, OriginId>,
     param_args: HashMap<(&'a str, &'a str, usize), Vec<Binding<'a>>>,
     method_param_targets: HashMap<&'a str, Vec<(&'a str, usize)>>,
     rewritten_decls: HashSet<usize>,
@@ -2042,6 +2044,22 @@ impl<'a> Resolver<'a> {
                 if one_arg_strip_prefix(expr, self.src, |n| self.is_local_declared(n)) {
                     return Some(true);
                 }
+                // `append(mws, stripAPI)`: the slice holds what is appended.
+                if expr.field(b"function").map(unparen).is_some_and(|f| {
+                    f.ty() == b"identifier"
+                        && self.text(f) == "append"
+                        && !self.is_declared("append")
+                }) {
+                    for a in call_args(expr) {
+                        if !charge(&mut self.budget, 1) {
+                            return None;
+                        }
+                        if self.eval_may_strip(a)? {
+                            return Some(true);
+                        }
+                    }
+                    return Some(false);
+                }
                 if let Some(fun) = expr.field(b"function").map(unparen) {
                     match fun.ty() {
                         b"identifier" => {
@@ -2178,6 +2196,16 @@ impl<'a> Resolver<'a> {
             };
             if strips {
                 self.origins[oid].opaque = true;
+            } else if arg_u.ty() == b"variadic_argument" {
+                // A spread slice: a stripping value it receives anywhere in
+                // its function counts, before or after this use.
+                let inner = arg_u
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"identifier");
+                if let Some(bid) = inner.and_then(|i| self.lookup_id(self.text(i))) {
+                    self.mw_use_observers.entry(bid).or_default().push(oid);
+                }
             } else if arg_u.ty() == b"identifier" {
                 if let Some(bid) = self.lookup_id(self.text(arg_u)) {
                     if self.later_writes_reach(bid) {
@@ -2237,10 +2265,13 @@ impl<'a> Resolver<'a> {
                 // A name this file does not declare and that is not an
                 // imported package: a router declared in another file of the
                 // package, at the root, as on main.
-                None if !self.imports.contains_key(name) => (
-                    Binding::known(String::new(), None, "", true, "", self.fn_depth),
-                    None,
-                ),
+                None if !self.imports.contains_key(name) => {
+                    let oid = self.undeclared_origin(name);
+                    (
+                        Binding::known(String::new(), Some(oid), "", true, "", self.fn_depth),
+                        None,
+                    )
+                }
                 None => return None,
             }
         } else {
@@ -2299,6 +2330,83 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// One origin per name this file does not declare: a router declared in
+    /// another file of the package, placed at the root as on main, that
+    /// `Use`, `Mount` and `StripPrefix` here reach like any router.
+    fn undeclared_origin(&mut self, name: &'a str) -> OriginId {
+        if let Some(&oid) = self.undeclared_origins.get(name) {
+            return oid;
+        }
+        let oid = self.new_origin("", false, false);
+        self.undeclared_origins.insert(name, oid);
+        oid
+    }
+
+    /// Pre-pass: every field name given a stripping value anywhere in the
+    /// file, by assignment (`s.strip = …`) or composite literal
+    /// (`S{strip: …}`). Order and overwrites are not analysed.
+    fn collect_strip_fields(&mut self, root: Node) -> bool {
+        let mut stack = vec![root];
+        let mut found: Vec<(&'a str, Node)> = Vec::new();
+        while let Some(n) = stack.pop() {
+            if !charge(&mut self.budget, 1) {
+                return false;
+            }
+            match n.ty() {
+                b"assignment_statement" => {
+                    let lhs = n.field(b"left").map(list_items).unwrap_or_default();
+                    let rhs = n.field(b"right").map(list_items).unwrap_or_default();
+                    if lhs.len() == rhs.len() {
+                        for (l, r) in lhs.into_iter().zip(rhs) {
+                            let l = unparen(l);
+                            if l.ty() == b"selector_expression" {
+                                if let Some(f) = l.field(b"field") {
+                                    found.push((self.text(f), r));
+                                }
+                            }
+                        }
+                    }
+                }
+                b"keyed_element" => {
+                    let parts: Vec<Node> = n
+                        .children()
+                        .into_iter()
+                        .filter(|c| c.ty() != b"comment")
+                        .collect();
+                    if parts.len() >= 2 {
+                        let key = parts[0];
+                        let key = key
+                            .children()
+                            .into_iter()
+                            .find(|c| c.ty() != b"comment")
+                            .unwrap_or(key);
+                        let val = parts[parts.len() - 1];
+                        let val = val
+                            .children()
+                            .into_iter()
+                            .find(|c| c.ty() != b"comment")
+                            .filter(|_| val.ty() == b"literal_element")
+                            .unwrap_or(val);
+                        if matches!(key.ty(), b"identifier" | b"field_identifier") {
+                            found.push((self.text(key), val));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            stack.extend(n.children());
+        }
+        for (name, val) in found {
+            let Some(strips) = self.eval_may_strip(val) else {
+                return false;
+            };
+            if strips {
+                self.strip_fields.insert(name);
+            }
+        }
+        true
+    }
+
     fn mark_opaque_in(&mut self, root: Node) -> bool {
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
@@ -2312,10 +2420,13 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             if node.ty() == b"identifier" {
-                if let Some(bid) = self.lookup_id(self.text(node)) {
+                let name = self.text(node);
+                if let Some(bid) = self.lookup_id(name) {
                     if let Some(oid) = self.bindings[bid].origin {
                         self.origins[oid].opaque = true;
                     }
+                } else if let Some(&oid) = self.undeclared_origins.get(name) {
+                    self.origins[oid].opaque = true;
                 }
                 continue;
             }
@@ -2896,6 +3007,21 @@ impl<'a> Resolver<'a> {
         for (i, l) in lhs.into_iter().enumerate() {
             let l = unparen(l);
             if l.ty() != b"identifier" {
+                // `mws[i] = stripAPI`: the slice now holds a stripping value.
+                if paired && l.ty() == b"index_expression" {
+                    let Some(strips) = self.eval_may_strip(rhs[i]) else {
+                        return false;
+                    };
+                    let root = l.field(b"operand").map(unparen);
+                    if let Some(bid) = root
+                        .filter(|r| strips && r.ty() == b"identifier")
+                        .and_then(|r| self.lookup_id(self.text(r)))
+                    {
+                        let mut b = self.bindings[bid].clone();
+                        b.strip_mw = true;
+                        self.write_state(bid, b);
+                    }
+                }
                 // A field assigned a stripping value: later uses strip.
                 if paired && l.ty() == b"selector_expression" {
                     let Some(strips) = self.eval_may_strip(rhs[i]) else {
@@ -4186,6 +4312,7 @@ pub(super) fn go(
         param_value_use: HashSet::new(),
         pkg_var_types: HashMap::new(),
         strip_fields: HashSet::new(),
+        undeclared_origins: HashMap::new(),
         param_args: HashMap::new(),
         method_param_targets: HashMap::new(),
         rewritten_decls: HashSet::new(),
@@ -4250,6 +4377,10 @@ pub(super) fn go(
         }
     }
 
+    if !r.collect_strip_fields(root) {
+        emit_budget(reg, named);
+        return;
+    }
     if !r.collect_param_value_use(root) {
         emit_budget(reg, named);
         return;
@@ -4616,7 +4747,7 @@ func multi() {
         let (_, rows) = resolve_source(src);
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
         let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
-        assert!(ids.is_empty() || ids == ["external:route:/y"], "{ids:?}");
+        assert_eq!(ids, ["external:route:/y"]);
     }
 
     #[test]
