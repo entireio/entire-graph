@@ -1458,6 +1458,28 @@ func register(r *gin.Engine) {
 		if hasAnyRoute(snapshot, "/old/x") {
 			t.Fatalf("mutated var in initializer closure emitted stale /old/x (routes: %v)", routeRelationKeys(snapshot))
 		}
+
+		// Positive control: without the initializer closure mutation, /old/x is emitted.
+		ctrlRepo := t.TempDir()
+		writeFile(t, ctrlRepo, "app.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+var prefix = "/old"
+func h(c *gin.Context) {}
+
+func register(r *gin.Engine) {
+	g := r.Group(prefix)
+	g.GET("/x", h)
+}
+`)
+		ctrlSnap, err := BuildProviderSnapshot(t.Context(), ctrlRepo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(ctrlSnap, "h", "/old/x"); !ok {
+			t.Fatalf("control missing /old/x (routes: %v)", routeRelationKeys(ctrlSnap))
+		}
 	})
 
 	t.Run("forward_declared_strip_prefix_hides_later_register", func(t *testing.T) {
@@ -1485,6 +1507,32 @@ func register(m *http.ServeMux) {
 		if hasAnyRoute(snapshot, "/child") {
 			t.Fatalf("forward-declared StripPrefix failed to hide later-declared register (routes: %v)", routeRelationKeys(snapshot))
 		}
+
+		// Positive control: without StripPrefix, /child is emitted.
+		ctrlRepo := t.TempDir()
+		writeFile(t, ctrlRepo, "app.go", `package app
+
+import "net/http"
+
+func h(w http.ResponseWriter, r *http.Request) {}
+
+func serve() {
+	mux := http.NewServeMux()
+	register(mux)
+	http.ListenAndServe(":8080", mux)
+}
+
+func register(m *http.ServeMux) {
+	m.HandleFunc("/child", h)
+}
+`)
+		ctrlSnap, err := BuildProviderSnapshot(t.Context(), ctrlRepo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(ctrlSnap, "h", "/child"); !ok {
+			t.Fatalf("control missing /child (routes: %v)", routeRelationKeys(ctrlSnap))
+		}
 	})
 
 	t.Run("self_shadowing_group_short_var_decl", func(t *testing.T) {
@@ -1508,6 +1556,106 @@ func register(r *gin.Engine) {
 		}
 		if _, ok := findHandlesRoute(snapshot, "list", "/api/items"); !ok {
 			t.Fatalf("self-shadowing r := r.Group(\"/api\") lost /api/items (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("type_switch_alias_shadows_package_const", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "consts.go", `package app
+
+const path = "/pkg"
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func h(c *gin.Context) {}
+
+func register(r *gin.Engine, value any) {
+	switch path := value.(type) {
+	case string:
+		r.GET(path, h)
+	}
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/pkg") {
+			t.Fatalf("type switch alias leaked package const /pkg (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("reassigned_factory_router_drops_stale_routes", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func h(w http.ResponseWriter, r *http.Request) {}
+
+func newSub() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/old", h)
+	r = chi.NewRouter()
+	return r
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/prefix", newSub())
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/prefix/old") {
+			t.Fatalf("reassigned factory router emitted stale /prefix/old (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("local_const_mount_prefix_preserves_child_routes", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "app.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+
+func main() {
+	const prefix = "/api"
+	root := chi.NewRouter()
+	child := chi.NewRouter()
+	child.Get("/ping", ping)
+	root.Mount(prefix, child)
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "ping", "/api/ping"); !ok {
+			t.Fatalf("local const mount prefix dropped /api/ping (routes: %v)", routeRelationKeys(snapshot))
 		}
 	})
 

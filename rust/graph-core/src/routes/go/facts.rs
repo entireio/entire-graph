@@ -422,6 +422,23 @@ fn fact_is_shadowed(scopes: &[HashSet<&str>], name: &str) -> bool {
     scopes.iter().rev().any(|s| s.contains(name))
 }
 
+fn fact_lookup_const(
+    scopes: &[HashSet<&str>],
+    consts: &[HashMap<&str, Option<String>>],
+    pkg_consts: &HashMap<String, String>,
+    name: &str,
+) -> Option<String> {
+    for idx in (0..scopes.len()).rev() {
+        if let Some(val) = consts[idx].get(name) {
+            return val.clone();
+        }
+        if scopes[idx].contains(name) {
+            return None;
+        }
+    }
+    pkg_consts.get(name).cloned()
+}
+
 fn is_safe_pkg_router_call(fun_text: &str) -> bool {
     if matches!(
         fun_text,
@@ -916,7 +933,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
         }
     }
 
-    for pf in parsed {
+    for (pidx, pf) in parsed.iter().enumerate() {
         if pf.malformed {
             continue;
         }
@@ -943,7 +960,12 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                 let mut scan = vec![decl];
                 while let Some(cur) = scan.pop() {
                     if cur.ty() == b"func_literal" {
-                        bodies.push((FnKey::func(""), None, cur.field(b"parameters"), cur));
+                        bodies.push((
+                            var_init_fn_key(pidx, cur.start()),
+                            None,
+                            cur.field(b"parameters"),
+                            cur,
+                        ));
                     } else {
                         scan.extend(cur.children());
                     }
@@ -952,6 +974,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
         }
         for (fkey, rname, params_opt, body) in bodies {
             let mut fact_scopes: Vec<HashSet<&str>> = vec![HashSet::new()];
+            let mut fact_consts: Vec<HashMap<&str, Option<String>>> = vec![HashMap::new()];
             let mut strip_mw_scopes: Vec<HashSet<&str>> = vec![HashSet::new()];
             if let Some(rname) = rname {
                 fact_scopes[0].insert(rname);
@@ -978,10 +1001,38 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                     FactStep::ExitScope => {
                         if fact_scopes.len() > 1 {
                             fact_scopes.pop();
+                            fact_consts.pop();
                             strip_mw_scopes.pop();
                         }
                     }
                     FactStep::AfterDecl(n) => {
+                        if n.ty() == b"const_spec" {
+                            let (names, values) = spec_names_and_values(n, src);
+                            for (i, name) in names.into_iter().enumerate() {
+                                let val = values.get(i).and_then(|v| {
+                                    eval_go_string_node(
+                                        *v,
+                                        src,
+                                        &|id| {
+                                            fact_lookup_const(
+                                                &fact_scopes,
+                                                &fact_consts,
+                                                &facts.pkg_consts,
+                                                id,
+                                            )
+                                        },
+                                        0,
+                                    )
+                                });
+                                if let Some(cur) = fact_scopes.last_mut() {
+                                    cur.insert(name);
+                                }
+                                if let Some(cur_c) = fact_consts.last_mut() {
+                                    cur_c.insert(name, val);
+                                }
+                            }
+                            continue;
+                        }
                         let (idents, is_new) = decl_binding_idents(n, src);
                         let rhs_nodes = match n.ty() {
                             b"short_var_declaration" => n
@@ -995,6 +1046,9 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                             if is_new {
                                 if let Some(cur) = fact_scopes.last_mut() {
                                     cur.insert(name);
+                                }
+                                if let Some(cur_c) = fact_consts.last_mut() {
+                                    cur_c.remove(name);
                                 }
                                 if matches!(n.ty(), b"short_var_declaration" | b"var_spec") {
                                     if let Some(cur_mw) = strip_mw_scopes.last_mut() {
@@ -1018,13 +1072,32 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                     FactStep::Enter(n) => {
                         if is_scope_node(n.ty()) {
                             fact_scopes.push(HashSet::new());
+                            fact_consts.push(HashMap::new());
                             strip_mw_scopes.push(HashSet::new());
                             stack.push(FactStep::ExitScope);
+                        }
+                        if n.ty() == b"type_switch_statement" {
+                            if let Some(alias) = n.field(b"alias") {
+                                for lhs in expr_list_children(alias) {
+                                    if lhs.ty() == b"identifier" {
+                                        let name = node_text(src, lhs);
+                                        if let Some(cur) = fact_scopes.last_mut() {
+                                            cur.insert(name);
+                                        }
+                                        if let Some(cur_c) = fact_consts.last_mut() {
+                                            cur_c.remove(name);
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if n.ty() == b"parameter_declaration" {
                             for pname in param_names_and_type(n, src).0 {
                                 if let Some(cur) = fact_scopes.last_mut() {
                                     cur.insert(pname);
+                                }
+                                if let Some(cur_c) = fact_consts.last_mut() {
+                                    cur_c.remove(pname);
                                 }
                             }
                         }
@@ -1217,11 +1290,12 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                                 args[0],
                                                 src,
                                                 &|id| {
-                                                    if fact_is_shadowed(&fact_scopes, id) {
-                                                        None
-                                                    } else {
-                                                        facts.pkg_consts.get(id).cloned()
-                                                    }
+                                                    fact_lookup_const(
+                                                        &fact_scopes,
+                                                        &fact_consts,
+                                                        &facts.pkg_consts,
+                                                        id,
+                                                    )
                                                 },
                                                 0,
                                             )

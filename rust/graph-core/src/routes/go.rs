@@ -337,8 +337,13 @@ fn is_decl_node(ty: &[u8]) -> bool {
             | b"const_spec"
             | b"range_clause"
             | b"receive_statement"
-            | b"type_switch_statement"
     )
+}
+
+/// Unique synthetic function key for an executable `func_literal` inside a
+/// top-level `var` initializer so sibling closures never share binding keys.
+fn var_init_fn_key(pidx: usize, start_byte: usize) -> FnKey {
+    FnKey::func(&format!("\0varinit:{pidx}:{start_byte}"))
 }
 
 /// Extract `(identifier_names, introduces_new_binding)` for Go declaration and
@@ -1026,16 +1031,61 @@ func bad(
         }
         let main = "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc main() { root := chi.NewRouter(); root.Mount(\"/top\", f0()); http.ListenAndServe(\":8080\", root) }\n";
         let (reg, rows) = resolve_files(vec![("factories.go", &factories), ("main.go", main)]);
-        assert!(reg
-            .failures
-            .iter()
-            .any(|d| d.file_path == "main.go" && d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"));
+        assert_eq!(reg.failures.len(), 1, "{:?}", reg.failures);
+        assert_eq!(reg.failures[0].code, "E_GO_ROUTE_BUDGET_EXCEEDED");
+        assert_eq!(reg.failures[0].effect_scope, "package");
         assert!(
             !rows
                 .iter()
                 .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id.ends_with("/end")),
             "truncated diamond mount should not emit partial routes"
         );
+    }
+
+    #[test]
+    fn multi_mount_factory_budget_emits_single_package_diagnostic() {
+        // Case 1: Multiple mounts across callers hitting MAX_FACTORY_EXPANSIONS emit
+        // exactly one package-scoped E_GO_ROUTE_BUDGET_EXCEEDED diagnostic.
+        let mut factories = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc leaf(w http.ResponseWriter, r *http.Request) {}\nfunc f5() *chi.Mux { r := chi.NewRouter(); r.Get(\"/end\", leaf); return r }\n",
+        );
+        for i in (0..5).rev() {
+            factories.push_str(&format!(
+                "func f{i}() *chi.Mux {{ r := chi.NewRouter(); r.Mount(\"/a\", f{}()); r.Mount(\"/b\", f{}()); r.Mount(\"/c\", f{}()); r.Mount(\"/d\", f{}()); return r }}\n",
+                i + 1,
+                i + 1,
+                i + 1,
+                i + 1
+            ));
+        }
+        let main_exp = "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc main() { root := chi.NewRouter(); root.Mount(\"/m1\", f0()); root.Mount(\"/m2\", f0()); http.ListenAndServe(\":8080\", root) }\n";
+        let (reg_exp, _rows_exp) =
+            resolve_files(vec![("factories.go", &factories), ("main.go", main_exp)]);
+        assert_eq!(reg_exp.failures.len(), 1, "{:?}", reg_exp.failures);
+        assert_eq!(reg_exp.failures[0].code, "E_GO_ROUTE_BUDGET_EXCEEDED");
+        assert_eq!(reg_exp.failures[0].effect_scope, "package");
+
+        // Case 2: Oversized mount exceeding MAX_FACTORY_EDGES does not consume total_emitted
+        // for a smaller sibling mount, and reports one package-scoped diagnostic.
+        let mut big = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc small() *chi.Mux { r := chi.NewRouter(); r.Get(\"/ok\", h); return r }\nfunc big() *chi.Mux {\n\tr := chi.NewRouter()\n",
+        );
+        for i in 0..=MAX_FACTORY_EDGES {
+            big.push_str(&format!("\tr.Get(\"/r{i}\", h)\n"));
+        }
+        big.push_str("\treturn r\n}\n");
+        let main_edge = "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc main() { root := chi.NewRouter(); root.Mount(\"/big\", big()); root.Mount(\"/small\", small()); http.ListenAndServe(\":8080\", root) }\n";
+        let (reg_edge, rows_edge) =
+            resolve_files(vec![("factories.go", &big), ("main.go", main_edge)]);
+        assert_eq!(reg_edge.failures.len(), 1, "{:?}", reg_edge.failures);
+        assert_eq!(reg_edge.failures[0].code, "E_GO_ROUTE_BUDGET_EXCEEDED");
+        assert_eq!(reg_edge.failures[0].effect_scope, "package");
+        assert!(rows_edge
+            .iter()
+            .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id == "external:route:/small/ok"));
+        assert!(!rows_edge
+            .iter()
+            .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id.starts_with("external:route:/big/")));
     }
 
     #[test]

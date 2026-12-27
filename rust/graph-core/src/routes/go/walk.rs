@@ -110,6 +110,7 @@ fn returned_router_names<'a>(body: Node, src: &'a str) -> (HashSet<&'a str>, Has
 
 enum WalkStep {
     Enter(Node, usize),
+    EnterVarInitClosure(Node, usize, FnKey),
     AfterDecl(Node),
     ExitScope,
 }
@@ -293,6 +294,15 @@ pub(super) fn resolve_package_with_budget(
                 WalkStep::ExitScope => {
                     scopes.pop();
                 }
+                WalkStep::EnterVarInitClosure(closure, depth, key) => {
+                    current_fn = key;
+                    current_fn_sym_id.clear();
+                    in_factory = false;
+                    returned_names.clear();
+                    wrapped_returned_names.clear();
+                    scopes.method_receiver = None;
+                    stack.push(WalkStep::Enter(closure, depth));
+                }
                 WalkStep::AfterDecl(decl) => match decl.ty() {
                     b"short_var_declaration" | b"assignment_statement" => {
                         let is_short = decl.ty() == b"short_var_declaration";
@@ -306,6 +316,13 @@ pub(super) fn resolve_package_with_budget(
                                     continue;
                                 }
                                 let name = node_text(src, lhs);
+                                if !is_short && in_factory && returned_names.contains(name) {
+                                    if let Some(summary) = facts.factories.get_mut(&current_fn) {
+                                        summary.tainted = true;
+                                        summary.routes.clear();
+                                        summary.child_mounts.clear();
+                                    }
+                                }
                                 if !is_short && scopes.invalidate_outer(name) {
                                     continue;
                                 }
@@ -366,7 +383,7 @@ pub(super) fn resolve_package_with_budget(
                             cur.consts.insert(name, val);
                         }
                     }
-                    b"range_clause" | b"receive_statement" | b"type_switch_statement" => {
+                    b"range_clause" | b"receive_statement" => {
                         let (idents, is_new) = decl_binding_idents(decl, src);
                         for name in idents {
                             if is_new || !scopes.invalidate_outer(name) {
@@ -417,14 +434,7 @@ pub(super) fn resolve_package_with_budget(
                         }
                         if n.ty() == b"var_declaration" {
                             // Do not bind top-level var names into file scope (they live in `facts`),
-                            // and reset function context so initializer closures cannot inherit the
-                            // preceding function's symbol ID, factory state, or return sets.
-                            current_fn = FnKey::func("");
-                            current_fn_sym_id.clear();
-                            in_factory = false;
-                            returned_names.clear();
-                            wrapped_returned_names.clear();
-                            scopes.method_receiver = None;
+                            // and give each initializer closure a unique neutral function key.
                             let mut scan = vec![n];
                             let mut closures = Vec::new();
                             while let Some(cur) = scan.pop() {
@@ -435,7 +445,8 @@ pub(super) fn resolve_package_with_budget(
                                 }
                             }
                             for closure in closures {
-                                stack.push(WalkStep::Enter(closure, depth));
+                                let key = var_init_fn_key(pidx, closure.start());
+                                stack.push(WalkStep::EnterVarInitClosure(closure, depth, key));
                             }
                             continue;
                         }
@@ -446,6 +457,20 @@ pub(super) fn resolve_package_with_budget(
                     if enters_scope {
                         scopes.push();
                         stack.push(WalkStep::ExitScope);
+                    }
+                    if n.ty() == b"type_switch_statement" {
+                        if let Some(alias) = n.field(b"alias") {
+                            for lhs in expr_list_children(alias) {
+                                if lhs.ty() == b"identifier" {
+                                    let name = node_text(src, lhs);
+                                    let cur = scopes.cur();
+                                    cur.locals.insert(name);
+                                    cur.param_or_var_names.insert(name);
+                                    cur.consts.remove(name);
+                                    cur.routers.insert(name, LocalRouter::Unknown);
+                                }
+                            }
+                        }
                     }
 
                     if matches!(n.ty(), b"function_declaration" | b"method_declaration") {
@@ -902,13 +927,16 @@ pub(super) fn resolve_package_with_budget(
     // Pass 4: Expand cross-file mounted returned-router factories (package-wide
     // bounded iterative worklist and emitted-edge budget).
     let mounts = std::mem::take(&mut facts.factory_mounts);
-    let mut factory_budget_reported: HashSet<String> = HashSet::new();
+    let mut factory_budget_reported = false;
     let mut total_expansions = 0usize;
     let mut total_emitted = 0usize;
+    let pkg_report_path = files.first().map(|f| f.path.clone()).unwrap_or_default();
     for mount in mounts {
         let mut work = vec![(mount.mount_prefix, mount.factory_key, 0usize)];
         let mut visited: HashSet<(String, FnKey)> = HashSet::new();
-        let mut exceeded = false;
+        let mut expansion_exceeded = false;
+        let mut edge_exceeded = false;
+        let mut mount_emitted = 0usize;
         let mut mount_named = Vec::new();
         let mut mount_inline = Vec::new();
         let mut mount_calls: Vec<(usize, Relation)> = Vec::new();
@@ -918,7 +946,7 @@ pub(super) fn resolve_package_with_budget(
             }
             total_expansions += 1;
             if total_expansions > MAX_FACTORY_EXPANSIONS {
-                exceeded = true;
+                expansion_exceeded = true;
                 break;
             }
             let Some(summary) = facts.factories.get(&fkey) else {
@@ -954,11 +982,11 @@ pub(super) fn resolve_package_with_budget(
                     let target_sym = &parsed[hpidx].file.symbols[hsidx];
                     let add_edges =
                         1 + usize::from(!fr.reg_fn_id.is_empty() && fr.reg_fn_id != target_sym.id);
-                    if total_emitted + add_edges > MAX_FACTORY_EDGES {
-                        exceeded = true;
+                    if total_emitted + mount_emitted + add_edges > MAX_FACTORY_EDGES {
+                        edge_exceeded = true;
                         break;
                     }
-                    total_emitted += add_edges;
+                    mount_emitted += add_edges;
                     let mut r = edge(target_sym, &full_path, NAMED, mount.parent_unplaced);
                     r.evidence[0] = Evidence::symbol(
                         fr.evidence_kind,
@@ -979,35 +1007,39 @@ pub(super) fn resolve_package_with_budget(
                         ));
                     }
                 } else if let Some(enclosing) = enclosing_symbol(f_file, fr.reg_line) {
-                    if total_emitted + 1 > MAX_FACTORY_EDGES {
-                        exceeded = true;
+                    if total_emitted + mount_emitted + 1 > MAX_FACTORY_EDGES {
+                        edge_exceeded = true;
                         break;
                     }
-                    total_emitted += 1;
+                    mount_emitted += 1;
                     let mut r = edge(enclosing, &full_path, INLINE, mount.parent_unplaced);
                     r.evidence[0].detail = detail;
                     mount_inline.push(r);
                 }
             }
-            if exceeded {
+            if edge_exceeded {
                 break;
             }
         }
-        if exceeded {
-            let caller_path = &files[mount.caller_file_idx].path;
-            if factory_budget_reported.insert(caller_path.clone()) {
+        if expansion_exceeded || edge_exceeded {
+            if !factory_budget_reported {
+                factory_budget_reported = true;
                 reg.failures.push(Diagnostic {
                     code: "E_GO_ROUTE_BUDGET_EXCEEDED".into(),
                     severity: "warning".into(),
-                    file_path: caller_path.clone(),
-                    effect_on_semantic_completeness: "Go factory route expansion exceeded its work budget; expanded routes for this mount omitted".into(),
-                    effect_scope: "file".into(),
-                    detail: "Cross-file returned-router factory expansion exceeded the bounded worklist limit".into(),
+                    file_path: pkg_report_path.clone(),
+                    effect_on_semantic_completeness: "Go factory route expansion exceeded the package work budget; oversized or remaining mount expansions omitted".into(),
+                    effect_scope: "package".into(),
+                    detail: "Cross-file returned-router factory expansion exceeded the package-wide worklist or emitted-edge limit".into(),
                     ..Default::default()
                 });
             }
+            if expansion_exceeded {
+                break;
+            }
             continue;
         }
+        total_emitted += mount_emitted;
         output.per_file[mount.caller_file_idx]
             .named
             .extend(mount_named);
