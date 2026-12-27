@@ -1,4 +1,4 @@
-stats files=21 parsed=21 symbols=53 relations=90 partial_failures=0 completeness=ok
+stats files=22 parsed=22 symbols=54 relations=93 partial_failures=0 completeness=ok
 languages C++=semantic C=semantic Go=semantic Java=semantic JavaScript=semantic Kotlin=semantic PHP=semantic Python=semantic Ruby=semantic Rust=semantic TypeScript=semantic
 file "A.java" Java
 file "B.java" Java
@@ -21,6 +21,7 @@ file "q.js" JavaScript
 file "q.php" PHP
 file "q.rb" Ruby
 file "q.rs" Rust
+file "t.rs" Rust
 symbol Java:A.java:class:A 1-6 "class A"
 symbol Java:A.java:method:A.fact 2-2 "int fact(int n)" qualified "A.fact" in Java:A.java:class:A
 symbol Java:A.java:method:A.plain 3-3 "int plain(int n)" qualified "A.plain" in Java:A.java:class:A
@@ -74,10 +75,12 @@ symbol JavaScript:q.js:function:inner 9-11 "function inner()" in JavaScript:q.js
 symbol PHP:q.php:function:save 2-5 "function save($o)"
 symbol Ruby:q.rb:function:load 1-3 "def load(p)"
 symbol Rust:q.rs:function:read 1-4 "fn read(p: &str) -> String"
+symbol Rust:t.rs:function:typed 1-5 "fn typed<T>(n: usize)"
 CALLS C:a.c:function:fact -> C:a.c:function:fact exact 0.92 file/symbol
 CALLS C:b.c:function:fact -> C:b.c:function:fact exact 0.92 file/symbol
 CALLS Go:a.go:function:fib -> Go:a.go:function:fib exact 0.92 file/symbol
 CALLS Go:c.go:function:onego -> Go:c.go:function:onego exact 0.92 file/symbol
+CALLS Java:A.java:method:A.over#sig:7617144ad15dc90e -> Java:A.java:method:A.over#sig:c7dad5970c9d6680 type_inferred 0.8 file/symbol
 CALLS JavaScript:q.js:function:inner -> JavaScript:q.js:function:outer exact 0.92 file/symbol
 CALLS Python:a.py:function:fact -> Python:a.py:function:fact exact 0.92 file/symbol
 CALLS Python:a.py:function:is_even -> Python:a.py:function:is_odd exact 0.92 file/symbol
@@ -85,6 +88,7 @@ CALLS Python:a.py:function:is_odd -> Python:a.py:function:is_even exact 0.92 fil
 CALLS Python:b.py:method:Tree.walk -> Python:b.py:function:walk exact 0.92 file/symbol
 CALLS Python:c.py:function:one -> Python:c.py:function:one exact 0.92 file/symbol
 CALLS Rust:a.rs:function:depth -> Rust:a.rs:function:depth exact 0.92 file/symbol
+CALLS Rust:t.rs:function:typed -> Rust:t.rs:function:typed exact 0.92 file/symbol
 CONTAINS C++:m.cpp:struct:Node -> C++:m.cpp:method:Node.run#sig:0c8c964fd5e83a1c exact 1 file/symbol
 CONTAINS C++:m.cpp:struct:Node -> C++:m.cpp:method:Node.run#sig:7c6eea4bd3fa41bd exact 1 file/symbol
 CONTAINS Java:A.java:class:A -> Java:A.java:method:A.fact exact 1 file/symbol
@@ -150,6 +154,7 @@ DEFINES file:q.js -> JavaScript:q.js:function:tick exact 1 file/symbol
 DEFINES file:q.php -> PHP:q.php:function:save exact 1 file/symbol
 DEFINES file:q.rb -> Ruby:q.rb:function:load exact 1 file/symbol
 DEFINES file:q.rs -> Rust:q.rs:function:read exact 1 file/symbol
+DEFINES file:t.rs -> Rust:t.rs:function:typed exact 1 file/symbol
 SIMILAR_TO C:a.c:function:fact -> C:b.c:function:fact pattern 1 workspace/symbol
 SIMILAR_TO C:a.c:function:fact -> Java:A.java:method:A.fact pattern 1 workspace/symbol
 SIMILAR_TO C:a.c:function:fact -> Java:B.java:method:B.fact pattern 1 workspace/symbol
@@ -164,4 +169,4 @@ SIMILAR_TO Java:A.java:method:A.fact -> Java:B.java:method:B.fact pattern 1 work
 SIMILAR_TO Java:A.java:method:A.plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
 USES_TYPE C++:m.cpp:function:run -> C++:m.cpp:struct:Node exact 0.85 file/symbol
 USES_TYPE C++:q.cpp:function:run -> C++:m.cpp:struct:Node name_only 0.75 module/symbol
-records sha256 8ee839734e2361c027b4f361e010c744127b759eb7a20d466898c5b28ca582cb
+records sha256 6c880625f1a017513142601e705fc5ca7c542adcbc4d0628e8b3d60c2a8183f2

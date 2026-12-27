@@ -1449,22 +1449,59 @@ pub(super) fn recursion(
             .iter()
             .any(|q| before.ends_with(q))
     };
-    let calls = tokens.offsets(&from.name);
-    let call_set: HashSet<usize> = calls.iter().copied().collect();
     let name = from.name.as_bytes();
     // Every whole-word use of the name in the body outside strings and
     // comments: a caller may pass the block unmasked, so it is masked here,
     // keeping byte positions, as the call scan skips literals.
     let masked = resolver::masked(text);
     let bytes = masked.as_bytes();
-    let mut uses = (0..bytes.len().saturating_sub(name.len() - 1)).filter(|&at| {
-        bytes[at..].starts_with(name)
-            && !bytes
-                .get(at.wrapping_sub(1))
-                .is_some_and(|&b| at > 0 && word(b))
-            && !bytes.get(at + name.len()).is_some_and(|&b| word(b))
-    });
-    if uses.any(|at| !call_set.contains(&at))
+    let uses: Vec<usize> = (0..bytes.len().saturating_sub(name.len() - 1))
+        .filter(|&at| {
+            bytes[at..].starts_with(name)
+                && !bytes
+                    .get(at.wrapping_sub(1))
+                    .is_some_and(|&b| at > 0 && word(b))
+                && !bytes.get(at + name.len()).is_some_and(|&b| word(b))
+        })
+        .collect();
+    let mut calls = tokens.offsets(&from.name).to_vec();
+    // A Rust call with explicit type arguments, `f::<T>(n)`, is a call the
+    // generic scan does not read: the name, `::<`, balanced type arguments
+    // without parentheses or a block, then `(`.
+    if lang == "Rust" {
+        for &at in &uses {
+            let rest = &bytes[at + name.len()..];
+            let Some(args) = rest.trim_ascii_start().strip_prefix(b"::") else {
+                continue;
+            };
+            let Some(args) = args.trim_ascii_start().strip_prefix(b"<") else {
+                continue;
+            };
+            let mut depth = 1usize;
+            let mut end = None;
+            for (i, &b) in args.iter().enumerate() {
+                match b {
+                    b'<' => depth += 1,
+                    b'>' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(i);
+                            break;
+                        }
+                    }
+                    b'(' | b')' | b'{' | b'}' | b';' => break,
+                    _ => {}
+                }
+            }
+            if end.is_some_and(|e| args[e + 1..].trim_ascii_start().starts_with(b"(")) {
+                calls.push(at);
+            }
+        }
+        calls.sort_unstable();
+        calls.dedup();
+    }
+    let call_set: HashSet<usize> = calls.iter().copied().collect();
+    if uses.iter().any(|at| !call_set.contains(at))
         || !calls
             .iter()
             .any(|&at| !tokens.callback(at) && !qualified(at) && !nested(offset + body + at))
@@ -2107,6 +2144,8 @@ mod tests {
                 "int f(int n);\nstatic inline int f2(double x) { return f2(1); }\n",
             ),
             ("p.c", "C", "int f(int (*f)(int)) { return f(0); }\n"),
+            // A turbofish that is not followed by a call is a value use.
+            ("v.rs", "Rust", "fn v<T>(n: usize) -> usize {\n    let g = v::<T>;\n    if n > 0 { v::<T>(n - 1) } else { 0 }\n}\n"),
         ];
         let mut inv = Inventory {
             full: true,
@@ -2162,7 +2201,7 @@ mod tests {
     // is masked before its uses are counted, whatever block the scan passed.
     #[test]
     fn recursion_ignores_the_name_in_comments_and_strings() {
-        let rust = "fn walk(n: u32) -> u32 {\n    // walk again\n    log(\"walk\");\n    if n == 0 { 0 } else { walk(n - 1) }\n}\n\nfn log(_: &str) {}\n";
+        let rust = "fn walk(n: u32) -> u32 {\n    // walk again\n    log(\"walk\");\n    if n == 0 { 0 } else { walk(n - 1) }\n}\n\nfn log(_: &str) {}\n\nfn typed<T>(n: usize) {\n    if n > 0 {\n        typed::<Vec<T>>(n - 1);\n    }\n}\n";
         for full in [false, true] {
             let mut inv = Inventory {
                 full,
@@ -2177,10 +2216,13 @@ mod tests {
                 &HashMap::new(),
                 &HashSet::new(),
             );
-            let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
-            assert_eq!(selves.len(), 1, "full={full}: {selves:?}");
-            assert!(selves[0].to_id.ends_with("src/lib.rs:function:walk"));
-            assert!(recursive(selves[0]));
+            let mut selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+            selves.sort_by(|a, b| a.to_id.cmp(&b.to_id));
+            // A turbofish self-call `typed::<Vec<T>>(n - 1)` is a call too.
+            assert_eq!(selves.len(), 2, "full={full}: {selves:?}");
+            assert!(selves[0].to_id.ends_with("src/lib.rs:function:typed"));
+            assert!(selves[1].to_id.ends_with("src/lib.rs:function:walk"));
+            assert!(selves.iter().all(|r| recursive(r)));
         }
     }
 

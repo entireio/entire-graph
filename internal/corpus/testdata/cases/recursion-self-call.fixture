@@ -190,3 +190,10 @@ struct Node {
 
 void Node::run() { run(0); }
 
+file "t.rs" 79
+fn typed<T>(n: usize) {
+    if n > 0 {
+        typed::<Vec<T>>(n - 1);
+    }
+}
+

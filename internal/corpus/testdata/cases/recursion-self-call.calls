@@ -39,3 +39,4 @@ A function that calls its own name in its body gets one CALLS edge to itself, ma
 - JavaScript:q.js:function:log -> JavaScript:q.js:function:log
 - JavaScript:q.js:function:tick -> JavaScript:q.js:function:tick
 - JavaScript:q.js:function:outer -> JavaScript:q.js:function:outer
++ Rust:t.rs:function:typed -> Rust:t.rs:function:typed exact
