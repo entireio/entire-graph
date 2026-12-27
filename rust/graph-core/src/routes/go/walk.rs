@@ -286,6 +286,7 @@ pub(super) fn resolve_package_with_budget(
         let mut candidates: Vec<(bool, usize, usize, Relation)> = Vec::new();
         let mut scopes = ScopeStack::new();
         let mut current_fn = FnKey::func("");
+        let mut current_decl: Option<Node> = None;
         let mut current_fn_sym_id = String::new();
         let mut returned_names: HashSet<&str> = HashSet::new();
         let mut wrapped_returned_names: HashSet<&str> = HashSet::new();
@@ -305,6 +306,7 @@ pub(super) fn resolve_package_with_budget(
                 }
                 WalkStep::EnterVarInitClosure(closure, depth, key) => {
                     current_fn = key;
+                    current_decl = Some(closure);
                     current_fn_sym_id.clear();
                     in_factory = false;
                     returned_names.clear();
@@ -344,7 +346,7 @@ pub(super) fn resolve_package_with_budget(
                                     rhs_nodes.get(i).copied(),
                                     None,
                                     decl.end(),
-                                    pf.root,
+                                    current_decl,
                                     src,
                                     pidx,
                                     &pf.imports,
@@ -368,7 +370,7 @@ pub(super) fn resolve_package_with_budget(
                                 values.get(i).copied(),
                                 declared_ty,
                                 decl.end(),
-                                pf.root,
+                                current_decl,
                                 src,
                                 pidx,
                                 &pf.imports,
@@ -508,6 +510,7 @@ pub(super) fn resolve_package_with_budget(
                     }
 
                     if matches!(n.ty(), b"function_declaration" | b"method_declaration") {
+                        current_decl = Some(n);
                         if let Some((recv_ty, fname)) = fn_key(n, src) {
                             current_fn = if recv_ty.is_empty() && fname == "init" {
                                 init_decl_fn_key(pidx, n.start())
@@ -1118,7 +1121,7 @@ fn bind_local_rhs<'a>(
     rhs_node: Option<Node>,
     declared_ty: Option<&'a str>,
     decl_end: usize,
-    file_root: Node,
+    current_decl: Option<Node>,
     src: &'a str,
     pidx: usize,
     imports: &HashSet<&'a str>,
@@ -1224,7 +1227,8 @@ fn bind_local_rhs<'a>(
                         let unplaced = if fw == "http" {
                             !facts.served.contains(&bkey)
                                 && !is_returned
-                                && decl_mux_escapes(file_root, src, current_fn, name, decl_end)
+                                && current_decl
+                                    .is_some_and(|decl| decl_mux_escapes(decl, src, name, decl_end))
                         } else {
                             false
                         };
@@ -1395,40 +1399,24 @@ fn bind_local_rhs<'a>(
     }
 }
 
-/// Check if a local `http.ServeMux` escapes its declaration scope (outside selector calls).
-fn decl_mux_escapes(root: Node, src: &str, fkey: &FnKey, name: &str, decl_end: usize) -> bool {
-    for decl in root.children() {
-        if !matches!(decl.ty(), b"function_declaration" | b"method_declaration") {
+/// Check if a local `http.ServeMux` escapes its enclosing declaration (outside selector calls).
+fn decl_mux_escapes(decl: Node, src: &str, name: &str, decl_end: usize) -> bool {
+    let mut stack = vec![decl];
+    while let Some(node) = stack.pop() {
+        if node.end() <= decl_end {
             continue;
         }
-        let Some((rty, fname)) = fn_key(decl, src) else {
-            continue;
-        };
-        let cur_key = if rty.is_empty() {
-            FnKey::func(fname)
-        } else {
-            FnKey::method(rty, fname)
-        };
-        if &cur_key != fkey {
+        if node.ty() == b"identifier" && node_text(src, node) == name {
+            return true;
+        }
+        if node.ty() == b"selector_expression"
+            && node
+                .field(b"operand")
+                .is_some_and(|op| node_text(src, op) == name)
+        {
             continue;
         }
-        let mut stack = vec![decl];
-        while let Some(node) = stack.pop() {
-            if node.end() <= decl_end {
-                continue;
-            }
-            if node.ty() == b"identifier" && node_text(src, node) == name {
-                return true;
-            }
-            if node.ty() == b"selector_expression"
-                && node
-                    .field(b"operand")
-                    .is_some_and(|op| node_text(src, op) == name)
-            {
-                continue;
-            }
-            stack.extend(node.children());
-        }
+        stack.extend(node.children());
     }
     false
 }

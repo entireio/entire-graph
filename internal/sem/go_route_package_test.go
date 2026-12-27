@@ -2573,4 +2573,46 @@ func mountDynamic(prefix string) {
 			t.Fatalf("param shadowing const prefix leaked /pkg/ping (routes: %v)", routeRelationKeys(snapshot))
 		}
 	})
+
+	t.Run("escaping_servemux_in_init_is_unplaced", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "init.go", `package app
+
+import "net/http"
+
+func hEscaped(w http.ResponseWriter, r *http.Request) {}
+func hServed(w http.ResponseWriter, r *http.Request) {}
+func registerExternal(m *http.ServeMux) {}
+
+func init() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/escaped", hEscaped)
+	registerExternal(mux)
+}
+
+func init() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/served", hServed)
+	http.ListenAndServe(":8080", mux)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		escapedRel, ok := findHandlesRoute(snapshot, "hEscaped", "/escaped")
+		if !ok {
+			t.Fatalf("missing unplaced /escaped from init (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if !slices.Contains(escapedRel.WarningCodes, "ROUTE_PREFIX_UNRESOLVED") {
+			t.Fatalf("expected ROUTE_PREFIX_UNRESOLVED on escaping init mux /escaped, got: %#v", escapedRel)
+		}
+		servedRel, ok := findHandlesRoute(snapshot, "hServed", "/served")
+		if !ok {
+			t.Fatalf("missing placed /served from second init (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if slices.Contains(servedRel.WarningCodes, "ROUTE_PREFIX_UNRESOLVED") {
+			t.Fatalf("expected placed /served without ROUTE_PREFIX_UNRESOLVED, got: %#v", servedRel)
+		}
+	})
 }
