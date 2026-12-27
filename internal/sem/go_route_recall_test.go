@@ -1944,6 +1944,91 @@ func main() {
 `,
 			want: []string{"/x -> xH"},
 		},
+		{
+			name: "path whose address is taken before registering gives no route",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const initial = "/a"
+func xH() {}
+func set(q *string) { *q = "/b" }
+func main() {
+	r := gin.New()
+	p := initial
+	set(&p)
+	r.GET(p, xH)
+	r.Run()
+}
+`,
+		},
+		{
+			name: "path whose address is taken after registering keeps its route",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const initial = "/a"
+func xH() {}
+func set(q *string) { *q = "/b" }
+func main() {
+	r := gin.New()
+	p := initial
+	r.GET(p, xH)
+	set(&p)
+	r.Run()
+}
+`,
+			want: []string{"/a -> xH"},
+		},
+		{
+			name: "path reassigned visibly after its address is taken",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const initial = "/a"
+const other = "/c"
+func xH() {}
+func set(q *string) { *q = "/b" }
+func main() {
+	r := gin.New()
+	p := initial
+	set(&p)
+	p = other
+	r.GET(p, xH)
+	r.Run()
+}
+`,
+			want: []string{"/c -> xH"},
+		},
+		{
+			name: "plain copy of a path keeps its route",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const initial = "/a"
+func xH() {}
+func main() {
+	r := gin.New()
+	p := initial
+	q := p
+	r.GET(q, xH)
+	r.Run()
+}
+`,
+			want: []string{"/a -> xH"},
+		},
+		{
+			name: "router whose address is passed to a wrapping helper gives no route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func wrap(r **chi.Mux) {}
+func main() {
+	r := chi.NewRouter()
+	r.Get("/x", xH)
+	wrap(&r)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
 	}, nil)
 }
 

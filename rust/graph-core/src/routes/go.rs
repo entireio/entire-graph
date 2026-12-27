@@ -2424,6 +2424,8 @@ impl<'a> Resolver<'a> {
         for (i, l) in lhs.into_iter().enumerate() {
             let l = unparen(l);
             if l.ty() != b"identifier" {
+                // A field or element written: the variable holding it changed.
+                self.invalidate_root(l);
                 continue;
             }
             let name = self.text(l);
@@ -2450,7 +2452,6 @@ impl<'a> Resolver<'a> {
                 self.declare(name, bid);
                 continue;
             };
-            self.mark_rewritten(existing);
             if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
                 self.mw_edges.push((sid, existing));
             }
@@ -2469,9 +2470,7 @@ impl<'a> Resolver<'a> {
                     let bid = self.new_binding(Binding::unknown(true, "", self.fn_depth));
                     self.declare(name, bid);
                 } else if let Some(existing) = self.lookup_id(name) {
-                    self.mark_rewritten(existing);
-                    let b = Binding::unknown(true, "", self.fn_depth);
-                    self.assign(name, b);
+                    self.invalidate(existing);
                 }
             }
         }
@@ -2508,9 +2507,9 @@ impl<'a> Resolver<'a> {
     /// binding for its whole life, so everything keyed on it keeps working.
     /// The old state goes to the write log for the enclosing branch.
     fn write_state(&mut self, bid: BindingId, mut b: Binding<'a>) {
-        let cur = &self.bindings[bid];
-        if cur.fn_depth < self.fn_depth {
-            // A write from a closure: the value is unknown from here on.
+        if self.bindings[bid].fn_depth < self.fn_depth {
+            // A write from a closure: out of sight, see `invalidate`.
+            self.mark_rewritten(bid);
             b = self.unknown_like(bid, b.strip_mw);
         }
         let cur = &self.bindings[bid];
@@ -2527,6 +2526,50 @@ impl<'a> Resolver<'a> {
         self.link_chain(&mut b);
         let old = std::mem::replace(&mut self.bindings[bid], b);
         self.write_log.push((bid, old));
+    }
+
+    /// A known value survives only while every write to its variable is
+    /// visible to the walk. From the moment one can happen out of sight the
+    /// value is unknown (strings, routers, middleware and handlers alike) until
+    /// a visible assignment makes it known again. The ways out of sight:
+    /// 1. its address is taken (`&v`), anywhere: in a composite literal, a call
+    ///    argument or an assignment (`step_expr`, `unary_expression`);
+    /// 2. a field or element of it has its address taken (`&v.f`, `&v[i]`) or
+    ///    is written (`v.f = x`, `v[i]++`), including through a pointer: the
+    ///    root variable is invalidated (`invalidate_root`);
+    /// 3. a method with a pointer receiver is called on it: the walk tracks no
+    ///    state inside the values it follows (strings, routers, middleware
+    ///    functions), and router methods are read as registrations, so this
+    ///    needs no case of its own;
+    /// 4. a function literal that captured it writes it: `write_state` calls
+    ///    `mark_rewritten`, which also suppresses earlier routes of that
+    ///    variable, since the closure may run at any time;
+    /// 5. it is passed to a call as a pointer, slice or map: a pointer is case
+    ///    1; slices and maps hold no state the walk tracks.
+    /// Routes registered before that point keep their snapshot.
+    fn invalidate(&mut self, bid: BindingId) {
+        let b = self.unknown_like(bid, false);
+        self.write_state(bid, b);
+    }
+
+    /// Invalidates the variable at the root of `v`, `v.f`, `v[i]` or `v[a:b]`.
+    fn invalidate_root(&mut self, mut node: Node) {
+        loop {
+            node = unparen(node);
+            match node.ty() {
+                b"identifier" => break,
+                b"selector_expression" | b"index_expression" | b"slice_expression" => {
+                    match node.field(b"operand") {
+                        Some(op) => node = op,
+                        None => return,
+                    }
+                }
+                _ => return,
+            }
+        }
+        if let Some(bid) = self.lookup_id(self.text(node)) {
+            self.invalidate(bid);
+        }
     }
 
     /// An unknown value in place of `old`, keeping what is known about it as
@@ -2707,11 +2750,8 @@ impl<'a> Resolver<'a> {
             b"inc_dec_statement" => {
                 if let Some(op) = node.children().into_iter().find(|c| c.ty() != b"comment") {
                     let op = unparen(op);
-                    if op.ty() == b"identifier" {
-                        if let Some(existing) = self.lookup_id(self.text(op)) {
-                            self.mark_rewritten(existing);
-                        }
-                    } else {
+                    self.invalidate_root(op);
+                    if op.ty() != b"identifier" {
                         stack.push(WalkTask::Expr(op));
                     }
                 }
@@ -2881,11 +2921,9 @@ impl<'a> Resolver<'a> {
                 {
                     if let Some(operand) = node.field(b"operand").map(unparen) {
                         if operand.ty() == b"identifier" {
-                            if let Some(existing) = self.lookup_id(self.text(operand)) {
-                                self.mark_rewritten(existing);
-                                self.mark_escaped(operand, false);
-                            }
+                            self.mark_escaped(operand, false);
                         }
+                        self.invalidate_root(operand);
                     }
                 }
             }
@@ -3290,20 +3328,18 @@ impl<'a> Resolver<'a> {
                         };
                         let line = unsafe { ts_node_start_point(node).row } as usize + 1;
                         let chain = binding_id.and_then(|id| self.bindings[id].chain);
-                        {
-                            self.candidates.push(Candidate {
-                                order,
-                                offset: node.start(),
-                                line,
-                                path,
-                                handler: h,
-                                verb,
-                                is_chained,
-                                is_pkg_http,
-                                binding,
-                                chain,
-                            });
-                        }
+                        self.candidates.push(Candidate {
+                            order,
+                            offset: node.start(),
+                            line,
+                            path,
+                            handler: h,
+                            verb,
+                            is_chained,
+                            is_pkg_http,
+                            binding,
+                            chain,
+                        });
                     }
                 }
             }
