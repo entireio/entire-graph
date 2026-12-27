@@ -143,7 +143,10 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         // A manifest's dependency records sit beside its generic section
         // and setting records. Neither contains the other.
         let dependency = e.kind == crate::manifests::KIND;
-        if hdl && !dependency {
+        // Lua functions arrive in start-byte order. A helper can share the
+        // closing line of a function field without being inside it.
+        let lua_function = lang == "Lua" && e.kind == "function";
+        if (hdl || lua_function) && !dependency {
             while open
                 .last()
                 .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)

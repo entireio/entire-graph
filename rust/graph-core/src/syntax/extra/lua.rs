@@ -80,6 +80,10 @@ struct Scope<'a> {
     shadows: HashMap<&'a [u8], Option<Value>>,
     writes: HashMap<&'a [u8], Option<Value>>,
     conditional: bool,
+    // A block can guarantee a return only if it covers every path and
+    // each completed branch returned. Track the current branch separately.
+    exhaustive: bool,
+    terminal: bool,
 }
 
 impl<'a> Bindings<'a, '_> {
@@ -106,6 +110,8 @@ impl<'a> Bindings<'a, '_> {
     // possible write in any branch invalidates the outer value.
     fn next_branch(&mut self) {
         if let Some(mut scope) = self.scopes.pop() {
+            scope.exhaustive &= scope.terminal;
+            scope.terminal = false;
             for (name, old) in scope.shadows.drain() {
                 self.restore(name, old);
             }
@@ -118,6 +124,9 @@ impl<'a> Bindings<'a, '_> {
 
     fn leave(&mut self) {
         if let Some(scope) = self.scopes.pop() {
+            if scope.exhaustive && scope.terminal {
+                self.mark_terminal();
+            }
             for (name, old) in scope.shadows {
                 self.restore(name, old);
             }
@@ -125,6 +134,14 @@ impl<'a> Bindings<'a, '_> {
                 self.restore(name, old);
                 self.bind(name, Value::Unknown, false);
             }
+        }
+    }
+
+    fn mark_terminal(&mut self) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.terminal = true;
+        } else {
+            self.terminal = true;
         }
     }
 
@@ -395,7 +412,7 @@ impl<'a> Bindings<'a, '_> {
         }
         // A require receives only the first result, and only when
         // every possible file return identifies the same binding.
-        self.terminal |= !self.scopes.iter().any(|s| s.conditional);
+        self.mark_terminal();
         self.returned = Some(match self.returned {
             Some(earlier) if earlier != first => Value::Unknown,
             _ => first,
@@ -463,11 +480,16 @@ pub(in crate::syntax) fn modules(
                     }
                     return Default::default();
                 }
+                let children = stmt.children();
                 bindings.scopes.push(Scope {
                     conditional: stmt.ty() != b"do_statement",
+                    exhaustive: stmt.ty() == b"do_statement"
+                        || (stmt.ty() == b"if_statement"
+                            && !stmt.has_error()
+                            && children.iter().any(|c| c.ty() == b"if_else")),
                     ..Default::default()
                 });
-                stack.push(stmt.children().into_iter());
+                stack.push(children.into_iter());
             }
             b"if_else" | b"if_elseif" => bindings.next_branch(),
             b"for_numeric" | b"for_generic" => {

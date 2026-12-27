@@ -322,6 +322,35 @@ fn lua_table_does_not_contain_a_sibling_on_its_closing_line() {
 }
 
 #[test]
+fn lua_function_field_ends_before_a_same_line_helper() {
+    for path in ["sibling.lua", "sibling.luau"] {
+        let src = "local M = { run = function()\nend }; local function helper() end";
+        let mut inv = inventory(&[("Lua", path, src)]);
+        assert!(inv.failures.is_empty(), "{path}: {:?}", failures(&inv));
+        assert_eq!(
+            symbols(&inv, path),
+            ["module M", "function M.run", "function helper"]
+        );
+        let mut contains = Vec::new();
+        crate::symbols::structural(&mut inv, &mut |r| {
+            if r.kind == "CONTAINS" {
+                contains.push((r.from_id, r.to_id))
+            }
+        });
+        let rows = &inv.files[0].symbols;
+        assert!(rows[2].container_id.is_empty(), "{path}: {contains:?}");
+        assert_eq!(contains, [(rows[0].id.clone(), rows[1].id.clone())]);
+
+        // Inside the field, two declarations can occupy the same line too.
+        let nested = "local M = { run = function() local function inner() end end }";
+        let inv = inventory(&[("Lua", path, nested)]);
+        let rows = &inv.files[0].symbols;
+        assert_eq!(rows[2].name, "inner");
+        assert_eq!(rows[2].container_id.as_str(), rows[1].id, "{path}");
+    }
+}
+
+#[test]
 fn lua_parallel_assignment_resolves_members_before_rebinding() {
     for assignment in [
         "T, T.run = nil, function() end",

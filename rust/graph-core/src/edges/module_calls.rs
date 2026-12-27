@@ -963,6 +963,34 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_require_needs_every_branch_to_return_the_same_table() {
+        for (branches, target) in [
+            ("if flag then return M else return M end", Some("M.ping")),
+            (
+                "if a then do return M end elseif b then return M \
+                 else if c then return M else return M end end",
+                Some("M.ping"),
+            ),
+            ("if flag then return M end", None),
+            ("if flag then return M else log() end", None),
+            (
+                "if a then return M elseif b then log() else return M end",
+                None,
+            ),
+            ("if a then if b then return M end else return M end", None),
+            (
+                "if flag then return M else local M = {}; return M end",
+                None,
+            ),
+            ("if flag then return M else return nil end", None),
+            ("while a do if b then return M else return M end end", None),
+        ] {
+            let src = format!("local M = {{}}; function M.ping() end; {branches}");
+            assert_lua_require("ping", &[(&src, target)]);
+        }
+    }
+
+    #[test]
     fn lua_require_follows_explicit_function_references() {
         let cases = [
             (
