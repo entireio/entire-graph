@@ -82,6 +82,55 @@ struct Package {
     exports: Option<Value>,
 }
 
+impl Package {
+    fn subpath<'s>(&self, spec: &'s str) -> Option<&'s str> {
+        spec.strip_prefix(&self.name)
+            .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+    }
+
+    // A workspace may omit compiled outputs. The declared output must
+    // mirror the requested entry point, including its subdirectory.
+    fn mirrored_source(&self, module: &str, target: &str) -> Option<String> {
+        let path = js_maps::package_relative(target)?;
+        let output = path
+            .strip_prefix("dist/")
+            .or_else(|| path.strip_prefix(".build/"))?;
+        let name = output
+            .strip_prefix("src/")
+            .unwrap_or(output)
+            .strip_suffix(".js")?;
+        if name != module && name.strip_suffix("/index") != Some(module) {
+            return None;
+        }
+        Some(clean(&self.root, &format!("src/{name}.ts")))
+    }
+
+    fn resolution(&self, i: usize, export: bool) -> Resolution {
+        match (self.root.is_empty(), export) {
+            (true, true) => (
+                i,
+                0.92,
+                "JS/TS package export resolved through package.json exports",
+            ),
+            (false, true) => (
+                i,
+                0.91,
+                "JS/TS workspace package export resolved through nested package.json",
+            ),
+            (true, false) => (
+                i,
+                0.9,
+                "JS/TS package self-import resolved through package.json",
+            ),
+            (false, false) => (
+                i,
+                0.89,
+                "JS/TS workspace package import resolved through nested package.json",
+            ),
+        }
+    }
+}
+
 pub(super) type Resolution = (usize, f64, &'static str);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,19 +147,9 @@ pub(super) enum Conditions<'a> {
 
 // A selected but unusable mapping stops package lookup. An explicit
 // TypeScript paths mapping has already had its chance by then.
-pub(super) struct Blocked;
-
-impl Conditions<'_> {
-    pub(super) fn select(self, value: &Value) -> Result<Option<&str>, Blocked> {
-        match self {
-            Self::Legacy(conditions) => Ok(target(value, conditions)),
-            Self::TypeScript(conditions, mode) => active_target(value, conditions, mode)
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(Some)
-                .ok_or(Blocked),
-        }
-    }
+pub(super) enum Blocked {
+    Explicit,
+    Unavailable,
 }
 
 fn enabled(key: &str, conditions: &[String], mode: Mode) -> bool {
@@ -122,14 +161,15 @@ fn enabled(key: &str, conditions: &[String], mode: Mode) -> bool {
         || conditions.iter().any(|c| c == key)
 }
 
-// None means a nested condition did not match. A JSON null is a match:
-// keep it until selection is complete so no later condition can win.
-fn active_target<'a>(
-    value: &'a Value,
+// An absent file can fall through to another active branch of this same
+// mapping. A JSON null is a match and blocks later conditions.
+pub(super) fn active_target(
+    value: &Value,
     conditions: Option<&[String]>,
     mode: Mode,
-) -> Option<&'a Value> {
-    let select = |branch| active_target(branch, conditions, mode);
+    lookup: &dyn Fn(&str) -> Option<usize>,
+) -> Option<Result<usize, Blocked>> {
+    let select = |branch| active_target(branch, conditions, mode, lookup);
     match value {
         Value::Object(entries) => entries
             .iter()
@@ -145,12 +185,21 @@ fn active_target<'a>(
                     .filter_map(|key| entries.get(*key))
                     .find_map(select)
             }),
-        Value::Array(entries) => entries
-            .iter()
-            .filter_map(select)
-            .find(|entry| entry.is_string())
-            .or(Some(&Value::Null)),
-        Value::String(_) | Value::Null => Some(value),
+        Value::Array(entries) => {
+            // An array may supply another alternative after null. If none
+            // succeeds, distinguish an explicit block from absent files.
+            let mut blocked = entries.is_empty();
+            for entry in entries {
+                match select(entry) {
+                    Some(Ok(i)) => return Some(Ok(i)),
+                    Some(Err(_)) => blocked = true,
+                    None => {}
+                }
+            }
+            blocked.then_some(Err(Blocked::Explicit))
+        }
+        Value::String(path) if !path.is_empty() => lookup(path).map(Ok),
+        Value::Null | Value::String(_) => Some(Err(Blocked::Explicit)),
         _ => None,
     }
 }
@@ -188,14 +237,20 @@ fn lookup_export(
     exports: &Value,
     key: &str,
     conditions: Conditions<'_>,
-) -> Result<Option<String>, Blocked> {
+    lookup: impl Fn(&str) -> Option<usize>,
+) -> Result<Option<usize>, Blocked> {
     if exports
         .as_object()
         .is_some_and(|m| m.keys().any(|k| k.starts_with('.')))
     {
-        js_maps::mapped(exports, key, conditions)
+        js_maps::mapped(exports, key, conditions, lookup)
     } else if key == "." {
-        Ok(conditions.select(exports)?.map(str::to_owned))
+        match conditions {
+            Conditions::Legacy(keys) => Ok(target(exports, keys).and_then(lookup)),
+            Conditions::TypeScript(keys, mode) => {
+                active_target(exports, keys, mode, &lookup).transpose()
+            }
+        }
     } else {
         Ok(None)
     }
@@ -581,6 +636,12 @@ impl<'a> Modules<'a> {
         this
     }
 
+    pub(super) fn has_export_map(&self, spec: &str) -> bool {
+        self.packages
+            .iter()
+            .any(|pkg| pkg.exports.is_some() && pkg.subpath(spec).is_some())
+    }
+
     // Direct imports and private aliases use the same package exports.
     // Resolve only known package names here, without recursing into aliases.
     fn resolve_package(
@@ -591,50 +652,49 @@ impl<'a> Modules<'a> {
     ) -> Result<Option<Resolution>, Blocked> {
         let different = |&i: &usize| self.inv.files[i].path != path;
         for pkg in &self.packages {
-            let Some(rest) = spec.strip_prefix(&pkg.name) else {
+            let Some(rest) = pkg.subpath(spec) else {
                 continue;
             };
-            if !rest.is_empty() && !rest.starts_with('/') {
-                continue;
-            }
-            let root = pkg.root.is_empty();
+            let module = rest.strip_prefix('/').unwrap_or("index");
             if let Some(exports) = &pkg.exports {
                 let key = format!(".{rest}");
-                let target = lookup_export(exports, &key, conditions)?;
-                if let Some(i) = target
-                    .and_then(|v| self.javascript_target(pkg, &v))
+                let project = matches!(conditions, Conditions::TypeScript(..));
+                let resolve = |target: &str| {
+                    if !project {
+                        return self.javascript_target(pkg, target).filter(different);
+                    }
+                    let relative = js_maps::package_relative(target)?;
+                    let path = clean(&pkg.root, relative);
+                    js_maps::package_file(
+                        &path,
+                        |file| self.local.file(file),
+                        |name| self.javascript.get(name).copied(),
+                    )
                     .filter(different)
-                {
-                    return Ok(Some(if root {
-                        (
-                            i,
-                            0.92,
-                            "JS/TS package export resolved through package.json exports",
-                        )
-                    } else {
-                        (
-                            i,
-                            0.91,
-                            "JS/TS workspace package export resolved through nested package.json",
-                        )
-                    }));
+                };
+                match lookup_export(exports, &key, conditions, resolve) {
+                    Ok(Some(i)) => return Ok(Some(pkg.resolution(i, true))),
+                    Err(Blocked::Explicit) => return Err(Blocked::Explicit),
+                    _ if project => {
+                        // Check all concrete targets before inferring source.
+                        // Never fall back to an unrelated index or subpath.
+                        if !pkg.root.is_empty() {
+                            let source = |target: &str| {
+                                self.local
+                                    .file(&pkg.mirrored_source(module, target)?)
+                                    .filter(different)
+                            };
+                            if let Some(i) = lookup_export(exports, &key, conditions, source)? {
+                                return Ok(Some(pkg.resolution(i, false)));
+                            }
+                        }
+                        return Err(Blocked::Unavailable);
+                    }
+                    _ => {}
                 }
             }
-            let module = rest.strip_prefix('/').unwrap_or("index");
             if let Some(i) = self.javascript_target(pkg, module).filter(different) {
-                return Ok(Some(if root {
-                    (
-                        i,
-                        0.9,
-                        "JS/TS package self-import resolved through package.json",
-                    )
-                } else {
-                    (
-                        i,
-                        0.89,
-                        "JS/TS workspace package import resolved through nested package.json",
-                    )
-                }));
+                return Ok(Some(pkg.resolution(i, false)));
             }
         }
         Ok(None)

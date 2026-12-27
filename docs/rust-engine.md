@@ -47,8 +47,13 @@ An explicit list, even an empty one, replaces the list inherited through
 The nearest `package.json` supplies the private `imports` map and the base
 directory for its relative targets. This package boundary can differ from
 the project boundary. Active conditions follow the order in `package.json`.
-Inactive branches are skipped. An active `null` target inside a map blocks
-fallbacks. A top-level `"exports": null` leaves ordinary package lookup
+An inactive condition or missing target file lets the next active branch
+of that key resolve. An active `null` target blocks later conditions.
+An exhausted export map never falls through to an unrelated package
+index or subpath. An explicit filename cannot select a directory. When
+all concrete targets are absent, a workspace export of a JavaScript build
+output can still resolve to its matching TypeScript entry point under `src/`.
+A top-level `"exports": null` leaves ordinary package lookup
 available. When a private import names a workspace package, its exports
 use the same conditions as a direct import from that file.
 
@@ -66,7 +71,9 @@ conditions. A local namespace loader can shadow a static import without
 changing which implementation callers outside its scope reach. A
 destructured constructor selects its class at the `new` expression.
 The first parameter of a direct `import().then()` fulfillment callback
-receives the imported namespace.
+receives the imported namespace. Type assertions, `satisfies` and non-null
+assertions preserve the loader's value. A type query alone cannot create
+a binding, and asserting an unawaited promise does not unwrap it.
 When no runtime branch matches, `types` can supply a target. Projects
 without `customConditions` keep the `module` and `browser` fallbacks.
 JavaScript keeps using the root config and root private imports map.

@@ -74,6 +74,45 @@ impl LoaderBinding {
     }
 }
 
+impl Sites {
+    pub(super) fn binds_loader(&self, declaration: Node) -> bool {
+        self.ts_loaders
+            .range(declaration.start()..declaration.end())
+            .any(|(_, loader)| {
+                loader
+                    .bindings
+                    .iter()
+                    .any(|b| b.declaration == Some(declaration.start()))
+            })
+    }
+}
+
+// Only climb the value side of a TypeScript assertion. A type query on
+// the other side can itself contain import(), but supplies no binding.
+fn loader_value(mut value: Node) -> Node {
+    while let Some(parent) = value.parent() {
+        let children = || {
+            parent
+                .children()
+                .into_iter()
+                .filter(|n| n.ty() != b"comment")
+        };
+        let operand = match parent.ty() {
+            b"as_expression"
+            | b"satisfies_expression"
+            | b"non_null_expression"
+            | b"parenthesized_expression" => children().next(),
+            b"type_assertion" => children().next_back(),
+            _ => break,
+        };
+        if !operand.is_some_and(|n| n.start() == value.start() && n.end() == value.end()) {
+            break;
+        }
+        value = parent;
+    }
+    value
+}
+
 // Only the fulfillment handler's first argument receives the module.
 fn import_callback(call: Node, src: &[u8]) -> Option<Node> {
     let member = call.parent().filter(|n| n.ty() == b"member_expression")?;
@@ -117,13 +156,13 @@ fn loader_bindings(
         if member.is_none() {
             return vec![];
         }
-        let Some(next) = parent.parent() else {
+        let Some(next) = loader_value(parent).parent() else {
             return vec![];
         };
         parent = next;
     }
     if parent.ty() == b"await_expression" {
-        let Some(next) = parent.parent() else {
+        let Some(next) = loader_value(parent).parent() else {
             return vec![];
         };
         parent = next;
@@ -404,9 +443,10 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             // A local declaration hides an outer namespace even when the
             // apparent loader is shadowed or its argument is unknown.
             let parsed = (lang == Language::TypeScript).then(|| {
-                let mut bindings = loader_bindings(node, require, &mut patterns);
+                let value = loader_value(node);
+                let mut bindings = loader_bindings(value, require, &mut patterns);
                 if !require {
-                    if let Some(param) = import_callback(node, src) {
+                    if let Some(param) = import_callback(value, src) {
                         patterns.push((param, param));
                         bindings.push(LoaderBinding::new(param, None, Some(param.start())));
                     }

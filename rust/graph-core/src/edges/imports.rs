@@ -611,11 +611,13 @@ pub(super) fn declarations<'a>(
                 }
             } else if js_importer(&f.path)
                 && !spec.starts_with('.')
-                && modules
+                && (modules
                     .js_maps
                     .ts_targets(&f.path, spec)
                     .is_some_and(|(pattern, _, _)| pattern != "*")
+                    || (f.language == "TypeScript" && modules.has_export_map(spec)))
             {
+                // Suffix matching must not restore a blocked package subpath.
                 binding.missing_alias = true;
             }
         }
@@ -1568,6 +1570,130 @@ mod tests {
             BTreeSet::from(["./local".into(), "lib".into()])
         );
         assert!(specs.deferred.is_empty());
+    }
+
+    #[test]
+    fn typescript_assertions_keep_only_the_runtime_loader_binding() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("lib.ts", b"export function run() {}"),
+            (
+                "main.ts",
+                br#"
+                const api = require("./lib") as typeof import("./lib");
+                const checked = (require("./lib") satisfies typeof import("./lib"))!;
+                const cast = <typeof import("./lib")>require("./lib");
+                const named = (require("./lib") as any).run!;
+                const {run: invoke} = require("./lib") as any;
+                export function asserted() { api.run(); }
+                export function constrained() { checked.run(); }
+                export function angle() { cast.run(); }
+                export function member() { named(); }
+                export function pattern() { invoke(); }
+                export async function awaited() {
+                    const value = (await (import("./lib") as Promise<any>))!;
+                    value.run();
+                }
+                export function shadow(require: any) {
+                    const {run: invoke} = require("./lib") as any;
+                    invoke();
+                }
+                export function unrelated(other: any) {
+                    const fake = other as typeof import("./lib");
+                    const result = require("./lib").factory() as any;
+                    const pending = import("./lib") as any;
+                    fake.run(); result.run(); pending.run();
+                }
+            "#,
+            ),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut callers = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with("lib.ts:function:run") {
+                assert_eq!(r.resolution, "import_resolved");
+                callers.push(r.from_id);
+            }
+        });
+        callers.sort();
+        let names: Vec<_> = callers
+            .iter()
+            .filter_map(|id| id.rsplit(':').next())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "angle",
+                "asserted",
+                "awaited",
+                "constrained",
+                "member",
+                "pattern"
+            ]
+        );
+    }
+
+    #[test]
+    fn typescript_missing_exports_do_not_bind_conventional_files() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("app/tsconfig.json", br#"{"compilerOptions":{"moduleResolution":"bundler","customConditions":["source"]}}"#),
+            ("app/package.json", br##"{"imports":{"#via":"lib"}}"##),
+            ("lib/package.json", br#"{"name":"lib","exports":{
+                ".":{"source":"./missing.ts","import":"./dist.ts"},
+                "./feature":{"source":"./missing.ts","import":"./dist.ts"},
+                "./denied":{"source":null,"import":"./dist.ts"},
+                "./unknown":{"source":"./missing.ts"}
+            }}"#),
+            ("lib/dist.ts", b"export function run() {}"),
+            ("lib/index.ts", b"export function run() {}"),
+            ("lib/feature.ts", b"export function run() {}"),
+            ("lib/denied.ts", b"export function run() {}"),
+            ("lib/unknown.ts", b"export function run() {}"),
+            ("app/main.ts", br##"
+                import {run as direct} from "lib";
+                import {run as forwarded} from "#via";
+                import {run as feature} from "lib/feature";
+                import {run as denied} from "lib/denied";
+                import {run as unknown} from "lib/unknown";
+                export function first() { direct(); }
+                export function second() { forwarded(); }
+                export function third() { feature(); }
+                export function blocked() { denied(); unknown(); }
+            "##),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut callers = Vec::new();
+        let mut imports = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS"
+                && r.from_id.ends_with("app/main.ts")
+                && r.resolution == "import_resolved"
+            {
+                imports.push(r.to_id);
+            } else if r.kind == "CALLS" && r.to_id.ends_with(":function:run") {
+                assert!(
+                    r.to_id.ends_with("lib/dist.ts:function:run"),
+                    "{:?}",
+                    r.to_id
+                );
+                assert_eq!(r.resolution, "import_resolved");
+                callers.push(r.from_id);
+            }
+        });
+        let dist = inv.files.iter().find(|file| file.path == "lib/dist.ts");
+        assert!(
+            dist.is_some_and(|file| {
+                !imports.is_empty() && imports.iter().all(|id| id == &file.id)
+            }),
+            "{imports:?}"
+        );
+        callers.sort();
+        let names: Vec<_> = callers
+            .iter()
+            .filter_map(|id| id.rsplit(':').next())
+            .collect();
+        assert_eq!(names, ["first", "second", "third"]);
     }
 
     #[test]

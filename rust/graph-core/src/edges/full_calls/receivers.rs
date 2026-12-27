@@ -1379,15 +1379,16 @@ impl<'a> Calls<'a> {
                         continue;
                     };
                     let export = binding.member.as_deref().unwrap_or(class);
-                    self.type_imports
-                        .choose(
-                            self.source,
-                            Some(from),
-                            class,
-                            Some(binding),
-                            self.named(export).filter(|s| is_type(s)),
-                        )
-                        .or_else(|| None)
+                    match self.type_imports.choose(
+                        self.source,
+                        Some(from),
+                        class,
+                        Some(binding),
+                        self.named(export).filter(|s| is_type(s)),
+                    ) {
+                        type_imports::Choice::Bound(owner) => Some(owner),
+                        type_imports::Choice::Blocked | type_imports::Choice::Unconstrained => None,
+                    }
                 } else {
                     self.receiver_owner(idx, origin, ty, Some(call.method))
                 };
