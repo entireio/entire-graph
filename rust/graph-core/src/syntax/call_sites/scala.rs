@@ -29,6 +29,8 @@ pub(crate) struct Parameter {
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Method {
     pub formals: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub constrained: bool,
     pub params: Vec<Parameter>,
     pub private_to: Option<String>,
     pub abstract_decl: bool,
@@ -54,6 +56,7 @@ pub(crate) struct ThisCall {
     pub owner: usize,
     pub caller: Option<usize>,
     pub method: Range<usize>,
+    pub type_args: Option<Vec<TypeName>>,
     pub args: Vec<Argument>,
     pub form: Form,
 }
@@ -174,7 +177,7 @@ fn import_clause(clause: &[Node], src: &[u8], bind: &mut impl FnMut(String, Stri
 
 // Keep each parsed type name separate so a formal can be substituted in
 // both A and List[A] without rewriting unrelated identifiers or comments.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct TypeName(pub Vec<String>);
 
 fn type_name(n: Node, src: &[u8]) -> TypeName {
@@ -371,6 +374,7 @@ fn right_associative(operator: Node, src: &[u8]) -> bool {
 }
 
 fn this_method(owner: usize, caller: Option<usize>, call: Node, src: &[u8]) -> Option<ThisCall> {
+    let mut type_args = None;
     let (field, args, form) = if call.ty() == b"infix_expression" {
         let op = call.field(b"operator")?;
         let left = call.field(b"left")?;
@@ -394,6 +398,16 @@ fn this_method(owner: usize, caller: Option<usize>, call: Node, src: &[u8]) -> O
         }
         let mut head = call.field(b"function")?;
         if head.ty() == b"generic_function" {
+            // An unreadable list is still explicit. Never treat it as a
+            // call that may infer its types or select a plain method.
+            type_args = Some(
+                head.child(b"type_arguments")
+                    .filter(|list| !list.has_error())
+                    .into_iter()
+                    .flat_map(expressions)
+                    .map(|arg| type_name(arg, src))
+                    .collect(),
+            );
             head = head.field(b"function")?;
         }
         let (field, form) = match head.ty() {
@@ -412,6 +426,7 @@ fn this_method(owner: usize, caller: Option<usize>, call: Node, src: &[u8]) -> O
         owner,
         caller,
         method: field.start()..field.end(),
+        type_args,
         args: args
             .into_iter()
             .map(|a| argument(a, src))
@@ -569,6 +584,11 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                             Method {
                                 params,
                                 formals: formals(n, src),
+                                constrained: n.field(b"type_parameters").is_some_and(|list| {
+                                    list.has_error()
+                                        || expressions(list)
+                                            .any(|child| child.ty() != b"identifier")
+                                }),
                                 private_to: private_to(&children, src),
                                 abstract_decl: n.ty() == b"function_declaration",
                             },

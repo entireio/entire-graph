@@ -103,11 +103,18 @@ example, `Root[A].go(x: A)` and an override of `go(x: Int)` in a child
 of `Root[Int]` have the same parameter type. A concrete implementation
 wins over an abstract declaration of the same signature. With no such
 implementation, a unique abstract declaration remains a call target.
-Named arguments and literal types can rule out overloads. For equivalent
-direct matches, fixed arity wins. Given `go(x: Int)` and `go(xs: Int*)`,
-`this.go(1)` selects the fixed parameter. Zero or two arguments select
-the repeated parameter. Widening different arguments can leave two
-overloads tied. A target must win against every applicable alternative.
+Named arguments, literal types and explicit type arguments can rule out
+overloads. For example, `this.go[String](1)` selects `go[A](x: Any)` over
+`go(x: Int)`. Method type arguments bind by position in the caller's scope.
+If checking a bound or a literal conversion requires missing type
+information, the call stays unresolved.
+
+For equivalent direct matches, fixed arity wins. Given `go(x: Int)` and
+`go(xs: Int*)`, `this.go(1)` selects the fixed parameter. Zero or two
+arguments select the repeated parameter. If the fixed parameter is
+`x: Any`, only the repeated match is exact for `this.go(1)`. The resolver
+leaves that call unresolved. A target must win against every applicable
+alternative.
 
 Given a declared class `Item`, `this.go(1)` matches `go(x: Any)` directly
 even if an implicit conversion to `Item` exists for `go(x: Item)`.

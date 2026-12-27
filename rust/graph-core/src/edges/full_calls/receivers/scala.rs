@@ -36,6 +36,20 @@ struct Owner<'a> {
 type Bases<'a> = HashMap<&'a str, Vec<Option<&'a str>>>;
 type Arguments<'a> = HashMap<&'a str, ParameterType<'a>>;
 
+impl Owner<'_> {
+    fn expand_alias<'a>(&'a self, ty: &'a TypeName, shadowed: &[String]) -> &'a TypeName {
+        match ty.0.as_slice() {
+            [name] if !shadowed.contains(name) => self
+                .decl
+                .type_members
+                .get(name)
+                .and_then(Option::as_ref)
+                .unwrap_or(ty),
+            _ => ty,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 enum TypeKind<'a> {
     Builtin,
@@ -133,7 +147,8 @@ struct Candidate<'a> {
 
 impl Candidate<'_> {
     fn same_signature(&self, other: &Self) -> bool {
-        self.types == other.types
+        self.method.formals.len() == other.method.formals.len()
+            && self.types == other.types
             && self.method.params.iter().map(|p| p.repeated).eq(other
                 .method
                 .params
@@ -226,7 +241,9 @@ struct Applicability<'a> {
 
 impl Applicability<'_> {
     fn outranks(&self, other: &Self) -> bool {
-        if self.uncertain != other.uncertain {
+        // A repeated parameter cannot displace an applicable fixed
+        // alternative. If only the repeated match is exact, abstain.
+        if self.uncertain != other.uncertain || (self.repeated && !other.repeated) {
             return false;
         }
         if self.omitted != other.omitted {
@@ -248,6 +265,7 @@ fn applicable<'a>(
     candidate: &'a Candidate,
     defaults: &[bool],
     args: &[Argument],
+    type_args: Option<&'a [ParameterType]>,
 ) -> Option<Applicability<'a>> {
     let params = &candidate.method.params;
     let mut used = vec![false; params.len()];
@@ -266,7 +284,18 @@ fn applicable<'a>(
             return None;
         }
         used[i] = true;
-        let ty = &candidate.types[i];
+        // Apply method arguments after comparing override signatures.
+        // A class argument with the same spelling is a different binding.
+        let ty = match (type_args, param.ty.0.as_slice()) {
+            (Some(types), [name]) => candidate
+                .method
+                .formals
+                .iter()
+                .position(|formal| formal == name)
+                .and_then(|index| types.get(index)),
+            _ => None,
+        }
+        .unwrap_or(&candidate.types[i]);
         let Some(literal) = arg.literal else {
             uncertain.push((position, ty));
             continue;
@@ -304,11 +333,15 @@ fn applicable<'a>(
 
 // Concrete methods take priority over abstract declarations of the same
 // signature. A unique abstract declaration is itself a valid call target.
-fn select<'a>(methods: &[Candidate<'a>], args: &[Argument]) -> Option<&'a Symbol> {
+fn select<'a>(methods: &[Candidate<'a>], site: &Application) -> Option<&'a Symbol> {
+    let type_args = site.type_args.as_deref();
     let mut best: Option<(&Symbol, Applicability)> = None;
     let mut others = Vec::new();
     for (i, current) in methods.iter().enumerate() {
         let method = current.method;
+        if type_args.is_some_and(|types| types.is_empty() || types.len() != method.formals.len()) {
+            continue;
+        }
         if methods.iter().enumerate().any(|(j, other)| {
             other.symbol.container_id != current.symbol.container_id
                 && (other.method.abstract_decl, j) < (method.abstract_decl, i)
@@ -325,9 +358,20 @@ fn select<'a>(methods: &[Candidate<'a>], args: &[Argument]) -> Option<&'a Symbol
                 }
             }
         }
-        let Some(score) = applicable(current, &defaults, args) else {
+        let Some(score) = applicable(current, &defaults, &site.call.args, type_args) else {
             continue;
         };
+        // Bounds and conversions involving unresolved types cannot be
+        // validated by counting type arguments, even for a single method.
+        if type_args.is_some()
+            && (method.constrained
+                || score
+                    .uncertain
+                    .iter()
+                    .any(|(position, _)| site.call.args[*position].literal.is_some()))
+        {
+            return None;
+        }
         let Some((symbol, prior)) = &mut best else {
             best = Some((current.symbol, score));
             continue;
@@ -350,6 +394,7 @@ fn select<'a>(methods: &[Candidate<'a>], args: &[Argument]) -> Option<&'a Symbol
 
 struct Application<'a> {
     call: &'a ThisCall,
+    type_args: Option<Vec<ParameterType<'a>>>,
     name: &'a str,
     file: &'a str,
     direct: bool,
@@ -404,7 +449,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
         order: &[&'a str],
         id: &str,
         name: &str,
-        args: &[Argument],
+        site: &Application,
         bindings: &HashMap<&str, Arguments<'a>>,
     ) -> Option<(&'a Symbol, bool)> {
         let mut methods = Vec::new();
@@ -414,8 +459,9 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 // never as a fallback past an unresolved mixin.
                 if let Some(method) = self.index.methods.get(ty).and_then(|m| m.get(name)) {
                     if methods.is_empty() {
-                        return (!self.overloaded.contains(&(ty, name)))
-                            .then_some((*method, false));
+                        return (site.type_args.is_none()
+                            && !self.overloaded.contains(&(ty, name)))
+                        .then_some((*method, false));
                     }
                     break;
                 }
@@ -429,14 +475,8 @@ impl<'i, 'a> Lookup<'i, 'a> {
                     .params
                     .iter()
                     .map(|p| {
-                        let alias = match p.ty.0.as_slice() {
-                            [name] if !method.formals.contains(name) => {
-                                owner.decl.type_members.get(name).and_then(Option::as_ref)
-                            }
-                            _ => None,
-                        };
                         specialize(
-                            alias.unwrap_or(&p.ty),
+                            owner.expand_alias(&p.ty, &method.formals),
                             bindings.get(ty),
                             &method.formals,
                             symbol,
@@ -451,7 +491,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 });
             }
         }
-        select(&methods, args).map(|s| (s, methods.len() == 1))
+        select(&methods, site).map(|s| (s, methods.len() == 1))
     }
 
     // A block import and an accessible member have competing bindings:
@@ -496,7 +536,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
         let resolve = |owner, caller, name: &str| {
             self.owners[owner].methods.get(name)?;
             Some(
-                self.method(&[owner], caller, name, &site.call.args, &HashMap::new())
+                self.method(&[owner], caller, name, site, &HashMap::new())
                     .map(|(s, _)| s),
             )
         };
@@ -652,8 +692,28 @@ impl<'a> Dispatch<'a> {
                     Form::Local(at) => functions.get(&at).copied().filter(|s| s.name == name),
                     _ => None,
                 };
+                let type_args = call.type_args.as_ref().map(|args| {
+                    let shadowed = call
+                        .caller
+                        .and_then(|at| facts.methods.get(&at))
+                        .map_or(&[][..], |method| method.formals.as_slice());
+                    let owner = &lookup.owners[id];
+                    args.iter()
+                        .map(|ty| {
+                            specialize(
+                                owner.expand_alias(ty, shadowed),
+                                None,
+                                shadowed,
+                                owner.symbol,
+                                types,
+                            )
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .unwrap_or_default()
+                });
                 sites.entry(id).or_insert_with(Vec::new).push(Application {
                     call,
+                    type_args,
                     name,
                     file: &file.path,
                     direct,
@@ -674,12 +734,13 @@ impl<'a> Dispatch<'a> {
                     direct,
                     unique,
                     local,
+                    ..
                 } = site;
                 let mut lexical = local.is_some();
                 let member = || {
                     bindings
                         .as_ref()
-                        .and_then(|b| lookup.method(&order[..visible], id, name, &call.args, b))
+                        .and_then(|b| lookup.method(&order[..visible], id, name, &site, b))
                 };
                 let target = match call.form {
                     Form::Local(_) => local.map(|s| (s, false)),
@@ -1694,6 +1755,159 @@ mod tests {
     }
 
     #[test]
+    fn scala_explicit_type_arguments_filter_overloads_in_either_order() {
+        let generic = "def go[A](x: Any) =";
+        let plain = "def go(x: Int) =";
+        for (first, second) in [(generic, plain), (plain, generic)] {
+            let src = format!(
+                "class C {{
+                    {first} 0
+                    {second} 1
+                    def run() = this.go[String](1)
+                    def bare() = go[String](1)
+                    def nested() = this.go[Map[Int, String]](1)
+                    def named() = go[ /* type */ String](x = 1)
+                    def wrongCount() = this.go[Int, String](1)
+                    def normal() = this.go(1)
+                }}"
+            );
+            check_overloads(
+                &src,
+                &[
+                    ("C.run", generic),
+                    ("C.bare", generic),
+                    ("C.nested", generic),
+                    ("C.named", generic),
+                    ("C.normal", plain),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn scala_explicit_method_types_bind_by_position() {
+        check_overloads(
+            r#"
+            class Base {
+                def take[A](x: A) = 0
+                def take[A, B](x: A, y: B) = 1
+            }
+            class C extends Base {
+                def take(x: Boolean) = 2
+                def single() = this.take[String]("hello")
+                def pair() = take[Int, String](1, "hello")
+                def swapped() = this.take[Int, String]("hello", 1)
+                def wrongType() = this.take[Boolean](1)
+                def wrongCount() = this.take[Int, String](1)
+            }
+            class Plain {
+                def plain(x: Int) = 0
+                def bad() = this.plain[String](1)
+                def badBare() = plain[String](1)
+                def good() = this.plain(1)
+            }
+        "#,
+            &[
+                ("C.single", "def take[A](x: A) ="),
+                ("C.pair", "def take[A, B](x: A, y: B) ="),
+                ("Plain.good", "def plain(x: Int) ="),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_repeated_exact_match_cannot_displace_a_viable_fixed_one() {
+        let fixed = "def go(x: Any) =";
+        let repeated = "def go(xs: Int*) =";
+        for (first, second) in [(fixed, repeated), (repeated, fixed)] {
+            let src = format!(
+                "class Exact {{
+                    {first} 0
+                    {second} 1
+                    def run() = this.go(1)
+                    def bare() = go(1)
+                    def text() = this.go(\"s\")
+                    def zero() = this.go()
+                    def pair() = this.go(1, 2)
+                }}"
+            );
+            // Arity and widening disagree for run and bare. Neither has
+            // a unique winner. Keep both declarations as positive controls.
+            check_overloads(
+                &src,
+                &[
+                    ("Exact.text", fixed),
+                    ("Exact.zero", repeated),
+                    ("Exact.pair", repeated),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn scala_explicit_type_arguments_use_the_callers_scope() {
+        check_overloads(
+            r#"
+            class Item
+            class Base {
+                def take[A](x: A) = 0
+                def take[A](x: Boolean) = 1
+                def only[A](x: A) = 2
+                def bounded[A <: Item](x: Int) = 3
+            }
+            class Child extends Base {
+                type Value = String
+                def text() = this.take[Value]("hello")
+                def flag() = this.take[String](true)
+                def wrongAlias() = this.take[Value](1)
+                def unknown() = this.only[Missing](1)
+                def shadow[Int]() = this.only[Int](1)
+                def blocked() = this.bounded[String](1)
+                def valid() = this.only[scala.Int](1)
+                def uncertain() = this.take[Unknown](true)
+            }
+        "#,
+            &[
+                ("Child.text", "def take[A](x: A) ="),
+                ("Child.flag", "def take[A](x: Boolean) ="),
+                ("Child.valid", "def only[A](x: A) ="),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_explicit_types_keep_distinct_inherited_signatures() {
+        check_overloads(
+            r#"
+            class Base {
+                def choose[A](x: A) = 1
+                def pick[A](x: Int) = 2
+                def go(x: Any) = 3
+            }
+            trait Extra extends Base {
+                def choose[A](x: Int) = 4
+                def pick(x: Int) = 5
+                def go(xs: Int*) = 6
+            }
+            class Child extends Base with Extra {
+                def number() = this.choose[String](1)
+                def text() = this.choose[String]("s")
+                def tie() = this.choose[Int](1)
+                def inherited() = this.pick[String](1)
+                def conflict() = this.go(1)
+                def pair() = this.go(1, 2)
+            }
+        "#,
+            &[
+                ("Child.number", "def choose[A](x: Int) ="),
+                ("Child.text", "def choose[A](x: A) ="),
+                ("Child.inherited", "def pick[A](x: Int) ="),
+                ("Child.pair", "def go(xs: Int*) ="),
+            ],
+        );
+    }
+
+    #[test]
     fn scala_overloads_prefer_fixed_arity_in_either_order() {
         let fixed = "def go(x: Int) =";
         let repeated = "def go(xs: Int*) =";
@@ -1774,17 +1988,11 @@ mod tests {
                 def run(x: Any) = this.go(x)
                 def text() = this.go("s")
             }
-            class Exact {
-                def go(x: Any) = 0
-                def go(xs: Int*) = 1
-                def run() = this.go(1)
-            }
         "#,
             &[
                 ("Wide.run", "def go(value: Any) ="),
                 ("Better.pick", "def go(x: Int, y: Int) ="),
                 ("Unknown.text", "def go(xs: String*) ="),
-                ("Exact.run", "def go(xs: Int*) ="),
             ],
         );
     }

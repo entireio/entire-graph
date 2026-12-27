@@ -9,6 +9,8 @@ their inheritance links. Nested classes can use types inherited by their
 enclosing class, including through a shared ancestor. An external base of
 the enclosing class no longer hides a visible package type. Literal calls
 skip incompatible class overloads and stay unresolved when the choice
-depends on an unknown type. When fixed and repeated parameters match
-equally well, the fixed overload wins. Scala revision 14 refreshes
-cached parent and call relations.
+depends on an unknown type. Explicit type arguments rule out overloads
+with a different number of type parameters. When fixed and repeated
+parameters match equally well, the fixed overload wins. Calls stay
+unresolved when only the repeated match is exact and the fixed overload
+also applies. Scala revision 15 refreshes cached parent and call relations.
