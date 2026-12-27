@@ -264,6 +264,26 @@ when they define functions. In a nonrecursive `let`, the right-hand side
 can still call an earlier definition. For example, the call in
 `let solo x = solo x` resolves to the preceding `let solo x = x`.
 
+Within a module, including a nested module, a bare call to an earlier
+sibling binding resolves to that member with `exact` resolution. For
+example, in `module Invoice = struct let subtotal x = x let total x =
+subtotal x end`, `Invoice.total` calls `Invoice.subtotal`. A binding in
+another module with the same name does not supply the target.
+
+In a module's `let rec ... and ...` group of simple names, each binding
+has its own symbol and can call any sibling in the group, including one
+declared later. The scope of a parameter or local binding still takes
+precedence. Values in a packed module or a functor argument such as
+`Make (struct ... end)` stay local to that structure. File-level
+recursive groups retain a single symbol. In a file-level `include struct`
+or `open struct`, a later member of the group hides an earlier function
+of the same name until a new binding takes effect.
+
+Inside a module, `open struct ... end` makes its values visible locally
+until the surrounding structure ends. A call to `Box.step` still selects
+the exported `step` even when a local open shadows it inside `Box`.
+`include struct ... end` also exports its values.
+
 ## OCaml qualified calls
 
 The Rust engine binds a module-qualified call such as `Square.make 1` to
