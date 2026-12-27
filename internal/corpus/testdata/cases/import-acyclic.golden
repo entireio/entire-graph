@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "leaf.js" JavaScript
+file "root.js" JavaScript
+symbol JavaScript:leaf.js:function:leaf 1-1 "function leaf()"
+symbol JavaScript:root.js:function:root 2-2 "function root()"
+CALLS JavaScript:root.js:function:root -> JavaScript:leaf.js:function:leaf import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:leaf.js:function:leaf -> JavaScript:root.js:function:root import_resolved 0.75 module/symbol
+DEFINES file:leaf.js -> JavaScript:leaf.js:function:leaf exact 1 file/symbol
+DEFINES file:root.js -> JavaScript:root.js:function:root exact 1 file/symbol
+IMPORTS file:root.js -> file:leaf.js import_resolved 0.95 module/file
+records sha256 f0b6dc7b50a33cd17e181901a4afd04aa32941d87f76262e33874a6e98088304

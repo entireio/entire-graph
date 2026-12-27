@@ -629,13 +629,48 @@ pub(crate) fn cached_scala(f: &File) -> Parsed {
 pub(crate) fn restore(f: &mut File, full: bool) {
     let parsed = match f.language.as_str() {
         "C" if full => c_family::parse(f),
-        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" | "Ruby" | "OCaml" => {
+        // The inline script and its language come from the component view.
+        // The cached file still contains the original markup at this point.
+        "Vue" | "Svelte" | "Astro" => crate::parse(f),
+        "Python" | "JavaScript" | "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript"
+        | "Go" | "Ruby" | "OCaml" => {
             parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
         }
         _ => return,
     };
-    f.call_exclusions = parsed.call_exclusions;
-    // The host already owns cached diagnostics. Restore only the skip ranges.
+    restore_sites(f, parsed);
+}
+
+fn restore_sites(f: &mut File, parsed: Parsed) {
+    if f.resolution.is_none() {
+        f.call_exclusions = parsed.call_exclusions;
+    }
+    f.import_sites = parsed.import_sites;
+    // The host owns cached declaration diagnostics. A timeout while
+    // recovering transient sites is new and can leave relations incomplete.
+    f.failures.extend(
+        parsed
+            .failures
+            .into_iter()
+            .filter(|d| d.code == "E_PARSE_TIMEOUT"),
+    );
+}
+
+#[test]
+fn cached_import_sites_report_recovery_timeouts() {
+    let mut file = File::default();
+    let mut parsed = Parsed::default();
+    for code in ["E_PARSE_ERROR", "E_PARSE_TIMEOUT"] {
+        parsed.failures.push(diagnostic(
+            "load.ts",
+            code,
+            "recovering import sites".into(),
+        ));
+    }
+    restore_sites(&mut file, parsed);
+    assert_eq!(file.failures.len(), 1);
+    assert_eq!(file.failures[0].code, "E_PARSE_TIMEOUT");
+    assert_eq!(file.failures[0].file_path, "load.ts");
 }
 
 pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {

@@ -26,4 +26,4 @@ IMPORTS file:app.py -> file:pkg/__init__.py import_resolved 0.88 module/file
 IMPORTS file:app2.py -> file:pkg2/__init__.py import_resolved 0.88 module/file
 IMPORTS file:pkg/__init__.py -> file:pkg/helper.py import_resolved 0.95 module/file
 IMPORTS file:pkg2/__init__.py -> file:pkg2/helper.py import_resolved 0.95 module/file
-records sha256 dd318c516ec502c6a7a44e507bb11a369250ae6efce0accc5bf2a0ee0e0c35c4
+records sha256 367b808eac91df659c160c29db506d4c73fb9ff814bdf546ce207cf7def6ff94

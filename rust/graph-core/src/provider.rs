@@ -293,7 +293,7 @@ pub(crate) fn run() -> io::Result<()> {
                 send(File {
                     declaration_frame,
                     resolution_frame,
-                    facts: (req.capture_facts && full && !src.skip)
+                    facts: (req.capture_facts && !syntax_only && !src.skip)
                         .then(|| src.facts.unwrap_or_default()),
                     symbols,
                     id: src.id,
@@ -388,23 +388,25 @@ pub(crate) fn run() -> io::Result<()> {
         } else {
             crate::resolve_base_relations(&mut inv, |r| stream.relation(r));
         }
-        if inv.full {
-            // Propagate a partial write before emitting any cache frames or
-            // installing the similarity sink.
-            if stream.status.is_err() {
-                return stream.status;
-            }
-            if req.capture_facts {
-                for f in &mut inv.files {
-                    if let Some(facts) = f.facts.take() {
-                        if !f.cached
-                            && (facts.values.get().is_some() || facts.scopes.get().is_some())
-                        {
-                            captured.insert(f.path.clone(), facts);
-                        }
+        // Propagate a partial write before emitting any cache frames or
+        // installing the similarity sink.
+        if stream.status.is_err() {
+            return stream.status;
+        }
+        if req.capture_facts {
+            for f in &mut inv.files {
+                if let Some(mut facts) = f.facts.take().filter(|_| !f.cached) {
+                    facts.imports = crate::syntax::import_context::Cached::take(f);
+                    if facts.imports.is_some()
+                        || facts.values.get().is_some()
+                        || facts.scopes.get().is_some()
+                    {
+                        captured.insert(f.path.clone(), facts);
                     }
                 }
             }
+        }
+        if inv.full {
             if let Some(summary) = &mut summary {
                 summary.files_resolved = inv
                     .files

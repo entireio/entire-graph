@@ -63,6 +63,7 @@ cache      internal/cli/context_ancestor_test.go
 robustness internal/cli/context_chunk_writer_retention_test.go
 robustness internal/cli/context_short_write_review_test.go
 robustness internal/cli/context_writer_reuse_test.go
+local      internal/cli/cycles_test.go
 local      internal/cli/def_budget_test.go
 cache      internal/cli/def_cache_dir_test.go
 local      internal/cli/def_navigation_test.go

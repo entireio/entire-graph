@@ -20,6 +20,7 @@ mod go_gap;
 pub(crate) mod go_values;
 mod groovy;
 mod hcl;
+pub(crate) mod import_context;
 mod js_parameters;
 pub(crate) mod kotlin_members;
 pub(crate) mod ocaml_modules;
@@ -715,7 +716,10 @@ fn parse_tree(
     let tsx = path.to_ascii_lowercase().ends_with(".tsx");
     let (lang, grammar) = grammar_for(language, path, flow, tsx)
         .unwrap_or_else(|| unreachable!("unexpected language {language}"));
-    if mode == ParseMode::Exclusions && !call_sites::needed(lang, src) {
+    if mode == ParseMode::Exclusions
+        && !call_sites::needed(lang, src)
+        && !import_context::supported(lang)
+    {
         return Parsed::default();
     }
     if lang == Language::Sql {
@@ -893,6 +897,27 @@ fn parse_masked(
                 continue;
             }
         }
+        // TypeScript's declaration mask can hide a real loader followed by
+        // a property access, e.g. import("./part").then(...). Only the
+        // original tree can establish the scope of such a call.
+        parsed.import_sites = if lang == Language::TypeScript && *masked != *src {
+            match parser.parse(src) {
+                Some(raw) => {
+                    let original = unsafe { ts_tree_root_node(raw.0) };
+                    import_context::collect(original, src, lang)
+                }
+                None => {
+                    parsed.failures.push(diagnostic(
+                        path,
+                        "E_PARSE_TIMEOUT",
+                        "tree-sitter parse exceeded 5s while recovering import sites".into(),
+                    ));
+                    import_context::collect(root, src, lang)
+                }
+            }
+        } else {
+            import_context::collect(root, src, lang)
+        };
         if lang == Language::Scala && call_sites::needed(lang, src) {
             parsed.call_exclusions = call_sites::scala_calls(root);
         } else if let ParseMode::Scip { cached } = mode {
