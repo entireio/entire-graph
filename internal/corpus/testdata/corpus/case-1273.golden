@@ -1,27 +1,36 @@
-stats files=3 parsed=3 symbols=6 relations=15 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=9 relations=21 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "src/A.php" PHP
 file "src/B.php" PHP
 file "src/Http/Client.php" PHP
-symbol PHP:src/A.php:class:A 6-11 "class A"
-symbol PHP:src/A.php:method:A.run 7-10 "public function run()" qualified "A.run" in PHP:src/A.php:class:A
-symbol PHP:src/B.php:class:B 6-11 "class B"
-symbol PHP:src/B.php:method:B.run 7-10 "public function run()" qualified "B.run" in PHP:src/B.php:class:B
-symbol PHP:src/Http/Client.php:class:Client 4-6 "class Client"
-symbol PHP:src/Http/Client.php:method:Client.send 5-5 "public function send()" qualified "Client.send" in PHP:src/Http/Client.php:class:Client
-CALLS PHP:src/A.php:method:A.run -> PHP:src/Http/Client.php:method:Client.send type_inferred 0.85 module/symbol
-CALLS PHP:src/B.php:method:B.run -> PHP:src/Http/Client.php:method:Client.send type_inferred 0.85 module/symbol
-CONSTRUCTS PHP:src/A.php:method:A.run -> PHP:src/Http/Client.php:class:Client import_resolved 0.86 module/symbol
-CONSTRUCTS PHP:src/B.php:method:B.run -> PHP:src/Http/Client.php:class:Client import_resolved 0.86 module/symbol
-CONTAINS PHP:src/A.php:class:A -> PHP:src/A.php:method:A.run exact 1 file/symbol
-CONTAINS PHP:src/B.php:class:B -> PHP:src/B.php:method:B.run exact 1 file/symbol
-CONTAINS PHP:src/Http/Client.php:class:Client -> PHP:src/Http/Client.php:method:Client.send exact 1 file/symbol
-DEFINES file:src/A.php -> PHP:src/A.php:class:A exact 1 file/symbol
-DEFINES file:src/A.php -> PHP:src/A.php:method:A.run exact 1 file/symbol
-DEFINES file:src/B.php -> PHP:src/B.php:class:B exact 1 file/symbol
-DEFINES file:src/B.php -> PHP:src/B.php:method:B.run exact 1 file/symbol
-DEFINES file:src/Http/Client.php -> PHP:src/Http/Client.php:class:Client exact 1 file/symbol
-DEFINES file:src/Http/Client.php -> PHP:src/Http/Client.php:method:Client.send exact 1 file/symbol
+symbol PHP:src/A.php:namespace:App 2-11 "namespace App"
+symbol PHP:src/A.php:class:App.A 6-11 "class A" qualified "App.A" in PHP:src/A.php:namespace:App
+symbol PHP:src/A.php:method:App.A.run 7-10 "public function run()" qualified "App.A.run" in PHP:src/A.php:class:App.A
+symbol PHP:src/B.php:namespace:App 2-11 "namespace App"
+symbol PHP:src/B.php:class:App.B 6-11 "class B" qualified "App.B" in PHP:src/B.php:namespace:App
+symbol PHP:src/B.php:method:App.B.run 7-10 "public function run()" qualified "App.B.run" in PHP:src/B.php:class:App.B
+symbol PHP:src/Http/Client.php:namespace:App.Http 2-6 "namespace App\\Http" qualified "App.Http"
+symbol PHP:src/Http/Client.php:class:App.Http.Client 4-6 "class Client" qualified "App.Http.Client" in PHP:src/Http/Client.php:namespace:App.Http
+symbol PHP:src/Http/Client.php:method:App.Http.Client.send 5-5 "public function send()" qualified "App.Http.Client.send" in PHP:src/Http/Client.php:class:App.Http.Client
+CALLS PHP:src/A.php:method:App.A.run -> PHP:src/Http/Client.php:method:App.Http.Client.send type_inferred 0.85 module/symbol
+CALLS PHP:src/B.php:method:App.B.run -> PHP:src/Http/Client.php:method:App.Http.Client.send type_inferred 0.85 module/symbol
+CONSTRUCTS PHP:src/A.php:method:App.A.run -> PHP:src/Http/Client.php:class:App.Http.Client import_resolved 0.86 module/symbol
+CONSTRUCTS PHP:src/B.php:method:App.B.run -> PHP:src/Http/Client.php:class:App.Http.Client import_resolved 0.86 module/symbol
+CONTAINS PHP:src/A.php:class:App.A -> PHP:src/A.php:method:App.A.run exact 1 file/symbol
+CONTAINS PHP:src/A.php:namespace:App -> PHP:src/A.php:class:App.A exact 1 file/symbol
+CONTAINS PHP:src/B.php:class:App.B -> PHP:src/B.php:method:App.B.run exact 1 file/symbol
+CONTAINS PHP:src/B.php:namespace:App -> PHP:src/B.php:class:App.B exact 1 file/symbol
+CONTAINS PHP:src/Http/Client.php:class:App.Http.Client -> PHP:src/Http/Client.php:method:App.Http.Client.send exact 1 file/symbol
+CONTAINS PHP:src/Http/Client.php:namespace:App.Http -> PHP:src/Http/Client.php:class:App.Http.Client exact 1 file/symbol
+DEFINES file:src/A.php -> PHP:src/A.php:class:App.A exact 1 file/symbol
+DEFINES file:src/A.php -> PHP:src/A.php:method:App.A.run exact 1 file/symbol
+DEFINES file:src/A.php -> PHP:src/A.php:namespace:App exact 1 file/symbol
+DEFINES file:src/B.php -> PHP:src/B.php:class:App.B exact 1 file/symbol
+DEFINES file:src/B.php -> PHP:src/B.php:method:App.B.run exact 1 file/symbol
+DEFINES file:src/B.php -> PHP:src/B.php:namespace:App exact 1 file/symbol
+DEFINES file:src/Http/Client.php -> PHP:src/Http/Client.php:class:App.Http.Client exact 1 file/symbol
+DEFINES file:src/Http/Client.php -> PHP:src/Http/Client.php:method:App.Http.Client.send exact 1 file/symbol
+DEFINES file:src/Http/Client.php -> PHP:src/Http/Client.php:namespace:App.Http exact 1 file/symbol
 IMPORTS file:src/A.php -> file:src/Http/Client.php import_resolved 0.87 module/file
 IMPORTS file:src/B.php -> file:src/Http/Client.php import_resolved 0.87 module/file
-records sha256 3006ca7d35766a3352f6324d72486f56591c2c6d93f8eb733d68aacc84e7a690
+records sha256 4c89afb00aee7dd12a2e368570a6f7973279766e94474b1901e11eadf56130df

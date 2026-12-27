@@ -155,39 +155,39 @@ class ArchiveCommand
 	}
 
 	// use-imported ClassName::method(...) static call.
-	if r, ok := calls["VersionSelector.findBestCandidate->PlatformRequirementFilterFactory.ignoreNothing"]; !ok || r.Resolution != "type_inferred" {
+	if r, ok := calls["Composer.Package.Version.VersionSelector.findBestCandidate->Composer.Filter.PlatformRequirementFilterFactory.ignoreNothing"]; !ok || r.Resolution != "type_inferred" {
 		t.Fatalf("use-imported static call not resolved: %#v", calls)
 	}
 	// Fully-qualified \Ns\Class::method(...) static call (terminal segment).
-	if _, ok := calls["VersionSelector.findBestCandidate->PlatformRepository.isPlatformPackage"]; !ok {
+	if _, ok := calls["Composer.Package.Version.VersionSelector.findBestCandidate->Composer.Repository.PlatformRepository.isPlatformPackage"]; !ok {
 		t.Fatalf("namespace-qualified static call not resolved: %#v", calls)
 	}
 	// $this->method() same-class call.
-	if r, ok := calls["VersionSelector.findBestCandidate->VersionSelector.getParser"]; !ok || r.Confidence != 0.9 {
+	if r, ok := calls["Composer.Package.Version.VersionSelector.findBestCandidate->Composer.Package.Version.VersionSelector.getParser"]; !ok || r.Confidence != 0.9 {
 		t.Fatalf("$this-> same-class call not resolved (0.9): %#v", calls)
 	}
 	// $this->prop->method() where the property is typed by @var docblock and
 	// constructor assignment.
-	if r, ok := calls["VersionSelector.findBestCandidate->RepositorySet.findPackages"]; !ok || r.Reason != "method call resolved via typed property receiver" {
+	if r, ok := calls["Composer.Package.Version.VersionSelector.findBestCandidate->Composer.Repository.RepositorySet.findPackages"]; !ok || r.Reason != "method call resolved via typed property receiver" {
 		t.Fatalf("typed property receiver call not resolved: %#v", calls)
 	}
 	// $v = $this->factory(); $v->method() typed by the factory's `: Type`
 	// declared return type.
-	if r, ok := calls["UpdateCommand.getPackagesInteractively->VersionSelector.findBestCandidate"]; !ok || r.Reason != "method call resolved via assigned returned receiver type" {
+	if r, ok := calls["Composer.Command.UpdateCommand.getPackagesInteractively->Composer.Package.Version.VersionSelector.findBestCandidate"]; !ok || r.Reason != "method call resolved via assigned returned receiver type" {
 		t.Fatalf("factory-return receiver call not resolved: %#v", calls)
 	}
 	// $v = new Klass(...); $v->method() local constructor receiver.
-	if r, ok := calls["ArchiveCommand.selectLocal->VersionSelector.findBestCandidate"]; !ok || r.Resolution != "type_inferred" {
+	if r, ok := calls["Composer.Command.ArchiveCommand.selectLocal->Composer.Package.Version.VersionSelector.findBestCandidate"]; !ok || r.Resolution != "type_inferred" {
 		t.Fatalf("local constructor receiver call not resolved: %#v", calls)
 	}
 	// (new Klass(...))->method(...) constructor chain, with a nested call in
 	// the local-var variant's arguments.
-	if r, ok := calls["ArchiveCommand.selectChained->VersionSelector.findBestCandidate"]; !ok || r.Reason != "method call resolved via chained constructor type" {
+	if r, ok := calls["Composer.Command.ArchiveCommand.selectChained->Composer.Package.Version.VersionSelector.findBestCandidate"]; !ok || r.Reason != "method call resolved via chained constructor type" {
 		t.Fatalf("constructor-chain call not resolved: %#v", calls)
 	}
 	// $v = new \Ns\Klass(...) namespace-qualified constructor assignment types
 	// the variable by the terminal class segment.
-	if _, ok := calls["ArchiveCommand.selectNamespaced->VersionSelector.findBestCandidate"]; !ok {
+	if _, ok := calls["Composer.Command.ArchiveCommand.selectNamespaced->Composer.Package.Version.VersionSelector.findBestCandidate"]; !ok {
 		t.Fatalf("namespace-qualified constructor receiver call not resolved: %#v", calls)
 	}
 }
@@ -244,14 +244,14 @@ class Filter extends BaseFilter
 		}
 	}
 
-	if r, ok := calls["Filter.fromBool->Filter.fromList"]; !ok || r.Confidence != 0.9 {
+	if r, ok := calls["App.Filter.fromBool->App.Filter.fromList"]; !ok || r.Confidence != 0.9 {
 		t.Fatalf("self:: call not resolved (0.9): %#v", calls)
 	}
-	if _, ok := calls["Filter.fromList->Filter.build"]; !ok {
+	if _, ok := calls["App.Filter.fromList->App.Filter.build"]; !ok {
 		t.Fatalf("static:: call not resolved: %#v", calls)
 	}
 	// parent:: must bind to the base-class method, not the override.
-	if r, ok := calls["Filter.ignoreNothing->BaseFilter.ignoreNothing"]; !ok || !strings.Contains(r.Reason, "parent") {
+	if r, ok := calls["App.Filter.ignoreNothing->App.BaseFilter.ignoreNothing"]; !ok || !strings.Contains(r.Reason, "parent") {
 		t.Fatalf("parent:: call not resolved to the superclass: %#v", calls)
 	}
 }
@@ -309,10 +309,10 @@ class Mailer
 			continue
 		}
 		from, to := lastSegment(r.FromID), lastSegment(r.ToID)
-		if to == "Transport.leak" || to == "Mailer.leak" {
+		if to == "App.Transport.leak" || to == "App.Mailer.leak" {
 			t.Fatalf("false call from comment/heredoc/string: %s -> %s (%s)", from, to, r.Reason)
 		}
-		if from == "Mailer.deliver" && to == "Transport.send" {
+		if from == "App.Mailer.deliver" && to == "App.Transport.send" {
 			sawSend = true
 		}
 	}

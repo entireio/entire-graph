@@ -61,6 +61,17 @@ them. A dotted module path that names no definition, such as
 (`pkg/util/strings.py`), and `pkg.util.strings.slugify` the definition in
 that file; both are fuzzy answers and exit 2.
 
+PHP and C++ declarations keep their short name and carry a dotted
+namespace path in `qualified_name`. For example, two `Invoice` classes
+under different namespaces are separate matches. `def Invoice` reports
+the ambiguity (exit 3). Select one with its dotted path or a native
+spelling such as `def 'Shop\Billing\Invoice'` or `def 'billing::Invoice'`.
+A leading backslash selects the PHP global scope. A leading `::`
+does the same for C++. Each namespace declaration lists its own direct
+members. If a namespace reopens in the same file or in another file,
+`def` lists the separate declarations and exits 3. Use `--file` or
+`--line` to select a block.
+
 `query` reads words in any script. A run of Chinese, Japanese or Korean
 letters is also split into overlapping two-letter segments, so a sentence
 finds a function whose name it contains. Text is matched without its

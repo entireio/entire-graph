@@ -35,7 +35,7 @@ pub(super) struct Index<'a> {
     ruby: self_class::Classes<'a>,
     children: HashMap<&'a str, Vec<&'a str>>,
     // Every resolved supertype, interfaces included, in declaration order.
-    supers: HashMap<&'a str, Vec<&'a str>>,
+    pub(super) supers: HashMap<&'a str, Vec<&'a str>>,
     // Types whose methods dispatch to implementations: declared interfaces
     // and Python protocols or abstract base classes.
     interfaces: HashSet<&'a str>,
@@ -1274,7 +1274,7 @@ async function shadow(work){ work() }"#,
                     &rows,
                     "CALLS",
                     "App.php:function:app",
-                    "User.php:method:User.speak"
+                    "User.php:method:Lib.User.speak"
                 ),
                 "{modifier}: {rows:?}"
             );
@@ -1282,7 +1282,7 @@ async function shadow(work){ work() }"#,
                 &rows,
                 "CALLS",
                 "App.php:function:app",
-                "Other.php:method:User.speak"
+                "Other.php:method:Other.User.speak"
             ));
         }
     }
@@ -1307,7 +1307,12 @@ async function shadow(work){ work() }"#,
             true,
         );
         assert!(
-            !has_edge(&rows, "CALLS", ":function:app", "Foo.php:method:Foo.bar"),
+            !has_edge(
+                &rows,
+                "CALLS",
+                ":function:app",
+                "Foo.php:method:Lib.Foo.bar"
+            ),
             "{rows:?}"
         );
     }
@@ -2775,8 +2780,8 @@ def shadow(limit):
         ],true);
         for (from, to) in [
             ("main.rs:function:main", "worker.rs:function:real"),
-            ("App.php:function:app", "Functions.php:function:greet"),
-            ("App.php:function:app", "User.php:method:User.speak"),
+            ("App.php:function:app", "Functions.php:function:Lib.greet"),
+            ("App.php:function:app", "User.php:method:Lib.User.speak"),
         ] {
             assert!(has_edge(&rows, "CALLS", from, to), "{rows:?}");
         }

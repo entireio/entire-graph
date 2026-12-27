@@ -53,7 +53,7 @@
 1 edges/solidity.rs
 1 edges/specialists.rs
 8 edges/templates.rs
-15 edges/type_imports.rs
+12 edges/type_imports.rs
 3 edges/verilog.rs
 10 edges/vue.rs
 7 edges/vue/templates.rs

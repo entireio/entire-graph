@@ -101,6 +101,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
     pub legacy: Option<Box<crate::legacy::References>>,
     pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
     pub call_exclusions: crate::syntax::call_sites::Exclusions,
@@ -168,6 +169,9 @@ pub(crate) mod lazy_facts {
 }
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    #[serde(skip)]
+    pub(crate) namespace_sites:
+        std::sync::OnceLock<Result<Box<crate::syntax::namespaces::Sites>, Box<Diagnostic>>>,
     #[serde(skip)]
     pub(crate) declaration_frame: Vec<u8>,
     // The dialect projection the relation scans read, computed once.

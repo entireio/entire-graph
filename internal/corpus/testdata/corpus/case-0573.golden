@@ -1,24 +1,27 @@
-stats files=2 parsed=2 symbols=5 relations=13 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=6 relations=15 partial_failures=0 completeness=ok
 languages C++=semantic
 file "liba/net.cc" C++
 file "liba/use.cc" C++
 external external:import:net.h import "net.h"
-symbol C++:liba/net.cc:struct:Conn 2-5 "struct Conn"
-symbol C++:liba/net.cc:field:Conn.fd 3-3 "fd int" qualified "Conn.fd" in C++:liba/net.cc:struct:Conn
-symbol C++:liba/net.cc:method:Conn.close#sig:ef2c267c11d1d3ab 4-4 "void close()" qualified "Conn.close" in C++:liba/net.cc:struct:Conn
+symbol C++:liba/net.cc:namespace:net 1-6 "namespace net"
+symbol C++:liba/net.cc:struct:net.Conn 2-5 "struct Conn" qualified "net.Conn" in C++:liba/net.cc:namespace:net
+symbol C++:liba/net.cc:field:net.Conn.fd 3-3 "fd int" qualified "net.Conn.fd" in C++:liba/net.cc:struct:net.Conn
+symbol C++:liba/net.cc:method:net.Conn.close#sig:ef2c267c11d1d3ab 4-4 "void close()" qualified "net.Conn.close" in C++:liba/net.cc:struct:net.Conn
 symbol C++:liba/use.cc:function:open_conn 2-5 "net::Conn open_conn()"
 symbol C++:liba/use.cc:function:use_conn 6-8 "void use_conn(net::Conn* c)"
-CALLS C++:liba/use.cc:function:use_conn -> C++:liba/net.cc:method:Conn.close#sig:ef2c267c11d1d3ab type_inferred 0.83 module/symbol
-CONTAINS C++:liba/net.cc:struct:Conn -> C++:liba/net.cc:field:Conn.fd exact 1 file/symbol
-CONTAINS C++:liba/net.cc:struct:Conn -> C++:liba/net.cc:method:Conn.close#sig:ef2c267c11d1d3ab exact 1 file/symbol
-DEFINES file:liba/net.cc -> C++:liba/net.cc:field:Conn.fd exact 1 file/symbol
-DEFINES file:liba/net.cc -> C++:liba/net.cc:method:Conn.close#sig:ef2c267c11d1d3ab exact 1 file/symbol
-DEFINES file:liba/net.cc -> C++:liba/net.cc:struct:Conn exact 1 file/symbol
+CALLS C++:liba/use.cc:function:use_conn -> C++:liba/net.cc:method:net.Conn.close#sig:ef2c267c11d1d3ab type_inferred 0.83 module/symbol
+CONTAINS C++:liba/net.cc:namespace:net -> C++:liba/net.cc:struct:net.Conn exact 1 file/symbol
+CONTAINS C++:liba/net.cc:struct:net.Conn -> C++:liba/net.cc:field:net.Conn.fd exact 1 file/symbol
+CONTAINS C++:liba/net.cc:struct:net.Conn -> C++:liba/net.cc:method:net.Conn.close#sig:ef2c267c11d1d3ab exact 1 file/symbol
+DEFINES file:liba/net.cc -> C++:liba/net.cc:field:net.Conn.fd exact 1 file/symbol
+DEFINES file:liba/net.cc -> C++:liba/net.cc:method:net.Conn.close#sig:ef2c267c11d1d3ab exact 1 file/symbol
+DEFINES file:liba/net.cc -> C++:liba/net.cc:namespace:net exact 1 file/symbol
+DEFINES file:liba/net.cc -> C++:liba/net.cc:struct:net.Conn exact 1 file/symbol
 DEFINES file:liba/use.cc -> C++:liba/use.cc:function:open_conn exact 1 file/symbol
 DEFINES file:liba/use.cc -> C++:liba/use.cc:function:use_conn exact 1 file/symbol
 IMPORTS file:liba/use.cc -> external:import:net.h name_only 0.8 external/external
-PARAM_TYPE C++:liba/use.cc:function:use_conn -> C++:liba/net.cc:struct:Conn name_only 0.75 module/symbol
-RETURNS_TYPE C++:liba/use.cc:function:open_conn -> C++:liba/net.cc:struct:Conn name_only 0.75 module/symbol
-USES_TYPE C++:liba/use.cc:function:open_conn -> C++:liba/net.cc:struct:Conn name_only 0.75 module/symbol
-USES_TYPE C++:liba/use.cc:function:use_conn -> C++:liba/net.cc:struct:Conn name_only 0.75 module/symbol
-records sha256 c9b35f3648c65c9f0b3376e568f1d048f5490b1ad776815f73ed1795ff5c21b6
+PARAM_TYPE C++:liba/use.cc:function:use_conn -> C++:liba/net.cc:struct:net.Conn import_resolved 0.85 module/symbol
+RETURNS_TYPE C++:liba/use.cc:function:open_conn -> C++:liba/net.cc:struct:net.Conn import_resolved 0.85 module/symbol
+USES_TYPE C++:liba/use.cc:function:open_conn -> C++:liba/net.cc:struct:net.Conn import_resolved 0.85 module/symbol
+USES_TYPE C++:liba/use.cc:function:use_conn -> C++:liba/net.cc:struct:net.Conn import_resolved 0.85 module/symbol
+records sha256 e45751cfd40d6e914f7fb1c5b89ef9c12a81b50c664b7020665209e39eed6bbb
