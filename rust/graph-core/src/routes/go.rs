@@ -11,6 +11,58 @@ type FnKey<'a> = (&'a str, &'a str); // (receiver type name or "", function/meth
 const MAX_PREFIX_BYTES: usize = 2048;
 const MAX_MOUNT_DEPTH: usize = 16;
 const MAX_GROUP_CHAIN: usize = 128;
+/// Go's predeclared identifiers.
+fn is_go_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "nil"
+            | "true"
+            | "false"
+            | "iota"
+            | "_"
+            | "append"
+            | "cap"
+            | "clear"
+            | "close"
+            | "complex"
+            | "copy"
+            | "delete"
+            | "imag"
+            | "len"
+            | "make"
+            | "max"
+            | "min"
+            | "new"
+            | "panic"
+            | "print"
+            | "println"
+            | "real"
+            | "recover"
+            | "any"
+            | "bool"
+            | "byte"
+            | "comparable"
+            | "complex64"
+            | "complex128"
+            | "error"
+            | "float32"
+            | "float64"
+            | "int"
+            | "int8"
+            | "int16"
+            | "int32"
+            | "int64"
+            | "rune"
+            | "string"
+            | "uint"
+            | "uint8"
+            | "uint16"
+            | "uint32"
+            | "uint64"
+            | "uintptr"
+    )
+}
+
 /// Nesting limit of the strip analysis, as for string evaluation.
 const MAX_STRIP_DEPTH: usize = 32;
 /// Function and literal nesting the field pre-pass follows; deeper input
@@ -2559,9 +2611,10 @@ impl<'a> Resolver<'a> {
         true
     }
 
-    /// Whether a function literal mentions nothing but its own parameters,
-    /// imported packages and `nil`/`true`/`false`: only then is a
-    /// non-stripping literal directly non-stripping. One unit per node.
+    /// Whether a function literal mentions nothing but names it declares
+    /// itself (its parameters, nested parameters, locals), imported packages
+    /// and Go's predeclared names: only then is a non-stripping literal
+    /// directly non-stripping. One unit per node.
     fn literal_is_closed(&mut self, lit: Node) -> Option<bool> {
         let mut own: HashSet<&'a str> = HashSet::new();
         if let Some(params) = lit.field(b"parameters") {
@@ -2573,22 +2626,40 @@ impl<'a> Resolver<'a> {
                 own.extend(param_names(p, self.src));
             }
         }
+        // Names the literal declares inside itself (nested parameters,
+        // `:=`, `var`, range) are its own too.
         let mut stack = lit.field(b"body").into_iter().collect::<Vec<_>>();
+        let mut idents: Vec<Node> = Vec::new();
         while let Some(n) = stack.pop() {
             if !charge(&mut self.budget, 1) {
                 return None;
             }
-            if n.ty() == b"identifier" {
-                let name = self.text(n);
-                if !own.contains(name)
-                    && !self.imports.contains_key(name)
-                    && !matches!(name, "nil" | "true" | "false" | "_")
-                {
-                    return Some(false);
+            match n.ty() {
+                b"identifier" => {
+                    idents.push(n);
+                    continue;
                 }
-                continue;
+                b"parameter_declaration" | b"variadic_parameter_declaration" => {
+                    own.extend(param_names(n, self.src));
+                }
+                b"var_spec" => own.extend(spec_names(n, self.src)),
+                b"short_var_declaration" | b"range_clause" => {
+                    for l in n.field(b"left").map(list_items).unwrap_or_default() {
+                        let l = unparen(l);
+                        if l.ty() == b"identifier" {
+                            own.insert(self.text(l));
+                        }
+                    }
+                }
+                _ => {}
             }
             stack.extend(n.children());
+        }
+        for n in idents {
+            let name = self.text(n);
+            if !own.contains(name) && !self.imports.contains_key(name) && !is_go_builtin(name) {
+                return Some(false);
+            }
         }
         Some(true)
     }
@@ -4065,15 +4136,28 @@ impl<'a> Resolver<'a> {
                     (recv_node, self.method_param_targets.get(method).cloned())
                 {
                     let known_ty = self.recv_type_of(rn);
-                    for (rty, slot) in targets {
-                        if !known_ty.is_empty() && !rty.is_empty() && rty != known_ty {
-                            continue;
+                    // A receiver whose type is unknown, or whose type has no
+                    // method of this name of its own (a promoted method),
+                    // may reach any method of that name: its arguments are
+                    // stored once, under the shared "*" receiver, as in Go.
+                    let own = !known_ty.is_empty() && targets.iter().any(|&(t, _)| t == known_ty);
+                    let mut slots: Vec<usize> = targets
+                        .iter()
+                        .filter(|&&(t, _)| !own || t == known_ty)
+                        .map(|&(_, slot)| slot)
+                        .collect();
+                    slots.sort_unstable();
+                    slots.dedup();
+                    for slot in slots {
+                        if !charge(&mut self.budget, 1) {
+                            return false;
                         }
                         if let Some(&arg) = args.get(slot) {
                             let val = self.resolve_receiver(arg).map_or_else(
                                 || Binding::unknown(true, "", self.fn_depth),
                                 |(b, _)| b,
                             );
+                            let rty = if own { known_ty } else { "*" };
                             self.param_args
                                 .entry((rty, method, slot))
                                 .or_default()
@@ -4267,6 +4351,39 @@ impl<'a> Resolver<'a> {
         Some(false)
     }
 
+    /// (bad, unplaced) over the arguments forwarded to one parameter key;
+    /// one budget unit per argument.
+    fn judge_args(&mut self, key: (&'a str, &'a str, usize)) -> Option<(bool, bool)> {
+        let (mut bad, mut unplaced) = (false, false);
+        let n_args = self.param_args.get(&key).map_or(0, Vec::len);
+        for k in 0..n_args {
+            if !charge(&mut self.budget, 1) {
+                return None;
+            }
+            let arg = self.param_args.get(&key).and_then(|a| a.get(k))?;
+            let (arg_chain, arg_kind, arg_prefix_empty, arg_origin) =
+                (arg.chain, arg.kind, arg.prefix.is_empty(), arg.origin);
+            // A forwarded router a closure rewrote is unknown.
+            if self.chain_rewritten(arg_chain)? {
+                bad = true;
+            } else if arg_kind == BindingKind::Known && arg_prefix_empty {
+                if let Some(aoid) = arg_origin {
+                    match self.origins[aoid].place(&self.origins, 0) {
+                        Some((base, placed)) if base.is_empty() => {
+                            if !placed {
+                                unplaced = true;
+                            }
+                        }
+                        _ => bad = true,
+                    }
+                }
+            } else {
+                bad = true;
+            }
+        }
+        Some((bad, unplaced))
+    }
+
     fn propagate_mw_and_taint_params(&mut self) -> bool {
         // Propagate strip_ever along alias edges.
         loop {
@@ -4295,6 +4412,8 @@ impl<'a> Resolver<'a> {
         // Exact port of `goRouteResolver.taintParams`.
         loop {
             let mut changed = false;
+            let mut shared_verdicts: HashMap<(&'a str, &'a str, usize), (bool, bool)> =
+                HashMap::new();
             let keys: Vec<_> = self.param_origins.iter().map(|(&k, &o)| (k, o)).collect();
             for (key, oid) in keys {
                 if !charge(&mut self.budget, 1) {
@@ -4306,37 +4425,27 @@ impl<'a> Resolver<'a> {
                 // A function used other than as a call hides its callers.
                 let mut bad = self.param_value_use.contains(key.1);
                 let mut unplaced = false;
-                let n_args = self.param_args.get(&key).map_or(0, Vec::len);
-                for k in 0..n_args {
-                    if !charge(&mut self.budget, 1) {
-                        return false;
-                    }
-                    let Some(arg) = self.param_args.get(&key).and_then(|a| a.get(k)) else {
-                        break;
-                    };
-                    let (arg_chain, arg_kind, arg_prefix_empty, arg_origin) =
-                        (arg.chain, arg.kind, arg.prefix.is_empty(), arg.origin);
-                    // A forwarded router a closure rewrote is unknown.
-                    let Some(rewritten) = self.chain_rewritten(arg_chain) else {
-                        return false;
-                    };
-                    if rewritten {
-                        bad = true;
-                    } else if arg_kind == BindingKind::Known && arg_prefix_empty {
-                        match arg_origin {
-                            None => {}
-                            Some(aoid) => match self.origins[aoid].place(&self.origins, 0) {
-                                Some((base, placed)) if base.is_empty() => {
-                                    if !placed {
-                                        unplaced = true;
-                                    }
-                                }
-                                _ => bad = true,
-                            },
+                let Some((b0, u0)) = self.judge_args(key) else {
+                    return false;
+                };
+                bad |= b0;
+                unplaced |= u0;
+                if !key.0.is_empty() {
+                    // Calls through an unknown or promoted receiver: one
+                    // shared list per method name, judged once per round.
+                    let shared = ("*", key.1, key.2);
+                    let verdict = match shared_verdicts.get(&shared) {
+                        Some(&v) => v,
+                        None => {
+                            let Some(v) = self.judge_args(shared) else {
+                                return false;
+                            };
+                            shared_verdicts.insert(shared, v);
+                            v
                         }
-                    } else {
-                        bad = true;
-                    }
+                    };
+                    bad |= verdict.0;
+                    unplaced |= verdict.1;
                 }
                 if bad {
                     self.origins[oid].opaque = true;
@@ -5133,6 +5242,40 @@ func multi() {
     #[test]
     fn literals_nested_fifty_thousand_deep() {
         assert_route_or_budget_stop(50_000);
+    }
+
+    #[test]
+    fn unknown_receiver_dispatch_to_many_methods_is_shared() {
+        // 5,000 types with `Reg(*http.ServeMux)` and 10,000 calls through an
+        // unknown receiver: each call stores its argument once under the
+        // shared receiver, judged once per round. Limit: 10 seconds; the
+        // plain route stays or the budget stops cleanly.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut src = String::from(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {}\n",
+        );
+        for i in 0..5_000 {
+            src.push_str(&format!("type T{i} struct{{}}\nfunc (T{i}) Reg(m *http.ServeMux) {{ m.HandleFunc(\"/t\", h) }}\n"));
+        }
+        src.push_str("func main() {\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\treceiver := regs[0]\n");
+        for _ in 0..10_000 {
+            src.push_str("\treceiver.Reg(m)\n");
+        }
+        src.push_str("\thttp.ListenAndServe(\":1\", m)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        if reg
+            .failures
+            .iter()
+            .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED")
+        {
+            assert!(ids.is_empty(), "{ids:?}");
+        } else {
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            assert!(ids.contains(&"external:route:/y"), "{ids:?}");
+        }
     }
 
     #[test]

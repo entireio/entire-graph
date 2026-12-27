@@ -4253,6 +4253,51 @@ func main() {
 }
 `,
 		},
+		{
+			name: "method promoted from an embedded struct forwards its router",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func h(w http.ResponseWriter, r *http.Request) {}
+type S struct{}
+func (S) reg(m *chi.Mux) { m.Get("/x", h) }
+type Wrapper struct{ S }
+func main() {
+	r := chi.NewRouter()
+	var w Wrapper
+	w.reg(r)
+	http.ListenAndServe(":1", http.StripPrefix("/api", r))
+}
+`,
+		},
+		{
+			name: "closed middleware literal with an inner handler beside stripping code",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ mw func(http.Handler) http.Handler }
+func (s *S) init() {
+	s.mw = func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := len(r.URL.Path)
+			_ = n
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.mw)
+	r.Get("/x", xH)
+}
+func other(m *http.ServeMux) http.Handler { return http.StripPrefix("/b", m) }
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
 	}, nil)
 }
 
