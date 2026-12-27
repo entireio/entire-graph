@@ -13,7 +13,8 @@ mounted inside a `Route` or `Group` closure takes the closure's prefix. A
 `Mount` gives no route where the code does not show that it runs once: inside
 an `if`, a loop or a closure the sub-router was not created in, or for a
 router field, a group, or a router whose framework does not strip the mount
-prefix.
+prefix. An assignment updates the name where it was declared, and one made in
+a branch, a loop body or a closure leaves the router unknown after it.
 
 Struct-field routers (including `*chi.Mux`, `*echo.Echo`, `*gin.Engine`,
 `*fiber.App`, `*mux.Router`, `*httprouter.Router`, and fields assigned from

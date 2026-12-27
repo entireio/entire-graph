@@ -155,9 +155,14 @@ enum WalkTask {
     PopScope(bool),
     FinishTypeSwitchAlias(Node),
     FinishVarSpec(Node),
-    FinishAssign { node: Node, is_short: bool },
+    FinishAssign {
+        node: Node,
+        is_short: bool,
+    },
     FinishRangeOrRecv(Node),
     MarkEscapedReturn(Node),
+    /// A branch of an `if` or the body of a `for`: its own scope and region.
+    Branch(Node),
 }
 
 struct Scope<'a> {
@@ -339,7 +344,7 @@ fn param_names<'a>(param_decl: Node, src: &'a str) -> Vec<&'a str> {
 fn func_param_slots<'a>(params: Node, src: &'a str) -> Vec<Option<&'a str>> {
     let mut slots = Vec::new();
     for p in params.children() {
-        if p.ty() == b"parameter_declaration" {
+        if is_param_decl(p.ty()) {
             for name in param_names(p, src) {
                 slots.push((name != "_").then_some(name));
             }
@@ -1000,6 +1005,22 @@ trait ScopeVisitor<'a> {
     }
 }
 
+/// An ordinary or variadic parameter declaration.
+fn is_param_decl(ty: &[u8]) -> bool {
+    matches!(
+        ty,
+        b"parameter_declaration" | b"variadic_parameter_declaration"
+    )
+}
+
+/// A switch or select case: each is its own region.
+fn is_case(ty: &[u8]) -> bool {
+    matches!(
+        ty,
+        b"type_case" | b"default_case" | b"expression_case" | b"communication_case"
+    )
+}
+
 fn is_aux_scope(ty: &[u8]) -> bool {
     matches!(
         ty,
@@ -1088,7 +1109,7 @@ fn walk_scoped<'a, V: ScopeVisitor<'a>>(
                 }
                 continue;
             }
-            b"parameter_declaration" => {
+            b"parameter_declaration" | b"variadic_parameter_declaration" => {
                 let ty = node.field(b"type").map_or("", |t| bare_type_name(t, src));
                 for name in param_names(node, src) {
                     if name != "_" {
@@ -2178,6 +2199,12 @@ impl<'a> Resolver<'a> {
                 }
                 WalkTask::FinishRangeOrRecv(node) => self.finish_range_or_recv(node),
                 WalkTask::MarkEscapedReturn(item) => self.mark_escaped(item, true),
+                WalkTask::Branch(node) => {
+                    self.push_scope(false);
+                    self.open_region();
+                    stack.push(WalkTask::PopScope(false));
+                    stack.push(WalkTask::Stmt(node));
+                }
                 WalkTask::Stmt(node) => {
                     if !charge(&mut self.budget, 1) || !self.step_stmt(node, &mut stack) {
                         return false;
@@ -2266,7 +2293,10 @@ impl<'a> Resolver<'a> {
                         if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
                             self.mw_edges.push((sid, existing));
                         }
-                        pending.push((name, b, src_id));
+                        let bid = self.assign(name, b);
+                        if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
+                            self.mw_edges.push((sid, bid));
+                        }
                         continue;
                     }
                 }
@@ -2281,13 +2311,15 @@ impl<'a> Resolver<'a> {
                 let l = unparen(l);
                 if l.ty() == b"identifier" {
                     let name = self.text(l);
+                    let mut b = Binding::unknown(true, "", self.fn_depth);
+                    b.decl_start = l.start();
                     if !is_short {
                         if let Some(existing) = self.lookup_id(name) {
                             self.mark_rewritten(existing);
+                            self.assign(name, b);
+                            continue;
                         }
                     }
-                    let mut b = Binding::unknown(true, "", self.fn_depth);
-                    b.decl_start = l.start();
                     pending.push((name, b, None));
                 }
             }
@@ -2313,15 +2345,47 @@ impl<'a> Resolver<'a> {
                     self.declare(name, bid);
                 } else if let Some(existing) = self.lookup_id(name) {
                     self.mark_rewritten(existing);
+                    let b = Binding::unknown(true, "", self.fn_depth);
+                    self.assign(name, b);
                 }
             }
         }
     }
 
+    /// An `=` to a declared name: the new value replaces the binding in the
+    /// scope that declared the name, never a shadow in the current one. A
+    /// write from another region (a branch, a loop body, a closure) may run
+    /// zero or many times, so the name's value becomes unknown there.
+    fn assign(&mut self, name: &'a str, mut b: Binding<'a>) -> BindingId {
+        let found = self
+            .scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, s)| s.vars.get(name).map(|&old| (i, old)));
+        let Some((idx, old)) = found else {
+            let bid = self.new_binding(b);
+            self.declare(name, bid);
+            return bid;
+        };
+        b.decl_start = self.bindings[old].decl_start;
+        b.fn_depth = self.bindings[old].fn_depth;
+        if self.scopes[idx].region != self.current_region() {
+            let mut unknown = Binding::unknown(true, self.bindings[old].type_name, b.fn_depth);
+            unknown.decl_start = b.decl_start;
+            unknown.strip_mw = b.strip_mw || self.bindings[old].strip_mw;
+            unknown.mask_non_router = self.bindings[old].mask_non_router;
+            b = unknown;
+        }
+        let bid = self.new_binding(b);
+        self.scopes[idx].vars.insert(name, bid);
+        bid
+    }
+
     fn step_stmt(&mut self, node: Node, stack: &mut Vec<WalkTask>) -> bool {
         if is_aux_scope(node.ty()) && node.ty() != b"func_literal" {
             self.push_scope(false);
-            if node.ty() != b"block" {
+            if is_case(node.ty()) {
                 self.open_region();
             }
             if node.ty() == b"for_statement" {
@@ -2333,13 +2397,31 @@ impl<'a> Resolver<'a> {
                 }
             }
             stack.push(WalkTask::PopScope(false));
-            stack.extend(node.children().into_iter().rev().map(WalkTask::Stmt));
+            // An `if` or `for` keeps its init statement and condition in the
+            // enclosing region; each branch and the loop body open their own.
+            let bodies: Vec<Node> = match node.ty() {
+                b"if_statement" => [b"consequence".as_slice(), b"alternative"]
+                    .into_iter()
+                    .filter_map(|f| node.field(f))
+                    .collect(),
+                b"for_statement" => node.field(b"body").into_iter().collect(),
+                _ => Vec::new(),
+            };
+            stack.extend(node.children().into_iter().rev().map(|c| {
+                if bodies
+                    .iter()
+                    .any(|b| b.start() == c.start() && b.end() == c.end())
+                {
+                    WalkTask::Branch(c)
+                } else {
+                    WalkTask::Stmt(c)
+                }
+            }));
             return true;
         }
         match node.ty() {
             b"type_switch_statement" => {
                 self.push_scope(false);
-                self.open_region();
                 stack.push(WalkTask::PopScope(false));
                 let init = node.field(b"initializer");
                 let value = node.field(b"value");
@@ -2447,7 +2529,7 @@ impl<'a> Resolver<'a> {
             for p in recv
                 .children()
                 .into_iter()
-                .filter(|c| c.ty() == b"parameter_declaration")
+                .filter(|c| is_param_decl(c.ty()))
             {
                 let bare = p.field(b"type").map_or("", |t| bare_type_name(t, self.src));
                 for pname in param_names(p, self.src) {
@@ -2466,7 +2548,7 @@ impl<'a> Resolver<'a> {
             for p in params
                 .children()
                 .into_iter()
-                .filter(|c| c.ty() == b"parameter_declaration")
+                .filter(|c| is_param_decl(c.ty()))
             {
                 let Some(ty) = p.field(b"type") else {
                     continue;
@@ -2544,7 +2626,7 @@ impl<'a> Resolver<'a> {
                     for p in params
                         .children()
                         .into_iter()
-                        .filter(|c| c.ty() == b"parameter_declaration")
+                        .filter(|c| is_param_decl(c.ty()))
                     {
                         let ty = p.field(b"type");
                         let ty_text = ty.map_or("", |t| self.text(t));
@@ -2843,7 +2925,7 @@ impl<'a> Resolver<'a> {
                             for p in params
                                 .children()
                                 .into_iter()
-                                .filter(|c| c.ty() == b"parameter_declaration")
+                                .filter(|c| is_param_decl(c.ty()))
                             {
                                 let bare =
                                     p.field(b"type").map_or("", |t| bare_type_name(t, self.src));
@@ -3359,7 +3441,7 @@ pub(super) fn go(
         for p in params
             .children()
             .into_iter()
-            .filter(|c| c.ty() == b"parameter_declaration")
+            .filter(|c| is_param_decl(c.ty()))
         {
             let Some(ty) = p.field(b"type") else {
                 continue;
