@@ -145,10 +145,15 @@ pub(crate) struct Terraform<'a> {
 
 pub(crate) struct AttributeRead<'a> {
     pub from: &'a Symbol,
-    pub address: String,
+    pub target: AttributeTarget,
     pub name: &'a str,
     pub start: usize,
     pub end: usize,
+}
+
+pub(crate) enum AttributeTarget {
+    Named(String),
+    SelfObject,
 }
 
 // The host can restore declarations without a tree. Re-read only Terraform
@@ -180,7 +185,8 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
         };
         // A single dotted label can have the same flattened symbol name
         // as two labels. Only the top-level two-label form is a target.
-        if matches!(identifier(block, src), Some(b"resource" | b"data")) {
+        let owner = identifier(block, src);
+        if matches!(owner, Some(b"resource" | b"data")) {
             let parts = block
                 .children()
                 .into_iter()
@@ -196,9 +202,19 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
         let Some(body) = block.child(b"body") else {
             continue;
         };
-        let mut stack = vec![(body, 0)];
+        // Only these block contexts bind self to the enclosing instance.
+        #[derive(Clone, Copy)]
+        enum Scope {
+            Top,
+            Lifecycle,
+            Provisioner,
+            Instance,
+            Dynamic,
+            Other,
+        }
+        let mut stack = vec![(body, 0, Scope::Top)];
         let mut bound = Vec::<(&[u8], std::ops::Range<usize>)>::new();
-        while let Some((node, depth)) = stack.pop() {
+        while let Some((node, depth, mut scope)) = stack.pop() {
             if depth >= LIMIT {
                 continue;
             }
@@ -219,20 +235,35 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
                         }
                     }
                 }
-                b"block" if identifier(node, src) == Some(b"dynamic") => {
-                    dynamic_scope(node, src, &mut bound);
+                b"block" => {
+                    scope = match (scope, identifier(node, src)) {
+                        (Scope::Top, Some(b"lifecycle"))
+                            if matches!(owner, Some(b"resource" | b"data")) =>
+                        {
+                            Scope::Lifecycle
+                        }
+                        (Scope::Lifecycle, Some(b"postcondition")) => Scope::Instance,
+                        (Scope::Top, Some(b"provisioner")) if owner == Some(b"resource") => {
+                            Scope::Provisioner
+                        }
+                        (Scope::Top | Scope::Provisioner, Some(b"connection"))
+                            if owner == Some(b"resource") =>
+                        {
+                            Scope::Instance
+                        }
+                        (_, Some(b"dynamic")) => {
+                            dynamic_scope(node, src, &mut bound);
+                            Scope::Dynamic
+                        }
+                        _ => Scope::Other,
+                    };
                 }
-                // These are paths relative to the resource, not expressions.
-                b"attribute"
-                    if identifier(node, src) == Some(b"ignore_changes")
-                        && node
-                            .parent()
-                            .and_then(Node::parent)
-                            .and_then(|b| identifier(b, src))
-                            == Some(b"lifecycle") =>
-                {
-                    continue
-                }
+                // Relative paths and iterator declarations do not read resources.
+                b"attribute" => match (scope, identifier(node, src)) {
+                    (Scope::Lifecycle, Some(b"ignore_changes"))
+                    | (Scope::Dynamic, Some(b"iterator")) => continue,
+                    _ => {}
+                },
                 b"variable_expr" => {
                     let Some(id) = identifier(node, src) else {
                         continue;
@@ -243,7 +274,10 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
                     {
                         continue;
                     }
-                    if let Some((address, attr)) = resource_attribute(node, id, src) {
+                    if id == b"self" && !matches!(scope, Scope::Instance | Scope::Provisioner) {
+                        continue;
+                    }
+                    if let Some((target, attr)) = resource_attribute(node, id, src) {
                         let Ok(name) = std::str::from_utf8(attr.text(src)) else {
                             continue;
                         };
@@ -251,7 +285,7 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
                         let end = unsafe { ts_node_end_point(attr).row as usize + 1 };
                         facts.reads.push(AttributeRead {
                             from,
-                            address,
+                            target,
                             name,
                             start,
                             end,
@@ -261,7 +295,12 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
                 }
                 _ => {}
             }
-            stack.extend(node.children().into_iter().rev().map(|n| (n, depth + 1)));
+            stack.extend(
+                node.children()
+                    .into_iter()
+                    .rev()
+                    .map(|n| (n, depth + 1, scope)),
+            );
         }
     }
     facts
@@ -269,6 +308,22 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
 
 fn identifier(node: Node, src: &[u8]) -> Option<&[u8]> {
     Some(node.child(b"identifier")?.text(src))
+}
+
+// Grouping adds expression nodes. Require a single bare name under them,
+// so an arbitrary expression containing a name never declares an iterator.
+fn iterator_name(mut expr: Node, src: &[u8]) -> Option<&[u8]> {
+    while expr.ty() == b"expression" {
+        let mut parts = expr.children().into_iter().filter(|n| n.ty() != b"comment");
+        expr = parts.next()?;
+        if parts.next().is_some() {
+            return None;
+        }
+    }
+    if expr.ty() != b"variable_expr" {
+        return None;
+    }
+    identifier(expr, src)
 }
 
 // A dynamic block's iterator is visible in labels and content, never in
@@ -288,11 +343,16 @@ fn dynamic_scope<'a>(
     let name = match iterator {
         Some(item) => item
             .child(b"expression")
-            .and_then(|e| e.child(b"variable_expr"))
-            .and_then(|v| identifier(v, src)),
+            .and_then(|e| iterator_name(e, src)),
         None => block
-            .child(b"string_lit")
-            .and_then(|s| s.child(b"template_literal"))
+            .children()
+            .into_iter()
+            .filter(|n| matches!(n.ty(), b"identifier" | b"string_lit"))
+            .nth(1)
+            .and_then(|label| match label.ty() {
+                b"identifier" => Some(label),
+                _ => label.child(b"template_literal"),
+            })
             .map(|n| n.text(src)),
     };
     if let Some(name) = name {
@@ -307,10 +367,10 @@ fn dynamic_scope<'a>(
 // Only named traversal steps identify the resource and its attribute.
 // An index selects an instance, not a field. Never copy its value into a
 // target or evidence. Further steps such as .tags.Name read the field tags.
-fn resource_attribute(mut root: Node, id: &[u8], src: &[u8]) -> Option<(String, Node)> {
+fn resource_attribute(mut root: Node, id: &[u8], src: &[u8]) -> Option<(AttributeTarget, Node)> {
     if matches!(
         id,
-        b"var" | b"local" | b"module" | b"path" | b"terraform" | b"self" | b"count" | b"each"
+        b"var" | b"local" | b"module" | b"path" | b"terraform" | b"count" | b"each"
     ) {
         return None;
     }
@@ -335,8 +395,17 @@ fn resource_attribute(mut root: Node, id: &[u8], src: &[u8]) -> Option<(String, 
             None
         }
     };
-    let mut address = std::str::from_utf8(id).ok()?.to_owned();
-    let count = if address == "data" { 2 } else { 1 };
+    if id == b"self" {
+        return Some((AttributeTarget::SelfObject, field(next()?)?));
+    }
+    // resource.TYPE.NAME and TYPE.NAME denote the same managed resource.
+    let ty = if id == b"resource" {
+        field(next()?)?.text(src)
+    } else {
+        id
+    };
+    let mut address = std::str::from_utf8(ty).ok()?.to_owned();
+    let count = if id == b"data" { 2 } else { 1 };
     for _ in 0..count {
         address.push('.');
         address.push_str(std::str::from_utf8(field(next()?)?.text(src)).ok()?);
@@ -357,7 +426,7 @@ fn resource_attribute(mut root: Node, id: &[u8], src: &[u8]) -> Option<(String, 
         }
         _ => field(step)?,
     };
-    Some((address, attr))
+    Some((AttributeTarget::Named(address), attr))
 }
 
 #[cfg(test)]

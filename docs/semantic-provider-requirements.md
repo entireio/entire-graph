@@ -542,7 +542,13 @@ Relation vocabulary:
   dependency. The module directory replaces `.` in a subdirectory. The
   target names the first attribute after the instance selector, including
   provider-computed attributes. It requires a unique block in the same
-  module. Full-profile `terraform_attribute` evidence locates the read.
+  module. `resource.aws_vpc.main.id` and `aws_vpc.main.id` share the
+  same target. In a resource or data source lifecycle postcondition,
+  `self.id` reads the enclosing instance's `id`. A resource's provisioner
+  and connection blocks also bind `self`. Other contexts, including
+  preconditions, do not. Dynamic iterators shadow resource names inside
+  `labels` and `content`, leaving `for_each` in the outer scope.
+  Full-profile `terraform_attribute` evidence locates the read.
   Quoted text outside interpolation, comments and plain `.hcl` files add no
   attribute dependencies.
   In `build.gradle` and `build.gradle.kts`, literal project dependencies link

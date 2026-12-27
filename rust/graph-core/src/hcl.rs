@@ -373,6 +373,12 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
 /// supply attributes such as `id` without a declaration in the source, so
 /// they are module-scoped config endpoints, not invented local symbols.
 fn attribute_dependencies(files: &[&File], emit: &mut dyn FnMut(Relation)) {
+    use crate::syntax::hcl::AttributeTarget;
+    fn address(s: &Symbol) -> &str {
+        s.qualified_name
+            .strip_prefix("resource.")
+            .unwrap_or(&s.qualified_name)
+    }
     // Plain HCL in the same directory must neither supply nor obscure a target.
     let mut resources: HashMap<(&str, &str), Option<&Symbol>> = HashMap::new();
     let mut reads = Vec::new();
@@ -381,12 +387,8 @@ fn attribute_dependencies(files: &[&File], emit: &mut dyn FnMut(Relation)) {
         if !is_override(&f.path) {
             let dir = module_dir(&f.path);
             for s in facts.resources {
-                let address = s
-                    .qualified_name
-                    .strip_prefix("resource.")
-                    .unwrap_or(&s.qualified_name);
                 resources
-                    .entry((dir, address))
+                    .entry((dir, address(s)))
                     .and_modify(|t| *t = None)
                     .or_insert(Some(s));
             }
@@ -397,13 +399,17 @@ fn attribute_dependencies(files: &[&File], emit: &mut dyn FnMut(Relation)) {
     for read in reads {
         let from = read.from;
         let dir = module_dir(&from.file_path);
-        let Some(Some(to)) = resources.get(&(dir, read.address.as_str())) else {
+        let (key, via_self) = match &read.target {
+            AttributeTarget::Named(name) => (name.as_str(), false),
+            AttributeTarget::SelfObject => (address(from), true),
+        };
+        let Some(Some(to)) = resources.get(&(dir, key)) else {
             continue;
         };
-        if from.id == to.id {
+        if (from.id == to.id) != via_self {
             continue;
         }
-        let detail = format!("{}.{}", read.address, read.name);
+        let detail = format!("{key}.{}", read.name);
         if !seen.insert((&from.id, detail.clone())) {
             continue;
         }
@@ -592,6 +598,16 @@ resource "service" "example" {
     labels = [node.api.label]
     content { path = node.api.path }
   }
+  dynamic node {
+    for_each = node.api.inputs
+    labels = [node.api.unquoted_label]
+    content { name = node.api.unquoted }
+  }
+  dynamic "item" {
+    iterator = (node)
+    for_each = node.api.items
+    content { name = node.api.grouped }
+  }
   lifecycle { ignore_changes = [node.api.relative] }
   names = [for node in node.api.names : node.api.name]
   paths = "%{ for node in node.api.paths }${node.api.value}%{ endfor }"
@@ -605,9 +621,95 @@ resource "service" "example" {
             [
                 ".:node.api.zones",
                 ".:node.api.routes",
+                ".:node.api.inputs",
+                ".:node.api.items",
                 ".:node.api.names",
                 ".:node.api.paths",
                 ".:node.api.enabled",
+            ]
+        );
+    }
+
+    #[test]
+    fn terraform_explicit_resource_addresses_share_attribute_identity() {
+        let reads = attribute_reads(vec![fixture(
+            "main.tf",
+            r#"resource "node" "api" {}
+output "short" { value = node.api.id }
+output "qualified" { value = resource.node.api.id }
+output "both" {
+  value = [resource.node.api[0].id, node.api.id, resource.node.api[*].host]
+}
+output "unknown" { value = resource.node.missing.id }
+"#,
+        )]);
+        assert_eq!(
+            reads,
+            [
+                (
+                    "test:HCL:main.tf:block:output.short".into(),
+                    ".:node.api.id".into(),
+                    2
+                ),
+                (
+                    "test:HCL:main.tf:block:output.qualified".into(),
+                    ".:node.api.id".into(),
+                    3
+                ),
+                (
+                    "test:HCL:main.tf:block:output.both".into(),
+                    ".:node.api.id".into(),
+                    5
+                ),
+                (
+                    "test:HCL:main.tf:block:output.both".into(),
+                    ".:node.api.host".into(),
+                    5
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn terraform_self_reads_require_an_instance_scope() {
+        let reads = attribute_reads(vec![fixture(
+            "net/main.tf",
+            r#"resource "node" "api" {
+  ordinary = self.unknown
+  lifecycle {
+    precondition { condition = self.pre }
+    postcondition {
+      condition = self.id != ""
+      error_message = "Bad ${self.name}"
+    }
+  }
+  connection { host = self.host }
+  provisioner "local-exec" {
+    command = self.command
+    connection { host = self.address }
+  }
+}
+data "node" "report" {
+  lifecycle { postcondition { condition = self.ok } }
+  connection { host = self.invalid }
+}
+output "outside" { value = self.id }
+"#,
+        )]);
+        let owner = "test:HCL:net/main.tf:block:resource.node.api";
+        assert_eq!(
+            reads,
+            [
+                (owner.into(), "net:node.api.id".into(), 6),
+                (owner.into(), "net:node.api.name".into(), 7),
+                (owner.into(), "net:node.api.host".into(), 10),
+                (owner.into(), "net:node.api.command".into(), 12),
+                (owner.into(), "net:node.api.address".into(), 13),
+                (
+                    "test:HCL:net/main.tf:block:data.node.report".into(),
+                    "net:data.node.report.ok".into(),
+                    17
+                ),
             ]
         );
     }
