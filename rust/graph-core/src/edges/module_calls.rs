@@ -3558,6 +3558,84 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_exports_agree_at_returns_and_on_fallthrough() {
+        for ty in ["", ": any"] {
+            let prefix = format!(
+                "local function ping() end; local function other() end; \
+                 local M{ty} = {{}}; local a = M; local f = ping;"
+            );
+            for (body, expected) in [
+                // An exit captures the field at the return, not at the end of the file.
+                ("if c then M.ping = ping; return M end; M.ping = ping", Some("ping")),
+                ("if c then M.ping = ping; return M else M.ping = ping; M.count = 1 end", Some("ping")),
+                ("M.ping = ping; if c then return M end; M.count = 1", Some("ping")),
+                ("M.ping = ping; if c then M.ping = nil; M.ping = ping end", Some("ping")),
+                ("M.ping = ping; if c then M.ping = nil; M.ping = ping else M.count = 1 end", Some("ping")),
+                ("if c then a['ping'] = f; return a elseif d then M.ping = ping; return M end; \
+                  do a.ping = ping end", Some("ping")),
+                ("M.ping = ping; if c then a.ping = other; a.ping = f; return a end; \
+                  if d then return M end; M.ping = nil; M.ping = ping", Some("ping")),
+                ("M.ping = ping; if c then M[k] = nil; a.ping = f end", Some("ping")),
+                ("M.ping = ping; local saved = a.ping; if c then M.ping = nil; \
+                  a.ping = saved; return M end", Some("ping")),
+                ("if c then do a.ping = f; return M end; a.ping = nil end; M.ping = f", Some("ping")),
+                ("if c then M.ping = ping; return M else a.ping = f; return a end; \
+                  M.ping = nil", Some("ping")),
+                ("if c then if d then M.ping = ping; return a end; M.ping = f \
+                  else M.ping = ping end", Some("ping")),
+                // A terminating arm cannot change bindings on the continuing path.
+                ("if c then M.ping = ping; a = {}; return M end; a.ping = f", Some("ping")),
+                ("if c then a = M end; a.ping = f", Some("ping")),
+                ("if c then f = ping end; M.ping = f", Some("ping")),
+                ("local g; if c then g = f else g = ping end; a.ping = g", Some("ping")),
+                ("if c then f = other; M.ping = ping; return M end; M.ping = f", Some("ping")),
+                ("M.ping = ping; if c then a.count = 2; return a end; M.count = 3", Some("ping")),
+                ("local box = { x = {} }; M.ping = f; if c then box[k] = a; return M end; \
+                  box.x.ping = nil", Some("ping")),
+                ("local box = {}; M.ping = f; if c then box[k] = a; return M end; \
+                  if box.x then box.x.ping = nil end", Some("ping")),
+                // An absent field, another declaration or a different returned
+                // table on even one exit makes the target uncertain.
+                ("local N = { ping = f }; M.ping = f; if c then return N end", None),
+                ("if c then a = {} end; a.ping = f", None),
+                ("if c then f = other end; M.ping = f", None),
+                ("M.ping = f; local box = { x = {} }; if c then box[k] = a end; box.x.ping = nil", None),
+                ("M.ping = f; local box = {}; box[k] = a; if c then box.x = {} end; box.x.ping = nil", None),
+                ("if c then M.ping = ping; return M end; M.ping = other", None),
+                ("if c then return a end; M.ping = ping", None),
+                ("M.ping = ping; if c then return a end; M.ping = nil", None),
+                ("M.ping = ping; if c then M.ping = nil; return a end; M.ping = ping", None),
+                ("M.ping = ping; if c then M[k] = nil; return M end; a.ping = ping", None),
+                ("M.ping = ping; if c then return a end; a[k] = nil", None),
+                ("if c then M.ping = ping; return a elseif d then return M end; a.ping = f", None),
+                ("if c then M.ping = ping; return M end; local function ping() end; M.ping = ping", None),
+                ("M.ping = ping; if c then M.ping = nil; M.ping = other end", None),
+            ] {
+                let source = format!("{prefix} {body}; return M");
+                assert_lua_require("ping", &[(&source, expected)]);
+            }
+            // An implicit file exit contributes no table.
+            let partial = format!("{prefix} a.ping = f; if c then return M end");
+            assert_lua_require("ping", &[(&partial, None)]);
+            let source = format!(
+                "{prefix} M.sub = {{}}; local child = M.sub; \
+                 if c then child.ping = f; return a end; M.sub.ping = ping"
+            );
+            assert_lua_require(
+                "sub.ping",
+                &[
+                    (
+                        &format!("{source}; child.count = 1; return M"),
+                        Some("ping"),
+                    ),
+                    (&format!("{source}; M.sub = {{}}; return M"), None),
+                    (&format!("{source}; child.ping = other; return M"), None),
+                ],
+            );
+        }
+    }
+
+    #[test]
     fn lua_unconditional_functions_keep_their_export_binding() {
         for (declaration, expected) in [
             ("local ping; do function ping() end end", Some("ping")),
