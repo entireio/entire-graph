@@ -889,7 +889,7 @@ fn parse_masked(
         if let ParseMode::Scip { cached } = mode {
             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
             if cached {
-                parsed.module_sites = module_sites::collect(root, src, lang, None);
+                parsed.module_sites = module_sites::collect(root, src, lang);
                 return parsed;
             }
         } else {
@@ -917,7 +917,7 @@ fn parse_masked(
         let (lua_owners, lua_exports) = (lang == Language::Lua)
             .then(|| extra::lua::modules(root, src, Some(&mut out)))
             .unzip();
-        parsed.module_sites = module_sites::collect(root, src, lang, lua_exports);
+        parsed.module_sites = module_sites::collect_with_lua_exports(root, src, lang, lua_exports);
         parsed.entities = out
             .rows
             .iter()

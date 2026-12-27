@@ -95,7 +95,7 @@ pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
         ));
         return None;
     };
-    collect(unsafe { ts_tree_root_node(tree.0) }, &f.content, lang, None)
+    collect(unsafe { ts_tree_root_node(tree.0) }, &f.content, lang)
 }
 
 // Declaration names and callable arities must use the same function head.
@@ -132,7 +132,12 @@ fn code_sibling(mut node: Node, next: bool) -> Option<Node> {
     }
 }
 
-pub(super) fn collect(
+pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Sites>> {
+    collect_with_lua_exports(root, src, lang, None)
+}
+
+// A fresh Lua parse already computed exports while assigning table owners.
+pub(super) fn collect_with_lua_exports(
     root: Node,
     src: &[u8],
     lang: Language,

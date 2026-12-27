@@ -41,6 +41,25 @@ fn string_key(n: Node, src: &[u8]) -> Option<&[u8]> {
     .then_some(key)
 }
 
+enum BracketKey<'a> {
+    Member(&'a [u8]),
+    Computed,
+    NonMember,
+}
+
+fn bracket_key<'a>(expr: &[Node], src: &'a [u8]) -> BracketKey<'a> {
+    match single(expr) {
+        Some(n) if matches!(n.ty(), b"number" | b"boolean") => BracketKey::NonMember,
+        Some(n) if n.ty() == b"string" => match string_key(n, src) {
+            Some(key) => BracketKey::Member(key),
+            // Escapes may spell an identifier. A plain dotted string cannot.
+            None if n.text(src).contains(&b'\\') => BracketKey::Computed,
+            None => BracketKey::NonMember,
+        },
+        _ => BracketKey::Computed,
+    }
+}
+
 // Members are keyed by declaration end byte. Unlike start lines and names,
 // these distinguish successive bindings and survive Luau head projection.
 // A reference field exports its target without reparenting that function.
@@ -245,19 +264,37 @@ impl<'a> Bindings<'a, '_> {
         let Some(list) = expr.child(b"fieldlist") else {
             return;
         };
+        let mut has_computed_key = false;
         for field in list.children().into_iter().filter(|f| f.ty() == b"field") {
-            let key = field
-                .field(b"name")
-                .and_then(|n| identifier(n, src))
-                .or_else(|| field.field(b"key").and_then(|n| string_key(n, src)));
+            let children = tokens(field);
+            let Some(eq) = children.iter().position(|n| n.ty() == b"=") else {
+                continue; // Positional fields have integer keys.
+            };
+            let key = match &children[..eq] {
+                [id] => identifier(*id, src),
+                [left, expr @ .., right]
+                    if left.ty() == b"field_left_bracket"
+                        && right.ty() == b"field_right_bracket" =>
+                {
+                    match bracket_key(expr, src) {
+                        BracketKey::Member(key) => Some(key),
+                        BracketKey::Computed => {
+                            has_computed_key = true;
+                            None
+                        }
+                        BracketKey::NonMember => None,
+                    }
+                }
+                _ => None,
+            };
             if let Some(key) = key {
-                let children = tokens(field);
-                let value = children
-                    .splitn(2, |n| n.ty() == b"=")
-                    .nth(1)
-                    .and_then(single);
-                self.field(table, name, key, value, src);
+                self.field(table, name, key, single(&children[eq + 1..]), src);
             }
+        }
+        // Constructor assignments have no guaranteed order. Keep declarations
+        // and ownership, but a computed key can replace any named export.
+        if has_computed_key {
+            self.tables[table].members.clear();
         }
     }
 
@@ -284,18 +321,10 @@ impl<'a> Bindings<'a, '_> {
                     let Some((expr, rest)) = bracket_contents(rest) else {
                         return;
                     };
-                    let key = match single(expr) {
-                        Some(n) if matches!(n.ty(), b"number" | b"boolean") => return,
-                        Some(n) if n.ty() == b"string" => {
-                            // Escape sequences may spell an identifier. A plain
-                            // literal like ['x.y'] cannot alias .x.y.
-                            match string_key(n, src) {
-                                Some(key) => Some(key),
-                                None if n.text(src).contains(&b'\\') => None,
-                                None => return,
-                            }
-                        }
-                        _ => None,
+                    let key = match bracket_key(expr, src) {
+                        BracketKey::Member(key) => Some(key),
+                        BracketKey::Computed => None,
+                        BracketKey::NonMember => return,
                     };
                     (key, rest)
                 }

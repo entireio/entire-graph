@@ -1059,6 +1059,47 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_constructor_keys_invalidate_only_possible_exports() {
+        for (field, expected) in [
+            ("[key] = false", None),
+            ("[keys[i]] = nil", None),
+            ("['p' .. 'ing'] = false", None),
+            (r"['pi\110g'] = false", None),
+            ("['ping'] = false", None),
+            ("['other'] = false", Some("M.ping")),
+            ("[('other')] = false", Some("M.ping")),
+            ("[ [=[other]=] ] = false", Some("M.ping")),
+            ("['ping.more'] = false", Some("M.ping")),
+            ("[1] = false", Some("M.ping")),
+            ("[true] = false", Some("M.ping")),
+            ("keys[i]", Some("M.ping")),
+        ] {
+            let source = format!(
+                "local key = 'ping'; local M = {{ ping = function() end, {field} }}; return M"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "ping",
+            &[
+                (
+                    "local function send() end; return { [key] = false, ping = send }",
+                    None,
+                ),
+                (
+                    "local function send() end; local M = { ping = function() end, [key] = false }; \
+                     M.ping = send; return M",
+                    Some("send"),
+                ),
+                (
+                    "local M = { ping = function() end, sub = { [key] = false } }; return M",
+                    Some("M.ping"),
+                ),
+            ],
+        );
+    }
+
+    #[test]
     fn lua_nested_writes_replace_only_matching_exports() {
         for (write, expected) in [
             ("M.sub['ping'] = nil", None),
