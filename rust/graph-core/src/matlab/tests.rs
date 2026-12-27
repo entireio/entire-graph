@@ -1469,3 +1469,17 @@ fn a_long_condition_line_is_walked_once() {
     let took = start.elapsed();
     assert!(took < std::time::Duration::from_secs(10), "{took:?}");
 }
+
+#[test]
+fn accessors_on_one_line_keep_their_own_calls() {
+    let acc = "classdef Acc < handle\n properties (Dependent)\n  X\n end\n methods\n  function v = get.X(obj), v = fetch(); end; function set.X(obj, v), store(v); end\n end\nend\n";
+    let fetch = "function r = fetch()\nr = 1;\nend\n";
+    let store = "function store(v)\nend\n";
+    let got = edges(&[("Acc.m", acc), ("fetch.m", fetch), ("store.m", store)]);
+    assert!(got.contains(&"Acc.get.X CALLS fetch".to_owned()), "{got:?}");
+    assert!(got.contains(&"Acc.set.X CALLS store".to_owned()), "{got:?}");
+    assert!(
+        !got.contains(&"Acc.get.X CALLS store".to_owned()),
+        "{got:?}"
+    );
+}

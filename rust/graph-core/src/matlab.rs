@@ -612,6 +612,19 @@ pub(crate) struct Scan {
     objects: Vec<Option<String>>,
 }
 
+impl DefKind {
+    // The kind its symbol records.
+    fn record_kind(self) -> &'static str {
+        match self {
+            DefKind::Script => "script",
+            DefKind::Function => "function",
+            DefKind::Method { .. } => "method",
+            DefKind::Class => "class",
+            DefKind::Property => "property",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Block {
     Function(usize),
@@ -1505,12 +1518,11 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     let scan = scan(&source);
     let stem = stem(path);
     for d in &scan.defs {
-        let (kind, name) = match d.kind {
-            DefKind::Script => ("script", stem.to_owned()),
-            DefKind::Function => ("function", d.name.clone()),
-            DefKind::Method { .. } => ("method", d.name.clone()),
-            DefKind::Class => ("class", d.name.clone()),
-            DefKind::Property => ("property", d.name.clone()),
+        let kind = d.kind.record_kind();
+        let name = if d.kind == DefKind::Script {
+            stem.to_owned()
+        } else {
+            d.name.clone()
         };
         if name.is_empty() {
             continue;
@@ -1716,21 +1728,28 @@ struct Unit<'a> {
 impl<'a> Unit<'a> {
     fn new(file: &'a File) -> Self {
         let scan = scan(&String::from_utf8_lossy(&file.content));
-        let mut at: HashMap<(usize, &str), usize> = HashMap::new();
+        // A definition's symbol by line, kind and qualified name: `get.X`
+        // and `set.X` on one line are two symbols.
+        let mut at: HashMap<(usize, &str, &str), usize> = HashMap::new();
         for (k, s) in file.symbols.iter().enumerate() {
             let name = if s.kind == "script" {
                 ""
             } else {
-                s.name.as_str()
+                s.qualified_name.as_str()
             };
-            at.entry((s.start_line, name)).or_insert(k);
+            at.entry((s.start_line, s.kind.as_str(), name)).or_insert(k);
         }
         let symbols = scan
             .defs
             .iter()
             .map(|d| {
                 let named = d.kind == DefKind::Script || !d.name.is_empty();
-                at.get(&(d.start, d.last.as_str()))
+                let name = if d.kind == DefKind::Script {
+                    ""
+                } else {
+                    d.name.as_str()
+                };
+                at.get(&(d.start, d.kind.record_kind(), name))
                     .copied()
                     .filter(|_| named)
             })
