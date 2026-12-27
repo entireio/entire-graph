@@ -41,6 +41,9 @@ struct Names {
     header_owners: HashMap<String, HashSet<String>>,
     // Only a member body can see types declared later in the class.
     member_body: Range<usize>,
+    // File-scope static declarations confer linkage only on redeclarations
+    // of the same function. Keep overloads separate from name lookup.
+    internal: HashMap<String, Vec<Option<Parameters>>>,
     values: Vec<Binding>,
 }
 
@@ -288,7 +291,10 @@ impl Names {
                     && v.visible.end == end
                     && matches!(
                         v.scope,
-                        BindingScope::Import(_) | BindingScope::Local | BindingScope::StaticLocal
+                        BindingScope::Import(_)
+                            | BindingScope::Prototype(_)
+                            | BindingScope::Local
+                            | BindingScope::StaticLocal
                     )
                     && v.scope != binding
             }) {
@@ -314,6 +320,15 @@ impl Names {
         }
     }
 
+    fn internal_linkage(&self, name: &str, parameters: Option<&Parameters>) -> bool {
+        self.internal.get(name).is_some_and(|declarations| {
+            declarations.iter().any(|prior| {
+                // An unknown signature cannot prove a distinct overload.
+                prior.is_none() || parameters.is_none() || prior.as_ref() == parameters
+            })
+        })
+    }
+
     fn declare_function(
         &mut self,
         scope: &str,
@@ -323,6 +338,12 @@ impl Names {
         facts: &mut Facts,
     ) {
         let Some(end) = block_end else {
+            if scope.is_empty() && !decl.external {
+                self.internal
+                    .entry(name.clone())
+                    .or_default()
+                    .push(decl.parameters.clone());
+            }
             decl.external &= scope.is_empty();
             facts
                 .prototypes
@@ -339,7 +360,8 @@ impl Names {
         let namespace = enclosing_scopes(scope)
             .find(|s| self.scopes.contains_key(*s) && !facts.fields.contains_key(*s))
             .unwrap_or_default();
-        decl.external &= namespace.is_empty();
+        decl.external &=
+            namespace.is_empty() && !self.internal_linkage(&name, decl.parameters.as_ref());
 
         // Merge into the new entry only. Earlier calls must keep the set of
         // declarations that was visible at their own point of use.
@@ -589,7 +611,7 @@ impl Prototype {
 /// A conservative equality check for pairing a declaration with a
 /// definition. Parameter names and default values can differ. A complex
 /// declarator we cannot compare does not license a match by spelling.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Parameters {
     types: Vec<String>,
     qualifiers: Vec<String>,
@@ -734,7 +756,7 @@ pub(crate) enum Declaration {
 #[derive(Clone, Copy)]
 enum LookupKind<'a> {
     Value,
-    Block(&'a str),
+    Block(&'a BlockBinding),
     Qualifier(Option<&'a HashSet<String>>),
 }
 
@@ -757,7 +779,7 @@ impl Facts {
         let kind = site
             .block
             .as_ref()
-            .map_or(LookupKind::Value, |block| LookupKind::Block(&block.scope));
+            .map_or(LookupKind::Value, LookupKind::Block);
         let (owner, at) = self.lookup_name(
             &site.name,
             start,
@@ -766,14 +788,12 @@ impl Facts {
             kind,
             probe,
         )?;
-        if let Some(block) = site
-            .block
-            .as_ref()
-            .filter(|b| b.scope == owner && at == site.at)
-        {
-            // Other local bindings, including callbacks, supply no direct target.
-            let (namespace, prototype) = self.block_prototypes.get(block.prototype?)?;
-            return Some((namespace, Some(prototype)));
+        if let Some(BlockBinding::Local { scope, prototype }) = &site.block {
+            if scope == owner && at == site.at {
+                // Other locals, including callbacks, supply no direct target.
+                let (namespace, prototype) = self.block_prototypes.get((*prototype)?)?;
+                return Some((namespace, Some(prototype)));
+            }
         }
         let prototype = self
             .prototypes
@@ -791,7 +811,7 @@ impl Facts {
         mut start: &'a str,
         mut at: usize,
         mut qualified: bool,
-        kind: LookupKind<'_>,
+        kind: LookupKind<'a>,
         probe: impl Fn(&'a str, usize) -> Declaration,
     ) -> Option<(&'a str, usize)> {
         let imports = self.imports.get(name).into_iter().flatten();
@@ -891,7 +911,7 @@ impl Facts {
         start: &'a str,
         at: usize,
         qualified: bool,
-        kind: LookupKind<'_>,
+        kind: LookupKind<'a>,
         mut probe: impl FnMut(&'a str) -> Lookup<'a>,
     ) -> Lookup<'a> {
         let mut deferred = HashMap::<_, Vec<_>>::new();
@@ -899,11 +919,24 @@ impl Facts {
         'enclosing: for enclosing in enclosing_scopes(start) {
             // Intervening classes and their bases are nearer than the block.
             // At its boundary the block wins before any namespace imports.
-            if !qualified && matches!(kind, LookupKind::Block(scope) if scope == enclosing) {
-                return Lookup::Found {
-                    origin: enclosing,
-                    imported_at: None,
-                };
+            if !qualified {
+                match kind {
+                    LookupKind::Block(BlockBinding::Local { scope, .. }) if scope == enclosing => {
+                        return Lookup::Found {
+                            origin: enclosing,
+                            imported_at: None,
+                        };
+                    }
+                    LookupKind::Block(BlockBinding::Import(import))
+                        if import.scope == enclosing =>
+                    {
+                        return Lookup::Found {
+                            origin: &import.owner,
+                            imported_at: Some(import.start),
+                        };
+                    }
+                    _ => {}
+                }
             }
             let mut current = enclosing;
             for _ in 0..=self.bases.len() {
@@ -1255,35 +1288,35 @@ fn call(
             let name = text(callee, src);
             // A local in this method wins immediately. An enclosing
             // callback can hide a free function but not a nearer method.
-            let mut imported = None;
             if let Some(value) = visible(name) {
-                match &value.scope {
-                    BindingScope::Import(Some(owner)) => imported = Some(owner.clone()),
+                block = Some(match &value.scope {
+                    BindingScope::Import(Some(owner)) => BlockBinding::Import(UsingDeclaration {
+                        scope: value.declared_in.clone(),
+                        owner: owner.clone(),
+                        start: value.visible.start,
+                    }),
                     _ => {
                         let prototype = match value.scope {
                             BindingScope::Prototype(index) => Some(index),
                             _ if value.declared_in != scope => None,
                             _ => return None,
                         };
-                        block = Some(BlockBinding {
+                        BlockBinding::Local {
                             scope: value.declared_in.clone(),
                             prototype,
-                        });
+                        }
                     }
-                }
-            }
-            if imported.is_none()
-                && block.is_none()
-                && facts
-                    .objc
-                    .binding(name, n.start())
-                    .is_some_and(|(_, param)| {
-                        param || facts.namespace_value("", name, n.start()).is_none()
-                    })
+                });
+            } else if facts
+                .objc
+                .binding(name, n.start())
+                .is_some_and(|(_, param)| {
+                    param || facts.namespace_value("", name, n.start()).is_none()
+                })
             {
                 return None;
             }
-            (callee, imported)
+            (callee, None)
         }
         b"qualified_identifier" => {
             let (name, path) = qualified_name(callee, src)?;
@@ -1492,6 +1525,12 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                             }
                             names.scopes.entry(path.clone()).or_insert(n.start());
                             scope = path.into();
+                        } else if global
+                            && scope.is_empty()
+                            && !has_static_specifier(n, src)
+                            && !names.internal_linkage(&name, facts.parameters.get(&n.start()))
+                        {
+                            facts.exported.insert(n.start());
                         }
                     }
                 }
@@ -1504,8 +1543,6 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                         }
                     }
                     facts.scopes.insert(n.start(), scope.to_string());
-                } else if global && !has_static_specifier(n, src) {
-                    facts.exported.insert(n.start());
                 }
                 global = false;
                 if facts.objc.sends_in(n.start()..end).next().is_some() {

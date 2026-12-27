@@ -81,9 +81,12 @@ pub(crate) struct NamespaceValue {
 }
 
 #[derive(Debug)]
-struct BlockBinding {
-    scope: String,
-    prototype: Option<usize>,
+enum BlockBinding {
+    Local {
+        scope: String,
+        prototype: Option<usize>,
+    },
+    Import(UsingDeclaration),
 }
 
 #[derive(Debug)]

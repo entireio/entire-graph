@@ -2190,6 +2190,51 @@ namespace A { int next() { return 3; } }
 }
 
 #[test]
+fn block_imports_yield_to_members_of_a_nearer_class() {
+    let src = r#"namespace N { int pulse() { return 1; } }
+int run() {
+    using N::pulse;
+    struct L {
+        int pulse() { return 2; }
+        int read() { return pulse(); }
+        int direct() { return N::pulse(); }
+        int again() { using N::pulse; return pulse(); }
+    };
+    L l;
+    return l.read() + pulse();
+}
+int nested() {
+    using N::pulse;
+    struct Base { int pulse() { return 3; } };
+    struct Child : Base { int inherited() { return pulse(); } };
+    struct Empty { int outer() { return pulse(); } };
+    struct Callback { int (*pulse)(); int indirect() { return pulse(); } };
+    return pulse();
+}
+int first() { int pulse(int); using N::pulse; return pulse(2); }
+int last() { using N::pulse; int pulse(int); return pulse(2); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "Child.inherited -> Base.pulse",
+                "Empty.outer -> pulse",
+                "L.again -> pulse",
+                "L.direct -> pulse",
+                "L.read -> L.pulse",
+                "nested -> pulse",
+                "run -> L.read",
+                "run -> pulse",
+            ]
+        );
+        assert_eq!(target_lines(&inv), [1, 1, 1, 1, 1, 5, 6, 15]);
+    }
+}
+
+#[test]
 fn using_declarations_do_not_choose_between_competing_imports() {
     let src = r#"namespace A { int pick(int) { return 1; } }
 namespace B { int pick(double) { return 2; } }
@@ -2420,6 +2465,49 @@ int direct() { ::Sensor s; return s.read() + ::pulse(); }
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
         assert_eq!(calls(&inv), ["direct -> Sensor.read", "run -> read"]);
         assert_eq!(target_lines(&inv), [1, 7]);
+    }
+}
+
+#[test]
+fn static_prototypes_keep_matching_definitions_private() {
+    let src = r#"static int pulse();
+int pulse() { return 1; }
+static int hidden(int);
+extern int hidden(int);
+int hidden(int x) { return x; }
+int local() { return pulse() + hidden(2); }
+int visible();
+int visible() { return 3; }
+static int other(double);
+int other(int);
+int other(int value) { return value; }
+namespace N { static int separate(); }
+int separate() { return 4; }
+"#;
+    let caller = br#"int pulse();
+int hidden(int);
+int visible();
+int other(int);
+int separate();
+int run() { return pulse() + hidden(2) + visible() + other(3) + separate(); }
+"#;
+    for full in [false, true] {
+        let mut inv = inventory(src, false, full);
+        inv.files.push(File {
+            id: "file:caller".into(),
+            path: "Caller.mm".into(),
+            language: "Objective-C++".into(),
+            content: caller.to_vec(),
+            ..Default::default()
+        });
+        inv.files[0].cached = true;
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut expected = vec!["local -> hidden", "local -> pulse"];
+        if full {
+            expected.extend(["run -> other", "run -> separate", "run -> visible"]);
+        }
+        assert_eq!(calls(&inv), expected);
     }
 }
 
