@@ -15,8 +15,8 @@ import (
 // (paths and durations), and whether its parser also reads -flag. A command
 // added to the table without an entry here fails TestValueFlagShapes.
 var valueFlagRules = map[string]struct {
-	freeText, nonEmpty []string
-	singleDash         bool
+	freeText, nonEmpty, switches []string
+	singleDash                   bool
 }{
 	"query": {
 		freeText: []string{"--query", "--verify-prefix", "--verify-prefix-status"},
@@ -34,8 +34,8 @@ var valueFlagRules = map[string]struct {
 	"check-imports":  {nonEmpty: []string{"--repo", "--cache-dir", "--ignore-file", "--include-file"}},
 	"relation-diff":  {nonEmpty: []string{"--file", "--repo", "--cache-dir", "--ignore-file", "--include-file"}},
 	"explain":        {nonEmpty: []string{"--repo", "--input-file", "--cache-dir", "--ignore-file", "--include-file", "--nested-repo"}},
-	"context":        {freeText: []string{"--task"}, nonEmpty: []string{"--repo", "--task-file", "--cache-dir", "--ignore-file", "--include-file", "--nested-repo"}, singleDash: true},
-	"store":          {nonEmpty: []string{"--repo", "--cache-dir", "--ignore-file", "--include-file", "--nested-repo"}, singleDash: true},
+	"context":        {freeText: []string{"--task"}, nonEmpty: []string{"--repo", "--task-file", "--cache-dir", "--ignore-file", "--include-file", "--nested-repo"}, switches: []string{"--submodules"}, singleDash: true},
+	"store":          {nonEmpty: []string{"--repo", "--cache-dir", "--ignore-file", "--include-file", "--nested-repo"}, switches: []string{"--submodules"}, singleDash: true},
 	"snapshot":       {nonEmpty: []string{"--repo", "--output", "--ignore-file", "--include-file", "--cache-dir", "--nested-repo"}},
 	"symbols":        {nonEmpty: []string{"--repo", "--output", "--ignore-file", "--include-file", "--cache-dir", "--nested-repo"}},
 	"edges":          {nonEmpty: []string{"--repo", "--output", "--ignore-file", "--include-file", "--cache-dir", "--nested-repo"}},
@@ -46,10 +46,10 @@ var valueFlagRules = map[string]struct {
 	"risk":           {nonEmpty: []string{"--repo", "--ignore-file", "--include-file"}},
 	"stats":          {nonEmpty: []string{"--repo", "--since", "--sessions-dir", "--transcript", "--cache-dir"}},
 	"statusline":     {nonEmpty: []string{"--cache-dir"}},
-	"setup":          {nonEmpty: []string{"--repo"}, singleDash: true},
-	"agent-guide":    {nonEmpty: []string{"--repo"}, singleDash: true},
+	"setup":          {nonEmpty: []string{"--repo"}, switches: []string{"--strict", "--normal", "--dry-run", "--no-claude-hook", "--statusline", "--no-statusline"}, singleDash: true},
+	"agent-guide":    {nonEmpty: []string{"--repo"}, switches: []string{"--strict", "--normal"}, singleDash: true},
 	"doctor":         {nonEmpty: []string{"--cache-dir", "--repo"}},
-	"cache":          {nonEmpty: []string{"--repo", "--cache-dir", "--older-than"}, singleDash: true},
+	"cache":          {nonEmpty: []string{"--repo", "--cache-dir", "--older-than"}, switches: []string{"--dry-run"}, singleDash: true},
 	"capabilities":   {},
 	"version":        {},
 }
@@ -70,8 +70,8 @@ func TestValueFlagShapes(t *testing.T) {
 			continue
 		}
 		spec, _ := commandArgSpecFor(command)
-		if spec.singleDash != rules.singleDash {
-			t.Errorf("%s: singleDash is %v, want %v", command, spec.singleDash, rules.singleDash)
+		if spec.singleDash != rules.singleDash || !slices.Equal(spec.switches, rules.switches) {
+			t.Errorf("%s: singleDash %v switches %q, want %v %q", command, spec.singleDash, spec.switches, rules.singleDash, rules.switches)
 		}
 		flags := slices.Clone(spec.values)
 		if (spec.json == jsonViaBool || spec.json == jsonAlways) && !containsFlag(flags, "--format") {
@@ -97,13 +97,23 @@ func TestValueFlagShapes(t *testing.T) {
 				if _, err := normalizeCommandArgs(command, []string{flag}); err == nil || err.Error() != requires {
 					t.Errorf("%s %s last: err %v, want %q", command, flag, err, requires)
 				}
-				got, err := normalizeCommandArgs(command, []string{flag, "--other"})
-				if containsFlag(rules.freeText, name) {
-					if err != nil || !slices.Equal(got, []string{flag, "--other"}) {
-						t.Errorf("%s %s --other: got %q, %v; free text takes the next token", command, flag, got, err)
+				// The next flag: any --name, and on a flag.FlagSet command each of its own
+				// flags in the -name and -name=... spellings.
+				nexts := []string{"--other"}
+				if rules.singleDash {
+					for _, own := range append(slices.Clone(flags), rules.switches...) {
+						nexts = append(nexts, own[1:], own[1:]+"=x")
 					}
-				} else if err == nil || err.Error() != requires {
-					t.Errorf("%s %s --other: err %v, want %q", command, flag, err, requires)
+				}
+				for _, next := range nexts {
+					got, err := normalizeCommandArgs(command, []string{flag, next})
+					if containsFlag(rules.freeText, name) {
+						if err != nil || !slices.Equal(got, []string{flag, next}) {
+							t.Errorf("%s %s %s: got %q, %v; free text takes the next token", command, flag, next, got, err)
+						}
+					} else if err == nil || err.Error() != requires {
+						t.Errorf("%s %s %s: err %v, want %q", command, flag, next, err, requires)
+					}
 				}
 				empty := command + " " + flag + " requires a non-empty value"
 				for _, args := range [][]string{{flag + "="}, {flag, ""}} {
@@ -144,6 +154,8 @@ func TestValueFlagKeptShapes(t *testing.T) {
 		// Values that start with one dash.
 		{"setup", []string{"--repo", "-project"}, []string{"--repo", "-project"}},
 		{"cache", []string{"prune", "-repo", "-project"}, []string{"prune", "-repo", "-project"}},
+		{"store", []string{"--repo", "-1"}, []string{"--repo", "-1"}},
+		{"setup", []string{"--repo", "-h"}, []string{"--repo", "-h"}},
 		{"query", []string{"--top-k", "-1"}, []string{"--top-k", "-1"}},
 		{"diff", []string{"--base", "-h"}, []string{"--base", "-h"}},
 		// The "=" form carries any value.
@@ -158,6 +170,27 @@ func TestValueFlagKeptShapes(t *testing.T) {
 			t.Errorf("%s %q: got %q, %v; want %q", tc.command, tc.in, got, err, tc.want)
 		}
 	}
+	// On a flag.FlagSet command a one-dash spelling of its own flag is a flag, and the
+	// error names the subcommand.
+	for _, tc := range []struct {
+		command string
+		in      []string
+		err     string
+	}{
+		{"cache", []string{"prune", "--older-than", "1d", "--repo", "-dry-run"}, "cache prune --repo requires a value; use --repo=<value>"},
+		{"cache", []string{"prune", "-repo", "-dry-run"}, "cache prune -repo requires a value; use -repo=<value>"},
+		{"cache", []string{"prune", "-repo", "-older-than=1d"}, "cache prune -repo requires a value; use -repo=<value>"},
+		{"setup", []string{"-repo", "-dry-run"}, "setup -repo requires a value; use -repo=<value>"},
+		{"setup", []string{"install", "codex", "--repo", "-dry-run"}, "setup install --repo requires a value; use --repo=<value>"},
+		{"agent-guide", []string{"-repo", "-strict"}, "agent-guide -repo requires a value; use -repo=<value>"},
+		{"store", []string{"-repo", "-profile", "full"}, "store -repo requires a value; use -repo=<value>"},
+		{"context", []string{"--repo", "-submodules"}, "context --repo requires a value; use --repo=<value>"},
+		{"cache", []string{"prune", "--repo", "--repo=a"}, "cache prune --repo requires a value; use --repo=<value>"},
+	} {
+		if _, err := normalizeCommandArgs(tc.command, tc.in); err == nil || err.Error() != tc.err {
+			t.Errorf("%s %q: err %v, want %q", tc.command, tc.in, err, tc.err)
+		}
+	}
 	// --assert takes a command line, which starts with a command word, so a flag is not its value.
 	if _, err := normalizeCommandArgs("doctor", []string{"--assert", "--json"}); err == nil || !strings.Contains(err.Error(), "--assert requires a value") {
 		t.Fatalf("doctor --assert --json: %v", err)
@@ -165,45 +198,78 @@ func TestValueFlagKeptShapes(t *testing.T) {
 }
 
 // TestValueFlagTakingAFlagFailsBeforeWork runs the reported command lines: each
-// exits 1 and leaves the cache and the working directory as they were.
+// exits 1 and leaves the cache and the working directory as they were. The
+// control runs at the end show the same cache artifact and output files are
+// removed or written once the command is well formed, so the refusals are what
+// kept them.
 func TestValueFlagTakingAFlagFailsBeforeWork(t *testing.T) {
 	cache := t.TempDir()
-	stale := filepath.Join(cache, "old.tmp")
-	if err := os.WriteFile(stale, []byte("x"), 0o644); err != nil {
+	artifact := filepath.Join(cache, "search", "search-snapshot-v1-1", strings.Repeat("ab", 32)+".json.gz")
+	if err := os.MkdirAll(filepath.Dir(artifact), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(stale, old, old); err != nil {
+	if err := os.WriteFile(artifact, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	old := time.Now().Add(-60 * 24 * time.Hour)
+	if err := os.Chtimes(artifact, old, old); err != nil {
+		t.Fatal(err)
+	}
+	repo := twoCommitRepo(t)
 	work := t.TempDir()
 	t.Chdir(work)
+	opts := func(stdout, stderr *bytes.Buffer) Options {
+		return Options{Stdout: stdout, Stderr: stderr, Version: "test", Env: EntireEnv{PluginDataDir: t.TempDir()}}
+	}
 	for _, args := range [][]string{
 		{"cache", "prune", "--cache-dir", cache, "--older-than", "1d", "--repo", "--dry-run"},
-		{"cache", "prune", "-cache-dir", cache, "-older-than", "1d", "-repo", "--dry-run"},
+		{"cache", "prune", "--cache-dir", cache, "--older-than", "1d", "--repo", "-dry-run"},
+		{"cache", "prune", "-cache-dir", cache, "-older-than", "1d", "-repo", "-dry-run"},
 		{"cache", "prune", "--cache-dir", cache, "--older-than=", "--dry-run"},
-		{"index", "--repo", work, "--report", "--force"},
-		{"symbols", "--repo", work, "--output", "--no-cache"},
-		{"diff", "--repo", work, "--base", "--output=" + filepath.Join(work, "x"), "--head", "HEAD"},
-		{"def", "--symbol", "--repo", "."},
-		{"neighbors", "--symbol", "--repo", "."},
-		{"impact", "--symbol", "--repo", "."},
+		{"index", "--repo", repo, "--report", "--force"},
+		{"symbols", "--repo", repo, "--output", "--no-cache"},
+		{"diff", "--repo", repo, "--base", "--output=" + filepath.Join(work, "x"), "--head", "HEAD"},
+		{"def", "--symbol", "--repo", repo},
+		{"neighbors", "--symbol", "--repo", repo},
+		{"impact", "--symbol", "--repo", repo},
 		{"store", "-repo", "--profile", "full"},
-		{"context", "--task", "x", "-cache-dir", "--repo", "."},
+		{"store", "-repo", "-profile", "full"},
+		{"context", "--task", "x", "-cache-dir", "--repo", repo},
 		{"setup", "-repo", "--dry-run"},
+		{"setup", "-repo", "-dry-run"},
 		{"agent-guide", "-repo", "--strict"},
+		{"agent-guide", "-repo", "-strict"},
 		{"setup", "install", "codex", "-repo", "--dry-run"},
 	} {
 		var stdout, stderr bytes.Buffer
-		err := Run(t.Context(), Options{Stdout: &stdout, Stderr: &stderr, Env: EntireEnv{PluginDataDir: cache}}, args)
+		err := Run(t.Context(), opts(&stdout, &stderr), args)
 		if ExitCode(err) != ExitError || err == nil || !strings.Contains(err.Error(), "requires a") || stdout.Len() != 0 {
 			t.Errorf("%q: exit %d, err %v, stdout %q", args, ExitCode(err), err, stdout.String())
 		}
 	}
-	if _, err := os.Stat(stale); err != nil {
-		t.Fatalf("the cache file was removed: %v", err)
+	if _, err := os.Stat(artifact); err != nil {
+		t.Fatalf("the cache artifact was removed: %v", err)
 	}
 	if entries, err := os.ReadDir(work); err != nil || len(entries) != 0 {
 		t.Fatalf("the working directory gained %v (%v)", entries, err)
+	}
+	// Controls: the well-formed commands remove the artifact and write the files.
+	for _, args := range [][]string{
+		{"cache", "prune", "--cache-dir", cache, "--older-than", "1d"},
+		{"index", "--repo", repo, "--report", "report.json"},
+		{"symbols", "--repo", repo, "--output", "symbols.ndjson"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if err := Run(t.Context(), opts(&stdout, &stderr), args); err != nil {
+			t.Fatalf("control %q: %v\n%s", args, err, stderr.String())
+		}
+	}
+	if _, err := os.Stat(artifact); !os.IsNotExist(err) {
+		t.Fatalf("the control prune kept the artifact: %v", err)
+	}
+	for _, name := range []string{"report.json", "symbols.ndjson"} {
+		if _, err := os.Stat(filepath.Join(work, name)); err != nil {
+			t.Fatalf("the control run wrote no %s: %v", name, err)
+		}
 	}
 }

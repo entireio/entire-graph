@@ -16,6 +16,10 @@ import (
 //     (freeTextValueFlags) take any next token, and a lone "--" is still a
 //     value, so diff --repo -- names a directory called "--". Commands whose
 //     parser is a flag.FlagSet also accept -flag, and the same rule covers it;
+//     for them a next -x or -x=... is refused too when x is one of the
+//     command's own flags (switches included), while -project, -1 and other
+//     one-dash values stay values;
+//   - errors name the subcommand when there is one (cache prune, setup install);
 //   - a path or duration flag (nonEmptyValueFlags) given an empty value is an
 //     error, not "not given";
 //   - a flag that takes one value may be given once; a second occurrence is an
@@ -55,6 +59,11 @@ type commandArgSpec struct {
 	reportBrokenPipe bool
 	// singleDash: the parser is a flag.FlagSet, which also reads -flag for --flag.
 	singleDash bool
+	// switches are a singleDash command's boolean flags: FlagSet reads -switch
+	// as a flag, so a next -switch is not a value either.
+	switches []string
+	// subcommands are the first positional words that errors name with the command.
+	subcommands []string
 }
 
 var (
@@ -182,11 +191,16 @@ var commandArgSpecs = map[string]commandArgSpec{
 		values: []string{"--repo", "--since", "--format", "--sessions-dir", "--transcript", "--cache-dir"},
 		json:   jsonViaFormat,
 	},
-	"statusline":   {values: []string{"--cache-dir"}},
-	"setup":        {values: []string{"--repo"}, singleDash: true},
-	"agent-guide":  {values: []string{"--repo"}, singleDash: true},
+	"statusline": {values: []string{"--cache-dir"}},
+	"setup": {
+		values:      []string{"--repo"},
+		singleDash:  true,
+		switches:    []string{"--strict", "--normal", "--dry-run", "--no-claude-hook", "--statusline", "--no-statusline"},
+		subcommands: []string{"install", "uninstall", "detect"},
+	},
+	"agent-guide":  {values: []string{"--repo"}, singleDash: true, switches: []string{"--strict", "--normal"}},
 	"doctor":       {values: []string{"--assert", "--cache-dir", "--repo"}, repeatable: []string{"--assert"}, json: jsonViaBool},
-	"cache":        {values: []string{"--repo", "--cache-dir", "--older-than", "--format"}, json: jsonViaFormat, singleDash: true},
+	"cache":        {values: []string{"--repo", "--cache-dir", "--older-than", "--format"}, json: jsonViaFormat, singleDash: true, switches: []string{"--dry-run"}, subcommands: []string{"prune"}},
 	"capabilities": {json: jsonViaBool},
 	"version":      {json: jsonViaBool},
 }
@@ -205,6 +219,9 @@ func commandArgSpecFor(command string) (commandArgSpec, bool) {
 	if supportsCheckouts(command) {
 		spec.values = append(slices.Clone(spec.values), "--nested-repo")
 		spec.repeatable = append(slices.Clone(spec.repeatable), "--nested-repo")
+		if spec.singleDash {
+			spec.switches = append(slices.Clone(spec.switches), "--submodules")
+		}
 	}
 	return spec, ok
 }
@@ -218,13 +235,30 @@ func containsFlag(list []string, flag string) bool {
 	return false
 }
 
+// isFlagToken reports whether token is a flag of the command rather than a
+// value: any --name except a lone "--", and for a flag.FlagSet command also
+// -name or -name=... when --name is one of its own flags.
+func isFlagToken(spec commandArgSpec, token string) bool {
+	if token == "--" {
+		return false
+	}
+	if strings.HasPrefix(token, "--") {
+		return true
+	}
+	if !spec.singleDash || len(token) < 2 || token[0] != '-' {
+		return false
+	}
+	name, _, _ := strings.Cut(token[1:], "=")
+	return containsFlag(spec.values, "--"+name) || containsFlag(spec.switches, "--"+name)
+}
+
 // flagValue reads the value of the value flag name at args[index], written as
 // spelling: from value when the flag carried "=", otherwise from the next
 // token. It returns the value and the index of the last token it used.
-func flagValue(command, spelling, name string, args []string, index int, value string, hasValue bool) (string, int, error) {
+func flagValue(spec commandArgSpec, command, spelling, name string, args []string, index int, value string, hasValue bool) (string, int, error) {
 	if !hasValue {
 		// A next token that is a flag is not this flag's value: taking it would drop that flag.
-		if index+1 >= len(args) || (args[index+1] != "--" && strings.HasPrefix(args[index+1], "--") && !containsFlag(freeTextValueFlags, name)) {
+		if index+1 >= len(args) || (isFlagToken(spec, args[index+1]) && !containsFlag(freeTextValueFlags, name)) {
 			return "", index, fmt.Errorf("%s %s requires a value; use %s=<value>", command, spelling, spelling)
 		}
 		index++
@@ -244,6 +278,10 @@ func normalizeCommandArgs(command string, args []string) ([]string, error) {
 	if !ok {
 		return args, nil
 	}
+	if len(args) > 0 && slices.Contains(spec.subcommands, args[0]) {
+		// Errors name the subcommand: "cache prune --repo requires a value".
+		command += " " + args[0]
+	}
 	out := make([]string, 0, len(args)+2)
 	// tail is the "--" terminator and everything after it, kept verbatim.
 	var tail []string
@@ -259,7 +297,7 @@ func normalizeCommandArgs(command string, args []string) ([]string, error) {
 		if !strings.HasPrefix(arg, "--") {
 			if spelling, value, hasValue := strings.Cut(arg, "="); spec.singleDash && len(spelling) > 1 && spelling[0] == '-' && containsFlag(spec.values, "-"+spelling) {
 				// The flag.FlagSet parser reads -flag itself; check its value and pass it on as written.
-				_, next, err := flagValue(command, spelling, "-"+spelling, args, index, value, hasValue)
+				_, next, err := flagValue(spec, command, spelling, "-"+spelling, args, index, value, hasValue)
 				if err != nil {
 					return nil, err
 				}
@@ -286,7 +324,7 @@ func normalizeCommandArgs(command string, args []string) ([]string, error) {
 			}
 			seen[name] = true
 			var err error
-			if value, index, err = flagValue(command, name, name, args, index, value, hasValue); err != nil {
+			if value, index, err = flagValue(spec, command, name, name, args, index, value, hasValue); err != nil {
 				return nil, err
 			}
 			if name == "--format" {

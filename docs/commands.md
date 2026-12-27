@@ -21,7 +21,7 @@ positional arguments. A flag that takes one value may be given once; only
 flags documented as repeatable, such as `--ignore-file`, may repeat.
 Written without `=`, a value flag never takes a next token that starts with
 `--` as its value: `cache prune --repo --dry-run` fails with
-`cache --repo requires a value; use --repo=<value>` and exit 1 before the
+`cache prune --repo requires a value; use --repo=<value>` and exit 1 before the
 command does anything, as does a value flag given last. Use the `=` form for a value
 that starts with `--`. Free-text flags (`--query`, `--task`,
 `--verify-prefix`, `--verify-prefix-status`) take any next token; `doctor
@@ -30,7 +30,9 @@ with a command word. A lone `--`
 is still a value (`diff --repo --` names a directory called `--`), and values
 that start with one dash, such as `-` for standard input or a negative
 number, are kept. `cache prune`, `store`, `context`, `setup`, `agent-guide`
-and `setup install` also accept `-flag`, under the same rule. A path or
+and `setup install` also accept `-flag`, under the same rule, and there a
+next `-x` or `-x=...` is refused too when `x` is one of the command's own
+flags, such as `cache prune --repo -dry-run`. A path or
 duration flag such as `--repo`, `--cache-dir`, `--output`, `--report`,
 `--since` or `--older-than` refuses an empty value (`--repo=`) with
 `<command> --repo requires a non-empty value` instead of reading it as not

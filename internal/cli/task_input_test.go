@@ -374,7 +374,8 @@ func TestTaskInputValidation(t *testing.T) {
 			want string
 		}{
 			{[]string{cmd, flag}, strings.TrimPrefix(flag, "--")},
-			{[]string{cmd, flag + "="}, "requires a path"},
+			// An empty path is refused before the command runs, as every empty path value is.
+			{[]string{cmd, flag + "="}, flag + " requires a non-empty value"},
 			{[]string{cmd, flag, "-", flag, "-"}, "more than once"},
 			{[]string{cmd, flag, "-"}, "stdin"},
 		} {
