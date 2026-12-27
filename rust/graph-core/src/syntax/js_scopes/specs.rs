@@ -35,23 +35,36 @@ pub(crate) fn exported_variables(file: &super::File, timeout_us: Option<u64>) ->
     out
 }
 
-// Match sem.IsConventionalTestPath for JS, TS and Vue endpoints.
-pub(crate) fn spec_path(path: &str) -> bool {
-    let mut parts = path.rsplit('/');
-    let base = parts.next().unwrap_or("");
+/// Whether `path` is a conventional test file: the engine's one copy of the
+/// rule `IsConventionalTestPath` applies in the host, for the spec passes
+/// and for test links alike.
+pub(crate) fn test_path(path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let Some((base, dirs)) = parts.split_last() else {
+        return false;
+    };
+    if dirs.iter().any(|d| {
+        matches!(
+            d.to_ascii_lowercase().as_str(),
+            "test" | "tests" | "__tests__" | "spec" | "specs" | "testdata"
+        )
+    }) {
+        return true;
+    }
     let lower = base.to_ascii_lowercase();
-    let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem);
-    lower.contains(".spec.")
-        || lower.contains(".test.")
-        || ["Test", "Tests", "TestCase"]
-            .iter()
-            .any(|suffix| stem.ends_with(suffix))
-        || parts.any(|p| {
-            matches!(
-                p.to_ascii_lowercase().as_str(),
-                "tests" | "test" | "spec" | "specs" | "__tests__" | "testdata"
-            )
-        })
+    if lower.contains(".test.") || lower.contains(".spec.") {
+        return true;
+    }
+    if ["_test.go", "_test.py", "_spec.rb", "_test.rs", "_tests.rs"]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+        || lower.starts_with("test_") && lower.ends_with(".py")
+        || matches!(lower.as_str(), "test.rs" | "tests.rs")
+    {
+        return true;
+    }
+    let stem = base.rsplit_once('.').map_or(*base, |(stem, _)| stem);
+    stem.ends_with("Test") || stem.ends_with("Tests") || stem.ends_with("TestCase")
 }
 
 // Comments are named tree-sitter children, but occupy no argument,

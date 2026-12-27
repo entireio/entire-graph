@@ -1,0 +1,27 @@
+fixture-archive v1
+file "billing.ml" 395
+module Invoice = struct
+  let subtotal lines = List.fold_left ( +. ) 0. lines
+  let total lines = subtotal lines *. 1.05
+end
+
+module Archive = struct
+  let subtotal lines = List.length lines
+end
+
+module Ledger = struct
+  module Section = struct
+    let normalize n = n + 1
+    let amount n = normalize n
+    let rec even n = n = 0 || odd (n - 1)
+    and odd n = n <> 0 && even (n - 1)
+  end
+end
+
+file "control.py" 89
+def subtotal(lines):
+    return sum(lines)
+
+
+def total(lines):
+    return subtotal(lines)

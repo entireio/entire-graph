@@ -1,0 +1,199 @@
+fixture-archive v1
+file "A.java" 176
+class A {
+    int fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); }
+    int plain(int n) { return n + 1; }
+    void over(int n) { over("x"); }
+    void over(String s) { }
+}
+
+file "B.java" 137
+class B {
+    int fact(int n) {
+        return n <= 1 ? 1 : n * fact(n - 1);
+    }
+
+    int plain(int n) {
+        return n + 1;
+    }
+}
+
+file "a.c" 92
+int fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); }
+int plain(int n) { return n + 1; }
+
+file "b.c" 101
+int fact(int n)
+{
+    return n <= 1 ? 1 : n * fact(n - 1);
+}
+
+int plain(int n)
+{
+    return n + 1;
+}
+
+file "a.go" 132
+package main
+
+func fib(n int) int {
+	if n < 2 {
+		return n
+	}
+	return fib(n-1) + fib(n-2)
+}
+
+func plain(n int) int { return n + 1 }
+
+file "a.js" 154
+function walk(node) {
+  for (const c of node.children) walk(c);
+}
+function plain(x) {
+  return x + 1;
+}
+const arrow = (n) => (n <= 0 ? 0 : arrow(n - 1));
+
+file "a.py" 262
+def fact(n):
+    return 1 if n <= 1 else n * fact(n - 1)
+
+def plain(n):
+    return n + 1
+
+def shadowed(shadowed):
+    return shadowed(1)
+
+def is_even(n):
+    return True if n == 0 else is_odd(n - 1)
+
+def is_odd(n):
+    return False if n == 0 else is_even(n - 1)
+
+file "b.py" 142
+class Tree:
+    def walk(self):
+        walk()
+
+
+def walk():
+    return 0
+
+
+def outer():
+    def outer():
+        return 1
+    return outer()
+
+file "a.rb" 73
+def fact(n)
+  n <= 1 ? 1 : n * fact(n - 1)
+end
+
+def plain(n)
+  n + 1
+end
+
+file "a.rs" 108
+fn depth(n: u32) -> u32 {
+    if n == 0 { 0 } else { 1 + depth(n - 1) }
+}
+fn plain(n: u32) -> u32 { n + 1 }
+
+file "a.ts" 164
+export function count(xs: number[]): number {
+  return xs.length === 0 ? 0 : 1 + count(xs.slice(1));
+}
+export function plain(x: number): number {
+  return x + 1;
+}
+
+file "b.kt" 123
+fun countdown(n: Int): Int {
+    return if (n <= 0) 0 else countdown(n - 1)
+}
+
+fun plain(n: Int): Int {
+    return n + 1
+}
+
+file "q.rs" 88
+fn read(p: &str) -> String {
+    std::fs::read_to_string(p).unwrap();
+    fs::read(p)
+}
+
+file "q.cpp" 94
+void sort(int* a, int n)
+{
+    std::sort(a, a + n);
+}
+
+void Node::run()
+{
+    Other::run();
+}
+
+file "q.c" 64
+int write(struct s *sys, int fd)
+{
+    return sys->write(fd);
+}
+
+file "q.js" 185
+function log(x) {
+  const log = console.log;
+  log(x);
+}
+function tick() {
+  setTimeout(tick, 1000);
+}
+function outer() {
+  function inner() {
+    return outer();
+  }
+  return inner;
+}
+
+file "q.rb" 34
+def load(p)
+  Kernel::load(p)
+end
+
+file "q.php" 64
+<?php
+function save($o) {
+    $o->save();
+    Repo::save($o);
+}
+
+file "c.go" 148
+package main
+
+func other() int { return 0 }
+
+func rebind() int {
+	rebind := other
+	return rebind()
+}
+
+func onego(n int) int { return onego(n - 1) }
+
+file "c.py" 46
+def one(n): return 1 if n < 1 else one(n - 1)
+
+file "m.cpp" 84
+struct Node {
+    void run();
+    void run(int n);
+};
+
+void Node::run() { run(0); }
+
+file "t.rs" 79
+fn typed<T>(n: usize) {
+    if n > 0 {
+        typed::<Vec<T>>(n - 1);
+    }
+}
+

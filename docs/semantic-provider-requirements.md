@@ -105,7 +105,8 @@ profile never silently drops a relation family.
   with only the first evidence item, of kind `test_scope` or `test_support`
   (see [Rust tests](language-support.md#rust-tests)), so consumers can tell it
   from production code. The header still lists `TESTS` among the skipped
-  families, since the family itself is not computed.
+  families, since the family itself is not computed. A recursive self-call
+  likewise keeps its first evidence item, of kind `recursive` (see `CALLS`).
   **Speed/throughput claims belong to `fast`.**
 - `syntax-only` — file/symbol inventory and structure (`DEFINES`, `CONTAINS`)
   only, plus warnings, partial failures, and freshness metadata. No relation
@@ -330,6 +331,61 @@ Relation vocabulary:
 - `IMPORTS`
 - `CALLS` — includes JSX and TSX renders from the enclosing symbol to the
   component declaration. `render_site` evidence identifies the opening tag.
+  Direct recursion is an edge. A function that calls itself gets one `CALLS`
+  edge from itself to itself, marked as recursive. A self-call is a real
+  dependency: changing the function's contract changes its own call. The
+  mark is a first evidence item of kind `recursive` (kept in every profile
+  that emits the edge; C emits it in the full profile only)
+  and the reason `direct recursion: call expression resolved to the caller
+  itself`; the edge is `exact` at confidence 0.92, like any same-file call.
+  A component that renders itself (a JSX, Svelte or Astro tag naming the
+  enclosing component) carries the same mark first, ahead of its
+  `render_site` evidence. A consumer that reads relations without evidence
+  (the store's `brain_relations_v1` and `brain_reverse_relations_v1` views)
+  identifies the edge by a call type with `from_id = to_id`, which the mark
+  always accompanies.
+  The engine emits it only where the call can bind to nothing else: the
+  call lies in the body, below the line of the declaration's name and
+  outside any declaration nested in the function, it is a call (not a
+  callback argument) without a qualifier (`a::f`, `a->f`, `a.f`), the
+  function is the only declaration of that name in its file, and no import,
+  parameter or nested scope shadows the name (the name appears in the
+  header only once, so a C function pointer parameter `int f(int (*f)(int))`
+  counts too), a Python module uses the name
+  nowhere other than as a callee (`f = g` or `f = deco(f)` anywhere in the
+  file leaves the call undecided), a C function is not in a header (a C++
+  overload declared there without a body could take the call), and the
+  body uses the name only in calls (a local binding such as `f := other`, an assignment or a
+  value reference leaves the call undecided). The body starts where the
+  syntax tree's body node starts, so a one-line body qualifies. Only a
+  function of C, Go, Python or Rust qualifies, languages in which no
+  same-named declaration elsewhere can take a bare call. A method gets no
+  edge (a bare call can bind to an overload its class inherits, and
+  `this.f()` or `self.f()` can reach an override), nor does a C++ member
+  defined out of line or a function of a language that overloads or
+  redefines functions (C++, Kotlin, Swift, Scala, Ruby and the others). C emits the edge in the full profile only, the only
+  one that scans C calls. JavaScript and TypeScript get none: a function
+  declaration can be reassigned anywhere in its scope. F#, OCaml, Haskell,
+  Erlang, Julia, PHP and Elixir get none: their own resolvers record no
+  local bindings to tell a self-call from a shadowing one. That
+  edge never counts as a caller or a dependent. `impact`, `risk` and
+  `neighbors` report the same counts as without it, and a recursive function
+  with no other caller still reports that it has none. A single-function
+  cycle is never reported as a cycle, and search ranking ignores the edge.
+  The edge is listed by `edges`, `snapshot` and the other relation streams;
+  `context` spends none of its relation slots on it.
+  Mutual recursion stays two ordinary edges and counts as usual.
+
+  | Language | Direct recursion |
+  |---|---|
+  | C | edge for a free function outside headers, full profile only (the fast profile scans no C calls) |
+  | Go, Python, Rust | edge for a free function |
+  | JSX, Svelte, Astro, Vue components | edge for a component rendering itself |
+  | JavaScript, TypeScript | no edge, because a function declaration can be reassigned anywhere in its scope and the scopes do not record a shadowing `const` |
+  | Methods in every language | no edge, because a bare or `this`/`self` call can reach an inherited overload or an override |
+  | C++, C#, Java, Kotlin, Swift, Scala, Dart, Ruby | no edge, because the language overloads or redefines functions and the resolver cannot see every binding of the name |
+  | F#, OCaml, Haskell, Erlang, Julia, PHP, Elixir | no edge, because their resolvers record no local bindings to tell a self-call from a shadowing one |
+  | Every other language | no edge, because the resolver cannot be certain the call binds to the caller |
 - `CONSTRUCTS` — a call expression or a [Go composite literal](language-support.md#go-composite-literals)
   constructs a known type.
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.
@@ -443,6 +499,42 @@ Relation vocabulary:
   that static route has a local handler/boundary in the snapshot, the provider
   also emits a direct pattern-resolved `CALLS` edge from the client symbol to
   that handler/boundary symbol.
+  A desktop bridge call is the same kind of crossing without a path: in the
+  full profile, a JavaScript or TypeScript `invoke("name", ...)` gets an
+  `exact` `CALLS` edge (confidence 0.9, evidence `desktop_command_match`
+  naming the command) to the Rust function marked `#[tauri::command]` (or a
+  bare `#[command]` after `use tauri::command;`) whose name is `name`. A
+  `rename = "other"` argument gives the command the literal name `other`.
+  The engine reads both ends from the syntax tree and binds only when the
+  name is a plain string literal, `invoke` is imported by name from
+  `@tauri-apps/api/core` (or `@tauri-apps/api/tauri`) and written nowhere
+  else in the file but as the callee, and exactly one command function of
+  that name exists in the repository. A computed name or rename, a name two
+  commands share, and an `invoke` imported from anywhere else bind nothing;
+  nor does a command of a crate whose code (not a comment or a string)
+  names the plugin builder, since a plugin serves its commands under its own
+  prefix. A call is the innermost function's whose source bytes hold it, or
+  the file's own when it lies outside every function.
+
+  In the full profile, JavaScript and TypeScript `fetch(url[, init])` and
+  `axios.<verb>(url)` calls are also read from the parse tree, and the pass
+  only adds edges (evidence kind `frontend_route_match`), never changing
+  the shared-endpoint join above or repeating a pair it already relates.
+  It adds one only when the client is certain (a `fetch` the file does not
+  bind, or `axios` default-imported from the client package in a file that
+  writes no `baseURL`, `defaults` or `create`), the method is the init
+  object's plain literal `method: "X"` property or absent (GET; a getter, a method or a computed key gives none), the `fetch` init (its second argument) and the `axios` config (second for get and delete, third for post, put and patch; the body before it may be anything) are object literals written in place with plain keys only, no config key being `baseURL`, `url`, `params` or `transformRequest`, no argument follows them and none is a spread, a request outside every function being the file's own, as other module-level calls are, the path is literal apart from
+  at most one interpolated segment, a name in it is a `const` string
+  declared once in the same file, and exactly one route in the repository
+  may serve that method and path: every route any scan found counts,
+  literal or parameterised, with or without a known method, and a literal
+  route segment counts as one an interpolated segment may name. The route
+  must be registered on a file-level `const` initialised by `express()`
+  with a plain handler name, declared without `export`; an app named
+  anywhere but as its declaration or the receiver of a called member
+  (passed to `use`, exported, handed on), and every
+  route of a file with a `use` that takes a path prefix, give none. A URL
+  naming a host gives none.
 - `EMITS` / `LISTENS_ON` — pub/sub and event-emitter calls
   (`emit`/`publish`/`dispatch` and `on`/`subscribe`/`addEventListener`). Emitter
   and listener of the same name share an `external:channel:<name>` node. In Vue
@@ -504,6 +596,35 @@ Relation vocabulary:
     and named callbacks. The provider emits one `import_resolved` edge per
     spec file and resolved subject. The `test_call` evidence points to the
     line where the callback exercises the imported subject.
+  - With `test_import_call` evidence (full profile), `from_id` identifies a
+    test function or method in a conventional test file: one named like a
+    test, or one a test marker makes a test whatever its name (an annotation
+    `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or
+    `@TestTemplate` on a Java or Kotlin method; an attribute `Test`,
+    `TestMethod`, `DataTestMethod`, `Fact`, `Theory`, `TestCase` or
+    `TestCaseSource` on a C# method, with or without the `Attribute`
+    suffix; a test attribute on a Rust function, `#[test]` or a runtime's
+    `#[...::test]`, `#[rstest]`, `#[test_case]`; a decorator `istest` or
+    `test` on a Python function), each matched by the last segment of its
+    name. `to_id` is a
+    symbol of a file that is not a test file. The test calls it through an
+    import the engine resolved (an `import_resolved` call), or a Go test
+    calls it in its own package (a `package` call), either itself (detail
+    `direct`) or through a helper of its own file that it calls (detail
+    `helper`); the relation takes the call's resolution. Names need not match. Only resolved calls count: a name
+    in a string or a comment, or a call resolved by name only, links nothing.
+    The call's own evidence follows. A pair the naming convention already
+    relates keeps its `test_name` relation unchanged. A test file is one the
+    host's conventional test-path rule names; the engine keeps one copy of
+    that rule for these links and the spec passes.
+  - With `test_name` evidence, a name links a test only to code of its own
+    language family (C, C++, Objective-C and CUDA; the JVM languages;
+    the .NET languages; JavaScript, TypeScript and the component formats),
+    to native C, C++ or CUDA code (a harness of any language can exercise it
+    through an extension or a binary), or to code its file imports under
+    that name. It never links a test to a same-named symbol of any other
+    language: a Python test is not linked to a Go or Swift function, nor a
+    C test to a Go, Python or Swift one.
 - `SIMILAR_TO` — near-duplicate symbol bodies, found by MinHash+LSH over
   normalized function/method bodies. Tiny bodies are suppressed and only pairs
   above an estimated-Jaccard threshold are emitted, with the estimate as

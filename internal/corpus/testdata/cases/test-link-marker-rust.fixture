@@ -1,0 +1,38 @@
+fixture-archive v1
+file "src/lib.rs" 40
+pub mod ops;
+#[cfg(test)]
+mod ops_test;
+
+file "src/ops.rs" 82
+pub fn add(a: u32, b: u32) -> u32 {
+    a + b
+}
+
+pub fn unused() -> u32 {
+    0
+}
+
+file "src/ops_test.rs" 341
+use crate::ops::{add, unused};
+
+#[test]
+fn sums_two_numbers() {
+    assert_eq!(add(1, 2), 3);
+}
+
+#[tokio::test]
+async fn sums_in_a_runtime() {
+    assert_eq!(add(2, 2), 4);
+}
+
+#[test]
+fn mentions_only() {
+    // unused() is imported but only named here and in a string.
+    let _ = "unused()";
+}
+
+fn doubled(a: u32) -> u32 {
+    add(a, a)
+}
+

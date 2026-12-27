@@ -2073,10 +2073,15 @@ func (http *Server) ready(w http.ResponseWriter, r *http.Request) {}
 		repo := t.TempDir()
 		writeFile(t, repo, "mux.go", `package app
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
 
 func pingMux(w http.ResponseWriter, r *http.Request) {}
 func pingHandler(w http.ResponseWriter, r *http.Request) {}
+func pingChi(w http.ResponseWriter, r *http.Request) {}
 
 func newMux() *http.ServeMux {
 	m := http.NewServeMux()
@@ -2088,6 +2093,12 @@ func newMuxHandler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("/ping2", pingHandler)
 	return m
+}
+
+func newChi() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/chi", pingChi)
+	return r
 }
 `)
 		writeFile(t, repo, "main.go", `package app
@@ -2102,6 +2113,7 @@ func main() {
 	root := chi.NewRouter()
 	root.Mount("/api", newMux())
 	root.Mount("/v2", newMuxHandler())
+	root.Mount("/ok", newChi())
 	http.ListenAndServe(":8080", root)
 }
 `)
@@ -2113,6 +2125,67 @@ func main() {
 			if hasAnyRoute(snapshot, forbidden) {
 				t.Fatalf("Chi mount composed invalid ServeMux prefix %s (routes: %v)", forbidden, routeRelationKeys(snapshot))
 			}
+		}
+		if _, ok := findHandlesRoute(snapshot, "pingChi", "/ok/chi"); !ok {
+			t.Fatalf("control missing /ok/chi from cross-file chi factory mount (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("pkg_var_address_taken_in_var_initializer", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "paths.go", `package app
+
+var prefix = "/old"
+var prefixPtr = &prefix
+
+func init() {
+	*prefixPtr = dynamicPrefix()
+}
+
+func dynamicPrefix() string { return "/dyn" }
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func h(c *gin.Context) {}
+
+func register(r *gin.Engine) {
+	g := r.Group(prefix)
+	g.GET("/x", h)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/old/x") {
+			t.Fatalf("address-taken package var emitted stale /old/x (routes: %v)", routeRelationKeys(snapshot))
+		}
+
+		// Positive control: without taking &prefix, /old/x is emitted.
+		ctrlRepo := t.TempDir()
+		writeFile(t, ctrlRepo, "paths.go", `package app
+
+var prefix = "/old"
+`)
+		writeFile(t, ctrlRepo, "routes.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func h(c *gin.Context) {}
+
+func register(r *gin.Engine) {
+	g := r.Group(prefix)
+	g.GET("/x", h)
+}
+`)
+		ctrlSnap, err := BuildProviderSnapshot(t.Context(), ctrlRepo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(ctrlSnap, "h", "/old/x"); !ok {
+			t.Fatalf("control missing /old/x (routes: %v)", routeRelationKeys(ctrlSnap))
 		}
 	})
 

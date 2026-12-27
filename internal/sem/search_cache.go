@@ -156,6 +156,9 @@ type cachedSearchSnapshot struct {
 	// derivation reruns that resolution over cached symbols. Without it a cache
 	// hit would downgrade an overloaded call that a cold run resolves exactly.
 	BodylessSymbolIDs []string `json:"bodyless_symbol_ids,omitempty"`
+	// TestMarkerSymbolIDs carries SymbolRecord.testMarker, so the companion
+	// links a marked test reused from a cache as it links a parsed one.
+	TestMarkerSymbolIDs []string `json:"test_marker_symbol_ids,omitempty"`
 	// SymbolNameLines carries SymbolRecord.nameLine, the parser's line for each symbol's name
 	// token, which search copies to SearchResult.SymbolNameLine. Without it a warm cache would
 	// answer with the text heuristic where a cold run anchors on the parse tree.
@@ -1178,6 +1181,9 @@ func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
 	if symbol.Local {
 		cache.LocalSymbolIDs = append(cache.LocalSymbolIDs, symbol.ID)
 	}
+	if symbol.testMarker {
+		cache.TestMarkerSymbolIDs = append(cache.TestMarkerSymbolIDs, symbol.ID)
+	}
 	if symbol.bodyless {
 		cache.BodylessSymbolIDs = append(cache.BodylessSymbolIDs, symbol.ID)
 	}
@@ -1243,6 +1249,10 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 		cache.Snapshot.Files[index].Generated = generated[cache.Snapshot.Files[index].ID]
 	}
 
+	testMarkerIDs := make(map[string]bool, len(cache.TestMarkerSymbolIDs))
+	for _, id := range cache.TestMarkerSymbolIDs {
+		testMarkerIDs[id] = true
+	}
 	localIDs := make(map[string]bool, len(cache.LocalSymbolIDs))
 	for _, id := range cache.LocalSymbolIDs {
 		localIDs[id] = true
@@ -1261,6 +1271,7 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 			symbol.cLinkage, symbol.cPlusPlusOwners, symbol.cPlusPlusDefinitionName = cpp.Linkage, cpp.Owners, cpp.Definition
 		}
 		symbol.Local = localIDs[symbol.ID]
+		symbol.testMarker = testMarkerIDs[symbol.ID]
 		symbol.bodyless = bodylessIDs[symbol.ID]
 		symbol.nameLine = cache.SymbolNameLines[symbol.ID]
 		symbol.declarationLine = cache.SymbolDeclarationLines[symbol.ID]

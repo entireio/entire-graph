@@ -24,19 +24,33 @@ pub(in crate::syntax) fn opened_scope(n: Node) -> Option<Range<usize>> {
 /// binds in `e2`, a `let rec` group in the whole expression, a parameter in
 /// the body, a match or `try` case in that case, a `for` variable in the
 /// loop body. A `let` of the file or of a structure binds from the end of
-/// the item to the end of the structure; its value names are symbols, not
-/// local values, as is the first member of a recursive group there.
+/// the item to the end of the structure. Private structures bind every
+/// value locally, including every member of a recursive group.
+/// Report the spans of split groups to the module resolver.
 /// `parent` gives the node's parent, asked only for a binding form.
 pub(in crate::syntax) fn patterns(
     node: Node,
     parent: impl Fn() -> Option<Node>,
     children: &[Node],
+    src: &[u8],
+    mut group: impl FnMut(usize, Range<usize>),
 ) -> Vec<(Node, Range<usize>, bool)> {
     let mut out = Vec::new();
     match node.ty() {
         b"value_definition" => {
             let parent = parent();
-            let local = parent.filter(|p| p.ty() == b"let_expression");
+            let local = match parent.and_then(|p| ocaml_modules::structure_item(node, p, src)) {
+                Some(ocaml_modules::StructureItem::Private) => parent,
+                Some(ocaml_modules::StructureItem::Group(members)) => {
+                    for member in members {
+                        group(member.keyword.start(), node.start()..node.end());
+                    }
+                    // These simple names all have symbols. None is a local
+                    // value or a pattern binding a first-class module.
+                    return out;
+                }
+                None => parent.filter(|p| p.ty() == b"let_expression"),
+            };
             let recursive = node.all_children().iter().any(|n| n.ty() == b"rec");
             let scope = match (local, recursive) {
                 (Some(local), false) => node.end()..local.end(),
@@ -49,6 +63,37 @@ pub(in crate::syntax) fn patterns(
                 if let Some(pattern) = binding.field(b"pattern") {
                     let values = local.is_some() || recursive && i > 0;
                     out.push((pattern, scope.clone(), values));
+                }
+            }
+        }
+        b"structure" if ocaml_modules::structure_owner(node).is_none() => {
+            // The group itself is covered above. In a file-level include
+            // or open, an unsplit `and` hides an outer function after the
+            // group, until the next declaration with its own symbol. Walk
+            // backwards once so each group need not scan all later items.
+            let mut next = std::collections::HashMap::new();
+            for item in children
+                .iter()
+                .rev()
+                .filter(|n| n.ty() == b"value_definition")
+            {
+                let recursive = item.all_children().iter().any(|n| n.ty() == b"rec");
+                let bindings = item.children();
+                let bindings = bindings.iter().filter(|b| b.ty() == b"let_binding");
+                for (i, binding) in bindings.enumerate() {
+                    let Some(name) = binding
+                        .field(b"pattern")
+                        .filter(|p| p.ty() == b"value_name")
+                    else {
+                        continue;
+                    };
+                    if i == 0 {
+                        let start = if recursive { item.start() } else { item.end() };
+                        next.insert(name.text(src), start);
+                    } else if recursive {
+                        let end = next.get(name.text(src)).copied().unwrap_or(node.end());
+                        out.push((name, item.end()..end, true));
+                    }
                 }
             }
         }
@@ -123,7 +168,7 @@ pub(super) fn exclude<'a>(
     if let Some(scope) = opened_scope(node) {
         bindings.push((b"", scope.start, scope.end));
     }
-    for (pattern, scope, values) in patterns(node, || node.parent(), children) {
+    for (pattern, scope, values) in patterns(node, || node.parent(), children, src, |_, _| {}) {
         if values {
             bind(pattern, src, scope, bindings);
         }

@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=45 relations=75 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=44 relations=73 partial_failures=0 completeness=ok
 languages OCaml=semantic Python=semantic
 file "cross.ml" OCaml
 file "geo.ml" OCaml
@@ -40,7 +40,6 @@ symbol OCaml:shapes.ml:module:S 17-17 "module S = Square"
 symbol OCaml:shapes.ml:module:Make 21-23 "module Make (X : BASE) = struct let scale n = n * X.base end"
 symbol OCaml:shapes.ml:method:Make.scale 22-22 "let scale n = n * X.base" qualified "Make.scale" in OCaml:shapes.ml:module:Make
 symbol OCaml:shapes.ml:module:Ten 25-25 "module Ten = Make (struct let base = 10 end)"
-symbol OCaml:shapes.ml:method:Ten.base 25-25 "let base = 10" qualified "Ten.base" in OCaml:shapes.ml:module:Ten
 symbol OCaml:shapes.ml:module:Names 27-27 "module Names = Set.Make (String)"
 symbol OCaml:shapes.ml:function:run 29-29 "let run () = Square.make 1"
 symbol OCaml:shapes.ml:function:both 30-30 "let both () = Circle.make 2"
@@ -78,7 +77,6 @@ CONTAINS OCaml:shapes.ml:module:Outer -> OCaml:shapes.ml:method:Outer.build exac
 CONTAINS OCaml:shapes.ml:module:Outer -> OCaml:shapes.ml:module:Inner exact 1 file/symbol
 CONTAINS OCaml:shapes.ml:module:Square -> OCaml:shapes.ml:method:Square.area exact 1 file/symbol
 CONTAINS OCaml:shapes.ml:module:Square -> OCaml:shapes.ml:method:Square.make exact 1 file/symbol
-CONTAINS OCaml:shapes.ml:module:Ten -> OCaml:shapes.ml:method:Ten.base exact 1 file/symbol
 CONTAINS Python:shapes.py:class:Circle -> Python:shapes.py:method:Circle.make exact 1 file/symbol
 CONTAINS Python:shapes.py:class:Square -> Python:shapes.py:method:Square.make exact 1 file/symbol
 DEFINES file:cross.ml -> OCaml:cross.ml:function:square exact 1 file/symbol
@@ -112,7 +110,6 @@ DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Make.scale exact 1 file/symbol
 DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Outer.build exact 1 file/symbol
 DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Square.area exact 1 file/symbol
 DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Square.make exact 1 file/symbol
-DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Ten.base exact 1 file/symbol
 DEFINES file:shapes.ml -> OCaml:shapes.ml:module:Circle exact 1 file/symbol
 DEFINES file:shapes.ml -> OCaml:shapes.ml:module:Inner exact 1 file/symbol
 DEFINES file:shapes.ml -> OCaml:shapes.ml:module:Make exact 1 file/symbol
@@ -128,4 +125,4 @@ DEFINES file:shapes.py -> Python:shapes.py:method:Circle.make exact 1 file/symbo
 DEFINES file:shapes.py -> Python:shapes.py:method:Square.make exact 1 file/symbol
 IMPORTS file:opened.ml -> external:import:Circle name_only 0.8 external/external
 IMPORTS file:opened.ml -> external:import:Square name_only 0.8 external/external
-records sha256 224877cfbdc28f3deb6a642644cf1326feb1d1810438bfd0dc4f2837d072a0e2
+records sha256 189920a7d638e1a360caf80adb5c92bc2f1c61864a3b2811d39ec218c7f2253a

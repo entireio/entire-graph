@@ -996,6 +996,20 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                             cur,
                         ));
                     } else {
+                        if cur.ty() == b"unary_expression" {
+                            if let Some(operand) = cur.field(b"operand") {
+                                let op = src
+                                    .get(cur.start()..operand.start())
+                                    .map(str::trim)
+                                    .unwrap_or("");
+                                if op == "&" && operand.ty() == b"identifier" {
+                                    let id = node_text(src, operand);
+                                    if var_names.contains(id) {
+                                        var_written.insert(id.to_owned());
+                                    }
+                                }
+                            }
+                        }
                         scan.extend(cur.children());
                     }
                 }

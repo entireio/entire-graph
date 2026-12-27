@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=37 relations=76 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=37 relations=77 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "crates/app/Cargo.toml" TOML
@@ -134,5 +134,6 @@ PARAM_TYPE Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs
 SIMILAR_TO Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234 -> Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234#2 pattern 1 workspace/symbol
 TESTS Rust:crates/app/src/lib.rs:function:t -> Rust:crates/app/src/lib.rs:function:scoped exact 0.92 file/symbol
 TESTS Rust:crates/app/src/lib.rs:function:t -> file:crates/app/src/lib.rs exact 1 module/file
+TESTS Rust:crates/app/tests/int.rs:function:it -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.8 module/symbol
 USES_TYPE Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs:struct:Frame exact 0.85 file/symbol
-records sha256 6ddb9120282ebafb85cc1c93938ce5e093d9c0f2c16f44953a8bb9ccc5a83484
+records sha256 144838c63b460567aa61ac11fea5c4b8632ff3bfec55317fd97fab56955b8061

@@ -1,0 +1,40 @@
+stats files=2 parsed=2 symbols=9 relations=26 partial_failures=0 completeness=ok
+languages C#=semantic
+file "src/Calc/Ops.cs" C#
+file "tests/Calc.Tests/OpsTests.cs" C#
+symbol C#:src/Calc/Ops.cs:class:Ops 3-14 "public static class Ops"
+symbol C#:src/Calc/Ops.cs:method:Ops.Add 5-8 "public static int Add(int a, int b)" qualified "Ops.Add" in C#:src/Calc/Ops.cs:class:Ops
+symbol C#:src/Calc/Ops.cs:method:Ops.Unused 10-13 "public static int Unused()" qualified "Ops.Unused" in C#:src/Calc/Ops.cs:class:Ops
+symbol C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests 5-32 "public class OpsTests"
+symbol C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsTwoNumbers 7-11 "[Fact] public void SumsTwoNumbers()" qualified "OpsTests.SumsTwoNumbers" in C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests
+symbol C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsWithTheLongName 13-17 "[TestMethodAttribute] public void SumsWithTheLongName()" qualified "OpsTests.SumsWithTheLongName" in C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests
+symbol C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.MentionsOnly 19-24 "[Fact] public void MentionsOnly()" qualified "OpsTests.MentionsOnly" in C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests
+symbol C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Doubled 26-29 "public int Doubled(int a)" qualified "OpsTests.Doubled" in C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests
+symbol C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Assert 31-31 "private static void Assert(bool ok)" qualified "OpsTests.Assert" in C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests
+CALLS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Doubled -> C#:src/Calc/Ops.cs:method:Ops.Add import_resolved 0.86 module/symbol
+CALLS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsTwoNumbers -> C#:src/Calc/Ops.cs:method:Ops.Add import_resolved 0.86 module/symbol
+CALLS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsTwoNumbers -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Assert exact 0.92 file/symbol
+CALLS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsWithTheLongName -> C#:src/Calc/Ops.cs:method:Ops.Add import_resolved 0.86 module/symbol
+CALLS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsWithTheLongName -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Assert exact 0.92 file/symbol
+CONTAINS C#:src/Calc/Ops.cs:class:Ops -> C#:src/Calc/Ops.cs:method:Ops.Add exact 1 file/symbol
+CONTAINS C#:src/Calc/Ops.cs:class:Ops -> C#:src/Calc/Ops.cs:method:Ops.Unused exact 1 file/symbol
+CONTAINS C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Assert exact 1 file/symbol
+CONTAINS C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Doubled exact 1 file/symbol
+CONTAINS C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.MentionsOnly exact 1 file/symbol
+CONTAINS C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsTwoNumbers exact 1 file/symbol
+CONTAINS C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsWithTheLongName exact 1 file/symbol
+DATA_FLOWS C#:src/Calc/Ops.cs:method:Ops.Add -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Doubled import_resolved 0.75 module/symbol
+DATA_FLOWS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Doubled -> C#:src/Calc/Ops.cs:method:Ops.Add import_resolved 0.7 module/symbol
+DEFINES file:src/Calc/Ops.cs -> C#:src/Calc/Ops.cs:class:Ops exact 1 file/symbol
+DEFINES file:src/Calc/Ops.cs -> C#:src/Calc/Ops.cs:method:Ops.Add exact 1 file/symbol
+DEFINES file:src/Calc/Ops.cs -> C#:src/Calc/Ops.cs:method:Ops.Unused exact 1 file/symbol
+DEFINES file:tests/Calc.Tests/OpsTests.cs -> C#:tests/Calc.Tests/OpsTests.cs:class:OpsTests exact 1 file/symbol
+DEFINES file:tests/Calc.Tests/OpsTests.cs -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Assert exact 1 file/symbol
+DEFINES file:tests/Calc.Tests/OpsTests.cs -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.Doubled exact 1 file/symbol
+DEFINES file:tests/Calc.Tests/OpsTests.cs -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.MentionsOnly exact 1 file/symbol
+DEFINES file:tests/Calc.Tests/OpsTests.cs -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsTwoNumbers exact 1 file/symbol
+DEFINES file:tests/Calc.Tests/OpsTests.cs -> C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsWithTheLongName exact 1 file/symbol
+IMPORTS file:tests/Calc.Tests/OpsTests.cs -> file:src/Calc/Ops.cs import_resolved 0.86 module/file
+TESTS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsTwoNumbers -> C#:src/Calc/Ops.cs:method:Ops.Add import_resolved 0.8 module/symbol
+TESTS C#:tests/Calc.Tests/OpsTests.cs:method:OpsTests.SumsWithTheLongName -> C#:src/Calc/Ops.cs:method:Ops.Add import_resolved 0.8 module/symbol
+records sha256 cf7159f281f243ac263c5f78862355512f071d70dae93ee5708c70296282cd07

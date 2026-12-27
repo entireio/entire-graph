@@ -1,0 +1,31 @@
+fixture-archive v1
+file "src/main/kotlin/calc/Calc.kt" 74
+package calc
+
+fun add(a: Int, b: Int): Int = a + b
+
+fun unused(): Int = 0
+
+file "src/test/kotlin/app/CalcTest.kt" 342
+package app
+
+import calc.add
+import calc.unused
+
+class CalcTest {
+    @Test
+    fun sumsTwoNumbers() {
+        check(add(1, 2) == 3)
+    }
+
+    @Test
+    fun mentionsOnly() {
+        // unused() is imported but only named here and in a string.
+        val s = "unused()"
+    }
+
+    fun doubled(a: Int): Int {
+        return add(a, a)
+    }
+}
+

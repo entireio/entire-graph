@@ -264,6 +264,26 @@ when they define functions. In a nonrecursive `let`, the right-hand side
 can still call an earlier definition. For example, the call in
 `let solo x = solo x` resolves to the preceding `let solo x = x`.
 
+Within a module, including a nested module, a bare call to an earlier
+sibling binding resolves to that member with `exact` resolution. For
+example, in `module Invoice = struct let subtotal x = x let total x =
+subtotal x end`, `Invoice.total` calls `Invoice.subtotal`. A binding in
+another module with the same name does not supply the target.
+
+In a module's `let rec ... and ...` group of simple names, each binding
+has its own symbol and can call any sibling in the group, including one
+declared later. The scope of a parameter or local binding still takes
+precedence. Values in a packed module or a functor argument such as
+`Make (struct ... end)` stay local to that structure. File-level
+recursive groups retain a single symbol. In a file-level `include struct`
+or `open struct`, a later member of the group hides an earlier function
+of the same name until a new binding takes effect.
+
+Inside a module, `open struct ... end` makes its values visible locally
+until the surrounding structure ends. A call to `Box.step` still selects
+the exported `step` even when a local open shadows it inside `Box`.
+`include struct ... end` also exports its values.
+
 ## OCaml qualified calls
 
 The Rust engine binds a module-qualified call such as `Square.make 1` to
@@ -708,6 +728,36 @@ a file it sources may run instead: `python3() { ...; }` and `python3 tool.py`
 give no edge to the file, in either order, and the same holds for `bash`,
 `sh`, `source` and `.`.
 
+### CI workflow steps
+
+A GitHub Actions workflow job whose step runs a repository script by a
+literal path in its `run:` text has a `CALLS` edge from the job to that file,
+resolution `exact`, with `github_actions_run` evidence on the line of the
+command. The text is parsed as Bash and read like a Bash file: a script run
+directly by a path with a `/` (`./scripts/build.sh`), or as the first
+argument of `bash`, `sh`, `python`, `node` or `ruby` (`bash scripts/lint.sh`,
+`python tools/report.py`), on any line of a literal `run: |` block. The path
+resolves from the repository root, or under a literal `working-directory` of
+the step, of the job's `defaults: run:` or of the workflow's, and the file
+must exist there (in the interpreter's language, if one runs it). A step
+with no `shell` set links only on a literal `ubuntu-` or `macos-` runner
+label (a self-hosted or custom label, a Windows runner, a matrix or an
+expression gives none), and no step of a job whose checkout sets `path:` or
+`repository:` links. A path
+built from a variable, a `${{ }}` expression, a command substitution or a
+glob gives no edge, nor does a path in a comment, a here-document or an
+argument of another command (`echo ./scripts/x.sh`), nor a bare name such as
+`build.sh`, which the shell looks up on the search path. A step gives none
+when its working directory is computed, when its `shell` is not `bash` or
+`sh`, when its text is folded (`>`) or quoted with escapes, does not parse,
+runs code the engine does not follow (`eval`, a computed command name), or
+changes its own context anywhere in its text: it changes directory (`cd`,
+`pushd`, `popd`), sources a file (`source`, `.`), assigns `PATH`, `PWD` or
+`CDPATH`, or defines a function or an alias; each is read after `builtin`,
+`command` and `time` are unwrapped.
+Then the whole step gives no script edge, whatever the order of its lines;
+shell options (`set -e`) do not count.
+
 ## Verilog and SystemVerilog
 
 The default Rust engine advertises `optional_local_only_features.rust_verilog`
@@ -809,12 +859,57 @@ call, `script:` and `global:` look the name up at file scope (`global:`
 only finds a function declared `global:`), and `local:` and `private:`
 look only in the current scope.
 Drive-qualified names such as `function:` keep their written name.
-Fast and full profiles resolve static dot-sourcing and
-`Import-Module` within the repository, including `$PSScriptRoot` paths.
-Graph assumes the working directory is the repository root throughout
-execution. Relative paths such as `./helpers.ps1` use this directory even
-inside a dot-sourced script. `$PSScriptRoot` uses the directory of the
-script containing the reference. Runtime directory changes are not modeled.
+
+The fast and full profiles record `Import-Module ./Rates.psm1`, a leading
+`using module ./Rates.psm1` directive and dot-sourcing (`. ./helpers.ps1`)
+as `IMPORTS` edges to repository files. A call to a visible function in
+an imported file gets a `CALLS` edge with `import_resolved` resolution.
+If a literal module name or path has no unique repository target, Graph
+records a `name_only` import without binding any calls to that module.
+Bare names share a lowercase ID such as `external:import:absentrates`.
+For a relative path, the ID uses the same base as file lookup. For example,
+in `a/run.ps1`, both `using module ./Util.psm1` and
+`Import-Module "$PSScriptRoot/Util.psm1"` refer to
+`external:import:./a/util.psm1` when the file is missing.
+`Import-Module ./Util.psm1` refers to `external:import:./util.psm1` at the
+repository root. The full profile keeps the original spelling in the
+import evidence.
+
+Relative paths in `using module` use the declaring script's directory.
+Use `./Rates.psm1` or `.\Rates.psd1` to select a file beside the script.
+A bare specifier such as `Rates` or `Rates.psm1` names a module. Graph
+looks up the whole name, including any suffix, and requires a unique
+module location in the repository.
+
+For example, `Import-Module Contoso.Tools` and `using module Contoso.Tools`
+look up a module by name. Graph uses the repository index for this lookup.
+At runtime the module must be discoverable on the module search path.
+With only a sibling `Contoso.Tools.psm1`, the relative path `./Contoso.Tools`
+produces a `name_only` import and no call to the sibling's functions.
+Use `./Contoso.Tools.psm1` to select the file. If `./Contoso.Tools` is a
+directory, both commands look inside it first.
+
+Only `Import-Module` infers an extension for a relative path, and only
+when the final component has no dot. For example, `Import-Module ./v1.2/Rates`
+can load `v1.2/Rates.psm1`. The corresponding `using module` directive
+requires the filename or a module directory.
+
+Both `using module` and `Import-Module` honor an explicit filename.
+If `./Rates.psm1` is missing, `Rates.psm1.psm1` cannot supply its functions.
+A directory path such as `./Rates/` selects `Rates/Rates.psd1` or
+`Rates/Rates.psm1`, even when `Rates.psm1` sits beside the directory.
+Any indexed file under `Rates/` identifies the directory, including
+`Rates/Readme.md`. In that case `Import-Module ./Rates` also looks inside
+the directory and stays unbound if neither module file exists there.
+In a double-quoted path, a backtick before a dollar sign makes it literal.
+For example, ``"./One`$Coin.psm1"`` selects the same file as `'./One$Coin.psm1'`.
+
+For `Import-Module` and dot-sourcing, Graph assumes the working directory
+is the repository root, even inside a dot-sourced script. In those two
+forms, `$PSScriptRoot` uses the directory of the script containing the
+reference. Graph skips variable expressions in `using module` and does
+not model runtime directory changes.
+
 For a manifest import, the import edge targets the `.psd1` file. Graph
 follows a literal `RootModule` or `ModuleToProcess` to find functions.
 Without either key, Graph records the import without inferring a script.
@@ -822,9 +917,9 @@ It follows top-level dot-sources transitively and applies static
 `Export-ModuleMember -Function` and `FunctionsToExport` restrictions to
 module imports. Dot-sourced scripts share their caller's scope. Lookup
 walks enclosing functions before file scope and compares command names
-case-insensitively. Graph skips external
-cmdlets, dynamic invocations and ambiguous targets. It never runs
-PowerShell or loads installed modules.
+case-insensitively. Graph skips external cmdlets, dynamic invocations
+and ambiguous call targets. It never runs PowerShell or loads installed
+modules.
 
 ## Templates
 

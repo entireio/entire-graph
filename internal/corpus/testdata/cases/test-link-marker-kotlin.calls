@@ -1,0 +1,4 @@
+A Kotlin test function marked with a test annotation links to the imported function it calls whatever its name; a marked test that only names an imported function in a comment or string gets no link, and an unmarked helper of the test class is no test
++ TESTS Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.sumsTwoNumbers -> Kotlin:src/main/kotlin/calc/Calc.kt:function:add import_resolved
+- TESTS Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.mentionsOnly -> Kotlin:src/main/kotlin/calc/Calc.kt:function:unused
+- TESTS Kotlin:src/test/kotlin/app/CalcTest.kt:method:CalcTest.doubled -> Kotlin:src/main/kotlin/calc/Calc.kt:function:add

@@ -61,6 +61,16 @@ func TestPowerShellEngineProfiles(t *testing.T) {
 	}
 }
 
+func TestPowerShellModuleImports(t *testing.T) {
+	repo := t.TempDir()
+	copyFixtureTree(t, filepath.Join("testdata", "fixtures", "powershell-imports"), repo)
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		})
+	}
+}
+
 func TestPowerShellCachedCaller(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
 	repo, cache := cacheTestRepo(t), t.TempDir()

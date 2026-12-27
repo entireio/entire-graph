@@ -578,14 +578,15 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
         }
         if !full {
             // A test-scope TESTS relation keeps its scope marker, the only
-            // sign that its source is test code in a production file.
-            let marker = r.kind == "TESTS"
-                && r.evidence.first().is_some_and(|e| {
-                    matches!(
-                        e.kind.as_str(),
-                        edges::rust_tests::TEST_SCOPE | edges::rust_tests::TEST_SUPPORT
-                    )
-                });
+            // sign that its source is test code in a production file, and a
+            // recursive call keeps the mark that leaves it out of counts.
+            let marker = r.evidence.first().is_some_and(|e| match r.kind.as_str() {
+                "TESTS" => matches!(
+                    e.kind.as_str(),
+                    edges::rust_tests::TEST_SCOPE | edges::rust_tests::TEST_SUPPORT
+                ),
+                _ => edges::recursive(&r),
+            });
             r.evidence.truncate(usize::from(marker));
         }
         r.record_type = "relation";
@@ -700,9 +701,15 @@ fn resolve_with_sites(
     // test in an inline #[cfg(test)] module reads as a production caller.
     let mut rust_tests = edges::rust_tests::Scopes::new(inv);
     let mut dependencies = manifests::Links::new(inv);
+    let mut test_calls = if full {
+        edges::test_calls::Calls::new(inv)
+    } else {
+        edges::test_calls::Calls::default()
+    };
     let mut observe = |r: Relation| {
         if full {
-            bridges.observe(&r)
+            bridges.observe(&r);
+            test_calls.observe(&r);
         }
         rust_tests.observe(&r);
         dependencies.observe(&r);
@@ -755,6 +762,7 @@ fn resolve_with_sites(
     syntax::registrations::mounted(inv, &mut observe);
     if full {
         bridges.finish(inv, &mut emit);
+        syntax::desktop_bridge::resolve(inv, &mut emit);
     }
     // After every pass that emits imports, before the passes that follow.
     dependencies.finish(inv, &mut emit);
@@ -767,6 +775,8 @@ fn resolve_with_sites(
             inv.failures.extend(failures);
             inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
         }
+        // After the naming-convention pass, which keeps the pairs it relates.
+        test_calls.finish(&mut emit);
     }
     hcl::resolve(inv, &mut emit);
     yaml::resolve(inv, &mut emit);
