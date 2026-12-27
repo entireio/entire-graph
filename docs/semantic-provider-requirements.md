@@ -463,6 +463,18 @@ Relation vocabulary:
   that static route has a local handler/boundary in the snapshot, the provider
   also emits a direct pattern-resolved `CALLS` edge from the client symbol to
   that handler/boundary symbol.
+  A desktop bridge call is the same kind of crossing without a path: in the
+  full profile, a JavaScript or TypeScript `invoke("name", ...)` gets an
+  `exact` `CALLS` edge (confidence 0.9, evidence `desktop_command_match`
+  naming the command) to the Rust function marked `#[tauri::command]` (or a
+  bare `#[command]` after `use tauri::command;`) whose name is `name`. A
+  `rename = "other"` argument gives the command the literal name `other`.
+  The engine reads both ends from the syntax tree and binds only when the
+  name is a plain string literal, `invoke` is imported by name from
+  `@tauri-apps/api/core` (or `@tauri-apps/api/tauri`) and written nowhere
+  else in the file but as the callee, and exactly one command function of
+  that name exists in the repository. A computed name or rename, a name two
+  commands share, and an `invoke` imported from anywhere else bind nothing.
 - `EMITS` / `LISTENS_ON` — pub/sub and event-emitter calls
   (`emit`/`publish`/`dispatch` and `on`/`subscribe`/`addEventListener`). Emitter
   and listener of the same name share an `external:channel:<name>` node. In Vue
