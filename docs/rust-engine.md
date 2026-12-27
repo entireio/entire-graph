@@ -111,8 +111,10 @@ priority. If no method accepts the arguments directly, the resolver
 checks the function returned by a unique parameterless method. For
 example, `def go: Int => Int = x => x` receives a call edge for
 `this.go(1)`. With `def go(): Int => Int`, the caller must first invoke
-the method, as in `this.go()(1)`. An ambiguous overload or an unknown
-result leaves the call unresolved.
+the method, as in `this.go()(1)`. In Scala 2, a parameterless override
+of `def go()` still handles `this.go()` through the inherited empty clause.
+An ambiguous overload or an unknown callable result leaves the application
+unresolved.
 
 An override inherits defaults by parameter position from a matching base
 signature. For example, an override of `Root[A].go(x: A = initial)` in

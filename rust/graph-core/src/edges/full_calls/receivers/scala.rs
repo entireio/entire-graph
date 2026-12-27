@@ -179,11 +179,12 @@ struct Candidate<'a> {
 }
 
 impl<'a> Candidate<'a> {
+    // Scala 2 allows a parameterless method to override an empty clause.
+    // Compare the declared parameters here, before deciding what is applied.
     fn same_signature(&self, other: &Self) -> bool {
         self.method.formals.len() == other.method.formals.len()
             && self.method.constrained == other.method.constrained
             && self.bounds == other.bounds
-            && self.method.params.is_some() == other.method.params.is_some()
             && self.types == other.types
             && self.method.parameters().iter().map(|p| p.repeated).eq(other
                 .method
@@ -451,7 +452,7 @@ fn applicable<'a>(
 ) -> Option<Applicability<'a>> {
     let args = &site.call.args;
     let type_args = site.type_args.as_deref();
-    let params = candidate.method.params.as_deref()?;
+    let params = candidate.method.parameters();
     let mut used = vec![false; params.len()];
     let mut widened = Vec::new();
     let mut uncertain = Vec::new();
@@ -518,8 +519,18 @@ fn select<'a>(
             continue;
         }
         if method.params.is_none() {
-            parameterless.push(current);
-            continue;
+            // An inherited () still invokes the winning override. It cannot
+            // consume a nonempty argument list meant for a returned function.
+            let inherited_empty = site.call.args.is_empty()
+                && methods[i + 1..].iter().any(|base| {
+                    base.symbol.container_id != current.symbol.container_id
+                        && matches!(base.method.params.as_deref(), Some([]))
+                        && current.same_signature(base)
+                });
+            if !inherited_empty {
+                parameterless.push(current);
+                continue;
+            }
         }
         let defaults = current.defaults(&methods[i + 1..], defaults_only, bases);
         let Some(score) = applicable(current, &defaults, site) else {
@@ -2278,6 +2289,73 @@ mod tests {
             }
             "#,
             &[],
+        );
+    }
+
+    #[test]
+    fn scala_overrides_share_the_inherited_empty_clause() {
+        check(
+            &[(
+                "Override.scala",
+                r#"
+                trait Root { def go(): Int }
+                class C extends Root {
+                    override def go: Int = 1
+                    def run() = this.go()
+                    def bare() = go()
+                    def excess() = this.go(1)
+                }
+                class Inferred extends Root { override def go = 1; def run() = this.go() }
+                trait Left extends Root { override def go = 1 }
+                trait Right extends Root { override def go = 2 }
+                class Both extends Left with Right { def run() = this.go() }
+                class Swapped extends Right with Left { def run() = this.go() }
+                trait Concrete { def go(): Int = 0 }
+                class Child extends Concrete { override def go: Int = 1; def run() = this.go() }
+                trait Base { def go: Int }
+                class Reverse extends Base { override def go(): Int = 1; def run() = this.go() }
+                class Plain { def go: Int = 1; def run() = this.go() }
+                class Unknown extends Concrete with Missing { def run() = this.go() }
+                trait Callable { def go(): Int => Int }
+                class FunctionChild extends Callable {
+                    override def go: Int => Int = x => x
+                    def direct() = this.go()
+                    def returned() = this.go(1)
+                    def wrong() = this.go("bad")
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Both.run", "Right.go"),
+                        ("C.bare", "C.go"),
+                        ("C.run", "C.go"),
+                        ("Child.run", "Child.go"),
+                        ("FunctionChild.direct", "FunctionChild.go"),
+                        ("FunctionChild.returned", "FunctionChild.go"),
+                        ("Inferred.run", "Inferred.go"),
+                        ("Reverse.run", "Reverse.go"),
+                        ("Swapped.run", "Left.go"),
+                    ]
+                );
+            },
+        );
+        check_overloads(
+            r#"
+            trait Root { def go(): Int }
+            class Overloaded extends Root {
+                override def go = 1
+                def go(n: Int = 2) = n
+                def run() = this.go()
+                def arg() = this.go(3)
+            }
+            "#,
+            &[
+                ("Overloaded.run", "override def go ="),
+                ("Overloaded.arg", "def go(n: Int = 2) ="),
+            ],
         );
     }
 
