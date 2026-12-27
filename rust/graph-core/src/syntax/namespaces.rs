@@ -322,7 +322,7 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
     sites
 }
 
-fn cpp_path(node: Node, src: &[u8]) -> Option<String> {
+pub(super) fn cpp_path(node: Node, src: &[u8]) -> Option<String> {
     let mut name = path(node, src)?;
     if matches!(
         node.ty(),

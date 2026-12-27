@@ -13,9 +13,13 @@ both sides. Namespace aliases in headers keep the target visible where
 they were declared. Prototypes and forward declarations in included headers
 make later definitions visible from the include onward. Header lookup agrees
 with `IMPORTS`, and includes inside declarations leave nearby members intact.
+Class and struct definitions written outside a namespace keep their
+qualified owner for member lookup. In plain C++ files, same-file calls
+retain their original confidence and overload ambiguity evidence.
 The PHP and C++ revisions advance for qualified IDs. The C++ revision also
 covers class lookup, receiver scopes, type bindings, namespace aliases,
-transitive directives, declaration order across includes and cache recovery.
+transitive directives, declaration order across includes, qualified
+aggregate definitions, same-file calls and cache recovery.
 Headers with named C++ namespaces use C++ in every profile. If that probe
 times out, the original reader still supplies declarations. These changes
 to shared header handling advance the core revision and invalidate all caches.

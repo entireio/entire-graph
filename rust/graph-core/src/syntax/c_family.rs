@@ -237,6 +237,7 @@ fn members(
     template: Option<Node>,
     src: &[u8],
     cpp: bool,
+    qualified: bool,
     entities: &mut Vec<Entity>,
 ) -> Vec<String> {
     let mut fields = Vec::new();
@@ -277,7 +278,7 @@ fn members(
                 ));
             }
             e.cpp = Some(Box::new(CppMetadata {
-                owners: linkage::owners(n, scope, src),
+                owners: linkage::owners(n, scope, src, qualified),
                 ..Default::default()
             }));
             e.bodyless = true;
@@ -364,10 +365,17 @@ fn namespaced_definition(mut n: Node, src: &[u8], scope: &str, leaf: &str) -> Op
 // Callers that supply a projected tree use the original, flat declaration
 // walk. Only a C++ parse with confirmed namespace sites opts into ownership.
 fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
-    walk_scoped(root, src, cpp, false, out)
+    walk_scoped(root, src, cpp, None, out)
 }
 
-fn walk_scoped(root: Node, src: &[u8], cpp: bool, namespaced: bool, out: &mut Vec<Entity>) -> bool {
+fn walk_scoped(
+    root: Node,
+    src: &[u8],
+    cpp: bool,
+    sites: Option<&namespaces::Sites>,
+    out: &mut Vec<Entity>,
+) -> bool {
+    let namespaced = sites.is_some_and(|s| s.named);
     let mut exceeded = false;
     let mut stack = vec![(
         root,
@@ -478,21 +486,39 @@ fn walk_scoped(root: Node, src: &[u8], cpp: bool, namespaced: bool, out: &mut Ve
             b"class_specifier" | b"struct_specifier" | b"enum_specifier" | b"union_specifier"
                 if n.ty() == b"class_specifier" || n.field(b"body").is_some() =>
             {
-                if n.field(b"name").is_some() {
+                if let Some(id) = n.field(b"name") {
                     let kind = match n.ty() {
                         b"class_specifier" => "class",
                         b"struct_specifier" => "struct",
                         b"union_specifier" => "union",
                         _ => "enum",
                     };
-                    // Specializations carry a template_type rather than a
-                    // bare type_identifier. Go's nodeName uses its base name.
-                    let name = String::from_utf8_lossy(n.name(src, LIMIT));
-                    scope = if !namespace.is_empty() && member {
-                        qualify(&scope, &name).into()
+                    // An aggregate can be defined outside its namespace.
+                    // Keep the written owner for the entire body, including
+                    // nested types. A leading :: starts at global scope.
+                    let written = if sites.is_some() && id.ty() == b"qualified_identifier" {
+                        let Some(path) = namespaces::cpp_path(id, src) else {
+                            continue;
+                        };
+                        Some(match path.strip_prefix('.') {
+                            Some(global) => global.to_owned(),
+                            None => qualify(&namespace, &path),
+                        })
                     } else {
-                        qualify(&namespace, &name).into()
+                        None
                     };
+                    if let Some(name) = written.as_deref().filter(|_| namespaced) {
+                        namespace = name.rsplit_once('.').map_or("", |(p, _)| p).into();
+                        scope = name.into();
+                    } else {
+                        let name = String::from_utf8_lossy(n.name(src, LIMIT));
+                        let owner = if !namespace.is_empty() && member {
+                            &scope
+                        } else {
+                            &namespace
+                        };
+                        scope = qualify(owner, &name).into();
+                    }
                     let mut ty = entity(n, src, kind, scope.to_string(), &[]);
                     if cpp {
                         // A forward declaration names the same class. Prefer
@@ -501,7 +527,12 @@ fn walk_scoped(root: Node, src: &[u8], cpp: bool, namespaced: bool, out: &mut Ve
                         // Existing namespace-free nested classes retain their
                         // short IDs. Keep their lexical path for qualified
                         // uses, as well as the elidable inline segments.
-                        let owners = linkage::owners(n, &scope, src);
+                        let owners = match written {
+                            // The namespace may be declared in an included
+                            // header. Keep the public ID of this file stable.
+                            Some(path) if !namespaced => vec![path.replace('.', "::")],
+                            _ => linkage::owners(n, &scope, src, sites.is_some()),
+                        };
                         if owners.iter().any(|path| {
                             path.contains('\0') || namespace.is_empty() && path.contains("::")
                         }) {
@@ -517,7 +548,15 @@ fn walk_scoped(root: Node, src: &[u8], cpp: bool, namespaced: bool, out: &mut Ve
             b"declaration" | b"field_declaration"
                 if (member || n.ty() == b"field_declaration") && !scope.is_empty() =>
             {
-                let fields = members(n, &scope, template, src, cpp && member, out);
+                let fields = members(
+                    n,
+                    &scope,
+                    template,
+                    src,
+                    cpp && member,
+                    sites.is_some(),
+                    out,
+                );
                 if !fields.is_empty() {
                     if let Some(ty) = n.field(b"type") {
                         if let Some(body) = ty.field(b"body") {
@@ -598,7 +637,7 @@ fn walk_scoped(root: Node, src: &[u8], cpp: bool, namespaced: bool, out: &mut Ve
                                 ..Default::default()
                             }));
                         } else if !namespace.is_empty() && kind == "function" {
-                            let owners = linkage::owners(n, &e.name, src);
+                            let owners = linkage::owners(n, &e.name, src, true);
                             if owners.iter().any(|owner| owner.contains('\0')) {
                                 e.cpp = Some(Box::new(CppMetadata {
                                     owners,
@@ -991,8 +1030,14 @@ fn parse_dialect(file: &File, cpp: bool) -> Parsed {
         parsed.namespace_sites = Some(Box::new(namespaces::cpp_sites(root, src)));
     }
     let namespaced = parsed.namespace_sites.as_ref().is_some_and(|s| s.named);
-    let exceeded = if namespaced {
-        walk_scoped(root, src, cpp, true, &mut parsed.entities)
+    let exceeded = if cpp {
+        walk_scoped(
+            root,
+            src,
+            cpp,
+            parsed.namespace_sites.as_deref(),
+            &mut parsed.entities,
+        )
     } else {
         walk(root, src, cpp, &mut parsed.entities)
     };

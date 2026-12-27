@@ -269,6 +269,11 @@ impl<'a> Resolver<'a> {
             .and_then(|file| Some((file, namespaces::sites(file)?)))
         {
             let free = candidates.clone().filter(|s| s.kind != "method");
+            let qualified_free = free.clone().any(|s| s.qualified_name.contains('.'));
+            // Class lookup takes precedence over a namespace candidate. In a
+            // plain translation unit keep the same-file lookup below, including
+            // its ambiguity evidence and out-of-line declaration mapping.
+            let namespace_lookup = qualified_free || self.index.cpp.has_namespace_lookup(file);
             let mut constrained = false;
             for call in calls {
                 if name == from.name && !call.path.contains('.') {
@@ -292,7 +297,8 @@ impl<'a> Resolver<'a> {
                     continue;
                 }
                 let qualified = call.path.contains('.');
-                let member = if !qualified
+                let member = if namespace_lookup
+                    && !qualified
                     && !call.construction
                     && !sites.using.iter().any(|u| {
                         matches!(u.kind, namespaces::UsingKind::Declaration)
@@ -410,11 +416,7 @@ impl<'a> Resolver<'a> {
             }
             // A prototype has no parsed invocation. Never invent a call
             // to a namespace member from the declaration's spelling.
-            if name == from.name
-                || constrained
-                || from.bodyless && sites.named
-                || free.clone().any(|s| s.qualified_name.contains('.'))
-            {
+            if name == from.name || constrained || from.bodyless && sites.named || qualified_free {
                 return;
             }
         }

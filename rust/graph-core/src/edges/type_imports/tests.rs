@@ -5994,6 +5994,150 @@ fn cpp_a_forward_declaration_does_not_hide_the_class_definition() {
 }
 
 #[test]
+fn cpp_qualified_class_definition_owns_its_members_outside_the_namespace() {
+    let source = r#"
+namespace n { class C; }
+namespace other { class C { public: void hit() {} }; }
+class n::C { public: void hit() {} };
+void use(n::C& c) { c.hit(); }
+"#;
+    let mut inv = inventory(true, &[("owner.cpp", "C++", source)]);
+    let mut rows = Vec::new();
+    crate::symbols::structural(&mut inv, &mut |r| rows.push(r));
+    super::super::resolve(&inv, &mut |r| rows.push(r));
+    signature::resolve(&inv, &mut |r| rows.push(r));
+    for (kind, expected) in [
+        ("PARAM_TYPE", ":class:n.C"),
+        ("USES_TYPE", ":class:n.C"),
+        ("CALLS", ":method:n.C.hit"),
+    ] {
+        let ids: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(":function:use"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert_eq!(ids, [format!(":C++:owner.cpp{expected}")], "{kind}");
+    }
+    targets(&rows, ":class:n.C", "CONTAINS", ":method:n.C.hit");
+}
+
+#[test]
+fn cpp_definition_after_an_included_forward_keeps_its_short_id() {
+    let rows = fixture(
+        true,
+        &[
+            ("box.hpp", "C++", "namespace n { class C; }"),
+            (
+                "box.cpp",
+                "C++",
+                r#"
+#include "box.hpp"
+class n::C { public: void hit() {} };
+void use(n::C& c) { c.hit(); }
+"#,
+            ),
+            (
+                "other.cpp",
+                "C++",
+                "namespace other { class C { public: void hit() {} }; }",
+            ),
+        ],
+    );
+    targets(&rows, ":function:use", "PARAM_TYPE", ":box.cpp:class:C");
+    targets(&rows, ":function:use", "CALLS", ":box.cpp:method:C.hit");
+}
+
+#[test]
+fn cpp_qualified_definition_does_not_shadow_the_global_class() {
+    let source = r#"
+#include "box.hpp"
+class n::C { public: void hit(); };
+void n::C::hit() {}
+class C { public: void local() {} };
+void use(n::C& c) { c.hit(); }
+void plain(C& c) { c.local(); }
+"#;
+    let rows = fixture(
+        true,
+        &[
+            ("box.hpp", "C++", "namespace n { class C; }"),
+            ("box.cpp", "C++", source),
+        ],
+    );
+    targets(&rows, ":function:use", "CALLS", ":box.cpp:function:hit");
+    targets(&rows, ":function:plain", "CALLS", ":box.cpp:method:C.local");
+}
+
+#[test]
+fn cpp_relative_aggregate_owner_includes_the_enclosing_namespace_once() {
+    let source = r#"
+namespace outer {
+namespace inner { struct Box; }
+struct inner::Box { void open(); };
+void inner::Box::open() {}
+void use(inner::Box& b) { b.open(); }
+}
+"#;
+    let rows = fixture(true, &[("box.cpp", "C++", source)]);
+    targets(
+        &rows,
+        ":function:outer.use",
+        "PARAM_TYPE",
+        ":struct:outer.inner.Box",
+    );
+    targets(
+        &rows,
+        ":function:outer.use",
+        "CALLS",
+        ":function:outer.inner.Box.open",
+    );
+}
+
+#[test]
+fn cpp_plain_member_call_retains_same_file_evidence() {
+    let rows = fixture(
+        true,
+        &[(
+            "plain.cpp",
+            "C++",
+            "struct S { void f() {} void run() { f(); } };",
+        )],
+    );
+    let calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":method:S.run"))
+        .collect();
+    assert_eq!(calls.len(), 1);
+    let call = calls[0];
+    assert!(call.to_id.ends_with(":method:S.f"));
+    assert_eq!(call.resolution, "exact");
+    assert_eq!(call.relation_scope, "file");
+    assert_eq!(call.confidence, 0.92);
+}
+
+#[test]
+fn cpp_member_lookup_uses_the_namespace_in_an_included_header() {
+    let header = r#"
+namespace other { struct Meter { void read() {} }; }
+namespace station { struct Meter { void read() {} void run(); }; }
+"#;
+    let source = r#"
+#include "meter.hpp"
+void station::Meter::run() { read(); }
+"#;
+    let rows = fixture(
+        true,
+        &[("meter.hpp", "C++", header), ("meter.cpp", "C++", source)],
+    );
+    targets(
+        &rows,
+        ":function:run",
+        "CALLS",
+        ":method:station.Meter.read",
+    );
+}
+
+#[test]
 fn cpp_qualified_overload_set_excludes_other_owners() {
     let source = r#"
 namespace shop { int fee(int x) {return x;} int fee(double x) {return 2;} }

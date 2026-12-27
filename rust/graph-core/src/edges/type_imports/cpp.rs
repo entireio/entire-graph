@@ -27,6 +27,7 @@ type Position = (usize, usize);
 struct Expansion {
     // Each file starts at byte zero and resumes after each include.
     segments: HashMap<String, Vec<(usize, usize)>>,
+    named: bool,
     imports: Vec<(namespaces::Using, Position)>,
     forwards: HashMap<String, Position>,
 }
@@ -79,6 +80,11 @@ impl<'a> Files<'a> {
         self.expansion(file).map_or(&[], |e| &e.imports)
     }
 
+    pub(in crate::edges) fn has_namespace_lookup(&self, file: &File) -> bool {
+        self.expansion(file)
+            .is_some_and(|e| e.named || !e.imports.is_empty())
+    }
+
     fn expansion(&self, file: &File) -> Option<&Expansion> {
         let unit = self.by_path.get(file.path.as_str())?;
         let sites = namespaces::sites(unit.file)?;
@@ -102,6 +108,7 @@ impl<'a> Files<'a> {
         )];
         let mut segment = 0;
         while let Some((source, sites, start, using, mut includes)) = pending.pop() {
+            result.named |= sites.named;
             segment += 1;
             result
                 .segments
@@ -367,13 +374,19 @@ fn declaration<'n, 's>(
     candidates: impl Iterator<Item = &'s Symbol> + Clone,
 ) -> Option<Target<'n, 's>> {
     let mut found = candidates.filter(|s| {
-        s.qualified_name == lookup
-            || s.cpp.as_ref().is_some_and(|m| {
-                (super::is_type(s) || s.kind == "function")
-                    && m.owners.iter().any(|owner| {
-                        super::super::full_c::path_matches(owner, &lookup.replace('.', "::"))
-                    })
-            })
+        let owners = s
+            .cpp
+            .as_ref()
+            .filter(|_| super::is_type(s) || s.kind == "function")
+            .map_or(&[][..], |m| m.owners.as_slice());
+        // A short ID retained for a qualified definition is not a second,
+        // global declaration. Match its parsed owner instead.
+        if s.qualified_name == lookup && (owners.is_empty() || lookup.contains('.')) {
+            return true;
+        }
+        owners
+            .iter()
+            .any(|owner| super::super::full_c::path_matches(owner, &lookup.replace('.', "::")))
     });
     let first = found.next()?;
     let Some(second) = found.next() else {
@@ -389,7 +402,8 @@ fn declaration<'n, 's>(
     let same = all.filter(|s| s.bodyless).all(|decl| {
         matches!(decl.kind.as_str(), "class" | "struct")
             && matches!(def.kind.as_str(), "class" | "struct")
-            && decl.qualified_name == def.qualified_name
+            && (decl.qualified_name == def.qualified_name
+                || !def.qualified_name.contains('.') && decl.qualified_name == lookup)
             || super::super::full_c::definition(decl, &[def]).is_some()
     });
     Some(if same {
