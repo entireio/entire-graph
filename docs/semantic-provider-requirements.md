@@ -349,7 +349,9 @@ Relation vocabulary:
   outside any declaration nested in the function, it is a call (not a
   callback argument) without a qualifier (`a::f`, `a->f`, `a.f`), the
   function is the only declaration of that name in its file, and no import,
-  parameter or nested scope shadows the name, a Python module uses the name
+  parameter or nested scope shadows the name (the name appears in the
+  header only once, so a C function pointer parameter `int f(int (*f)(int))`
+  counts too), a Python module uses the name
   nowhere other than as a callee (`f = g` or `f = deco(f)` anywhere in the
   file leaves the call undecided), a C function is not in a header (a C++
   overload declared there without a body could take the call), and the
@@ -566,7 +568,7 @@ Relation vocabulary:
     through an extension or a binary), or to code its file imports under
     that name. It never links a test to a same-named symbol of any other
     language: a Python test is not linked to a Go or Swift function, nor a
-    C or Swift test to a Go, Python or Swift one.
+    C test to a Go, Python or Swift one.
 - `SIMILAR_TO` — near-duplicate symbol bodies, found by MinHash+LSH over
   normalized function/method bodies. Tiny bodies are suppressed and only pairs
   above an estimated-Jaccard threshold are emitted, with the estimate as

@@ -1386,6 +1386,19 @@ pub(super) fn recursion(
             .0
             + 1
     };
+    // A parameter named like the function, such as a C function pointer
+    // `int f(int (*f)(int))` that the parameter list does not report,
+    // shadows it: the name may appear in the header only once.
+    let head = resolver::masked(&String::from_utf8_lossy(source.get(..header)?));
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
+    let named = head
+        .as_bytes()
+        .split(|&b| !word(b))
+        .filter(|w| *w == from.name.as_bytes())
+        .count();
+    if named > 1 {
+        return None;
+    }
     let body = (from.source_start_byte + header).checked_sub(offset)?;
     let text = block.get(body..)?;
     let mut tokens = scip::Tokens::default();
@@ -1429,7 +1442,6 @@ pub(super) fn recursion(
     let calls = tokens.offsets(&from.name);
     let call_set: HashSet<usize> = calls.iter().copied().collect();
     let name = from.name.as_bytes();
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
     // Every whole-word use of the name in the body outside strings and
     // comments: a caller may pass the block unmasked, so it is masked here,
     // keeping byte positions, as the call scan skips literals.
@@ -2016,9 +2028,9 @@ mod tests {
         }
     }
 
-    // A Python module that rebinds the function anywhere, and a C header,
-    // where a C++ overload declared without a body can take the call, give
-    // no edge.
+    // A Python module that rebinds the function anywhere, a C header,
+    // where a C++ overload declared without a body can take the call, and a
+    // C function pointer parameter named like the function give no edge.
     #[test]
     fn recursion_refuses_a_rebound_name_and_a_header() {
         let sources = [
@@ -2037,6 +2049,7 @@ mod tests {
                 "C",
                 "int f(int n);\nstatic inline int f2(double x) { return f2(1); }\n",
             ),
+            ("p.c", "C", "int f(int (*f)(int)) { return f(0); }\n"),
         ];
         let mut inv = Inventory {
             full: true,
