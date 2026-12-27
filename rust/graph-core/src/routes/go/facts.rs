@@ -189,36 +189,31 @@ impl<'a> ScopeStack<'a> {
         }
         pkg.pkg_clients.contains(name)
     }
-    /// Invalidate an outer binding on `=` reassignment so exiting an inner block
-    /// never resurrects a stale router or factory alias.
-    pub fn has_outer_binding(&self, name: &str) -> bool {
+    fn outer_binding_idx(&self, name: &str) -> Option<usize> {
         let len = self.scopes.len();
         if len <= 1 || self.scopes[len - 1].locals.contains(name) {
-            return false;
+            return None;
         }
-        (0..len - 1).rev().any(|idx| {
+        (0..len - 1).rev().find(|&idx| {
             let s = &self.scopes[idx];
             s.routers.contains_key(name)
                 || s.factory_locals.contains_key(name)
                 || s.locals.contains(name)
         })
     }
-
+    /// Return whether `name` refers to a binding in an enclosing block scope
+    /// rather than the current scope.
+    pub fn has_outer_binding(&self, name: &str) -> bool {
+        self.outer_binding_idx(name).is_some()
+    }
+    /// Invalidate an outer binding on `=` reassignment so exiting an inner block
+    /// never resurrects a stale router or factory alias.
     pub fn invalidate_outer(&mut self, name: &'a str) -> bool {
-        let len = self.scopes.len();
-        if len <= 1 || self.scopes[len - 1].locals.contains(name) {
-            return false;
-        }
-        for idx in (0..len - 1).rev() {
+        if let Some(idx) = self.outer_binding_idx(name) {
             let s = &mut self.scopes[idx];
-            if s.routers.contains_key(name)
-                || s.factory_locals.contains_key(name)
-                || s.locals.contains(name)
-            {
-                s.routers.insert(name, LocalRouter::Unknown);
-                s.factory_locals.remove(name);
-                return true;
-            }
+            s.routers.insert(name, LocalRouter::Unknown);
+            s.factory_locals.remove(name);
+            return true;
         }
         false
     }
