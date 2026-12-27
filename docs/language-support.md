@@ -1233,13 +1233,16 @@ and asset catalogs (`.xcodeproj`, `.xcworkspace`, `.pbxproj`, `.xcassets`),
 `.podspec`, `Podfile` and `.pch`; for MATLAB `.mat`, `.mlx`, `.slx`,
 `.mlapp` and `.m` files in `+package` or `@class` folders. A `.h` file, a
 `private` folder, `.fig` and `.prj` are neutral. Strong evidence for one
-language decides the repository. Content evidence has two strengths:
-strong evidence is what only one language writes (preprocessor lines,
-Objective-C directives, C comments, typed C declarations; MATLAB
-`function` and `classdef` lines, `%` comments, `...` continuations, blocks
-closed by `end`), weak evidence is what both can write. A file with strong
-evidence for one language only keeps it, whatever its repository or folder
-says. Every other file takes its scope: strong listing evidence of the
+language decides the repository. Strong content evidence is a line-start
+form only: for Objective-C `#import` or `#include` with `<` or `"`, an
+`@interface`, `@implementation`, `@protocol`, `@end`, `@import`, `@class`,
+`@property` or `@synthesize` line, a line opening with `//` or `/*`, or a C
+function header whose body brace ends the line or stands alone on the next;
+for MATLAB a `function` header, a `classdef` line, a line opening with `%`,
+or a block keyword line without braces closed by a later `end` line.
+Anything else is weak and never acts. A file with strong evidence for one
+language only keeps it, whatever its repository or folder says.
+Every other file takes its scope: strong listing evidence of the
 repository, else of its folder or nearest parent, else the majority of
 strong files in its folder, then in the repository, else Objective-C. If
 the companion cannot decide, every `.m` file is Objective-C. The

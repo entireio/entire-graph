@@ -10,11 +10,9 @@
 //! `.mlapp`) and `.m` files in `+package` or `@class` folders. A `.h` file,
 //! a `private` folder, `.fig` and `.prj` are neutral: other tools use them.
 //!
-//! Content evidence has two strengths. Strong evidence is what only one
-//! language writes (preprocessor lines, Objective-C directives, C comments,
-//! typed C declarations and message sends; MATLAB `function` and `classdef`
-//! lines, `%` comments, `...` continuations, blocks closed by `end`); weak
-//! evidence is what both can write. A file with strong evidence for one
+//! Strong content evidence is a short list of line-start forms only one
+//! language writes (see `strength`); anything else is weak and never acts.
+//! A file with strong evidence for one
 //! language only keeps it under any verdict. Every other file takes its
 //! scope: strong listing evidence of the repository, else of its folder or
 //! nearest parent, else the majority of strong files in its folder, then in
@@ -62,16 +60,14 @@ pub(crate) fn decided_language(language: &str, data: &[u8]) -> Option<&'static s
     (language == MATLAB && strength(data) == Strength::StrongObjc).then_some(OBJECTIVE_C)
 }
 
-/// What a `.m` file's content says, in two strengths. Strong evidence is
-/// what only one language writes; weak evidence is what both can (bare
-/// statements, calls, lone braces). A file with strong evidence for both is
-/// `None`.
+/// What a `.m` file's content says. Strong evidence is a short list of
+/// line-start forms only one language writes; anything else is weak and
+/// never acts. A file with strong forms of both languages is `None`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Strength {
     StrongObjc,
-    WeakObjc,
+    Weak,
     None,
-    WeakMatlab,
     StrongMatlab,
 }
 
@@ -88,198 +84,81 @@ fn hit(re: Option<&regex::Regex>, text: &str) -> bool {
     re.is_some_and(|r| r.is_match(text))
 }
 
-// The code of a line under the MATLAB reading: strings blanked, cut at an
-// unquoted `%`, and nothing after a `...` continuation.
-fn matlab_code(line: &str) -> String {
-    let b = line.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut prev: Option<u8> = None;
-    let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
-        if c == b'%' {
-            break;
-        }
-        if b[i..].starts_with(b"...") {
-            out.extend_from_slice(b"...");
-            break;
-        }
-        // A quote after a value is a transpose; otherwise it opens a string.
-        let transpose = c == b'\''
-            && prev.is_some_and(|p| {
-                p.is_ascii_alphanumeric() || matches!(p, b')' | b']' | b'}' | b'.' | b'\'' | b'_')
-            });
-        if c == b'"' || (c == b'\'' && !transpose) {
-            i += 1;
-            while i < b.len() {
-                if b[i] == c {
-                    if b.get(i + 1) == Some(&c) {
-                        i += 2;
-                        continue;
-                    }
-                    break;
-                }
-                i += 1;
-            }
-            out.extend_from_slice(&[c, c]);
-            prev = Some(c);
-            i += 1;
-            continue;
-        }
-        out.push(c);
-        if !c.is_ascii_whitespace() {
-            prev = Some(c);
-        }
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-// The code of a line under the C reading: strings and character literals
-// blanked, cut at `//`, `/* */` removed; `comment` carries an open block
-// comment from line to line.
-fn c_code(line: &str, comment: &mut bool) -> String {
-    let b = line.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if *comment {
-            match line[i..].find("*/") {
-                Some(k) => {
-                    i += k + 2;
-                    *comment = false;
-                    continue;
-                }
-                None => break,
-            }
-        }
-        let c = b[i];
-        if b[i..].starts_with(b"//") {
-            break;
-        }
-        if b[i..].starts_with(b"/*") {
-            *comment = true;
-            i += 2;
-            continue;
-        }
-        if c == b'"' {
-            i += 1;
-            while i < b.len() && b[i] != b'"' {
-                i += if b[i] == b'\\' { 2 } else { 1 };
-            }
-            out.extend_from_slice(b"\"\"");
-            i += 1;
-            continue;
-        }
-        // A character literal: `'x'` or `'\x'`.
-        if c == b'\'' {
-            let len = if b.get(i + 1) == Some(&b'\\') { 4 } else { 3 };
-            if b.get(i + len - 1) == Some(&b'\'') {
-                out.extend_from_slice(b"''");
-                i += len;
-                continue;
-            }
-        }
-        out.push(c);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// The one content classifier, over the source decoded as the parser
-/// decodes it. Each line is read twice: an Objective-C marker counts only in
-/// what is code under the MATLAB reading (nothing after an unquoted `%`,
-/// nothing inside a MATLAB string or `%{ %}` block), and a MATLAB marker only
-/// in what is code under the C reading (nothing after `//`, nothing inside a
-/// C string or `/* */`).
+/// decodes it. It judges each line's start only. Strong Objective-C:
+/// `#import` or `#include` followed by `<` or `"`; `@interface`,
+/// `@implementation`, `@protocol`, `@end`, `@import`, `@class`, `@property`,
+/// `@synthesize`; a line opening with `//` or `/*`; a C function header
+/// whose body brace ends the line or stands alone on the next. Strong
+/// MATLAB: a `function` header, `classdef`, a line opening with `%`, a
+/// block keyword line without braces with a later `end` line. Lines inside
+/// a C `/* */` comment are not judged for MATLAB, lines inside a MATLAB
+/// `%{ %}` block not for C; nothing else is tracked.
 pub(crate) fn strength(data: &[u8]) -> Strength {
     let decoded = crate::encoding::decode(data).ok().flatten();
     let text = String::from_utf8_lossy(decoded.as_deref().unwrap_or(data));
-    let directive = rx!(
-        r"^(?:#\s*(?:import|include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma)\b|@(?:interface|implementation|protocol|import|class|property|end|synthesize)\b|[-+]\s*\(\s*[A-Za-z_][\w\s*<>]*\)\s*[A-Za-z_])"
+    let objc_line = rx!(
+        r#"^(?:#(?:import|include)\s*[<"]|@(?:interface|implementation|protocol|end|import|class|property|synthesize)(?:\s|;|$)|//|/\*)"#
     );
-    // A C function with a braced body, on its line or the next; attributes
-    // may come first. A bare declaration ending in `;` is weak: MATLAB's
-    // command syntax writes the same text.
-    let c_function = rx!(
-        r"^(?:__attribute__\s*\(\(.*?\)\)\s*)*(?:(?:static|extern|inline|const|unsigned|signed|volatile|struct|enum)\s+)*(?:void|char|short|int|long|float|double|bool|BOOL|id|[A-Z]\w*|\w+_t)[\s*]+\w+\s*\([^)]*\)\s*(\{.*)?$"
+    let c_header = rx!(
+        r"^(?:__attribute__\s*\(\(.*?\)\)\s*)*(?:[A-Za-z_]\w*[\s*]+)+\**[A-Za-z_]\w*\s*\([^)]*\)\s*(\{.*)?$"
     );
-    let matlab_line = rx!(r"^(?:function(?:\s*\[|\s+[A-Za-z_])|classdef\s+[A-Za-z_(])");
-    let block = rx!(r"^(?:if|for|parfor|while|switch|try)\b");
-    let end = rx!(r"^end\s*[;,]?$");
-    let assignment = rx!(r"^[A-Za-z_][\w.]*(?:\([^)]*\))?\s*=[^=]|^[A-Za-z_][\w.]*\s*\(.*\)\s*;?$");
-    let (mut objc, mut matlab, mut weak_o, mut weak_m) = (false, false, false, false);
+    let matlab_line = rx!(
+        r"^(?:function\s+(?:(?:\[[^\]]*\]|[A-Za-z_]\w*)\s*=\s*)?[A-Za-z_][\w.]*\s*(?:\(|%|;|,|$)|classdef\s|%)"
+    );
+    let block = rx!(r"^(?:if|for|while|switch|try|parfor)\b");
+    let end = rx!(r"^end\s*;?\s*(?:%.*)?$");
+    let (mut objc, mut matlab, mut weak) = (false, false, false);
     let (mut opened, mut closed) = (false, false);
-    let (mut in_block, mut in_c_comment) = (false, false);
+    let (mut in_c, mut in_m) = (false, false);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     for (k, &line) in lines.iter().enumerate() {
-        // The MATLAB reading.
-        let m = if in_block {
-            in_block = line != "%}";
-            String::new()
-        } else if line == "%{" {
-            in_block = true;
-            String::new()
-        } else {
-            matlab_code(line)
-        };
-        // The C reading.
-        let was_comment = in_c_comment;
-        let c = c_code(line, &mut in_c_comment);
-        let m = m.trim();
-        let c = c.trim();
-        // Objective-C evidence, in MATLAB-reading code only.
-        if m.contains("//") || m.contains("/*") || hit(directive, m) {
+        if line.is_empty() {
+            continue;
+        }
+        if in_c {
+            in_c = !line.contains("*/");
+            continue;
+        }
+        if in_m {
+            in_m = line != "%}";
+            continue;
+        }
+        if line == "%{" {
+            in_m = true;
+            matlab = true;
+            continue;
+        }
+        if line.starts_with("/*") {
+            in_c = !line.contains("*/");
             objc = true;
-        } else if let Some(cap) = c_function.and_then(|r| r.captures(m)) {
-            let next_brace = lines[k + 1..]
-                .iter()
-                .find(|l| !l.is_empty())
-                .is_some_and(|l| l.starts_with('{'));
-            if cap.get(1).is_some() || next_brace {
+            continue;
+        }
+        let next_brace = || lines[k + 1..].iter().find(|l| !l.is_empty()) == Some(&"{");
+        if hit(objc_line, line) {
+            objc = true;
+        } else if hit(matlab_line, line) {
+            matlab = true;
+        } else if let Some(cap) = c_header.and_then(|r| r.captures(line)) {
+            if cap.get(1).is_some() || next_brace() {
                 objc = true;
+            } else {
+                weak = true;
             }
+        } else {
+            weak = true;
         }
-        // MATLAB evidence, in C-reading code only.
-        if line == "%{" && !was_comment && c == "%{" {
-            matlab = true;
-        } else if c.starts_with('%') {
-            matlab = true;
-        } else if let Some(at) = c.find('%') {
-            // A trailing `%` is a comment unless the text reads as C: a
-            // modulo ends its statement with `;`, and C code holds braces.
-            let (before, after) = (c[..at].trim_end(), &c[at + 1..]);
-            if !before.is_empty()
-                && (after.is_empty() || after.starts_with(' '))
-                && !after.trim_end().ends_with(';')
-                && !before.contains('{')
-                && !before.contains('}')
-            {
-                matlab = true;
-            }
-        }
-        if hit(matlab_line, c) || c.ends_with("...") {
-            matlab = true;
-        }
-        if hit(block, c) && !c.contains('{') {
+        if hit(block, line) && !line.contains('{') {
             opened = true;
-        }
-        if hit(end, c) {
+        } else if opened && hit(end, line) {
             closed = true;
-        }
-        if m == "{" || m == "}" || m == "};" {
-            weak_o = true;
-        } else if hit(assignment, m) {
-            weak_m = true;
         }
     }
     matlab |= opened && closed;
     match (objc, matlab) {
         (true, false) => Strength::StrongObjc,
         (false, true) => Strength::StrongMatlab,
-        (true, true) => Strength::None,
-        _ if weak_o && !weak_m => Strength::WeakObjc,
-        _ if weak_m && !weak_o => Strength::WeakMatlab,
+        (false, false) if weak => Strength::Weak,
         _ => Strength::None,
     }
 }
@@ -615,43 +494,50 @@ mod tests {
     }
 
     #[test]
-    fn strong_and_weak_evidence() {
+    fn strong_evidence_is_line_start_forms_only() {
         use Strength::*;
         for (text, want) in [
             (FUNCTION, StrongMatlab),
             (OBJC, StrongObjc),
             (C_BODY, StrongObjc),
+            // A string quote mistaken for a transpose exposed `/*`; no more.
             (
-                b"__attribute__((unused)) int helper(void) { return 1; }\n".as_slice(),
+                b"function list(folder)\nfiles = dir([folder '/*.m']);\nend\n".as_slice(),
+                StrongMatlab,
+            ),
+            (b"url = [scheme '://' host];\n", Weak),
+            // A modulo inside a C function: the header decides.
+            (
+                b"int odd(Node *n) {\n  if (n->v % 2)\n    return 1;\n  return 0;\n}\n",
                 StrongObjc,
             ),
-            (b"int helper(void)\n{\n  return 1;\n}\n", StrongObjc),
-            // A message send is weak: `[a b];` is a MATLAB matrix too.
-            (b"[self run];\n", None),
+            (b"delete results/*.mat\n", Weak),
+            (b"web https://example.com\n", Weak),
+            (b"# define the grid\n", Weak),
             (
                 b"function f() % https://example.com\n  y = 1;\nend\n",
                 StrongMatlab,
             ),
+            (b"x = load('d.mat'); % from https://example.org\n", Weak),
+            (FRAG, Weak),
+            (b"    + (extra * 2);\n", Weak),
+            (b"}\n", Weak),
             (
-                b"x = load('d.mat'); % from https://example.org\n",
-                StrongMatlab,
+                b"__attribute__((unused)) int helper(void) { return 1; }\n",
+                StrongObjc,
             ),
-            (b"// see 100% coverage\n", StrongObjc),
-            (b"printf(\"%d\", x); // note\n", StrongObjc),
-            (b"y = x'; % transpose // old\n", StrongMatlab),
-            (b"printf(\"100%\\n\");\n", WeakMatlab),
-            (b"/*\n%{\n*/\nint x;\n", StrongObjc),
-            (b"int x;\n", None),
-            (FRAG, WeakMatlab),
-            (CALLS, WeakMatlab),
-            (b"total = base ...\n    + (extra * 2);\n", StrongMatlab),
-            // Weak on both sides: none.
-            (b"c = {\n  'a', 'b'\n}\n", None),
-            (b"}\n", WeakObjc),
-            (b"if x\n  y = 1;\nend\n", StrongMatlab),
+            (b"int helper(void)\n{\n  return 1;\n}\n", StrongObjc),
+            (b"printf(\"%d\", x); // note\n", Weak),
+            (
+                b"void log(int x) {\n  printf(\"%d\", x); // note\n}\n",
+                StrongObjc,
+            ),
             (b"% notes\n// other\n", None),
-            (b"s = 'http://x';\n", WeakMatlab),
+            (b"if x\n  y = 1;\nend\n", StrongMatlab),
             (b"%{\n#include \"mex.h\"\n%}\nx = 1;\n", StrongMatlab),
+            (b"/*\n% inside\n*/\nx = 1;\n", StrongObjc),
+            (b"#define N 3\n", Weak),
+            (b"[self run];\n", Weak),
             (b"", None),
         ] {
             assert_eq!(strength(text), want, "{:?}", String::from_utf8_lossy(text));
@@ -692,7 +578,7 @@ mod tests {
             [
                 row("cells.m", MATLAB, Repo),
                 row("run.m", MATLAB, Repo),
-                row("sum.m", MATLAB, File)
+                row("sum.m", MATLAB, Repo)
             ]
         );
         // A URL in a MATLAB comment is no Objective-C evidence.
@@ -701,7 +587,7 @@ mod tests {
                 ("data.mat", b""),
                 ("s.m", b"x = load('d.mat'); % from https://example.org\n")
             ]),
-            [row("s.m", MATLAB, File)]
+            [row("s.m", MATLAB, Repo)]
         );
         // An attribute-prefixed C function in a `.mat` repository.
         assert_eq!(
@@ -766,6 +652,30 @@ mod tests {
                 row("odd/w.m", MATLAB, Folder)
             ]
         );
+    }
+
+    #[test]
+    fn weak_files_take_their_scope_and_strong_ones_keep_theirs() {
+        use Tier::*;
+        let odd: &[u8] = b"int odd(Node *n) {\n  if (n->v % 2)\n    return 1;\n  return 0;\n}\n";
+        assert_eq!(
+            run(&[("App.xcodeproj/project.pbxproj", b""), ("odd.m", odd)]),
+            [row("odd.m", OBJECTIVE_C, File)]
+        );
+        assert_eq!(
+            run(&[("data.mat", b""), ("odd.m", odd)]),
+            [row("odd.m", OBJECTIVE_C, File)]
+        );
+        for weak in [
+            b"url = [scheme '://' host];\n".as_slice(),
+            b"delete results/*.mat\n",
+            b"web https://example.com\n",
+        ] {
+            assert_eq!(
+                run(&[("data.mat", b""), ("w.m", weak)]),
+                [row("w.m", MATLAB, Repo)]
+            );
+        }
     }
 
     #[test]

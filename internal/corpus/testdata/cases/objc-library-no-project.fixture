@@ -32,6 +32,17 @@ file "Sources/frag.m" 23
 x = 1;
 y = compute(x);
 
+file "Sources/odd.m" 120
+#import "Store.h"
+
+typedef struct Node { int v; } Node;
+
+int odd(Node *n) {
+  if (n->v % 2)
+    return 1;
+  return 0;
+}
+
 file "Sources/private/util.m" 61
 // shared helpers
 static int util(int x) {
