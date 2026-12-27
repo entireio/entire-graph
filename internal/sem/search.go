@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/redact"
 	"github.com/entireio/entire-graph/internal/termsafe"
 	"golang.org/x/text/unicode/norm"
 )
@@ -989,6 +990,9 @@ func RenderRepoIgnoreDisclosureFloor(report *RepoIgnoreReport) []byte {
 }
 
 type searchQuery struct {
+	// Committed text is masked before matching. Score signatures from
+	// the same view even when the parser supplied the original literal.
+	maskSignatures bool
 	// generatedFiles holds paths whose opening comments carry a code
 	// generator's notice (FileRecord.Generated); classes by path cover the rest.
 	generatedFiles map[string]bool
@@ -1240,6 +1244,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// applied: a retry after errColdCompleteUnavailable starts from these.
 	requestedOptions := options
 	q := buildSearchQuery(query)
+	q.maskSignatures = !options.Worktree
 	if len(q.terms) == 0 {
 		return SearchResponse{}, errors.New("search query has no meaningful terms")
 	}
@@ -1654,7 +1659,11 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		}
 	}
 	queryReads := &searchContentReadTracker{read: read}
-	read = cachedContentReader(decodedContentReader(options.searchText.reader(queryReads.Read)))
+	read = queryReads.Read
+	if useHead {
+		read = options.searchText.reader(read)
+	}
+	read = cachedContentReader(decodedContentReader(read))
 	// The literal lookup shared by two blocks reuses scoped preselection
 	// postings when available. See search_needle.go for how it verifies coverage.
 	needleIndex := &searchNeedleIndex{read: read, corpus: selection.allFiles, inferredAbbreviations: q.inferredAbbreviations, dir: options.In}
@@ -2932,8 +2941,12 @@ func preselectSearchFiles(
 	exactFullPreindex := preindexCacheHit &&
 		preindexedSnapshot.Header.Tree == source.tree &&
 		preindexedSnapshot.Header.RepoKey == source.key
-	if exactFullPreindex && !options.Worktree && options.searchText != nil {
-		source.read = options.searchText.reader(source.read)
+	if !options.Worktree && source.commit != "" {
+		var index *searchTextIndex
+		if exactFullPreindex {
+			index = options.searchText
+		}
+		source.read = index.reader(source.read)
 	}
 	if options.In != "" {
 		var index *ProviderSnapshot
@@ -3063,20 +3076,20 @@ func preselectSearchFiles(
 		// Only the plain fixed-string route below returns EVERY file containing a query term; the
 		// alias route selects by validated alias hits, a different term set, so it never claims
 		// exact corpus statistics.
-		matchesEveryTermFile := false
-		if len(q.inferredAbbreviations) > 0 {
-			validationRead := decodedContentReader(source.read)
-			if limit := resolveMaxParseBytes(options.MaxParseBytes); limit > 0 && limit < defaultMaxParseBytes {
-				// Preindexed lexical results may exceed a caller-lowered parser
-				// limit. Validate conservative alias hits with the same bounded
-				// reader used to display those results, not the parser's cap.
-				read, closeRead, err := openSearchContentReader(ctx, source.absRepo, source.commit, true, options.IgnoreFiles, options.IncludeFiles, options.MaxParseBytes)
-				if err != nil {
-					return selection, err
-				}
-				defer closeRead()
-				validationRead = decodedContentReader(options.searchText.reader(read))
+		validationRead := decodedContentReader(source.read)
+		if limit := resolveMaxParseBytes(options.MaxParseBytes); limit > 0 && limit < defaultMaxParseBytes {
+			// Preindexed lexical results may exceed a caller-lowered parser
+			// limit. Validate with the same bounded reader used for display.
+			read, closeRead, err := openSearchContentReader(ctx, source.absRepo, source.commit, true, options.IgnoreFiles, options.IncludeFiles, options.MaxParseBytes)
+			if err != nil {
+				return selection, err
 			}
+			defer closeRead()
+			validationRead = decodedContentReader(options.searchText.reader(read))
+		}
+		matchesEveryTermFile := false
+		validated := 0
+		if len(q.inferredAbbreviations) > 0 {
 			allowed := map[string]bool{}
 			for _, path := range grepPaths {
 				allowed[path] = true
@@ -3124,6 +3137,7 @@ func preselectSearchFiles(
 					return ctx.Err()
 				})
 			}
+			validated = len(matches)
 		} else {
 			// Without -I: `git grep -I` omits files Git classifies as binary by an early NUL OR by
 			// a -diff/binary attribute or diff.*.binary config, even when they are NUL-free text the
@@ -3150,7 +3164,24 @@ func preselectSearchFiles(
 			}
 		}
 		if grepErr == nil {
-			selection.selectCommitted(ctx, source, q, append(matches, indexed...), "git-tree-grep", matchesEveryTermFile)
+			// Git sees raw bytes. A hit can fall entirely inside a masked
+			// value, including in a marked or accented source. Check the
+			// searchable text before a path can influence selection or IDF.
+			// Preserve conservative candidates beyond the bounded reader.
+			checked := matches[:validated]
+			for _, path := range matches[validated:] {
+				if err := ctx.Err(); err != nil {
+					return selection, err
+				}
+				if content, ok := validationRead(path); ok {
+					selection.filesContentRead++
+					if !textMatchesSearchQuery(q, content) {
+						continue
+					}
+				}
+				checked = append(checked, path)
+			}
+			selection.selectCommitted(ctx, source, q, append(checked, indexed...), "git-tree-grep", matchesEveryTermFile)
 			selection.coldCompleteRoute = !exactFullPreindex
 			return selection, nil
 		}
@@ -4551,6 +4582,7 @@ func scoreSparseCandidates(
 		candidate.score += pathSearchScore(q, candidate.result.FilePath)
 		if candidate.result.SymbolID != "" {
 			nameScore, nameSignals := symbolSearchScore(q, SymbolRecord{
+				FilePath:      candidate.result.FilePath,
 				Name:          candidate.result.SymbolName,
 				QualifiedName: candidate.result.QualifiedName,
 				Signature:     candidate.result.Signature,
@@ -7898,6 +7930,7 @@ func searchQueryWordSequence(rawLower string) []string {
 func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
 	name := strings.ToLower(symbol.Name)
 	signature := strings.ToLower(symbol.Signature)
+	checkMask := q.maskSignatures
 	compactName := compactSearchIdentifier(name)
 	score := 0.0
 	switch symbol.Kind {
@@ -7925,6 +7958,17 @@ func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
 			score += 3 * weight
 			signals = append(signals, "symbol-name")
 		case searchQueryTermMatches(q, symbol.Signature, signature, term):
+			// Scan only signatures that could contribute a signal. This
+			// local copy leaves the graph record and display text untouched.
+			if checkMask {
+				checkMask = false
+				if masked, spans := redact.SearchSourceIn(symbol.FilePath, symbol.Signature); len(spans) != 0 {
+					symbol.Signature, signature = masked, strings.ToLower(masked)
+					if !searchQueryTermMatches(q, masked, signature, term) {
+						continue
+					}
+				}
+			}
 			score += 1.5 * weight
 			signals = append(signals, "signature")
 		}

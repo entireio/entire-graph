@@ -31,6 +31,73 @@ func TestDefaultBuildCompilesStreamingCacheEncoder(t *testing.T) {
 		"cache writes would hold the whole encoding in memory and the streaming test is vacuous (toolchain %s)", runtime.Version())
 }
 
+func TestIndexStreamRefusesIncompleteSnapshots(t *testing.T) {
+	repo := aliasGrepFixture(t, map[string]string{"a.go": "package p\nfunc First() {}\n"})
+	ctx, dir := t.Context(), t.TempDir()
+	const version = "replay-test"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	header, hit, err := PreindexProviderSummary(ctx, repo, version, opts, dir)
+	if err != nil || hit || header.Stats.Symbols == 0 {
+		t.Fatalf("expected a fresh index with symbols: %+v, hit=%v err=%v", header.Stats, hit, err)
+	}
+	binding, ok, err := loadCachedCompleteSearchSnapshotBinding(ctx, repo, version, opts, dir)
+	if err != nil || !ok {
+		t.Fatalf("load: ok=%v err=%v", ok, err)
+	}
+	path := filepath.Join(dir, binding.entry.relative)
+	clean, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"history", "derived", "truncated", "timeout", "unmatched symbol"} {
+		t.Run(name, func(t *testing.T) {
+			tx, err := BeginProviderRecordsCache(ctx, repo, version, header.Commit, header.Tree, "snapshot", dir, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, clean, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if name == "history" {
+				tx.options.historyCochanges = &capturedFileCochanges{unavailable: true}
+			} else {
+				rewriteCachedJSON(t, path, func(row map[string]any) {
+					snapshot := row["snapshot"].(map[string]any)
+					switch name {
+					case "derived":
+						row["derived_from"] = "selective-view"
+					case "truncated", "timeout":
+						code := AnalysisBudgetExceededCode
+						if name == "timeout" {
+							code = "E_PARSE_TIMEOUT"
+						}
+						snapshot["Header"].(map[string]any)["partial_failures"] = []PartialFailure{{Code: code}}
+					case "unmatched symbol":
+						snapshot["Symbols"].([]any)[0].(map[string]any)["file_path"] = "absent.go"
+					}
+				})
+			}
+			var records, headers int
+			hit, err := tx.ReplayIndex(func(record any) error {
+				records++
+				if _, ok := record.(SnapshotHeader); ok {
+					headers++
+				}
+				return nil
+			})
+			if name == "unmatched symbol" {
+				// Output has started. The caller must see a terminal error,
+				// never a miss that would fall through to a second header.
+				if !hit || err == nil || err.Error() != "index symbol without a matching file" || headers != 1 || records < 2 {
+					t.Fatalf("hit=%v err=%v records=%d headers=%d", hit, err, records, headers)
+				}
+			} else if hit || err != nil || records != 0 {
+				t.Fatalf("expected a clean miss before output, hit=%v err=%v records=%d", hit, err, records)
+			}
+		})
+	}
+}
+
 func TestIndexStreamRejectsDamagedOrderBeforeOutput(t *testing.T) {
 	repo := aliasGrepFixture(t, map[string]string{
 		"a.go": "package p\nfunc First() { Second() }\n",

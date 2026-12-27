@@ -110,6 +110,7 @@ local      internal/cli/impact_text_test.go
 local      internal/cli/impact_through_test.go
 local      internal/cli/import_scope_chain_test.go
 cache      internal/cli/index_run_warning_test.go
+cache      internal/cli/index_stream_test.go
 cache      internal/cli/index_test.go
 local      internal/cli/inventory_mentions_test.go
 local      internal/cli/jsx_render_test.go
@@ -332,6 +333,7 @@ local      internal/membudget/platform_darwin_test.go
 local      internal/membudget/platform_linux_test.go
 local      internal/physicalcpu/count_test.go
 local      internal/physicalcpu/offline_git_test.go
+local      internal/redact/binding_test.go
 local      internal/redact/offline_git_test.go
 local      internal/redact/redact_test.go
 diff-risk  internal/sem/analyze_indexpolicy_test.go
@@ -746,6 +748,7 @@ search     internal/sem/search_tail_decl_seams_test.go
 search     internal/sem/search_test.go
 search     internal/sem/search_testrank_e2e_test.go
 search     internal/sem/search_testrank_test.go
+search     internal/sem/search_text_test.go
 search     internal/sem/search_tokens_test.go
 search     internal/sem/search_topk_continuity_test.go
 search     internal/sem/search_typecard_test.go

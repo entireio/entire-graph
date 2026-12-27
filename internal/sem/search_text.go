@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 // blobs. The directory at EOF is bound to the cache variant and checked
 // before trusting any negative answer. Members have their own gzip CRC.
 const maxTextDirectory = 64 << 20
+const maxTextFilter = 1024
 
 type searchTextRow struct {
 	Path   []byte // Git paths need not be UTF-8
@@ -33,12 +35,28 @@ type searchTextRow struct {
 }
 
 type searchTextWriter struct {
-	dst  io.Writer
-	buf  bytes.Buffer
-	zip  *gzip.Writer
-	end  int64
-	rows []searchTextRow
-	err  error
+	dst         io.Writer
+	buf         bytes.Buffer
+	zip         *gzip.Writer
+	end         int64
+	directory   []byte
+	filterBytes int
+	err         error
+}
+
+// Reserve the encoded paths and worst-case JSON metadata before compressing
+// any bodies. Divide the remaining space among the filters. Even a zero-byte
+// filter is safe: it means the matcher must check the member.
+func textFilterBudget(paths []string) (int, error) {
+	const overhead = len(`{"Path":"","End":9223372036854775807,"Size":9223372036854775807,"Filter":null},`)
+	remaining := maxTextDirectory - 2 // array brackets
+	for _, path := range paths {
+		remaining -= overhead + base64.StdEncoding.EncodedLen(len(path))
+		if remaining < 0 {
+			return 0, errors.New("search text directory too large")
+		}
+	}
+	return min(maxTextFilter, remaining/max(1, len(paths))/4*3), nil
 }
 
 func searchTextEntry(entry cacheEntry) cacheEntry {
@@ -78,6 +96,35 @@ func (w *searchTextWriter) add(sc sourceContext, result providerFileResult) {
 	if w.err != nil {
 		return
 	}
+	if len(w.directory) == 0 {
+		w.filterBytes, w.err = textFilterBudget(sc.paths)
+		if w.err != nil {
+			return
+		}
+		w.directory = append(w.directory, '[')
+	}
+	row := w.writeMember(sc, result)
+	if w.err != nil {
+		return
+	}
+	// Keep just the encoded directory, never all the filters and a second
+	// base64 copy. Check each row in case the inventory or encoding changes.
+	data, err := json.Marshal(row)
+	if err != nil {
+		w.err = err
+		return
+	}
+	if len(w.directory) > 1 {
+		w.directory = append(w.directory, ',')
+	}
+	if len(w.directory)+len(data)+1 > maxTextDirectory {
+		w.err = errors.New("search text directory too large")
+		return
+	}
+	w.directory = append(w.directory, data...)
+}
+
+func (w *searchTextWriter) writeMember(sc sourceContext, result providerFileResult) searchTextRow {
 	row := searchTextRow{Path: []byte(result.path), End: w.end, Size: -1}
 	var raw string
 	if result.searchContent != nil {
@@ -86,31 +133,22 @@ func (w *searchTextWriter) add(sc sourceContext, result providerFileResult) {
 		var ok bool
 		raw, ok = sc.read(result.path)
 		if !ok {
-			w.rows = append(w.rows, row)
-			return
+			return row
 		}
 	} else {
-		w.rows = append(w.rows, row)
-		return
+		return row
 	}
 	if len(raw) > defaultMaxParseBytes {
-		w.rows = append(w.rows, row)
-		return
+		return row
 	}
-	decoded := decodeSourceText(raw)
-	// A missing member makes a possible match fall back to Git, even if
-	// the file will never be returned. Keep the whole-file redaction for
-	// ranking and literal lookup, including its original line breaks.
-	// The filter must not encode trigrams from a withheld value either.
-	isBinary := strings.IndexByte(decoded, 0) >= 0
-	if !isBinary {
-		if masked, spans := redact.SearchSourceIn(result.path, decoded); len(spans) != 0 {
-			raw, decoded = masked, masked
-		}
+	raw, decoded := searchTextContent(result.path, raw)
+	if strings.IndexByte(decoded, 0) >= 0 {
+		// Binary data cannot be masked reliably. Never persist its trigrams.
+		return row
 	}
-	row.Filter = searchTextFilter(decoded)
+	row.Filter = searchTextFilter(decoded, w.filterBytes)
 	// Decoding a marked or legacy encoding can expand the stored text.
-	if !isBinary && len(raw) <= defaultMaxParseBytes {
+	if len(raw) <= defaultMaxParseBytes {
 		w.buf.Reset()
 		if w.zip == nil {
 			w.zip, _ = gzip.NewWriterLevel(&w.buf, gzip.BestSpeed)
@@ -126,7 +164,20 @@ func (w *searchTextWriter) add(sc sourceContext, result providerFileResult) {
 		w.end += int64(w.buf.Len())
 		row.End, row.Size = w.end, len(raw)
 	}
-	w.rows = append(w.rows, row)
+	return row
+}
+
+// Use the same whole-file mask for the lexical index and Git reads. Keep
+// the original encoding for unchanged files and the original line breaks
+// for masked text so every route quotes the same source windows.
+func searchTextContent(path, raw string) (string, string) {
+	decoded := decodeSourceText(raw)
+	if strings.IndexByte(decoded, 0) < 0 {
+		if masked, spans := redact.SearchSourceIn(path, decoded); len(spans) != 0 {
+			return masked, masked
+		}
+	}
+	return raw, decoded
 }
 
 func textDirectoryDigest(entry cacheEntry, data []byte) []byte {
@@ -140,16 +191,15 @@ func (w *searchTextWriter) finish(entry cacheEntry) error {
 	if w.err != nil {
 		return w.err
 	}
-	data, err := json.Marshal(w.rows)
-	if err != nil {
+	if len(w.directory) == 0 {
+		w.directory = append(w.directory, '[')
+	}
+	data := append(w.directory, ']')
+	if _, err := w.dst.Write(data); err != nil {
 		return err
 	}
-	if len(data) > maxTextDirectory {
-		return errors.New("search text directory too large")
-	}
-	data = append(data, textDirectoryDigest(entry, data)...)
-	data = binary.LittleEndian.AppendUint32(data, uint32(len(data)-sha256.Size))
-	_, err = w.dst.Write(data)
+	footer := binary.LittleEndian.AppendUint32(textDirectoryDigest(entry, data), uint32(len(data)))
+	_, err := w.dst.Write(footer)
 	return err
 }
 
@@ -243,16 +293,18 @@ func (index *searchTextIndex) read(path string) (string, bool) {
 }
 
 func (index *searchTextIndex) reader(fallback contentReader) contentReader {
-	if index == nil {
-		return fallback
-	}
 	return func(path string) (string, bool) {
-		if content, ok := index.read(path); ok {
-			return content, true
+		if index != nil {
+			if content, ok := index.read(path); ok {
+				return content, true
+			}
 		}
 		content, ok := fallback(path)
 		if ok {
-			index.fallbacks.Add(1)
+			if index != nil {
+				index.fallbacks.Add(1)
+			}
+			content, _ = searchTextContent(path, content)
 		}
 		return content, ok
 	}
@@ -261,11 +313,11 @@ func (index *searchTextIndex) reader(fallback contentReader) contentReader {
 // Hash ASCII trigrams into a per-file bit set. The filter can only rule
 // paths out. Short terms and Unicode (including case and accent folding)
 // use the normal matcher on the indexed text.
-func searchTextFilter(text string) []byte {
-	if !asciiString(text) {
+func searchTextFilter(text string, limit int) []byte {
+	if limit == 0 || !asciiString(text) {
 		return nil
 	}
-	filter := make([]byte, min(1024, max(32, len(text)/2)))
+	filter := make([]byte, min(limit, max(32, len(text)/2)))
 	lower := strings.ToLower(text)
 	for i := 2; i < len(lower); i++ {
 		pos, bit := searchTextBit(lower[i-2:], len(filter))

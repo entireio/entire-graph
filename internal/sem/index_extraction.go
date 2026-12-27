@@ -59,6 +59,10 @@ type declarationFrames struct {
 // v3 adds that key and records each frame's language revision.
 func extractionVersion() string { return "v3-" + identity.Core() }
 
+// Freeze the original extraction key prefix so search-only format changes
+// keep existing frames. extractionVersion governs changes to the frames.
+const extractionNamespacePrefix = "search-snapshot-v60-"
+
 // Keep in step with Plan::apply in rust/graph-core/src/incremental.rs.
 // The companion bounds capture memory and the host caps serialized payloads.
 const maxExtractionBytes = 192 << 20
@@ -67,9 +71,7 @@ func newIndexExtraction(ctx context.Context, dir, repo, key string, opts Provide
 	// No provider version either: the frames are the engine's output, which
 	// the engine term and the revisions identify (see writeCacheEngine), so a
 	// release upgrade keeps the frames of every language whose revision held.
-	// Preserve the original namespace across search-only format changes.
-	// extractionVersion governs changes to the frames themselves.
-	namespace, err := searchSnapshotKeyForVersions("search-snapshot-v60-"+identity.Core(), SchemaVersion, repo, key, "", "", opts, ctx)
+	namespace, err := searchSnapshotKeyForVersions(extractionNamespacePrefix+identity.Core(), SchemaVersion, repo, key, "", "", opts, ctx)
 	if err != nil {
 		return nil
 	}

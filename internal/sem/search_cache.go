@@ -93,11 +93,9 @@ import (
 // v60 keys every entry by the revisions of the languages in its tree and
 // names the directory after the core identity revision, which replaced the
 // one global identity revision.
-// v61 records provider stream order and builds the lexical index beside
-// each complete search entry. Per-file extraction frames have not changed.
-// v62 replaces missing redaction-sensitive members and their unmasked
-// filters with searchable, redacted text. Older entries can still read
-// unreturned Git blobs on a hit.
+// v62 adds provider stream order and a lexical index of masked text and
+// its substring filters to complete search entries. The per-file extraction
+// frames keep their existing format and namespace.
 func searchSnapshotCacheVersion() string { return "search-snapshot-v62-" + identity.Core() }
 
 type cachedSymbolByteRange struct {

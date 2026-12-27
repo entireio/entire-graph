@@ -2,6 +2,8 @@ package sem
 
 import (
 	"bytes"
+	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -188,12 +190,126 @@ func TestWarmQueryUsesIndexWithoutSourceBlobs(t *testing.T) {
 	}
 }
 
+func TestSearchTextDirectoryBudget(t *testing.T) {
+	// Project the directory from one full-sized row rather than compressing
+	// 200,000 bodies. The default inventory cap must leave room for filters.
+	paths := make([]string, 200_000)
+	for i := range paths {
+		paths[i] = "src/packages/subdirectory/example.go"
+	}
+	limit, err := textFilterBudget(paths)
+	if err != nil || limit <= 0 || limit >= maxTextFilter {
+		t.Fatalf("unexpected filter budget %d: %v", limit, err)
+	}
+	text := strings.Repeat("interesting text ", 200)
+	row := searchTextRow{Path: []byte(paths[0]), End: 1<<63 - 1, Size: defaultMaxParseBytes, Filter: searchTextFilter(text, limit)}
+	data, err := json.Marshal(row)
+	if err != nil || len(row.Filter) != limit || (len(data)+1)*len(paths)+2 > maxTextDirectory {
+		t.Fatalf("row size %d exceeds the directory budget at %d bytes per filter: %v", len(data), limit, err)
+	}
+	index := &searchTextIndex{rows: map[string]searchTextRow{paths[0]: row}}
+	if !index.possible(paths[0], "interesting") {
+		t.Fatal("a reduced filter lost a real match")
+	}
+	long := strings.Repeat("x", 300)
+	for i := range paths {
+		paths[i] = long
+	}
+	var dst bytes.Buffer
+	writer := &searchTextWriter{dst: &dst}
+	writer.add(sourceContext{paths: paths}, providerFileResult{path: long, searchContent: &text})
+	if writer.err == nil || writer.zip != nil || dst.Len() != 0 {
+		t.Fatal("an oversized path directory must fail before the first body is compressed")
+	}
+}
+
+func TestCommittedSearchMasksBeforeMatching(t *testing.T) {
+	repo := aliasGrepFixture(t, map[string]string{
+		"leaf.go":   "package sample\nfunc MapleTerrace() string {\n password := \"inventedCanaryValue\"\n return password\n}\n",
+		"other.go":  "package sample\nconst token = \"inventedCanaryValue readInt SilverBirch\"\n",
+		"marked.go": string(utf16WithMark("package sample\nconst password = \"inventedCanaryValue\"\n", binary.LittleEndian)),
+		"plain.go":  "package sample\nfunc SilverBirch() {}\n",
+	})
+	const version = "masked-test"
+	opts := SearchOptions{Profile: ProfileFull, TopK: 5, CacheDir: t.TempDir()}
+	if _, hit, err := PreindexProviderSnapshot(t.Context(), repo, version, ProviderSnapshotOptions{Profile: opts.Profile}, opts.CacheDir); err != nil || hit {
+		t.Fatalf("index hit=%v err=%v", hit, err)
+	}
+	path := searchTextTestPath(t, opts.CacheDir)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ query, want string }{
+		{"CanaryValue", ""}, {"redacted", ""}, {"integer", ""},
+		{"MapleTerrace", "leaf.go"}, {"MapleTerrace CanaryValue", "leaf.go"},
+		{"SilverBirch", "plain.go"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			search := func(options SearchOptions) SearchResponse {
+				t.Helper()
+				got, err := SearchRepository(t.Context(), repo, version, tc.query, options)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			warm := search(opts)
+			s := warm.Stats
+			if !s.IndexCacheHit || s.PreselectionBackend != "index" || s.FilesContentRead+s.QueryFilesRead+s.UsageFilesRead+s.ContextBlockFilesRead != 0 {
+				t.Fatalf("expected a source-free index hit: %+v", s)
+			}
+			if tc.want != "" {
+				if len(warm.Results) != 1 || warm.Results[0].FilePath != tc.want || strings.Contains(warm.Results[0].Snippet, "CanaryValue") {
+					t.Fatal("lost visible evidence or retained a masked value")
+				}
+			} else if len(warm.Results) != 0 {
+				t.Fatal("a masked value or display marker became searchable")
+			}
+			check := func(route string, got SearchResponse) {
+				t.Helper()
+				wantHit := route == "damaged" || route == "missing"
+				if got.Stats.IndexCacheHit != wantHit {
+					t.Errorf("%s graph hit = %t, want %t", route, got.Stats.IndexCacheHit, wantHit)
+				}
+				if !reflect.DeepEqual(got.Results, warm.Results) {
+					t.Errorf("%s returned %d results, want the same %d ranked windows as the index", route, len(got.Results), len(warm.Results))
+				}
+				if route != "uncached" && (got.Stats.PreselectionBackend != "git-tree-grep" || got.Stats.FilesIndexed != s.FilesIndexed) {
+					t.Errorf("%s selected %d files via %s, want %d via git-tree-grep", route, got.Stats.FilesIndexed, got.Stats.PreselectionBackend, s.FilesIndexed)
+				}
+			}
+			cold := opts
+			cold.CacheDir = t.TempDir()
+			check("cold", search(cold))
+			cold.DisableCache = true
+			check("uncached", search(cold))
+			// Damage only the first member (leaf.go), keeping the directory
+			// valid. A visible term will require a targeted Git fallback.
+			if tc.want == "leaf.go" {
+				bad := bytes.Clone(raw)
+				bad[0] ^= 1
+				if err := os.WriteFile(path, bad, 0600); err != nil {
+					t.Fatal(err)
+				}
+				check("damaged", search(opts))
+			}
+			removeSearchText(t, opts.CacheDir)
+			check("missing", search(opts))
+		})
+	}
+}
+
 func TestSearchTextFallbackAndScope(t *testing.T) {
 	repo := aliasGrepFixture(t, map[string]string{
 		".graphignore": "skip.go\n",
 		"skip.go":      "package sample\nfunc ExcludedAlbatross() {}\n",
 		"found.go":     "package sample\nfunc VisibleAlbatross() {}\n",
 		"private.go":   "package sample\nconst password = \"synthetic-placeholder-only\"\n",
+		"binary.dat":   "data\x00password = \"synthetic-placeholder-only\"\n",
 	})
 	cache := t.TempDir()
 	const version = "text-test"
@@ -213,10 +329,13 @@ func TestSearchTextFallbackAndScope(t *testing.T) {
 	if _, ok := idx.rows["skip.go"]; ok {
 		t.Error("ignored file in text index")
 	}
+	if row, ok := idx.rows["binary.dat"]; !ok || row.Size != -1 || len(row.Filter) != 0 || !idx.possible("binary.dat", "placeholder") {
+		t.Error("binary data must have neither a searchable member nor a filter")
+	}
 	// Both the member and its filter must be derived from the safe text.
 	// Otherwise the filter can retain information about the withheld value.
 	const safe = "package sample\nconst password = \"**********\"\n"
-	if body, ok := idx.read("private.go"); !ok || body != safe || !bytes.Equal(idx.rows["private.go"].Filter, searchTextFilter(safe)) {
+	if body, ok := idx.read("private.go"); !ok || body != safe || !bytes.Equal(idx.rows["private.go"].Filter, searchTextFilter(safe, maxTextFilter)) {
 		t.Error("expected only the redacted search text and its filter")
 	}
 	if _, ok := idx.read("found.go"); !ok {

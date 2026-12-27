@@ -239,9 +239,11 @@ these rules existed misses instead of re-emitting the paths it named.
   Graph masks credential values before storing a text body or its
   substring filter. The index uses asterisks so neither a hidden value
   nor the word `redacted` in a display marker adds search matches.
-  The rest of the file remains searchable. Graph omits binary
-  bodies and bodies larger than 4 MiB. Such candidates can require the
-  original reader. The same ignore rules, cache key and pruning policy apply.
+  The rest of the file remains searchable. Committed queries apply the
+  same masking when reading from Git. Graph stores neither a body nor
+  a filter for binary files. Bodies larger than 4 MiB are omitted too.
+  Such candidates can require the original reader. The same ignore rules,
+  cache key and pruning policy apply.
   Treat the cache as sensitive as the checkout. The redactor is heuristic.
   Deleting this file leaves a usable graph and restores source scanning.
 
