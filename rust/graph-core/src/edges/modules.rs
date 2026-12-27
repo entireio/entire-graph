@@ -90,16 +90,6 @@ pub(super) enum Mode {
     Require,
 }
 
-impl Mode {
-    pub(super) fn for_path(path: &str) -> Self {
-        if extension(path).eq_ignore_ascii_case("cts") {
-            Self::Require
-        } else {
-            Self::Import
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) enum Conditions<'a> {
     TypeScript(Option<&'a [String]>, Mode),
@@ -472,7 +462,12 @@ impl<'a> Modules<'a> {
                     this.packages.push(Package {
                         root: root.to_owned(),
                         name: name.to_owned(),
-                        exports: v.get_mut("exports").map(Value::take),
+                        // A null field supplies no export map. Null entries
+                        // inside a map still block their selected targets.
+                        exports: v
+                            .get_mut("exports")
+                            .filter(|v| !v.is_null())
+                            .map(Value::take),
                     });
                 }
             }
@@ -764,7 +759,7 @@ impl<'a> Modules<'a> {
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<Resolution> {
-        self.resolve_in(path, spec, Mode::for_path(path))
+        self.resolve_in(path, spec, self.js_maps.static_mode(path))
     }
 
     pub(super) fn resolve_in(&self, path: &str, spec: &str, mode: Mode) -> Option<Resolution> {

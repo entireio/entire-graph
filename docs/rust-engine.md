@@ -47,15 +47,21 @@ An explicit list, even an empty one, replaces the list inherited through
 The nearest `package.json` supplies the private `imports` map and the base
 directory for its relative targets. This package boundary can differ from
 the project boundary. Active conditions follow the order in `package.json`.
-Inactive branches are skipped. An active `null` target blocks later
-fallbacks. When a private import names a workspace package, its exports
+Inactive branches are skipped. An active `null` target inside a map blocks
+fallbacks. A top-level `"exports": null` leaves ordinary package lookup
+available. When a private import names a workspace package, its exports
 use the same conditions as a direct import from that file.
 
 An explicit TypeScript `paths` match with a local target takes precedence
-over either package map. If no target exists, package lookup continues.
-Static imports in `.cts` and parsed `require` calls select the `require`
-condition. Dynamic imports select `import`, even in `.cts`. One file can
-therefore import two different implementations of the same package.
+over either package map. Scoped and global import maps still precede
+`paths`. If no path target exists, package lookup continues.
+
+Static imports in `.cts` select `require` and those in `.mts` select
+`import`. In Node16 and NodeNext projects, `.ts` and `.tsx` use the nearest
+`package.json`. Its `"type": "module"` selects `import`, otherwise they
+select `require`. Explicit `require` and dynamic `import()` use their own
+conditions. A local namespace loader can shadow a static import without
+changing which implementation callers outside its scope reach.
 When no runtime branch matches, `types` can supply a target. Projects
 without `customConditions` keep the `module` and `browser` fallbacks.
 JavaScript keeps using the root config and root private imports map.

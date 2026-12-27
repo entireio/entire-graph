@@ -42,6 +42,10 @@ pub(crate) struct Sites {
     // Keep the mode and bindings together at the original syntax offset.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ts_loaders: BTreeMap<usize, TypeScriptLoader>,
+    // Argument list offset -> local namespace declaration. A hidden or
+    // reassigned receiver has no target. Other calls use the file binding.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ts_receivers: BTreeMap<usize, Option<usize>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +212,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     let mut script = Script::default();
     let mut assigning_loops = HashSet::new();
     let mut calls = Vec::new();
+    let mut receivers = Vec::new();
     let bindings = std::cell::OnceCell::new();
     let python = || bindings.get_or_init(|| python_scopes::import_bindings(root, src));
     let mut stack = vec![(root, None)];
@@ -285,6 +290,13 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         || callee.ty() == b"identifier" && callee.text(src) == b"require"
                     {
                         calls.push((node, callee, scope));
+                    } else if lang == Language::TypeScript && callee.ty() == b"member_expression" {
+                        if let (Some(receiver), Some(args)) = (
+                            callee.field(b"object").filter(|n| n.ty() == b"identifier"),
+                            node.field(b"arguments"),
+                        ) {
+                            receivers.push((receiver, args.start()));
+                        }
                     }
                 }
                 false
@@ -354,8 +366,26 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             }
             script.scopes.entry(name).or_default().push(span);
         }
+        let program = root.start()..root.end();
+        let mut namespaces = HashSet::new();
         for (node, callee, scope) in calls {
-            if callee.ty() != b"import" && !script.require(src, callee) {
+            let require = callee.ty() != b"import";
+            // A local declaration hides an outer namespace even when the
+            // apparent loader is shadowed or its argument is unknown.
+            let parsed = (lang == Language::TypeScript).then(|| {
+                let mut bindings = loader_bindings(node, require);
+                for binding in &mut bindings {
+                    if binding.member.is_none() {
+                        let name = &src[binding.local.clone()];
+                        namespaces.insert(name);
+                        if script.scope(name, binding.local.start) == Some(&program) {
+                            binding.declaration = None;
+                        }
+                    }
+                }
+                TypeScriptLoader { require, bindings }
+            });
+            if require && !script.require(src, callee) {
                 continue;
             }
             let Some(args) = node.field(b"arguments").filter(|n| n.ty() == b"arguments") else {
@@ -367,15 +397,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 continue;
             }
             if let Some(target) = script.value(src, arg, &mut 64).filter(|s| !s.is_empty()) {
-                if lang == Language::TypeScript {
-                    let require = callee.ty() != b"import";
-                    sites.ts_loaders.insert(
-                        node.start(),
-                        TypeScriptLoader {
-                            require,
-                            bindings: loader_bindings(node, require),
-                        },
-                    );
+                if let Some(parsed) = parsed {
+                    sites.ts_loaders.insert(node.start(), parsed);
                 }
                 sites.loaders.insert(
                     node.start(),
@@ -392,6 +415,21 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         line: unsafe { ts_node_start_point(node).row as usize + 1 },
                     }),
                 );
+            }
+        }
+        // Reuse the same lexical scopes and write checks as the loader.
+        // An unrelated parameter must never fall back to an outer import.
+        for (receiver, open) in receivers {
+            let name = receiver.text(src);
+            if namespaces.contains(name)
+                && script
+                    .scope(name, receiver.start())
+                    .is_some_and(|span| span != &program)
+            {
+                let declaration = script
+                    .binding(name, receiver)
+                    .and_then(|(decl, write)| write.is_none().then_some(decl.start()));
+                sites.ts_receivers.insert(open, declaration);
             }
         }
     }
@@ -674,7 +712,7 @@ mod tests {
             (
                 "mixed.ts",
                 "TypeScript",
-                "const value = require('dual'); function load() { return import('dual'); }",
+                "const value = require('dual'); async function load() { const value = await import('dual'); value.run(); }",
             ),
             (
                 "src.vue",
@@ -711,7 +749,12 @@ mod tests {
                 let mut loaders = sites.ts_loaders.values();
                 let first = loaders.next().unwrap();
                 assert!(first.require);
-                assert!(!loaders.next().unwrap().require);
+                let second = loaders.next().unwrap();
+                assert!(!second.require);
+                let local = source.find("value = await").unwrap();
+                let open = source.find("run(").unwrap() + 3;
+                assert_eq!(second.bindings[0].declaration, Some(local));
+                assert_eq!(sites.ts_receivers.get(&open), Some(&Some(local)));
                 let binding = &first.bindings[0];
                 assert_eq!(&source[binding.local.clone()], "value");
             }

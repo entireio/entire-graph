@@ -38,6 +38,15 @@ Each TypeScript project selects its own workspace exports and package-private im
 + TypeScript:dual.ts:function:useRequire -> TypeScript:packages/lib/run.cts:function:run import_resolved
 - TypeScript:dual.ts:function:useImport -> TypeScript:packages/lib/run.cts:function:run
 - TypeScript:dual.ts:function:useRequire -> TypeScript:packages/lib/dist.ts:function:run
++ IMPORTS file:node/main.ts -> file:packages/lib/run.cts import_resolved
++ TypeScript:node/main.ts:function:fromCommon -> TypeScript:packages/lib/run.cts:function:run import_resolved
+- TypeScript:node/main.ts:function:fromCommon -> TypeScript:packages/lib/dist.ts:function:run
++ IMPORTS file:node/esm/main.ts -> file:packages/lib/dist.ts import_resolved
++ IMPORTS file:node/esm/main.ts -> file:packages/lib/run.cts import_resolved
++ TypeScript:node/esm/main.ts:function:fromModule -> TypeScript:packages/lib/dist.ts:function:run import_resolved
++ TypeScript:node/esm/main.ts:function:fromLocal -> TypeScript:packages/lib/run.cts:function:run import_resolved
+- TypeScript:node/esm/main.ts:function:fromModule -> TypeScript:packages/lib/run.cts:function:run
+- TypeScript:node/esm/main.ts:function:fromLocal -> TypeScript:packages/lib/dist.ts:function:run
 + IMPORTS file:packages/web/paths/direct.ts -> file:packages/lib/dist.ts import_resolved
 + TypeScript:packages/web/paths/direct.ts:function:mappedPackage -> TypeScript:packages/lib/dist.ts:function:run import_resolved
 - IMPORTS file:packages/web/paths/direct.ts -> file:packages/lib/debug.ts

@@ -1,9 +1,14 @@
-stats files=32 parsed=32 symbols=23 relations=57 partial_failures=0 completeness=ok
+stats files=37 parsed=37 symbols=26 relations=66 partial_failures=0 completeness=ok
 languages JSON=inventory-only TypeScript=semantic
 file "base.json" JSON
 file "common.cts" TypeScript
 file "dual.ts" TypeScript
 file "main.ts" TypeScript
+file "node/esm/main.ts" TypeScript
+file "node/esm/package.json" JSON
+file "node/main.ts" TypeScript
+file "node/package.json" JSON
+file "node/tsconfig.json" JSON
 file "package.json" JSON
 file "packages/debug/main.ts" TypeScript
 file "packages/debug/tsconfig.json" JSON
@@ -40,6 +45,9 @@ symbol TypeScript:common.cts:function:common 2-2 "function common()"
 symbol TypeScript:dual.ts:function:useImport 3-3 "function useImport()"
 symbol TypeScript:dual.ts:function:useRequire 4-4 "function useRequire()"
 symbol TypeScript:main.ts:function:outside 2-2 "function outside()"
+symbol TypeScript:node/esm/main.ts:function:fromModule 2-2 "function fromModule()"
+symbol TypeScript:node/esm/main.ts:function:fromLocal 3-3 "function fromLocal()"
+symbol TypeScript:node/main.ts:function:fromCommon 2-2 "function fromCommon()"
 symbol TypeScript:packages/debug/main.ts:function:debug 2-2 "function debug()"
 symbol TypeScript:packages/inherited/main.ts:function:inherited 2-2 "function inherited()"
 symbol TypeScript:packages/lib/debug.ts:function:run 1-1 "function run()"
@@ -63,6 +71,9 @@ CALLS TypeScript:common.cts:function:common -> TypeScript:packages/lib/run.cts:f
 CALLS TypeScript:dual.ts:function:useImport -> TypeScript:packages/lib/dist.ts:function:run import_resolved 0.86 module/symbol
 CALLS TypeScript:dual.ts:function:useRequire -> TypeScript:packages/lib/run.cts:function:run import_resolved 0.86 module/symbol
 CALLS TypeScript:main.ts:function:outside -> TypeScript:packages/lib/dist.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:node/esm/main.ts:function:fromLocal -> TypeScript:packages/lib/run.cts:function:run import_resolved 0.84 module/symbol
+CALLS TypeScript:node/esm/main.ts:function:fromModule -> TypeScript:packages/lib/dist.ts:function:run import_resolved 0.84 module/symbol
+CALLS TypeScript:node/main.ts:function:fromCommon -> TypeScript:packages/lib/run.cts:function:run import_resolved 0.86 module/symbol
 CALLS TypeScript:packages/debug/main.ts:function:debug -> TypeScript:packages/lib/debug.ts:function:run import_resolved 0.86 module/symbol
 CALLS TypeScript:packages/inherited/main.ts:function:inherited -> TypeScript:packages/lib/src.ts:function:run import_resolved 0.86 module/symbol
 CALLS TypeScript:packages/web/paths/direct.ts:function:mappedPackage -> TypeScript:packages/lib/dist.ts:function:run import_resolved 0.86 module/symbol
@@ -80,6 +91,9 @@ DEFINES file:common.cts -> TypeScript:common.cts:function:common exact 1 file/sy
 DEFINES file:dual.ts -> TypeScript:dual.ts:function:useImport exact 1 file/symbol
 DEFINES file:dual.ts -> TypeScript:dual.ts:function:useRequire exact 1 file/symbol
 DEFINES file:main.ts -> TypeScript:main.ts:function:outside exact 1 file/symbol
+DEFINES file:node/esm/main.ts -> TypeScript:node/esm/main.ts:function:fromLocal exact 1 file/symbol
+DEFINES file:node/esm/main.ts -> TypeScript:node/esm/main.ts:function:fromModule exact 1 file/symbol
+DEFINES file:node/main.ts -> TypeScript:node/main.ts:function:fromCommon exact 1 file/symbol
 DEFINES file:packages/debug/main.ts -> TypeScript:packages/debug/main.ts:function:debug exact 1 file/symbol
 DEFINES file:packages/inherited/main.ts -> TypeScript:packages/inherited/main.ts:function:inherited exact 1 file/symbol
 DEFINES file:packages/lib/debug.ts -> TypeScript:packages/lib/debug.ts:function:run exact 1 file/symbol
@@ -103,6 +117,9 @@ IMPORTS file:common.cts -> file:packages/lib/run.cts import_resolved 0.91 module
 IMPORTS file:dual.ts -> file:packages/lib/dist.ts import_resolved 0.91 module/file
 IMPORTS file:dual.ts -> file:packages/lib/run.cts import_resolved 0.91 module/file
 IMPORTS file:main.ts -> file:packages/lib/dist.ts import_resolved 0.91 module/file
+IMPORTS file:node/esm/main.ts -> file:packages/lib/dist.ts import_resolved 0.91 module/file
+IMPORTS file:node/esm/main.ts -> file:packages/lib/run.cts import_resolved 0.91 module/file
+IMPORTS file:node/main.ts -> file:packages/lib/run.cts import_resolved 0.91 module/file
 IMPORTS file:packages/debug/main.ts -> file:packages/lib/debug.ts import_resolved 0.91 module/file
 IMPORTS file:packages/inherited/main.ts -> file:packages/lib/src.ts import_resolved 0.91 module/file
 IMPORTS file:packages/web/paths/direct.ts -> file:packages/lib/dist.ts import_resolved 0.9 module/file
@@ -116,4 +133,4 @@ IMPORTS file:packages/web/src/only.ts -> file:packages/web/src.ts import_resolve
 IMPORTS file:packages/web/src/private.ts -> file:packages/web/src.ts import_resolved 0.91 module/file
 IMPORTS file:packages/web/src/via.ts -> file:packages/lib/src.ts import_resolved 0.91 module/file
 IMPORTS file:typed.ts -> file:packages/lib/src.ts import_resolved 0.91 module/file
-records sha256 d93b16de9f6cac25ceecf397e310d0d3f3bf6a43fad4199124c672407671a7ec
+records sha256 2e2651ba289806667c8bb0e9a9f349ef070caa2c14c1197645465fed6e7894b5

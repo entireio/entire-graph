@@ -16,6 +16,24 @@ file "main.ts" 71
 import { run } from "@local/lib";
 export function outside() { run(); }
 
+file "node/esm/main.ts" 167
+import * as api from "@local/lib/dual";
+export function fromModule() { api.run(); }
+export function fromLocal() { const api = require("@local/lib/dual"); api.run(); }
+
+file "node/esm/package.json" 18
+{"type":"module"}
+
+file "node/main.ts" 81
+import { run } from "@local/lib/common";
+export function fromCommon() { run(); }
+
+file "node/package.json" 18
+{"name":"common"}
+
+file "node/tsconfig.json" 72
+{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext"}}
+
 file "package.json" 45
 {"private":true,"workspaces":["packages/*"]}
 

@@ -815,6 +815,13 @@ impl<'a> Calls<'a> {
         let kotlin_dotted =
             |start: usize| from.language == "Kotlin" && stripped[..start].trim_end().ends_with('.');
         let commonjs = |name: &str| js(&from.language) && self.commonjs_object(idx, name).is_some();
+        let local_receiver = |open: usize| {
+            self.source
+                .import_sites
+                .as_ref()?
+                .ts_receivers
+                .get(&(offset + open))
+        };
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
         let pattern = if javascript {
@@ -1017,6 +1024,23 @@ impl<'a> Calls<'a> {
                     continue;
                 }
             }
+            let local = local_receiver(open);
+            if let Some(Some(pos)) = local {
+                if self
+                    .destructured(receiver, *pos)
+                    .is_some_and(|b| b.js_whole_require || b.js_namespace)
+                {
+                    // Two calls spelling api.run() can select different
+                    // declarations even inside the same function.
+                    object_calls.push(Site {
+                        receiver,
+                        method,
+                        arg_open: Some(open),
+                        resolved: false,
+                    });
+                    continue;
+                }
+            }
             // A require of an object literal cannot refer to a private class
             // just because the importing alias has that class's name.
             let required = commonjs(receiver);
@@ -1046,7 +1070,8 @@ impl<'a> Calls<'a> {
                 }
             }
             if !receiver.is_empty()
-                && (required
+                && (local.is_some()
+                    || required
                     || vars.shadows.contains_key(receiver)
                     // Each such C# site keeps its own lookup: a local of
                     // one call site does not hide the type at another.
@@ -1624,7 +1649,14 @@ impl<'a> Calls<'a> {
             if self.shadows_module(from, call.receiver, call.method) {
                 continue;
             }
-            let Some(binding) = self.bindings.get(call.receiver) else {
+            let binding = match call.arg_open.and_then(local_receiver) {
+                Some(Some(pos)) => self
+                    .destructured(call.receiver, *pos)
+                    .filter(|b| b.js_whole_require || b.js_namespace),
+                Some(None) => None,
+                None => self.bindings.get(call.receiver),
+            };
+            let Some(binding) = binding else {
                 continue;
             };
             // An imported object is not a namespace. Only methods on its
@@ -1634,9 +1666,8 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            if let Some(to) = self
-                .commonjs_object(idx, call.receiver)
-                .and_then(|m| m.get(call.method))
+            if let Some(to) =
+                Self::bound_commonjs_object(idx, binding).and_then(|m| m.get(call.method))
             {
                 if to.id != from.id {
                     send(

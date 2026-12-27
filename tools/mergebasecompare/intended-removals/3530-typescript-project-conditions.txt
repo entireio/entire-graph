@@ -19,5 +19,6 @@ cases/tsconfig-custom-conditions full external "external:symbol:#via.run" # The 
 cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/web/src/via.ts -> "external:import:#via" # The alias follows the workspace package's source export.
 cases/tsconfig-custom-conditions full relation CALLS TypeScript:packages/web/src/via.ts:function:via -> "external:symbol:#via.run" # The alias calls the workspace source implementation.
 cases/tsconfig-custom-conditions fast,full relation CALLS TypeScript:dual.ts:function:useRequire -> TypeScript:packages/lib/dist.ts:function:run # The require binding selects the CommonJS export independently of the static import.
+cases/tsconfig-custom-conditions full relation CALLS TypeScript:node/esm/main.ts:function:fromLocal -> TypeScript:packages/lib/dist.ts:function:run # The local namespace selects the CommonJS export independently of the enclosing static import.
 cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/web/paths/direct.ts -> file:packages/lib/debug.ts # A working project path mapping takes precedence over an inactive package branch.
 cases/tsconfig-custom-conditions fast,full relation CALLS TypeScript:packages/web/paths/direct.ts:function:mappedPackage -> TypeScript:packages/lib/debug.ts:function:run # The call follows the selected path mapping to the built implementation.

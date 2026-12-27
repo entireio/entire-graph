@@ -18,7 +18,7 @@ pub struct Binding<'a> {
     // A namespace import denotes the module itself even when it exports
     // a class with the same spelling.
     pub(super) module: bool,
-    // A destructured import belongs to the declaration selected by the
+    // A local loader binding belongs to the declaration selected by the
     // lexical scope walk. Different functions may bind the same local name.
     pub(super) destructured: Option<Box<HashMap<usize, Binding<'a>>>>,
     // Original declaration name, independent of the imported local spelling.
@@ -487,8 +487,8 @@ impl ImportSpecs {
     fn entries<'a>(
         &'a self,
         f: &'a File,
+        mode: Mode,
     ) -> impl Iterator<Item = (&'a str, Mode, Option<ImportSite>)> {
-        let mode = Mode::for_path(&f.path);
         self.names
             .iter()
             .chain(&f.script_sources)
@@ -543,7 +543,15 @@ pub(super) fn declarations<'a>(
     let specs = &mut imports_found.names;
     let import_lines = &mut imports_found.lines;
     let mut bindings = Bindings::new();
-    let default_mode = Mode::for_path(&f.path);
+    let default_mode = modules.js_maps.static_mode(&f.path);
+    // Mode only affects package maps. Keep a single IMPORTS entry (and
+    // its eager/deferred status) when both loaders reach the same file.
+    let alternate = |spec: &str, mode: Mode| {
+        mode != default_mode
+            && !spec.starts_with('.')
+            && modules.resolve_in(&f.path, spec, mode).map(|r| r.0)
+                != modules.resolve_in(&f.path, spec, default_mode).map(|r| r.0)
+    };
     let mut bind_at = |local: &str,
                        spec: &str,
                        member: Option<&str>,
@@ -569,6 +577,7 @@ pub(super) fn declarations<'a>(
             binding.js_non_default |= non_default;
             binding.module |= module && f.language == "TypeScript";
             binding.js_namespace |= module && js(&f.language);
+            binding.js_whole_require |= at.is_some() && member.is_none() && mode == Mode::Require;
             if let Some((i, ..)) = modules.resolve_in(&f.path, spec, mode) {
                 let target = if js(&f.language) {
                     let (target, key) = follow_js_member(
@@ -624,8 +633,8 @@ pub(super) fn declarations<'a>(
             for (&at, span) in &sites.declarations {
                 if let Some(module) = content.get(span.clone()).filter(|s| !s.trim().is_empty()) {
                     if f.language == "TypeScript"
-                        && default_mode != Mode::Require
                         && sites.ts_loaders.contains_key(&at)
+                        && alternate(module, Mode::Require)
                     {
                         imports_found
                             .alternate
@@ -829,7 +838,7 @@ pub(super) fn declarations<'a>(
                         };
                         let value = if let Some(loader) = sites.loaders.get(&at) {
                             let value = loader.target.as_str();
-                            if mode == default_mode {
+                            if !alternate(value, mode) {
                                 imports_found.record(f, value, at);
                             } else if let Some(site) = sites.locations.get(&at) {
                                 imports_found.record_alternate(value, mode, *site);
@@ -855,26 +864,20 @@ pub(super) fn declarations<'a>(
                             let member =
                                 binding.member.as_ref().and_then(|m| content.get(m.clone()));
                             let named = member.is_some_and(|m| m != "default");
-                            // Bind a selected member at its lexical declaration.
-                            // A function-local loader must not overwrite a static
-                            // import of the same name in the enclosing file.
-                            if let (Some(pos), Some(member)) = (binding.declaration, member) {
-                                bind_at(local, value, Some(member), named, false, Some(pos), mode);
-                                if sites.locations.get(&at).is_some_and(Option::is_some) {
+                            // The receiver and bare-call passes select locals by
+                            // declaration. Only module bindings belong to the file.
+                            let namespace = member.is_none() && !parsed.require;
+                            if let Some(pos) = binding.declaration {
+                                bind_at(local, value, member, named, namespace, Some(pos), mode);
+                                if member.is_none()
+                                    || sites.locations.get(&at).is_some_and(Option::is_some)
+                                {
                                     continue;
                                 }
-                            } else {
+                            } else if member.is_none() {
                                 namespaces.push((local, parsed.require));
                             }
-                            bind_at(
-                                local,
-                                value,
-                                member,
-                                named,
-                                member.is_none() && !parsed.require,
-                                None,
-                                mode,
-                            );
+                            bind_at(local, value, member, named, namespace, None, mode);
                         }
                     }
                 }
@@ -1285,11 +1288,12 @@ pub(super) fn emit_specs(
             .entry((import.spec.as_str(), i))
             .or_insert(import.deferred);
     }
+    let default_mode = modules.js_maps.static_mode(&f.path);
     if !specs.deferred.is_empty()
         || specs.alternate.values().any(|(_, site)| site.is_some())
         || own_dir.values().any(Option::is_some)
     {
-        for (name, mode, site) in specs.entries(f) {
+        for (name, mode, site) in specs.entries(f, default_mode) {
             if site.is_some() {
                 continue;
             }
@@ -1316,7 +1320,7 @@ pub(super) fn emit_specs(
         .into_iter()
         .map(|(target, spec)| (target, spec, Mode::Import, None));
     let ordinary = specs
-        .entries(f)
+        .entries(f, default_mode)
         .map(|(name, mode, site)| (name, name, mode, site));
     for (target, spec, mode, site) in usings.chain(ordinary) {
         let mut r = Relation {
@@ -1436,6 +1440,90 @@ pub(super) fn emit_specs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typescript_namespace_calls_use_the_visible_loader_declaration() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("lib/package.json", br#"{"name":"lib","exports":{"import":"./esm.mts","require":"./cjs.cts"}}"#),
+            ("lib/esm.mts", b"export function run() {}"),
+            ("lib/cjs.cts", b"export function run() {}"),
+            ("main.mts", br#"import * as api from "lib";
+                export function outer() { api.run(); }
+                export function inner() { const api = require("lib"); api.run(); }
+                export function both() { api.run(); { const api = require("lib"); api.run(); } }
+                export function restored() { { const api = unknown(); api.run(); } api.run(); }
+                export function parameter(api: any) { api.run(); }
+                export function changed(other: any) { let api = require("lib"); api = other; api.run(); }
+                export function missing() { api.run(); const api = require("lib"); }
+                export function localOnly() { const other = require("lib"); other.run(); }
+                export function sibling() { other.run(); }"#),
+            ("hidden.mts", br#"import * as api from "lib";
+                export function lookalike(require) { const api = require("lib"); api.run(); }"#),
+            ("main.cts", br#"import * as api from "lib";
+                export function common() { api.run(); }
+                export async function dynamic() { const api = await import("lib"); api.run(); }"#),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with(":function:run") {
+                assert_eq!(r.resolution, "import_resolved");
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        for (caller, want) in [
+            ("outer", vec!["esm.mts"]),
+            ("inner", vec!["cjs.cts"]),
+            ("both", vec!["cjs.cts", "esm.mts"]),
+            ("restored", vec!["esm.mts"]),
+            ("lookalike", vec![]),
+            ("parameter", vec![]),
+            ("changed", vec![]),
+            ("missing", vec![]),
+            ("localOnly", vec!["cjs.cts"]),
+            ("sibling", vec![]),
+            ("common", vec!["cjs.cts"]),
+            ("dynamic", vec!["esm.mts"]),
+        ] {
+            let mut actual: Vec<_> = calls
+                .iter()
+                .filter(|(from, _)| from.ends_with(&format!(":function:{caller}")))
+                .map(|(_, to)| {
+                    to.rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .trim_end_matches(":function:run")
+                })
+                .collect();
+            actual.sort_unstable();
+            assert_eq!(actual, want, "{caller}: {calls:?}");
+        }
+    }
+
+    #[test]
+    fn typescript_loader_entries_only_split_distinct_package_targets() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("main.mts", br#"import same = require("./local");
+                import { run } from "lib";
+                export function show() { const api = require("lib"); api.run(); same.run(); run(); }"#),
+            ("local.ts", b"export function run() {}"),
+            ("lib/package.json", br#"{"name":"lib","exports":{"import":"./shared.ts","require":"./shared.ts"}}"#),
+            ("lib/shared.ts", b"export function run() {}"),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let modules = modules::Modules::new(&inv);
+        let file = inv.files.iter().find(|f| f.path == "main.mts").unwrap();
+        let source = std::str::from_utf8(&file.content).unwrap();
+        let (_, specs) = declarations(file, source, &modules, false);
+        assert!(specs.alternate.is_empty());
+        assert_eq!(
+            specs.names,
+            BTreeSet::from(["./local".into(), "lib".into()])
+        );
+        assert!(specs.deferred.is_empty());
+    }
 
     #[test]
     fn typescript_bindings_follow_their_parsed_loader_and_deferred_site() {
