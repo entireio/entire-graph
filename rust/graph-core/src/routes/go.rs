@@ -159,6 +159,8 @@ enum WalkTask {
 
 struct Scope<'a> {
     vars: HashMap<&'a str, BindingId>,
+    /// Start offset of the `for` statement this scope opens, if any.
+    loop_start: Option<usize>,
 }
 
 #[derive(Default)]
@@ -1593,6 +1595,7 @@ impl<'a> Resolver<'a> {
         }
         self.scopes.push(Scope {
             vars: HashMap::new(),
+            loop_start: None,
         });
     }
 
@@ -1616,6 +1619,28 @@ impl<'a> Resolver<'a> {
             .iter()
             .rev()
             .find_map(|s| s.vars.get(name).copied())
+    }
+
+    /// Whether a write that comes later in the source can still change the
+    /// value a read of `bid` sees here: `bid`, or a binding it was copied
+    /// from, belongs to an enclosing function or was declared before a loop
+    /// that is open here. Otherwise a read takes the value as it stands.
+    fn later_writes_reach(&self, bid: BindingId) -> bool {
+        let mut next = Some(bid);
+        while let Some(id) = next {
+            let b = &self.bindings[id];
+            if b.fn_depth < self.fn_depth
+                || self
+                    .scopes
+                    .iter()
+                    .any(|s| s.loop_start.is_some_and(|ls| ls > b.decl_start))
+            {
+                return true;
+            }
+            // Copies always point at an older binding, so the chain ends.
+            next = b.source_binding.filter(|&src| src < id);
+        }
+        false
     }
 
     fn is_local_declared(&self, name: &str) -> bool {
@@ -2175,7 +2200,7 @@ impl<'a> Resolver<'a> {
         }
         for (name, b, src_id) in pending {
             let bid = self.new_binding(b);
-            if let Some(sid) = src_id {
+            if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
                 self.mw_edges.push((sid, bid));
             }
             self.declare(name, bid);
@@ -2208,7 +2233,7 @@ impl<'a> Resolver<'a> {
                         if b.strip_mw {
                             self.bindings[existing].strip_mw = true;
                         }
-                        if let Some(sid) = src_id {
+                        if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
                             self.mw_edges.push((sid, existing));
                         }
                         pending.push((name, b, src_id));
@@ -2239,7 +2264,7 @@ impl<'a> Resolver<'a> {
         }
         for (name, b, src_id) in pending {
             let bid = self.new_binding(b);
-            if let Some(sid) = src_id {
+            if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
                 self.mw_edges.push((sid, bid));
             }
             self.declare(name, bid);
@@ -2266,6 +2291,11 @@ impl<'a> Resolver<'a> {
     fn step_stmt(&mut self, node: Node, stack: &mut Vec<WalkTask>) -> bool {
         if is_aux_scope(node.ty()) && node.ty() != b"func_literal" {
             self.push_scope(false);
+            if node.ty() == b"for_statement" {
+                if let Some(top) = self.scopes.last_mut() {
+                    top.loop_start = Some(node.start());
+                }
+            }
             stack.push(WalkTask::PopScope(false));
             stack.extend(node.children().into_iter().rev().map(WalkTask::Stmt));
             return true;
@@ -2438,12 +2468,35 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+        self.declare_named_results(func);
         let ok = match func.field(b"body") {
             Some(body) => self.run_walk(WalkTask::Stmt(body)),
             None => true,
         };
         self.pop_scope(true);
         ok
+    }
+
+    /// Named results are local variables of unknown value: they shadow a
+    /// package name of the same spelling.
+    fn declare_named_results(&mut self, func: Node) {
+        let Some(result) = func
+            .field(b"result")
+            .filter(|r| r.ty() == b"parameter_list")
+        else {
+            return;
+        };
+        for p in result.children() {
+            if p.ty() != b"parameter_declaration" {
+                continue;
+            }
+            for (pname, decl_start) in param_name_nodes(p, self.src) {
+                let mut b = Binding::unknown(true, "", self.fn_depth);
+                b.decl_start = decl_start;
+                let bid = self.new_binding(b);
+                self.declare(pname, bid);
+            }
+        }
     }
 
     fn step_expr(&mut self, node: Node, stack: &mut Vec<WalkTask>) -> bool {
@@ -2470,6 +2523,7 @@ impl<'a> Resolver<'a> {
                         }
                     }
                 }
+                self.declare_named_results(node);
                 stack.push(WalkTask::PopScope(true));
                 if let Some(b) = node.field(b"body") {
                     stack.push(WalkTask::Stmt(b));
@@ -2634,7 +2688,10 @@ impl<'a> Resolver<'a> {
                         if strips {
                             self.origins[oid].opaque = true;
                         } else if arg_u.ty() == b"identifier" {
-                            if let Some(bid) = self.lookup_id(self.text(arg_u)) {
+                            if let Some(bid) = self
+                                .lookup_id(self.text(arg_u))
+                                .filter(|&bid| self.later_writes_reach(bid))
+                            {
                                 self.mw_use_observers.entry(bid).or_default().push(oid);
                             }
                         } else if arg_u.ty() == b"func_literal" {
@@ -2651,13 +2708,27 @@ impl<'a> Resolver<'a> {
         if method == "Mount" && args.len() == 2 {
             if let Some(rn) = recv_node {
                 let target = unparen(args[1]);
+                // A router held in a field is shared by every struct with a
+                // field of that name, so a mount of it places none of them.
+                let target_is_field = self.field_router(target).is_some();
                 let t_oid = self.resolve_receiver(target).and_then(|(b, _)| b.origin);
-                let r_oid = self.resolve_receiver(rn).and_then(|(b, _)| b.origin);
+                // The receiver's own prefix (a `Route`/`Group` closure
+                // parameter) is part of the mount prefix.
+                let recv = self
+                    .resolve_receiver(rn)
+                    .filter(|(b, _)| b.kind == BindingKind::Known)
+                    .and_then(|(b, _)| Some((b.origin?, b.prefix)));
+                let full_prefix = |seg: String| {
+                    recv.as_ref()
+                        .filter(|(_, p)| p.len().saturating_add(seg.len()) <= MAX_PREFIX_BYTES)
+                        .map(|(oid, p)| (*oid, crate::edges::routes::join(p, &seg)))
+                };
                 if let Some(toid) = t_oid {
-                    if let (Some(roid), Some(prefix)) = (
-                        r_oid,
-                        self.eval_string(args[0]).filter(|p| p.starts_with('/')),
-                    ) {
+                    if let Some((roid, prefix)) = self
+                        .eval_string(args[0])
+                        .filter(|p| p.starts_with('/') && !target_is_field)
+                        .and_then(full_prefix)
+                    {
                         let t = &mut self.origins[toid];
                         t.mounts += 1;
                         if t.mounts == 1 {
@@ -3191,6 +3262,7 @@ pub(super) fn go(
         bindings: Vec::new(),
         scopes: vec![Scope {
             vars: HashMap::new(),
+            loop_start: None,
         }],
         param_origins: HashMap::new(),
         param_args: HashMap::new(),

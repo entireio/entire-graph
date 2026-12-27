@@ -707,6 +707,209 @@ func main() {
 `,
 			want: []string{"/x -> xH"},
 		},
+		{
+			name: "c/middleware reassigned after Use keeps its route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := middleware.Recoverer
+	r.Use(mw)
+	mw = middleware.StripPrefix("/api")
+	_ = mw
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "c/middleware alias copied before reassignment keeps its route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := middleware.Recoverer
+	alias := mw
+	r.Use(alias)
+	r.Use(func(next http.Handler) http.Handler { return alias(next) })
+	mw = middleware.StripPrefix("/api")
+	_ = mw
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "c/middleware reassigned in a loop after Use",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := middleware.Recoverer
+	for i := 0; i < 2; i++ {
+		r.Use(mw)
+		mw = middleware.StripPrefix("/api")
+	}
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "c/alias copied in a loop before reassignment",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := middleware.Recoverer
+	for i := 0; i < 2; i++ {
+		alias := mw
+		r.Use(alias)
+		mw = middleware.StripPrefix("/api")
+	}
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "c/middleware conditionally reassigned before Use",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := middleware.Recoverer
+	if len(r.Routes()) == 0 {
+		mw = middleware.StripPrefix("/api")
+	}
+	r.Use(mw)
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "c/middleware written by a closure before Use",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := middleware.Recoverer
+	set := func() { mw = middleware.StripPrefix("/api") }
+	set()
+	r.Use(mw)
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "c/closure capturing middleware reassigned after Use",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := middleware.Recoverer
+	r.Use(func(next http.Handler) http.Handler { return mw(next) })
+	mw = middleware.StripPrefix("/api")
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "a/shadowed prefix const by named result",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const prefix = "/v1"
+func xH() {}
+func reg(r *gin.Engine) (prefix string) { r.Group(prefix).GET("/x", xH); return }
+`,
+		},
+		{
+			name: "a/control named result of another name",
+			content: `package p
+import "github.com/gin-gonic/gin"
+const prefix = "/v1"
+func xH() {}
+func reg(r *gin.Engine) (n int) { r.Group(prefix).GET("/x", xH); return }
+`,
+			want: []string{"/v1/x -> xH"},
+		},
+		{
+			name: "mount inside a Route closure keeps the closure prefix",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func stats(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	admin := chi.NewRouter()
+	admin.Get("/stats", stats)
+	r.Route("/api", func(api chi.Router) { api.Mount("/admin", admin) })
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/api/admin/stats -> stats"},
+		},
+		{
+			name: "mounted router field gives no route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+type Admin struct{ Mux *chi.Mux }
+type Public struct{ Mux *chi.Mux }
+func health(w http.ResponseWriter, r *http.Request) {}
+func (p *Public) reg() { p.Mux.Get("/health", health) }
+func main() {
+	root := chi.NewRouter()
+	a := &Admin{Mux: chi.NewRouter()}
+	root.Mount("/admin", a.Mux)
+	http.ListenAndServe(":1", root)
+}
+`,
+		},
 		// (d) chi router held in a struct field.
 		{
 			name: "d/chi router in struct field",

@@ -7,6 +7,10 @@ suppressed when `http.StripPrefix` applies through router `Use` closures,
 local middleware variables, middleware functions or factories, or same-file
 helper functions (including transitive helpers), and when routers, groups, or
 middleware variables used in `Use` are rewritten or escape inside a closure.
+A middleware variable reassigned after `Use` keeps the router's routes, and a
+named result shadows a package constant of the same name. A sub-router
+mounted inside a `Route` or `Group` closure takes the closure's prefix, and a
+router field passed to `Mount` gives no route.
 
 Struct-field routers (including `*chi.Mux`, `*echo.Echo`, `*gin.Engine`,
 `*fiber.App`, `*mux.Router`, `*httprouter.Router`, and fields assigned from
