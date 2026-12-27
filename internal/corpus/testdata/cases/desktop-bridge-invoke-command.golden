@@ -1,31 +1,53 @@
-stats files=11 parsed=11 symbols=26 relations=54 partial_failures=0 completeness=ok
+stats files=18 parsed=18 symbols=41 relations=87 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only TypeScript=semantic
 file "app/Cargo.toml" TOML
 file "app/src/main.rs" Rust
+file "glob/Cargo.toml" TOML
+file "glob/src/lib.rs" Rust
+file "grouped/Cargo.toml" TOML
+file "grouped/src/lib.rs" Rust
 file "plugins/store/Cargo.toml" TOML
 file "plugins/store/src/lib.rs" Rust
+file "renamed/Cargo.toml" TOML
+file "renamed/src/lib.rs" Rust
 file "src-tauri/src/files.rs" Rust
 file "src-tauri/src/main.rs" Rust
 file "src/app.ts" TypeScript
 file "src/ipc.ts" TypeScript
 file "src/local.ts" TypeScript
 file "src/oneline.ts" TypeScript
+file "src/plugins.ts" TypeScript
 file "src/store.ts" TypeScript
 external external:config:toml/name config "toml/name"
 external external:config:toml/package config "toml/package"
 external external:config:toml/version config "toml/version"
 external external:import:@tauri-apps/api/core import "@tauri-apps/api/core"
 external external:import:tauri::command import "tauri::command"
+external external:import:tauri::plugin::* import "tauri::plugin::*"
+external external:import:tauri::plugin::Builder as PluginBuilder import "tauri::plugin::Builder as PluginBuilder"
+external external:import:tauri::{command, plugin::{Builder, TauriPlugin}} import "tauri::{command, plugin::{Builder, TauriPlugin}}"
 external external:symbol:@tauri-apps/api/core.invoke symbol "@tauri-apps/api/core.invoke"
 symbol TOML:app/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:app/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:app/Cargo.toml:setting:version 3-3 "setting version"
 symbol Rust:app/src/main.rs:function:open_app 5-5 "fn open_app()"
+symbol TOML:glob/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:glob/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:glob/Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:glob/src/lib.rs:function:glob_cmd 5-5 "fn glob_cmd()"
+symbol TOML:grouped/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:grouped/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:grouped/Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:grouped/src/lib.rs:function:grouped_cmd 4-4 "fn grouped_cmd()"
 symbol TOML:plugins/store/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:plugins/store/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:plugins/store/Cargo.toml:setting:version 3-3 "setting version"
 symbol Rust:plugins/store/src/lib.rs:function:read_store 4-6 "fn read_store() -> String"
 symbol Rust:plugins/store/src/lib.rs:function:init 8-10 "pub fn init()"
+symbol TOML:renamed/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:renamed/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:renamed/Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:renamed/src/lib.rs:function:renamed_cmd 5-5 "fn renamed_cmd()"
 symbol Rust:src-tauri/src/files.rs:function:duplicate 2-2 "pub fn duplicate()"
 symbol Rust:src-tauri/src/main.rs:function:greet 4-6 "fn greet(name: String) -> String"
 symbol Rust:src-tauri/src/main.rs:function:write_file 9-11 "fn write_file(path: String)"
@@ -42,6 +64,9 @@ symbol TypeScript:src/ipc.ts:function:invoke 1-3 "function invoke(name: string)"
 symbol TypeScript:src/local.ts:function:localInvoke 3-5 "function localInvoke()"
 symbol TypeScript:src/oneline.ts:function:first 3-3 "function first()"
 symbol TypeScript:src/oneline.ts:function:second 3-3 "function second()"
+symbol TypeScript:src/plugins.ts:function:viaGrouped 3-5 "function viaGrouped()"
+symbol TypeScript:src/plugins.ts:function:viaRenamed 7-9 "function viaRenamed()"
+symbol TypeScript:src/plugins.ts:function:viaGlob 11-13 "function viaGlob()"
 symbol TypeScript:src/store.ts:function:readStore 3-5 "function readStore()"
 CALLS Rust:src-tauri/src/main.rs:function:main -> Rust:src-tauri/src/main.rs:function:helper exact 0.92 file/symbol
 CALLS TypeScript:src/app.ts:function:ambiguousName -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78 external/external
@@ -55,24 +80,48 @@ CALLS TypeScript:src/app.ts:function:saveFile -> Rust:src-tauri/src/main.rs:func
 CALLS TypeScript:src/local.ts:function:localInvoke -> TypeScript:src/ipc.ts:function:invoke import_resolved 0.86 module/symbol
 CALLS TypeScript:src/oneline.ts:function:second -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78 external/external
 CALLS TypeScript:src/oneline.ts:function:second -> Rust:app/src/main.rs:function:open_app exact 0.9 workspace/symbol
+CALLS TypeScript:src/plugins.ts:function:viaGlob -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78 external/external
+CALLS TypeScript:src/plugins.ts:function:viaGrouped -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78 external/external
+CALLS TypeScript:src/plugins.ts:function:viaRenamed -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78 external/external
 CALLS TypeScript:src/store.ts:function:readStore -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78 external/external
 CALLS file:src/store.ts -> Rust:src-tauri/src/main.rs:function:greet exact 0.9 workspace/symbol
 CONFIGURES TOML:app/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:app/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
 CONFIGURES TOML:app/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:glob/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:glob/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:glob/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:grouped/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:grouped/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:grouped/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
 CONFIGURES TOML:plugins/store/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:plugins/store/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
 CONFIGURES TOML:plugins/store/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:renamed/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:renamed/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:renamed/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
 DATA_FLOWS TypeScript:src/ipc.ts:function:invoke -> TypeScript:src/local.ts:function:localInvoke import_resolved 0.75 module/symbol
 DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:section:package exact 1 file/symbol
 DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:setting:name exact 1 file/symbol
 DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:setting:version exact 1 file/symbol
 DEFINES file:app/src/main.rs -> Rust:app/src/main.rs:function:open_app exact 1 file/symbol
+DEFINES file:glob/Cargo.toml -> TOML:glob/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:glob/Cargo.toml -> TOML:glob/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:glob/Cargo.toml -> TOML:glob/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:glob/src/lib.rs -> Rust:glob/src/lib.rs:function:glob_cmd exact 1 file/symbol
+DEFINES file:grouped/Cargo.toml -> TOML:grouped/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:grouped/Cargo.toml -> TOML:grouped/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:grouped/Cargo.toml -> TOML:grouped/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:grouped/src/lib.rs -> Rust:grouped/src/lib.rs:function:grouped_cmd exact 1 file/symbol
 DEFINES file:plugins/store/Cargo.toml -> TOML:plugins/store/Cargo.toml:section:package exact 1 file/symbol
 DEFINES file:plugins/store/Cargo.toml -> TOML:plugins/store/Cargo.toml:setting:name exact 1 file/symbol
 DEFINES file:plugins/store/Cargo.toml -> TOML:plugins/store/Cargo.toml:setting:version exact 1 file/symbol
 DEFINES file:plugins/store/src/lib.rs -> Rust:plugins/store/src/lib.rs:function:init exact 1 file/symbol
 DEFINES file:plugins/store/src/lib.rs -> Rust:plugins/store/src/lib.rs:function:read_store exact 1 file/symbol
+DEFINES file:renamed/Cargo.toml -> TOML:renamed/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:renamed/Cargo.toml -> TOML:renamed/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:renamed/Cargo.toml -> TOML:renamed/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:renamed/src/lib.rs -> Rust:renamed/src/lib.rs:function:renamed_cmd exact 1 file/symbol
 DEFINES file:src-tauri/src/files.rs -> Rust:src-tauri/src/files.rs:function:duplicate exact 1 file/symbol
 DEFINES file:src-tauri/src/main.rs -> Rust:src-tauri/src/main.rs:function:duplicate exact 1 file/symbol
 DEFINES file:src-tauri/src/main.rs -> Rust:src-tauri/src/main.rs:function:greet exact 1 file/symbol
@@ -89,12 +138,21 @@ DEFINES file:src/ipc.ts -> TypeScript:src/ipc.ts:function:invoke exact 1 file/sy
 DEFINES file:src/local.ts -> TypeScript:src/local.ts:function:localInvoke exact 1 file/symbol
 DEFINES file:src/oneline.ts -> TypeScript:src/oneline.ts:function:first exact 1 file/symbol
 DEFINES file:src/oneline.ts -> TypeScript:src/oneline.ts:function:second exact 1 file/symbol
+DEFINES file:src/plugins.ts -> TypeScript:src/plugins.ts:function:viaGlob exact 1 file/symbol
+DEFINES file:src/plugins.ts -> TypeScript:src/plugins.ts:function:viaGrouped exact 1 file/symbol
+DEFINES file:src/plugins.ts -> TypeScript:src/plugins.ts:function:viaRenamed exact 1 file/symbol
 DEFINES file:src/store.ts -> TypeScript:src/store.ts:function:readStore exact 1 file/symbol
 IMPORTS file:app/src/main.rs -> external:import:tauri::command name_only 0.8 external/external
+IMPORTS file:glob/src/lib.rs -> external:import:tauri::command name_only 0.8 external/external
+IMPORTS file:glob/src/lib.rs -> external:import:tauri::plugin::* name_only 0.8 external/external
+IMPORTS file:grouped/src/lib.rs -> external:import:tauri::{command, plugin::{Builder, TauriPlugin}} name_only 0.8 external/external
 IMPORTS file:plugins/store/src/lib.rs -> external:import:tauri::command name_only 0.8 external/external
+IMPORTS file:renamed/src/lib.rs -> external:import:tauri::command name_only 0.8 external/external
+IMPORTS file:renamed/src/lib.rs -> external:import:tauri::plugin::Builder as PluginBuilder name_only 0.8 external/external
 IMPORTS file:src/app.ts -> external:import:@tauri-apps/api/core name_only 0.8 external/external
 IMPORTS file:src/local.ts -> file:src/ipc.ts import_resolved 0.95 module/file
 IMPORTS file:src/oneline.ts -> external:import:@tauri-apps/api/core name_only 0.8 external/external
+IMPORTS file:src/plugins.ts -> external:import:@tauri-apps/api/core name_only 0.8 external/external
 IMPORTS file:src/store.ts -> external:import:@tauri-apps/api/core name_only 0.8 external/external
 SIMILAR_TO TypeScript:src/oneline.ts:function:first -> TypeScript:src/oneline.ts:function:second pattern 1 workspace/symbol
-records sha256 28667cf35b28ec810e74ab9f05b254dd3e4bc7c93deaf8adf117cea37bb2798a
+records sha256 67efe0be7b0af69933e9796d5ef8328dff8b31ac8c8f28e8832a114318c437fc

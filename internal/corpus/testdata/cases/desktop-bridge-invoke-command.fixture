@@ -107,3 +107,53 @@ import { invoke } from "@tauri-apps/api/core";
 
 export function first() { return 1; } export function second() { return invoke("open_app"); }
 
+file "grouped/Cargo.toml" 45
+[package]
+name = "grouped"
+version = "0.1.0"
+
+file "grouped/src/lib.rs" 86
+use tauri::{command, plugin::{Builder, TauriPlugin}};
+
+#[command]
+fn grouped_cmd() {}
+
+file "renamed/Cargo.toml" 45
+[package]
+name = "renamed"
+version = "0.1.0"
+
+file "renamed/src/lib.rs" 97
+use tauri::plugin::Builder as PluginBuilder;
+use tauri::command;
+
+#[command]
+fn renamed_cmd() {}
+
+file "glob/Cargo.toml" 42
+[package]
+name = "glob"
+version = "0.1.0"
+
+file "glob/src/lib.rs" 71
+use tauri::plugin::*;
+use tauri::command;
+
+#[command]
+fn glob_cmd() {}
+
+file "src/plugins.ts" 239
+import { invoke } from "@tauri-apps/api/core";
+
+export function viaGrouped() {
+  return invoke("grouped_cmd");
+}
+
+export function viaRenamed() {
+  return invoke("renamed_cmd");
+}
+
+export function viaGlob() {
+  return invoke("glob_cmd");
+}
+

@@ -39,9 +39,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             .map(str::to_owned)
     };
     let plugins: std::collections::HashSet<String> = files()
-        .filter(|f| {
-            f.language == "Rust" && contains(&f.content, b"plugin::Builder") && builds_plugin(f)
-        })
+        .filter(|f| f.language == "Rust" && contains(&f.content, b"plugin") && builds_plugin(f))
         .filter_map(|f| krate(&f.path))
         .collect();
     let mut commands = BTreeMap::<String, Vec<&Symbol>>::new();
@@ -145,11 +143,10 @@ fn path(n: Node, src: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// The command name, function name and line of each Rust function carrying
-/// the command attribute, written qualified or bare after a `use` of it at
-/// the top level.
-/// Whether the file's code, not a comment or a string, names the plugin
-/// builder: a path or a `use` ending in `plugin::Builder`.
+/// Whether the file's code, not a comment or a string, reaches the bridge
+/// crate's plugin module: a `use` declaration (plain, grouped, renamed or
+/// glob) or a path whose first segment is the bridge crate and that has a
+/// segment `plugin`.
 fn builds_plugin(f: &File) -> bool {
     let src = &f.content;
     let Some(tree) = Parser::new(unsafe { tree_sitter_rust() }).parse(src) else {
@@ -157,11 +154,24 @@ fn builds_plugin(f: &File) -> bool {
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     nodes(root).into_iter().any(|n| {
-        matches!(n.ty(), b"scoped_identifier" | b"scoped_type_identifier")
-            && n.text(src).ends_with(b"plugin::Builder")
+        let text = match n.ty() {
+            b"use_declaration" => n.field(b"argument").map(|a| a.text(src)),
+            b"scoped_identifier" | b"scoped_type_identifier" => Some(n.text(src)),
+            _ => None,
+        };
+        text.is_some_and(|t| {
+            let mut segments = t
+                .split(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+                .filter(|s| !s.is_empty());
+            let first = segments.next();
+            matches!(first, Some(b"tauri")) && segments.any(|s| s == b"plugin")
+        })
     })
 }
 
+/// The command name, function name and line of each Rust function carrying
+/// the command attribute, written qualified or bare after a `use` of it at
+/// the top level.
 fn rust_commands(f: &File) -> Vec<(String, String, usize)> {
     let src = &f.content;
     let Some(tree) = Parser::new(unsafe { tree_sitter_rust() }).parse(src) else {

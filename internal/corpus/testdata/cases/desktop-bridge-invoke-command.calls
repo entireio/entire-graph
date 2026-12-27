@@ -11,3 +11,6 @@ A TypeScript invoke of the desktop bridge package calls the Rust command functio
 + file:src/store.ts -> Rust:src-tauri/src/main.rs:function:greet exact
 + TypeScript:src/oneline.ts:function:second -> Rust:app/src/main.rs:function:open_app exact
 - TypeScript:src/oneline.ts:function:first -> Rust:app/src/main.rs:function:open_app
+- TypeScript:src/plugins.ts:function:viaGrouped -> Rust:grouped/src/lib.rs:function:grouped_cmd
+- TypeScript:src/plugins.ts:function:viaRenamed -> Rust:renamed/src/lib.rs:function:renamed_cmd
+- TypeScript:src/plugins.ts:function:viaGlob -> Rust:glob/src/lib.rs:function:glob_cmd

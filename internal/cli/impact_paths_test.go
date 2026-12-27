@@ -544,6 +544,38 @@ func TestRecursiveCallEveryCommand(t *testing.T) {
 				t.Errorf("path Lone to Fact: %v %s", err, out)
 			}
 		},
+		"query": func(t *testing.T) {
+			// Search ranks the self-calling function by its own text: it
+			// comes first for its name, and its self-call adds no result.
+			results := list(run(t, "query", "--query", "Lone", "--profile", "full"), "results")
+			if len(results) == 0 || results[0].(map[string]any)["symbol_name"] != "Lone" {
+				t.Fatalf("query Lone: %v", results)
+			}
+			seen := 0
+			for _, r := range results {
+				if r.(map[string]any)["symbol_name"] == "Lone" {
+					seen++
+				}
+			}
+			if seen != 1 {
+				t.Errorf("query Lone listed it %d times: %v", seen, results)
+			}
+		},
+		"explain": func(t *testing.T) {
+			// A failure naming the self-calling function resolves it once.
+			out := runHeadDriftCLI(t, repo, "./calc.go:12:9: undefined: Lone\n", "explain", "--repo", repo, "--format", "json", "--no-echo")
+			var decoded map[string]any
+			if err := json.Unmarshal([]byte(out), &decoded); err != nil {
+				t.Fatalf("explain: %v\n%s", err, out)
+			}
+			symbols := list(decoded, "symbols")
+			if len(symbols) != 1 {
+				t.Fatalf("explain Lone: %v", symbols)
+			}
+			if s := symbols[0].(map[string]any); s["name"] != "Lone" || s["resolved"] != true {
+				t.Errorf("explain Lone: %v", s)
+			}
+		},
 		"context": func(t *testing.T) {
 			cacheDir := t.TempDir()
 			var out bytes.Buffer
