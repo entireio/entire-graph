@@ -631,6 +631,8 @@ impl<'a> Calls<'a> {
                 return None;
             }
             format!("{}{}", import.name, &name[first.len()..])
+        } else if tail.is_empty() && !section.name.is_empty() {
+            return self.modules.php_bare_function(&section.name, &name);
         } else {
             format!("{}\\{name}", section.name)
         };

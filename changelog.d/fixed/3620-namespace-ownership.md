@@ -25,6 +25,8 @@ imports. Reassignments, destructuring and loop targets clear stale types.
 Calls inside a PHP branch, loop or try block use assignments that reach
 them. PHP factories can declare a nullable class or document a single
 return class in an attached PHPDoc comment when the native type is absent.
+A bare PHP factory call can use a global function when no function in
+the current namespace or explicit function import shadows it.
 PHP and C++ receivers assigned from a factory use the return type in the
 factory's scope. The PHP and C++ revisions advance for qualified IDs. The C++
 revision also covers class lookup, receiver scopes, type bindings, namespace aliases,

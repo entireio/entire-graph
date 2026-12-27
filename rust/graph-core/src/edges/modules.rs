@@ -1016,6 +1016,10 @@ impl<'a> Modules<'a> {
         let (file, symbol) = self.packages_by_name.php_function(spec)?;
         Some(&self.inv.files[file].symbols[symbol])
     }
+    pub(super) fn php_bare_function(&self, namespace: &str, name: &str) -> Option<&'a Symbol> {
+        let (file, symbol) = self.packages_by_name.php_bare_function(namespace, name)?;
+        Some(&self.inv.files[file].symbols[symbol])
+    }
     pub fn path(&self, i: usize) -> &'a str {
         &self.inv.files[i].path
     }

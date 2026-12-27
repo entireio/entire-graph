@@ -1293,6 +1293,113 @@ fn php_guarded_factories_require_a_matching_unique_declaration() {
 }
 
 #[test]
+fn php_bare_factory_falls_back_to_a_global_declaration() {
+    let (_, rows) = snapshot(&[(
+        "main.php",
+        r"<?php
+namespace {
+    class Client { function send() {} }
+    function build(): Client { return new Client(); }
+}
+namespace App { $c = build(); $c->send(); }",
+    )]);
+    assert_eq!(php_send_targets(&rows, "main.php"), ["Client.send"]);
+}
+
+#[test]
+fn php_global_factory_fallback_respects_qualification_and_imports_at_the_write() {
+    let (_, rows) = snapshot(&[
+        (
+            "global.php",
+            r"<?php class Client { function send() {} } function build(): Client {}",
+        ),
+        (
+            "vendor.php",
+            r"<?php namespace Vendor; class Client { function send() {} }
+            function create(): Client {}",
+        ),
+        (
+            "bare.php",
+            r"<?php namespace App\Ui; use Vendor\Client; $c = BuIlD(); $c->send();",
+        ),
+        (
+            "type.php",
+            r"<?php namespace App\Ui; use Vendor\Client as Build; $c = build(); $c->send();",
+        ),
+        (
+            "late.php",
+            r"<?php namespace App\Ui; $c = build(); use function Vendor\create as build; $c->send();",
+        ),
+        (
+            "alias.php",
+            r"<?php namespace App\Ui; use function Vendor\create as build; $c = build(); $c->send();",
+        ),
+        (
+            "missing.php",
+            r"<?php namespace App\Ui; use function Missing\build; $c = build(); $c->send();",
+        ),
+        (
+            "relative.php",
+            r"<?php namespace App\Ui; $c = namespace\build(); $c->send();",
+        ),
+        (
+            "qualified.php",
+            r"<?php namespace App\Ui; $c = Vendor\create(); $c->send();",
+        ),
+    ]);
+    for path in ["bare.php", "type.php", "late.php"] {
+        assert_eq!(php_send_targets(&rows, path), ["Client.send"], "{path}");
+    }
+    assert_eq!(php_send_targets(&rows, "alias.php"), ["Vendor.Client.send"]);
+    for path in ["missing.php", "relative.php", "qualified.php"] {
+        assert!(php_send_targets(&rows, path).is_empty(), "{path} {rows:?}");
+    }
+}
+
+#[test]
+fn php_local_factory_shadows_global_even_when_its_owner_is_unknown() {
+    let global = r"<?php class Client { function send() {} } function build(): Client {}";
+    let local =
+        r"<?php namespace App\Ui; class Client { function send() {} } function BUILD(): Client {}";
+    let call = r"<?php namespace App\Ui; $c = build(); $c->send();";
+    let (_, rows) = snapshot(&[
+        ("global.php", global),
+        ("local.php", local),
+        ("bare.php", call),
+        (
+            "absolute.php",
+            r"<?php namespace App\Ui; $c = \build(); $c->send();",
+        ),
+    ]);
+    assert_eq!(php_send_targets(&rows, "bare.php"), ["App.Ui.Client.send"]);
+    assert_eq!(php_send_targets(&rows, "absolute.php"), ["Client.send"]);
+
+    for (first, second) in [
+        (
+            local,
+            r"<?php namespace App\Ui; function build(): \Client {}",
+        ),
+        ("", r"<?php namespace App\Ui; function build() {}"),
+        (
+            "",
+            r"<?php namespace App\Ui; if ($flag) { function build(): \Client {} }",
+        ),
+        ("", r"<?php function BUILD(): Client {}"),
+    ] {
+        let (_, rows) = snapshot(&[
+            ("global.php", global),
+            ("first.php", first),
+            ("second.php", second),
+            ("bare.php", call),
+        ]);
+        assert!(
+            php_send_targets(&rows, "bare.php").is_empty(),
+            "{second} {rows:?}"
+        );
+    }
+}
+
+#[test]
 fn php_absolute_factories_bypass_conflicting_namespace_imports() {
     let (_, rows) = snapshot(&[
         (
