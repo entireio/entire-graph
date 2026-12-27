@@ -10,3 +10,11 @@ cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/web/pl
 cases/tsconfig-custom-conditions full relation CALLS TypeScript:packages/web/plain/private.ts:function:cleared -> "external:symbol:#api.local" # The child calls the built implementation in the web package.
 cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/web/src/private.ts -> "external:import:#api" # The web project's private alias selects its source branch.
 cases/tsconfig-custom-conditions full relation CALLS TypeScript:packages/web/src/private.ts:function:active -> "external:symbol:#api.local" # The private call selects the web package's source implementation.
+cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/web/plain/blocked.ts -> "external:import:#blocked" # Clearing source leaves the import branch available.
+cases/tsconfig-custom-conditions full relation CALLS TypeScript:packages/web/plain/blocked.ts:function:allowed -> "external:symbol:#blocked.local" # The child calls the built implementation.
+cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/web/src/only.ts -> "external:import:#only" # The source-only alias is enabled in the web project.
+cases/tsconfig-custom-conditions full relation CALLS TypeScript:packages/web/src/only.ts:function:enabled -> "external:symbol:#only.local" # The enabled alias calls the source implementation.
+cases/tsconfig-custom-conditions fast,full external "external:import:#via" # The private alias names a workspace package.
+cases/tsconfig-custom-conditions full external "external:symbol:#via.run" # The workspace package exports the called function.
+cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/web/src/via.ts -> "external:import:#via" # The alias follows the workspace package's source export.
+cases/tsconfig-custom-conditions full relation CALLS TypeScript:packages/web/src/via.ts:function:via -> "external:symbol:#via.run" # The alias calls the workspace source implementation.

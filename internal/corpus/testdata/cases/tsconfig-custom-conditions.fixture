@@ -38,8 +38,16 @@ export function run() {}
 file "packages/web/dist.ts" 27
 export function local() {}
 
-file "packages/web/package.json" 77
-{"name":"web","imports":{"#api":{"source":"./src.ts","import":"./dist.ts"}}}
+file "packages/web/package.json" 207
+{"name":"web","imports":{"#api":{"source":"./src.ts","import":"./dist.ts"},"#only":{"source":"./src.ts"},"#blocked":{"source":null,"import":"./dist.ts"},"#via":{"source":"@local/lib","import":"./dist.ts"}}}
+
+file "packages/web/plain/blocked.ts" 73
+import { local } from "#blocked";
+export function allowed() { local(); }
+
+file "packages/web/plain/only.ts" 71
+import { local } from "#only";
+export function disabled() { local(); }
 
 file "packages/web/plain/private.ts" 69
 import { local } from "#api";
@@ -51,13 +59,25 @@ file "packages/web/plain/tsconfig.json" 73
 file "packages/web/src.ts" 27
 export function local() {}
 
+file "packages/web/src/blocked.ts" 73
+import { local } from "#blocked";
+export function blocked() { local(); }
+
 file "packages/web/src/main.ts" 67
 import { run } from "@local/lib";
 export function web() { run(); }
 
+file "packages/web/src/only.ts" 70
+import { local } from "#only";
+export function enabled() { local(); }
+
 file "packages/web/src/private.ts" 68
 import { local } from "#api";
 export function active() { local(); }
+
+file "packages/web/src/via.ts" 61
+import { run } from "#via";
+export function via() { run(); }
 
 file "packages/web/tsconfig.json" 52
 {"compilerOptions":{"customConditions":["source"]}}

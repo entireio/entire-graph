@@ -47,6 +47,9 @@ An explicit list, even an empty one, replaces the list inherited through
 The nearest `package.json` supplies the private `imports` map and the base
 directory for its relative targets. This package boundary can differ from
 the project boundary. Active conditions follow the order in `package.json`.
+Inactive branches are skipped. An active `null` target blocks later
+fallbacks. When a private import names a workspace package, its exports
+use the same conditions as a direct import from that file.
 JavaScript keeps using the root config and root private imports map.
 
 Rust filters call-like text in SQL comments and literals, C

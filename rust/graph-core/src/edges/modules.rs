@@ -79,8 +79,54 @@ pub struct Modules<'a> {
 struct Package {
     root: String,
     name: String,
-    exports: Value,
+    exports: Option<Value>,
 }
+
+#[derive(Clone, Copy)]
+pub(super) enum Conditions<'a> {
+    TypeScript(&'a [String]),
+    Legacy(&'a [String]),
+}
+
+// An applicable mapping that cannot be used must stop lookup, including
+// wildcard, index-file and path-alias fallbacks.
+pub(super) struct Blocked;
+
+impl Conditions<'_> {
+    pub(super) fn select(self, value: &Value) -> Result<Option<&str>, Blocked> {
+        match self {
+            Self::Legacy(conditions) => Ok(target(value, conditions)),
+            Self::TypeScript(conditions) => active_target(value, conditions)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(Some)
+                .ok_or(Blocked),
+        }
+    }
+}
+
+fn enabled(key: &str, conditions: &[String]) -> bool {
+    matches!(key, "import" | "node" | "default") || conditions.iter().any(|c| c == key)
+}
+
+// None means a nested condition did not match. A JSON null is a match:
+// keep it until selection is complete so no later condition can win.
+fn active_target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a Value> {
+    match value {
+        Value::Object(entries) => entries
+            .iter()
+            .filter(|(key, _)| enabled(key, conditions))
+            .find_map(|(_, branch)| active_target(branch, conditions)),
+        Value::Array(entries) => entries
+            .iter()
+            .filter_map(|entry| active_target(entry, conditions))
+            .find(|entry| entry.is_string())
+            .or(Some(&Value::Null)),
+        Value::String(_) | Value::Null => Some(value),
+        _ => None,
+    }
+}
+
 pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a str> {
     match value {
         Value::String(s) => Some(s.trim()).filter(|s| !s.is_empty()),
@@ -89,9 +135,7 @@ pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a 
         // customConditions only enables additional branches.
         Value::Object(m) => m
             .iter()
-            .filter(|(key, _)| {
-                matches!(key.as_str(), "import" | "node" | "default") || conditions.contains(key)
-            })
+            .filter(|(key, _)| enabled(key, conditions))
             .find_map(|(_, value)| target(value, conditions))
             .or_else(|| {
                 ["module", "browser", "require"]
@@ -112,16 +156,20 @@ pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a 
     }
 }
 
-fn lookup_export(exports: &Value, key: &str, conditions: &[String]) -> Option<String> {
+fn lookup_export(
+    exports: &Value,
+    key: &str,
+    conditions: Conditions<'_>,
+) -> Result<Option<String>, Blocked> {
     if exports
         .as_object()
         .is_some_and(|m| m.keys().any(|k| k.starts_with('.')))
     {
         js_maps::mapped(exports, key, conditions)
     } else if key == "." {
-        target(exports, conditions).map(str::to_owned)
+        Ok(conditions.select(exports)?.map(str::to_owned))
     } else {
-        None
+        Ok(None)
     }
 }
 
@@ -386,7 +434,7 @@ impl<'a> Modules<'a> {
                     this.packages.push(Package {
                         root: root.to_owned(),
                         name: name.to_owned(),
-                        exports: v["exports"].take(),
+                        exports: v.get_mut("exports").map(Value::take),
                     });
                 }
             }
@@ -498,6 +546,65 @@ impl<'a> Modules<'a> {
             }
         }
         this
+    }
+
+    // Direct imports and private aliases use the same package exports.
+    // Resolve only known package names here, without recursing into aliases.
+    fn resolve_package(
+        &self,
+        path: &str,
+        project: Option<&str>,
+        spec: &str,
+    ) -> Result<Option<(usize, f64, &'static str)>, Blocked> {
+        let different = |&i: &usize| self.inv.files[i].path != path;
+        for pkg in &self.packages {
+            let Some(rest) = spec.strip_prefix(&pkg.name) else {
+                continue;
+            };
+            if !rest.is_empty() && !rest.starts_with('/') {
+                continue;
+            }
+            let root = pkg.root.is_empty();
+            if let Some(exports) = &pkg.exports {
+                let key = format!(".{rest}");
+                let target = lookup_export(exports, &key, self.js_maps.conditions(project))?;
+                if let Some(i) = target
+                    .and_then(|v| self.javascript_target(pkg, &v))
+                    .filter(different)
+                {
+                    return Ok(Some(if root {
+                        (
+                            i,
+                            0.92,
+                            "JS/TS package export resolved through package.json exports",
+                        )
+                    } else {
+                        (
+                            i,
+                            0.91,
+                            "JS/TS workspace package export resolved through nested package.json",
+                        )
+                    }));
+                }
+            }
+            let module = rest.strip_prefix('/').unwrap_or("index");
+            if let Some(i) = self.javascript_target(pkg, module).filter(different) {
+                return Ok(Some(if root {
+                    (
+                        i,
+                        0.9,
+                        "JS/TS package self-import resolved through package.json",
+                    )
+                } else {
+                    (
+                        i,
+                        0.89,
+                        "JS/TS workspace package import resolved through nested package.json",
+                    )
+                }));
+            }
+        }
+        Ok(None)
     }
 
     fn javascript_target(&self, pkg: &Package, module: &str) -> Option<usize> {
@@ -675,44 +782,8 @@ impl<'a> Modules<'a> {
                 let project = importer
                     .filter(|f| f.language == "TypeScript")
                     .map(|_| path);
-                for pkg in &self.packages {
-                    let Some(rest) = spec.strip_prefix(&pkg.name) else {
-                        continue;
-                    };
-                    if !rest.is_empty() && !rest.starts_with('/') {
-                        continue;
-                    }
-                    let key = format!(".{rest}");
-                    let root = pkg.root.is_empty();
-                    if let Some(i) =
-                        lookup_export(&pkg.exports, &key, self.js_maps.conditions(project))
-                            .and_then(|v| self.javascript_target(pkg, &v))
-                            .filter(different)
-                    {
-                        return Some(if root {
-                            (
-                                i,
-                                0.92,
-                                "JS/TS package export resolved through package.json exports",
-                            )
-                        } else {
-                            (i,0.91,"JS/TS workspace package export resolved through nested package.json")
-                        });
-                    }
-                    if let Some(i) = self
-                        .javascript_target(pkg, if rest.is_empty() { "index" } else { &rest[1..] })
-                        .filter(different)
-                    {
-                        return Some(if root {
-                            (
-                                i,
-                                0.9,
-                                "JS/TS package self-import resolved through package.json",
-                            )
-                        } else {
-                            (i,0.89,"JS/TS workspace package import resolved through nested package.json")
-                        });
-                    }
+                if let Some(resolved) = self.resolve_package(path, project, spec).ok()? {
+                    return Some(resolved);
                 }
                 self.js_maps.resolve(
                     path,
@@ -726,6 +797,11 @@ impl<'a> Modules<'a> {
                             .filter(different)
                     },
                     |file| self.local.file(file).filter(different),
+                    |name| {
+                        self.resolve_package(path, project, name)
+                            .ok()?
+                            .map(|(i, _, _)| i)
+                    },
                 )
             }
             _ => None,
