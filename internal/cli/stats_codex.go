@@ -31,25 +31,17 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 		}
 	}
 	if explicit {
-		selected := files[:0]
 		for i := range files {
-			// Group Codex rollouts by the ID in the header, not the filename.
-			prefix := files[i].prefix()
-			_, codex := identifyCodex(&files[i], prefix)
-			cursor := !codex && cursorPrefix(prefix)
-			if cursor {
-				files[i].session = "cursor\x00" + files[i].readPath()
-			}
-			// Only Claude folds a same-named subagent directory into one session.
-			if flags.Transcript != "" && (codex || cursor) {
-				if files[i].path == flags.Transcript {
-					return files[i : i+1], nil, nil, nil
-				}
+			// Defer opening possible subagents until the full parent summary
+			// confirms they belong in scope.
+			if flags.Transcript != "" && files[i].path != flags.Transcript {
 				continue
 			}
-			selected = append(selected, files[i])
+			if files[i].identifyStandaloneSession() && flags.Transcript != "" {
+				return files[i : i+1], nil, nil, nil
+			}
 		}
-		return selected, nil, nil, nil
+		return files, nil, nil, nil
 	}
 	if dir, cursors := cursorTranscripts(report.RepoRoot); len(cursors) > 0 {
 		files = append(files, cursors...)
@@ -211,6 +203,20 @@ func (file transcriptFile) prefix() []byte {
 		prefix = append(prefix, tail...)
 	}
 	return prefix
+}
+
+// A positive probe identifies an independent session. A negative probe
+// leaves the decision to the scanner because the preamble can be long.
+func (file *transcriptFile) identifyStandaloneSession() bool {
+	prefix := file.prefix()
+	if _, ok := identifyCodex(file, prefix); ok {
+		return true
+	}
+	if cursorPrefix(prefix) {
+		file.session = "cursor\x00" + file.readPath()
+		return true
+	}
+	return false
 }
 
 func identifyCodex(file *transcriptFile, prefix []byte) (string, bool) {

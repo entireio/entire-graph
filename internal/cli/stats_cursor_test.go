@@ -184,3 +184,91 @@ func TestStatsCursorRoleBoundaries(t *testing.T) {
 		t.Fatalf("role boundaries: %+v", r)
 	}
 }
+
+func TestStatsCursorUsageOnlyRoles(t *testing.T) {
+	t.Parallel()
+	const assistant = `{"role":"assistant","message":{"id":"answer","usage":{"input_tokens":13,"output_tokens":5}}}`
+	const user = `{"role":"user","message":{"id":"prompt","usage":{"input_tokens":91}}}`
+	const text = `{"role":"assistant","message":{"content":[{"type":"text","text":"answer"}]}}`
+	for name, lines := range map[string][]string{
+		"usage alone": {assistant},
+		"user usage":  {text, user, assistant, assistant},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTranscript(t, dir, "usage.jsonl", lines...)
+			r := runStatsJSON(t, "--repo", t.TempDir(), "--sessions-dir", dir, "--since", "all", "--format", "json", "--no-cache")
+			want := statsTokens{Input: 13, Output: 5, Total: 18}
+			host := r.ByHost["cursor"]
+			if len(r.ByHost) != 1 || host == nil || host.SessionTokens != want || r.SessionTokens != want || r.Sessions != 1 {
+				t.Fatalf("cursor=%+v claude=%+v total=%d", host, r.ByHost["claude"], r.SessionTokens.Total)
+			}
+		})
+	}
+}
+
+// Multiple complete records place the first host signal beyond the prefix
+// probe and make the file large enough to exercise the summary cache.
+func cursorLatePreamble() string {
+	line := `{"type":"system","text":"` + strings.Repeat("p", 8192) + `"}` + "\n"
+	return strings.Repeat(line, statsCacheMinTranscriptBytes/len(line)+1)
+}
+
+func TestStatsCursorLateHostSingleTranscript(t *testing.T) {
+	t.Parallel()
+	dir, repo := t.TempDir(), t.TempDir()
+	writeTranscript(t, dir, "one.jsonl", cursorLatePreamble(),
+		`{"role":"assistant","message":{"content":[{"type":"tool_use","id":"g","name":"Shell","input":{"command":"entire graph query --query one"}}]}}`,
+		`{"role":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g","content":"demo.go:1"}]}}`)
+	writeTranscript(t, dir, "one/subagents/other.jsonl",
+		toolUseLine(t, statsTime(0), "Bash", "other", map[string]any{"command": "entire graph query --query two"}),
+		toolResultLine(t, statsTime(0), "other", "demo.go:2"))
+	args := []string{"--repo", repo, "--format", "json", "--since", "all", "--cache-dir", t.TempDir(), "--transcript", filepath.Join(dir, "one.jsonl")}
+	for hits := range 2 {
+		r := runStatsJSON(t, args...)
+		if r.Sessions != 1 || r.Transcripts != 1 || r.TranscriptsConsidered != 1 || r.TranscriptsFromCache != hits ||
+			len(r.ByHost) != 1 || r.ByHost["cursor"] == nil || r.GraphCalls != 1 || r.GraphReturnedBytes != 9 {
+			t.Fatalf("sessions=%d files=%d considered=%d cached=%d graph=%d bytes=%d", r.Sessions, r.Transcripts, r.TranscriptsConsidered, r.TranscriptsFromCache, r.GraphCalls, r.GraphReturnedBytes)
+		}
+	}
+	all := runStatsJSON(t, "--repo", repo, "--format", "json", "--since", "all", "--sessions-dir", dir, "--no-cache")
+	if all.Sessions != 2 || all.GraphCalls != 2 || all.GraphReturnedBytes != 18 || len(all.ByHost) != 2 {
+		t.Fatalf("directory lost a session: %+v", all.ByHost)
+	}
+}
+
+func TestStatsClaudeSingleExcludesStandaloneSiblings(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTranscript(t, dir, "parent.jsonl", toolUseLine(t, statsTime(0), "Bash", "g", map[string]any{"command": "entire graph query"}))
+	nested := filepath.Join(dir, "parent", "subagents")
+	writeTranscript(t, nested, "agent.jsonl", toolUseLine(t, statsTime(0), "Grep", "r", map[string]any{"pattern": "demo"}))
+	writeTranscript(t, nested, "other.jsonl", codexHeader("other", dir), codexExec("x", "entire graph query"))
+	writeTranscript(t, nested, "early.jsonl", `{"role":"assistant","message":{"usage":{"input_tokens":17}}}`)
+	writeTranscript(t, nested, "late.jsonl", cursorLatePreamble(),
+		`{"role":"assistant","message":{"usage":{"input_tokens":19}}}`)
+	args := []string{"--repo", t.TempDir(), "--format", "json", "--since", "all", "--cache-dir", t.TempDir(), "--transcript", filepath.Join(dir, "parent.jsonl")}
+	for hits := range 2 {
+		r := runStatsJSON(t, args...)
+		if r.Transcripts != 2 || r.TranscriptsConsidered != 2 || r.TranscriptsFromCache != hits*2 ||
+			r.Sessions != 1 || len(r.ByHost) != 1 || r.ByHost["claude"] == nil ||
+			r.GraphCalls != 1 || r.ExplorationCalls != 1 || r.SessionTokens.Total != 0 {
+			t.Fatalf("files=%d considered=%d cached=%d sessions=%d hosts=%+v", r.Transcripts, r.TranscriptsConsidered, r.TranscriptsFromCache, r.Sessions, r.ByHost)
+		}
+	}
+}
+
+func TestStatsCursorIgnoresSystemResults(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTranscript(t, dir, "events.jsonl",
+		`{"role":"assistant","message":{"content":[{"type":"tool_use","id":"g","name":"Shell","input":{"command":"entire graph query --query demo"}}]}}`,
+		`{"role":"system","message":{"content":[{"type":"tool_result","tool_use_id":"g","content":"fake.go:1"}]}}`,
+		`{"type":"system","role":"system","message":{"usage":{"input_tokens":8},"content":[{"type":"tool_result","tool_use_id":"g","content":"fake.go:2"}]}}`,
+		`{"role":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g","content":"demo.go:1-3 Hello"}]}}`,
+		`{"role":"assistant","message":{"content":[{"type":"tool_use","id":"r","name":"Read","input":{"path":"demo.go"}}]}}`)
+	r := runStatsJSON(t, "--repo", t.TempDir(), "--sessions-dir", dir, "--format", "json", "--since", "all", "--no-cache")
+	if r.GraphReturnedBytes != 17 || r.GraphLocateReadAnyway != 1 || r.SessionTokens.Total != 0 || r.ByHost["cursor"] == nil || r.ByHost["cursor"].GraphReturnedBytes != 17 {
+		t.Fatalf("graph bytes=%d follow-up reads=%d tokens=%d", r.GraphReturnedBytes, r.GraphLocateReadAnyway, r.SessionTokens.Total)
+	}
+}

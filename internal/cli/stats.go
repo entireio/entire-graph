@@ -407,6 +407,7 @@ func runStats(ctx context.Context, opts Options, args []string) error {
 	}
 	if report.SessionsDirFound {
 		collector := newStatsCollector()
+		collector.singleTranscript = flags.Transcript
 		collector.cache = openStatsCache(statsCacheDir(flags, opts.Env), sessionsDir, opts.Version, files)
 		collector.pruned = pruned
 		collector.run(ctx, files, cutoff)
@@ -679,6 +680,11 @@ func newFileScanner() *fileScanner {
 }
 
 func (s *fileScanner) consume(record transcriptRecord) {
+	// An unsupported role must never reserve a call ID, consume a pending
+	// result or contribute usage through the generic message reader.
+	if record.Role != "" && record.Role != "assistant" && record.Role != "user" {
+		return
+	}
 	cursor := record.cursorMessage()
 	stream := record.cursorStream()
 	if cursor || stream {
@@ -1194,6 +1200,9 @@ type transcriptFile struct {
 }
 
 type statsCollector struct {
+	// Only explicit --transcript requests can have tentative Claude siblings.
+	singleTranscript string
+
 	oversized   int
 	sessions    map[string]*sessionAcc
 	cache       *statsCache
@@ -1333,14 +1342,33 @@ func (c *statsCollector) mergeTranscripts(ctx context.Context, key string, files
 		return &statsWindow{cutoff: cutoff, calls: map[string]bool{}, usage: map[string]bool{}}
 	}
 	window := newWindow()
-	for _, file := range files {
+	for len(files) > 0 {
+		file := files[0]
+		files = files[1:]
 		if ctx.Err() != nil {
 			return
+		}
+		sibling := c.singleTranscript != "" && file.path != c.singleTranscript
+		if sibling && file.identifyStandaloneSession() {
+			c.considered--
+			continue
 		}
 		before := c.fromCache
 		summary, ok := c.summarise(ctx, file)
 		if !ok {
 			continue
+		}
+		// Discovery sees only a prefix. The full summary, including a cache
+		// hit, can identify Cursor after a long preamble. The selected file
+		// comes first, before any putative Claude subagent transcripts.
+		if c.singleTranscript != "" && summary.Cursor {
+			if sibling {
+				c.considered--
+				c.fromCache = before
+				continue
+			}
+			c.considered -= len(files)
+			files = nil
 		}
 		c.transcripts++
 		c.malformed += summary.Malformed
@@ -1456,9 +1484,9 @@ func listTranscriptFiles(root string, single bool) ([]transcriptFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	files = append(files, nested...)
-	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
-	return files, nil
+	// Keep the selected file first, even when WalkDir cleaned a path
+	// component. The subagent paths are already sorted by walkTranscripts.
+	return append(files, nested...), nil
 }
 
 func walkTranscripts(dir, keyRoot string, reportRootError bool) ([]transcriptFile, error) {

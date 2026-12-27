@@ -10,7 +10,8 @@ import (
 )
 
 func (r *transcriptRecord) cursorMessage() bool {
-	return r.Type == "" && (r.Role == "assistant" || r.Role == "user") && len(r.Message.Content) > 0
+	return r.Type == "" && (r.Role == "assistant" || r.Role == "user") &&
+		(len(r.Message.Content) > 0 || r.Message.Usage != nil)
 }
 
 func (r *transcriptRecord) cursorStream() bool {
