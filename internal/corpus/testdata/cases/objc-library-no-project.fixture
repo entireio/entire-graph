@@ -49,3 +49,11 @@ static int util(int x) {
   return x + 1;
 }
 
+file "Sources/wrap.m" 53
+static int
+wrap(int n)
+{
+    return n
+        % 7;
+}
+

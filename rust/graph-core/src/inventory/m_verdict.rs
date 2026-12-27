@@ -105,12 +105,9 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
     let matlab_line = rx!(r"^(?:function\s+[\[A-Za-z_]|classdef\s|%)");
     let block = rx!(r"^(?:if|for|while|switch|try|parfor)\b");
     let end = rx!(r"^end\s*;?\s*(?:%.*)?$");
+    // A call line whose body brace stands alone on the next line.
+    let call_header = rx!(r"^[A-Za-z_]\w*\s*\([^)]*\)\s*$");
     let (mut objc, mut matlab) = (false, false);
-    // A `/*` that the line does not close opens a C block.
-    let opens_c = |line: &str| {
-        line.rfind("/*")
-            .is_some_and(|at| !line[at + 2..].contains("*/"))
-    };
     let (mut opened, mut closed) = (false, false);
     let (mut in_c, mut in_m) = (false, false);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
@@ -132,22 +129,47 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
             continue;
         }
         if line.starts_with("/*") {
-            in_c = opens_c(line);
+            in_c = !line.contains("*/");
             objc = true;
             continue;
         }
         let next_brace = || lines[k + 1..].iter().find(|l| !l.is_empty()) == Some(&"{");
+        // A line-start `%` that continues an unfinished C line (after
+        // `return`, a binary operator, `(` or `,`) is a modulo, no evidence.
+        let continues_c = || {
+            lines[..k]
+                .iter()
+                .rev()
+                .find(|l| !l.is_empty())
+                .is_some_and(|p| {
+                    p.starts_with("return")
+                        || (!p.ends_with("...") && p.ends_with(|c| "+-*/&|^<>=%?:(,".contains(c)))
+                })
+        };
         if hit(objc_line, line) {
             objc = true;
         } else if hit(matlab_line, line) {
-            matlab = true;
+            matlab |= !(line.starts_with('%') && continues_c());
         } else if let Some(cap) = c_header.and_then(|r| r.captures(line)) {
             if cap.get(1).is_some() || next_brace() {
                 objc = true;
             }
+        } else if hit(call_header, line) && next_brace() {
+            objc = true;
         }
-        // A block comment opened mid-line only suppresses what follows.
-        in_c = opens_c(line);
+        // A `/*` the line leaves open starts a C block, which only suppresses
+        // what follows: once the file reads as C, anywhere; before that only
+        // after no `%` and an even count of quotes, with a later `*/`.
+        if let Some(at) = line
+            .rfind("/*")
+            .filter(|&at| !line[at + 2..].contains("*/"))
+        {
+            let before = &line[..at];
+            in_c = objc
+                || (!before.contains('%')
+                    && before.matches('\'').count() % 2 == 0
+                    && lines[k + 1..].iter().any(|l| l.contains("*/")));
+        }
         if hit(block, line) && !line.contains('{') {
             opened = true;
         } else if opened && hit(end, line) {
@@ -479,6 +501,7 @@ mod tests {
     const OBJC: &[u8] = b"#import <Foundation/Foundation.h>\n@implementation A\n@end\n";
     const C_BODY: &[u8] = b"// helpers\nstatic int util(int x) {\n  return x + 1;\n}\n";
     const FRAG: &[u8] = b"x = 1;\ny = compute(x);\n";
+    const WRAP: &[u8] = b"static int\nwrap(int n)\n{\n    return n\n        % 7;\n}\n";
 
     fn run(files: &[(&str, &[u8])]) -> Vec<(String, &'static str, Tier)> {
         let content = |p: &str| files.iter().find(|(f, _)| *f == p).map(|(_, b)| *b);
@@ -548,6 +571,22 @@ mod tests {
                 StrongMatlab,
             ),
             (b"functionTable[i] = 0;\n", None),
+            // A `/*` in MATLAB text opens no block before any C form.
+            (
+                b"files = dir('/*.m');\nshow(files)\n\nfunction show(f)\ndisp(f)\nend\n",
+                StrongMatlab,
+            ),
+            (
+                b"% inputs in raw/*.csv\nx = 1;\nfunction y = g(x)\ny = x;\nend\n",
+                StrongMatlab,
+            ),
+            (
+                b"d = dir('data/*.mat');\n% count them\nn = numel(d);\n",
+                StrongMatlab,
+            ),
+            (b"a = 'x/*';\nfunction f()\nend\nb = '*/';\n", StrongMatlab),
+            // A C function laid out over lines, with a wrapped modulo.
+            (WRAP, StrongObjc),
             // A string holding `/*` suppresses later lines, never earlier.
             (b"% header\nfunction f()\ns = 'a/*b';\nend\n", StrongMatlab),
             // A `%{` block holding an import: no Objective-C evidence.
@@ -679,6 +718,14 @@ mod tests {
         assert_eq!(
             run(&[("data.mat", b""), ("odd.m", odd)]),
             [row("odd.m", OBJECTIVE_C, File)]
+        );
+        assert_eq!(
+            run(&[("App.xcodeproj/project.pbxproj", b""), ("wrap.m", WRAP)]),
+            [row("wrap.m", OBJECTIVE_C, File)]
+        );
+        assert_eq!(
+            run(&[("data.mat", b""), ("wrap.m", WRAP)]),
+            [row("wrap.m", OBJECTIVE_C, File)]
         );
         let commented: &[u8] = b"int helper(void) { /*\nfunction example()\n*/\n  return 1;\n}\n";
         assert_eq!(

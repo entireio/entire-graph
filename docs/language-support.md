@@ -1225,7 +1225,8 @@ Literate Haskell, `.pks` and `.pkb` as PLSQL and `.bb` as BitBake. The legacy
 Go engine keeps its own routing for these names and shebangs.
 
 The Rust engine reads the source of shared extensions before choosing the
-language. Markers count only outside the other language's comments and
+language.
+
 A `.m` file is MATLAB or Objective-C by its repository first, then its
 folder, then its own content. Strong evidence comes from the listing alone:
 for Objective-C `.mm`, `.xib`, `.storyboard`, Xcode projects, workspaces
