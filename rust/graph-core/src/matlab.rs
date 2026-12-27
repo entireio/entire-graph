@@ -1876,6 +1876,12 @@ struct Project<'a> {
     uncertain_classes: Vec<(usize, usize)>,
     // Per file, the root functions whose body names a read script.
     script_callers: HashSet<(usize, usize)>,
+    // `.m` files not read as MATLAB (another language, or skipped): by
+    // path, by stem outside package, class and private folders, and by
+    // package path. What they define when run is unknown.
+    unread_paths: HashSet<&'a str>,
+    unread_stems: HashSet<&'a str>,
+    unread_packaged: HashSet<String>,
     overrides: RefCell<HashMap<((usize, usize), String), bool>>,
     // By class and name, what `method` answered.
     found_methods: RefCell<HashMap<((usize, usize), String), Result<Option<(usize, usize)>, ()>>>,
@@ -1890,6 +1896,12 @@ impl<'a> Project<'a> {
             .filter(|f| !f.skip && f.language == "MATLAB")
             .map(Unit::new)
             .collect();
+        let unread: Vec<&str> = inv
+            .files
+            .iter()
+            .filter(|f| (f.skip || f.language != "MATLAB") && f.path.ends_with(".m"))
+            .map(|f| f.path.as_str())
+            .collect();
         let mut project = Project {
             by_path: HashMap::new(),
             by_stem: HashMap::new(),
@@ -1899,6 +1911,9 @@ impl<'a> Project<'a> {
             definers: HashMap::new(),
             uncertain_classes: Vec::new(),
             script_callers: HashSet::new(),
+            unread_paths: HashSet::new(),
+            unread_stems: HashSet::new(),
+            unread_packaged: HashSet::new(),
             overrides: RefCell::default(),
             found_methods: RefCell::default(),
             ancestries: RefCell::default(),
@@ -1976,6 +1991,14 @@ impl<'a> Project<'a> {
                 .push(owner);
         }
         project.units = units;
+        for path in unread {
+            project.unread_paths.insert(path);
+            if let Some(rel) = package_relative(path) {
+                project.unread_packaged.insert(rel);
+            } else if !hidden(path) {
+                project.unread_stems.insert(stem(path));
+            }
+        }
         // A body that may run a read script, as a statement or a command,
         // runs it in its own workspace.
         let mut callers = HashSet::new();
@@ -2234,12 +2257,14 @@ impl<'a> Project<'a> {
         s.is_opaque(caller) || self.script_callers.contains(&(unit, s.roots[caller]))
     }
 
-    // Whether a name the caller writes may run a read script, in two steps.
+    // Whether a name the caller writes may run a script, in two steps.
     // A nearer binding the resolution proves takes the name first: a
     // variable, a nested or local function, a private file (a private
-    // script runs), or a proven call on the caller's own object. Otherwise any read
-    // script the name reaches on the path or in its package counts, however
-    // many files share the name and whatever class defines it as a method.
+    // script runs), or a proven call on the caller's own object. Otherwise
+    // any `.m` file the name reaches on the path or in its package that is
+    // not a read function or class file counts: a read script, or a file
+    // not read as MATLAB, however many files share the name and whatever
+    // class defines it as a method.
     fn runs_script(&self, unit: usize, r: &Reference) -> bool {
         let s = &self.units[unit].scan;
         let (caller, path) = (r.caller, &r.path[..]);
@@ -2250,31 +2275,47 @@ impl<'a> Project<'a> {
         if s.is_variable(caller, head) {
             return false;
         }
-        let is_script = |k: usize| matches!(self.target(k), Some(Target::Script));
+        // Anything but a read function or class file may run as a script.
+        let unknown = |k: usize| {
+            !matches!(
+                self.target(k),
+                Some(Target::Function(..) | Target::Class(..))
+            )
+        };
         if let [_] = path {
             if self.visible(unit, caller, head).is_some() {
                 return false;
             }
             if let Some(p) = self.private_file(unit, head) {
-                return is_script(p);
+                return unknown(p);
+            }
+            if self
+                .unread_paths
+                .contains(self.private_path(unit, head).as_str())
+            {
+                return true;
             }
             // A proven call on the caller's own object runs the method.
             if let Ok(Some(_)) = self.own_dispatch(unit, r) {
                 return false;
             }
-            return self
-                .by_stem
-                .get(head)
-                .into_iter()
-                .flatten()
-                .any(|&k| is_script(k));
+            return self.unread_stems.contains(head)
+                || self
+                    .by_stem
+                    .get(head)
+                    .into_iter()
+                    .flatten()
+                    .any(|&k| unknown(k));
         }
         let prefix: String = packages.iter().map(|p| format!("+{p}/")).collect();
-        self.packaged
-            .get(&format!("{prefix}{name}.m"))
-            .into_iter()
-            .flatten()
-            .any(|&k| is_script(k))
+        let rel = format!("{prefix}{name}.m");
+        self.unread_packaged.contains(&rel)
+            || self
+                .packaged
+                .get(&rel)
+                .into_iter()
+                .flatten()
+                .any(|&k| unknown(k))
     }
 
     // `m(obj, ...)` on the caller's own object: the method it dispatches to;
@@ -2316,15 +2357,21 @@ impl<'a> Project<'a> {
 
     // The file of the caller's `private/` folder a name calls.
     fn private_file(&self, unit: usize, head: &str) -> Option<usize> {
+        self.by_path
+            .get(self.private_path(unit, head).as_str())
+            .copied()
+    }
+
+    // Where the caller's `private/` folder holds a file of that name.
+    fn private_path(&self, unit: usize, head: &str) -> String {
         let folder = dir(&self.units[unit].file.path);
-        let private = if folder == "private" || folder.ends_with("/private") {
+        if folder == "private" || folder.ends_with("/private") {
             format!("{folder}/{head}.m")
         } else if folder.is_empty() {
             format!("private/{head}.m")
         } else {
             format!("{folder}/private/{head}.m")
-        };
-        self.by_path.get(private.as_str()).copied()
+        }
     }
 
     fn resolve_reference(&self, unit: usize, r: &Reference) -> Option<(usize, usize)> {

@@ -1659,3 +1659,29 @@ fn a_proven_call_on_the_own_object_is_no_script() {
     .collect();
     assert!(got.is_empty(), "{got:?}");
 }
+
+#[test]
+fn a_name_reaching_a_file_not_read_as_matlab_makes_the_body_opaque() {
+    let helper = "function r = helper(x)\nr = x;\nend\n";
+    let f = "function f()\nsetup\nhelper(1);\nend\n";
+    // `setup.m` holds commands alone, which no language claims, so it is
+    // not read as MATLAB; it may still create `helper` when run.
+    let (mut inv, _) = inventory(&[("helper.m", helper), ("f.m", f)]);
+    inv.files.push(File {
+        language: "Objective-C".into(),
+        path: "setup.m".into(),
+        id: "setup.m".into(),
+        content: b"clear all\nclose all\nload params\n".to_vec(),
+        ..Default::default()
+    });
+    let mut calls = 0;
+    resolve(&inv, &mut |e| calls += usize::from(e.kind == "CALLS"));
+    assert_eq!(calls, 0);
+    // A name that reaches only a function file binds as before.
+    let tool = "function tool()\nend\n";
+    let g = "function g()\ntool\nhelper(1);\nend\n";
+    assert_eq!(
+        edges(&[("helper.m", helper), ("tool.m", tool), ("g.m", g)]),
+        ["g CALLS tool", "g CALLS helper"]
+    );
+}
