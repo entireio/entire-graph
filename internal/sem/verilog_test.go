@@ -148,6 +148,10 @@ module board((* keep = "true" *) bus link); chip u_chip(); endmodule
 module aliases(.External(link)); bus link; endmodule
 module hidden(.Data(word)); import types::bus; bus word; endmodule
 module wildcard import types::*; (bus value); endmodule
+package classes; class bus; endclass endpackage
+module class_port import classes::*; (bus value); endmodule
+module parameter_port #(parameter type T = int, bus = bit)(bus value); endmodule
+module delayed(.External(link)); task setup; endtask : setup (* keep *) bus link; endmodule
 `)
 	ancestorTestCommit(t, repo, "board")
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
@@ -169,9 +173,12 @@ module wildcard import types::*; (bus value); endmodule
 	if !hasRelationByLastSegment(snap.Relations, "USES_TYPE", "aliases.External", "bus") {
 		t.Fatal("cached alias lost its interface binding")
 	}
-	for _, port := range []string{"hidden.Data", "wildcard.value"} {
+	if !hasRelationByLastSegment(snap.Relations, "USES_TYPE", "delayed.External", "bus") {
+		t.Fatal("cached alias after a labeled task lost its interface binding")
+	}
+	for _, port := range []string{"hidden.Data", "wildcard.value", "class_port.value", "parameter_port.value"} {
 		if hasRelationByLastSegment(snap.Relations, "USES_TYPE", port, "bus") {
-			t.Fatalf("cached port %s ignored its visible typedef", port)
+			t.Fatalf("cached port %s ignored a visible data type", port)
 		}
 	}
 }

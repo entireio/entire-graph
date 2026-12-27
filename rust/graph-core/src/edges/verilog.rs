@@ -180,7 +180,36 @@ fn typedef_name<'a>(ts: &[Token<'a>], mut i: usize) -> Option<&'a str> {
     None
 }
 
-// Typedefs in a package or included file can shadow a design unit. A
+// A single type keyword may declare several parameters. Skip balanced
+// defaults so their internal commas cannot introduce another name.
+fn type_parameters<'a>(ts: &[Token<'a>], keyword: usize, mut bind: impl FnMut(&'a str)) {
+    // The parameter keyword is optional inside a #(...) list.
+    match &ts[..keyword] {
+        [.., prev] if matches!(prev.text, "parameter" | "localparam" | ",") => {}
+        [.., hash, open] if hash.text == "#" && open.text == "(" => {}
+        _ => return,
+    }
+    let mut i = keyword + 1;
+    while let (Some(name), Some(next)) = (ts.get(i), ts.get(i + 1)) {
+        if !identifier(name.text) || !matches!(next.text, "=" | "," | ")" | ";") {
+            break;
+        }
+        bind(name.text);
+        i += 1;
+        while let Some(t) = ts.get(i) {
+            if matches!(t.text, "," | ")" | ";") {
+                break;
+            }
+            i = t.after;
+        }
+        if !ts.get(i).is_some_and(|t| t.text == ",") {
+            break;
+        }
+        i += 1;
+    }
+}
+
+// Types in a package or included file can shadow a design unit. A
 // declaration inside a nested class, task or function is not exported.
 fn exported_types<'a>(file: &'a File, package: Option<&Symbol>) -> HashSet<&'a str> {
     let (start, end, owner) = package.map_or((0, file.content.len(), ""), |p| {
@@ -193,8 +222,15 @@ fn exported_types<'a>(file: &'a File, package: Option<&Symbol>) -> HashSet<&'a s
         .filter(|s| s.container_id == owner)
         .peekable();
     let (ts, _) = tokens(src);
-    let mut names = HashSet::new();
-    for (i, t) in ts.iter().enumerate().filter(|(_, t)| t.text == "typedef") {
+    let mut names: HashSet<_> = declarations(file)
+        .filter(|s| s.container_id == owner && s.kind == "class")
+        .map(|s| s.name.as_str())
+        .collect();
+    for (i, t) in ts
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| matches!(t.text, "typedef" | "type"))
+    {
         let offset = start + t.start;
         while children.next_if(|s| s.source_end_byte <= offset).is_some() {}
         if children
@@ -203,7 +239,11 @@ fn exported_types<'a>(file: &'a File, package: Option<&Symbol>) -> HashSet<&'a s
         {
             continue;
         }
-        if let Some(name) = typedef_name(&ts, i) {
+        if t.text == "type" {
+            type_parameters(&ts, i, |name| {
+                names.insert(name);
+            });
+        } else if let Some(name) = typedef_name(&ts, i) {
             names.insert(name);
         }
     }
@@ -294,8 +334,23 @@ impl<'a> Index<'a> {
         )
     }
 
-    fn design_unit(&self, name: &str) -> Option<&'a Symbol> {
-        self.top(name, &["module", "interface", "primitive"])
+    fn design_unit(&self, name: &str, owner: &str) -> Option<&'a Symbol> {
+        let units = self
+            .names
+            .get(name)?
+            .iter()
+            .copied()
+            .filter(|s| matches!(s.kind.as_str(), "module" | "interface" | "primitive"));
+        // Search the enclosing design units from nearest to outermost.
+        // Even an ambiguous local declaration hides a global namesake.
+        let mut scope = owner;
+        loop {
+            let mut local = units.clone().filter(|s| s.container_id == scope).peekable();
+            if local.peek().is_some() || scope.is_empty() {
+                return unique(local);
+            }
+            scope = self.parents.get(scope).copied().unwrap_or_default();
+        }
     }
 
     // Resolve only parsed declarations. Their container identifies the scope
@@ -320,7 +375,7 @@ impl<'a> Index<'a> {
                 continue;
             };
             let scope = scopes.entry(&instance.container_id).or_default();
-            let target = self.design_unit(t.text);
+            let target = self.design_unit(t.text, &instance.container_id);
             for (n, _) in group {
                 scope.instance_names.insert(ts[n].start);
                 if let Some(target) = target {
@@ -345,7 +400,9 @@ impl<'a> Index<'a> {
         }) {
             return None;
         }
-        let target = self.design_unit(ty).filter(|s| s.kind == "interface")?;
+        let target = self
+            .design_unit(ty, &port.container_id)
+            .filter(|s| s.kind == "interface")?;
         Some(Relation {
             from_id: port.id.clone(),
             to_id: target.id.clone(),
@@ -418,6 +475,11 @@ impl<'a> Index<'a> {
                 .is_some_and(|s| s.source_start_byte == token.start)
             {
                 let owner = declarations.next().unwrap();
+                if check_types && owner.kind == "class" {
+                    if let Some(scope) = scopes.last_mut() {
+                        scope.bind(Import::DataType(&owner.name), None);
+                    }
+                }
                 scopes.push(bindings.remove(owner.id.as_str()).unwrap_or_default());
                 owners.push(owner);
                 header = true;
@@ -521,7 +583,9 @@ impl<'a> Index<'a> {
                 }
                 _ => {}
             }
-            if check_types && name == "typedef" {
+            if check_types && name == "type" {
+                type_parameters(&ts, i - 1, |ty| scope.bind(Import::DataType(ty), None));
+            } else if check_types && name == "typedef" {
                 if let Some(ty) = typedef_name(&ts, i - 1) {
                     scope.bind(Import::DataType(ty), None);
                 }
@@ -729,6 +793,9 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         index.files.insert(&f.path, f);
         for s in declarations(f) {
             index.names.entry(&s.name).or_default().push(s);
+            if !s.container_id.is_empty() && matches!(s.kind.as_str(), "module" | "interface") {
+                index.parents.insert(&s.id, &s.container_id);
+            }
         }
     }
     for f in files.clone() {
@@ -912,6 +979,148 @@ mod tests {
                 "Real.Other",
                 "Real.Source"
             ]
+        );
+    }
+
+    #[test]
+    fn nested_instances_choose_the_nearest_visible_design_unit() {
+        let mut inv = design(
+            "SystemVerilog",
+            "nested.sv",
+            "module Leaf; task tick; endtask endmodule
+             module Outer;
+               Leaf child(); initial child.tick();
+               module Leaf; task tick; endtask endmodule
+               module Sibling; Leaf child(); endmodule
+               module Private; endmodule
+               Private hidden();
+             endmodule
+             module Other;
+               module Leaf; endmodule
+               Leaf child(); Private unknown();
+             endmodule
+             module Global; Leaf child(); initial child.tick(); endmodule
+             module Ambiguous;
+               module Leaf; endmodule
+               module Leaf; endmodule
+               Leaf unknown();
+             endmodule",
+        );
+        let names: HashMap<_, _> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut builds = Vec::new();
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                let pair = (names[&r.from_id], names[&r.to_id]);
+                assert_eq!(r.resolution, "exact");
+                match r.kind.as_str() {
+                    "CONSTRUCTS" => builds.push(pair),
+                    "CALLS" => calls.push(pair),
+                    other => panic!("unexpected {other}"),
+                }
+            });
+            builds.sort();
+            calls.sort();
+            assert_eq!(
+                builds,
+                [
+                    ("Global", "Leaf"),
+                    ("Other", "Other.Leaf"),
+                    ("Outer", "Outer.Leaf"),
+                    ("Outer", "Outer.Private"),
+                    ("Outer.Sibling", "Outer.Leaf"),
+                ]
+            );
+            assert_eq!(
+                calls,
+                [("Global", "Leaf.tick"), ("Outer", "Outer.Leaf.tick")]
+            );
+        }
+    }
+
+    // Check symbols separately so a lost port cannot pass a negative edge test.
+    fn check_bus_ports(source: &str, ports: &[&str], bound: &[&str]) {
+        let mut inv = design("SystemVerilog", "bus.sv", source);
+        inv.full = true;
+        let symbols = &inv.files[0].symbols;
+        let actual: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "port")
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(actual, ports);
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let mut links = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "USES_TYPE" {
+                assert_eq!(names[&r.to_id], "Bus");
+                assert_eq!(r.resolution, "exact");
+                links.push(names[&r.from_id]);
+            }
+        });
+        links.sort();
+        assert_eq!(links, bound);
+    }
+
+    #[test]
+    fn parameter_types_shadow_interfaces_only_in_their_scope() {
+        check_bus_ports(
+            "interface Bus; endinterface
+             module M #(parameter type Bus = logic)(Bus p, q); endmodule
+             module Short #(type Bus = bit)(Bus p); endmodule
+             module List #(parameter type T = logic [1:0], Bus = int)(Bus p); endmodule
+             module Body(.P(p)); localparam type Bus = logic; Bus p; endmodule
+             module Default #(parameter type T = Pair#(int, Bus))(Bus p); endmodule
+             module Other #(parameter type T = logic, parameter int W = 1)(Bus p); endmodule
+             module Plain(Bus p); endmodule",
+            &[
+                "M.p",
+                "M.q",
+                "Short.p",
+                "List.p",
+                "Body.P",
+                "Default.p",
+                "Other.p",
+                "Plain.p",
+            ],
+            &["Default.p", "Other.p", "Plain.p"],
+        );
+    }
+
+    #[test]
+    fn wildcard_imports_shadow_only_directly_exported_classes() {
+        check_bus_ports(
+            "interface Bus; endinterface
+             package P; class Bus; endclass endpackage
+             package Q; class Widget; class Bus; endclass endclass endpackage
+             module Explicit import P::Bus; (Bus p); endmodule
+             module Wild import P::*; (Bus p); endmodule
+             module Clear import Q::*; (Bus p); endmodule
+             module Plain(Bus p); endmodule",
+            &["Explicit.p", "Wild.p", "Clear.p", "Plain.p"],
+            &["Clear.p", "Plain.p"],
+        );
+    }
+
+    #[test]
+    fn body_interface_ports_follow_tasks_functions_and_end_labels() {
+        check_bus_ports(
+            "interface Bus; endinterface
+             module A(p); task t; endtask Bus p; endmodule
+             module B(.P(p)); function int f; f = 1; endfunction Bus p; endmodule
+             module C(.P(p)); task t; endtask : t (* keep *) Bus p; endmodule
+             module D(p); function void f(); endfunction : f Bus p; endmodule
+             module E(p); task t; endtask wire w; Bus p; endmodule",
+            &["A.p", "B.P", "C.P", "D.p", "E.p"],
+            &["A.p", "B.P", "C.P", "D.p", "E.p"],
         );
     }
 

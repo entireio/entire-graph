@@ -132,8 +132,8 @@ fn member(
     }
 }
 
-fn direction(word: &str) -> bool {
-    matches!(word, "input" | "output" | "inout" | "ref")
+fn direction(word: &str, language: &str) -> bool {
+    matches!(word, "input" | "output" | "inout") || word == "ref" && language == "SystemVerilog"
 }
 
 // Skip balanced (* ... *) attributes, including their nested expressions.
@@ -155,7 +155,7 @@ fn after_attributes(ts: &[Token<'_>], mut i: usize, end: usize) -> usize {
 // Bus is a data type even if an interface has the same spelling.
 fn port_type<'a>(prefix: &[Token<'a>]) -> Option<&'a str> {
     match prefix {
-        [ty] if identifier(ty.text) && !direction(ty.text) => Some(ty.text),
+        [ty] if identifier(ty.text) && !direction(ty.text, "SystemVerilog") => Some(ty.text),
         [ty, dot, port] if identifier(ty.text) && dot.text == "." && identifier(port.text) => {
             Some(ty.text)
         }
@@ -166,6 +166,24 @@ fn port_type<'a>(prefix: &[Token<'a>]) -> Option<&'a str> {
 // A non-ANSI header can expose a signal under multiple external names.
 // Each entry is either a plain reference or the start of a .name(signal).
 type PendingPorts<'a> = HashMap<&'a str, Vec<Option<usize>>>;
+
+// A bit or part select still has one declaration. Concatenations and
+// other expressions cannot inherit a direction from just one operand.
+fn port_signal<'a>(ts: &[Token<'a>], open: usize, end: usize) -> Option<&'a str> {
+    if end < open + 3 || ts[open].text != "(" || ts[open].after != end || ts[end - 1].text != ")" {
+        return None;
+    }
+    let signal = ts[open + 1].text;
+    let mut i = open + 2;
+    while i < end - 1 {
+        let select = ts[i];
+        if select.text != "[" || select.after < i + 3 || ts[select.after - 1].text != "]" {
+            return None;
+        }
+        i = select.after;
+    }
+    (i == end - 1 && identifier(signal)).then_some(signal)
+}
 
 // Split only at declaration-level commas. A name inherits the previous
 // prefix until a new direction or type starts a declaration. In a non-ANSI
@@ -198,23 +216,14 @@ fn ports<'a>(
         start = end + 1;
         let Some(n) = name else { continue };
         let id = ts[n];
-        if first > n || direction(id.text) || end > range.end {
+        if first > n || direction(id.text, &file.language) || end > range.end {
             continue;
         }
         if ts[first].text == "." {
-            // A concatenation or arbitrary expression has no single
-            // declaration from which to take a direction.
-            if in_header
-                && end == first + 5
-                && n == first + 1
-                && ts[first + 2].text == "("
-                && ts[first + 4].text == ")"
-                && identifier(ts[first + 3].text)
-            {
-                pending
-                    .entry(ts[first + 3].text)
-                    .or_default()
-                    .push(Some(first));
+            if in_header && n == first + 1 {
+                if let Some(signal) = port_signal(ts, n + 1, end) {
+                    pending.entry(signal).or_default().push(Some(first));
+                }
             }
             continue;
         }
@@ -231,7 +240,7 @@ fn ports<'a>(
         }
         let mut record = |alias: Option<usize>| {
             let (begin, name, suffix, last) = match alias {
-                Some(dot) => (ts[dot], ts[dot + 1], ts[dot], ts[dot + 4]),
+                Some(dot) => (ts[dot], ts[dot + 1], ts[dot], ts[ts[dot + 2].after - 1]),
                 None => (ts[first], id, id, ts[end - 1]),
             };
             let declaration = normalize(&String::from_utf8_lossy(
@@ -344,8 +353,14 @@ pub(crate) fn instance_list(
 // header name in the declarator position, not a reference in an expression
 // or an ordinary net redeclaration that could precede its direction.
 pub(crate) fn interface_declaration<'a>(ts: &[Token<'a>], i: usize) -> Option<Vec<&'a str>> {
-    if i == 0 || ts[i - 1].text != ";" {
-        return None;
+    // A task or function can end with an optional label and no semicolon.
+    match &ts[..i] {
+        [.., prev] if matches!(prev.text, ";" | "endtask" | "endfunction") => {}
+        [.., end, colon, label]
+            if matches!(end.text, "endtask" | "endfunction")
+                && colon.text == ":"
+                && identifier(label.text) => {}
+        _ => return None,
     }
     let i = after_attributes(ts, i, ts.len());
     let ty = ts.get(i)?;
@@ -421,7 +436,7 @@ fn design_item<'a>(
     entities: &mut Vec<Entity>,
 ) -> Option<usize> {
     if !pending.is_empty()
-        && (direction(ts[i].text)
+        && (direction(ts[i].text, &file.language)
             || file.language == "SystemVerilog"
                 && interface_declaration(ts, i)
                     .is_some_and(|names| names.iter().any(|name| pending.contains_key(name))))
@@ -715,6 +730,101 @@ endmodule"#
                 ("plain.b", "output b"),
             ]
         );
+    }
+
+    #[test]
+    fn ref_is_a_verilog_name_and_a_systemverilog_direction() {
+        for (language, source, expected) in [
+            (
+                "Verilog",
+                "module pass(input wire x, ref, output y); endmodule
+                 module same(ref, y); input ref; output y; endmodule",
+                vec![
+                    ("pass.x", "input wire x"),
+                    ("pass.ref", "input wire ref"),
+                    ("pass.y", "output y"),
+                    ("same.ref", "input ref"),
+                    ("same.y", "output y"),
+                ],
+            ),
+            (
+                "SystemVerilog",
+                "module pass(ref logic x, y); endmodule
+                 module same(z); ref logic z; endmodule",
+                vec![
+                    ("pass.x", "ref logic x"),
+                    ("pass.y", "ref logic y"),
+                    ("same.z", "ref logic z"),
+                ],
+            ),
+        ] {
+            let parsed = parse(&File {
+                language: language.into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            });
+            assert!(parsed.failures.is_empty(), "{parsed:?}");
+            let ports: Vec<_> = parsed
+                .entities
+                .iter()
+                .filter(|e| e.kind == "port")
+                .map(|e| (e.name.as_str(), e.signature.as_str()))
+                .collect();
+            assert_eq!(ports, expected, "{language}");
+        }
+    }
+
+    #[test]
+    fn selected_named_ports_use_the_single_declared_signal() {
+        let source = "module parts(.P(a[0]), .Q(a[1]), .Low(d[3:0]), .Y(y), .Both({a[0], y}));
+                      output y; input [7:0] d; input [1:0] a; endmodule";
+        let parsed = parse(&File {
+            language: "Verilog".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        });
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let ports: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "port")
+            .map(|e| {
+                (
+                    e.name.as_str(),
+                    e.signature.as_str(),
+                    &source[e.source_start_byte..e.source_end_byte],
+                )
+            })
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                ("parts.P", "input [1:0] .P(a[0])", ".P(a[0])"),
+                ("parts.Q", "input [1:0] .Q(a[1])", ".Q(a[1])"),
+                ("parts.Low", "input [7:0] .Low(d[3:0])", ".Low(d[3:0])"),
+                ("parts.Y", "output .Y(y)", ".Y(y)"),
+            ]
+        );
+    }
+
+    #[test]
+    fn interface_port_metadata_keeps_the_signal_only_for_aliases() {
+        let parsed = parse(&File {
+            language: "SystemVerilog".into(),
+            content: b"module Direct(Bus p); endmodule
+                       module Alias(.P(link)); Bus link; endmodule"
+                .to_vec(),
+            ..Default::default()
+        });
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let types: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "port")
+            .filter_map(|e| e.signature_types.as_deref())
+            .map(|(ty, signal)| (ty.as_str(), signal.as_str()))
+            .collect();
+        assert_eq!(types, [("Bus", ""), ("Bus", "link")]);
     }
 
     #[test]

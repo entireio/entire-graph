@@ -67,3 +67,25 @@ func TestRustVerilogModulePortsAndImpact(t *testing.T) {
 		t.Fatalf("expected top to instantiate adder32 directly: %s", out)
 	}
 }
+
+func TestRustVerilogNestedModuleImpact(t *testing.T) {
+	if !sem.RustEngineEnabled() {
+		t.Skip("requires Rust companion")
+	}
+	repo := t.TempDir()
+	write(t, repo, "nested.sv", `module Outer;
+  module Inner(input logic d); endmodule
+  Inner child(1'b0);
+endmodule
+module Elsewhere; Inner unknown(); endmodule
+`)
+	out := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "Inner", "--format", "json")
+	var impact impactResponse
+	if err := json.Unmarshal([]byte(out), &impact); err != nil {
+		t.Fatal(err)
+	}
+	callers := impact.Callers
+	if callers.Direct != 1 || len(callers.Entries) != 1 || callers.Entries[0].Endpoint.Name != "Outer" || callers.Entries[0].Relation != "CONSTRUCTS" {
+		t.Fatalf("only Outer can instantiate its nested Inner: %s", out)
+	}
+}
