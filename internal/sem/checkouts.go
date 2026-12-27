@@ -29,7 +29,6 @@ type checkoutView struct {
 	repo, tree string
 	roots      []Checkout
 	byPath     map[string]Checkout
-	links      []gitutil.TreeLink
 }
 
 type checkoutViewKey struct{}
@@ -98,6 +97,17 @@ func WithCheckouts(ctx context.Context, repo string, submodules bool, nested []s
 		return ctx, err
 	}
 	defer root.Close()
+	// Git directory pointers are resolved to physical names. Compare them
+	// with the same spelling of the parent, even under a Windows short path.
+	parent, err := root.Open(anchor, "", func() bool { return ctx.Err() == nil })
+	if err != nil {
+		return ctx, err
+	}
+	physical, err = canonicalOpenedPath(parent, physical, anchor)
+	_ = parent.Close()
+	if err != nil {
+		return ctx, err
+	}
 	for i := range roots {
 		if err := ctx.Err(); err != nil {
 			return ctx, err
@@ -128,7 +138,7 @@ func WithCheckouts(ctx context.Context, repo string, submodules bool, nested []s
 	if err := ctx.Err(); err != nil {
 		return ctx, err
 	}
-	view := &checkoutView{repo: abs, tree: tree, roots: roots, links: links, byPath: make(map[string]Checkout, len(roots))}
+	view := &checkoutView{repo: abs, tree: tree, roots: roots, byPath: make(map[string]Checkout, len(roots))}
 	for _, c := range roots {
 		view.byPath[c.Path] = c
 	}
@@ -264,16 +274,23 @@ func checkoutMetadataInside(parent, child string, submodule bool) bool {
 	if !ok {
 		return false
 	}
+	parentCommon, ok := gitCommonDir(parentDir)
+	if !ok {
+		return false
+	}
 	inside := func(base, target string) bool {
 		rel, err := filepath.Rel(base, target)
 		return err == nil && rel != "." && filepath.IsLocal(rel)
 	}
 	allowed := func(target string) bool {
-		if target == parentDir {
+		// A linked parent may keep initialized submodules under either
+		// its private Git directory or the common repository's modules.
+		if target == parentDir || target == parentCommon {
 			return false
 		}
-		if inside(parentDir, target) {
-			return submodule && inside(filepath.Join(parentDir, "modules"), target)
+		if inside(parentDir, target) || inside(parentCommon, target) {
+			return submodule && (inside(filepath.Join(parentDir, "modules"), target) ||
+				inside(filepath.Join(parentCommon, "modules"), target))
 		}
 		if inside(child, target) {
 			return true
@@ -299,7 +316,16 @@ func localCheckout(ctx context.Context, parent string, root *sweepDirectoryRoot,
 		return false
 	}
 	defer opened.Close()
-	child := filepath.Join(parent, filepath.FromSlash(c.Path))
+	requested := filepath.Join(parent, filepath.FromSlash(c.Path))
+	child, err := canonicalOpenedPath(opened, requested, anchor)
+	if err != nil {
+		return false
+	}
+	// An alias inside the repository must not bypass the tracked-path and
+	// gitlink overlap checks made against the requested name.
+	if rel, err := filepath.Rel(requested, child); err != nil || rel != "." {
+		return false
+	}
 	if !checkoutMetadataInside(parent, child, c.Kind == SkipSubmodule) || !gitMetadataSafeForSubprocess(child) {
 		return false
 	}

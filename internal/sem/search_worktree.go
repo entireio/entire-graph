@@ -81,7 +81,8 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 	paths = filterIgnoredPaths(filterVendoredPaths(paths, anyReincludes{vendor, ignores}), ignores, headLedger)
 	// A committed symlink can resolve an import (see resolveTreeLinks), so a
 	// link retargeted or removed in the worktree must decline reuse.
-	if !worktreeLinksMatch(ctx, abs, tree) {
+	gitlinks, ok := verifiedWorktreeLinks(ctx, abs, tree)
+	if !ok {
 		return nil
 	}
 	if _, warnings := capSourceFiles(paths, options.MaxFiles); len(warnings) != 0 {
@@ -95,13 +96,17 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		ledger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
 		// A filesystem fallback cannot establish Git's complete include set.
 		gitListed := false
-		listed, warnings, mounts, err := worktreeSourceListingWithLister(ctx, abs, &wt, len(options.IncludeFiles) > 0, ledger, nil,
+		var info worktreeListingInfo
+		listed, warnings, mounts, err := worktreeSourceListingWithLister(ctx, abs, &wt, len(options.IncludeFiles) > 0, ledger, &info,
 			func(ctx context.Context, repo string) ([]string, error) {
 				paths, err := gitutil.ListWorktreeFiles(ctx, repo)
 				gitListed = err == nil
 				return paths, err
 			})
-		return err == nil && gitListed && len(warnings) == 0 && len(mounts) == 0 && slices.Equal(listed, paths) &&
+		// Staging a gitlink alone changes the disabled checkout list,
+		// even when every regular file still matches the committed tree.
+		return err == nil && gitListed && len(warnings) == 0 && len(mounts) == 0 &&
+			slices.Equal(info.gitlinks, gitlinks) && slices.Equal(listed, paths) &&
 			reflect.DeepEqual(ledger.report(), headLedger.report())
 	}
 	if !matches() {
@@ -377,29 +382,30 @@ func (c *blobComparison) stable() bool {
 	return c.ctx.Err() == nil
 }
 
-// worktreeLinksMatch reports whether every committed symlink is unchanged in
-// the working tree, by Git's own comparison of the unflagged index entries: it already knows how a link is
-// checked out on this platform, including as a plain file when
-// core.symlinks=false.
-func worktreeLinksMatch(ctx context.Context, repo, tree string) bool {
+// verifiedWorktreeLinks returns the committed gitlink paths for the index
+// comparison, provided that Git verifies every committed symlink. Git knows
+// how a symlink is checked out even when core.symlinks=false.
+func verifiedWorktreeLinks(ctx context.Context, repo, tree string) ([]string, bool) {
 	_, links, err := gitutil.ListTreeFiles(ctx, repo, tree, nil)
 	if err != nil {
-		return false
+		return nil, false
 	}
-	var paths []string
+	var paths, gitlinks []string
 	for _, link := range links {
-		if !link.Submodule {
+		if link.Submodule {
+			gitlinks = append(gitlinks, link.Path)
+		} else {
 			paths = append(paths, link.Path)
 		}
 	}
 	if len(paths) == 0 {
-		return true
+		return gitlinks, true
 	}
 	// Git skips comparing a path flagged assume-unchanged or skip-worktree,
 	// so a flagged link cannot be shown unchanged; decline reuse.
 	if flagged, err := gitutil.IndexFlaggedPaths(ctx, repo, paths); err != nil || len(flagged) != 0 {
-		return false
+		return nil, false
 	}
 	changed, err := gitutil.ChangedFromTree(ctx, repo, tree, paths)
-	return err == nil && len(changed) == 0
+	return gitlinks, err == nil && len(changed) == 0
 }

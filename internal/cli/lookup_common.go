@@ -43,7 +43,7 @@ func newGraphLookupFlags(limit int) graphLookupFlags {
 // parseShared consumes args[index] when it is one of the shared flags. It
 // reports the index of the last argument it consumed and whether it consumed
 // any.
-func (flags *graphLookupFlags) parseShared(args []string, index int) (int, bool, error) {
+func (flags *graphLookupFlags) parseShared(command string, args []string, index int) (int, bool, error) {
 	value := func() (string, int, error) {
 		if index+1 >= len(args) {
 			return "", index, fmt.Errorf("%s requires a value", args[index])
@@ -65,6 +65,9 @@ func (flags *graphLookupFlags) parseShared(args []string, index int) (int, bool,
 		item, index, err = value()
 		flags.IgnoreFile = append(flags.IgnoreFile, item)
 	case "--submodules", "--nested-repo":
+		if !supportsCheckouts(command) {
+			return index, false, nil
+		}
 		index, err = flags.parseCheckout(args, index)
 	case "--include-file":
 		var item string
@@ -102,9 +105,8 @@ func loadGraphLookupSnapshot(ctx context.Context, opts Options, flags graphLooku
 	return loadRepoLookupSnapshot(ctx, opts, repo, flags)
 }
 
-// Callers comparing revisions already have a resolved repository. They
-// must use the same parent-only inputs on both sides, including HEAD and
-// the worktree, without consulting the current checkout configuration.
+// loadRepoLookupSnapshot uses the caller's resolved repository and selection.
+// Historical comparisons pass a parent-only context for both sides.
 func loadRepoLookupSnapshot(ctx context.Context, opts Options, repo string, flags graphLookupFlags) (sem.ProviderSnapshot, string, error) {
 	profile, err := parseProfile(flags.Profile)
 	if err != nil {

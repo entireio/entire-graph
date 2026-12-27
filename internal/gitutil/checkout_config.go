@@ -20,25 +20,28 @@ func LocalCheckoutConfig(ctx context.Context, repo string) (bool, []string, erro
 		}
 		return false, nil, fmt.Errorf("read local graph checkout settings: %w", err)
 	}
-	var submodules bool
+	// A single lookup handles the default case. Only ask Git to interpret
+	// a boolean when the key is present, including a bare or empty value.
+	var hasSubmodules bool
 	var nested []string
 	for entry := range strings.SplitSeq(strings.TrimSuffix(out, "\x00"), "\x00") {
-		key, value, hasValue := strings.Cut(entry, "\n")
+		key, value, _ := strings.Cut(entry, "\n")
 		switch key {
 		case "graph.submodules":
-			switch strings.ToLower(value) {
-			case "true", "yes", "on", "1":
-				submodules = true
-			case "false", "no", "off", "0":
-				submodules = false
-			case "":
-				submodules = !hasValue
-			default:
-				return false, nil, errors.New("graph.submodules needs a boolean value")
-			}
+			hasSubmodules = true
 		case "graph.nestedrepo":
 			nested = append(nested, value)
 		}
 	}
-	return submodules, nested, nil
+	if !hasSubmodules {
+		return false, nested, nil
+	}
+	value, _, err := runWithStderr(ctx, repo, "git", "config", "--local", "--no-includes", "--type=bool", "--get", "graph.submodules")
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, nil, ctx.Err()
+		}
+		return false, nil, errors.New("graph.submodules needs a boolean value")
+	}
+	return strings.TrimSpace(value) == "true", nested, nil
 }

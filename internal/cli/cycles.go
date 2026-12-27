@@ -51,7 +51,7 @@ func runCycles(ctx context.Context, opts Options, args []string) error {
 			condensed = true
 			continue
 		}
-		next, ok, err := flags.parseShared(args, i)
+		next, ok, err := flags.parseShared("cycles", args, i)
 		if err != nil {
 			return err
 		}

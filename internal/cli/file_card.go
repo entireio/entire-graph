@@ -70,7 +70,7 @@ func parseFileCardFlags(args []string) (fileCardFlags, error) {
 			flags.Paths = append(flags.Paths, args[index+1:]...)
 			break
 		}
-		next, ok, err := flags.parseShared(args, index)
+		next, ok, err := flags.parseShared("file", args, index)
 		if err != nil {
 			return flags, err
 		}

@@ -66,31 +66,7 @@ func addCheckouts(ctx context.Context, parent openedSource, view *checkoutView, 
 			return openedSource{}, errors.Join(fmt.Errorf("open checkout %q: %w", c.Path, err), combined.close())
 		}
 		parts[c.Path] = child
-		for _, p := range child.paths {
-			path := prefix + p
-			if parent.ignores.Ignored(path, false) {
-				continue
-			}
-			combined.paths = append(combined.paths, path)
-			if child.emptyFiles[p] {
-				combined.emptyFiles[path] = true
-			}
-		}
-		for _, skip := range child.skipped {
-			skip.Path = prefix + skip.Path
-			if !parent.ignores.Ignored(skip.Path, skip.Reason == SkipSubmodule) {
-				combined.skipped = append(combined.skipped, skip)
-			}
-		}
-		for alias, target := range child.aliases {
-			if parent.ignores.Ignored(prefix+alias, false) || parent.ignores.Ignored(prefix+target, false) {
-				continue
-			}
-			if combined.aliases == nil {
-				combined.aliases = make(map[string]string)
-			}
-			combined.aliases[prefix+alias] = prefix + target
-		}
+		combined.addCheckoutListing(prefix, child)
 	}
 	slices.Sort(combined.paths)
 	paths, warnings := capSourceFiles(combined.paths, maxFiles)
@@ -134,4 +110,43 @@ func addCheckouts(ctx context.Context, parent openedSource, view *checkoutView, 
 		return nil
 	}
 	return combined, nil
+}
+
+// addCheckoutListing moves child records into the parent namespace before
+// the combined file limit is applied. Pathless warnings keep snapshot scope.
+func (combined *openedSource) addCheckoutListing(prefix string, child openedSource) {
+	for _, warning := range child.warnings {
+		if warning.FilePath != "" {
+			warning.FilePath = prefix + warning.FilePath
+			if combined.ignores.Ignored(warning.FilePath, false) {
+				continue
+			}
+		}
+		combined.warnings = append(combined.warnings, warning)
+	}
+	for _, p := range child.paths {
+		path := prefix + p
+		if combined.ignores.Ignored(path, false) {
+			continue
+		}
+		combined.paths = append(combined.paths, path)
+		if child.emptyFiles[p] {
+			combined.emptyFiles[path] = true
+		}
+	}
+	for _, skip := range child.skipped {
+		skip.Path = prefix + skip.Path
+		if !combined.ignores.Ignored(skip.Path, skip.Reason == SkipSubmodule) {
+			combined.skipped = append(combined.skipped, skip)
+		}
+	}
+	for alias, target := range child.aliases {
+		if combined.ignores.Ignored(prefix+alias, false) || combined.ignores.Ignored(prefix+target, false) {
+			continue
+		}
+		if combined.aliases == nil {
+			combined.aliases = make(map[string]string)
+		}
+		combined.aliases[prefix+alias] = prefix + target
+	}
 }

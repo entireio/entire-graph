@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -759,6 +760,184 @@ func TestCheckoutCyclesUseSelectedCommits(t *testing.T) {
 		}
 		if len(got.NextSteps) != 1 || !strings.Contains(strings.Join(got.NextSteps[0].Args, " "), "--submodules --nested-repo parts/first") {
 			t.Fatalf("cycle next step lost selection: %+v", got.NextSteps)
+		}
+	}
+}
+
+// Each child calls the same parent identifier. Leave an unrelated commit
+// above the pin and move the call in both working copies.
+func checkoutConsumers(t *testing.T) string {
+	t.Helper()
+	repo, _, _ := checkoutFixture(t)
+	write(t, repo, "control.ts", "export function sharedValue() { return 44 }\n")
+	write(t, repo, "app.ts", "import { sharedValue } from './control'\nexport function outer() { return sharedValue() }\n")
+	for _, c := range []struct{ path, name, prefix string }{
+		{"dep", "pinned", "../"}, {"parts/first", "named", "../../"},
+	} {
+		dir := filepath.Join(repo, c.path)
+		write(t, dir, "lib.ts", "import { sharedValue } from '"+c.prefix+"control'\nexport function "+c.name+"() {\n    return sharedValue()\n}\n")
+		write(t, dir, "main.go", "package main\nfunc main() {}\n")
+		git(t, dir, "add", "lib.ts", "main.go")
+		git(t, dir, "commit", "-qm", "consume parent identifier")
+	}
+	git(t, repo, "add", "dep", "control.ts", "app.ts")
+	git(t, repo, "commit", "-qm", "pin child call")
+	write(t, repo, "dep/lib.ts", "export function moved() {}\n")
+	git(t, filepath.Join(repo, "dep"), "commit", "-qm", "move past pin", "--", "lib.ts")
+	for _, path := range []string{"dep", "parts/first"} {
+		write(t, repo, path+"/lib.ts", "\n\n\n\n\n\nexport function dirty() { return sharedValue() }\n")
+	}
+	return repo
+}
+
+func TestCheckoutIdentifierUsageScope(t *testing.T) {
+	repo := checkoutConsumers(t)
+	cache := t.TempDir()
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--head"}, []string{"app.ts"}},
+		{[]string{"--head", "--submodules"}, []string{"app.ts", "dep/lib.ts"}},
+		{[]string{"--head", "--nested-repo", "parts/first"}, []string{"app.ts", "parts/first/lib.ts"}},
+		{[]string{"--head", "--submodules", "--nested-repo", "parts/first"}, []string{"app.ts", "dep/lib.ts", "parts/first/lib.ts"}},
+		{[]string{"--submodules", "--nested-repo", "parts/first"}, []string{"app.ts", "dep/lib.ts", "parts/first/lib.ts"}},
+	} {
+		args := []string{"query", "--format", "json", "--profile", "full", "--top-k", "20", "--query", "sharedValue", "--cache-dir", cache}
+		text := runGraph(t, repo, append(args, tc.args...)...)
+		var got sem.SearchResponse
+		if err := json.Unmarshal([]byte(text), &got); err != nil {
+			t.Fatal(err)
+		}
+		var usages []string
+		for _, result := range got.Results {
+			if slices.Contains(result.Signals, "symbol-usage") {
+				usages = append(usages, result.FilePath)
+			}
+		}
+		slices.Sort(usages)
+		if got.Stats.IdentifierUsages != len(tc.want) || !slices.Equal(usages, tc.want) || strings.Contains(text, "dirty()") || strings.Contains(text, "moved()") {
+			t.Errorf("%v: found %d usages in %v, want %v at selected commits", tc.args, got.Stats.IdentifierUsages, usages, tc.want)
+		}
+		if len(tc.want) == 1 && got.Stats.UsagePreselectionBackend != "git-tree-grep" {
+			t.Error("ordinary committed lookup lost Git preselection")
+		}
+	}
+}
+
+func TestCheckoutPathReadsSelectedCallLines(t *testing.T) {
+	repo := checkoutConsumers(t)
+	for _, name := range []string{"pinned", "named"} {
+		for _, head := range []bool{false, true} {
+			args := []string{"path", "--from", name, "--to", "sharedValue", "--format", "json", "--submodules", "--nested-repo", "parts/first"}
+			if head {
+				args = append(args, "--head")
+			}
+			var got pathResponse
+			if err := json.Unmarshal([]byte(runGraph(t, repo, args...)), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !got.Found || len(got.Steps) != 1 || got.Steps[0].Line != 3 {
+				t.Errorf("%s head=%t: want selected call on line 3, got %+v", name, head, got.Steps)
+			}
+		}
+	}
+}
+
+func TestCheckoutWorktreeUsesIndexGitlinks(t *testing.T) {
+	repo, pin, _ := checkoutFixture(t)
+	git(t, repo, "update-index", "--force-remove", "dep")
+	git(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+pin+",staged")
+	// Explicit selection still reads the parent's committed pin, even if
+	// the index removed it and the child working directory moved on.
+	checkCheckoutSnapshot(t, runGraph(t, repo, "snapshot", "--worktree", "--submodules"), pin, "", true, false)
+	git(t, repo, "update-index", "--add", "--cacheinfo", "120000,"+strings.TrimSpace(gitOutput(t, repo, "rev-parse", "HEAD:control.ts"))+",not-a-gitlink")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "dep"},
+		{[]string{"--worktree"}, "staged"},
+		{[]string{"--worktree", "--nested-repo", "parts/first"}, "staged"},
+	} {
+		text := runGraph(t, repo, append([]string{"snapshot"}, tc.args...)...)
+		var h sem.SnapshotHeader
+		if err := json.NewDecoder(strings.NewReader(text)).Decode(&h); err != nil {
+			t.Fatal(err)
+		}
+		var paths []string
+		for _, c := range h.Checkouts {
+			if c.Kind == "submodule" && c.Skipped == "disabled" {
+				paths = append(paths, c.Path)
+			}
+		}
+		if !reflect.DeepEqual(paths, []string{tc.want}) {
+			t.Errorf("%v: disabled gitlinks %v, want %s", tc.args, paths, tc.want)
+		}
+	}
+}
+
+func TestCheckoutLinkedWorktreeModules(t *testing.T) {
+	repo, pin, _ := checkoutFixture(t)
+	linked := filepath.Join(t.TempDir(), "parent")
+	git(t, repo, "worktree", "add", "-q", "--detach", linked, "HEAD")
+	git(t, filepath.Join(repo, "dep"), "worktree", "add", "-q", "--detach", filepath.Join(linked, "dep"), pin)
+	text := runGraph(t, linked, "snapshot", "--submodules")
+	checkCheckoutSnapshot(t, text, pin, "", true, false)
+	// A named checkout cannot borrow a module's private gitdir.
+	marker, err := os.ReadFile(filepath.Join(linked, "dep", ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, linked, "alias/.git", string(marker))
+	err = Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: linked, PluginDataDir: t.TempDir()}}, []string{"snapshot", "--nested-repo", "alias"})
+	if err == nil || !strings.Contains(err.Error(), "not a safe local checkout") {
+		t.Fatalf("named checkout accepted module metadata: %v", err)
+	}
+}
+
+func TestCheckoutCommandSelection(t *testing.T) {
+	repo := checkoutConsumers(t)
+	cache := t.TempDir()
+	flags := []string{"--submodules", "--nested-repo", "parts/first"}
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"health", "--json", "--cache-dir", cache}, []string{"\"dep\"", "\"parts/first\"", "nested_repository"}},
+		{[]string{"store", "--cache-dir", cache}, []string{"entry_digest", "\"dep\"", "\"parts/first\""}},
+		{[]string{"file", "--head", "--format", "json", "dep/lib.ts"}, []string{"dep/lib.ts", "pinned", "control.ts"}},
+		{[]string{"entry-points", "--head", "--format", "json"}, []string{"dep/main.go", "parts/first/main.go"}},
+		{[]string{"symbols"}, []string{"dep/lib.ts", "parts/first/lib.ts", "pinned", "named"}},
+		{[]string{"edges", "--to", "sharedValue"}, []string{"dep/lib.ts", "parts/first/lib.ts", "import_resolved"}},
+	} {
+		text := runGraph(t, repo, append(tc.args, flags...)...)
+		for _, want := range tc.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q: %s", tc.args[0], want, text)
+			}
+		}
+	}
+	var out bytes.Buffer
+	opts := Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: cache}, Stdin: strings.NewReader("dep/lib.ts:3: Cannot find name 'pinned'.\n"), Stdout: &out}
+	if err := Run(t.Context(), opts, append([]string{"explain", "--head", "--no-echo"}, flags...)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "dep/lib.ts") || !strings.Contains(out.String(), "pinned") {
+		t.Fatalf("explain lost selected child: %s", out.String())
+	}
+}
+
+func TestCheckoutFlagBoundaries(t *testing.T) {
+	repo, _, _ := checkoutFixture(t)
+	git(t, repo, "config", "--local", "graph.submodules", "invalid")
+	opts := Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()}}
+	if err := Run(t.Context(), opts, []string{"def", "use"}); err == nil || !strings.Contains(err.Error(), "graph.submodules needs a boolean value") {
+		t.Fatalf("invalid local setting: %v", err)
+	}
+	for _, args := range [][]string{{"--submodules"}, {"--nested-repo", "parts/first"}} {
+		if _, err := parseRelationDiffFlags(args); err == nil || !strings.Contains(err.Error(), "relation-diff received unexpected argument") {
+			t.Errorf("unexpected argument handling for %v: %v", args, err)
 		}
 	}
 }

@@ -181,7 +181,9 @@ present, this header-only array is sorted by parent-relative `path` and
 advertised in `schema_features`. Each entry has a `kind` of `submodule` or
 `nested_repository`. Included entries carry the exact `commit` read.
 A `skipped` string explains an omission, such as `disabled`. A requested
-submodule whose pin is unavailable still names that pin.
+submodule whose pin is unavailable still names that pin. A worktree
+snapshot reports disabled gitlinks from stage zero of the Git index.
+Selected submodules always use the pins in the parent's committed tree.
 
 The top-level `commit` and `tree` identify the parent. Include `checkouts`
 when comparing inputs. Child paths and IDs use the parent root and namespace.

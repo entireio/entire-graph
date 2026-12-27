@@ -512,6 +512,9 @@ Stream and record formats are specified in
 By default Graph skips submodules and nested repositories. Run
 `entire graph health --repo . --json` to see the paths and reasons. Both
 committed and worktree snapshots list disabled submodules in the header.
+A committed snapshot uses the parent tree for this list. A worktree snapshot
+uses the Git index, so staging a gitlink adds it to the list and staging its
+removal takes it off.
 
 Use either selection independently, or combine them. Repeat `--nested-repo`
 for each nested clone you want to include.
@@ -525,7 +528,8 @@ entire graph impact --repo . --head --symbol load --submodules --nested-repo com
 - `--submodules` reads each initialized submodule at the exact commit recorded
   by the parent's HEAD. A missing checkout or unavailable pin is reported in
   [`checkouts`](snapshot-format.md#streaming-ndjson) and skipped. Graph never
-  initializes, updates or fetches a submodule.
+  initializes, updates or fetches a submodule. Linked worktrees can use
+  initialized modules in their private or shared Git directory.
 - `--nested-repo <path>` reads a named local checkout at its own committed
   HEAD. Use a clean slash-separated path relative to the parent repository
   root. Missing names, symlink traversal and overlaps with tracked paths,
@@ -546,7 +550,8 @@ git config --local graph.submodules true
 git config --local --add graph.nestedRepo components/lib
 ```
 
-Flags add to the local selection. Duplicate names count once. To stop
+Flags add to the local selection. Duplicate names count once. Git interprets
+`graph.submodules` as a boolean. An invalid value stops the command. To stop
 following submodules, set `graph.submodules` to `false`. To clear the named
 list, run `git config --local --unset-all graph.nestedRepo`. Global config,
 included config files and checked-in manifests cannot opt you in.

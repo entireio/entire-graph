@@ -1798,8 +1798,10 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	usagePreselection := searchScanTelemetry{}
 	identifierUsages := expandIdentifierUsageCandidates(
 		ctx, expansionSeeds, q, symbolsByID, symbolsByFile, read, fileLanguages, options,
+		// A parent tree grep cannot see consumers inside selected children.
+		// Fall back to scanning the combined inventory with its bound reader.
 		committedUsageFileSelector(
-			repo, selection.commit, useHead, fileLanguages, options.Deep, selection.filesScanned, &usagePreselection,
+			repo, selection.commit, useHead && !HasCheckouts(ctx), fileLanguages, options.Deep, selection.filesScanned, &usagePreselection,
 		),
 	)
 	usageFilesRead := queryReads.files - usageFilesBefore
