@@ -495,6 +495,7 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 		"数据库密码", "管理员密码", "数据库令牌备用", "新しいパスワード", "管理者トークン更新",
 		"사용자비밀번호", "새토큰값", "datenbankPasswort", "token_endpoint_password",
 		"dbpassword", "clientsecret", "dbapikeys", "myauthTokens",
+		"암호화키", "암호화_비밀번호", "令牌桶密码", "トークン数パスワード", "secret_version_token",
 	}
 	// Twenty readable controls per writing system, in every source language.
 	ordinary := strings.Fields(`
@@ -512,7 +513,9 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 	}
 	ordinary = append(ordinary, "secret_name", "secret_arn", "token_url", "token_endpoint",
 		"password_file", "password_reset_url", "api_key_header", "数据库密码长度",
-		"新しいパスワード長", "사용자비밀번호길이")
+		"新しいパスワード長", "사용자비밀번호길이", "암호화_방식", "암호문", "토큰화",
+		"密钥长度", "令牌桶容量", "最大トークン数", "secret_version", "secret_path",
+		"password_prompt", "token_header", "token_cache_dir")
 	repo := t.TempDir()
 	git(t, repo, "init", "-q")
 	git(t, repo, "config", "user.name", "Redaction Test")
@@ -584,6 +587,10 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 		{"computed.js", "fixtureComputedJs", "visibleComputed", "function NAME({[\"密码\"]: local = VALUE, [\"token_type\"]: kind = CONTROL}) {}\n"},
 		{"object.js", "fixtureObjectJs", "visibleRegion", "function NAME({password, region} = {region: CONTROL, password: VALUE}) {}\n"},
 		{"renamed.js", "fixtureRenamedJs", "visibleRenamed", "function NAME({source: contraseña, region} = {region: CONTROL, source: VALUE}) {}\n"},
+		{"wrapped.js", "fixtureWrappedJs", "visibleWrapped", "function NAME([region, password] = ([CONTROL, VALUE])) {}\n"},
+		{"fallback.js", "fixtureFallbackJs", "visibleFallback", "function NAME({entry: [mode, contraseña]} = {entry: cfg ?? ([CONTROL, VALUE])}) {}\n"},
+		{"choice.js", "fixtureChoiceJs", "visibleChoice", "function NAME({key: password, region} = cfg ? {region: CONTROL} : {key: VALUE}) {}\n"},
+		{"const.ts", "fixtureConstTs", "visibleConst", "function NAME([mode, пароль] = [CONTROL, VALUE] as const) {}\n"},
 		{"array.ts", "fixtureArrayTs", "visibleArray", "function NAME([пароль, mode]: [string, string] = [VALUE, CONTROL]) {}\n"},
 		{"regex.js", "fixtureRegexJs", "visibleRegex", "function NAME(x/**/=/\"/, contraseña=VALUE, mode=CONTROL) {}\n"},
 		{"line.kt", "fixtureLineKt", "visibleKt", "fun NAME(пароль: String // note\n = VALUE, mode: String = CONTROL) {}\n"},

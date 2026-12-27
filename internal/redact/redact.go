@@ -277,6 +277,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 			// credential name.
 			if len(state.stack) == 0 || text[state.openers[state.stack[len(state.stack)-1]].pos] == '{' {
 				state.endCarry(len(state.stack))
+				state.initializer = nil
 			}
 			continue
 		}
@@ -440,7 +441,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 			// credential name: "a" if enabled else "b", c ? "a" : "b".
 			state.startCarry(len(state.stack))
 		}
-		enclosed := !nameKey && (state.enclosingNamed() || state.carry || labelled)
+		enclosed := !nameKey && (state.enclosingNamed() || state.carry || state.initializer != nil || labelled)
 		if key && !nameKey {
 			// A key that is no name by its reader's API (settings.fetch)
 			// names its own fallback, but it is a value only under a
@@ -712,12 +713,13 @@ type scanState struct {
 	// carry holds while the expression after a literal bound to a
 	// credential name continues, at bracket depth carryDepth; a ',' ';' or
 	// line break at that depth, or closing its bracket, ends it.
-	carry      bool
-	carryDepth int
-	openers    []bracketOpener
-	stack      []int
-	overflow   int
-	pending    jsInitializer
+	carry       bool
+	carryDepth  int
+	openers     []bracketOpener
+	stack       []int
+	overflow    int
+	pending     jsInitializer
+	initializer jsPattern // destructuring bindings for this expression
 	// markers indexes, once per text, the lines that could close a heredoc
 	// (a lone identifier) by that identifier, as ascending line offsets.
 	markers map[string][]int
@@ -787,6 +789,7 @@ type bracketOpener struct {
 	pos, parent int
 	named       int8 // 0 unknown, 1 yes, -1 no
 	js          *jsMember
+	outer       jsPattern // initializer to restore when the bracket closes
 }
 
 // JS object patterns bind by key and array patterns by position. Only retain
@@ -816,11 +819,11 @@ func (m *jsMember) record(child jsPattern) {
 }
 
 // A closed pattern can be followed by a type annotation in TypeScript.
-// Only the matching '=' and the immediately following literal can consume it.
+// Only the matching '=' can begin its initializer.
 type jsInitializer struct {
-	names           jsPattern
-	end, depth      int
-	typed, assigned bool
+	names      jsPattern
+	end, depth int
+	typed      bool
 }
 
 func (state *scanState) follows(end, pos int) bool {
@@ -841,18 +844,34 @@ func (state *scanState) patternSlot(k int) {
 	p, depth, c := &state.pending, len(state.stack), state.text[k]
 	if p.names != nil && depth == p.depth {
 		switch {
-		case c == ':' && state.syntax.typed && !p.assigned && state.follows(p.end, k):
+		case c == ':' && state.syntax.typed && state.follows(p.end, k):
 			p.typed = true
-		case c == '=' && !p.assigned && (p.typed || state.follows(p.end, k)):
-			p.assigned, p.end = true, k+1
+		case c == '=' && (p.typed || state.follows(p.end, k)):
+			state.initializer, p.names = p.names, nil
 		default:
 			p.names = nil
 		}
 	}
+	if c == ',' || c == ';' {
+		state.initializer = nil
+	}
 	if depth == 0 {
 		return
 	}
-	o := &state.openers[state.stack[len(state.stack)-1]]
+	o := &state.openers[state.stack[depth-1]]
+	// The same pattern applies through parentheses and on either side of
+	// a fallback or conditional. A literal container consumes the pattern
+	// member by member. Restore it for any following branch at this depth.
+	switch c {
+	case '(', '[', '{':
+		o.outer = state.initializer
+	case ')', ']', '}':
+		state.initializer, o.outer = o.outer, nil
+	case ',':
+		if state.text[o.pos] == '(' {
+			state.initializer = o.outer
+		}
+	}
 	var parent *jsMember
 	if o.parent >= 0 {
 		parent = state.openers[o.parent].js
@@ -865,15 +884,7 @@ func (state *scanState) patternSlot(k int) {
 		if c == '[' {
 			m.slot.index = 1
 		}
-		if parent != nil {
-			m.bound = parent.bound[parent.slot]
-		}
-		if p.names != nil && p.assigned && p.depth == depth-1 {
-			if state.follows(p.end, k) {
-				m.bound = p.names
-			}
-			p.names = nil
-		}
+		m.bound, state.initializer = state.initializer, nil
 	case m == nil:
 		return
 	case c == ':':
@@ -890,13 +901,19 @@ func (state *scanState) patternSlot(k int) {
 			key = key[1 : len(key)-1]
 		}
 		m.slot.key, m.from = key, k+1
+		if SecretName(key) {
+			m.record(nil)
+		}
 	default:
-		if m.from > 0 && m.slot != (jsSlot{}) {
+		if m.from > 0 {
 			end := state.beforeTrivia(k)
 			if end > m.from {
 				*state.steps += end - m.from
 				name := strings.TrimSpace(state.text[m.from:end])
 				if name == trailingIdentifier(name) && SecretName(name) {
+					if m.slot == (jsSlot{}) {
+						m.slot.key = name // shorthand object binding
+					}
 					m.record(nil)
 				}
 			}
@@ -909,7 +926,7 @@ func (state *scanState) patternSlot(k int) {
 			if m.names != nil {
 				parent.record(m.names)
 			}
-			if p.names == nil || !p.typed || p.assigned {
+			if p.names == nil || !p.typed {
 				*p = jsInitializer{names: m.names, end: k + 1, depth: depth - 1}
 			}
 			o.js = nil
@@ -922,8 +939,12 @@ func (state *scanState) patternSlot(k int) {
 			}
 		}
 	}
-	if child, found := m.bound[m.slot]; found && child == nil {
-		state.startCarry(len(state.stack))
+	if child, found := m.bound[m.slot]; found {
+		if child == nil {
+			state.startCarry(depth)
+		} else {
+			state.initializer = child
+		}
 	}
 }
 
@@ -944,9 +965,7 @@ func (state *scanState) track(from, to int) {
 			}
 			state.openers = append(state.openers, bracketOpener{pos: k, parent: parent})
 			state.stack = append(state.stack, len(state.openers)-1)
-			if state.text[k] != '(' {
-				state.patternSlot(k)
-			}
+			state.patternSlot(k)
 		case ')', ']', '}':
 			if state.overflow > 0 {
 				state.overflow--

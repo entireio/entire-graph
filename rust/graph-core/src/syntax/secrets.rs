@@ -15,11 +15,13 @@ struct NameRules {
     suffixes: Vec<String>,
     nouns: Vec<String>,
     metadata: Vec<String>,
+    qualifiers: Vec<String>,
 }
 
 struct CredentialNames {
     mask: HashMap<String, bool>,
     suffixes: Vec<String>,
+    qualifiers: HashSet<String>,
     longest: usize,
 }
 
@@ -43,6 +45,7 @@ static CREDENTIAL_NAMES: LazyLock<Option<CredentialNames>> = LazyLock::new(|| {
     Some(CredentialNames {
         mask,
         suffixes,
+        qualifiers: rules.qualifiers.into_iter().collect(),
         longest,
     })
 });
@@ -79,14 +82,17 @@ pub(super) fn secret_name(name: &str) -> bool {
     for i in 0..words.len() {
         key.clear();
         let mut mask = false;
-        for word in &words[i..] {
+        for (j, word) in words.iter().enumerate().skip(i) {
             if key.len() + word.len() > rules.longest {
                 break;
             }
             key.push_str(word);
             if let Some(&matched) = rules.mask.get(&key) {
                 // The longest phrase wins here. A later noun still counts.
-                mask = matched;
+                mask = matched
+                    && !words
+                        .get(j + 1)
+                        .is_some_and(|q| rules.qualifiers.contains(q));
             }
         }
         if mask {
@@ -414,11 +420,34 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
     }
 }
 
+// If an initializer cannot be matched member by member (for example a
+// call), check actual bindings, not the concatenated pattern text. In
+// [token, type] the two names do not describe token_type.
+fn credential_binding(pattern: Node, src: &[u8]) -> bool {
+    let mut stack = vec![pattern];
+    while let Some(n) = stack.pop() {
+        match n.ty() {
+            b"assignment_pattern" | b"object_assignment_pattern" => stack.extend(n.field(b"left")),
+            b"pair_pattern" => {
+                stack.extend(n.field(b"key"));
+                stack.extend(n.field(b"value"));
+            }
+            b"array_pattern" | b"object_pattern" | b"rest_pattern" => stack.extend(n.children()),
+            b"comment" => {}
+            _ if secret_name(&String::from_utf8_lossy(n.text(src))) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 // In a destructured default a local name can also make its initializer
 // sensitive: {source: password} = {source: …}, or [token, mode] = […, …].
 // Match parsed members by key or position, never by order in an object.
 // Ordinary credential keys on the right still go through value_spans.
-fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<usize> {
+// A fallback expression and its left operand share the same start. Track
+// the whole span so a sensitive operand cannot mask its sibling branch.
+fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<(usize, usize)> {
     let mut sensitive = HashSet::new();
     let mut pending = vec![(pattern, value, 0)];
     while let Some((binding, init, depth)) = pending.pop() {
@@ -434,7 +463,47 @@ fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<usize> {
             (b"identifier" | b"shorthand_property_identifier_pattern", _)
                 if secret_name(&String::from_utf8_lossy(binding.text(src))) =>
             {
-                sensitive.insert(init.start());
+                sensitive.insert((init.start(), init.end()));
+            }
+            // Wrappers and fallback branches preserve which member is
+            // bound. Skip type annotations and a ternary's condition.
+            (
+                _,
+                b"parenthesized_expression"
+                | b"as_expression"
+                | b"satisfies_expression"
+                | b"non_null_expression"
+                | b"type_assertion",
+            ) => {
+                let mut children = init.children().into_iter().filter(|n| n.ty() != b"comment");
+                let inner = if init.ty() == b"type_assertion" {
+                    children.next_back()
+                } else {
+                    children.next()
+                };
+                if let Some(inner) = inner {
+                    pending.push((binding, inner, depth + 1));
+                }
+            }
+            (_, b"ternary_expression") => {
+                for branch in [init.field(b"consequence"), init.field(b"alternative")]
+                    .into_iter()
+                    .flatten()
+                {
+                    pending.push((binding, branch, depth + 1));
+                }
+            }
+            (_, b"binary_expression")
+                if init
+                    .field(b"operator")
+                    .is_some_and(|op| matches!(op.text(src), b"||" | b"??" | b"&&")) =>
+            {
+                for branch in [init.field(b"left"), init.field(b"right")]
+                    .into_iter()
+                    .flatten()
+                {
+                    pending.push((binding, branch, depth + 1));
+                }
             }
             (b"object_pattern", b"object") => {
                 let member = |n: Node| {
@@ -478,6 +547,10 @@ fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<usize> {
                     }
                 }
             }
+            (_, b"identifier" | b"null" | b"undefined" | b"number") => {}
+            (b"object_pattern" | b"array_pattern", _) if credential_binding(binding, src) => {
+                sensitive.insert((init.start(), init.end()));
+            }
             _ => {}
         }
     }
@@ -499,7 +572,10 @@ fn value_spans(
     let bound = pattern.map(|p| pattern_values(p, node, src));
     let mut stack = vec![(node, named, 0)];
     while let Some((n, named, depth)) = stack.pop() {
-        let named = named || bound.as_ref().is_some_and(|set| set.contains(&n.start()));
+        let named = named
+            || bound
+                .as_ref()
+                .is_some_and(|set| set.contains(&(n.start(), n.end())));
         if depth >= LIMIT || (depth > 0 && default_parts(n, src).is_some()) {
             continue;
         }
@@ -1598,6 +1674,34 @@ mod tests {
                 ),
                 ("array", "[token, region] = ['VALUE', 'west']"),
                 (
+                    "parentheses",
+                    "[mode, password] = (/* before */ (['west', 'VALUE']))",
+                ),
+                (
+                    "wrapped",
+                    "{entry: [mode, contraseña]} = {entry: cfg ?? (['west', 'VALUE'])}",
+                ),
+                (
+                    "left",
+                    "[region, password] = enabled ? ['west', 'VALUE'] : other",
+                ),
+                (
+                    "right",
+                    "{key: пароль, region} = enabled ? {region: 'west'} : {key: 'VALUE'}",
+                ),
+                ("or", "[region, password] = cfg || ['west', 'VALUE']"),
+                (
+                    "fallback",
+                    "[region, password] = get() ?? ['west', 'VALUE']",
+                ),
+                ("opaque", "[token, type] = build('VALUE'), region = 'west'"),
+                ("call", "{password, mode} = build('VALUE'), region = 'west'"),
+                ("key", "{password: local} = build('VALUE'), region = 'west'"),
+                (
+                    "ordinary",
+                    "[password_length] = build('west'), token = 'VALUE'",
+                ),
+                (
                     "hole",
                     "[, /* , */ password, region] = ['first', 'VALUE', 'west']",
                 ),
@@ -1637,6 +1741,16 @@ mod tests {
     fn multilingual_names() {
         // Both engines must honor every entry of the shared vocabulary.
         let rules: NameRules = serde_json::from_str(NAME_RULES).unwrap();
+        for qualifier in &rules.qualifiers {
+            assert!(
+                !secret_name(&format!("client_secret_{qualifier}")),
+                "{qualifier}"
+            );
+            assert!(
+                secret_name(&format!("client_secret_{qualifier}_token_dev")),
+                "{qualifier}"
+            );
+        }
         for term in &rules.metadata {
             assert!(!secret_name(&format!("db_{term}")), "{term}");
         }

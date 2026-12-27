@@ -166,6 +166,16 @@ func TestCommentedCredentialBindings(t *testing.T) {
 		{"app.js", "function f([NAME, region] = ['VALUE', 'west']) {}"},
 		{"app.js", "function f([, /* , */ NAME, region] = ['first', 'VALUE', 'west']) {}"},
 		{"app.js", "function f({cfg: [mode, NAME]} = {cfg: ['west', 'VALUE']}) {}"},
+		{"app.js", "function f([mode, NAME] = (/* before */ (['west', 'VALUE']))) {}"},
+		{"app.js", "function f({entry: [mode, NAME]} = {entry: cfg ?? (['west', 'VALUE'])}) {}"},
+		{"app.js", "function f([mode, NAME] = cfg || ['west', 'VALUE']) {}"},
+		{"app.js", "function f([mode, NAME] = enabled ? ['west', 'VALUE'] : other) {}"},
+		{"app.js", "function f({key: NAME, region} = enabled ? {region: 'west'} : {key: 'VALUE'}) {}"},
+		{"app.js", "function f({NAME, mode} = build('VALUE'), region = 'west') {}"},
+		{"app.js", "function f({NAME: local} = build('VALUE'), region = 'west') {}"},
+		{"app.js", "function f([NAME, type] = build('VALUE'), region = 'west') {}"},
+		{"app.ts", "function f([mode, NAME] = ['west', 'VALUE'] as const) {}"},
+		{"app.ts", "function f({key: NAME, region}: Opt = cfg ?? ({region: 'west', key: 'VALUE'} satisfies Opt)) {}"},
 		{"app.kt", "fun f(NAME: String // note\n = \"VALUE\", mode: String = \"west\") {}"},
 		{"app.kt", "fun f(NAME: String = // note\n \"VALUE\", mode: String = \"west\") {}"},
 		{"app.kt", "fun f(NAME: String//note\n = \"VALUE\", mode: String = \"west\") {}"},
@@ -200,12 +210,17 @@ func TestCommentedCredentialBindings(t *testing.T) {
 }
 
 func TestMultilingualNames(t *testing.T) {
-	var rules struct{ Suffixes, Nouns, Metadata []string }
+	var rules struct{ Suffixes, Nouns, Metadata, Qualifiers []string }
 	if err := json.Unmarshal(nameRules, &rules); err != nil {
 		t.Fatal(err)
 	}
 	if len(rules.Suffixes)+len(rules.Nouns)+len(rules.Metadata) != len(credentialNames.mask) {
 		t.Fatal("duplicate normalized rule")
+	}
+	for _, qualifier := range rules.Qualifiers {
+		if SecretName("client_secret_"+qualifier) || !SecretName("client_secret_"+qualifier+"_token_dev") {
+			t.Errorf("wrong qualifier scope for %q", qualifier)
+		}
 	}
 	for _, name := range rules.Metadata {
 		if SecretName("db_" + name) {

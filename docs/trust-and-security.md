@@ -401,12 +401,19 @@ property name and the local name both count. For example, in
 masked and the second stays readable unless its value has a credential shape.
 For a default object or array, the member key or position identifies which
 value is bound. A `password` field does not hide a sibling `region`.
+Parentheses, type assertions and fallback branches preserve these
+bindings. When the initializer is opaque, such as a call returning a
+tuple, a credential binding protects the string arguments.
 
 Names such as `token_type`, `password_length`, `secret_rotation_days`,
 `secret_santa_list`, `token_endpoint`, `password_reset_url`, `secret_name`,
 `secret_arn`, `password_file` and `api_key_header` describe metadata.
-Their values stay readable unless the value itself has a credential's
-shape or the name includes another credential word. Bare `auth`, `tokens`
+A qualifier such as `version` or `path` applies only to the preceding
+credential word. The table also covers compounds such as `암호화`
+(encryption) and `令牌桶` (token bucket). Listed settings stay
+readable unless the value itself has a credential's
+shape or the name includes another credential word. Unlisted metadata
+can still be masked when it contains a credential word. Bare `auth`, `tokens`
 and `keys` also stay readable. Qualified plurals such as `auth_tokens` still
 count as credentials. Both engines also
 check the [same name cases](../internal/redact/testdata/credential-name-cases.json)

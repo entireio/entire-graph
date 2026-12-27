@@ -17,19 +17,22 @@ import (
 var nameRules []byte
 
 type nameSet struct {
-	mask     map[string]bool
-	suffixes []string
-	longest  int
+	mask, qualifiers map[string]bool
+	suffixes         []string
+	longest          int
 }
 
 var credentialNames = func() nameSet {
 	var rules struct {
-		Suffixes, Nouns, Metadata []string
+		Suffixes, Nouns, Metadata, Qualifiers []string
 	}
 	if err := json.Unmarshal(nameRules, &rules); err != nil || len(rules.Nouns) == 0 || len(rules.Suffixes) == 0 {
 		return nameSet{}
 	}
-	names := nameSet{mask: make(map[string]bool)}
+	names := nameSet{mask: make(map[string]bool), qualifiers: make(map[string]bool)}
+	for _, term := range rules.Qualifiers {
+		names.qualifiers[term] = true
+	}
 	add := func(terms []string, mask bool) {
 		for _, term := range terms {
 			key := strings.ReplaceAll(term, "_", "")
@@ -66,7 +69,9 @@ func SecretName(name string) bool {
 		for j := i; j < len(words) && len(key)+len(words[j]) <= credentialNames.longest; j++ {
 			key += words[j]
 			if match, found := credentialNames.mask[key]; found {
-				mask = match // The longest phrase wins at this position.
+				// Qualifiers describe the immediately preceding noun only.
+				// A longer phrase here, or another noun later, can still mask.
+				mask = match && (j+1 == len(words) || !credentialNames.qualifiers[words[j+1]])
 			}
 		}
 		if mask {
