@@ -188,6 +188,41 @@ impl<'a> Candidate<'a> {
                 .map(|p| p.repeated))
     }
 
+    // A missing parent can hide a body without severing a known override.
+    // Beyond that boundary only a proven ancestor of this declaration can
+    // supply defaults. A sibling with a matching signature is insufficient.
+    fn defaults(&self, later: &[Self], hidden: &[Self], bases: &Bases<'a>) -> Vec<bool> {
+        let mut defaults: Vec<_> = self.method.params.iter().map(|p| p.default).collect();
+        let mut ancestors = None;
+        let visible = later.iter().filter(|base| self.same_signature(base));
+        let inherited = hidden.iter().filter(|base| {
+            self.same_signature(base)
+                && ancestors
+                    .get_or_insert_with(|| linearize(&self.symbol.container_id, bases).0)
+                    .contains(&base.symbol.container_id.as_str())
+        });
+        for base in visible.chain(inherited) {
+            // Parameter names may change in the override.
+            for (default, param) in defaults.iter_mut().zip(&base.method.params) {
+                *default |= param.default;
+            }
+        }
+        defaults
+    }
+
+    fn known_signature(&self) -> bool {
+        let known = |ty: &ParameterType| {
+            !ty.0.is_empty()
+                && ty
+                    .0
+                    .iter()
+                    .all(|part| !matches!(part, TypePart::Ambiguous | TypePart::Unknown(_)))
+        };
+        (!self.method.constrained || !self.bounds.is_empty())
+            && self.types.iter().all(known)
+            && self.bounds.iter().all(|b| known(&b.ty))
+    }
+
     // Only a proven mismatch can eliminate a competitor. An unresolved
     // type or an incomplete ancestry cannot establish a negative result.
     fn accepts_types(&self, actual: &[ParameterType<'a>], bases: &Bases<'a>) -> Option<bool> {
@@ -419,6 +454,7 @@ fn applicable<'a>(
 // signature. A unique abstract declaration is itself a valid call target.
 fn select<'a>(
     methods: &[Candidate<'a>],
+    defaults_only: &[Candidate<'a>],
     site: &Application,
     bases: &Bases<'a>,
 ) -> Option<&'a Symbol> {
@@ -437,15 +473,7 @@ fn select<'a>(
         }) {
             continue;
         }
-        // Defaults follow the override chain by position, not by name.
-        let mut defaults: Vec<_> = method.params.iter().map(|p| p.default).collect();
-        for base in &methods[i + 1..] {
-            if base.same_signature(current) {
-                for (default, param) in defaults.iter_mut().zip(&base.method.params) {
-                    *default |= param.default;
-                }
-            }
-        }
+        let defaults = current.defaults(&methods[i + 1..], defaults_only, bases);
         let Some(score) = applicable(current, &defaults, site) else {
             continue;
         };
@@ -540,6 +568,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
     fn method(
         &self,
         order: &[&'a str],
+        visible: usize,
         id: &str,
         name: &str,
         site: &Application,
@@ -548,9 +577,23 @@ impl<'i, 'a> Lookup<'i, 'a> {
         if site.type_args.as_ref().is_some_and(Vec::is_empty) {
             return None;
         }
-        let mut methods = Vec::new();
-        for &ty in order {
+        let mut methods: Vec<Candidate> = Vec::new();
+        let mut defaults_only = Vec::new();
+        for (position, &ty) in order.iter().enumerate() {
+            // Stop at the dispatch boundary unless a visible method could
+            // use an omitted argument.
+            if position == visible
+                && methods
+                    .iter()
+                    .all(|m| m.method.params.len() <= site.call.args.len())
+            {
+                break;
+            }
+            let hidden = position >= visible;
             let Some(owner) = self.owners.get(ty) else {
+                if hidden {
+                    continue;
+                }
                 // A known JVM parent participates at its actual position,
                 // never as a fallback past an unresolved mixin.
                 if let Some(method) = self.index.methods.get(ty).and_then(|m| m.get(name)) {
@@ -565,6 +608,12 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 continue;
             };
             for &(symbol, method) in owner.methods.get(name).into_iter().flatten() {
+                if hidden
+                    && (method.params.len() <= site.call.args.len()
+                        || !method.params.iter().any(|p| p.default))
+                {
+                    continue;
+                }
                 if ty != id && !accessible(method, &owner.decl.path, &self.owners[id].decl.path) {
                     continue;
                 }
@@ -582,7 +631,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
                     .params
                     .iter()
                     .map(|p| resolve(&p.ty))
-                    .collect::<Option<_>>()?;
+                    .collect::<Option<_>>();
                 let bounds = method
                     .bounds
                     .iter()
@@ -593,16 +642,27 @@ impl<'i, 'a> Lookup<'i, 'a> {
                             ty: resolve(&b.ty)?,
                         })
                     })
-                    .collect::<Option<_>>()?;
-                methods.push(Candidate {
+                    .collect::<Option<_>>();
+                let (Some(types), Some(bounds)) = (types, bounds) else {
+                    if hidden {
+                        continue;
+                    }
+                    return None;
+                };
+                let candidate = Candidate {
                     symbol,
                     method,
                     types,
                     bounds,
-                });
+                };
+                if !hidden {
+                    methods.push(candidate);
+                } else if candidate.known_signature() {
+                    defaults_only.push(candidate);
+                }
             }
         }
-        select(&methods, site, &self.bases).map(|s| (s, methods.len() == 1))
+        select(&methods, &defaults_only, site, &self.bases).map(|s| (s, methods.len() == 1))
     }
 
     // A block import and an accessible member have competing bindings:
@@ -647,7 +707,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
         let resolve = |owner, caller, name: &str| {
             self.owners[owner].methods.get(name)?;
             Some(
-                self.method(&[owner], caller, name, site, &HashMap::new())
+                self.method(&[owner], 1, caller, name, site, &HashMap::new())
                     .map(|(s, _)| s),
             )
         };
@@ -889,7 +949,7 @@ impl<'a> Dispatch<'a> {
                 let member = || {
                     bindings
                         .as_ref()
-                        .and_then(|b| lookup.method(&order[..visible], id, name, &site, b))
+                        .and_then(|b| lookup.method(&order, visible, id, name, &site, b))
                 };
                 let target = match call.form {
                     Form::Local(_) => local.map(|s| (s, false)),
@@ -1880,6 +1940,118 @@ mod tests {
                 ("Reverse.run", "Left.go"),
                 ("Different.run", "Root.go"),
                 ("Child.run", "Child.pair"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_missing_mixins_preserve_defaults_on_visible_overrides() {
+        check(
+            &[(
+                "Defaults.scala",
+                r#"
+                trait Root { def go(x: Int = 0): Int = x }
+                class C extends Root with Serializable {
+                  override def go(x: Int) = x
+                  def omitted() = this.go()
+                  def bare() = go()
+                  def explicit() = this.go(1)
+                }
+                class Hidden extends Root with Serializable {
+                  def blocked() = this.go()
+                  def implicitCall() = go(1)
+                }
+                class Overload extends Root with Serializable {
+                  def go(text: String) = text
+                  def wrong() = this.go()
+                  def right() = this.go("text")
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("C.bare", "C.go"),
+                        ("C.explicit", "C.go"),
+                        ("C.omitted", "C.go"),
+                        ("Overload.right", "Overload.go"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_hidden_defaults_follow_specialized_ancestor_paths() {
+        dispatch(
+            &[(
+                "Chain.scala",
+                r#"
+            trait Root[A] { def go(n: A = ???, label: String): Int }
+            trait Via[B] extends Root[B]
+            trait Child extends Via[Int] { override def go(value: scala.Int, tag: String) = value }
+            class C extends Via[Int] with Missing with Child { def run() = this.go(tag = "left") }
+            class Indirect extends Via[Int] with Missing {
+              override def go(value: Int, tag: String) = value
+              def run() = this.go(tag = "here")
+            }
+            class Leaf extends Indirect { override def run() = this.go(tag = "leaf") }
+            class Wrong extends Via[String] with Missing {
+              def go(value: Int, tag: String) = value
+              def run() = this.go(tag = "wrong")
+            }
+            trait Unrelated { def go(value: Int, tag: String) = value }
+            class Sibling extends Via[Int] with Missing with Unrelated { def run() = this.go(tag = "other") }
+        "#,
+            )],
+            &[
+                (":C.run", "Child.go"),
+                ("Indirect.run", "Indirect.go"),
+                ("Leaf.run", "Indirect.go"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_hidden_defaults_require_an_unambiguous_matching_override() {
+        check_overloads(
+            r#"
+            trait Numbers { def go(n: Int = 1): Int = n }
+            trait Words { def go(text: String = "ok"): Int = 2 }
+            class Conflict extends Numbers with Words with Missing {
+              override def go(n: Int) = n
+              override def go(text: String) = 1
+              def omitted() = this.go()
+              def number() = this.go(1)
+              def text() = this.go("ok")
+            }
+            trait Hidden { private def go(n: Int = 1) = n }
+            class Private extends Hidden with Missing {
+              def go(n: Int) = n
+              def omitted() = this.go()
+            }
+            trait Opaque { def go(n: Unresolved = ???): Int }
+            class Uncertain extends Opaque with Missing {
+              def go(n: Unresolved) = 0
+              def omitted() = this.go()
+            }
+            class Only extends Numbers with Missing {
+              override def go(value: Int) = value
+              def go(text: String) = 0
+              def omitted() = this.go()
+            }
+            class Exact extends Numbers with Missing {
+              override def go(x: Int) = x
+              def go() = 1
+              def chosen() = this.go()
+            }
+        "#,
+            &[
+                ("Conflict.number", "override def go(n: Int) ="),
+                ("Conflict.text", "override def go(text: String) ="),
+                ("Only.omitted", "override def go(value: Int) ="),
+                ("Exact.chosen", "def go() ="),
             ],
         );
     }

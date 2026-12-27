@@ -101,11 +101,16 @@ blocks. Explicit `this.go()` and calls outside the block keep their
 targets. Missing parents and cycles cannot redirect a call to an unrelated
 method.
 
-An override can inherit default arguments from its base signature. For
-example, `Root[A].go(x: A)` and an override of `go(x: Int)` in a child
-of `Root[Int]` have the same parameter type. A concrete implementation
-wins over an abstract declaration of the same signature. With no such
-implementation, a unique abstract declaration remains a call target.
+An override inherits defaults by parameter position from a matching base
+signature. For example, an override of `Root[A].go(x: A = initial)` in
+a child of `Root[Int]` can rename the parameter to `value: Int`. If an
+unindexed mixin blocks lookup of `Root.go`, a visible override can still
+inherit the default through a known ancestor path. The hidden method
+stays out of dispatch, and an unrelated sibling cannot supply that default.
+
+A concrete implementation wins over an abstract declaration of the same
+signature. With no such implementation, a unique abstract declaration
+remains a call target.
 Named arguments, literal types and explicit type arguments can rule out
 overloads. For example, `this.go[String](1)` selects `go[A](x: Any)` over
 `go(x: Int)`. Method type parameters match by position, so `go[B](x: B)`
