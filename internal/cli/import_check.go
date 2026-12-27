@@ -29,6 +29,55 @@ func (s importScope) contains(path string) bool {
 	return s == "." || path == string(s) || strings.HasPrefix(path, string(s)+"/")
 }
 
+type importCheckFlags struct {
+	graphLookupFlags
+	from, forbidden importScope
+}
+
+func parseCheckImportsFlags(args []string) (importCheckFlags, error) {
+	flags := importCheckFlags{graphLookupFlags: newGraphLookupFlags(0)}
+	err := flags.parseImportOptions("check-imports", args, func(i int) (int, bool, error) {
+		switch args[i] {
+		case "--repo":
+			if i+1 < len(args) && args[i+1] == "" {
+				return i, true, errors.New("check-imports --repo needs a directory")
+			}
+			return i, false, nil
+		case "--from", "--forbid-import":
+			value, next, err := searchFlagValue(args, i)
+			if err != nil {
+				return i, true, err
+			}
+			scope, err := parseImportScope(value)
+			if err != nil {
+				return i, true, fmt.Errorf("check-imports %s: %w", args[i], err)
+			}
+			if args[i] == "--from" {
+				flags.from = scope
+			} else {
+				flags.forbidden = scope
+			}
+			return next, true, nil
+		case "--head", "--worktree", "--no-cache":
+			return i, false, nil
+		default:
+			// Keep the check on its declared single-tree inputs even when
+			// other lookups gain options that expand the indexed files.
+			if !containsFlag(importValueFlags, args[i]) {
+				return i, true, fmt.Errorf("check-imports received unexpected argument %q", args[i])
+			}
+			return i, false, nil
+		}
+	})
+	if err != nil {
+		return flags, err
+	}
+	if flags.from == "" || flags.forbidden == "" {
+		return flags, errors.New("check-imports requires --from and --forbid-import")
+	}
+	return flags, flags.validateImportOptions("check-imports")
+}
+
 type importViolation struct {
 	From string `json:"from"`
 	To   string `json:"to"`
@@ -46,7 +95,7 @@ type importCheckResponse struct {
 }
 
 func runCheckImports(ctx context.Context, opts Options, args []string) error {
-	flags, err := parseImportFlags("check-imports", args)
+	flags, err := parseCheckImportsFlags(args)
 	if err != nil {
 		return err
 	}
@@ -58,7 +107,7 @@ func runCheckImports(ctx context.Context, opts Options, args []string) error {
 	return response.write(opts, flags.Format)
 }
 
-func buildImportCheck(ctx context.Context, snapshot sem.ProviderSnapshot, flags importFlags) importCheckResponse {
+func buildImportCheck(ctx context.Context, snapshot sem.ProviderSnapshot, flags importCheckFlags) importCheckResponse {
 	paths, edges := fileImports(snapshot)
 	r := importCheckResponse{
 		From: flags.from, ForbidImport: flags.forbidden,
@@ -90,7 +139,7 @@ func buildImportCheck(ctx context.Context, snapshot sem.ProviderSnapshot, flags 
 	}
 	// Only a complete inventory can establish that a scope is absent. A
 	// parse failure can affect the imports without hiding the file itself.
-	inventoryIncomplete := slices.ContainsFunc(r.Warnings, func(w sem.ProviderWarning) bool { return incompleteInventory(w.Code) })
+	inventoryIncomplete := slices.ContainsFunc(r.Warnings, sem.ProviderWarning.MayOmitFiles)
 	r.Incomplete = inventoryIncomplete || len(r.PartialFailures) > 0
 	if !inventoryIncomplete {
 		for _, scope := range []importScope{r.From, r.ForbidImport} {
@@ -100,18 +149,6 @@ func buildImportCheck(ctx context.Context, snapshot sem.ProviderSnapshot, flags 
 		}
 	}
 	return r
-}
-
-// These snapshot-wide warnings can hide files in either scope. Their detail
-// is for display, not a structured list of the paths that might be missing.
-func incompleteInventory(code string) bool {
-	switch code {
-	case "W_FILE_LIMIT", "W_WALK_UNREADABLE_DIRECTORY", "W_WALK_UNREADABLE_IGNORE_POLICY", "W_WALK_MOUNT_SKIPPED",
-		"W_GITDIR_POINTER_READ_BUDGET", "W_GITDIR_POINTER_UNREADABLE", "W_GITDIR_SWEEP_BUDGET",
-		"W_GITDIR_SWEEP_CANCELLED", "W_GITDIR_SWEEP_UNREADABLE_DIRECTORY":
-		return true
-	}
-	return false
 }
 
 func (r importCheckResponse) write(opts Options, format string) error {
@@ -140,7 +177,7 @@ func (r importCheckResponse) writeText(opts Options) error {
 	}
 	for _, w := range r.Warnings {
 		label := "Warning"
-		if incompleteInventory(w.Code) {
+		if w.MayOmitFiles() {
 			label = "Incomplete"
 		}
 		fmt.Fprintf(diagnostics, "%s: %s", label, termsafe.Line(w.Code))

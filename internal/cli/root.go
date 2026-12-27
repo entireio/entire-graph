@@ -133,6 +133,16 @@ func (e *SignalError) Unwrap() error { return e.Err }
 func Execute(version string, args []string) error {
 	// The stamped version decides whether the caches are keyed as a release's.
 	sem.SetBuildVersion(version)
+	// Use the same output policy for both spellings of command help.
+	if len(args) > 0 {
+		command := args[0]
+		if command == "help" && len(args) == 2 {
+			command = args[1]
+		}
+		if spec, _ := commandArgSpecFor(command); spec.reportBrokenPipe {
+			signal.Ignore(syscall.SIGPIPE)
+		}
+	}
 	return runUnderSignals(func(ctx context.Context) error {
 		return Run(ctx, Options{
 			Version:           version,

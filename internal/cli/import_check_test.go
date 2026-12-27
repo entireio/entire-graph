@@ -76,6 +76,20 @@ func TestCheckArguments(t *testing.T) {
 	}
 }
 
+func TestImportOptionBoundaries(t *testing.T) {
+	if _, err := parseCheckImportsFlags([]string{"--profile", "fast"}); err == nil || err.Error() != "check-imports requires --from and --forbid-import" {
+		t.Fatalf("missing scopes must precede profile validation, got %v", err)
+	}
+	check, err := parseCheckImportsFlags([]string{"--ignore-file", "--from", "--from", "--condensed", "--forbid-import", "storage", "--head"})
+	if err != nil || check.from != "--condensed" || check.forbidden != "storage" || check.Worktree || len(check.IgnoreFile) != 1 || check.IgnoreFile[0] != "--from" {
+		t.Fatalf("check-imports flag values: %+v, %v", check, err)
+	}
+	cycles, err := parseCyclesFlags([]string{"--include-file", "--condensed", "--head"})
+	if err != nil || cycles.condensed || cycles.Worktree || len(cycles.IncludeFile) != 1 || cycles.IncludeFile[0] != "--condensed" {
+		t.Fatalf("cycles flag values: %+v, %v", cycles, err)
+	}
+}
+
 func TestCheckColonPaths(t *testing.T) {
 	// Use exact POSIX names without requiring the host filesystem to support them.
 	for _, path := range []string{"ui/panel:v2.ts", "storage/db:v2.ts", "data:v2/file.ts"} {
@@ -99,7 +113,7 @@ func checkSnapshot() sem.ProviderSnapshot {
 
 func checkAnswer(t *testing.T, snapshot sem.ProviderSnapshot) importCheckResponse {
 	t.Helper()
-	return buildImportCheck(t.Context(), snapshot, importFlags{from: "ui", forbidden: "storage"})
+	return buildImportCheck(t.Context(), snapshot, importCheckFlags{from: "ui", forbidden: "storage"})
 }
 
 func checkText(t *testing.T, snapshot sem.ProviderSnapshot, wantCode int, wantOut, wantStderr string) {

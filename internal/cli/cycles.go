@@ -43,64 +43,60 @@ type cyclesResponse struct {
 	NextSteps       []nextStep            `json:"next_steps,omitempty"`
 }
 
-// Both import commands require complete import evidence and cannot limit
-// the list of files or edges before deciding their answer.
-type importFlags struct {
-	graphLookupFlags
-	condensed       bool
-	from, forbidden importScope
-}
-
-func parseImportFlags(command string, args []string) (importFlags, error) {
-	flags := importFlags{graphLookupFlags: newGraphLookupFlags(0)}
+// Both import commands need full import evidence without a result limit.
+// Each command consumes its own options before the shared lookup flags.
+func (flags *graphLookupFlags) parseImportOptions(command string, args []string, extra func(int) (int, bool, error)) error {
 	for i := 0; i < len(args); i++ {
-		if command == "check-imports" && (args[i] == "--from" || args[i] == "--forbid-import") {
-			value, next, err := searchFlagValue(args, i)
-			if err != nil {
-				return flags, err
-			}
-			path, err := parseImportScope(value)
-			if err != nil {
-				return flags, fmt.Errorf("%s %s: %w", command, args[i], err)
-			}
-			if args[i] == "--from" {
-				flags.from = path
-			} else {
-				flags.forbidden = path
-			}
+		if next, handled, err := extra(i); err != nil {
+			return err
+		} else if handled {
 			i = next
-			continue
-		}
-		if command == "cycles" && args[i] == "--condensed" {
-			flags.condensed = true
 			continue
 		}
 		next, ok, err := flags.parseShared(args, i)
 		if err != nil {
-			return flags, err
+			return err
 		}
 		if !ok || args[i] == "--limit" {
-			return flags, fmt.Errorf("%s received unexpected argument %q", command, args[i])
-		}
-		if command == "check-imports" && args[i] == "--repo" && flags.Repo == "" {
-			return flags, fmt.Errorf("%s --repo needs a directory", command)
+			return fmt.Errorf("%s received unexpected argument %q", command, args[i])
 		}
 		i = next
 	}
-	if command == "check-imports" && (flags.from == "" || flags.forbidden == "") {
-		return flags, fmt.Errorf("%s requires --from and --forbid-import", command)
-	}
+	return nil
+}
+
+func (flags graphLookupFlags) validateImportOptions(command string) error {
 	if err := flags.validateFormat(command); err != nil {
-		return flags, err
+		return err
 	}
 	if flags.Profile != "full" {
-		return flags, fmt.Errorf("%s requires --profile full for import evidence", command)
+		return fmt.Errorf("%s requires --profile full for import evidence", command)
 	}
-	return flags, nil
+	return nil
+}
+
+type cyclesFlags struct {
+	graphLookupFlags
+	condensed bool
+}
+
+func parseCyclesFlags(args []string) (cyclesFlags, error) {
+	flags := cyclesFlags{graphLookupFlags: newGraphLookupFlags(0)}
+	err := flags.parseImportOptions("cycles", args, func(i int) (int, bool, error) {
+		if args[i] != "--condensed" {
+			return i, false, nil
+		}
+		flags.condensed = true
+		return i, true, nil
+	})
+	if err != nil {
+		return flags, err
+	}
+	return flags, flags.validateImportOptions("cycles")
 }
 
 func runCycles(ctx context.Context, opts Options, args []string) error {
-	flags, err := parseImportFlags("cycles", args)
+	flags, err := parseCyclesFlags(args)
 	if err != nil {
 		return err
 	}

@@ -32,7 +32,12 @@ func TestMain(m *testing.M) {
 
 // Only real standard descriptors exercise the runtime's SIGPIPE behavior.
 func TestCheckClosedPipe(t *testing.T) {
-	repo := filepath.Join("..", "..", "internal", "cli", "testdata", "import-check")
+	// A clean checkout can answer from the committed tree without a warning.
+	// Use files outside Git so even a clean rule emits W_WORKTREE_SNAPSHOT.
+	repo := t.TempDir()
+	if err := os.CopyFS(repo, os.DirFS(filepath.Join("..", "..", "internal", "cli", "testdata", "import-check"))); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name     string
 		args     []string
@@ -40,6 +45,7 @@ func TestCheckClosedPipe(t *testing.T) {
 		openExit int
 	}{
 		{"help", []string{"check-imports", "--help"}, false, 0},
+		{"help command", []string{"help", "check-imports"}, false, 0},
 		{"report", []string{"check-imports", "--repo", repo, "--from", "ui", "--forbid-import", "storage"}, false, 5},
 		{"diagnostic", []string{"check-imports", "--repo", repo, "--from", "ui/safe.ts", "--forbid-import", "storage"}, true, 0},
 		{"result", []string{"check-imports", "--repo", repo, "--from", "ui", "--forbid-import", "storage", "--json"}, true, 5},
@@ -63,6 +69,9 @@ func TestCheckClosedPipe(t *testing.T) {
 			runWith(&open, tc.openExit)
 			if open.Len() == 0 {
 				t.Fatal("expected output on the selected descriptor")
+			}
+			if tc.name == "diagnostic" && !strings.Contains(open.String(), "W_WORKTREE_SNAPSHOT") {
+				t.Fatalf("missing working-tree warning: %q", open.String())
 			}
 			reader, writer, err := os.Pipe()
 			if err != nil {
