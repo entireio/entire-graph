@@ -2279,6 +2279,135 @@ func main() {
 `,
 			want: []string{"/x -> xH [unplaced]"},
 		},
+		{
+			name: "value ServeMux registered then served by address keeps its route",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	var mux http.ServeMux
+	mux.HandleFunc("/x", xH)
+	http.ListenAndServe(":80", &mux)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "gin router registered then its address taken keeps its route",
+			content: `package p
+import "github.com/gin-gonic/gin"
+func xH() {}
+func keep(r **gin.Engine) {}
+func main() {
+	r := gin.New()
+	r.GET("/x", xH)
+	keep(&r)
+	r.Run()
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "gin router address taken before registering gives no route",
+			content: `package p
+import "github.com/gin-gonic/gin"
+func xH() {}
+func keep(r **gin.Engine) {}
+func main() {
+	r := gin.New()
+	keep(&r)
+	r.GET("/x", xH)
+	r.Run()
+}
+`,
+		},
+		{
+			name: "chi sub-router address taken before mounting gives no route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func keep(r **chi.Mux) {}
+func main() {
+	r := chi.NewRouter()
+	sub := chi.NewRouter()
+	keep(&sub)
+	sub.Get("/s", xH)
+	r.Mount("/sub", sub)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "chi sub-router address taken after mounting gives no route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func keep(r **chi.Mux) {}
+func main() {
+	r := chi.NewRouter()
+	sub := chi.NewRouter()
+	sub.Get("/s", xH)
+	r.Mount("/sub", sub)
+	keep(&sub)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "captured struct value with a stripping method suppresses",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func reg(r *chi.Mux, w W) {
+	r.Use(func(n http.Handler) http.Handler { return w.Wrap(n) })
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "captured pointer with a stripping method suppresses",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func reg(r *chi.Mux, w *W) {
+	r.Use(func(n http.Handler) http.Handler { return w.Wrap(n) })
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "captured package variable with a stripping method suppresses",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+var pw W
+func reg(r *chi.Mux) {
+	r.Use(func(n http.Handler) http.Handler { return pw.Wrap(n) })
+	r.Get("/x", xH)
+}
+`,
+		},
 	}, nil)
 }
 

@@ -45,6 +45,9 @@ struct Binding<'a> {
     /// Whether any value this variable held may strip a prefix; never
     /// cleared, it feeds the observers keyed on the variable.
     strip_ever: bool,
+    /// The variable's address was taken: as in the Go resolver's `escaped`,
+    /// every later value of it is unknown, whatever is assigned.
+    addr_escaped: bool,
     /// This state's node in `Resolver::chain_nodes`: its provenance, made
     /// once from its source's node when the state is created.
     chain: Option<usize>,
@@ -1478,11 +1481,16 @@ fn stripped_params<'a>(
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
     helpers: &StripHelpers<'a>,
+    outer: &HashMap<&'a str, &'a str>,
     budget: &mut usize,
 ) -> Option<Vec<bool>> {
     if !params.iter().any(Option::is_some) {
         return Some(vec![false; params.len()]);
     }
+    // Names the function literal captures, with their declared types, so a
+    // captured value's stripping method (`w.Wrap(n)`) is recognised.
+    let captured: HashMap<&'a str, (Option<usize>, &'a str)> =
+        outer.iter().map(|(&n, &ty)| (n, (None, ty))).collect();
     let mut top = HashMap::new();
     for (i, p) in params.iter().enumerate() {
         if let Some(name) = p {
@@ -1493,7 +1501,7 @@ fn stripped_params<'a>(
         src,
         imports,
         helpers,
-        scopes: vec![top],
+        scopes: vec![captured, top],
         stripped: vec![false; params.len()],
     };
     walk_scoped(body, src, &mut v, budget).then_some(v.stripped)
@@ -1504,6 +1512,7 @@ fn func_lit_strips<'a>(
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
     helpers: &StripHelpers<'a>,
+    outer: &HashMap<&'a str, &'a str>,
     budget: &mut usize,
 ) -> Option<bool> {
     let (Some(params), Some(body)) = (lit.field(b"parameters"), lit.field(b"body")) else {
@@ -1511,7 +1520,7 @@ fn func_lit_strips<'a>(
     };
     let slots = func_param_slots(params, src);
     Some(
-        stripped_params(&slots, body, src, imports, helpers, budget)?
+        stripped_params(&slots, body, src, imports, helpers, outer, budget)?
             .into_iter()
             .any(|b| b),
     )
@@ -1537,7 +1546,7 @@ fn returns_stripping_closure<'a>(
                 for item in list_items(child) {
                     let item = unparen(item);
                     if item.ty() == b"func_literal"
-                        && func_lit_strips(item, src, imports, helpers, budget)?
+                        && func_lit_strips(item, src, imports, helpers, &HashMap::new(), budget)?
                     {
                         return Some(true);
                     }
@@ -1594,7 +1603,8 @@ fn compute_strip_helpers<'a>(
     loop {
         let mut changed = false;
         for &(is_method, recv_ty, name, ref slots, body) in &funcs {
-            let next = stripped_params(slots, body, src, imports, &helpers, budget)?;
+            let next =
+                stripped_params(slots, body, src, imports, &helpers, &HashMap::new(), budget)?;
             if next.iter().any(|&b| b) {
                 let entry = if is_method {
                     helpers.method_params.entry((recv_ty, name)).or_default()
@@ -1645,6 +1655,8 @@ struct Resolver<'a> {
     param_origins: HashMap<(&'a str, &'a str, usize), OriginId>,
     /// Functions with router parameters referenced other than as a call.
     param_value_use: HashSet<&'a str>,
+    /// Declared types of package variables, for closures that capture them.
+    pkg_var_types: HashMap<&'a str, &'a str>,
     param_args: HashMap<(&'a str, &'a str, usize), Vec<Binding<'a>>>,
     method_param_targets: HashMap<&'a str, Vec<(&'a str, usize)>>,
     rewritten_decls: HashSet<usize>,
@@ -1826,13 +1838,32 @@ impl<'a> Resolver<'a> {
     fn eval_may_strip(&mut self, expr: Node) -> Option<bool> {
         let expr = unparen(expr);
         Some(match expr.ty() {
-            b"func_literal" => func_lit_strips(
-                expr,
-                self.src,
-                &self.imports,
-                &self.helpers,
-                &mut self.budget,
-            )?,
+            b"func_literal" => {
+                // The enclosing bindings the literal may capture, innermost
+                // last so it wins, with their declared types.
+                let mut outer = self.pkg_var_types.clone();
+                for scope in &self.scopes {
+                    if !charge(&mut self.budget, scope.vars.len()) {
+                        return None;
+                    }
+                    for (&name, &bid) in &scope.vars {
+                        let ty = self.bindings[bid].type_name;
+                        if ty.is_empty() {
+                            outer.remove(name);
+                        } else {
+                            outer.insert(name, ty);
+                        }
+                    }
+                }
+                func_lit_strips(
+                    expr,
+                    self.src,
+                    &self.imports,
+                    &self.helpers,
+                    &outer,
+                    &mut self.budget,
+                )?
+            }
             b"call_expression" => {
                 if one_arg_strip_prefix(expr, self.src, |n| self.is_local_declared(n)) {
                     return Some(true);
@@ -2149,6 +2180,7 @@ impl<'a> Resolver<'a> {
             }
             // Children that are never value uses.
             let mut skip: Vec<Node> = Vec::new();
+            let mut skip_set: HashSet<(usize, usize)> = HashSet::new();
             let mut sel: Option<Node> = None;
             // A selector callee: its selected name is the called one.
             let mut callee_selector: Option<Node> = None;
@@ -2189,13 +2221,18 @@ impl<'a> Resolver<'a> {
                 }
                 _ => {}
             }
+            // One budget step per excluded name; membership is constant time.
+            if !charge(&mut self.budget, skip.len()) {
+                return false;
+            }
+            skip_set.extend(skip.iter().map(|k| (k.start(), k.end())));
             for c in n.children() {
                 if callee_selector.is_some_and(|f| same(f, c)) {
                     stack.push((c, true, false));
                     continue;
                 }
                 let is_sel = sel.is_some_and(|f| same(f, c));
-                let skipped = skip.iter().any(|&k| same(k, c));
+                let skipped = skip_set.contains(&(c.start(), c.end()));
                 // A keyed element's key holds the identifier one level down.
                 if skipped && !matches!(c.ty(), b"identifier" | b"field_identifier") {
                     stack.push((c, false, false));
@@ -2258,6 +2295,9 @@ impl<'a> Resolver<'a> {
                                 continue;
                             }
                             self.pkg_vars.insert(n);
+                            if !decl_ty.is_empty() {
+                                self.pkg_var_types.insert(n, decl_ty);
+                            }
                             if !seen.insert(n) {
                                 dups.insert(n);
                             }
@@ -2623,6 +2663,10 @@ impl<'a> Resolver<'a> {
             self.mark_rewritten(bid);
             b = self.unknown_like(bid, b.strip_mw);
         }
+        if self.bindings[bid].addr_escaped {
+            b = self.unknown_like(bid, b.strip_mw);
+            b.addr_escaped = true;
+        }
         let cur = &self.bindings[bid];
         b.decl_start = cur.decl_start;
         b.fn_depth = cur.fn_depth;
@@ -2642,8 +2686,8 @@ impl<'a> Resolver<'a> {
     /// Makes a variable's value unknown in place, following the Go
     /// implementation's rules for writes the walk cannot see:
     /// - an address taken of the variable itself (`&v`): the variable escapes,
-    ///   as in the Go resolver's `escape`: every route through it, registered
-    ///   before or after, is dropped (`rewritten_decls`);
+    ///   as in the Go resolver's `escape`: reads after it are unknown, routes
+    ///   registered before keep their snapshot;
     /// - a field or element written (`v.f = x`, `v.f++`): not an invalidation,
     ///   as in the Go implementation, which only walks such a target;
     /// - a pointer-receiver method call, or `v` passed as a slice or map: no
@@ -2704,6 +2748,7 @@ impl<'a> Resolver<'a> {
             let cur = &self.bindings[bid];
             old.strip_mw |= cur.strip_mw;
             old.strip_ever |= cur.strip_ever;
+            old.addr_escaped |= cur.addr_escaped;
             self.bindings[bid] = old;
         }
     }
@@ -3010,11 +3055,11 @@ impl<'a> Resolver<'a> {
                         if operand.ty() == b"identifier" {
                             self.mark_escaped(operand, false);
                             if let Some(bid) = self.lookup_id(self.text(operand)) {
-                                // As the Go resolver's `escape`: every use of
-                                // the variable, before or after, is unknown.
-                                let decl = self.bindings[bid].decl_start;
-                                self.rewritten_decls.insert(decl);
+                                // As the Go resolver's `escape`: reads after
+                                // this are unknown; earlier routes keep their
+                                // snapshot.
                                 self.invalidate(bid);
+                                self.bindings[bid].addr_escaped = true;
                             }
                         }
                     }
@@ -3103,7 +3148,17 @@ impl<'a> Resolver<'a> {
             };
             if is_serve_call(pkg_fw, method) {
                 if let Some(&target) = args.last() {
-                    let target = unparen(target);
+                    let mut target = unparen(target);
+                    // `ListenAndServe(addr, &mux)` serves `mux`.
+                    if target.ty() == b"unary_expression"
+                        && target
+                            .field(b"operator")
+                            .is_some_and(|op| self.text(op) == "&")
+                    {
+                        if let Some(op) = target.field(b"operand") {
+                            target = unparen(op);
+                        }
+                    }
                     if target.ty() == b"identifier" {
                         if let Some(bid) = self.lookup_id(self.text(target)) {
                             if let Some(oid) = self.bindings[bid].origin {
@@ -3776,6 +3831,7 @@ pub(super) fn go(
         pending_callbacks: Vec::new(),
         param_origins: HashMap::new(),
         param_value_use: HashSet::new(),
+        pkg_var_types: HashMap::new(),
         param_args: HashMap::new(),
         method_param_targets: HashMap::new(),
         rewritten_decls: HashSet::new(),
@@ -3964,6 +4020,23 @@ func multi() {
 }
 "#;
         assert_eq!(route_ids(src), vec!["external:route:/api/x"]);
+    }
+
+    #[test]
+    fn hundred_thousand_parameter_names_stay_linear() {
+        // A declaration with 100,000 names beside a function with a router
+        // parameter. Limit: 10 seconds in a release build.
+        let names: Vec<String> = (0..100_000).map(|i| format!("a{i}")).collect();
+        let src = format!(
+            "package p\nimport \"github.com/go-chi/chi/v5\"\nfunc h() {{}}\nfunc register(m *chi.Mux) {{ m.Get(\"/x\", h) }}\nfunc big({} int) {{}}\nfunc main() {{ r := chi.NewRouter(); register(r) }}\n",
+            names.join(", ")
+        );
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
     }
 
     fn alias_chain_source(aliases: usize, routes: &[(usize, &str)]) -> String {
