@@ -739,9 +739,10 @@ fn resolve_with_sites(
             .map(|s| s.name.clone()),
     );
     incremental::check_routes(inv, &routes.handled);
-    let failures =
+    let mut failures =
         edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);
+    syntax::java_scopes::mapper::resolve(inv, &mut observe, &mut failures);
     if !failures.is_empty() {
         inv.failures.extend(failures);
         inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));

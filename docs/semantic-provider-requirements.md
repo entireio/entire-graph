@@ -459,6 +459,16 @@ Relation vocabulary:
   Actions workflow jobs, Kustomize sections, common JSON/TOML/XML project
   configuration, and Make targets. Gradle build files point to
   `external:config:gradle:plugin:<id>` for applied literal plugin IDs.
+  In the Rust engine, an XML `mapper` also defines a `statement` symbol
+  for each direct `select`, `insert`, `update` or `delete` with a literal
+  `id`. Its qualified name joins the mapper's `namespace` and that id.
+  In fast and full profiles, `CONFIGURES` links the statement to the
+  matching abstract method declared directly on a top-level Java interface.
+  The namespace must match the declared package and interface exactly.
+  A bare interface name matches only the default package. Duplicate types,
+  overloaded methods, nested tags and dynamic names yield no link.
+  Syntax-only retains the statement symbols. Generic XML element records
+  remain available in every profile. The reader never fetches a DTD.
 - `DATA_FLOWS` — high-confidence local return-flow edge from a callee to a
   caller when a callable returns the result of another resolved callable, plus
   direct, branch, conditional/fallback, and expression-assigned local
