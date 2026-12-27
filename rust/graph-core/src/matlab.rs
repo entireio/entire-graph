@@ -37,6 +37,9 @@ struct Token<'a> {
     space_before: bool,
     // The lexer saw a statement start here, where it decides command syntax.
     start: bool,
+    // The innermost open bracket before the token is `[` or `{`, where a
+    // blank parts elements.
+    list: bool,
 }
 
 impl Token<'_> {
@@ -218,6 +221,8 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
     // declarations. Sections open only directly inside `classdef`.
     let mut class = false;
     let mut nest = 0usize;
+    // The open brackets, innermost last.
+    let mut brackets: Vec<u8> = Vec::new();
     let mut declarations = false;
     while i < b.len() {
         let c = b[i];
@@ -230,6 +235,7 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     depth,
                     space_before: space,
                     start: at_start,
+                    list: false,
                 });
                 at_start = true;
             }
@@ -341,11 +347,16 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
         }
         let text = &src[start..i];
         let before = depth;
+        let list = brackets.last().is_some_and(|&c| c != b'(');
         match text {
-            "(" | "[" | "{" => depth += 1,
+            "(" | "[" | "{" => {
+                depth += 1;
+                brackets.push(text.as_bytes()[0]);
+            }
             ")" | "]" | "}" => {
                 balanced &= depth > 0;
                 depth = depth.saturating_sub(1);
+                brackets.pop();
             }
             _ => {}
         }
@@ -356,6 +367,7 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
             depth: before,
             space_before: space,
             start: at_start,
+            list,
         });
         // Declaration blocks hold `name type {validators} = value`, never
         // commands: their values may span lines inside brackets.
@@ -462,6 +474,7 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     depth: 0,
                     space_before: true,
                     start: false,
+                    list: false,
                 });
             }
         }
@@ -995,6 +1008,12 @@ pub(crate) fn scan(src: &str) -> Scan {
                 continue;
             }
         }
+        // A condition, `if any(cellfun(@(x) x(1), xs))`, reads like an
+        // expression: anonymous parameters are variables.
+        if t.is("@") && ts.get(i + 1).is_some_and(|p| p.is("(")) {
+            i = anonymous_parameters(&ts, i, skip_statement(&ts, i), func, &mut out);
+            continue;
+        }
         if t.ident() && !keyword(t.text) && !after_dot {
             i = reference(&ts, i, func, &mut out);
             continue;
@@ -1296,22 +1315,34 @@ fn statement(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     expression(ts, i, end, func, out)
 }
 
+// The parameters of `@(x, y) ...` at `i` are variables, never calls; the
+// token after their list.
+fn anonymous_parameters(
+    ts: &[Token],
+    mut i: usize,
+    end: usize,
+    func: usize,
+    out: &mut Scan,
+) -> usize {
+    let depth = ts[i].depth + 1;
+    i += 2;
+    while i < end && !(ts[i].is(")") && ts[i].depth == depth) {
+        if ts[i].ident() {
+            out.assign(func, ts[i].text, true);
+        }
+        i += 1;
+    }
+    i
+}
+
 fn expression(ts: &[Token], mut i: usize, end: usize, func: usize, out: &mut Scan) -> usize {
     while i < end {
         let t = ts[i];
         let after_dot = i > 0 && ts[i - 1].is(".");
         // `@f` is a handle and `?C` a class's metadata: neither calls.
         let handle = i > 0 && (ts[i - 1].is("@") || ts[i - 1].is("?"));
-        // The parameters of `@(x, y) ...` are variables.
         if t.is("@") && ts.get(i + 1).is_some_and(|p| p.is("(")) {
-            let depth = t.depth + 1;
-            i += 2;
-            while i < end && !(ts[i].is(")") && ts[i].depth == depth) {
-                if ts[i].ident() {
-                    out.assign(func, ts[i].text, true);
-                }
-                i += 1;
-            }
+            i = anonymous_parameters(ts, i, end, func, out);
             continue;
         }
         // A name=value argument names an option, `plot(x, Color="r")`.
@@ -1326,17 +1357,6 @@ fn expression(ts: &[Token], mut i: usize, end: usize, func: usize, out: &mut Sca
         }
     }
     end
-}
-
-// Whether the innermost bracket around token `i` is `[` or `{`.
-fn in_list(ts: &[Token], i: usize) -> bool {
-    let depth = ts[i].depth;
-    depth > 0
-        && ts[..i]
-            .iter()
-            .rev()
-            .find(|t| t.depth < depth)
-            .is_some_and(|t| t.is("[") || t.is("{"))
 }
 
 // A name in an expression, with its dotted selectors.
@@ -1374,7 +1394,7 @@ fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     // `{}`: `audit (obj, x)` is a call, `[audit (obj)]` two elements.
     let first_arg = (ts
         .get(k)
-        .is_some_and(|p| p.is("(") && (!p.space_before || !in_list(ts, i))))
+        .is_some_and(|p| p.is("(") && (!p.space_before || !ts[i].list)))
     .then(|| {
         let a = ts.get(k + 1)?;
         let n = ts.get(k + 2)?;

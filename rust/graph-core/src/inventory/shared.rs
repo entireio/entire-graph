@@ -55,9 +55,10 @@ fn fsharp_literals(text: &str) -> String {
 // Objective-C; a MATLAB comment, function or class definition makes it
 // MATLAB. Without either, statements decide: C code (a brace opening or
 // closing a body, a method or typed declaration, an Objective-C literal or
-// message, outside C comments) keeps it Objective-C, and assignments, calls, control lines or
-// `end`, which C allows only inside a braced body, make it a MATLAB script.
-// A file with neither, empty for one, stays Objective-C. Octave's `#`
+// message, outside C comments) keeps it Objective-C, and an assignment, a
+// control line or `end`, which C allows only inside a braced body, makes it
+// a MATLAB script. A call alone names neither language: `X(red)` is also a
+// C macro table. A file with neither, empty for one, stays Objective-C. Octave's `#`
 // comments name no directive. MATLAB markers inside a C block comment, and
 // C markers inside a MATLAB `%{ ... %}` block, do not count.
 fn matlab(text: &str) -> bool {
@@ -79,7 +80,7 @@ fn matlab(text: &str) -> bool {
         r#"(?m)[)\w][ \t]*\{[ \t]*\r?$|^[ \t]*\}[ \t]*(?:else\b|while\b|\r?$)|^[ \t]*[-+][ \t]*\([ \t]*\w|@["\[{]|\^[ \t]*\{|^[ \t]*\[\[|^[ \t]*case\b[^\n]*:[ \t]*\r?$|@(?:autoreleasepool|selector|encode|try|catch|finally|throw|synchronized|dynamic|optional|required)\b|^[ \t]*(?:typedef|struct|enum|union)[ \t]+\w|^[ \t]*return[ \t]+[^;\s%]|^[ \t]*(?:(?:unsigned|signed|const|static|extern|volatile|inline)[ \t]+)*(?:void|char|short|int|long|float|double|bool|id|[A-Za-z_]\w*_t|[A-Z]\w*)[ \t*]+[A-Za-z_]\w*[ \t]*[;=(\[,]|^[ \t]*\[[A-Za-z_]\w*[ \t]+[A-Za-z_]\w*(?::[^\]\n]*)?\][ \t]*;"#
     );
     let statement = re!(
-        r"(?m)^[ \t]*(?:end[ \t]*[;,]?[ \t]*\r?$|(?:if|elseif|while|for|parfor|switch|case|otherwise|try|catch|else)\b|\[[^\]\n=]*\][ \t]*=[^=]|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\([^()\n]*\)|\{[^{}\n]*\})*[ \t]*=[^=]|[A-Za-z_][\w.]*[ \t]*\([^\n]*\)[ \t]*[;,]?[ \t]*\r?$)"
+        r"(?m)^[ \t]*(?:end[ \t]*[;,]?[ \t]*\r?$|(?:if|elseif|while|for|parfor|switch|case|otherwise|try|catch|else)\b|\[[^\]\n=]*\][ \t]*=[^=]|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\([^()\n]*\)|\{[^{}\n]*\})*[ \t]*=[^=])"
     );
     // A trailing C comment can hide the brace that ends a line.
     !c_code.is_match(&c_comments(&code)) && statement.is_match(&text)
@@ -228,6 +229,9 @@ mod tests {
             ("switch (k)\ncase 1:\n  x = 2;\n", None),
             // A MATLAB anonymous function is no Objective-C literal.
             ("f = @(x) x + 1;\ny = f(2);\n", Some("MATLAB")),
+            // A call alone names neither language: a C macro table stays.
+            ("X(red)\nX(green)\nX(blue)\n", None),
+            ("plot(x)\n", None),
             // A bare name names neither language.
             ("NS_ASSUME_NONNULL_BEGIN\n", None),
         ] {

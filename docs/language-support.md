@@ -1196,9 +1196,10 @@ language. Markers count only outside the other language's comments and
 strings. A `.m` file is MATLAB when it has MATLAB markers, such as a
 `function` or `classdef` line or a `%` comment, and no C preprocessor line,
 Objective-C directive or C comment. Without either, its statements decide: a
-script of assignments, calls, control lines or `end` with no C code (a brace
+script with an assignment, a control line or `end` and no C code (a brace
 opening or closing a body, a method or typed declaration, an Objective-C
-literal or message) is MATLAB. Otherwise, an empty file for one, it is
+literal or message) is MATLAB; calls alone decide nothing. Otherwise, an
+empty file or one of calls alone for example, it is
 Objective-C. Only the file's own content counts, never its folder. A `.fs` file
 is GLSL when it has a `#version` line. Without one, any F# declaration keeps
 it F#, and only GLSL markers or Forth colon definitions, backslash comments or

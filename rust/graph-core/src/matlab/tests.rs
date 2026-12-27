@@ -1226,3 +1226,40 @@ fn a_long_chain_of_parents_neither_recurses_without_bound_nor_binds() {
     );
     assert!(!got.iter().any(|e| e.contains("CALLS")), "{got:?}");
 }
+
+#[test]
+fn a_wrong_closer_ends_its_group_at_once() {
+    // `(` closed by `]`: the group ends there, not at the statement end.
+    let (ts, _, _) = lex("x = a(1] + b\n");
+    let open = ts.iter().position(|t| t.is("(")).unwrap();
+    assert!(ts[open + 2].is("]"));
+    assert_eq!(postfix_end(&ts, open), open + 3);
+}
+
+#[test]
+fn a_long_list_of_spaced_groups_lexes_in_linear_time() {
+    let mut src = String::from("function a()\nx = [");
+    for _ in 0..100_000 {
+        src.push_str("f (1) ");
+    }
+    src.push_str("];\ny = g(");
+    for _ in 0..100_000 {
+        src.push_str("f (1), ");
+    }
+    src.push_str("0);\nend\nfunction r = f(v)\nr = v;\nend\n");
+    let start = std::time::Instant::now();
+    let _ = inventory(&[("a.m", &src)]);
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}
+
+#[test]
+fn an_anonymous_parameter_in_a_condition_is_no_call() {
+    let a = "function a(xs)\nif any(cellfun(@(helper) helper(1), xs))\n  disp(1);\nend\nwhile all(arrayfun(@(helper) helper > 0, xs)), break, end\nend\nfunction r = helper(v)\nr = v;\nend\n";
+    let got = edges(&[("a.m", a)]);
+    assert!(
+        !got.iter()
+            .any(|e| e.ends_with("CALLS a.helper") || e.ends_with("CALLS helper")),
+        "{got:?}"
+    );
+}
