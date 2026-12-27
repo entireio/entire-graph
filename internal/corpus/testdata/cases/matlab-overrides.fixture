@@ -1,0 +1,56 @@
+fixture-archive v1
+file "Shape.m" 376
+classdef Shape < handle
+  methods
+    function d = describe(obj)
+      d = obj.area();
+      r = render(obj);
+      n = obj.label();
+      e = obj.edges();
+    end
+    function a = area(obj)
+      a = 0;
+    end
+    function r = render(obj)
+      r = 1;
+    end
+    function n = label(obj)
+      n = 'shape';
+    end
+    function e = edges(obj)
+      e = 0;
+    end
+  end
+end
+
+file "Circle.m" 92
+classdef Circle < Shape
+  methods
+    function a = area(obj)
+      a = 3;
+    end
+  end
+end
+
+file "Rect.m" 26
+classdef Rect < Shape
+end
+
+file "Square.m" 99
+classdef Square < Rect
+  methods
+    function n = label(obj)
+      n = 'square';
+    end
+  end
+end
+
+file "Tri.m" 92
+classdef Tri < Polygon
+  methods
+    function e = edges(obj)
+      e = 3;
+    end
+  end
+end
+

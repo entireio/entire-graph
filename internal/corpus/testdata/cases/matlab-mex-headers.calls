@@ -1,0 +1,2 @@
+A MATLAB toolbox with C headers and compiled-extension sources: a .h file is neutral, so the .m files' content decides them all as MATLAB, a call-only file and one whose %{ %} comment holds #include included
++ MATLAB:compute.m:function:compute -> MATLAB:scale.m:function:scale

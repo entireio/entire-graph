@@ -1,4 +1,5 @@
 use super::*;
+use crate::syntax::namespaces::{self, PhpBinding, PhpValue, Variable, VariableKind};
 mod csharp;
 pub(in crate::edges) use csharp::CsharpFacts;
 mod declared;
@@ -601,6 +602,133 @@ impl<'a> Calls<'a> {
         }
     }
 
+    // A factory names a function at the write, but its result names a type
+    // at the declaration. Never resolve the latter with the caller's imports.
+    fn factory_return(&self, factory: &Symbol) -> Option<(&'a File, &'a str)> {
+        let file = self.modules.file(&factory.file_path)?;
+        let path = namespaces::sites(file)?.return_path(factory.source_start_byte)?;
+        Some((file, path))
+    }
+
+    // A bare function uses a function import. Only a namespace prefix
+    // can expand a type import, and an absolute path bypasses both.
+    fn php_factory(
+        &self,
+        section: &namespaces::Section,
+        at: usize,
+        name: &str,
+    ) -> Option<&'a Symbol> {
+        let name = type_imports::php_path(name)?;
+        let (first, tail) = name.split_once('\\').unwrap_or((&name, ""));
+        let kind = if tail.is_empty() { "function" } else { "type" };
+        let mut imports = section.imports.iter().filter(|i| i.binds(at, kind, first));
+        let path = if first.is_empty() {
+            name
+        } else if first.eq_ignore_ascii_case("namespace") && !tail.is_empty() {
+            format!("{}\\{tail}", section.name)
+        } else if let Some(import) = imports.next() {
+            if imports.next().is_some() {
+                return None;
+            }
+            format!("{}{}", import.name, &name[first.len()..])
+        } else if tail.is_empty() && !section.name.is_empty() {
+            return self.modules.php_bare_function(&section.name, &name);
+        } else {
+            format!("{}\\{name}", section.name)
+        };
+        self.modules.php_function(&format!("function {path}"))
+    }
+
+    fn php_binding_owner(
+        &self,
+        section: &namespaces::Section,
+        binding: &PhpBinding,
+    ) -> Option<(&'a Symbol, Source)> {
+        let return_path;
+        let (file, at, path, source) = match binding.value.as_ref()? {
+            PhpValue::Constructor(class) => {
+                (self.source, binding.at, class.as_str(), Source::Local)
+            }
+            PhpValue::Factory(name) => {
+                let factory = self.php_factory(section, binding.at, name)?;
+                let unit = self.modules.file(&factory.file_path)?;
+                let result = namespaces::sites(unit)?
+                    .php_returns
+                    .get(&factory.source_start_byte)?;
+                if let Some(after) = result.guarded_after {
+                    if unit.path != self.source.path || binding.at < after {
+                        return None;
+                    }
+                }
+                return_path = type_imports::php_path(&result.path)?;
+                (
+                    unit,
+                    factory.source_start_byte,
+                    return_path.as_str(),
+                    Source::Factory,
+                )
+            }
+        };
+        let type_imports::Choice::Bound(owner) = self.type_imports.php_type(file, at, path) else {
+            return None;
+        };
+        Some((owner, source))
+    }
+
+    fn cpp_binding_owner(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        binding: &Variable,
+        method: &str,
+    ) -> Option<(&'a Symbol, Source)> {
+        let path = binding.path.as_deref()?;
+        let call = matches!(binding.kind, VariableKind::Call);
+        let mut candidates = self
+            .named(hierarchy::last_segment(path))
+            .filter(|s| is_type(s) || call && s.kind == "function" && s.language == "C++");
+        let selected = type_imports::cpp::choose(
+            &self.type_imports.cpp,
+            self.source,
+            Some(from),
+            binding.span.start,
+            path,
+            candidates.clone(),
+        )
+        .or_else(|| {
+            if !call {
+                return self.receiver_owner(idx, from, path, Some(method));
+            }
+            let only = candidates.next()?;
+            candidates.next().is_none().then_some(only)
+        })?;
+        if is_type(selected) {
+            let source = if matches!(binding.kind, VariableKind::Parameter) {
+                Source::Parameter
+            } else {
+                Source::Local
+            };
+            return Some((selected, source));
+        }
+        let (unit, result) = self.factory_return(selected)?;
+        let mut types = self
+            .named(hierarchy::last_segment(result))
+            .filter(|s| is_type(s));
+        let owner = type_imports::cpp::choose(
+            &self.type_imports.cpp,
+            unit,
+            Some(selected),
+            selected.source_start_byte,
+            result,
+            types.clone(),
+        )
+        .or_else(|| {
+            let only = types.next()?;
+            types.next().is_none().then_some(only)
+        })?;
+        Some((owner, Source::Factory))
+    }
+
     pub(in crate::edges) fn receivers(
         &self,
         idx: &Index<'_>,
@@ -831,6 +959,41 @@ impl<'a> Calls<'a> {
         };
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
+        // A top-level PHP scan sees only one interval between imports.
+        // Its variables live across those intervals, within this section.
+        let php_section = (from.language == "PHP" && from.id.is_empty())
+            .then(|| crate::syntax::namespaces::sites(self.source))
+            .flatten()
+            .and_then(|sites| {
+                let at = from.source_start_byte;
+                let end = sites.php.partition_point(|s| s.span.start <= at);
+                sites.php[..end].last().filter(|s| s.span.contains(&at))
+            });
+        let php_bindings = |name: &str| {
+            let section = php_section?;
+            Some((section, section.bindings.get(name)?))
+        };
+        let cpp_sites = (from.language == "C++")
+            .then(|| crate::syntax::namespaces::sites(self.source))
+            .flatten();
+        let cpp_variable = |name: &str, open: usize| {
+            let sites = cpp_sites?;
+            let pos = offset + open;
+            let mut visible = sites
+                .variables
+                .get(name)?
+                .iter()
+                .rev()
+                .filter(|v| v.span.contains(&pos));
+            let inner = visible.next()?;
+            // A file can use qualified parameter types from a header
+            // without containing a namespace declaration of its own.
+            (sites.named
+                || !sites.using.is_empty()
+                || inner.path.as_ref().is_some_and(|path| path.contains('.'))
+                || visible.any(|v| v.path.as_ref().is_some_and(|path| path.contains('.'))))
+            .then_some(inner)
+        };
         let pattern = if javascript {
             js_receiver_calls()
         } else if from.language == "C++"
@@ -1081,6 +1244,10 @@ impl<'a> Calls<'a> {
                     || local_constructor(open).is_some()
                     || required
                     || vars.shadows.contains_key(receiver)
+                    || php_bindings(receiver).is_some()
+                    || cpp_sites.is_some_and(|sites| {
+                        sites.variables.get(receiver).is_some_and(|v| v.len() > 1)
+                    })
                     // Each such C# site keeps its own lookup: a local of
                     // one call site does not hide the type at another.
                     || csharp_static_nested.contains_key(&open)
@@ -1215,6 +1382,11 @@ impl<'a> Calls<'a> {
         // static methods whose receiver also names a type.
         for call in &mut calls {
             if commonjs(call.receiver)
+                || php_bindings(call.receiver).is_some()
+                || call
+                    .arg_open
+                    .and_then(|open| cpp_variable(call.receiver, open))
+                    .is_some()
                 || matches!(from.language.as_str(), "Java" | "C++" | "Kotlin")
                     && call
                         .arg_open
@@ -1338,6 +1510,23 @@ impl<'a> Calls<'a> {
                     0.88,
                     "base call resolved to the declared parent type",
                 )
+            } else if let Some((section, bindings)) = php_bindings(name) {
+                let Some(open) = call.arg_open else { continue };
+                let Some(binding) = section.reaching_write(bindings, open) else {
+                    continue;
+                };
+                let Some((owner, source)) = self.php_binding_owner(section, binding) else {
+                    continue;
+                };
+                let (score, why) = source.receiver_call();
+                (&owner.id, score, why)
+            } else if let Some(binding) = call.arg_open.and_then(|open| cpp_variable(name, open)) {
+                let Some((owner, source)) = self.cpp_binding_owner(idx, from, binding, call.method)
+                else {
+                    continue;
+                };
+                let (score, why) = source.receiver_call();
+                (&owner.id, score, why)
             } else if js_property.is_none() && matches!(name, "this" | "self") {
                 if from.container_id.is_empty() {
                     continue;
@@ -1392,9 +1581,7 @@ impl<'a> Calls<'a> {
                 } else {
                     self.receiver_owner(idx, origin, ty, Some(call.method))
                 };
-                let Some(owner) = owner else {
-                    continue;
-                };
+                let Some(owner) = owner else { continue };
                 protocol = owner.kind == "protocol";
                 let (score, why) = source.receiver_call();
                 (&owner.id, score, why)

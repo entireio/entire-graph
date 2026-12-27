@@ -1,0 +1,5 @@
+PHP use declarations and aliases select the imported Invoice inside their own section
++ PHP:Checkout.php:function:Payments.checkout -> PHP:Invoices.php:method:Shop.Billing.Invoice.amount
+- PHP:Checkout.php:function:Payments.checkout -> PHP:Invoices.php:method:Returns.Billing.Invoice.amount
++ PHP:Checkout.php:function:Refunds.credit -> PHP:Invoices.php:method:Returns.Billing.Invoice.amount
+- PHP:Checkout.php:function:Refunds.credit -> PHP:Invoices.php:method:Shop.Billing.Invoice.amount

@@ -1,37 +1,48 @@
-stats files=2 parsed=2 symbols=10 relations=22 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=13 relations=30 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "lib.php" PHP
 file "multi.php" PHP
-symbol PHP:lib.php:class:Client 3-3 "class Client"
-symbol PHP:lib.php:method:Client.get 3-3 "public function get(): void" qualified "Client.get" in PHP:lib.php:class:Client
-symbol PHP:multi.php:class:Http2 4-4 "class Http2"
-symbol PHP:multi.php:method:Http2.get 4-4 "public function get(): void" qualified "Http2.get" in PHP:multi.php:class:Http2
-symbol PHP:multi.php:class:A 5-5 "class A"
-symbol PHP:multi.php:method:A.f 5-5 "public function f(Http $c): void" qualified "A.f" in PHP:multi.php:class:A
-symbol PHP:multi.php:class:Http 8-8 "class Http"
-symbol PHP:multi.php:method:Http.get 8-8 "public function get(): void" qualified "Http.get" in PHP:multi.php:class:Http
-symbol PHP:multi.php:class:B 9-9 "class B"
-symbol PHP:multi.php:method:B.g 9-9 "public function g(Http $c): void" qualified "B.g" in PHP:multi.php:class:B
-CALLS PHP:multi.php:method:A.f -> PHP:lib.php:method:Client.get type_inferred 0.83 module/symbol
-CALLS PHP:multi.php:method:B.g -> PHP:multi.php:method:Http.get type_inferred 0.83 file/symbol
-CONTAINS PHP:lib.php:class:Client -> PHP:lib.php:method:Client.get exact 1 file/symbol
-CONTAINS PHP:multi.php:class:A -> PHP:multi.php:method:A.f exact 1 file/symbol
-CONTAINS PHP:multi.php:class:B -> PHP:multi.php:method:B.g exact 1 file/symbol
-CONTAINS PHP:multi.php:class:Http2 -> PHP:multi.php:method:Http2.get exact 1 file/symbol
-CONTAINS PHP:multi.php:class:Http -> PHP:multi.php:method:Http.get exact 1 file/symbol
-DEFINES file:lib.php -> PHP:lib.php:class:Client exact 1 file/symbol
-DEFINES file:lib.php -> PHP:lib.php:method:Client.get exact 1 file/symbol
-DEFINES file:multi.php -> PHP:multi.php:class:A exact 1 file/symbol
-DEFINES file:multi.php -> PHP:multi.php:class:B exact 1 file/symbol
-DEFINES file:multi.php -> PHP:multi.php:class:Http exact 1 file/symbol
-DEFINES file:multi.php -> PHP:multi.php:class:Http2 exact 1 file/symbol
-DEFINES file:multi.php -> PHP:multi.php:method:A.f exact 1 file/symbol
-DEFINES file:multi.php -> PHP:multi.php:method:B.g exact 1 file/symbol
-DEFINES file:multi.php -> PHP:multi.php:method:Http.get exact 1 file/symbol
-DEFINES file:multi.php -> PHP:multi.php:method:Http2.get exact 1 file/symbol
+symbol PHP:lib.php:namespace:Vendor.Lib 2-3 "namespace Vendor\\Lib" qualified "Vendor.Lib"
+symbol PHP:lib.php:class:Vendor.Lib.Client 3-3 "class Client" qualified "Vendor.Lib.Client" in PHP:lib.php:namespace:Vendor.Lib
+symbol PHP:lib.php:method:Vendor.Lib.Client.get 3-3 "public function get(): void" qualified "Vendor.Lib.Client.get" in PHP:lib.php:class:Vendor.Lib.Client
+symbol PHP:multi.php:namespace:App.One 2-6 "namespace App\\One" qualified "App.One"
+symbol PHP:multi.php:class:App.One.Http2 4-4 "class Http2" qualified "App.One.Http2" in PHP:multi.php:namespace:App.One
+symbol PHP:multi.php:method:App.One.Http2.get 4-4 "public function get(): void" qualified "App.One.Http2.get" in PHP:multi.php:class:App.One.Http2
+symbol PHP:multi.php:class:App.One.A 5-5 "class A" qualified "App.One.A" in PHP:multi.php:namespace:App.One
+symbol PHP:multi.php:method:App.One.A.f 5-5 "public function f(Http $c): void" qualified "App.One.A.f" in PHP:multi.php:class:App.One.A
+symbol PHP:multi.php:namespace:App.Two 7-10 "namespace App\\Two" qualified "App.Two"
+symbol PHP:multi.php:class:App.Two.Http 8-8 "class Http" qualified "App.Two.Http" in PHP:multi.php:namespace:App.Two
+symbol PHP:multi.php:method:App.Two.Http.get 8-8 "public function get(): void" qualified "App.Two.Http.get" in PHP:multi.php:class:App.Two.Http
+symbol PHP:multi.php:class:App.Two.B 9-9 "class B" qualified "App.Two.B" in PHP:multi.php:namespace:App.Two
+symbol PHP:multi.php:method:App.Two.B.g 9-9 "public function g(Http $c): void" qualified "App.Two.B.g" in PHP:multi.php:class:App.Two.B
+CALLS PHP:multi.php:method:App.One.A.f -> PHP:lib.php:method:Vendor.Lib.Client.get type_inferred 0.83 module/symbol
+CALLS PHP:multi.php:method:App.Two.B.g -> PHP:multi.php:method:App.Two.Http.get type_inferred 0.83 file/symbol
+CONTAINS PHP:lib.php:class:Vendor.Lib.Client -> PHP:lib.php:method:Vendor.Lib.Client.get exact 1 file/symbol
+CONTAINS PHP:lib.php:namespace:Vendor.Lib -> PHP:lib.php:class:Vendor.Lib.Client exact 1 file/symbol
+CONTAINS PHP:multi.php:class:App.One.A -> PHP:multi.php:method:App.One.A.f exact 1 file/symbol
+CONTAINS PHP:multi.php:class:App.One.Http2 -> PHP:multi.php:method:App.One.Http2.get exact 1 file/symbol
+CONTAINS PHP:multi.php:class:App.Two.B -> PHP:multi.php:method:App.Two.B.g exact 1 file/symbol
+CONTAINS PHP:multi.php:class:App.Two.Http -> PHP:multi.php:method:App.Two.Http.get exact 1 file/symbol
+CONTAINS PHP:multi.php:namespace:App.One -> PHP:multi.php:class:App.One.A exact 1 file/symbol
+CONTAINS PHP:multi.php:namespace:App.One -> PHP:multi.php:class:App.One.Http2 exact 1 file/symbol
+CONTAINS PHP:multi.php:namespace:App.Two -> PHP:multi.php:class:App.Two.B exact 1 file/symbol
+CONTAINS PHP:multi.php:namespace:App.Two -> PHP:multi.php:class:App.Two.Http exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:class:Vendor.Lib.Client exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:method:Vendor.Lib.Client.get exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:namespace:Vendor.Lib exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:class:App.One.A exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:class:App.One.Http2 exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:class:App.Two.B exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:class:App.Two.Http exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:method:App.One.A.f exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:method:App.One.Http2.get exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:method:App.Two.B.g exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:method:App.Two.Http.get exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:namespace:App.One exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:namespace:App.Two exact 1 file/symbol
 IMPORTS file:multi.php -> file:lib.php import_resolved 0.87 module/file
-PARAM_TYPE PHP:multi.php:method:A.f -> PHP:lib.php:class:Client import_resolved 0.85 module/symbol
-PARAM_TYPE PHP:multi.php:method:B.g -> PHP:multi.php:class:Http import_resolved 0.85 module/symbol
-USES_TYPE PHP:multi.php:method:A.f -> PHP:lib.php:class:Client import_resolved 0.85 module/symbol
-USES_TYPE PHP:multi.php:method:B.g -> PHP:multi.php:class:Http import_resolved 0.85 module/symbol
-records sha256 ecdcdc7bf07459d146df86030e50c9a79fee650552276dad58bc9a611bf6aa71
+PARAM_TYPE PHP:multi.php:method:App.One.A.f -> PHP:lib.php:class:Vendor.Lib.Client import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:multi.php:method:App.Two.B.g -> PHP:multi.php:class:App.Two.Http import_resolved 0.85 module/symbol
+USES_TYPE PHP:multi.php:method:App.One.A.f -> PHP:lib.php:class:Vendor.Lib.Client import_resolved 0.85 module/symbol
+USES_TYPE PHP:multi.php:method:App.Two.B.g -> PHP:multi.php:class:App.Two.Http import_resolved 0.85 module/symbol
+records sha256 0a10267b82db50c2b807d974b9d5236588fbf17657479c8fdb27b1138a4b88e5

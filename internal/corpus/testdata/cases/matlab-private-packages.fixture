@@ -1,0 +1,51 @@
+fixture-archive v1
+file "a/dup.m" 20
+function dup(x)
+end
+
+file "b/dup.m" 20
+function dup(x)
+end
+
+file "check.m" 22
+function check(v)
+end
+
+file "src/+geo/+util/norm2.m" 51
+function n = norm2(p)
+n = sqrt(p.X^2 + p.Y^2);
+end
+
+file "src/+geo/Point.m" 139
+classdef Point
+  properties
+    X
+    Y
+  end
+  methods
+    function obj = Point(x, y)
+      obj.X = x;
+      obj.Y = y;
+    end
+  end
+end
+
+file "src/+geo/area.m" 39
+function a = area(r)
+a = pi * r^2;
+end
+
+file "src/plot_area.m" 105
+function plot_area(r)
+a = geo.area(r);
+p = geo.Point(1, 2);
+n = geo.util.norm2(p);
+check(a);
+dup(n);
+end
+
+file "src/private/check.m" 37
+function check(v)
+assert(v > 0);
+end
+

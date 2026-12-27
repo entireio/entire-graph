@@ -316,6 +316,38 @@ function next(){ const z=/doIt()/; @doIt() }
 	}
 }
 
+func TestSCIPNamespaceCallSites(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := t.TempDir()
+	write(t, repo, "first.hpp", "namespace first { int value() { return 1; } }\n")
+	write(t, repo, "second.hpp", "namespace second { int value() { return 2; } }\n")
+	source, want := scipMarkedSource(`#include "first.hpp"
+#include "second.hpp"
+int total() {
+    first::@value();
+    { using second::value; return @value(); }
+}
+`, "value")
+	write(t, repo, "main.cpp", source)
+	index, _ := exportSCIPSites(t, repo, "--worktree")
+	for i, path := range []string{"first.hpp", "second.hpp"} {
+		var symbol string
+		for _, doc := range index.Documents {
+			if doc.RelativePath == path {
+				for _, info := range doc.Symbols {
+					if info.DisplayName == "value" {
+						symbol = info.Symbol
+					}
+				}
+			}
+		}
+		if symbol == "" {
+			t.Fatalf("missing value in %s", path)
+		}
+		checkSCIPSymbolSites(t, index, "main.cpp", symbol, want[i:i+1])
+	}
+}
+
 func TestSCIPPositionProfiles(t *testing.T) {
 	repo := t.TempDir()
 	write(t, repo, "main.go", "package p\nfunc caller() { callee() }\nfunc callee() {}\n")

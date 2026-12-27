@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/entireio/entire-graph/internal/agentsetup"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
+	"github.com/entireio/entire-graph/internal/agentsetup"
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/sem"
 )
@@ -34,8 +35,8 @@ import (
 //
 // So the rule is conditional, and the condition is OWNERSHIP:
 //
-//   - OUTSIDE every checkout the --repo spelling implicates: write exactly as
-//     before. A symlink there was placed by the caller or their operator, not by a
+//   - OUTSIDE every checkout the --repo spelling implicates: follow caller-owned
+//     symlinks. A symlink there was placed by the caller or their operator, not by a
 //     scanned tree, and anyone who can plant it can write the file directly. This is
 //     the same reasoning that leaves cache writes unconfined (see
 //     internal/sem/cache_entry.go).
@@ -624,8 +625,8 @@ func splitFinalComponent(path string) (parent, last string) {
 // the final component — that component is the symlink a confined write exists to
 // refuse — so the walk starts at the target's parent and the final component stays
 // a name. Ancestors that do not exist yet simply fail to match and the walk
-// continues past them: classification runs before existence is enforced, and a
-// missing parent is reported by the write itself, as ENOENT.
+// continues past them: the checked directory walk creates
+// missing parents after classification.
 //
 // The walk runs over BOTH the named chain and the resolved one, and inside wins,
 // because each chain alone is wrong in one direction:
@@ -792,7 +793,7 @@ func refuseSymlinkedComponents(root *os.Root, rel, given string) error {
 		info, err := root.Lstat(prefix)
 		if err != nil {
 			// Not on disk yet. A component that does not exist cannot be a link;
-			// the open below reports the missing parent against the caller's path.
+			// the pinned walk below handles missing parents.
 			continue
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
@@ -934,72 +935,17 @@ func refuseRepositorySymlinks(root *os.Root, confinements []string, target repoO
 	return refuseTraversedSymlinks(confinements, target.traversed, target.given)
 }
 
-// writeOutputFile writes one caller-named output file under the rule documented at
-// the top of this file. Missing parent directories are an error, matching the
-// "no such directory" answer os.WriteFile gives.
-func writeOutputFile(
-	ctx context.Context, repoRoot, path string, data []byte, perm os.FileMode,
-) error {
-	return writeOutputFileUnderAny(confinementRoots(ctx, repoRoot), path, data, perm)
-}
-
-// openOutputFile is writeOutputFile for a caller-named file that is STREAMED.
-// `snapshot --output` writes the graph record by record and never holds it, so
-// it cannot hand one byte slice to the sink above; it needs the destination
-// open instead. The rule, the refusals and the order they are applied in are
-// not merely the same as writeOutputFile's, they ARE writeOutputFile's: that
-// function is now this open followed by a write.
-//
-// A second caller-named path was the moment to make sure of that. The hazard
-// is identical -- `--output graph.compact.ndjson` is the in-repo spelling the
-// documentation shows, and a hostile clone can commit that name as a symlink
-// -- and a second sink with its own answer would be the one that gets it
-// wrong.
-func openOutputFile(
-	ctx context.Context, repoRoot, path string, perm os.FileMode,
-) (*os.File, error) {
+// openOutputFile resolves both report and record destinations through the
+// same checked directory walk. The returned writer owns its parent handle.
+func openOutputFile(ctx context.Context, repoRoot, path string, perm os.FileMode) (*outputFile, error) {
 	return openOutputFileUnderAny(confinementRoots(ctx, repoRoot), path, perm)
 }
 
-// writeOutputFileUnder is writeOutputFile with the boundary already resolved. The
-// split exists because finding that boundary runs `git rev-parse` — a subprocess,
-// and the only part of this sink that is neither a syscall nor arithmetic — which a
-// test that has to repeat the write tens of thousands of times cannot afford to pay
-// per iteration. Nothing else about the write differs.
-func writeOutputFileUnder(
-	confinement, path string, data []byte, perm os.FileMode,
-) error {
-	return writeOutputFileUnderAny([]string{confinement}, path, data, perm)
-}
-
-// writeOutputFileUnderAny classifies path against every boundary confinementRoots
-// found and writes it under the FIRST that owns it.
-//
-// "Outside" has to mean outside them ALL, because each root is a checkout the
-// invocation implicated and a path inside any of them was chosen by a repository
-// rather than by the caller. A refusal from any root is returned as it is reached:
-// classifyOutputPath only errors when it has recognised a repository-controlled
-// route, and that verdict does not become weaker because some other boundary would
-// have called the same path caller-owned.
-func writeOutputFileUnderAny(
-	confinements []string, path string, data []byte, perm os.FileMode,
-) error {
-	file, err := openOutputFileUnderAny(confinements, path, perm)
-	if err != nil {
-		return err
-	}
-	if _, err := file.Write(data); err != nil {
-		file.Close()
-		return err
-	}
-	return file.Close()
-}
-
-// openOutputFileUnderAny is where that classification happens, for the
-// buffered sink above and the streaming one alike.
+// Classify against every implicated checkout. The destination is caller-owned
+// only if none of the roots owns it or refuses its route.
 func openOutputFileUnderAny(
 	confinements []string, path string, perm os.FileMode,
-) (*os.File, error) {
+) (*outputFile, error) {
 	var outside repoOutputTarget
 	decided := false
 	for _, confinement := range confinements {
@@ -1015,9 +961,7 @@ func openOutputFileUnderAny(
 		}
 	}
 	if !decided {
-		// confinementRoots never returns an empty list, and writeOutputFileUnder
-		// passes exactly one. Classifying against nothing would silently write
-		// unconfined, so it is an error rather than a default.
+		// An empty list must never silently authorize an unconfined write.
 		return nil, fmt.Errorf("refusing to write %s: no confinement boundary was resolved", path)
 	}
 	return openUnconfinedOutputFile(confinements, outside, perm)
@@ -1026,12 +970,11 @@ func openOutputFileUnderAny(
 // openConfinedOutputFileUnder opens a target under the boundary that owns its
 // destination, after refusing route links owned by any implicated boundary.
 //
-// The root is closed as this returns: it bounded the openat walk inside
-// openConfinedOutputFile, which is what confinement means here, and the file
-// that walk produced is an ordinary handle that does not depend on it.
+// The writer keeps a separate handle on the final directory after the
+// ancestor handles close.
 func openConfinedOutputFileUnder(
 	confinements []string, target repoOutputTarget, perm os.FileMode,
-) (*os.File, error) {
+) (*outputFile, error) {
 	root, err := os.OpenRoot(target.root)
 	if err != nil {
 		return nil, err
@@ -1074,15 +1017,10 @@ func openConfinedOutputFileUnder(
 // (TestWriteOutputFileDoesNotWriteOutsideThroughALinkSwappedDuringClassification
 // truncated a file outside the repository through exactly that window).
 //
-// So the destination those checks named is not what is opened. The ROUTE is walked
-// once more, component by component, holding each directory open and verifying it by
-// identity, and the file is opened through the handle at the end of that walk. A
-// committed link on the route is refused wherever it is found rather than followed,
-// and a caller-owned one is followed, which is the same ownership rule the checks
-// apply — asked here of the objects the write actually uses.
-//
-// openUnconfinedOutputFile walks target.traversed the way the kernel does — pinning
-// every directory it enters — and returns the destination open for writing.
+// openUnconfinedOutputFile walks target.traversed component by component,
+// following caller-owned links and refusing repository links. It verifies
+// each directory by identity. The returned writer holds the final directory
+// so it can stage and rename the file without resolving the route again.
 //
 // os.Root is used for the pinning and NOT for confinement: one root is opened per
 // directory component, so it bounds nothing except that single openat, and the walk
@@ -1096,7 +1034,7 @@ func openConfinedOutputFileUnder(
 // file it would have hit is untouched.
 func openUnconfinedOutputFile(
 	confinements []string, target repoOutputTarget, perm os.FileMode,
-) (*os.File, error) {
+) (*outputFile, error) {
 	route := target.traversed
 	if route == "" || !filepath.IsAbs(route) {
 		// traversedPath only comes back empty when the spelling cannot be made
@@ -1115,6 +1053,8 @@ func openUnconfinedOutputFile(
 	}()
 
 	pending := pathComponents(route)
+	var created outputParents
+	defer created.finish(false)
 	hops := 0
 	fullyQualifiedTarget := false
 	for len(pending) > 0 {
@@ -1239,14 +1179,9 @@ func openUnconfinedOutputFile(
 			continue
 		}
 		if len(pending) == 0 {
-			return openUnconfinedLeaf(directory, component, full, target.given, perm)
+			return newOutputFile(directory, component, target.given, perm, &created)
 		}
-		if statErr != nil {
-			// The same failure os.WriteFile produced, reported against the path
-			// the caller typed rather than against one component of it.
-			return nil, &fs.PathError{Op: "open", Path: target.path, Err: fs.ErrNotExist}
-		}
-		next, err := directory.OpenRoot(component)
+		next, err := created.openOutputDirectory(directory, component, pending)
 		if err != nil {
 			return nil, err
 		}
@@ -1374,45 +1309,62 @@ func openVolumeRoot(path string) ([]*os.Root, []string, error) {
 	return []*os.Root{root}, []string{volume}, nil
 }
 
-// openUnconfinedLeaf opens the final component through the directory handle the walk
-// is holding. The component is known not to be a symbolic link — one is followed or
-// refused before this is reached — so the identity check below can only fail on a
-// link swapped in afterwards, and that write is refused rather than redirected.
-//
-// The open order is openConfinedOutputFile's, and for the same reason: O_CREATE|O_EXCL
-// first, which Go documents as never following a symbolic link whatever the OS
-// returns, then a plain O_WRONLY when the entry already exists, so nothing is
-// destroyed before the identity check has run. The truncation happens through the
-// verified handle, where no name is left to swap.
-func openUnconfinedLeaf(
-	directory *os.Root, component, full, given string, perm os.FileMode,
-) (*os.File, error) {
-	file, err := directory.OpenFile(component, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	if errors.Is(err, fs.ErrExist) {
-		file, err = directory.OpenFile(component, os.O_WRONLY, 0)
+// Keep a handle to each parent in which this walk created a directory.
+// On failure remove only the original, still-empty directories, deepest
+// first. Never follow a changed route or recursively remove other files.
+type outputParents []outputParent
+
+type outputParent struct {
+	parent *os.Root
+	name   string
+	info   os.FileInfo
+}
+
+func (p *outputParents) finish(published bool) {
+	for i := len(*p) - 1; i >= 0; i-- {
+		dir := (*p)[i]
+		if !published {
+			if current, err := dir.parent.Lstat(dir.name); err == nil && os.SameFile(current, dir.info) {
+				dir.parent.Remove(dir.name)
+			}
+		}
+		dir.parent.Close()
 	}
+	*p = nil
+}
+
+// Create just one missing component under the pinned parent. Both walks
+// verify the resulting handle against Lstat before descending through it.
+// A caller-owned link may expand to missing/../file. Keep the same ENOENT
+// as resolveExistingPrefix for that spelling instead of making the link work
+// by creating a directory the route would immediately leave.
+func (p *outputParents) openOutputDirectory(parent *os.Root, name string, remaining []string) (*os.Root, error) {
+	next, err := parent.OpenRoot(name)
+	if !errors.Is(err, fs.ErrNotExist) || slices.Contains(remaining, "..") {
+		return next, err
+	}
+	held, err := parent.OpenRoot(".")
 	if err != nil {
 		return nil, err
 	}
-	named, err := directory.Lstat(component)
+	if err := parent.Mkdir(name, 0o755); err != nil {
+		held.Close()
+		if errors.Is(err, fs.ErrExist) {
+			return parent.OpenRoot(name)
+		}
+		return nil, err
+	}
+	info, err := parent.Lstat(name)
 	if err != nil {
-		file.Close()
+		held.Close()
 		return nil, err
 	}
-	opened, err := file.Stat()
-	if err != nil {
-		file.Close()
-		return nil, err
+	if !info.IsDir() {
+		held.Close()
+		return nil, fmt.Errorf("output directory %q changed during creation", name)
 	}
-	if !os.SameFile(named, opened) {
-		file.Close()
-		return nil, racedOutputPathError(full, given)
-	}
-	if err := file.Truncate(0); err != nil {
-		file.Close()
-		return nil, err
-	}
-	return file, nil
+	*p = append(*p, outputParent{held, name, info})
+	return parent.OpenRoot(name)
 }
 
 // refuseUnlessSameEntryOutside is refuseUnlessSameEntry for the unconfined walk. The
@@ -1450,14 +1402,14 @@ func racedOutputPathError(rel, given string) error {
 		given, rel)
 }
 
-// openConfinedOutputFile opens the confined destination for writing, and is where
-// the refusal is ENFORCED rather than merely asked.
+// openConfinedOutputFile pins the checked parent directory for staging and
+// publication. The destination remains untouched until the final rename.
 //
 // Every refusal above this one is a CHECK: it reads the filesystem, decides, and
 // returns — and the write then happens in a separate call. Between the two the
 // repository can change the answer. A directory the check accepted becomes a link
 // to .git, os.Root resolves a link that stays inside the root, and .git/config is
-// truncated by a write whose every check passed. That is not another SPELLING of
+// replaced by a write whose every check passed. That is not another SPELLING of
 // the path — it is the same spelling answered twice, differently — so no smarter
 // check can close it. The window has to stop existing.
 //
@@ -1476,23 +1428,19 @@ func racedOutputPathError(rel, given string) error {
 //     now held. This is the portable spelling of O_NOFOLLOW, which os.Root does not
 //     accept (rootOpenFileNolog already passes it and resolves the ELOOP itself)
 //     and which is undefined on Windows.
-//   - the final component is opened WITHOUT O_TRUNC — O_CREATE|O_EXCL first, which
-//     Go documents as never following a symlink whatever the OS returns, then a
-//     plain O_WRONLY if it already exists — so nothing can be destroyed before the
-//     same identity check has run. The truncation happens through the verified
-//     handle afterwards, where no name is left to swap.
-//
-// What this does NOT claim: it is a check-free path to the FILE, not proof that no
-// name in it ever pointed elsewhere. A write that loses the race is refused, not
-// silently redirected, and the file it would have hit is untouched.
+//   - the writer creates a temporary file and renames it within the held
+//     directory. It never truncates the destination or follows a link to
+//     write through it.
 func openConfinedOutputFile(
 	root *os.Root, target repoOutputTarget, perm os.FileMode,
-) (*os.File, error) {
+) (*outputFile, error) {
 	components := pathComponents(target.rel)
 	if len(components) == 0 {
 		return nil, fmt.Errorf("refusing to write %s: the path names no file", target.given)
 	}
 	directory := root
+	var created outputParents
+	defer created.finish(false)
 	var opened []*os.Root
 	defer func() {
 		for _, held := range opened {
@@ -1500,12 +1448,12 @@ func openConfinedOutputFile(
 		}
 	}()
 	rel := ""
-	for _, component := range components[:len(components)-1] {
+	for i, component := range components[:len(components)-1] {
 		if component == "." {
 			continue
 		}
 		rel = filepath.Join(rel, component)
-		next, err := directory.OpenRoot(component)
+		next, err := created.openOutputDirectory(directory, component, components[i+1:])
 		if err != nil {
 			return nil, err
 		}
@@ -1516,38 +1464,7 @@ func openConfinedOutputFile(
 		directory = next
 	}
 
-	leaf := components[len(components)-1]
-	rel = filepath.Join(rel, leaf)
-	file, err := directory.OpenFile(leaf, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	if errors.Is(err, fs.ErrExist) {
-		// Not O_CREATE: the entry exists, and re-asking for creation is what would
-		// let a dangling link committed in the repository be MATERIALISED at its
-		// target before the identity check below can refuse it.
-		file, err = directory.OpenFile(leaf, os.O_WRONLY, 0)
-	}
-	if err != nil {
-		return nil, err
-	}
-	named, err := directory.Lstat(leaf)
-	if err != nil {
-		file.Close()
-		return nil, err
-	}
-	held, err := file.Stat()
-	if err != nil {
-		file.Close()
-		return nil, err
-	}
-	if !os.SameFile(named, held) {
-		file.Close()
-		return nil, symlinkedComponentError(rel, target.given)
-	}
-	// Only now, and through the handle rather than the name.
-	if err := file.Truncate(0); err != nil {
-		file.Close()
-		return nil, err
-	}
-	return file, nil
+	return newOutputFile(directory, components[len(components)-1], target.given, perm, &created)
 }
 
 // refuseUnlessSameEntry reports whether the directory now HELD open is the same

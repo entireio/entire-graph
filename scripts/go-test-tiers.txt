@@ -243,6 +243,7 @@ local      internal/cli/solidity_test.go
 local      internal/cli/source_encoding_display_test.go
 cache      internal/cli/stats_cache_test.go
 local      internal/cli/stats_codex_test.go
+local      internal/cli/stats_cursor_test.go
 local      internal/cli/stats_descriptor_review_test.go
 local      internal/cli/stats_displacement_rows_test.go
 local      internal/cli/stats_displacement_test.go
@@ -264,6 +265,7 @@ cache      internal/cli/store_test.go
 local      internal/cli/symbolref_answers_test.go
 local      internal/cli/symbolref_test.go
 cache      internal/cli/targeted_cache_cancel_review_test.go
+local      internal/cli/task_input_test.go
 robustness internal/cli/termsafe_machine_c1_cache_test.go
 robustness internal/cli/termsafe_machine_c1_replay_test.go
 robustness internal/cli/termsafe_machine_c1_scip_test.go

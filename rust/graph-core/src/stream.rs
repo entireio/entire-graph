@@ -479,6 +479,7 @@ fn tier(l: &str) -> &'static str {
             | "DreamMaker"
             | "Robot Framework"
             | "GDScript"
+            | "MATLAB"
     ) {
         "semantic"
     } else {

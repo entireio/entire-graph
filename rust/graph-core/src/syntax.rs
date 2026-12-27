@@ -19,7 +19,7 @@ pub(crate) mod go_dispatch;
 mod go_gap;
 pub(crate) mod go_values;
 mod groovy;
-mod hcl;
+pub(crate) mod hcl;
 pub(crate) mod import_context;
 mod js_parameters;
 pub(crate) mod kotlin_members;
@@ -44,6 +44,7 @@ pub(crate) mod lexical;
 pub(crate) mod local_bindings;
 mod mask;
 pub(crate) mod module_sites;
+pub(crate) mod namespaces;
 pub(crate) mod objc;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 pub(crate) mod php_scopes;
@@ -753,7 +754,6 @@ fn parse_tree(
     }
     let masked = match lang {
         Language::TypeScript => std::borrow::Cow::Owned(mask::typescript(src, tsx)),
-        Language::Zsh => std::borrow::Cow::Owned(mask::zsh(src)),
         Language::Java => std::borrow::Cow::Owned(mask::java(src)),
         Language::FSharp => std::borrow::Cow::Owned(mask::fsharp(src)),
         Language::CSharp => std::borrow::Cow::Owned(mask::csharp(src)),
@@ -1019,11 +1019,22 @@ fn parse_masked(
         if lang == Language::ObjectiveC {
             recovery::objc_methods(src, &mut parsed.entities)
         }
-        parsed.entities.sort_by(|a, b| {
-            a.relation_start()
-                .cmp(&b.relation_start())
-                .then_with(|| a.name.cmp(&b.name))
-        });
+        if lang == Language::Php {
+            parsed.namespace_sites = Some(Box::new(namespaces::php(
+                root,
+                src,
+                Some(&mut parsed.entities),
+            )));
+        }
+        if lang == Language::Php && parsed.entities.iter().any(|e| e.kind == "namespace") {
+            parsed.entities.sort_by_key(|e| e.source_start_byte);
+        } else {
+            parsed.entities.sort_by(|a, b| {
+                a.relation_start()
+                    .cmp(&b.relation_start())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+        }
         if root.has_error()
             && !(lang == Language::Kotlin
                 && !out.exceeded

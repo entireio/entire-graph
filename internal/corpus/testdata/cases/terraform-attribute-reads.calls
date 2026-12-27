@@ -1,0 +1,5 @@
+Terraform keeps the block dependency and tracks both interpolated attributes separately.
++ RESOURCE_DEPENDS_ON HCL:main.tf:block:output.endpoint -> HCL:main.tf:block:resource.service_node.api exact
++ RESOURCE_DEPENDS_ON HCL:main.tf:block:output.endpoint -> external:config:terraform:attribute:.:service_node.api.host pattern
++ RESOURCE_DEPENDS_ON HCL:main.tf:block:output.endpoint -> external:config:terraform:attribute:.:service_node.api.port pattern
+- RESOURCE_DEPENDS_ON HCL:main.tf:block:output.endpoint -> external:config:terraform:attribute:.:service_node.api.literal

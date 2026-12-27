@@ -396,12 +396,8 @@ int run() {
 	}
 }
 
-// TestCPlusPlusNamespacedReceiverCallResolvesToTheOutOfLineDefinition pins
-// that graph qualification does not leak into the declaration's container.
-// The entity walk scopes a member to its immediate class (`Ledger.Add`), while
-// the definition may spell the enclosing namespace (`acct::Ledger::Add`).
-// Matching the bare immediate container inside that C++ qualification is what
-// redirects the call from the bodyless declaration to the implementation.
+// The namespace is part of the member's name (acct.Ledger.Add).
+// A receiver of type acct::Ledger still reaches its out-of-line definition.
 func TestCPlusPlusNamespacedReceiverCallResolvesToTheOutOfLineDefinition(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -412,34 +408,41 @@ public:
 };
 }
 `)
-	writeFile(t, repo, "ledger.cpp", `#include "ledger.hpp"
-int acct::Ledger::Add(int amount) const { return amount + 1; }
-`)
 	writeFile(t, repo, "main.cpp", `#include "ledger.hpp"
 int run() {
     acct::Ledger* ledger = new acct::Ledger();
     return ledger->Add(3);
 }
 `)
-	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
-	if err != nil {
-		t.Fatal(err)
-	}
-	byID := map[string]SymbolRecord{}
-	for _, symbol := range snapshot.Symbols {
-		byID[symbol.ID] = symbol
-	}
-	var targets []string
-	for _, relation := range snapshot.Relations {
-		if relation.Type != "CALLS" || byID[relation.FromID].Name != "run" {
-			continue
+	// A file without a namespace block retains its original short ID.
+	// A definition inside the namespace also records the class qualifier.
+	for _, tc := range []struct {
+		definition string
+		want       string
+	}{
+		{"int acct::Ledger::Add(int amount) const { return amount + 1; }", "function:Add@ledger.cpp:2"},
+		{"namespace acct { int Ledger::Add(int amount) const { return amount + 1; } }", "function:acct.Ledger.Add@ledger.cpp:2"},
+	} {
+		writeFile(t, repo, "ledger.cpp", "#include \"ledger.hpp\"\n"+tc.definition+"\n")
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
 		}
-		to := byID[relation.ToID]
-		targets = append(targets, fmt.Sprintf("%s:%s@%s:%d", to.Kind, to.Name, to.FilePath, to.StartLine))
-	}
-	want := "function:Add@ledger.cpp:2"
-	if len(targets) != 1 || targets[0] != want {
-		t.Errorf("run() calls %v, want exactly [%s] — the namespaced definition", targets, want)
+		byID := map[string]SymbolRecord{}
+		for _, symbol := range snapshot.Symbols {
+			byID[symbol.ID] = symbol
+		}
+		var targets []string
+		for _, relation := range snapshot.Relations {
+			if relation.Type != "CALLS" || byID[relation.FromID].Name != "run" {
+				continue
+			}
+			to := byID[relation.ToID]
+			targets = append(targets, fmt.Sprintf("%s:%s@%s:%d", to.Kind, to.QualifiedName, to.FilePath, to.StartLine))
+		}
+		if len(targets) != 1 || targets[0] != tc.want {
+			t.Errorf("run() calls %v, want exactly [%s] for %s", targets, tc.want, tc.definition)
+		}
 	}
 }
 

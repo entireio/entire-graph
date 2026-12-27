@@ -181,7 +181,7 @@ func TestPathFindsShortestRecordedChain(t *testing.T) {
 	for _, step := range response.Steps {
 		chain = append(chain, step.From.Name+">"+step.To.Name)
 	}
-	if !response.Found || response.Direction != "forward" || !slices.Equal(chain, []string{"main>Start", "Start>Helper", "Helper>Leaf"}) {
+	if !response.Found || response.Direction != "forward" || response.ViaExternal || !slices.Equal(chain, []string{"main>Start", "Start>Helper", "Helper>Leaf"}) {
 		t.Fatalf("path: %+v", response)
 	}
 	if response.Steps[0].Detail != "a.Start" || response.Steps[0].Line != 11 {
@@ -190,7 +190,7 @@ func TestPathFindsShortestRecordedChain(t *testing.T) {
 
 	// A path that only runs the other way is shown and marked reverse.
 	reverse := decodeLookup[pathResponse](t, mustLookup(t, repo, "path", "--from", "Leaf", "--to", "Start", "--format", "json"))
-	if !reverse.Found || reverse.Direction != "reverse" || reverse.Hops != 2 {
+	if !reverse.Found || reverse.Direction != "reverse" || reverse.Hops != 2 || reverse.ViaExternal {
 		t.Fatalf("reverse: %+v", reverse)
 	}
 
@@ -212,6 +212,106 @@ func TestPathFindsShortestRecordedChain(t *testing.T) {
 	text := mustLookup(t, repo, "path", "--from", "main", "--to", "Leaf")
 	if !strings.Contains(text, "Path from main to Leaf, 3 hop(s):") || !strings.Contains(text, "-CALLS-> Start (pkg/a/a.go:5)") {
 		t.Fatalf("text path:\n%s", text)
+	}
+}
+
+func TestPathUndirectedSharedCallees(t *testing.T) {
+	const both = `import relay
+
+def north():
+    relay.send()
+    fold()
+
+def south():
+    relay.send()
+    fold()
+
+def fold():
+    pass
+`
+	const external = `import relay
+
+def north():
+    relay.send()
+
+def south():
+    relay.send()
+`
+	// The local route via stage and fold takes three hops.
+	shorterExternal := strings.Replace(both, "    fold()", "    stage()", 1) + "\ndef stage():\n    fold()\n"
+	separate := strings.Replace(external, "relay.send()", "relay.receive()", 1)
+	for _, tc := range []struct {
+		name, source, via string
+	}{
+		{"local tie", both, "fold"},
+		{"only external", external, "relay.send"},
+		{"shorter external", shorterExternal, "relay.send"},
+		{"no shared callee", separate, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newRiskScopeRepo(t, map[string]string{"routes.py": tc.source})
+			args := []string{"path", "--from", "north", "--to", "south", "--undirected"}
+			raw, code := runLookup(t, repo, append(args, "--format", "json")...)
+			path := decodeLookup[pathResponse](t, raw)
+			text, textCode := runLookup(t, repo, args...)
+			if tc.via == "" {
+				if code != ExitNoMatch || textCode != ExitNoMatch || path.Found || len(path.Steps) != 0 ||
+					!strings.Contains(text, "No recorded path") || strings.Contains(raw, `"via_external"`) {
+					t.Fatalf("no path: exits %d/%d\n%s\n%s", code, textCode, raw, text)
+				}
+				return
+			}
+			if code != 0 || textCode != 0 || !path.Found || path.Direction != "undirected" || path.Hops != 2 ||
+				len(path.Steps) != 2 || path.Steps[0].To.QualifiedName != tc.via || !path.Steps[1].Against ||
+				!strings.Contains(text, "-CALLS-> "+tc.via+" (") {
+				t.Fatalf("want two hops through %s: exits %d/%d\n%s\n%s", tc.via, code, textCode, raw, text)
+			}
+			wantExternal := tc.via == "relay.send"
+			if path.Steps[0].To.External != wantExternal || path.ViaExternal != wantExternal ||
+				strings.Contains(text, "(external symbol)") != wantExternal {
+				t.Fatalf("want external = %t\n%s\n%s", wantExternal, raw, text)
+			}
+			// Sharing a callee never makes one caller reach the other.
+			raw, code = runLookup(t, repo, "path", "--from", "north", "--to", "south", "--format", "json")
+			if code != ExitNoMatch || decodeLookup[pathResponse](t, raw).Found || strings.Contains(raw, `"via_external"`) {
+				t.Fatalf("directed path: exit %d\n%s", code, raw)
+			}
+		})
+	}
+}
+
+func TestPathUndirectedPrefersLocalBeforeRoutesRejoin(t *testing.T) {
+	// Both first hops are local. The two routes rejoin at bridge, so the
+	// choice of prefix matters even before the search reaches south.
+	repo := newRiskScopeRepo(t, map[string]string{"routes.py": `import relay
+
+def north():
+    first()
+    second()
+
+def first():
+    relay.send()
+
+def second():
+    fold()
+
+def fold():
+    pass
+
+def bridge():
+    relay.send()
+    fold()
+
+def south():
+    bridge()
+`})
+	path := decodeLookup[pathResponse](t, mustLookup(t, repo, "path", "--from", "north", "--to", "south", "--undirected", "--max-depth", "4", "--format", "json"))
+	var chain []string
+	for _, step := range path.Steps {
+		chain = append(chain, step.To.QualifiedName)
+	}
+	if path.ViaExternal || !slices.Equal(chain, []string{"second", "fold", "bridge", "south"}) {
+		t.Fatalf("expected the local four-hop path, got %v", chain)
 	}
 }
 
@@ -366,6 +466,62 @@ func TestNeighborsAndImpactAnswerSeveralSymbols(t *testing.T) {
 	single := mustLookup(t, repo, "impact", "--symbol", "Start")
 	if strings.Contains(single, "== Start ==") {
 		t.Fatalf("single symbol got a header:\n%s", single)
+	}
+}
+
+// The post-edit hook asks for up to eight definitions on a dirty tree. Count
+// actual loads instead of depending on how fast the machine can rebuild it.
+func TestImpactBatchLoadsEditedWorktreeOnce(t *testing.T) {
+	repo := newLookupFixture(t)
+	write(t, repo, "pkg/a/late.go", "package a\nfunc Late() {}\nfunc CheckLate() { Late() }\n")
+	names := []string{"Start", "Helper", "Leaf", "Dispatch", "mainly", "health", "CheckLate", "Late"}
+	args := []string{"impact", "--depth", "1", "--limit", "3", "--format", "json"}
+	for _, name := range names {
+		args = append(args, "--symbol", name)
+	}
+	var stdout, stderr bytes.Buffer
+	env := EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir(), TraceLoad: true}
+	if err := Run(t.Context(), Options{Version: "test", Env: env, Stdout: &stdout, Stderr: &stderr}, args); err != nil {
+		t.Fatalf("impact: %v\n%s", err, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != len(names) {
+		t.Fatalf("got %d answers for %d symbols", len(lines), len(names))
+	}
+	for i, line := range lines {
+		answer := decodeLookup[impactResponse](t, line)
+		if answer.Focus == nil || answer.Focus.Name != names[i] {
+			t.Fatalf("want %s, got %+v", names[i], answer.Focus)
+		}
+		if names[i] == "Late" && (len(answer.Callers.Entries) != 1 || answer.Callers.Entries[0].Endpoint.Name != "CheckLate") {
+			t.Fatalf("missing edited caller: %+v", answer.Callers)
+		}
+	}
+	if strings.Count(stderr.String(), "entire-graph: index load ") != 1 || !strings.Contains(stderr.String(), "index load full") {
+		t.Fatalf("want one full working-tree load, got:\n%s", stderr.String())
+	}
+}
+
+func TestImpactBatchKeepsFocusedReadsSeparate(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "1")
+	repo, cache := newLookupFixture(t), t.TempDir()
+	mustLookup(t, repo, "index", "--head", "--cache-dir", cache, "--format", "json")
+	var stdout, stderr bytes.Buffer
+	opts := Options{Version: "test", Env: EntireEnv{RepoRoot: repo, TraceLoad: true}, Stdout: &stdout, Stderr: &stderr}
+	args := []string{"impact", "--depth", "1", "--limit", "3", "--cache-dir", cache,
+		"--symbol", "mainly", "--symbol", "Leaf", "--format", "json"}
+	if err := Run(t.Context(), opts, args); err != nil {
+		t.Fatalf("impact: %v\n%s", err, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(stderr.String(), "index load focused") {
+		t.Fatalf("expected focused lookup and two answers: %s\n%s", stderr.String(), stdout.String())
+	}
+	// The first focus has no relationship to Leaf or its caller.
+	second := decodeLookup[impactResponse](t, lines[1])
+	if second.Focus == nil || second.Focus.Name != "Leaf" || second.Callers.Direct != 1 ||
+		len(second.Callers.Entries) != 1 || second.Callers.Entries[0].Endpoint.Name != "Helper" {
+		t.Fatalf("second focus lost its caller: %+v", second.Callers)
 	}
 }
 

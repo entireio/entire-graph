@@ -47,7 +47,7 @@ var preflightParsers = map[string]func(version string, args []string) error{
 		return nil
 	},
 	"index": func(version string, args []string) error {
-		_, rest, err := parseIndexFlags(args)
+		_, rest, err := parseIndexCommandArgs(args)
 		if err != nil {
 			return err
 		}

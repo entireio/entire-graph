@@ -1,0 +1,44 @@
+fixture-archive v1
+file "Entries.java" 238
+package catalog;
+public interface Entries {
+    String find(int key);
+    int save(String label);
+    int change(int key, String label);
+    int remove(int key);
+    int lookup(int key);
+    int lookup(String label);
+    int reserve();
+}
+
+file "Other.java" 141
+package archive;
+interface Entries {
+    String find(int key);
+    int save(String label);
+}
+class Store {
+    int reserve() { return 0; }
+}
+
+file "entries.xml" 634
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace='catalog.Entries'>
+  <!-- <select id="reserve"/> -->
+  <sql id="reserve">ignored</sql>
+  <select resultType="string"
+          id="find">select label <if test="key != null">where id = #{key}</if></select>
+  <insert id="save"><selectKey id="reserve">select 1</selectKey>insert into items values (#{label})</insert>
+  <update id="change"><![CDATA[update items set label = #{label} where id < 4]]></update>
+  <delete id="remove">delete from items where id = #{key}</delete>
+  <select id="lookup">select label from items</select>
+  <select id="unknown">select 1</select>
+</mapper>
+
+file "other.xml" 86
+<mapper namespace="archive.Store">
+  <select id="reserve">select 0</select>
+</mapper>
+
+file "unknown.xml" 80
+<mapper namespace="missing.Entries"><select id="find">select 1</select></mapper>

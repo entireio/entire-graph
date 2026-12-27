@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=5 relations=8 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=14 partial_failures=0 completeness=ok
 languages SystemVerilog=semantic Verilog=semantic
 file "p.sv" SystemVerilog
 file "t.v" Verilog
@@ -6,13 +6,22 @@ symbol SystemVerilog:p.sv:class:Packet 1-4 "class Packet"
 symbol SystemVerilog:p.sv:function:Packet.new 2-2 "function new(int d)" qualified "Packet.new" in SystemVerilog:p.sv:class:Packet
 symbol SystemVerilog:p.sv:task:Packet.run_sim 3-3 "task run_sim()" qualified "Packet.run_sim" in SystemVerilog:p.sv:class:Packet
 symbol Verilog:t.v:module:counter 1-2 "module counter(input clk, output reg [7:0] count)"
+symbol Verilog:t.v:port:counter.clk 1-1 "input clk" qualified "counter.clk" in Verilog:t.v:module:counter
+symbol Verilog:t.v:port:counter.count 1-1 "output reg [7:0] count" qualified "counter.count" in Verilog:t.v:module:counter
 symbol Verilog:t.v:module:top 3-5 "module top"
+symbol Verilog:t.v:instance:top.u1 4-4 "counter u1(.clk(clk), .count(c))" qualified "top.u1" in Verilog:t.v:module:top
 CONSTRUCTS Verilog:t.v:module:top -> Verilog:t.v:module:counter exact 1 module/symbol
 CONTAINS SystemVerilog:p.sv:class:Packet -> SystemVerilog:p.sv:function:Packet.new exact 1 file/symbol
 CONTAINS SystemVerilog:p.sv:class:Packet -> SystemVerilog:p.sv:task:Packet.run_sim exact 1 file/symbol
+CONTAINS Verilog:t.v:module:counter -> Verilog:t.v:port:counter.clk exact 1 file/symbol
+CONTAINS Verilog:t.v:module:counter -> Verilog:t.v:port:counter.count exact 1 file/symbol
+CONTAINS Verilog:t.v:module:top -> Verilog:t.v:instance:top.u1 exact 1 file/symbol
 DEFINES file:p.sv -> SystemVerilog:p.sv:class:Packet exact 1 file/symbol
 DEFINES file:p.sv -> SystemVerilog:p.sv:function:Packet.new exact 1 file/symbol
 DEFINES file:p.sv -> SystemVerilog:p.sv:task:Packet.run_sim exact 1 file/symbol
+DEFINES file:t.v -> Verilog:t.v:instance:top.u1 exact 1 file/symbol
 DEFINES file:t.v -> Verilog:t.v:module:counter exact 1 file/symbol
 DEFINES file:t.v -> Verilog:t.v:module:top exact 1 file/symbol
-records sha256 007251da26b770d604b3b4702d6c376b1a342412819c2d327bf8af205c7d43e3
+DEFINES file:t.v -> Verilog:t.v:port:counter.clk exact 1 file/symbol
+DEFINES file:t.v -> Verilog:t.v:port:counter.count exact 1 file/symbol
+records sha256 dcbe902e158f9e6116e58083c25e469167ab5841c15b24b4371c49b345b84f9a

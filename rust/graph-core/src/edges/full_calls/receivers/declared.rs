@@ -1049,11 +1049,11 @@ impl<'a> Calls<'a> {
         emit: &mut dyn FnMut(Relation),
     ) {
         let lang = from.language.as_str();
-        let owner = if lang == "C++" && from.container_id.is_empty() {
+        let owner = if lang == "C++" && from.kind == "function" {
             from.cpp
                 .as_ref()
                 .and_then(|m| m.definition_name.rsplit_once("::"))
-                .and_then(|(path, _)| self.nearest(idx, from, hierarchy::last_segment(path), None))
+                .and_then(|(path, _)| self.nearest(idx, from, path, None))
                 .map_or("", |s| s.id.as_str())
         } else {
             from.container_id.as_str()
