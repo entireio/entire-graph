@@ -57,12 +57,19 @@ class RealRenderer(unittest.TestCase):
         (self.repo / "consumer.go").write_text(
             "package fixture\nfunc Take(item Parcel) int { return item.Value }\n"
             "func Use() int { return Take(Parcel{}) }\n")
+        (self.repo / "late.go").write_text(
+            "package fixture\n" + "".join(f"func Early{i}() {{}}\n" for i in range(1, 10)) +
+            "func LateBudget() int {\n\treturn 42\n}\nfunc CheckLate() int { return LateBudget() }\n")
+        (self.repo / "packed.js").write_text("x" * 8000 + "\n")
+
+    def warm_prompt_index(self):
+        # Cold indexing is independent of the hook's response deadline.
+        warm = pc.search([self.binary], "RetryBudgetExhausted", str(self.repo), "4096", self.env, 60)
+        self.assertEqual(warm.returncode, 0, warm.stderr)
 
     def test_committed_source_survives_cleaning_and_injection(self):
         query = "RetryBudgetExhausted"
-        # Cold indexing can exceed the hook's documented eight-second deadline.
-        warm = pc.search([self.binary], query, str(self.repo), "4096", self.env, 60)
-        self.assertEqual(warm.returncode, 0, warm.stderr)
+        self.warm_prompt_index()
         for budget in (1024, 2048, 4096):
             with self.subTest(budget=budget):
                 output = io.StringIO()
@@ -86,6 +93,12 @@ class RealRenderer(unittest.TestCase):
                 self.assertEqual(again.getvalue(), "")
 
     def test_plugin_event_fixtures(self):
+        self.warm_prompt_index()
+        # File and impact share the full working-tree lookup, distinct from --head.
+        warm = subprocess.run([self.binary, "file", "./late.go", "--repo", str(self.repo),
+                               "--profile", "full", "--format", "json"], cwd=self.repo,
+                              env=self.env, text=True, capture_output=True, check=True, timeout=60)
+        self.assertEqual(json.loads(warm.stdout)["symbols"][9]["name"], "LateBudget")
         hooks = json.loads((HERE.parent / "hooks/hooks.json").read_text())["hooks"]
         for expected, event in json.loads((HERE / "testdata/graph-hook-events.json").read_text()):
             with self.subTest(event=event):
@@ -103,6 +116,7 @@ class RealRenderer(unittest.TestCase):
                 if expected == "silent":
                     self.assertEqual(result.stdout, "")
                     continue
+                self.assertTrue(result.stdout, f"missing {expected} context from {kind}")
                 output = json.loads(result.stdout)
                 context = output["hookSpecificOutput"]["additionalContext"]
                 self.assertEqual(output, {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": context}})
@@ -116,6 +130,18 @@ class RealRenderer(unittest.TestCase):
                     self.assertIn("TestRetryBudgetExhausted (retry_test.go:", context)
                 elif expected == "impact_hint":
                     self.assertEqual(context.splitlines(), [pc.IMPACT_HINT])
+                elif expected == "partial":
+                    self.assertEqual(len(context.splitlines()), 1)
+                    self.assertIn("Semantic analysis", context)
+                    self.assertIn("entire graph impact", context)
+                elif expected == "late":
+                    self.assertIn("late.go:11 LateBudget", context)
+                    self.assertIn("CheckLate (late.go:14)", context)
+                    self.assertNotIn("Early", context)
+                elif expected == "sample":
+                    self.assertIn("first 8", context)
+                    self.assertIn("late.go:9 Early8", context)
+                    self.assertNotIn("Early9", context)
                 elif expected == "same_line":
                     self.assertIn("parcel.go:2 Parcel", context)
                     self.assertIn("parcel.go:2 Value", context)

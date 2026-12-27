@@ -394,6 +394,10 @@ class T(unittest.TestCase):
         self.assertIn("src/a.go:10", out)
         self.assertEqual(self.run_hook(self.ev()), (0, ""))
 
+    def test_prompt_source_does_not_classify_a_user_turn(self):
+        event = dict(self.ev(), hook_event_name="UserPromptSubmit", source="system")
+        self.assertIn("src/a.go:10", self.run_hook(event)[1])
+
     def test_hook_switches_are_independent_and_bad_payloads_fail_open(self):
         for kind, flag in pc.HOOKS.items():
             env = dict(self.env, **{f: "1" for f in pc.HOOKS.values() if f != flag})
@@ -461,6 +465,80 @@ class T(unittest.TestCase):
                              tool_input={"file_path": path})
                 self.assertEqual(self.run_hook(event, env), (0, ""))
         self.assertFalse(Path(self.args + ".calls").exists())
+
+    def test_edit_lookups_share_a_short_deadline(self):
+        path = Path(self.d, "target.go")
+        path.touch()
+        event = dict(tool_name="Write", tool_input={"file_path": path.name})
+        card = {"found": True, "path": path.name, "symbols": [
+            {"id": "target", "name": "Target", "file_path": path.name, "start_line": 1}]}
+        hooks = json.loads((Path(HERE).parent / "hooks/hooks.json").read_text())["hooks"]
+        timeout = hooks["PostToolUse"][0]["hooks"][0]["timeout"]
+        self.assertLessEqual(pc.EDIT_TIMEOUT_S, 2)
+        self.assertGreater(timeout, pc.EDIT_TIMEOUT_S)
+        self.assertLessEqual(timeout, 4)
+        for remaining in (0.25, 0, -0.25):
+            now = 10 + pc.EDIT_TIMEOUT_S - remaining
+            response = subprocess.CompletedProcess([], 0, stdout=json.dumps(card))
+            with patch.object(pc.time, "monotonic", side_effect=[10, 10, now]), \
+                    patch.object(pc, "run_bounded", side_effect=[response, subprocess.TimeoutExpired([], 1)]) as run:
+                if remaining > 0:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        pc.edit_hook(event, self.d, self.env, 2048)
+                    self.assertEqual(run.call_args.kwargs["timeout"], remaining)
+                else:
+                    self.assertIsNone(pc.edit_hook(event, self.d, self.env, 2048))
+                    run.assert_called_once()
+                self.assertEqual(run.call_args_list[0].kwargs["timeout"], pc.EDIT_TIMEOUT_S)
+
+    def test_edit_does_not_guess_a_definition(self):
+        path = Path(self.d, "target.go")
+        path.write_text("same\nsame\noutside\n")
+        event = dict(tool_name="Edit", tool_input={"file_path": path.name})
+        card = {"found": True, "path": path.name, "symbols_total": 3, "symbols": [
+            {"id": "target", "name": "Target", "file_path": path.name, "start_line": 1, "end_line": 2}]}
+        for replacement in ("same", "", "absent", "outside"):
+            event["tool_input"]["new_string"] = replacement
+            response = subprocess.CompletedProcess([], 0, stdout=json.dumps(card))
+            with patch.object(pc, "run_bounded", return_value=response) as run:
+                answer = pc.edit_hook(event, self.d, self.env, 2048)
+                run.assert_called_once()
+                self.assertIn("first 1", answer)
+                self.assertEqual(len(answer.splitlines()), 1)
+                self.assertIn(pc.IMPACT_HINT, answer)
+
+    def test_multiedit_excludes_unchanged_context_and_unrequested_ids(self):
+        path = Path(self.d, "target.go")
+        path.write_text("first\nsecond\nthird\nfourth\n")
+        event = dict(tool_name="MultiEdit", tool_input={"file_path": path.name, "edits": [
+            {"old_string": "first\nold\nthird\n", "new_string": "first\nsecond\nthird\n"},
+            {"old_string": "last", "new_string": "fourth\n"}]})
+        symbols = [dict(id=name, name=name, file_path=path.name, start_line=i, end_line=i)
+                   for i, name in enumerate(("First", "Second", "Third", "Fourth"), 1)]
+        card = dict(found=True, path=path.name, symbols=symbols, partial_failures=[{"code": "E_PARSE"}])
+        rows = "\n".join(json.dumps({"focus": s}) for s in symbols)
+        replies = [subprocess.CompletedProcess([], 0, stdout=value) for value in (json.dumps(card), rows)]
+        with patch.object(pc, "run_bounded", side_effect=replies) as run:
+            answer = pc.edit_hook(event, self.d, self.env, 2048)
+            args = run.call_args.args[0]
+            self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "--symbol"], ["Second", "Fourth"])
+        self.assertIn("Semantic analysis", answer)
+        self.assertIn("target.go:2 Second", answer)
+        self.assertIn("target.go:4 Fourth", answer)
+        self.assertNotIn("First", answer)
+        self.assertNotIn("Third", answer)
+
+    def test_multiedit_limits_definitions_after_matching_replacements(self):
+        path = Path(self.d, "target.go")
+        edits = [{"new_string": f"line {i}\n"} for i in range(1, 11)]
+        path.write_text("".join(edit["new_string"] for edit in edits))
+        event = dict(tool_name="MultiEdit", tool_input={"file_path": path.name, "edits": edits})
+        symbols = [dict(id="first", start_line=1, end_line=9), dict(id="last", start_line=10)]
+        with patch.object(pc.time, "monotonic", return_value=0):
+            self.assertEqual(pc.edited_symbols(event, path, symbols, 1), symbols)
+        with patch.object(pc.time, "monotonic", return_value=1):
+            with self.assertRaises(TimeoutError):
+                pc.edited_symbols(event, path, symbols, 1)
 
     def test_guard_matches_parsed_source_searches_only(self):
         env = dict(self.env, ENTIRE_GRAPH_GREP_GUARD="on")

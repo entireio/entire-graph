@@ -144,18 +144,29 @@ the first 160 characters of the first nonempty line. Only results whose full
 symbol name occurs in that line, ignoring case, contribute snippets. A body-only
 match or an empty result adds one line naming `entire graph query`.
 
+The hook recognizes a non-user `role` and leading envelopes such as
+`<task-notification>` and `<system-reminder>`. Other metadata on a named
+prompt event does not classify the turn. Legacy inputs without an event
+name must be plain prompts (`prompt` or `user_input`, `session_id`, optional
+`cwd` and `role`).
+
 The prompt hook checks `entire graph version --json` once (3 seconds), then
 searches the committed tree with `--head` (8 seconds). It retries on the working
 tree within that budget only if an older binary rejects `--head`. A cold index
 can take longer, in which case this session gets no prompt context.
 
 **After an edit.** `PostToolUse` reads the working tree, including uncommitted
-changes. It looks up the exact project-relative file with `entire graph file`
-and asks `entire graph impact` about up to eight definitions in one batch.
-The two lookups share eight seconds. Only confirmed file and symbol identities
-contribute graph evidence, such as callers, readers, type consumers and importing
-files. Without a matching definition the hook adds one line naming
-`entire graph impact`. Paths outside the project are ignored.
+changes. For Edit and MultiEdit, the hook locates unique replacement text in
+the file and excludes unchanged context lines. It matches those lines to
+definition spans from `entire graph file` before asking `entire graph impact`
+about up to eight definitions in one batch. A Write covers the file. The hook
+labels truncated results and incomplete semantic analysis.
+
+The two lookups share a two-second deadline. To locate replacements, the
+hook considers up to 512 definitions and reads up to 1,048,576 characters.
+Ambiguous replacements contribute no matches. Without a confirmed match
+the hook adds one line naming `entire graph impact`. Paths outside the
+project are ignored.
 
 **Source searches.** `PreToolUse` adds one line naming `entire graph query` for
 source searches with Grep or simple Bash invocations of `rg`, `grep`, `egrep`,

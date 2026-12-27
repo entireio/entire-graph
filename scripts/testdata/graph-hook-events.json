@@ -1,6 +1,7 @@
 [
   ["silent", {"hook_event_name": "UserPromptSubmit", "session_id": "first", "user_input": "  <task-notification>\nRetryBudgetExhausted finished\n</task-notification>"}],
   ["silent", {"hook_event_name": "UserPromptSubmit", "session_id": "first", "role": "system", "prompt": "RetryBudgetExhausted"}],
+  ["silent", {"hook_event_name": "UserPromptSubmit", "session_id": "first", "prompt": "<system-reminder>RetryBudgetExhausted</system-reminder>"}],
   ["match", {"hook_event_name": "UserPromptSubmit", "session_id": "first", "prompt": "Explain RetryBudgetExhausted()"}],
   ["silent", {"hook_event_name": "UserPromptSubmit", "session_id": "first", "prompt": "Explain RetryBudgetExhausted again"}],
   ["query", {"hook_event_name": "UserPromptSubmit", "session_id": "body", "user_input": "repository data"}],
@@ -9,6 +10,10 @@
   ["impact", {"hook_event_name": "PostToolUse", "session_id": "first", "tool_name": "Edit", "tool_input": {"file_path": "retry.go", "old_string": "retries <= 0", "new_string": "false"}}],
   ["impact", {"hook_event_name": "PostToolUse", "session_id": "first", "tool_name": "Write", "tool_input": {"file_path": "retry.go"}}],
   ["impact_hint", {"hook_event_name": "PostToolUse", "session_id": "first", "tool_name": "Write", "tool_input": {"file_path": "empty.go"}}],
+  ["partial", {"hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": {"file_path": "packed.js"}}],
+  ["late", {"hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": {"file_path": "late.go", "old_string": "return 41", "new_string": "return 42"}}],
+  ["late", {"hook_event_name": "PostToolUse", "tool_name": "MultiEdit", "tool_input": {"file_path": "late.go", "edits": [{"old_string": "return 41", "new_string": "return 42"}]}}],
+  ["sample", {"hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": {"file_path": "late.go"}}],
   ["same_line", {"hook_event_name": "PostToolUse", "tool_name": "Write", "tool_input": {"file_path": "parcel.go"}}],
   ["silent", {"hook_event_name": "PostToolUse", "tool_name": "Read", "tool_input": {"file_path": "retry.go"}}],
   ["query", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "rg -n 'RetryBudgetExhausted' retry.go"}}],

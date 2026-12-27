@@ -28,6 +28,11 @@ MAX_CONTEXT_BYTES = 16384
 # Search budget. The hook runs before the prompt reaches the model, so it must never noticeably delay it: past this
 # the search is abandoned and nothing is injected (fail open). hooks/hooks.json's timeout must stay above it.
 TIMEOUT_S = 8
+# Edits can arrive in quick succession. One shorter deadline covers both lookups.
+EDIT_TIMEOUT_S = 2
+FILE_CARD_LIMIT = 512
+IMPACT_LIMIT = 8
+MAX_EDIT_CHARS = 1024 * 1024
 # Capability probe budget: `version --json` answers in well under a second when the graph is installed.
 PROBE_TIMEOUT_S = 3
 # A binary that predates --head rejects it ("search does not accept --head in entire-graph ...", or a generic
@@ -185,13 +190,10 @@ BACKGROUND = re.compile(
 
 
 def user_query(event):
-    if event.get("role", "user") != "user" or any(event.get(k) for k in (
-            "is_meta", "isMeta", "is_system", "isSystem", "is_notification", "isNotification", "notification_type")):
+    # Some callers explicitly tag the speaker. Other metadata, such as the
+    # source of the prompt, does not classify the turn.
+    if event.get("role", "user") != "user":
         return ""
-    for key in ("type", "message_type", "prompt_type", "source"):
-        if text_field(event, key).strip().lower().replace("_", "-") in (
-                "system", "system-message", "system-reminder", "notification", "task-notification"):
-            return ""
     query = first_line(text_field(event, "user_input", "prompt"))
     if query.startswith("/") or BACKGROUND.match(query):
         return ""
@@ -279,6 +281,51 @@ def edited_path(event, repo):
     return os.path.relpath(path, root)
 
 
+def edited_symbols(event, path, symbols, deadline):
+    """Match unique replacements in the post-edit text to parsed definition spans."""
+    inputs = event["tool_input"]
+    if not symbols or event["tool_name"] == "Write":
+        return symbols
+    edits = inputs.get("edits") if event["tool_name"] == "MultiEdit" else [inputs]
+    if edits is None:
+        return symbols  # File-only MultiEdit event.
+    if not isinstance(edits, list):
+        return []
+    with open(path, encoding="utf-8") as source:
+        text = source.read(MAX_EDIT_CHARS + 1)
+    if len(text) > MAX_EDIT_CHARS:
+        return []
+    matched = set()
+    for edit in edits:
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        if not isinstance(edit, dict):
+            continue
+        replacement = text_field(edit, "new_string").replace("\r\n", "\n")
+        start = text.find(replacement)
+        if not replacement or start < 0 or text.find(replacement, start + 1) >= 0:
+            continue
+        # Context lines can make the replacement unique without themselves
+        # changing. A trailing newline does not extend into the next definition.
+        original = text_field(edit, "old_string")
+        if len(original) > MAX_EDIT_CHARS:
+            continue
+        old = original.splitlines()
+        new = replacement.splitlines()
+        first = 0
+        while first < min(len(old), len(new)) and old[first] == new[first]:
+            first += 1
+        while min(len(old), len(new)) > first and old[-1] == new[-1]:
+            old.pop()
+            new.pop()
+        if first < len(new):
+            line = 1 + text.count("\n", 0, start)
+            start_line, end_line = line + first, line + len(new) - 1
+            matched.update(s["id"] for s in symbols if
+                           s["start_line"] <= end_line and s.get("end_line", s["start_line"]) >= start_line)
+    return [s for s in symbols if s["id"] in matched]
+
+
 def impact_lines(card, answers):
     # File lookup also supports suffix matches, and the file can change
     # between the two reads.
@@ -314,7 +361,7 @@ def impact_lines(card, answers):
         if answer.get("evidence_state") == "requires_verification":
             lines.append("  Graph coverage is uncertain.")
     if lines and card.get("imported_by"):
-        lines.insert(0, "File imported by " + ", ".join(s["file_path"] for s in card["imported_by"]))
+        lines.append("File imported by " + ", ".join(s["file_path"] for s in card["imported_by"][:IMPACT_LIMIT]))
     return lines
 
 
@@ -327,7 +374,7 @@ def edit_hook(event, repo, env, budget):
         return
     # Both lookups include uncommitted edits and share one deadline. Repeated
     # --symbol flags produce one JSON record per line in a single invocation.
-    deadline = time.monotonic() + TIMEOUT_S
+    deadline = time.monotonic() + EDIT_TIMEOUT_S
 
     def lookup(*args):
         remaining = deadline - time.monotonic()
@@ -339,27 +386,37 @@ def edit_hook(event, repo, env, budget):
         if result.returncode in (0, 2, 3):
             return result.stdout
 
-    raw = lookup("file", "--path", "./" + path, "--limit", "8")
+    limit = IMPACT_LIMIT if event["tool_name"] == "Write" else FILE_CARD_LIMIT
+    raw = lookup("file", "--path", "./" + path, "--limit", str(limit))
     if not raw:
         return
     card = json.loads(raw)
     if not card["found"] or card["path"] != path:
         return IMPACT_HINT
-    # A type and its fields may share a line. The card's stable IDs identify
-    # each definition separately, even when names also repeat.
-    ids = [s["id"] for s in card["symbols"] if s.get("id") and s.get("name") and s.get("file_path") == path]
-    if not ids:
-        return IMPACT_HINT
+    notice = ""
+    if card.get("partial_failures"):
+        notice = "Semantic analysis of the edited file is incomplete. "
+    if card.get("symbols_total", 0) > len(card["symbols"]):
+        notice += f"The file lookup covers only the first {len(card['symbols'])} definitions. "
+    symbols = [s for s in card["symbols"] if s.get("id") and s.get("name") and s.get("file_path") == path]
+    symbols = edited_symbols(event, os.path.join(repo, path), symbols, deadline)
+    if not symbols:
+        return notice + IMPACT_HINT
+    # Select by span before limiting the batch. Keep same-line definitions
+    # distinct and accept answers only for the IDs actually requested.
+    if len(symbols) > IMPACT_LIMIT:
+        notice += f"Impact covers only the first {IMPACT_LIMIT} matching definitions. "
+    card["symbols"] = symbols[:IMPACT_LIMIT]
     args = ["impact", "--depth", "1", "--limit", "3"]
-    for symbol_id in ids:
-        args.extend(["--symbol", symbol_id])
+    for symbol in card["symbols"]:
+        args.extend(["--symbol", symbol["id"]])
     raw = lookup(*args)
     if not raw:
         return
     lines = impact_lines(card, (json.loads(row) for row in raw.split("\n") if row.strip()))
     if not lines:
-        return IMPACT_HINT
-    return context("The working-tree graph records this impact for the edited file.", lines, budget)
+        return notice + IMPACT_HINT
+    return context(notice + "The working-tree graph records this impact for the edited file.", lines, budget)
 
 
 # Source selectors only. The search pattern itself, its spelling in a commit
@@ -531,8 +588,10 @@ def handle(stdin, stdout, env):
         return 0
     if not isinstance(event, dict):
         return 0
-    # Older prompt events have no event name. Tool hooks always require one.
-    kind = event.get("hook_event_name", "UserPromptSubmit")
+    # Recognize only a plain legacy prompt when the event name is absent.
+    kind = event.get("hook_event_name")
+    if event.keys() <= {"prompt", "user_input", "session_id", "cwd", "role"}:
+        kind = "UserPromptSubmit"
     if not isinstance(kind, str) or kind not in HOOKS or not enabled(env, HOOKS[kind]):
         return 0
     repo = env.get("CLAUDE_PROJECT_DIR") or text_field(event, "cwd") or os.getcwd()
