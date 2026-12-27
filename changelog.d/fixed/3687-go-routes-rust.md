@@ -26,8 +26,8 @@ selectors. Root router parameters including `*fiber.App` and `*chi.Mux`
 (emitted with `ROUTE_PREFIX_UNRESOLVED`, confidence 0.66 or 0.5, resolution
 `pattern`) as well as `*gin.Engine`, `*echo.Echo`, and `*httprouter.Router`
 are supported, with same-file caller taint propagation (for example, passing
-`app.Group("/api")` omits the parameter's routes). Returning a local
-`http.ServeMux` directly now omits its routes, matching `chi` and `fiber`.
+`app.Group("/api")` omits the parameter's routes). A local `http.ServeMux` built and returned from a function keeps its
+unplaced routes, as before.
 
 Go identity revision rises from 4 to 5, so cached Go graphs are rebuilt once
 with the corrected routes.

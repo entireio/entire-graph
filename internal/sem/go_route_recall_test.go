@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -30,6 +31,10 @@ func goRouteDetailSet(content string) []string {
 func runGoRouteDetailCases(t *testing.T, cases []goRouteAccuracyCase) {
 	t.Helper()
 	for _, tc := range cases {
+		if _, differs := goRouteEngineDifferences[tc.name]; differs {
+			// The Go engine is meant to differ here; the parity test checks it.
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			got := goRouteDetailSet(tc.content)
 			want := append([]string(nil), tc.want...)
@@ -132,22 +137,23 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
-	"review 2b spread slice holding a stripping helper":                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"review 2c stripping closure stored in a field":                    "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"Route callback middleware stays inside the callback":              "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
-	"Route callback sibling beside a stripping callback is kept":       "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
-	"Group callback middleware stays inside the callback":              "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
-	"Group callback sibling beside a stripping callback is kept":       "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
-	"closure capturing a closure that captures the middleware":         "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"closure capture three levels deep":                                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With closure called after the write":                              "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With closure called before and after the write":                   "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With closure never called":                                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With closure passed to another function":                          "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With middleware written after a deferred registration":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With of two middlewares, the second written later":                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"Group callback Use with a later write":                            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"variadic parameter writing its own name keeps a package variable": "kept as on main: the Go engine counts the parameter's write as the package variable's and loses a correct route",
+	"a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one": "kept as on main: a ServeMux built and returned keeps its unplaced route; the Go engine omits it",
+	"review 2b spread slice holding a stripping helper":                                     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"review 2c stripping closure stored in a field":                                         "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"Route callback middleware stays inside the callback":                                   "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
+	"Route callback sibling beside a stripping callback is kept":                            "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
+	"Group callback middleware stays inside the callback":                                   "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
+	"Group callback sibling beside a stripping callback is kept":                            "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
+	"closure capturing a closure that captures the middleware":                              "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"closure capture three levels deep":                                                     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With closure called after the write":                                                   "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With closure called before and after the write":                                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With closure never called":                                                             "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With closure passed to another function":                                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With middleware written after a deferred registration":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With of two middlewares, the second written later":                                     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"Group callback Use with a later write":                                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"variadic parameter writing its own name keeps a package variable":                      "kept as on main: the Go engine counts the parameter's write as the package variable's and loses a correct route",
 	// Intent (b): a router behind http.StripPrefix through a same-file helper
 	// gets no route; the Go engine does not see the helper used as a
 	// middleware value.
@@ -366,7 +372,7 @@ func b() *http.ServeMux {
 	return m
 }
 `,
-		want: nil,
+		want: []string{"/b -> bH [unplaced]"},
 	},
 	{
 		name: "an unplaced parameter fed a group by a same-file caller",
@@ -3511,6 +3517,33 @@ func reg() { api.Get("/users", users) }
 `,
 			want: []string{"/users -> users [unplaced]"},
 		},
+		{
+			name: "package echo router without constructor stays placed",
+			content: `package p
+import "github.com/labstack/echo/v4"
+func h(c echo.Context) error { return nil }
+var pe *echo.Echo
+func reg() { pe.GET("/pe", h) }
+`,
+			want: []string{"/pe -> h"},
+		},
+		{
+			name: "stripping field assigned in a function walked after its use",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func reg(r *chi.Mux, s *S) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func set(s *S) { s.strip = func(h http.Handler) http.Handler { return http.StripPrefix("/api", h) } }
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
 	}, nil)
 }
 
@@ -3562,5 +3595,126 @@ func ping() {
 		if relation.Confidence != confidence || relation.Resolution != "pattern" || len(relation.WarningCodes) != 1 || relation.WarningCodes[0] != "ROUTE_PREFIX_UNRESOLVED" {
 			t.Fatalf("%s not marked unplaced: %#v", key, relation)
 		}
+	}
+}
+
+// Routes main emits today keep main's metadata: a receiver declared in
+// another file, a returned ServeMux, a ServeMux passed as the last argument
+// of a wrapper call, and a field ServeMux served directly. A JavaScript file
+// sharing path literals keeps exactly main's routes.
+func TestGoRouteTrail3687KeepsMainMetadata(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "a.go", "package p\n\nimport \"github.com/gin-gonic/gin\"\n\nvar router = gin.New()\n")
+	writeFile(t, repo, "b.go", `package p
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func xH() {}
+
+func h(w http.ResponseWriter, r *http.Request) {}
+
+type S struct{ mux *http.ServeMux }
+
+type R struct{ Mux *chi.Mux }
+
+func (r *R) reg() { r.Mux.Get("/newfound", h) }
+
+func reg() { router.GET("/remote", xH) }
+
+func regLocal() {
+	router := newThing()
+	router.GET("/localctl", xH)
+}
+
+func New() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("/returned", h)
+	return m
+}
+
+func serve() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/wrapped", h)
+	hd := cors(1, mux)
+	http.ListenAndServe(":1", hd)
+	api := http.NewServeMux()
+	api.HandleFunc("/suppressed", h)
+	http.ListenAndServe(":2", http.StripPrefix("/api", api))
+	u := http.NewServeMux()
+	u.HandleFunc("/unplaced", h)
+	http.ListenAndServe(":3", wrap(u))
+}
+
+func (s *S) run() {
+	s.mux.HandleFunc("/field", h)
+	http.ListenAndServe(":80", s.mux)
+}
+`)
+	writeFile(t, repo, "client.js", `const app = require("express")();
+function h(req, res) {}
+app.get("/suppressed", h);
+app.get("/unplaced", h);
+app.get("/wrapped", h);
+app.get("/newfound", h);
+app.get("/onlyjs", h);
+`)
+	routes := func() []string {
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "main-metadata")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range snapshot.Relations {
+			if r.Type != "HANDLES_ROUTE" {
+				continue
+			}
+			file := "go"
+			if strings.Contains(r.FromID, "client.js") {
+				file = "js"
+			}
+			out = append(out, fmt.Sprintf("%s %s %.2f %s %v", file, strings.TrimPrefix(r.ToID, "external:route:"), r.Confidence, r.Resolution, r.WarningCodes))
+		}
+		sort.Strings(out)
+		return out
+	}
+	got := routes()
+	// A warm run (caches written by the first) gives the same routes.
+	if warm := routes(); strings.Join(warm, "\n") != strings.Join(got, "\n") {
+		t.Fatalf("warm run differs:\n  cold %q\n  warm %q", got, warm)
+	}
+	// The non-Go output is the same on both engines.
+	jsOnly := func(all []string) []string {
+		var out []string
+		for _, l := range all {
+			if strings.HasPrefix(l, "js ") {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	if goJS := jsOnly(routes()); strings.Join(goJS, "\n") != strings.Join(jsOnly(got), "\n") {
+		t.Fatalf("non-Go routes differ between engines:\n  rust %q\n  go   %q", jsOnly(got), goJS)
+	}
+	// The values main gives for these files.
+	want := []string{
+		"go /field 0.86 exact []",
+		"go /newfound 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
+		"go /remote 0.86 exact []",
+		"go /returned 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
+		"go /unplaced 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
+		"go /wrapped 0.86 exact []",
+		"js /newfound 0.82 exact []",
+		"js /onlyjs 0.82 exact []",
+		"js /suppressed 0.82 exact []",
+		"js /unplaced 0.82 exact []",
+		"js /wrapped 0.82 exact []",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("routes:\n  got  %q\n  want %q", got, want)
 	}
 }

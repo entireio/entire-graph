@@ -138,7 +138,11 @@ impl Origin {
         }
         let mut placed = !self.unplaced;
         if self.mountable && self.escaped && !self.served {
-            if self.mounts > 0 || self.returned || matches!(self.framework, "chi" | "fiber") {
+            // A returned ServeMux keeps its unplaced route, as on main.
+            if self.mounts > 0
+                || (self.returned && self.framework != "http")
+                || matches!(self.framework, "chi" | "fiber")
+            {
                 return None;
             }
             placed = false;
@@ -240,25 +244,21 @@ impl<'a> StripHelpers<'a> {
         self.merged_masks.get(sel_name).cloned()
     }
 
-    /// Refreshes the merged mask of one method name during the worklist.
-    fn index_one(&mut self, is_method: bool, name: &'a str) {
+    /// Merges one method's grown mask into its name's merged mask; masks
+    /// only grow, so the merge is the entry alone.
+    fn index_one(&mut self, is_method: bool, recv_ty: &'a str, name: &'a str) {
         if !is_method {
             return;
         }
-        let mut merged: Vec<bool> = Vec::new();
-        for (&(_, m), mask) in &self.method_params {
-            if m != name {
-                continue;
-            }
-            if merged.len() < mask.len() {
-                merged.resize(mask.len(), false);
-            }
-            for (i, &b) in mask.iter().enumerate() {
-                merged[i] |= b;
-            }
+        let Some(mask) = self.method_params.get(&(recv_ty, name)) else {
+            return;
+        };
+        let merged = self.merged_masks.entry(name).or_default();
+        if merged.len() < mask.len() {
+            merged.resize(mask.len(), false);
         }
-        if !merged.is_empty() {
-            self.merged_masks.insert(name, merged);
+        for (i, &b) in mask.iter().enumerate() {
+            merged[i] |= b;
         }
     }
 
@@ -1712,7 +1712,7 @@ fn compute_strip_helpers<'a>(
             }
         }
         if changed {
-            helpers.index_one(is_method, name);
+            helpers.index_one(is_method, recv_ty, name);
             for &c in callers.get(name).map(Vec::as_slice).unwrap_or(&[]) {
                 if !queued[c] {
                     queued[c] = true;
@@ -1753,7 +1753,8 @@ struct Resolver<'a> {
     param_value_use: HashSet<&'a str>,
     /// Declared types of package variables, for closures that capture them.
     pkg_var_types: HashMap<&'a str, &'a str>,
-    /// Field names assigned a stripping middleware somewhere in the file.
+    /// Field names assigned a stripping middleware earlier in the walk; a use
+    /// in a function walked before the assignment is not covered.
     strip_fields: HashSet<&'a str>,
     param_args: HashMap<(&'a str, &'a str, usize), Vec<Binding<'a>>>,
     method_param_targets: HashMap<&'a str, Vec<(&'a str, usize)>>,
@@ -1954,7 +1955,14 @@ impl<'a> Resolver<'a> {
                         } else {
                             el
                         };
-                        if matches!(v.ty(), b"{" | b"}" | b",") {
+                        if !charge(&mut self.budget, 1) {
+                            return None;
+                        }
+                        // Nested literals are not followed: no recursion.
+                        if matches!(
+                            v.ty(),
+                            b"{" | b"}" | b"," | b"literal_value" | b"composite_literal"
+                        ) {
                             continue;
                         }
                         if self.eval_may_strip(v)? {
@@ -2223,8 +2231,18 @@ impl<'a> Resolver<'a> {
                 None,
             )
         } else if recv.ty() == b"identifier" {
-            let bid = self.lookup_id(self.text(recv))?;
-            (self.bindings[bid].clone(), Some(bid))
+            let name = self.text(recv);
+            match self.lookup_id(name) {
+                Some(bid) => (self.bindings[bid].clone(), Some(bid)),
+                // A name this file does not declare and that is not an
+                // imported package: a router declared in another file of the
+                // package, at the root, as on main.
+                None if !self.imports.contains_key(name) => (
+                    Binding::known(String::new(), None, "", true, "", self.fn_depth),
+                    None,
+                ),
+                None => return None,
+            }
         } else {
             return None;
         };
@@ -2618,14 +2636,15 @@ impl<'a> Resolver<'a> {
                                     continue;
                                 }
                             }
-                            if let Some((fw, _unplaced)) = typed_root {
+                            if let Some((fw, unplaced)) = typed_root {
                                 // A router declared without a constructor in
-                                // this file: tracked, unplaced like a
-                                // parameter, so a mount here places it.
+                                // this file: tracked, placed or unplaced as a
+                                // parameter of its type, so a mount here
+                                // places it.
                                 let oid = self.new_origin(
                                     fw,
                                     matches!(fw, "http" | "chi" | "fiber"),
-                                    true,
+                                    unplaced,
                                 );
                                 let bid = self.new_binding(Binding::known(
                                     String::new(),
@@ -3484,6 +3503,12 @@ impl<'a> Resolver<'a> {
                                 self.origins[oid].served = true;
                             }
                         }
+                    } else if let Some((_, oid)) = self.field_router(target) {
+                        // A field mux served directly is placed, as on main.
+                        if self.origins[oid].framework == "http" {
+                            self.origins[oid].served = true;
+                            self.origins[oid].unplaced = false;
+                        }
                     }
                 }
             } else if is_self_serve_method(method) && rn.ty() == b"identifier" {
@@ -3774,9 +3799,8 @@ impl<'a> Resolver<'a> {
                 } else {
                     recv_node.and_then(|rn| self.resolve_receiver(rn))
                 };
-                // Single-file contract: matches the Go engine (see go_route_accuracy_test.go)
-                // and preserves per-file GoRoutes caching in f.resolution.routes. Undeclared
-                // or cross-file receivers are omitted instead of guessing a root prefix.
+                // An undeclared receiver resolves as a root router declared in
+                // another file of the package, as on main (`resolve_receiver`).
                 if let Some((binding, binding_id)) = resolved {
                     if let Some(path) = self.eval_string(arg) {
                         let verb = if binding.is_http() {
@@ -3824,13 +3848,23 @@ impl<'a> Resolver<'a> {
         for (i, &arg) in args.iter().enumerate() {
             if !is_serve && !param_consumed[i] && method != "Mount" && method != "Use" {
                 let arg_u = unparen(arg);
-                if arg_u.ty() == b"identifier" {
-                    if let Some(bid) = self.lookup_id(self.text(arg_u)) {
-                        if let Some(oid) = self.bindings[bid].origin {
-                            if self.origins[oid].mountable {
-                                self.origins[oid].escaped = true;
-                            }
-                        }
+                let oid = if arg_u.ty() == b"identifier" {
+                    self.lookup_id(self.text(arg_u))
+                        .and_then(|bid| self.bindings[bid].origin)
+                } else {
+                    self.field_router(arg_u).map(|(_, oid)| oid)
+                };
+                if let Some(oid) = oid {
+                    // As on main: a ServeMux passed as the last of several
+                    // arguments (`cors(cfg, mux)`) is served by that call.
+                    let served_by_wrapper = self.origins[oid].framework == "http"
+                        && args.len() >= 2
+                        && i == args.len() - 1;
+                    if served_by_wrapper {
+                        self.origins[oid].served = true;
+                        self.origins[oid].unplaced = false;
+                    } else if self.origins[oid].mountable && arg_u.ty() == b"identifier" {
+                        self.origins[oid].escaped = true;
                     }
                 }
             }
@@ -3960,18 +3994,13 @@ impl<'a> Resolver<'a> {
     ///   are watchers on the router object: `StripPrefix`, `Mount`, a captured
     ///   stripping middleware or a serve call after the registration still
     ///   decide where the route is served.
-    /// Returns the paths of registrations the walk saw but suppressed: they
-    /// stay handled, so no route literal of another language appears for a
-    /// path the file registers.
     fn emit(
         mut self,
         f: &File,
         malformed: bool,
         named: &mut Vec<Relation>,
         inline: &mut Vec<Relation>,
-    ) -> Vec<String> {
-        let (named_start, inline_start) = (named.len(), inline.len());
-        let mut seen: Vec<String> = Vec::new();
+    ) {
         // One pass over the provenance nodes, parents first: a node is
         // rewritten when its declaration or an ancestor's was closure-written.
         let mut rewritten = vec![false; self.chain_nodes.len()];
@@ -3982,14 +4011,6 @@ impl<'a> Resolver<'a> {
         }
         let mut inline_candidates = Vec::new();
         for c in std::mem::take(&mut self.candidates) {
-            let seen_path = if c.is_pkg_http || c.binding.is_http() {
-                mux_path(&c.path).map(str::to_owned)
-            } else {
-                c.path
-                    .starts_with('/')
-                    .then(|| crate::edges::routes::join(&c.binding.prefix, &c.path))
-            };
-            seen.extend(seen_path);
             if c.chain
                 .is_some_and(|i| rewritten.get(i).copied().unwrap_or(false))
             {
@@ -4087,14 +4108,6 @@ impl<'a> Resolver<'a> {
         }
         inline_candidates.sort_by_key(|x| (x.0, x.1, x.2));
         inline.extend(inline_candidates.into_iter().map(|x| x.3));
-        let emitted: HashSet<&str> = named[named_start..]
-            .iter()
-            .chain(&inline[inline_start..])
-            .map(|r| r.to_id.trim_start_matches("external:route:"))
-            .collect();
-        seen.into_iter()
-            .filter(|p| !emitted.contains(p.as_str()))
-            .collect()
     }
 }
 
@@ -4276,8 +4289,7 @@ pub(super) fn go(
     }
 
     let spans = std::mem::take(&mut r.spans);
-    let suppressed = r.emit(f, malformed, named, inline);
-    reg.handled.extend(suppressed);
+    r.emit(f, malformed, named, inline);
 
     if malformed {
         reg.failures.push(Diagnostic {
@@ -4522,14 +4534,6 @@ func multi() {
     }
 
     #[test]
-    fn suppressed_registration_stays_handled() {
-        let src = "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc main() {\n\tapi := http.NewServeMux()\n\tapi.HandleFunc(\"/users\", h)\n\thttp.ListenAndServe(\":1\", http.StripPrefix(\"/api\", api))\n}\n";
-        let (r0, rows) = resolve_source(src.to_owned());
-        assert!(rows.is_empty(), "{rows:?}");
-        assert!(r0.handled.contains("/users"), "{:?}", r0.handled);
-    }
-
-    #[test]
     fn two_thousand_helpers_in_reverse_call_order_do_not_mask_the_file() {
         // h0 strips; h{i} calls h{i-1}; declared last-first, so a fixpoint
         // over the file would re-walk every body per level. The worklist
@@ -4554,6 +4558,65 @@ func multi() {
         assert!(reg.failures.is_empty(), "{:?}", reg.failures);
         let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
         assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    #[test]
+    fn twenty_thousand_stripping_methods_and_many_calls() {
+        // 20,000 stripping methods and 100,000 calls through an unknown
+        // receiver: each lookup reads the by-name table once, so doubling
+        // the input at most about doubles the time. Limit: 30 seconds at
+        // full size, and a growth ratio below 3 from half size.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let run = |methods: usize, calls: usize| {
+            let mut src = String::from("package p\nimport \"net/http\"\nfunc x(w http.ResponseWriter, r *http.Request) {}\n");
+            for i in 0..methods {
+                src.push_str(&format!(
+                    "type T{i} struct{{}}\nfunc (T{i}) W{i}(n http.Handler) http.Handler {{ return http.StripPrefix(\"/a\", n) }}\n"
+                ));
+            }
+            src.push_str("func main() {\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", x)\n");
+            for i in 0..calls {
+                src.push_str(&format!("\t_ = q.W{}(nil)\n", i % methods));
+            }
+            src.push_str("\thttp.ListenAndServe(\":1\", m)\n}\n");
+            let start = std::time::Instant::now();
+            let (reg, rows) = resolve_source(src);
+            let took = start.elapsed();
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+            assert_eq!(ids, ["external:route:/y"]);
+            took
+        };
+        let half = run(10_000, 50_000);
+        let full = run(20_000, 100_000);
+        assert!(full < std::time::Duration::from_secs(30), "took {full:?}");
+        assert!(
+            full.as_secs_f64() < 3.0 * half.as_secs_f64().max(0.001),
+            "half {half:?}, full {full:?}"
+        );
+    }
+
+    #[test]
+    fn deeply_nested_slice_literal_is_not_followed() {
+        // `x := []T{[]T{…}}` nested 50,000 levels: the strip analysis does
+        // not descend into nested literals, so nothing recurses per level.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let depth = 50_000;
+        let mut lit = String::new();
+        for _ in 0..depth {
+            lit.push_str("[]T{");
+        }
+        for _ in 0..depth {
+            lit.push('}');
+        }
+        let src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc main() {{\n\tx := {lit}\n\t_ = x\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}}\n"
+        );
+        let start = std::time::Instant::now();
+        let (_, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert!(ids.is_empty() || ids == ["external:route:/y"], "{ids:?}");
     }
 
     #[test]
@@ -4784,8 +4847,9 @@ func useGlobal() {
         let ids = route_ids(src);
         assert!(ids.contains(&"external:route:/a".to_owned()), "got {ids:?}");
         assert!(ids.contains(&"external:route:/b".to_owned()), "got {ids:?}");
+        // A returned ServeMux keeps its unplaced route, as on main.
         assert!(
-            !ids.contains(&"external:route:/omitted".to_owned()),
+            ids.contains(&"external:route:/omitted".to_owned()),
             "got {ids:?}"
         );
         assert!(
