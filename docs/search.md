@@ -61,7 +61,8 @@ Comment and body words use the same singular and plural forms as names.
 For example, `story` matches `stories` in either direction. A longer
 word like `storyboard` does not earn credit for `story`. The extra text
 windows searched by `--deep` use the same forms. Paths keep their
-existing matching rules.
+existing matching rules. Prose documents keep their own word-family
+and heading scores in both search modes.
 
 Generated files carry the `generated-prior` signal and are placed in the
 `docs-and-fixtures` section rather than the primary ranking, unless the query

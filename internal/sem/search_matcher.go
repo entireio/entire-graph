@@ -130,10 +130,17 @@ func (matcher *searchTermMatcher) buildFailures() {
 }
 
 func (matcher searchTermMatcher) match(text string) []bool {
-	return matcher.matchText(text, true)
+	return matcher.matchFile("", text, true)
 }
 
-func (matcher searchTermMatcher) matchText(text string, inflect bool) []bool {
+func (matcher searchTermMatcher) matchFile(path, text string, inflect bool) []bool {
+	// Prose parents already handle word families. Preserve their substring
+	// frequencies and alias boundaries. This copy still needs the automaton's
+	// extra slot for the code spellings, but it ignores those hits.
+	if matcher.query != nil && proseParentPath(path) {
+		inflect = false
+		matcher.stems = nil
+	}
 	size := matcher.termCount
 	if len(matcher.forms) > 0 {
 		size++

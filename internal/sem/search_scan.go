@@ -37,7 +37,7 @@ func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, files [
 		return strings.IndexByte(content, 0) < 0
 	}
 	count := func(path string, matches []bool) {
-		pathMatches := matcher.matchText(filepath.ToSlash(path), false)
+		pathMatches := matcher.matchFile(path, filepath.ToSlash(path), false)
 		for i, term := range q.terms {
 			if matches[i] || pathMatches[i] {
 				scan.fileDF[term]++
@@ -56,7 +56,7 @@ func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, files [
 			content, ok := read(path)
 			if inspect(content, ok) {
 				indexable = append(indexable, path)
-				count(path, matcher.match(content))
+				count(path, matcher.matchFile(path, content, true))
 			}
 		}
 		paths = indexable
@@ -101,10 +101,10 @@ func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, files [
 			if !ready[i] {
 				return m
 			}
-			if singlePass {
-				m.content = matcher.match(source[i])
-			}
 			path := chunk[i]
+			if singlePass {
+				m.content = matcher.matchFile(path, source[i], true)
+			}
 			m.candidates, m.fallback = candidatesForFile(q, path, languages[path], strings.Split(source[i], "\n"), groups[path], options)
 			return m
 		}, func(i int, m fileMatches) error {

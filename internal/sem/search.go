@@ -3114,7 +3114,7 @@ func preselectSearchFiles(
 			if seen == nil {
 				seen = make([]bool, len(q.terms))
 			}
-			for index, matched := range matcher.match(match.Text) {
+			for index, matched := range matcher.matchFile(match.Path, match.Text, true) {
 				seen[index] = seen[index] || matched
 			}
 			all := true
@@ -3422,7 +3422,7 @@ func preselectSearchFiles(
 		}
 		pathScore := 2 * pathSearchScore(q, filePath)
 		matchedWeight := 0.0
-		matched := matcher.match(content)
+		matched := matcher.matchFile(filePath, content, true)
 		for index, hit := range matched {
 			if hit {
 				matchedWeight += q.weights[q.terms[index]]
@@ -4159,6 +4159,9 @@ func (q *searchQuery) namesDeclaration(symbol *SymbolRecord) bool {
 }
 
 func candidatesForFile(q searchQuery, filePath, language string, lines []string, symbols []SymbolRecord, options SearchOptions) ([]searchCandidate, *searchCandidate) {
+	if proseParentPath(filePath) {
+		q.inflections = searchInflections{}
+	}
 	var out []searchCandidate
 	covered := make([]bool, len(lines)+1)
 	for i, symbol := range symbols {
@@ -4299,6 +4302,9 @@ func sparseCandidatesForFile(
 	// separate and count it once per window, as before.
 	pathQuery := sparseQuery
 	pathQuery.inflections = searchInflections{}
+	if proseParentPath(filePath) {
+		sparseQuery = pathQuery
+	}
 	pathCounts, pathLength := sparseSearchTermCounts(filepath.ToSlash(filePath), pathQuery)
 	documentCount := 0
 	documentLength := 0
@@ -4858,7 +4864,7 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 		// Only the proportional name bonus counts written words. Keep the
 		// original subject test for exact names.
 		subject := q
-		if len(presentTerms) > 0 && !searchResultHasSignal(candidate.result, "exact-symbol") {
+		if len(presentTerms) > 0 && !searchResultHasSignal(candidate.result, "exact-symbol") && !proseParentPath(candidate.result.FilePath) {
 			subject.terms = presentTerms
 		}
 		coversQuery := searchNameCoversQuery(candidate.result, subject)
@@ -8025,7 +8031,7 @@ func searchNameWordBonus(q searchQuery, symbol SymbolRecord, lower, term string)
 // Scale only the extra credit for naming the word. Otherwise moving a
 // word from a parameter to the name can lower a long query's score.
 func partialSearchNameDiscount(r SearchResult, q searchQuery) float64 {
-	if len(q.terms) < 2 || !searchResultHasSignal(r, "symbol-name") || searchResultHasSignal(r, "exact-symbol") {
+	if len(q.terms) < 2 || !searchResultHasSignal(r, "symbol-name") || searchResultHasSignal(r, "exact-symbol") || proseParentPath(r.FilePath) {
 		return 0
 	}
 	symbol := SymbolRecord{Name: r.SymbolName, QualifiedName: r.QualifiedName, Kind: r.Kind}

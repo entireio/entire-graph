@@ -626,6 +626,36 @@ func TestSearchInflectionFileCounts(t *testing.T) {
 	}
 }
 
+func TestSearchCodeInflectionsRespectProse(t *testing.T) {
+	paths := []string{"guide.md", "units.go", "notes.rst"}
+	files := map[string]string{"guide.md": "story", "units.go": "// story", "notes.rst": "stories"}
+	options := SearchOptions{ContextLines: 1, MaxRegionLines: 5, MaxSnippetLines: 3}
+	// Only the source comment and the literal plural in the notes count.
+	// Prose has its own word-family rules when selecting a parent document.
+	for _, single := range []bool{true, false} {
+		tracker := &searchContentReadTracker{read: func(path string) (string, bool) { return files[path], true }}
+		scan, err := scanSearchFiles(t.Context(), buildSearchQuery("stories"), paths, nil, nil,
+			&searchSymbolIndex{}, nil, options, tracker.Read, tracker, single)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if scan.contentDF["stories"] != 2 || scan.fileDF["stories"] != 2 {
+			t.Errorf("single=%t: content %v, files %v", single, scan.contentDF, scan.fileDF)
+		}
+	}
+	for _, path := range paths {
+		lines := []string{files[path]}
+		dense, _ := candidatesForFile(buildSearchQuery("stories"), path, "", lines, nil, options)
+		sparse, _, _ := sparseCandidatesForFile(buildSparseSearchQuery("stories"), path, "", lines, options)
+		for _, hits := range [][]searchCandidate{dense, sparse} {
+			got := len(hits) > 0 && hits[0].termCounts["stories"] > 0
+			if want := path != "guide.md"; got != want {
+				t.Errorf("%s: credited stories = %t, want %t", path, got, want)
+			}
+		}
+	}
+}
+
 func TestSearchInflectionPresence(t *testing.T) {
 	var absentScore float64
 	for _, tc := range []struct {
