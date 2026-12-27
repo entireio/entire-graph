@@ -107,6 +107,17 @@ func TestRepoPathThatNamesNoDirectoryFailsEveryCommand(t *testing.T) {
 					var out bytes.Buffer
 					err := Run(t.Context(), Options{Version: "test", Env: env, Stdout: &out, Stderr: &out}, args)
 					want := bad + ": no such directory"
+					// On Windows the metadata guard's resolver cannot inspect a symlink
+					// loop as a redirect and refuses it, failing closed, before any stat;
+					// setup and agent-guide resolve their root without that guard.
+					if name == "loop" && runtime.GOOS == "windows" && command[0] != "setup" && command[0] != "agent-guide" {
+						const refusal = "refuse Git subprocesses for unsafe or unreadable repository metadata"
+						if err == nil || ExitCode(err) != ExitError || command[0] != "doctor" && !strings.Contains(err.Error(), refusal) ||
+							command[0] == "doctor" && !strings.Contains(out.String(), "repo_error="+refusal) {
+							t.Fatalf("%v = %v (exit %d)\n%s\nwant the metadata guard's refusal", args, err, ExitCode(err), out.String())
+						}
+						return
+					}
 					if command[0] == "doctor" {
 						for _, line := range []string{"repo_error=" + want + "\n", "problem: " + source + " " + want + "\n"} {
 							if !strings.Contains(out.String(), line) {
