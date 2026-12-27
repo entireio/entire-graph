@@ -132,9 +132,12 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
-	"With closure called before the write":                             "strict: a middleware variable that is later assigned a stripping helper gives no route; call order is not analysed",
-	"Use closure called before the write":                              "strict: a middleware variable that is later assigned a stripping helper gives no route; call order is not analysed",
-	"With inside a closure called before the reassignment":             "strict: a middleware variable that is later assigned a stripping helper gives no route; call order is not analysed",
+	"Route callback middleware stays inside the callback":              "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
+	"Route callback sibling beside a stripping callback is kept":       "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
+	"Group callback middleware stays inside the callback":              "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
+	"Group callback sibling beside a stripping callback is kept":       "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
+	"closure capturing a closure that captures the middleware":         "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"closure capture three levels deep":                                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"With closure called after the write":                              "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"With closure called before and after the write":                   "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"With closure never called":                                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -162,6 +165,14 @@ var goRouteEngineDifferences = map[string]string{
 	"middleware argument: With of a named stripping function":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 }
 
+// goRouteKnownRecallLosses names the cases where the Go engine keeps a route
+// the Rust engine loses: a known gap, not intended, tracked by a follow-up.
+var goRouteKnownRecallLosses = map[string]string{
+	"With closure called before the write":                 "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
+	"Use closure called before the write":                  "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
+	"With inside a closure called before the reassignment": "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
+}
+
 // runGoRouteSnapshotCases runs every case on the selected engine and on the
 // Go engine, and requires the same routes from both unless the case is listed
 // in goRouteEngineDifferences.
@@ -178,6 +189,9 @@ func runGoRouteSnapshotCases(t *testing.T, cases []goRouteAccuracyCase, stubs ma
 			t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
 			goGot := goRouteSnapshotDetailSet(t, tc.content, stubs[tc.name])
 			_, intended := goRouteEngineDifferences[tc.name]
+			if _, lost := goRouteKnownRecallLosses[tc.name]; lost {
+				intended = true
+			}
 			if same := strings.Join(goGot, "\n") == strings.Join(got, "\n"); same == intended {
 				t.Errorf("engine parity (intended difference: %v):\n  rust %q\n  go   %q", intended, got, goGot)
 			}
@@ -3173,6 +3187,202 @@ func reg(r *http.ServeMux) { r.HandleFunc("/x", xH) }
 func main() {
 	reg(m)
 	http.ListenAndServe(":1", m)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "Route callback middleware stays inside the callback",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Get("/public", xH)
+	r.Route("/api", func(sub chi.Router) {
+		sub.Use(func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) })
+		sub.Get("/x", xH)
+	})
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/public -> xH"},
+		},
+		{
+			name: "Route callback sibling beside a stripping callback is kept",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Route("/api", func(sub chi.Router) {
+		sub.Use(func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) })
+		sub.Get("/x", xH)
+	})
+	r.Route("/b", func(sub chi.Router) { sub.Get("/y", xH) })
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/b/y -> xH"},
+		},
+		{
+			name: "Route callback under a stripping parent gives no route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Use(func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) })
+	r.Route("/api", func(sub chi.Router) {
+		sub.Get("/x", xH)
+	})
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "Group callback middleware stays inside the callback",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Get("/public", xH)
+	r.Group(func(sub chi.Router) {
+		sub.Use(func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) })
+		sub.Get("/x", xH)
+	})
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/public -> xH"},
+		},
+		{
+			name: "Group callback sibling beside a stripping callback is kept",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Group(func(sub chi.Router) {
+		sub.Use(func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) })
+		sub.Get("/x", xH)
+	})
+	r.Group(func(sub chi.Router) { sub.Get("/y", xH) })
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/y -> xH"},
+		},
+		{
+			name: "Group callback under a stripping parent gives no route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Use(func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) })
+	r.Group(func(sub chi.Router) {
+		sub.Get("/x", xH)
+	})
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "closure capturing a closure that captures the middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := func(n http.Handler) http.Handler { return n }
+	inner := func(n http.Handler) http.Handler { return mw(n) }
+	r.Use(func(n http.Handler) http.Handler { return inner(n) })
+	mw = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "closure capture three levels deep",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := func(n http.Handler) http.Handler { return n }
+	inner := func(n http.Handler) http.Handler { return mw(n) }
+	middle := func(n http.Handler) http.Handler { return inner(n) }
+	r.Use(func(n http.Handler) http.Handler { return middle(n) })
+	mw = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "closure capture three levels deep with a non-stripping write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	mw := func(n http.Handler) http.Handler { return n }
+	inner := func(n http.Handler) http.Handler { return mw(n) }
+	middle := func(n http.Handler) http.Handler { return inner(n) }
+	r.Use(func(n http.Handler) http.Handler { return middle(n) })
+	mw = func(n http.Handler) http.Handler { return n }
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "closure capture cycle terminates",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	var a, b func(http.Handler) http.Handler
+	a = func(n http.Handler) http.Handler { return b(n) }
+	b = func(n http.Handler) http.Handler { return a(n) }
+	r.Use(func(n http.Handler) http.Handler { return a(n) })
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
 }
 `,
 			want: []string{"/x -> xH"},

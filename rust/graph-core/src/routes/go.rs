@@ -2283,11 +2283,30 @@ impl<'a> Resolver<'a> {
             outer_ids: Vec::new(),
         };
         let ok = walk_scoped(lit, self.src, &mut v, &mut self.budget);
-        // One id per captured binding, not per occurrence.
+        if !ok {
+            return None;
+        }
+        // One id per captured binding, not per occurrence, followed through
+        // the closures it captures; one budget unit per binding visited.
         let mut ids = v.outer_ids;
         ids.sort_unstable();
         ids.dedup();
-        ok.then_some(ids)
+        let mut seen: HashSet<BindingId> = ids.iter().copied().collect();
+        let mut i = 0;
+        while i < ids.len() {
+            if !charge(&mut self.budget, 1) {
+                return None;
+            }
+            if let Some(set) = self.bindings[ids[i]].captures.clone() {
+                for &c in set.iter() {
+                    if seen.insert(c) {
+                        ids.push(c);
+                    }
+                }
+            }
+            i += 1;
+        }
+        Some(ids)
     }
 
     /// Port of the Go resolver's `paramValueUse`, decision for decision.
@@ -3476,9 +3495,19 @@ impl<'a> Resolver<'a> {
                                 }
                                 crate::edges::routes::join(&pb.prefix, &seg)
                             };
+                            // The callback's router: a child placed where its
+                            // parent is; middleware applied inside it covers
+                            // the child and its descendants only.
+                            let child = pb.origin.map(|parent| {
+                                let c = self.new_origin(pb.framework, false, false);
+                                let o = &mut self.origins[c];
+                                o.mounts = 1;
+                                o.mount_parent = Some(parent);
+                                c
+                            });
                             let mut b = Binding::known(
                                 prefix,
-                                pb.origin,
+                                child,
                                 pb.framework,
                                 true,
                                 "",

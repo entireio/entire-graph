@@ -36,3 +36,7 @@ A variable copied from a constant (`p := initial`) is not followed as a
 route path, as in the Go fallback: such a route is no longer emitted. A
 function or method with a router parameter that is used as a value (aliased,
 passed or stored) leaves its parameter routes out.
+
+A route registered in a closure is lost when its middleware variable is later
+assigned a stripping helper, even if the closure runs only before that
+assignment.
