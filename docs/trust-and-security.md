@@ -388,6 +388,9 @@ middle or end of a name, as in `token_über`, `dbMotDePasseProd` or
 `user_비밀번호`. Matching uses Unicode NFKC normalization, ignores case and
 recognizes separators, camel case and acronyms. This also covers decomposed
 accents and compatibility forms. The matcher normalizes only its copy of the name.
+In Han, kana and Hangul compounds, a noun can have a prefix or suffix
+without a separator, as in `数据库密码`, `新しいパスワード` and `사용자비밀번호`.
+Longer metadata phrases such as `数据库密码长度` keep their values readable.
 The English suffix rules still cover names such as `dbpassword` and
 `clientsecret` even without a word boundary.
 
@@ -396,13 +399,27 @@ the binding. In a JavaScript or TypeScript destructuring default, the
 property name and the local name both count. For example, in
 `{contraseña: local = …, token_type: kind = …}`, the first default is
 masked and the second stays readable unless its value has a credential shape.
+For a default object or array, the member key or position identifies which
+value is bound. A `password` field does not hide a sibling `region`.
 
-Names such as `token_type`, `password_length`, `secret_rotation_days` and
-`secret_santa_list` describe other things. Their values stay readable unless
-the value itself has a credential's shape or the name includes another
-credential word. Bare `auth`, `tokens` and `keys` also stay readable. Qualified
-plurals such as `auth_tokens` still count as credentials. Both engines also
-check the [shared redaction cases](../internal/redact/testdata/secret-cases.json).
+Names such as `token_type`, `password_length`, `secret_rotation_days`,
+`secret_santa_list`, `token_endpoint`, `password_reset_url`, `secret_name`,
+`secret_arn`, `password_file` and `api_key_header` describe metadata.
+Their values stay readable unless the value itself has a credential's
+shape or the name includes another credential word. Bare `auth`, `tokens`
+and `keys` also stay readable. Qualified plurals such as `auth_tokens` still
+count as credentials. Both engines also
+check the [same name cases](../internal/redact/testdata/credential-name-cases.json)
+and [binding cases](../internal/redact/testdata/secret-cases.json).
+
+The Rust engine uses parsed defaults for signatures. In explicit Go rollback
+mode, the host applies the quoted-source scanner to displayed signatures.
+For a multiline header with a line comment the scanner needs the original
+line breaks to see the binding. It uses the parsed header range before
+whitespace folding, then applies the masked display after matching. The
+rollback parser, resolution and symbol identity use the original signature.
+The two paths share name and value rules but can differ on syntax that the
+source scanner cannot recognize.
 
 - **Symbol records.** A Python, JavaScript, TypeScript, Kotlin or PHP default argument that
   holds a string, and a top-level HCL setting (`.tf`, `.tfvars`, `.hcl`), show

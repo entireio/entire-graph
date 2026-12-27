@@ -934,20 +934,24 @@ type rollbackHeader struct {
 
 type rollbackHeaders map[rollbackHeader]string
 
-func (headers *rollbackHeaders) capture(language, path, source string, entities []Entity, old bool) {
-	var marker string
+// Keep capture and display in step. Only these languages expose string
+// defaults or settings in rollback signatures.
+func rollbackDefaultLanguage(language string) bool {
 	switch language {
-	case "Python":
-		marker = "#"
-	case "JavaScript", "TypeScript", "HCL":
-		marker = "//"
-	default:
+	case "Python", "JavaScript", "TypeScript", "Kotlin", "PHP", "HCL":
+		return true
+	}
+	return false
+}
+
+func (headers *rollbackHeaders) capture(language, path, source string, entities []Entity, old bool) {
+	if !rollbackDefaultLanguage(language) {
 		return
 	}
 	var decoded bool
 	for i := range entities {
 		e := &entities[i]
-		comment := strings.Contains(e.Signature, marker) || language == "HCL" && strings.Contains(e.Signature, "#")
+		comment := strings.Contains(e.Signature, "//") || strings.Contains(e.Signature, "#")
 		if !comment || !strings.Contains(e.Signature, "=") {
 			continue
 		}
@@ -987,11 +991,8 @@ func (headers rollbackHeaders) display(language, path, signature string, line in
 	if masked, ok := headers[rollbackHeader{path, signature, line, old}]; ok {
 		return masked
 	}
-	switch language {
-	case "Python", "JavaScript", "TypeScript", "Kotlin", "PHP", "HCL":
-		if strings.Contains(signature, "=") {
-			signature, _ = redact.SourceIn(path, signature)
-		}
+	if rollbackDefaultLanguage(language) && strings.Contains(signature, "=") {
+		signature, _ = redact.SourceIn(path, signature)
 	}
 	return signature
 }

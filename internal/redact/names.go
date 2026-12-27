@@ -106,11 +106,19 @@ func nameWords(name string) []string {
 	start := 0
 	for i, r := range chars {
 		letter := unicode.IsLetter(r) || unicode.IsMark(r)
-		if i > start && (!letter || nameBoundary(chars, i)) {
+		// Han, kana and Hangul compounds often have no separators. Feed
+		// these characters to the same bounded longest-phrase lookup, so
+		// 数据库密码 matches 密码 but 数据库密码长度 keeps its metadata rule.
+		unsegmented := letter && (r >= 0x3040 && r <= 0x30ff ||
+			r >= 0x3400 && r <= 0x9fff || r >= 0xac00 && r <= 0xd7a3)
+		if i > start && (!letter || unsegmented || nameBoundary(chars, i)) {
 			words = append(words, string(chars[start:i]))
 			start = i
 		}
-		if !letter {
+		if unsegmented {
+			words = append(words, string(r))
+		}
+		if !letter || unsegmented {
 			start = i + 1
 		}
 	}

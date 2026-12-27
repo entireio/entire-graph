@@ -209,6 +209,8 @@ type commentSyntax struct {
 	// interpolations (JavaScript, TypeScript); elsewhere (Go raw strings,
 	// shell) a backtick string ends at the next backtick.
 	templates bool
+	// A TypeScript binding can have a type between the pattern and '='.
+	typed bool
 }
 
 func commentSyntaxFor(path string) commentSyntax {
@@ -227,11 +229,13 @@ func commentSyntaxFor(path string) commentSyntax {
 		// PHP's # also opens an attribute (#[Attr(...)]), so its # is
 		// told apart by shape and does not count as a comment for the
 		// call-site scanner, as before.
-		return commentSyntax{hash: true, slashes: true, guess: true}
+		return commentSyntax{hash: true, slashes: true, guess: true, inline: true}
+	case "kt", "kts":
+		return commentSyntax{slashes: true, inline: true}
 	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte":
-		return commentSyntax{slashes: true, inline: true, templates: true}
-	case "go", "java", "kt",
-		"kts", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
+		return commentSyntax{slashes: true, inline: true, templates: true,
+			typed: ext == "ts" || ext == "tsx" || ext == "mts" || ext == "cts"}
+	case "go", "java", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
 		"groovy", "gradle", "proto", "sol", "zig", "fs", "fsx":
 		return commentSyntax{slashes: true}
 	}
@@ -327,18 +331,11 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 				continue
 			}
 		}
-		// An inline comment can split a bare token. Its whole extent was
-		// already checked for value shapes, even across the comment. Track
-		// operators in the tail without rescanning it for each /*...*/.
-		if i < checkedThrough {
-			state.track(i, i+1)
-			continue
-		}
 		// A regular-expression literal holding a quote (pattern = /"/) is
 		// scanned on its own, so its quote does not pair with a later
 		// string's, while a credential inside it (/password="…"/) is still
 		// masked. A '/' misread as a regex costs only that isolation.
-		closing, end := regexLiteralEnd(text, i)
+		closing, end := regexLiteralEnd(text, i, state.beforeTrivia(i))
 		*steps += min(i, 64) + min(len(text)-i, 256) // regexLiteralEnd's window
 		if end > i {
 			if masked, bodyChanged, _ := scan(text[i+1:closing], commentSyntaxFor(""), steps); bodyChanged {
@@ -349,6 +346,13 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 				changed = true
 			}
 			i = end - 1
+			continue
+		}
+		// Splitting a bare token already checked the whole token for
+		// credential shapes. Still recognize comments and regexes above:
+		// in x/**/=/"/ the quote belongs to the regex, not the next string.
+		if i < checkedThrough {
+			state.track(i, i+1)
 			continue
 		}
 		// Outside a literal: a quoted window can open mid-string, and config
@@ -367,13 +371,10 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 				i = to - 1
 				continue
 			}
-			// A bare token may include the start of a comment right
-			// after an identifier. Leave that comment to the outer scan.
 			if comments.inline {
 				for j := i + 1; j < end; j++ {
 					*steps++
-					if comments.hash && text[j] == '#' || comments.slashes &&
-						(strings.HasPrefix(text[j:], "/*") || strings.HasPrefix(text[j:], "//") && text[j-1] != ':') {
+					if comments.tokenBreak(text, j) {
 						checkedThrough, end = end, j
 						break
 					}
@@ -475,6 +476,19 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 	}
 	out.WriteString(text[start:])
 	return out.String(), true, spans
+}
+
+// At a bare-token boundary the outer scanner must see inline comments
+// and compact JS regexes. Leave URL scheme separators in the token.
+func (syntax commentSyntax) tokenBreak(text string, i int) bool {
+	if text[i] != '/' || !syntax.slashes {
+		return text[i] == '#' && syntax.hash
+	}
+	if strings.HasPrefix(text[i:], "//") {
+		return text[i-1] != ':'
+	}
+	return strings.HasPrefix(text[i:], "/*") ||
+		syntax.templates && strings.IndexByte(regexPrefix, text[i-1]) >= 0
 }
 
 // tokenEnd returns the end of the bare token starting at i, or i when i
@@ -703,6 +717,7 @@ type scanState struct {
 	openers    []bracketOpener
 	stack      []int
 	overflow   int
+	pending    jsInitializer
 	// markers indexes, once per text, the lines that could close a heredoc
 	// (a lone identifier) by that identifier, as ascending line offsets.
 	markers map[string][]int
@@ -724,6 +739,13 @@ func (state *scanState) noteComment(start, end int) {
 		end++
 	}
 	state.commentEnd = end
+	// Leading comments belong to the gap before a pattern member.
+	if len(state.stack) > 0 {
+		m := state.openers[state.stack[len(state.stack)-1]].js
+		if m != nil && m.from > 0 && m.from >= state.commentStart {
+			m.from = end
+		}
+	}
 }
 
 func (state *scanState) beforeTrivia(pos int) int {
@@ -764,6 +786,145 @@ const maxBracketDepth = 256
 type bracketOpener struct {
 	pos, parent int
 	named       int8 // 0 unknown, 1 yes, -1 no
+	js          *jsMember
+}
+
+// JS object patterns bind by key and array patterns by position. Only retain
+// members leading to a credential-named local. A nil child denotes the
+// local itself. Non-nil children describe a nested pattern.
+type jsSlot struct {
+	key   string
+	index int
+}
+
+type jsPattern map[jsSlot]jsPattern
+
+type jsMember struct {
+	from         int
+	slot         jsSlot
+	names, bound jsPattern
+}
+
+func (m *jsMember) record(child jsPattern) {
+	if m == nil || m.from == 0 || m.slot == (jsSlot{}) {
+		return
+	}
+	if m.names == nil {
+		m.names = make(jsPattern)
+	}
+	m.names[m.slot] = child
+}
+
+// A closed pattern can be followed by a type annotation in TypeScript.
+// Only the matching '=' and the immediately following literal can consume it.
+type jsInitializer struct {
+	names           jsPattern
+	end, depth      int
+	typed, assigned bool
+}
+
+func (state *scanState) follows(end, pos int) bool {
+	pos = state.beforeTrivia(pos)
+	if pos < end {
+		return false
+	}
+	*state.steps += pos - end
+	return strings.TrimSpace(state.text[end:pos]) == ""
+}
+
+// Use the scanner's existing bracket and literal boundaries, so a comma in
+// a comment, string or nested call never changes a destructuring position.
+func (state *scanState) patternSlot(k int) {
+	if !state.syntax.templates || !state.syntax.inline || state.overflow > 0 {
+		return
+	}
+	p, depth, c := &state.pending, len(state.stack), state.text[k]
+	if p.names != nil && depth == p.depth {
+		switch {
+		case c == ':' && state.syntax.typed && !p.assigned && state.follows(p.end, k):
+			p.typed = true
+		case c == '=' && !p.assigned && (p.typed || state.follows(p.end, k)):
+			p.assigned, p.end = true, k+1
+		default:
+			p.names = nil
+		}
+	}
+	if depth == 0 {
+		return
+	}
+	o := &state.openers[state.stack[len(state.stack)-1]]
+	var parent *jsMember
+	if o.parent >= 0 {
+		parent = state.openers[o.parent].js
+	}
+	m := o.js
+	switch {
+	case c == '[' || c == '{':
+		m = &jsMember{from: k + 1}
+		o.js = m
+		if c == '[' {
+			m.slot.index = 1
+		}
+		if parent != nil {
+			m.bound = parent.bound[parent.slot]
+		}
+		if p.names != nil && p.assigned && p.depth == depth-1 {
+			if state.follows(p.end, k) {
+				m.bound = p.names
+			}
+			p.names = nil
+		}
+	case m == nil:
+		return
+	case c == ':':
+		if state.text[o.pos] != '{' || m.from == 0 || m.slot.key != "" {
+			return
+		}
+		end := state.beforeTrivia(k)
+		if end <= m.from {
+			return
+		}
+		*state.steps += end - m.from
+		key := propertyPrefix(strings.TrimSpace(state.text[m.from:end]))
+		if len(key) >= 2 && (key[0] == '"' || key[0] == '\'') && key[0] == key[len(key)-1] {
+			key = key[1 : len(key)-1]
+		}
+		m.slot.key, m.from = key, k+1
+	default:
+		if m.from > 0 && m.slot != (jsSlot{}) {
+			end := state.beforeTrivia(k)
+			if end > m.from {
+				*state.steps += end - m.from
+				name := strings.TrimSpace(state.text[m.from:end])
+				if name == trailingIdentifier(name) && SecretName(name) {
+					m.record(nil)
+				}
+			}
+		}
+		switch c {
+		case '=', ';':
+			m.from = 0
+			return
+		case ']', '}':
+			if m.names != nil {
+				parent.record(m.names)
+			}
+			if p.names == nil || !p.typed || p.assigned {
+				*p = jsInitializer{names: m.names, end: k + 1, depth: depth - 1}
+			}
+			o.js = nil
+			return
+		case ',':
+			m.from = k + 1
+			m.slot.key = ""
+			if m.slot.index > 0 {
+				m.slot.index++
+			}
+		}
+	}
+	if child, found := m.bound[m.slot]; found && child == nil {
+		state.startCarry(len(state.stack))
+	}
 }
 
 // track records the brackets in text[from:to], which Source passed outside
@@ -783,10 +944,14 @@ func (state *scanState) track(from, to int) {
 			}
 			state.openers = append(state.openers, bracketOpener{pos: k, parent: parent})
 			state.stack = append(state.stack, len(state.openers)-1)
+			if state.text[k] != '(' {
+				state.patternSlot(k)
+			}
 		case ')', ']', '}':
 			if state.overflow > 0 {
 				state.overflow--
 			} else if len(state.stack) > 0 {
+				state.patternSlot(k)
 				state.stack = state.stack[:len(state.stack)-1]
 			}
 			if len(state.stack) < state.carryDepth {
@@ -794,6 +959,7 @@ func (state *scanState) track(from, to int) {
 			}
 		case ',', ';':
 			state.endCarry(len(state.stack))
+			state.patternSlot(k)
 		case '|', '?':
 			// A fallback after a credential read, composite or not:
 			// process.env.DB_PASSWORD || ["…"], env["API_TOKEN"] ?? {…}.
@@ -816,6 +982,7 @@ func (state *scanState) track(from, to int) {
 			if state.bindsCredential(k) {
 				state.startCarry(len(state.stack))
 			}
+			state.patternSlot(k)
 		}
 	}
 }
@@ -1930,7 +2097,9 @@ func (state *scanState) commentBody(syntax commentSyntax, i int) int {
 	}
 	switch {
 	case syntax.hash && text[i] == '#':
-		if syntax.guess && i+1 < len(text) && (isAlnum(text[i+1]) || text[i+1] == '_' || text[i+1] == '$' || text[i+1] == '[') {
+		// PHP allows #note without whitespace, but #[ opens an attribute.
+		if syntax.guess && i+1 < len(text) && (text[i+1] == '[' ||
+			!syntax.inline && (isAlnum(text[i+1]) || text[i+1] == '_' || text[i+1] == '$')) {
 			return i
 		}
 		return i + 1
@@ -1968,6 +2137,8 @@ func (state *scanState) lineOpensTriple(i int) bool {
 	return state.parityOdd
 }
 
+const regexPrefix = "=([,:!&|?{};"
+
 // regexLiteralEnd returns the index of the closing '/' of a JavaScript-style
 // regular expression literal that opens at i and holds a quote, and the index
 // just past its flags, or i, i. A '/' opens one
@@ -1976,7 +2147,7 @@ func (state *scanState) lineOpensTriple(i int) bool {
 // unescaped '/' outside a character class on the same line, within 256 bytes;
 // a body with no quote is left to the ordinary scan, so a path such as
 // key: /usr/bin is unaffected.
-func regexLiteralEnd(text string, i int) (closing, end int) {
+func regexLiteralEnd(text string, i, prefixEnd int) (closing, end int) {
 	if text[i] != '/' || i+1 >= len(text) || text[i+1] == '/' || text[i+1] == '*' {
 		return i, i
 	}
@@ -1985,8 +2156,8 @@ func regexLiteralEnd(text string, i int) (closing, end int) {
 	if after := strings.TrimLeft(text[i+1:min(len(text), i+66)], " \t"); after == "" || after[0] == ',' || after[0] == ')' {
 		return i, i
 	}
-	before := strings.TrimRight(text[max(0, i-64):i], " \t")
-	if before != "" && !strings.HasSuffix(before, "\n") && strings.IndexByte("=([,:!&|?{};", before[len(before)-1]) < 0 {
+	before := strings.TrimRight(text[max(0, prefixEnd-64):prefixEnd], " \t")
+	if before != "" && !strings.HasSuffix(before, "\n") && strings.IndexByte(regexPrefix, before[len(before)-1]) < 0 {
 		return i, i
 	}
 	quoted, class := false, false

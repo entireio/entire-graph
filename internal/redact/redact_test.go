@@ -154,6 +154,24 @@ func TestCommentedCredentialBindings(t *testing.T) {
 		{"app.js", "function f({[\"NAME\"]: local = 'VALUE'}) {}"},
 		{"app.js", "function f({NAME: {inner: local = 'VALUE'} = {}}) {}"},
 		{"app.ts", "function f({\"NAME\" /* note */: local = 'VALUE'}: Opt) {}"},
+		{"app.js", "function f(x/**/=/\"/, NAME=\"VALUE\", mode=\"west\") {}"},
+		{"app.js", "function f(x=/**//\"/, NAME=\"VALUE\", mode=\"west\") {}"},
+		{"app.js", "function f(x=/\"/, NAME=\"VALUE\", mode=\"west\") {}"},
+		{"app.ts", "function f(x/*a*/=/*b*//[']/g, NAME='VALUE', mode='west') {}"},
+		{"app.js", "function f({NAME, region} = {region: 'west', NAME: 'VALUE'}) {}"},
+		{"app.js", "function f({source: NAME, region} = {region: 'west', source: 'VALUE'}) {}"},
+		{"app.ts", "function f({source: NAME, region}: Options = {region: 'west', source: 'VALUE'}) {}"},
+		{"app.ts", "function f([NAME, mode]: [string, string] = ['VALUE', 'west']) {}"},
+		{"app.js", "function f({source: NAME} /* a */ = /* b */ {source: 'VALUE'}) {}"},
+		{"app.js", "function f([NAME, region] = ['VALUE', 'west']) {}"},
+		{"app.js", "function f([, /* , */ NAME, region] = ['first', 'VALUE', 'west']) {}"},
+		{"app.js", "function f({cfg: [mode, NAME]} = {cfg: ['west', 'VALUE']}) {}"},
+		{"app.kt", "fun f(NAME: String // note\n = \"VALUE\", mode: String = \"west\") {}"},
+		{"app.kt", "fun f(NAME: String = // note\n \"VALUE\", mode: String = \"west\") {}"},
+		{"app.kt", "fun f(NAME: String//note\n = \"VALUE\", mode: String = \"west\") {}"},
+		{"app.php", "function f($NAME // note\n = 'VALUE', $mode='west') {}"},
+		{"app.php", "function f($NAME = // note\n 'VALUE', $mode='west') {}"},
+		{"app.php", "function f($NAME#note\n = 'VALUE', $mode='west') {}"},
 		{"app.tf", "NAME /* note */ = \"VALUE\""},
 		{"app.tf", "settings = { NAME/* note */=\"VALUE\" }"},
 		{"app.tf", "settings = { \"NAME\" /* note */ : \"VALUE\" }"},
@@ -208,24 +226,35 @@ func TestMultilingualNames(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{
-		"token_über", "DBPasswordBackup", "apiKeyNew", "userContraseñaNueva", "monMotDePasseActuel",
-		"meinKennwortNeu", "minhaSenhaAtual", "mioGettoneNuovo", "новыйПарольСайта",
-		"user密码New", "userパスワードProd", "user비밀번호Old", "ｔｏｋｅｎ", "ﾊﾟｽﾜｰﾄﾞ",
-		"token_type_password", "password_length_token_backup", "password_santa",
-		"dbpassword", "ｄｂｐａｓｓｗｏｒｄ", "dbpasswor\u0301d", "clientsecret", "myauthTokens", "APPAPIKEYS", "svcpass_word", "dbtoken",
-	} {
+	raw, err := os.ReadFile(filepath.Join("testdata", "credential-name-cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct{ Masked, Raw, Readable []string }
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases.Masked) == 0 || len(cases.Raw) == 0 || len(cases.Readable) == 0 {
+		t.Fatal("empty name case table")
+	}
+	for _, name := range cases.Masked {
+		for _, form := range []norm.Form{norm.NFC, norm.NFD, norm.NFKC, norm.NFKD} {
+			if !SecretName(form.String(name)) || !SecretLine("export "+form.String(name)+"="+password) {
+				t.Errorf("missed %q in normalization form %d", name, form)
+			}
+		}
+	}
+	// Legacy ASCII folding also applies to the spelling before composition.
+	for _, name := range cases.Raw {
 		if !SecretName(name) {
 			t.Errorf("missed %q", name)
 		}
 	}
-	for _, name := range []string{
-		"token_type", "passwordLength", "secret_santa_list", "dbSecretRotationDays",
-		"secretariat", "tokenizer", "tokenizeInput", "contraseñal", "passwordless",
-		"Jetonisation", "парольный", "accessKeyLength", "tokenTypeName", "max_tokens",
-	} {
-		if SecretName(name) {
-			t.Errorf("masked %q", name)
+	for _, name := range cases.Readable {
+		for _, form := range []norm.Form{norm.NFC, norm.NFD, norm.NFKC, norm.NFKD} {
+			if SecretName(form.String(name)) {
+				t.Errorf("masked %q in normalization form %d", name, form)
+			}
 		}
 	}
 	for _, name := range []string{"contraseña", "пароль", "令牌", "パスワード", "토큰"} {

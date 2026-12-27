@@ -492,6 +492,8 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 		"パスワード", "トークン", "비밀번호", "토큰",
 		"userContraseñaActual", "token_über", "dbMotDePasseProd", "мойТокенСервера",
 		"old_contrasen\u0303a", "old_ハ\u309aスワート\u3099", "old_비밀번호",
+		"数据库密码", "管理员密码", "数据库令牌备用", "新しいパスワード", "管理者トークン更新",
+		"사용자비밀번호", "새토큰값", "datenbankPasswort", "token_endpoint_password",
 		"dbpassword", "clientsecret", "dbapikeys", "myauthTokens",
 	}
 	// Twenty readable controls per writing system, in every source language.
@@ -508,6 +510,9 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 	if len(ordinary) != 100 {
 		t.Fatal("missing control names")
 	}
+	ordinary = append(ordinary, "secret_name", "secret_arn", "token_url", "token_endpoint",
+		"password_file", "password_reset_url", "api_key_header", "数据库密码长度",
+		"新しいパスワード長", "사용자비밀번호길이")
 	repo := t.TempDir()
 	git(t, repo, "init", "-q")
 	git(t, repo, "config", "user.name", "Redaction Test")
@@ -577,6 +582,13 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 		{"quoted.js", "fixtureQuotedJs", "visibleQuoted", "function NAME({\"пароль\" /* note */: local = VALUE, display: label = CONTROL}) {}\n"},
 		{"nested.ts", "fixtureNestedTs", "visibleNested", "function NAME({password: {inner: local = VALUE} = {}, mode: kind = CONTROL}: Options) {}\n"},
 		{"computed.js", "fixtureComputedJs", "visibleComputed", "function NAME({[\"密码\"]: local = VALUE, [\"token_type\"]: kind = CONTROL}) {}\n"},
+		{"object.js", "fixtureObjectJs", "visibleRegion", "function NAME({password, region} = {region: CONTROL, password: VALUE}) {}\n"},
+		{"renamed.js", "fixtureRenamedJs", "visibleRenamed", "function NAME({source: contraseña, region} = {region: CONTROL, source: VALUE}) {}\n"},
+		{"array.ts", "fixtureArrayTs", "visibleArray", "function NAME([пароль, mode]: [string, string] = [VALUE, CONTROL]) {}\n"},
+		{"regex.js", "fixtureRegexJs", "visibleRegex", "function NAME(x/**/=/\"/, contraseña=VALUE, mode=CONTROL) {}\n"},
+		{"line.kt", "fixtureLineKt", "visibleKt", "fun NAME(пароль: String // note\n = VALUE, mode: String = CONTROL) {}\n"},
+		{"line.php", "fixtureLinePhp", "visiblePhp", "<?php\nfunction NAME($пароль // note\n = VALUE, $mode=CONTROL) {}\n"},
+		{"hash.php", "fixtureHashPhp", "visibleHash", "<?php\nfunction NAME($пароль#note\n = VALUE, $mode=CONTROL) {}\n"},
 		{"attribute.tf", "fixtureTf_contraseña", "visibleAttribute", "NAME /* note */ = VALUE\nSIBLING /* note */ = CONTROL\n"},
 		{"comment.tf", "fixtureCommentTf", "visibleTf", "NAME = { 密码 /* note */ = VALUE }\nSIBLING = { token_type /* note */ = CONTROL }\n"},
 		{"quoted.tf", "fixtureQuotedTf", "visibleKey", "NAME = { \"비밀번호\" /* note */ = VALUE }\nSIBLING = { \"password_length\" /* note */ = CONTROL }\n"},
@@ -649,28 +661,59 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 				defs := run(append(args, targets...)...)
 				require("def "+format, defs, targets)
 				require("def controls "+format, defs, quotedControls)
-				// Text prints only its first two ordinary excerpts. A locator
-				// without source cannot demonstrate that a value was masked.
-				// Query pairs against one warm index to exercise that rendering
-				// path for every binding. JSON returns all snippets in one call.
-				query := func(terms string, k int) string {
-					return run("query", "--head", "--profile", "full", "--format", format, "--cache-dir", cache,
-						"--query", terms, "--top-k", fmt.Sprint(k), "--max-context-bytes", "0")
-				}
+				// Query every target through the CLI in both formats. Text normally
+				// prints only two excerpts, so also render every pair below.
+				k := len(targets) * 2
+				answer := run("query", "--head", "--profile", "full", "--format", format, "--cache-dir", cache,
+					"--query", "fixture", "--top-k", fmt.Sprint(k), "--max-context-bytes", "0")
 				var excerpts strings.Builder
 				if format == "text" {
+					require("query text", answer, targets)
+					if strings.Count(answer, redact.Marker) < 2 {
+						t.Fatal("text query omitted the leading masked excerpts")
+					}
+					// Use a single unrendered search and one source reader. Running
+					// the entire Git-backed command for every pair exceeded the
+					// Windows test deadline. Keep the production masking and text
+					// renderer in the loop, including the per-pair mask assertion.
+					response, err := sem.SearchRepository(t.Context(), repo, "redaction-test", "fixture", sem.SearchOptions{
+						Profile: sem.ProfileFull, TopK: k, CacheDir: cache,
+					})
+					if err != nil {
+						t.Fatalf("fixture search failed (%T)", err)
+					}
+					read, closeRead := openSearchSourceReader(t.Context(), response, false)
+					defer closeRead()
+					byName := make(map[string]sem.SearchResult)
+					for _, result := range response.Results {
+						byName[result.SymbolName] = result
+					}
 					for start := 0; start < len(targets); start += 2 {
 						pair := targets[start:min(start+2, len(targets))]
-						text := query(strings.Join(pair, " "), len(pair))
-						require("query text "+pair[0], text, pair)
-						if want := min(2, len(definitions)-start); want > 0 && strings.Count(text, redact.Marker) < want {
+						page := response
+						page.Results = nil
+						for _, target := range pair {
+							result, ok := byName[target]
+							if !ok {
+								t.Fatalf("fixture search omitted %s", target)
+							}
+							page.Results = append(page.Results, result)
+						}
+						page = redactSearchResponse(redactSearchWindows(page, read))
+						var text strings.Builder
+						if err := writeSearchResponse(&text, page, "text", 0); err != nil {
+							t.Fatalf("rendering fixture pair failed (%T)", err)
+						}
+						check("query text pair", text.String())
+						require("query text "+pair[0], text.String(), pair)
+						if want := min(2, len(definitions)-start); want > 0 && strings.Count(text.String(), redact.Marker) < want {
 							t.Fatalf("query text omitted a masked excerpt at fixture %d", start+1)
 						}
-						excerpts.WriteString(text)
+						excerpts.WriteString(text.String())
 					}
 				} else {
 					var response sem.SearchResponse
-					if err := json.Unmarshal([]byte(query("fixture", len(targets)*2)), &response); err != nil {
+					if err := json.Unmarshal([]byte(answer), &response); err != nil {
 						t.Fatal("invalid JSON query response")
 					}
 					for _, result := range response.Results {
