@@ -139,6 +139,8 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
+	"literal using an outer local beside a nested parameter of the same name":               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"literal using an outer local before a later local of the same name":                    "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"literal using a stripping package variable stored into a field":                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"literal using a stripping package variable of another name stored into a field":        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"local shadowing a harmless function stored into a field":                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -4297,6 +4299,116 @@ func (s *S) routes(r *chi.Mux) {
 func other(m *http.ServeMux) http.Handler { return http.StripPrefix("/b", m) }
 `,
 			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "literal using an outer local beside a nested parameter of the same name",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func (s *S) init() {
+	mw := stripAPI
+	s.strip = func(n http.Handler) http.Handler {
+		_ = func(mw int) {}
+		return mw(n)
+	}
+}
+`,
+		},
+		{
+			name: "literal using an outer local before a later local of the same name",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func (s *S) init() {
+	mw := stripAPI
+	s.strip = func(n http.Handler) http.Handler {
+		x := mw(n)
+		mw := 1
+		_ = mw
+		return x
+	}
+}
+`,
+		},
+		{
+			name: "nested literal using its outer literal's parameter beside stripping code",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func (s *S) init() {
+	s.strip = func(next http.Handler) http.Handler {
+		f := func() http.Handler { return next }
+		return f()
+	}
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "known receiver with its own same-name method keeps another type's route",
+			content: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {}
+type A struct{}
+type B struct{}
+func (A) reg(m *http.ServeMux) { m.HandleFunc("/keep", h) }
+func (B) reg(x http.Handler) {}
+func main() {
+	m := http.NewServeMux()
+	A{}.reg(m)
+	http.ListenAndServe(":1", m)
+	other := http.NewServeMux()
+	B{}.reg(other)
+	http.ListenAndServe(":2", http.StripPrefix("/api", other))
+}
+`,
+			want: []string{"/keep -> h"},
+		},
+		{
+			name: "unknown receiver with a same-name method reaches every method of that name",
+			content: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {}
+type A struct{}
+type B struct{}
+func (A) reg(m *http.ServeMux) { m.HandleFunc("/keep", h) }
+func (B) reg(x http.Handler) {}
+func main() {
+	m := http.NewServeMux()
+	A{}.reg(m)
+	http.ListenAndServe(":1", m)
+	other := http.NewServeMux()
+	x.reg(other)
+	http.ListenAndServe(":2", http.StripPrefix("/api", other))
+}
+`,
 		},
 	}, nil)
 }

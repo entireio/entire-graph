@@ -1808,6 +1808,8 @@ struct Resolver<'a> {
     param_origins: HashMap<(&'a str, &'a str, usize), OriginId>,
     /// Functions with router parameters referenced other than as a call.
     param_value_use: HashSet<&'a str>,
+    /// Every method declared in the file, by receiver type and name.
+    declared_methods: HashSet<(&'a str, &'a str)>,
     /// Declared types of package variables, for closures that capture them.
     pkg_var_types: HashMap<&'a str, &'a str>,
     /// Fields whose writes may give them a stripping middleware
@@ -2611,53 +2613,55 @@ impl<'a> Resolver<'a> {
         true
     }
 
-    /// Whether a function literal mentions nothing but names it declares
-    /// itself (its parameters, nested parameters, locals), imported packages
-    /// and Go's predeclared names: only then is a non-stripping literal
-    /// directly non-stripping. One unit per node.
+    /// Whether a function literal mentions nothing but names declared inside
+    /// it and in scope at each use (its parameters, an enclosing nested
+    /// literal's parameters, earlier locals), imported packages and Go's
+    /// predeclared names: only then is a non-stripping literal directly
+    /// non-stripping. One unit per node.
     fn literal_is_closed(&mut self, lit: Node) -> Option<bool> {
-        let mut own: HashSet<&'a str> = HashSet::new();
-        if let Some(params) = lit.field(b"parameters") {
-            for p in params
-                .children()
-                .into_iter()
-                .filter(|c| is_param_decl(c.ty()))
-            {
-                own.extend(param_names(p, self.src));
+        // Names used in the literal with no declaration in scope inside it
+        // at the point of use: the scoped walk binds parameters, `:=`,
+        // `var`, range and type-switch names in source order.
+        struct Free<'a> {
+            src: &'a str,
+            inner: Vec<HashSet<&'a str>>,
+            names: Vec<&'a str>,
+        }
+        impl<'a> ScopeVisitor<'a> for Free<'a> {
+            fn push_scope(&mut self) {
+                self.inner.push(HashSet::new());
+            }
+            fn pop_scope(&mut self) {
+                self.inner.pop();
+            }
+            fn bind(&mut self, name: &'a str, _: Option<Node>, _: &'a str) {
+                if let Some(top) = self.inner.last_mut() {
+                    top.insert(name);
+                }
+            }
+            fn visit(&mut self, n: Node, _: &mut usize) -> bool {
+                if n.ty() == b"identifier" {
+                    let name = &self.src[n.start()..n.end()];
+                    if !self.inner.iter().any(|s| s.contains(name)) {
+                        self.names.push(name);
+                    }
+                }
+                true
             }
         }
-        // Names the literal declares inside itself (nested parameters,
-        // `:=`, `var`, range) are its own too.
-        let mut stack = lit.field(b"body").into_iter().collect::<Vec<_>>();
-        let mut idents: Vec<Node> = Vec::new();
-        while let Some(n) = stack.pop() {
+        let mut v = Free {
+            src: self.src,
+            inner: Vec::new(),
+            names: Vec::new(),
+        };
+        if !walk_scoped(lit, self.src, &mut v, &mut self.budget) {
+            return None;
+        }
+        for name in v.names {
             if !charge(&mut self.budget, 1) {
                 return None;
             }
-            match n.ty() {
-                b"identifier" => {
-                    idents.push(n);
-                    continue;
-                }
-                b"parameter_declaration" | b"variadic_parameter_declaration" => {
-                    own.extend(param_names(n, self.src));
-                }
-                b"var_spec" => own.extend(spec_names(n, self.src)),
-                b"short_var_declaration" | b"range_clause" => {
-                    for l in n.field(b"left").map(list_items).unwrap_or_default() {
-                        let l = unparen(l);
-                        if l.ty() == b"identifier" {
-                            own.insert(self.text(l));
-                        }
-                    }
-                }
-                _ => {}
-            }
-            stack.extend(n.children());
-        }
-        for n in idents {
-            let name = self.text(n);
-            if !own.contains(name) && !self.imports.contains_key(name) && !is_go_builtin(name) {
+            if !self.imports.contains_key(name) && !is_go_builtin(name) {
                 return Some(false);
             }
         }
@@ -4140,7 +4144,10 @@ impl<'a> Resolver<'a> {
                     // method of this name of its own (a promoted method),
                     // may reach any method of that name: its arguments are
                     // stored once, under the shared "*" receiver, as in Go.
-                    let own = !known_ty.is_empty() && targets.iter().any(|&(t, _)| t == known_ty);
+                    // A known type that declares the method itself, router
+                    // parameter or not, reaches only that method.
+                    let own =
+                        !known_ty.is_empty() && self.declared_methods.contains(&(known_ty, method));
                     let mut slots: Vec<usize> = targets
                         .iter()
                         .filter(|&&(t, _)| !own || t == known_ty)
@@ -4663,6 +4670,7 @@ pub(super) fn go(
         pending_callbacks: Vec::new(),
         param_origins: HashMap::new(),
         param_value_use: HashSet::new(),
+        declared_methods: HashSet::new(),
         pkg_var_types: HashMap::new(),
         strip_fields: HashSet::new(),
         undeclared_origins: HashMap::new(),
@@ -4705,6 +4713,9 @@ pub(super) fn go(
             continue;
         };
         let fname = r.text(name_n);
+        if is_method && !recv_ty.is_empty() {
+            r.declared_methods.insert((recv_ty, fname));
+        }
         let mut slot = 0usize;
         for p in params
             .children()
