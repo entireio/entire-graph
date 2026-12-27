@@ -35,6 +35,7 @@ pub(crate) mod desktop_bridge;
 pub(crate) use csharp_paths::{path_key, same_name, same_path, spellings, UsingKind, UsingLevel};
 pub(crate) mod csharp_patterns;
 pub(crate) mod field_types;
+pub(crate) mod http_routes;
 pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;

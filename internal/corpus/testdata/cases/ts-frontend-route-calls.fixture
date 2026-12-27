@@ -1,0 +1,31 @@
+fixture-archive v1
+file "server/app.ts" 471
+import express from "express";
+const app = express();
+function listUsers(req, res) { res.json([]); }
+function createUser(req, res) { res.json({}); }
+function getUser(req, res) { res.json({}); }
+function getItem(req, res) { res.json({}); }
+function latestItem(req, res) { res.json({}); }
+app.get("/api/users", listUsers);
+app.post("/api/users", createUser);
+app.get("/api/users/:id", getUser);
+app.get("/api/items/:id", getItem);
+app.get("/api/items/latest", latestItem);
+
+file "web/client.ts" 765
+import axios from "axios";
+import { API } from "./config";
+const BILLING = "https://billing.internal/api";
+export async function loadUsers() { return fetch("/api/users"); }
+export async function addUser(u) { return fetch(`${API}/users`, { method: "POST", body: JSON.stringify(u) }); }
+export async function loadUser(id) { return fetch(`${API}/users/${id}`); }
+export async function loadUserByAxios(id) { return axios.get("/api/users/" + id); }
+export async function removeUser(id) { return fetch(`/api/users/${id}`, { method: "DELETE" }); }
+export async function latest() { return fetch("/api/items/latest"); }
+export async function billingUsers() { return fetch(`${BILLING}/users`); }
+export async function pairUser(a, b) { return fetch(`/api/users/${a}-${b}`); }
+
+file "web/config.ts" 27
+export const API = "/api";
+
