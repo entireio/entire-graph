@@ -30,6 +30,11 @@ candidates. Each result carries a `signals` array naming why it ranked (for
 example `path`, `body`, `symbol-name`, `graph:callers`, `complete-symbol`), so
 a surprising hit can be audited instead of trusted.
 
+Each parsed function or method is one lexical document. Query words can
+match in different parts of its name, attached comment and body. A long
+function still contributes one score when only a short region around the
+best matching line fits in the result.
+
 Generated files carry the `generated-prior` signal and are placed in the
 `docs-and-fixtures` section rather than the primary ranking, unless the query
 asks for generated code (for example `generated`, `codegen` or `bundle`).

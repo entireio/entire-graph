@@ -4156,12 +4156,27 @@ func candidatesForFile(q searchQuery, filePath, language string, lines []string,
 		if start == 0 {
 			continue
 		}
-		searchStart := precedingDocumentationStart(lines, start, options.ContextLines)
+		callable := symbol.ID != "" && searchEnclosableSymbolKind(symbol.Kind)
+		searchStart := start
+		if callable {
+			// A blank line separates a detached comment from the declaration.
+			// ContextLines limits displayed context, not the words we score.
+			for searchStart > 1 && searchLineIsComment(lines[searchStart-2]) {
+				searchStart--
+			}
+		} else {
+			searchStart = precedingDocumentationStart(lines, start, options.ContextLines)
+		}
 		for line := searchStart; line <= end; line++ {
 			covered[line] = true
 		}
-		if end-searchStart+1 <= options.MaxRegionLines {
-			if candidate, ok := makeSearchCandidate(q, filePath, language, lines, searchStart, end, symbol, options.MaxSnippetLines); ok {
+		if callable || end-searchStart+1 <= options.MaxRegionLines {
+			// Count a callable once, then bound its display around the best
+			// line. Splitting first loses terms and pays the name per window.
+			snippetLines := minInt(options.MaxSnippetLines, options.MaxRegionLines)
+			if candidate, ok := makeSearchCandidate(q, filePath, language, lines, searchStart, end, symbol, snippetLines); ok {
+				r := &candidate.result
+				r.StartLine, r.EndLine = focusedSnippetRegion(searchStart, end, r.FocusLine, options.MaxRegionLines)
 				out = append(out, candidate)
 			}
 			continue
