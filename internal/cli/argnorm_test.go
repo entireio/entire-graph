@@ -184,6 +184,7 @@ func TestValueFlagTakingAFlagFailsBeforeWork(t *testing.T) {
 		{"cache", "prune", "--cache-dir", cache, "--older-than=", "--dry-run"},
 		{"index", "--repo", work, "--report", "--force"},
 		{"symbols", "--repo", work, "--output", "--no-cache"},
+		{"diff", "--repo", work, "--base", "--output=" + filepath.Join(work, "x"), "--head", "HEAD"},
 		{"def", "--symbol", "--repo", "."},
 		{"neighbors", "--symbol", "--repo", "."},
 		{"impact", "--symbol", "--repo", "."},

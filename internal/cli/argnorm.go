@@ -69,6 +69,8 @@ var (
 	// that starts with a command word.
 	freeTextValueFlags = []string{"--query", "--task", "--verify-prefix", "--verify-prefix-status"}
 	// nonEmptyValueFlags name a path or a duration, which an empty value cannot be.
+	// check-imports --from and --forbid-import are paths too, but --from names a
+	// symbol on other commands; check-imports refuses an empty value of either itself.
 	nonEmptyValueFlags = []string{
 		"--repo", "--cache-dir", "--output", "--report", "--ignore-file", "--include-file", "--nested-repo",
 		"--query-file", "--task-file", "--input-file", "--input", "--in", "--file", "--path",

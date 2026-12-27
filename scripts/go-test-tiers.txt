@@ -45,6 +45,7 @@ local      internal/cli/agentguide_commands_integration_test.go
 local      internal/cli/agentguide_test.go
 local      internal/cli/answer_disclosure_test.go
 local      internal/cli/apex_test.go
+local      internal/cli/argnorm_test.go
 robustness internal/cli/blocked_output_cancel_test.go
 local      internal/cli/brain_seam_contract_test.go
 cache      internal/cli/cache_command_test.go
