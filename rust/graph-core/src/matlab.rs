@@ -109,6 +109,25 @@ fn closer(text: &str) -> bool {
     )
 }
 
+// Whether a closer may close the block: `end` closes any, a named closer
+// only its own kind.
+fn closes(text: &str, block: Option<Block>) -> bool {
+    match (text, block) {
+        ("end", _) | (_, None) => true,
+        ("endfunction", Some(Block::Function(_))) | ("endclassdef", Some(Block::Class(_))) => true,
+        (
+            "endmethods" | "endproperties" | "endevents" | "endenumeration",
+            Some(Block::Members(_)),
+        ) => true,
+        (
+            "endif" | "endfor" | "endparfor" | "endwhile" | "endswitch" | "end_try_catch"
+            | "endspmd" | "end_unwind_protect",
+            Some(Block::Other),
+        ) => true,
+        _ => false,
+    }
+}
+
 // `arguments` alone on its line, or with attributes `arguments (Repeating)`,
 // opens a block of argument declarations that closes with `end`.
 fn arguments_block(ts: &[Token], i: usize) -> bool {
@@ -353,10 +372,16 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                 depth += 1;
                 brackets.push(text.as_bytes()[0]);
             }
+            // A closer of another kind, `helper(1]`, leaves the file
+            // unbalanced: the reader cannot tell where the group ends.
             ")" | "]" | "}" => {
-                balanced &= depth > 0;
+                let opener = match text {
+                    ")" => b'(',
+                    "]" => b'[',
+                    _ => b'{',
+                };
+                balanced &= brackets.pop() == Some(opener);
                 depth = depth.saturating_sub(1);
-                brackets.pop();
             }
             _ => {}
         }
@@ -895,7 +920,16 @@ pub(crate) fn scan(src: &str) -> Scan {
                 }
             }
             if closer(t.text) {
-                match stack.pop() {
+                let block = stack.pop();
+                if !closes(t.text, block) {
+                    out.error.get_or_insert_with(|| {
+                        (
+                            "E_PARSE_ERROR",
+                            format!("{} at line {} closes another kind of block", t.text, t.line),
+                        )
+                    });
+                }
+                match block {
                     Some(Block::Function(f)) => out.defs[f].end = t.line,
                     Some(Block::Class(c)) => out.defs[c].end = t.line,
                     Some(_) => {}
@@ -1225,6 +1259,9 @@ fn class_header(ts: &[Token], at: usize) -> (Def, Vec<(Vec<String>, usize)>, usi
         if !path.is_empty() {
             parents.push((path, line));
         }
+        // A parent listed again adds nothing: each is read once.
+        let mut seen = HashSet::new();
+        parents.retain(|(path, _)| seen.insert(path.clone()));
     }
     let line = ts[at].line;
     (
@@ -1291,9 +1328,11 @@ fn statement(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
             let mut k = i + 1;
             while k < close {
                 if ts[k].ident() && !ts[k - 1].is(".") {
-                    let whole = postfix_end(ts, k + 1) == k + 1;
-                    out.assign(func, ts[k].text, whole);
-                    k = postfix_end(ts, k + 1);
+                    let after = postfix_end(ts, k + 1);
+                    out.assign(func, ts[k].text, after == k + 1);
+                    // Indices on the left are reads, `[a(indexer()), b] = ...`.
+                    expression(ts, k + 1, after, func, out);
+                    k = after;
                 } else {
                     k += 1;
                 }
@@ -1725,6 +1764,8 @@ struct Project<'a> {
     definers: HashMap<String, Vec<Option<(usize, usize)>>>,
     uncertain_classes: Vec<(usize, usize)>,
     overrides: RefCell<HashMap<((usize, usize), String), bool>>,
+    // By class and name, what `method` answered.
+    found_methods: RefCell<HashMap<((usize, usize), String), Result<Option<(usize, usize)>, ()>>>,
     ancestries: RefCell<HashMap<(usize, usize), Rc<(HashSet<(usize, usize)>, bool)>>>,
 }
 
@@ -1745,6 +1786,7 @@ impl<'a> Project<'a> {
             definers: HashMap::new(),
             uncertain_classes: Vec::new(),
             overrides: RefCell::default(),
+            found_methods: RefCell::default(),
             ancestries: RefCell::default(),
             units: Vec::new(),
         };
@@ -1969,7 +2011,13 @@ impl<'a> Project<'a> {
     // The method a class or its read ancestors define. Err when a parent
     // that is not read could define it, or two parents both do.
     fn method(&self, class: (usize, usize), name: &str) -> Result<Option<(usize, usize)>, ()> {
-        self.inherited(class, name, &mut HashSet::new(), 0)
+        let key = (class, name.to_owned());
+        if let Some(&known) = self.found_methods.borrow().get(&key) {
+            return known;
+        }
+        let found = self.inherited(class, name, &mut HashSet::new(), 0);
+        self.found_methods.borrow_mut().insert(key, found);
+        found
     }
 
     // Each class is searched once, so a lattice of parents costs one visit

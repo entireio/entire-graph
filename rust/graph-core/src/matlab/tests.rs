@@ -1263,3 +1263,58 @@ fn an_anonymous_parameter_in_a_condition_is_no_call() {
         "{got:?}"
     );
 }
+
+#[test]
+fn a_closer_of_another_kind_leaves_the_file_unbound() {
+    // `helper(1]` closes `(` with `]`: declarations stay, nothing binds.
+    let a = "function a()\nhelper(1];\nend\nfunction helper(x)\nend\n";
+    let (inv, failures) = inventory(&[("a.m", a)]);
+    assert!(!failures.is_empty(), "no parse failure reported");
+    let syms: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| s.qualified_name.clone())
+        .collect();
+    assert!(syms.contains(&"helper".to_owned()), "{syms:?}");
+    let mut calls = 0;
+    resolve(&inv, &mut |e| calls += usize::from(e.kind == "CALLS"));
+    assert_eq!(calls, 0);
+    // A named closer of another block kind is also a parse failure.
+    let b = "function b()\nif true\n  helper(1);\nendfunction\nend\nfunction helper(x)\nend\n";
+    let (_, failures) = inventory(&[("b.m", b)]);
+    assert!(!failures.is_empty(), "no parse failure reported");
+}
+
+#[test]
+fn indices_on_the_left_of_a_list_assignment_are_read() {
+    let a = "function a(x)\n[q(indexer()), b] = split(x);\nend\nfunction r = indexer()\nr = 1;\nend\nfunction [p, r] = split(v)\np = v; r = v;\nend\n";
+    let got = edges(&[("a.m", a)]);
+    assert!(got.contains(&"a CALLS indexer".to_owned()), "{got:?}");
+    assert!(got.contains(&"a CALLS split".to_owned()), "{got:?}");
+}
+
+#[test]
+fn a_parent_listed_many_times_is_read_once() {
+    let n = 200_000;
+    let parents = vec!["P"; n].join(" & ");
+    let c = format!("classdef C < {parents}\nend\n");
+    let p = "classdef P < handle\n methods (Static)\n  function x()\n  end\n end\nend\n";
+    let mut use_ = String::from("function u()\n");
+    for _ in 0..n {
+        use_.push_str("C.x();\n");
+    }
+    use_.push_str("end\n");
+    let start = std::time::Instant::now();
+    let got = edges(&[("C.m", &c), ("P.m", p), ("u.m", &use_)]);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(
+        got.iter().filter(|e| e.as_str() == "C EXTENDS P").count(),
+        1,
+        "{:?}",
+        &got[..got.len().min(8)]
+    );
+}
