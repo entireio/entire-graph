@@ -1360,3 +1360,53 @@ fn any_lexical_or_structural_doubt_leaves_the_file_unbound() {
         ["a CALLS helper"]
     );
 }
+
+#[test]
+fn a_quote_after_a_value_is_a_transpose_outside_lists_with_a_blank_too() {
+    for (case, line) in [
+        ("name", "y = x ';"),
+        ("number", "y = 2 ';"),
+        ("closing parenthesis", "y = (x) ';"),
+        ("closing bracket", "y = [x] ';"),
+        ("closing brace", "c = {x}; y = c{1} ';"),
+        ("transpose", "y = x' ';"),
+        ("end as an index", "y = x(end');"),
+        ("end as an index with a blank", "y = x(end ');"),
+    ] {
+        let a = format!("function a(x)\n{line}\nhelper(1);\nend\n");
+        assert_eq!(
+            edges(&[("helper.m", HELPER), ("a.m", &a)]),
+            ["a CALLS helper"],
+            "{case}"
+        );
+    }
+    // Inside a list a blank parts elements: `[x 'a']` holds a string.
+    let a = "function a(x)\ny = [x 'a'];\nhelper(1);\nend\n";
+    assert_eq!(
+        edges(&[("helper.m", HELPER), ("a.m", a)]),
+        ["a CALLS helper"]
+    );
+}
+
+#[test]
+fn an_option_name_is_never_a_call_in_any_expression() {
+    let flag = "function r = Flag()\nr = 1;\nend\n";
+    for (case, line) in [
+        ("condition", "if ok(Flag=true)\n  disp(1);\nend"),
+        ("while condition", "while ok(Flag=true), break, end"),
+        ("statement", "ok(Flag=true);"),
+        ("list assignment", "[p, q] = ok(Flag=true);"),
+        ("anonymous body", "f = @() ok(Flag=true);"),
+    ] {
+        let a = format!("function a()\n{line}\nend\n");
+        let got = edges(&[
+            ("Flag.m", flag),
+            ("ok.m", "function r = ok(varargin)\nr = 1;\nend\n"),
+            ("a.m", &a),
+        ]);
+        assert!(
+            !got.iter().any(|e| e.ends_with("CALLS Flag")),
+            "{case}: {got:?}"
+        );
+    }
+}

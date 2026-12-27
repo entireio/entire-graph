@@ -1060,11 +1060,32 @@ workspace. A
 function that calls `eval`, `evalin`, `evalc`, `assignin`, `feval`, `load`
 or `import` binds nothing, since any name in it may then be a variable or an
 imported function. Names in strings and comments (`%`, `#`, `%{ ... %}`)
-are text. Blocks or brackets that do not balance, closed and unclosed functions in one
-file included, are reported as a parse failure; a double-quoted string that
-ends elsewhere when a backslash escapes the quote after it (as one dialect
-reads it) leaves code and text apart uncertain. Either way the file keeps
-the declarations read, binds no call and answers no method lookup. The legacy Go engine keeps
+are text. A file the reader is unsure of reports one `E_PARSE_ERROR` that
+names the reason, keeps the declarations read, binds no call and answers no
+method lookup. The reasons, in the words of that error:
+
+- string does not close on its line (either quoting);
+- double-quoted string ends at different places as dialects read it (a
+  backslash before the quote escapes it in one dialect);
+- string or continuation in command text ends where the reader cannot tell;
+- block comment does not close (`%{` without its `%}`);
+- closing bracket does not match an opening one (`helper(1]`, or `)` with
+  no opener);
+- opening bracket does not close;
+- continuation ends the file (`...` on the last line);
+- continuation after a statement's first name hides whether it is a command;
+- shell escape or negation cannot be told apart (`!` opening a statement);
+- character no rule reads (such as `$`, a backtick or a form feed in code);
+- MATLAB blocks do not balance (closed and unclosed functions in one file
+  included), unmatched end, a named closer that closes another kind of block
+  (`endfunction` for an `if`), a function that is not closed by end, or a
+  block open at function;
+- MATLAB blocks nest deeper than 128 levels (deeper declarations are not
+  read).
+
+A quote after a value is a transpose, outside `[]` and `{}` also after a
+blank (`x '`); inside them a blank parts elements, so `[x 'a']` holds a
+string. The legacy Go engine keeps
 MATLAB inventory-only.
 
 ## Zig nested types and qualified calls

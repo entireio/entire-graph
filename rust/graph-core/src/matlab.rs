@@ -325,10 +325,13 @@ fn lex(src: &str) -> (Vec<Token<'_>>, Option<&'static str>) {
         let prev = out.last();
         let after_dot = prev.is_some_and(|t| t.kind == Kind::Punct && t.text == ".");
         // A quote right after a value is the transpose operator.
+        // A quote after a value is the transpose operator; outside `[]` and
+        // `{}` also after a blank, `x '`, where a blank parts no elements.
+        let in_list = brackets.last().is_some_and(|&c| c != b'(');
         let transpose = c == b'\''
-            && !space
+            && (!space || !in_list)
             && prev.is_some_and(|t| {
-                (t.kind == Kind::Ident && !keyword(t.text))
+                (t.kind == Kind::Ident && (!keyword(t.text) || (t.text == "end" && t.depth > 0)))
                     || matches!(t.kind, Kind::Number | Kind::Str)
                     || matches!(t.text, ")" | "]" | "}" | "'" | ".'")
             });
@@ -1067,14 +1070,20 @@ pub(crate) fn scan(src: &str) -> Scan {
                 continue;
             }
         }
-        // A condition, `if any(cellfun(@(x) x(1), xs))`, reads like an
-        // expression: anonymous parameters are variables.
-        if t.is("@") && ts.get(i + 1).is_some_and(|p| p.is("(")) {
-            i = anonymous_parameters(&ts, i, skip_statement(&ts, i), func, &mut out);
-            continue;
-        }
-        if t.ident() && !keyword(t.text) && !after_dot {
-            i = reference(&ts, i, func, &mut out);
+        // A condition, `if any(cellfun(@(x) x(1), xs))` or
+        // `if ok(Flag=true)`, is an expression like any other: the one
+        // walk reads its anonymous parameters and options.
+        if (t.ident() && !keyword(t.text) && !after_dot)
+            || (t.is("@") && ts.get(i + 1).is_some_and(|p| p.is("(")))
+        {
+            // The condition ends at the statement's end or at a keyword
+            // that starts another, `if x else hold on`.
+            let end = (i + 1..skip_statement(&ts, i))
+                .find(|&k| {
+                    ts[k].ident() && ts[k].depth == 0 && keyword(ts[k].text) && !ts[k - 1].is(".")
+                })
+                .unwrap_or_else(|| skip_statement(&ts, i));
+            i = expression(&ts, i, end, func, &mut out);
             continue;
         }
         if t.is("[") && at_start {
