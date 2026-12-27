@@ -1,0 +1,3 @@
+An extensionless Zsh script uses dot to load a quoted sibling and call its helper
++ IMPORTS file:main -> file:lib.zsh import_resolved
++ file:main -> Zsh:lib.zsh:function:helper import_resolved

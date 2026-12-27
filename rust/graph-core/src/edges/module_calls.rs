@@ -44,7 +44,7 @@ impl Modules<'_> {
                 }
             }
             "Dart" if !spec.contains(':') => relative(spec),
-            "Bash" => relative(spec).or_else(|| local(&clean("", spec))),
+            "Bash" | "Zsh" => relative(spec).or_else(|| local(&clean("", spec))),
             // Path literals keep their dots. Luau's file resolver also
             // handles its extension precedence and directory initializers.
             "Lua" if spec.starts_with("./") || spec.starts_with("../") => self
@@ -194,6 +194,8 @@ impl Modules<'_> {
             return false;
         };
         site.trusted
+            // BASH_SOURCE is not a source of directory evidence in Zsh.
+            && (f.language != "Zsh" || site.zero)
             && (site.guard.iter()).all(|(i, need)| self.leaves((f, sourced), *i, need, seen, depth))
     }
 
@@ -328,6 +330,10 @@ impl Modules<'_> {
         let Some(sites) = &f.module_sites else {
             return Cow::Borrowed(source);
         };
+        // Leave Zsh scripts without imports to the ordinary shell call pass.
+        if f.language == "Zsh" && sites.imports.is_empty() {
+            return Cow::Borrowed(source);
+        }
         let mut masked = None;
         let lang = f.language.as_str();
         let mut owners = f
@@ -426,7 +432,7 @@ impl Modules<'_> {
                                     .is_none_or(|import| local.scope.start > import.scope.start))
                     })
                 });
-            let member = if lang == "Bash" {
+            let member = if matches!(lang, "Bash" | "Zsh") {
                 name.as_str()
             } else {
                 name.rsplit('.').next().unwrap()
@@ -491,7 +497,7 @@ impl Modules<'_> {
                         selected.extend(candidates.filter(|s| s.file_path == self.path(target)));
                     }
                 }
-                "Bash" | "Dart" => {
+                "Bash" | "Zsh" | "Dart" => {
                     let expected = if alias.is_some() { rest } else { name };
                     if lang == "Dart" && expected.starts_with('_') {
                         continue;
@@ -594,7 +600,7 @@ impl Modules<'_> {
                 // These spans were consumed before the generic pass. Dart
                 // keeps comments between the selector and its arguments.
                 let token = positions.and_then(|output| {
-                    let start = if lang == "Bash" {
+                    let start = if matches!(lang, "Bash" | "Zsh") {
                         let quoted = matches!(source.as_bytes().get(at), Some(b'\'' | b'"'));
                         Some(at + usize::from(quoted))
                     } else if rest.is_empty() {
@@ -861,6 +867,71 @@ mod tests {
             serde_json::to_string(&cached).unwrap()
         );
         (inv, edges)
+    }
+
+    #[test]
+    fn sourced_shell_functions_prefer_the_sibling_in_both_shells() {
+        for (language, ext) in [("Bash", "sh"), ("Zsh", "zsh")] {
+            let local = format!("bin/lib.{ext}");
+            let other = format!("lib.{ext}");
+            for command in ["source", "."] {
+                let source = format!("run() {{ {command} './{other}'; ping; }}\n");
+                for full in [false, true] {
+                    let (inv, edges) = fixture(
+                        language,
+                        full,
+                        &[
+                            ("bin/main", &source),
+                            (&local, "ping() { true; }\n"),
+                            (&other, "ping() { false; }\n"),
+                        ],
+                    );
+                    let [caller, sibling, decoy] = inv.files.as_slice() else {
+                        unreachable!()
+                    };
+                    for (kind, from, to) in [
+                        ("IMPORTS", &caller.id, &sibling.id),
+                        ("CALLS", &caller.symbols[0].id, &sibling.symbols[0].id),
+                    ] {
+                        assert!(
+                            edges.iter().any(|e| e.kind == kind
+                                && e.from_id == *from
+                                && e.to_id == *to
+                                && e.resolution == "import_resolved"
+                                && e.confidence == 0.9),
+                            "{language} {source} {edges:#?}"
+                        );
+                    }
+                    assert!(!edges.iter().any(|e| {
+                        e.to_id == decoy.id || e.kind == "CALLS" && e.to_id == decoy.symbols[0].id
+                    }));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zsh_source_requires_a_static_unshadowed_command() {
+        for source in [
+            "# source ./lib.zsh\necho '. ./lib.zsh'\n",
+            "source \"$file\"\n. \"$dir/lib.zsh\"\n",
+            "source \"$(dirname \"${BASH_SOURCE[0]}\")/lib.zsh\"\n",
+            "source() { echo ignored; }\nsource ./lib.zsh\n",
+            "alias source=echo\nsource ./lib.zsh\n",
+            "./lib.zsh\nbash lib.zsh\n",
+        ] {
+            let (_, edges) = fixture(
+                "Zsh",
+                true,
+                &[("main.zsh", source), ("lib.zsh", "ping() { true; }\n")],
+            );
+            assert!(
+                !edges
+                    .iter()
+                    .any(|e| e.kind == "IMPORTS" || e.resolution == "import_resolved"),
+                "{source} {edges:#?}"
+            );
+        }
     }
 
     #[test]

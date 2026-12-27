@@ -15,7 +15,7 @@ pub(crate) struct Sites {
     pub calls: Vec<Call>,
     pub locals: HashMap<String, Vec<Local>>,
     pub clauses: HashMap<usize, std::ops::RangeInclusive<usize>>,
-    // The own-directory analysis of a Bash file.
+    // The own-directory analysis of a shell script.
     pub shell: Option<Shell>,
 }
 
@@ -65,6 +65,7 @@ pub(super) fn literal(s: &str) -> Option<&str> {
 pub(super) fn masked(lang: Language, src: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     match lang {
         Language::Bash => mask::bash(src).into(),
+        Language::Zsh => mask::zsh(src).into(),
         Language::Dart => mask::dart(src).into(),
         _ => src.into(),
     }
@@ -83,7 +84,12 @@ pub(super) fn parse_text(lang: Language, src: &[u8]) -> std::borrow::Cow<'_, [u8
 fn supported(lang: Language) -> bool {
     matches!(
         lang,
-        Language::Bash | Language::Dart | Language::Elixir | Language::Lua | Language::Perl
+        Language::Bash
+            | Language::Zsh
+            | Language::Dart
+            | Language::Elixir
+            | Language::Lua
+            | Language::Perl
     )
 }
 
@@ -154,7 +160,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
     let mut sites = Sites::default();
     let mut lua_loaders = Vec::new();
-    let analysis = (lang == Bash).then(|| bash_scopes::analyze(root, src));
+    let shell = matches!(lang, Bash | Zsh);
+    let analysis = shell.then(|| bash_scopes::analyze(root, src));
     // A static path: a literal word, or one under the script's own
     // directory, spelled as the source spells it.
     let path = |node: Node| {
@@ -195,7 +202,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 branch_end = child.start();
             }
             let body = matches!((lang, child.ty()), (Lua, b"function_body"))
-                || lang == Bash
+                || shell
                     && n.ty() == b"function_definition"
                     && n.field(b"body")
                         .is_some_and(|body| body.start() == child.start());
@@ -566,12 +573,15 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     );
                 }
             }
-            (Bash, b"command") => {
+            (Bash | Zsh, b"command") => {
                 let Some(cmd) = n.field(b"name") else {
                     continue;
                 };
                 let arg = n.field(b"argument").and_then(|a| path(a).map(|s| (a, s)));
                 let Some(name) = literal(text(cmd)) else {
+                    if lang == Zsh {
+                        continue;
+                    }
                     // `"$here/b.sh"` runs a script under the script's own
                     // directory. Any other computed command stays unknown.
                     if let Some((spec, base)) = path(cmd) {
@@ -592,6 +602,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                             }
                         }
                     }
+                    // Only Bash also resolves commands to executable scripts.
+                    _ if lang == Zsh => call(name.into(), cmd.start()..cmd.end(), false),
                     _ if bash_scopes::interpreter(name).is_some() => {
                         // Keep the `python3` call so a shell function of that
                         // name still resolves; `bash` and `sh` never had one.

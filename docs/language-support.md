@@ -635,10 +635,15 @@ and browser-side script tags in Astro are outside this analysis.
 
 ## Shell scripts
 
+In Bash and Zsh, `source` and `.` create an `IMPORTS` edge to a script in
+the same language. A literal path resolves beside the calling script first,
+then from the repository root. For example, after `source ./lib.zsh` or
+`. "./lib.zsh"`, a call to a function defined in that file resolves through
+the import. Both edges have resolution `import_resolved` and confidence
+`0.9`. This also works in an extensionless script with a Zsh shebang.
+
 In Bash, a command that names a script file (`./b.sh`, `bash b.sh`) is a
-`CALLS` edge from the caller to that file, and `source` or `.` of a file is an
-`IMPORTS` edge through which its functions resolve. A literal path resolves
-beside the calling script, then from the repository root.
+`CALLS` edge from the caller to that file.
 
 A path built from the script's own directory resolves beside the script and
 nowhere else: `"$(dirname "$0")/b.sh"`, or `"$here/b.sh"` and
