@@ -1,7 +1,7 @@
 //! Resolve HDL references only against HDL definitions. Reuse the token view
 //! on both fresh and cached symbols so an overlay sees the same call sites.
 use super::*;
-use crate::syntax::verilog::{identifier, instance_list, tokens, Token};
+use crate::syntax::verilog::{identifier, instance_list, interface_declaration, tokens, Token};
 
 // Members do not introduce lexical scopes. Calls in port defaults,
 // parameter overrides and connections still belong to the design unit.
@@ -21,6 +21,8 @@ enum Import<'a> {
     Explicit(&'a str),
     Wildcard(&'a str),
     Include(&'a str),
+    DataType(&'a str),
+    UnknownWildcard,
 }
 
 #[derive(Clone, Copy)]
@@ -160,10 +162,59 @@ impl<'a> Index<'a> {
         }
     }
 }
+
+// Only the outer declarator names the type. Skip packed dimensions, struct
+// fields, enum members and expressions using the lexer's paired delimiters.
+fn typedef_name<'a>(ts: &[Token<'a>], mut i: usize) -> Option<&'a str> {
+    let mut name = None;
+    i += 1;
+    while let Some(t) = ts.get(i) {
+        if t.text == ";" {
+            return name;
+        }
+        if identifier(t.text) {
+            name = Some(t.text);
+        }
+        i = t.after;
+    }
+    None
+}
+
+// Typedefs in a package or included file can shadow a design unit. A
+// declaration inside a nested class, task or function is not exported.
+fn exported_types<'a>(file: &'a File, package: Option<&Symbol>) -> HashSet<&'a str> {
+    let (start, end, owner) = package.map_or((0, file.content.len(), ""), |p| {
+        (p.source_start_byte, p.source_end_byte, p.id.as_str())
+    });
+    let Some(src) = file.content.get(start..end) else {
+        return HashSet::new();
+    };
+    let mut children = declarations(file)
+        .filter(|s| s.container_id == owner)
+        .peekable();
+    let (ts, _) = tokens(src);
+    let mut names = HashSet::new();
+    for (i, t) in ts.iter().enumerate().filter(|(_, t)| t.text == "typedef") {
+        let offset = start + t.start;
+        while children.next_if(|s| s.source_end_byte <= offset).is_some() {}
+        if children
+            .peek()
+            .is_some_and(|s| s.source_start_byte <= offset)
+        {
+            continue;
+        }
+        if let Some(name) = typedef_name(&ts, i) {
+            names.insert(name);
+        }
+    }
+    names
+}
+
 struct Index<'a> {
     files: HashMap<&'a str, &'a File>,
     names: ByName<'a>,
     parents: HashMap<&'a str, &'a str>,
+    exported_types: HashMap<&'a str, HashSet<&'a str>>,
 }
 
 impl<'a> Index<'a> {
@@ -287,10 +338,11 @@ impl<'a> Index<'a> {
         let (ty, _) = port.signature_types.as_deref()?;
         // A package item shadows a design unit, even when the imported
         // typedef itself has no symbol or its package is unresolved.
-        if scopes
-            .iter()
-            .any(|s| s.imports.contains_key(&Import::Explicit(ty)))
-        {
+        if scopes.iter().any(|s| {
+            s.imports.contains_key(&Import::Explicit(ty))
+                || s.imports.contains_key(&Import::DataType(ty))
+                || s.imports.contains_key(&Import::UnknownWildcard)
+        }) {
             return None;
         }
         let target = self.design_unit(ty).filter(|s| s.kind == "interface")?;
@@ -314,7 +366,18 @@ impl<'a> Index<'a> {
         })
     }
 
-    fn scan(&self, file: &'a File, full: bool, emit: &mut dyn FnMut(Relation)) {
+    fn bind_types(&mut self, scope: &mut Scope<'a>, file: &'a File, package: Option<&'a Symbol>) {
+        let id = package.map_or(file.id.as_str(), |p| p.id.as_str());
+        let names = self
+            .exported_types
+            .entry(id)
+            .or_insert_with(|| exported_types(file, package));
+        for &name in names.iter() {
+            scope.bind(Import::DataType(name), None);
+        }
+    }
+
+    fn scan(&mut self, file: &'a File, full: bool, emit: &mut dyn FnMut(Relation)) {
         let (ts, _) = tokens(&file.content);
         let word = |i: usize| ts.get(i).map_or("", |t| t.text);
         let mut bindings = self.instances(file, &ts);
@@ -330,6 +393,8 @@ impl<'a> Index<'a> {
                     && s.signature_types.is_some()
             })
             .peekable();
+        let mut aliases = HashMap::<(&str, &str), Vec<&Symbol>>::new();
+        let check_types = ports.peek().is_some();
         let mut header = false;
         let mut default_end = 0;
         let mut case_label = false;
@@ -360,8 +425,33 @@ impl<'a> Index<'a> {
             // Use the imports visible at the declaration, including imports
             // between the module name and the port list.
             while let Some(port) = ports.next_if(|p| p.source_start_byte <= token.start) {
-                if let Some(edge) = self.interface_port(file, port, &scopes) {
+                if let Some((_, signal)) = port
+                    .signature_types
+                    .as_deref()
+                    .filter(|(_, s)| !s.is_empty())
+                {
+                    aliases
+                        .entry((&port.container_id, signal))
+                        .or_default()
+                        .push(port);
+                } else if let Some(edge) = self.interface_port(file, port, &scopes) {
                     emit(edge);
+                }
+            }
+            // .External(internal) is owned at its header position but its
+            // interface type is visible only at the body declaration.
+            if !aliases.is_empty() {
+                if let (Some(owner), Some(signals)) = (owners.last(), interface_declaration(&ts, i))
+                {
+                    for signal in signals {
+                        if let Some(group) = aliases.remove(&(owner.id.as_str(), signal)) {
+                            for port in group {
+                                if let Some(edge) = self.interface_port(file, port, &scopes) {
+                                    emit(edge);
+                                }
+                            }
+                        }
+                    }
                 }
             }
             // Prototypes have no body symbol to enter. Only default values
@@ -431,9 +521,17 @@ impl<'a> Index<'a> {
                 }
                 _ => {}
             }
+            if check_types && name == "typedef" {
+                if let Some(ty) = typedef_name(&ts, i - 1) {
+                    scope.bind(Import::DataType(ty), None);
+                }
+            }
             if name == "`include" {
                 if let Some(f) = self.include(file, next) {
                     scope.bind(Import::Include(&f.path), None);
+                    if check_types {
+                        self.bind_types(scope, f, None);
+                    }
                     edge("IMPORTS", &f.id, "file", "Verilog include resolved by path");
                 }
                 continue;
@@ -446,7 +544,14 @@ impl<'a> Index<'a> {
                         edge("IMPORTS", &pkg.id, "symbol", "SystemVerilog package import");
                         if item == "*" {
                             scope.bind(Import::Wildcard(&pkg.id), None);
+                            if check_types {
+                                if let Some(&source) = self.files.get(&*pkg.file_path) {
+                                    self.bind_types(scope, source, Some(pkg));
+                                }
+                            }
                         }
+                    } else if check_types && item == "*" {
+                        scope.bind(Import::UnknownWildcard, None);
                     }
                     if identifier(item) {
                         let id = package.map(|pkg| pkg.id.as_str());
@@ -618,6 +723,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         files: HashMap::new(),
         names: HashMap::new(),
         parents: HashMap::new(),
+        exported_types: HashMap::new(),
     };
     for f in files.clone() {
         index.files.insert(&f.path, f);
@@ -651,6 +757,162 @@ mod tests {
         crate::populate(&mut inv);
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
         inv
+    }
+
+    #[test]
+    fn statements_and_declarations_do_not_turn_into_instances() {
+        let mut inv = design(
+            "SystemVerilog",
+            "top.sv",
+            "
+            module Cell; endmodule
+            module Top(input logic ready);
+                task tick(); endtask
+                initial do tick(); while (ready);
+                default disable iff (!ready);
+                covergroup cg(ref int x); endgroup
+                checker check_bit(input bit b); endchecker
+                initial tick();
+                generate case (1) default Cell good(); endcase endgenerate
+            endmodule",
+        );
+        let symbols = &inv.files[0].symbols;
+        let instances: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(instances, ["Top.good"]);
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            let mut builds = Vec::new();
+            resolve(&inv, &mut |r| {
+                assert_eq!(names[&r.from_id], "Top");
+                match r.kind.as_str() {
+                    "CALLS" => calls.push((names[&r.to_id], r.evidence[0].start_line)),
+                    "CONSTRUCTS" => builds.push(names[&r.to_id]),
+                    other => panic!("unexpected edge {other}"),
+                }
+            });
+            assert_eq!(calls, [("Top.tick", 5), ("Top.tick", 9)]);
+            assert_eq!(builds, ["Cell"]);
+        }
+        let v = design(
+            "Verilog",
+            "legacy.v",
+            "
+            module Legacy(input clk);
+                assert property (@(posedge clk) clk);
+                cover sequence (clk);
+                Cell property();
+                Cell sequence();
+            endmodule",
+        );
+        let instances: Vec<_> = v.files[0]
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .map(|s| s.signature.as_str())
+            .collect();
+        assert_eq!(instances, ["Cell property()", "Cell sequence()"]);
+    }
+
+    #[test]
+    fn deferred_header_aliases_belong_to_their_module() {
+        let inv = design(
+            "Verilog",
+            "ports.v",
+            "
+            module named(.A(a), .B(b), .Mirror(a), other);
+                input a; output b; inout other;
+            endmodule
+            module mixed(.Early(i), .Late(o));
+                sub before_ports();
+                function integer n; n = 0; endfunction
+                output o; input i;
+            endmodule",
+        );
+        let symbols = &inv.files[0].symbols;
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (s.id.as_str(), s.qualified_name.as_str()))
+            .collect();
+        let ports: Vec<_> = symbols
+            .iter()
+            .filter(|s| s.kind == "port")
+            .map(|s| (names[&*s.container_id], s.name.as_str()))
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                ("named", "A"),
+                ("named", "B"),
+                ("named", "Mirror"),
+                ("named", "other"),
+                ("mixed", "Early"),
+                ("mixed", "Late"),
+            ]
+        );
+    }
+
+    #[test]
+    fn data_types_and_body_imports_only_shadow_visible_port_types() {
+        let mut inv = Inventory {
+            full: true,
+            files: [
+                ("bus.sv", "interface Bus; logic x; modport sink(input x); endinterface"),
+                ("pkg.sv", "package p; typedef logic [7:0] Bus; endpackage
+                    package q; class Nested; typedef logic Bus; endclass endpackage"),
+                ("unit.sv", "typedef struct packed { int x; } Bus;
+                    module Unit(Bus word); endmodule"),
+                ("data.svh", "typedef logic Bus;"),
+                ("inc.sv", "`include \"data.svh\"\nmodule Included(Bus word); endmodule"),
+                ("top.sv", "module Directions(input Bus a, output Bus b, inout Bus c, ref Bus d); endmodule
+                    module Local(x); typedef logic Bus; Bus x; endmodule
+                    module Wild import p::*; (Bus value); endmodule
+                    module Unknown import missing::*; (Bus value); endmodule
+                    module Aliases(.X(x), .Y(y)); import p::Bus; Bus x, y; endmodule
+                    module Plain(x); import p::Bus; Bus x; endmodule
+                    module Real(.Source(x), .Other(y), .Mirror(x)); Bus.sink x, y; endmodule
+                    module Nested import q::*; (Bus visible); endmodule
+                    module Earlier(Bus visible); import p::Bus; endmodule"),
+            ].into_iter().map(|(path, src)| File {
+                id: path.into(), path: path.into(), language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(), ..Default::default()
+            }).collect(),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols: Vec<_> = inv.files.iter().flat_map(|f| &f.symbols).collect();
+        assert_eq!(symbols.iter().filter(|s| s.kind == "port").count(), 17);
+        let names: HashMap<_, _> = symbols
+            .iter()
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let mut links = Vec::new();
+        resolve(&inv, &mut |r| {
+            if r.kind == "USES_TYPE" {
+                assert_eq!(names[&r.to_id], "Bus");
+                links.push(names[&r.from_id]);
+            }
+        });
+        links.sort();
+        assert_eq!(
+            links,
+            [
+                "Earlier.visible",
+                "Nested.visible",
+                "Real.Mirror",
+                "Real.Other",
+                "Real.Source"
+            ]
+        );
     }
 
     #[test]

@@ -731,8 +731,9 @@ interface it instantiates. For `adder32 u_add (...);` inside `top`, the
 instance is `top.u_add` and `impact --symbol adder32` lists `top`.
 In the full profile, a SystemVerilog port declared as `data_bus source` or
 `data_bus.sink source` has a `USES_TYPE` edge to the `data_bus` interface.
-Port attributes do not change the binding. An explicitly imported type
-shadows a same-named interface.
+Port attributes do not change the binding. A direction keyword marks a
+data port. A visible typedef or explicit import shadows a same-named
+interface, including at the body declaration of a named non-ANSI port.
 Missing or ambiguous definitions leave the member visible without a binding.
 
 `IMPORTS` links includes to repository files and package imports to packages.

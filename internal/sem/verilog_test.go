@@ -145,6 +145,9 @@ func TestRustVerilogBodyOverlay(t *testing.T) {
 package types; typedef logic [7:0] bus; endpackage
 module packet import types::bus; (input bus value); endmodule
 module board((* keep = "true" *) bus link); chip u_chip(); endmodule
+module aliases(.External(link)); bus link; endmodule
+module hidden(.Data(word)); import types::bus; bus word; endmodule
+module wildcard import types::*; (bus value); endmodule
 `)
 	ancestorTestCommit(t, repo, "board")
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
@@ -162,5 +165,13 @@ module board((* keep = "true" *) bus link); chip u_chip(); endmodule
 	}
 	if hasRelationByLastSegment(snap.Relations, "USES_TYPE", "packet.value", "bus") {
 		t.Fatal("cached port bound an imported data type to an unrelated interface")
+	}
+	if !hasRelationByLastSegment(snap.Relations, "USES_TYPE", "aliases.External", "bus") {
+		t.Fatal("cached alias lost its interface binding")
+	}
+	for _, port := range []string{"hidden.Data", "wildcard.value"} {
+		if hasRelationByLastSegment(snap.Relations, "USES_TYPE", port, "bus") {
+			t.Fatalf("cached port %s ignored its visible typedef", port)
+		}
 	}
 }

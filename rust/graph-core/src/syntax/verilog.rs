@@ -151,14 +151,11 @@ fn after_attributes(ts: &[Token<'_>], mut i: usize, end: usize) -> usize {
     i
 }
 
-// Only a simple type or a named interface with a modport is a candidate.
-// The repository index must still identify a unique interface declaration.
-fn port_type<'a>(mut prefix: &[Token<'a>]) -> Option<&'a str> {
-    if prefix.first().is_some_and(|t| direction(t.text)) {
-        prefix = &prefix[1..];
-    }
+// Interface ports have no direction keyword. In "input Bus value",
+// Bus is a data type even if an interface has the same spelling.
+fn port_type<'a>(prefix: &[Token<'a>]) -> Option<&'a str> {
     match prefix {
-        [ty] if identifier(ty.text) => Some(ty.text),
+        [ty] if identifier(ty.text) && !direction(ty.text) => Some(ty.text),
         [ty, dot, port] if identifier(ty.text) && dot.text == "." && identifier(port.text) => {
             Some(ty.text)
         }
@@ -248,7 +245,12 @@ fn ports<'a>(
                 last,
                 format!("{prefix} {declaration}"),
             );
-            port.signature_types = interface.map(|ty| Box::new((ty.to_owned(), String::new())));
+            // An alias has a header source span, but its type is declared
+            // later in the body. Retain the internal signal for that lookup.
+            port.signature_types = interface.map(|ty| {
+                let signal = if alias.is_some() { id.text } else { "" };
+                Box::new((ty.to_owned(), signal.to_owned()))
+            });
             entities.push(port);
         };
         if in_header {
@@ -289,12 +291,22 @@ pub(crate) fn instance_list(
         return None;
     }
     match word {
+        // Reject the keyword in "default disable iff", not every token
+        // after default. A generate case can omit the colon before a cell.
         "initial" | "always" | "begin" | "end" | "else" | "forever" | "fork" | "join"
-        | "assign" | "generate" | "endgenerate" | "endcase" | "function" | "task" => return None,
+        | "assign" | "generate" | "endgenerate" | "endcase" | "function" | "task" | "disable"
+        | "default" => return None,
+        // Assertions also occur in .v files. Keep ordinary Verilog uses of
+        // property and sequence as module or instance identifiers.
+        "assert" | "assume" | "cover" | "restrict"
+            if matches!(ts.get(ty + 1)?.text, "property" | "sequence") =>
+        {
+            return None
+        }
         // These words are legal identifiers in plain Verilog.
         "always_comb" | "always_ff" | "always_latch" | "final" | "join_any" | "join_none"
         | "return" | "assert" | "assume" | "cover" | "restrict" | "modport" | "property"
-        | "sequence" | "typedef" | "virtual" | "extern"
+        | "sequence" | "typedef" | "virtual" | "extern" | "do" | "covergroup" | "checker"
             if language == "SystemVerilog" =>
         {
             return None
@@ -331,12 +343,12 @@ pub(crate) fn instance_list(
 // Non-ANSI interface declarations have no direction keyword. Require a
 // header name in the declarator position, not a reference in an expression
 // or an ordinary net redeclaration that could precede its direction.
-fn interface_declaration(ts: &[Token<'_>], i: usize, pending: &PendingPorts<'_>) -> bool {
+pub(crate) fn interface_declaration<'a>(ts: &[Token<'a>], i: usize) -> Option<Vec<&'a str>> {
     if i == 0 || ts[i - 1].text != ";" {
-        return false;
+        return None;
     }
     let i = after_attributes(ts, i, ts.len());
-    let Some(ty) = ts.get(i) else { return false };
+    let ty = ts.get(i)?;
     if !identifier(ty.text)
         || matches!(
             ty.text,
@@ -356,26 +368,48 @@ fn interface_declaration(ts: &[Token<'_>], i: usize, pending: &PendingPorts<'_>)
                 | "reg"
                 | "logic"
                 | "bit"
+                | "byte"
+                | "shortint"
+                | "int"
+                | "longint"
                 | "integer"
                 | "time"
+                | "shortreal"
+                | "real"
+                | "realtime"
+                | "string"
+                | "chandle"
+                | "event"
+                | "var"
+                | "typedef"
                 | "assign"
         )
     {
-        return false;
+        return None;
     }
-    let name = if ts.get(i + 1).is_some_and(|t| t.text == ".") {
+    let mut name = if ts.get(i + 1)?.text == "." {
         i + 3
     } else {
         i + 1
     };
-    if !ts.get(name).is_some_and(|t| pending.contains_key(t.text)) {
-        return false;
+    port_type(ts.get(i..name)?)?;
+    let mut signals = Vec::new();
+    loop {
+        let signal = ts.get(name)?.text;
+        if !identifier(signal) {
+            return None;
+        }
+        signals.push(signal);
+        let mut end = name + 1;
+        while ts.get(end)?.text == "[" {
+            end = ts[end].after;
+        }
+        match ts[end].text {
+            ";" => return Some(signals),
+            "," => name = end + 1,
+            _ => return None,
+        }
     }
-    let mut end = name + 1;
-    while ts.get(end).is_some_and(|t| t.text == "[") {
-        end = ts[end].after;
-    }
-    ts.get(end).is_some_and(|t| matches!(t.text, ";" | ",")) && port_type(&ts[i..name]).is_some()
 }
 
 fn design_item<'a>(
@@ -388,7 +422,9 @@ fn design_item<'a>(
 ) -> Option<usize> {
     if !pending.is_empty()
         && (direction(ts[i].text)
-            || file.language == "SystemVerilog" && interface_declaration(ts, i, pending))
+            || file.language == "SystemVerilog"
+                && interface_declaration(ts, i)
+                    .is_some_and(|names| names.iter().any(|name| pending.contains_key(name))))
     {
         let mut end = i;
         while ts.get(end)?.text != ";" {
@@ -586,6 +622,9 @@ pub(crate) fn parse(file: &File) -> Parsed {
         }
         stack.push((index, pending));
     }
+    // Direction declarations can complete header aliases out of order,
+    // even after a task or an instance. Lexical ownership follows spans.
+    parsed.entities.sort_by_key(|e| e.source_start_byte);
     if error || !stack.is_empty() {
         parsed.failures.push(diagnostic(
             &file.path,
@@ -669,8 +708,8 @@ endmodule"#
             ports,
             [
                 ("named.A", "input .A(a)"),
-                ("named.Mirror", "input .Mirror(a)"),
                 ("named.B", "output .B(b)"),
+                ("named.Mirror", "input .Mirror(a)"),
                 ("named.other", "inout other"),
                 ("plain.a", "input a"),
                 ("plain.b", "output b"),
@@ -682,11 +721,15 @@ endmodule"#
     fn net_redeclarations_leave_ports_pending_for_their_direction() {
         let parsed = parse(&File {
             language: "SystemVerilog".into(),
-            content: b"module Legacy(x, y, z, w);
+            content: b"module Legacy(x, y, z, w, a, b, c, d);
                 tri0 x; input x;
                 wire y; input y;
                 tri1 z; output z;
                 wand w; inout w;
+                int a; input a;
+                byte b; input b;
+                real c; output c;
+                string d; output d;
             endmodule"
                 .to_vec(),
             ..Default::default()
@@ -698,7 +741,13 @@ endmodule"#
             .filter(|e| e.kind == "port")
             .map(|e| e.signature.as_str())
             .collect();
-        assert_eq!(ports, ["input x", "input y", "output z", "inout w"]);
+        assert_eq!(
+            ports,
+            [
+                "input x", "input y", "output z", "inout w", "input a", "input b", "output c",
+                "output d"
+            ]
+        );
     }
 
     #[test]
