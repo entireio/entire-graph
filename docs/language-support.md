@@ -719,7 +719,11 @@ argument of `bash`, `sh`, `python`, `node` or `ruby` (`bash scripts/lint.sh`,
 `python tools/report.py`), on any line of a literal `run: |` block. The path
 resolves from the repository root, or under a literal `working-directory` of
 the step, of the job's `defaults: run:` or of the workflow's, and the file
-must exist there (in the interpreter's language, if one runs it). A path
+must exist there (in the interpreter's language, if one runs it). A step
+with no `shell` set links only on a literal `ubuntu-` or `macos-` runner
+label (a self-hosted or custom label, a Windows runner, a matrix or an
+expression gives none), and no step of a job whose checkout sets `path:` or
+`repository:` links. A path
 built from a variable, a `${{ }}` expression, a command substitution or a
 glob gives no edge, nor does a path in a comment, a here-document or an
 argument of another command (`echo ./scripts/x.sh`), nor a bare name such as

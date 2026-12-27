@@ -490,7 +490,11 @@ Relation vocabulary:
   `@tauri-apps/api/core` (or `@tauri-apps/api/tauri`) and written nowhere
   else in the file but as the callee, and exactly one command function of
   that name exists in the repository. A computed name or rename, a name two
-  commands share, and an `invoke` imported from anywhere else bind nothing.
+  commands share, and an `invoke` imported from anywhere else bind nothing;
+  nor does a command of a crate whose code (not a comment or a string)
+  names the plugin builder, since a plugin serves its commands under its own
+  prefix. A call is the innermost function's whose source bytes hold it, or
+  the file's own when it lies outside every function.
 
   In the full profile, JavaScript and TypeScript `fetch(url[, init])` and
   `axios.<verb>(url)` calls are also read from the parse tree, and the pass
@@ -499,15 +503,16 @@ Relation vocabulary:
   It adds one only when the client is certain (a `fetch` the file does not
   bind, or `axios` default-imported from the client package in a file that
   writes no `baseURL`, `defaults` or `create`), the method is the init
-  object's literal `method` or absent (GET), the path is literal apart from
+  object's plain literal `method: "X"` property or absent (GET; a getter, a method or a computed key gives none), the path is literal apart from
   at most one interpolated segment, a name in it is a `const` string
   declared once in the same file, and exactly one route in the repository
   may serve that method and path: every route any scan found counts,
   literal or parameterised, with or without a known method, and a literal
   route segment counts as one an interpolated segment may name. The route
   must be registered on a file-level `const` initialised by `express()`
-  with a plain handler name; an app named anywhere but as a declaration or
-  a member call's receiver (passed to `use`, exported, handed on), and every
+  with a plain handler name, declared without `export`; an app named
+  anywhere but as its declaration or the receiver of a called member
+  (passed to `use`, exported, handed on), and every
   route of a file with a `use` that takes a path prefix, give none. A URL
   naming a host gives none.
 - `EMITS` / `LISTENS_ON` — pub/sub and event-emitter calls
