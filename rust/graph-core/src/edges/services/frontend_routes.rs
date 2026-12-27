@@ -196,9 +196,13 @@ pub(super) fn resolve<'a>(
             continue;
         };
         for c in &found.calls {
-            let Some(caller) = enclosing(&f.symbols, c.start) else {
-                continue;
+            // A request outside every function is the file's own, as the
+            // engine records other module-level calls.
+            let file = Symbol {
+                id: f.id.clone(),
+                ..Default::default()
             };
+            let caller = enclosing(&f.symbols, c.start).unwrap_or(&file);
             let Some(segments) = call_segments(found, &c.url) else {
                 continue;
             };

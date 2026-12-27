@@ -732,8 +732,9 @@ when its working directory is computed, when its `shell` is not `bash` or
 `sh`, when its text is folded (`>`) or quoted with escapes, does not parse,
 runs code the engine does not follow (`eval`, a computed command name), or
 changes its own context anywhere in its text: it changes directory (`cd`,
-`pushd`, `popd`, also behind `builtin` or `command`), sources a file
-(`source`, `.`), assigns `PATH`, `PWD` or `CDPATH`, or defines a function.
+`pushd`, `popd`), sources a file (`source`, `.`), assigns `PATH`, `PWD` or
+`CDPATH`, or defines a function or an alias; each is read after `builtin`,
+`command` and `time` are unwrapped.
 Then the whole step gives no script edge, whatever the order of its lines;
 shell options (`set -e`) do not count.
 

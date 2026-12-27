@@ -18,3 +18,6 @@ A workflow job is linked to each repository script a step's run text runs by a l
 - YAML:.github/workflows/context.yml:job:jobs.builtin -> file:scripts/build.sh
 - YAML:.github/workflows/context.yml:job:jobs.later -> file:scripts/build.sh
 + YAML:.github/workflows/context.yml:job:jobs.plain -> file:scripts/build.sh exact
+- YAML:.github/workflows/wrapped.yml:job:jobs.builtin_source -> file:scripts/build.sh
+- YAML:.github/workflows/wrapped.yml:job:jobs.command_dot -> file:scripts/build.sh
+- YAML:.github/workflows/wrapped.yml:job:jobs.time_source -> file:scripts/build.sh

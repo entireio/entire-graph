@@ -40,7 +40,19 @@ pub(crate) fn scripts(text: &str) -> Vec<Script> {
     let Some(effects) = sites.shell.as_ref().map(|s| &s.effects) else {
         return vec![];
     };
-    if effects.opaque || effects.moves || effects.redefines || changes_context(root, src) {
+    // A block that anywhere changes its own context gives no script edge: it
+    // moves, sources a file, defines a function or alias, or assigns the
+    // search path or the working directory. Each is read from the shell
+    // scopes, after `builtin`, `command` and `time` are unwrapped.
+    if effects.opaque
+        || effects.moves
+        || effects.sources_file
+        || effects.redefines
+        || !effects.defines.is_empty()
+        || ["PATH", "PWD", "CDPATH"]
+            .iter()
+            .any(|n| effects.names.contains(*n))
+    {
         return vec![];
     }
     sites
@@ -62,32 +74,6 @@ pub(crate) fn scripts(text: &str) -> Vec<Script> {
             line: c.line,
         })
         .collect()
-}
-
-/// Whether the snippet changes its own context anywhere besides a move the
-/// shell scopes already report: sources a file (`source`, `.`), assigns the
-/// search path or the working directory (`PATH`, `PWD`, `CDPATH`) or defines
-/// a function. Shell options (`set -e`) change neither. Any of these makes
-/// every script path of the snippet uncertain, wherever it stands.
-fn changes_context(root: Node, src: &[u8]) -> bool {
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        let changes = match n.ty() {
-            b"function_definition" => true,
-            b"command" => n
-                .field(b"name")
-                .is_some_and(|c| matches!(c.text(src), b"source" | b".")),
-            b"variable_assignment" => n
-                .field(b"name")
-                .is_some_and(|v| matches!(v.text(src), b"PATH" | b"PWD" | b"CDPATH")),
-            _ => false,
-        };
-        if changes {
-            return true;
-        }
-        stack.extend(n.children());
-    }
-    false
 }
 
 #[cfg(test)]

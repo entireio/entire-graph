@@ -1,9 +1,10 @@
-stats files=12 parsed=12 symbols=20 relations=55 partial_failures=0 completeness=ok
+stats files=13 parsed=13 symbols=26 relations=66 partial_failures=0 completeness=ok
 languages Bash=semantic Python=semantic YAML=semantic
 file ".github/workflows/ci.yml" YAML
 file ".github/workflows/context.yml" YAML
 file ".github/workflows/hosted.yml" YAML
 file ".github/workflows/more.yml" YAML
+file ".github/workflows/wrapped.yml" YAML
 file "app/build.sh" Bash
 file "scripts/build.sh" Bash
 file "scripts/commented.sh" Bash
@@ -13,10 +14,14 @@ file "scripts/env.sh" Bash
 file "scripts/lint.sh" Bash
 file "tools/report.py" Python
 external external:config:github-actions/build config "github-actions/build"
+external external:config:github-actions/builtin config "github-actions/builtin"
+external external:config:github-actions/builtin_source config "github-actions/builtin_source"
 external external:config:github-actions/ci config "github-actions/ci"
+external external:config:github-actions/command_dot config "github-actions/command_dot"
 external external:config:github-actions/computed config "github-actions/computed"
 external external:config:github-actions/context config "github-actions/context"
 external external:config:github-actions/hosted config "github-actions/hosted"
+external external:config:github-actions/later config "github-actions/later"
 external external:config:github-actions/mac config "github-actions/mac"
 external external:config:github-actions/matrix config "github-actions/matrix"
 external external:config:github-actions/more config "github-actions/more"
@@ -26,17 +31,20 @@ external external:config:github-actions/other config "github-actions/other"
 external external:config:github-actions/plain config "github-actions/plain"
 external external:config:github-actions/selfhosted config "github-actions/selfhosted"
 external external:config:github-actions/sourced config "github-actions/sourced"
+external external:config:github-actions/time_source config "github-actions/time_source"
 external external:config:github-actions/uses/actions/checkout@v4 config "github-actions/uses/actions/checkout@v4"
 external external:config:github-actions/win config "github-actions/win"
+external external:config:github-actions/wrapped config "github-actions/wrapped"
 symbol YAML:.github/workflows/ci.yml:workflow:ci 1-23 "workflow ci"
 symbol YAML:.github/workflows/ci.yml:section:on 1-1 "section on" in YAML:.github/workflows/ci.yml:workflow:ci
 symbol YAML:.github/workflows/ci.yml:job:jobs.build 3-15 "job jobs.build" qualified "jobs.build"
 symbol YAML:.github/workflows/ci.yml:job:jobs.computed 16-23 "job jobs.computed" qualified "jobs.computed"
-symbol YAML:.github/workflows/context.yml:workflow:context 1-22 "workflow context"
+symbol YAML:.github/workflows/context.yml:workflow:context 1-27 "workflow context"
 symbol YAML:.github/workflows/context.yml:section:on 1-1 "section on" in YAML:.github/workflows/context.yml:workflow:context
-symbol YAML:.github/workflows/context.yml:job:jobs.sourced 3-9 "job jobs.sourced" qualified "jobs.sourced"
-symbol YAML:.github/workflows/context.yml:job:jobs.moved 10-15 "job jobs.moved" qualified "jobs.moved"
-symbol YAML:.github/workflows/context.yml:job:jobs.plain 16-22 "job jobs.plain" qualified "jobs.plain"
+symbol YAML:.github/workflows/context.yml:job:jobs.sourced 3-8 "job jobs.sourced" qualified "jobs.sourced"
+symbol YAML:.github/workflows/context.yml:job:jobs.builtin 9-14 "job jobs.builtin" qualified "jobs.builtin"
+symbol YAML:.github/workflows/context.yml:job:jobs.later 15-20 "job jobs.later" qualified "jobs.later"
+symbol YAML:.github/workflows/context.yml:job:jobs.plain 21-27 "job jobs.plain" qualified "jobs.plain"
 symbol YAML:.github/workflows/hosted.yml:workflow:hosted 1-11 "workflow hosted"
 symbol YAML:.github/workflows/hosted.yml:section:on 1-1 "section on" in YAML:.github/workflows/hosted.yml:workflow:hosted
 symbol YAML:.github/workflows/hosted.yml:job:jobs.selfhosted 3-6 "job jobs.selfhosted" qualified "jobs.selfhosted"
@@ -48,19 +56,24 @@ symbol YAML:.github/workflows/more.yml:job:jobs.other 10-15 "job jobs.other" qua
 symbol YAML:.github/workflows/more.yml:job:jobs.win 16-19 "job jobs.win" qualified "jobs.win"
 symbol YAML:.github/workflows/more.yml:job:jobs.matrix 20-23 "job jobs.matrix" qualified "jobs.matrix"
 symbol YAML:.github/workflows/more.yml:job:jobs.plain 24-31 "job jobs.plain" qualified "jobs.plain"
+symbol YAML:.github/workflows/wrapped.yml:section:on 1-1 "section on"
+symbol YAML:.github/workflows/wrapped.yml:workflow:wrapped 1-21 "workflow wrapped"
+symbol YAML:.github/workflows/wrapped.yml:job:jobs.builtin_source 3-8 "job jobs.builtin_source" qualified "jobs.builtin_source"
+symbol YAML:.github/workflows/wrapped.yml:job:jobs.command_dot 9-14 "job jobs.command_dot" qualified "jobs.command_dot"
+symbol YAML:.github/workflows/wrapped.yml:job:jobs.time_source 15-21 "job jobs.time_source" qualified "jobs.time_source"
 CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:app/build.sh exact 0.9 workspace/file
 CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/build.sh exact 0.9 workspace/file
 CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/lint.sh exact 0.9 workspace/file
 CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:tools/report.py exact 0.9 workspace/file
 CALLS YAML:.github/workflows/context.yml:job:jobs.plain -> file:scripts/build.sh exact 0.9 workspace/file
-CALLS YAML:.github/workflows/context.yml:job:jobs.sourced -> file:app/build.sh exact 0.9 workspace/file
 CALLS YAML:.github/workflows/hosted.yml:job:jobs.mac -> file:app/build.sh exact 0.9 workspace/file
 CALLS YAML:.github/workflows/more.yml:job:jobs.plain -> file:scripts/build.sh exact 0.9 workspace/file
 CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/build pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.computed -> external:config:github-actions/computed pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/ci.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85 external/config
-CONFIGURES YAML:.github/workflows/context.yml:job:jobs.moved -> external:config:github-actions/moved pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/context.yml:job:jobs.builtin -> external:config:github-actions/builtin pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/context.yml:job:jobs.later -> external:config:github-actions/later pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/context.yml:job:jobs.plain -> external:config:github-actions/plain pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/context.yml:job:jobs.sourced -> external:config:github-actions/sourced pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/context.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
@@ -76,6 +89,11 @@ CONFIGURES YAML:.github/workflows/more.yml:job:jobs.plain -> external:config:git
 CONFIGURES YAML:.github/workflows/more.yml:job:jobs.win -> external:config:github-actions/win pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/more.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/more.yml:workflow:more -> external:config:github-actions/more pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/wrapped.yml:job:jobs.builtin_source -> external:config:github-actions/builtin_source pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/wrapped.yml:job:jobs.command_dot -> external:config:github-actions/command_dot pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/wrapped.yml:job:jobs.time_source -> external:config:github-actions/time_source pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/wrapped.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/wrapped.yml:workflow:wrapped -> external:config:github-actions/wrapped pattern 0.85 external/config
 CONTAINS YAML:.github/workflows/ci.yml:workflow:ci -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
 CONTAINS YAML:.github/workflows/context.yml:workflow:context -> YAML:.github/workflows/context.yml:section:on exact 1 file/symbol
 CONTAINS YAML:.github/workflows/hosted.yml:workflow:hosted -> YAML:.github/workflows/hosted.yml:section:on exact 1 file/symbol
@@ -84,7 +102,8 @@ DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.
 DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.computed exact 1 file/symbol
 DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
 DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1 file/symbol
-DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:job:jobs.moved exact 1 file/symbol
+DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:job:jobs.builtin exact 1 file/symbol
+DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:job:jobs.later exact 1 file/symbol
 DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:job:jobs.plain exact 1 file/symbol
 DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:job:jobs.sourced exact 1 file/symbol
 DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:section:on exact 1 file/symbol
@@ -100,7 +119,12 @@ DEFINES file:.github/workflows/more.yml -> YAML:.github/workflows/more.yml:job:j
 DEFINES file:.github/workflows/more.yml -> YAML:.github/workflows/more.yml:job:jobs.win exact 1 file/symbol
 DEFINES file:.github/workflows/more.yml -> YAML:.github/workflows/more.yml:section:on exact 1 file/symbol
 DEFINES file:.github/workflows/more.yml -> YAML:.github/workflows/more.yml:workflow:more exact 1 file/symbol
+DEFINES file:.github/workflows/wrapped.yml -> YAML:.github/workflows/wrapped.yml:job:jobs.builtin_source exact 1 file/symbol
+DEFINES file:.github/workflows/wrapped.yml -> YAML:.github/workflows/wrapped.yml:job:jobs.command_dot exact 1 file/symbol
+DEFINES file:.github/workflows/wrapped.yml -> YAML:.github/workflows/wrapped.yml:job:jobs.time_source exact 1 file/symbol
+DEFINES file:.github/workflows/wrapped.yml -> YAML:.github/workflows/wrapped.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/wrapped.yml -> YAML:.github/workflows/wrapped.yml:workflow:wrapped exact 1 file/symbol
 RESOURCE_DEPENDS_ON YAML:.github/workflows/more.yml:job:jobs.moved -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
 RESOURCE_DEPENDS_ON YAML:.github/workflows/more.yml:job:jobs.other -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
 RESOURCE_DEPENDS_ON YAML:.github/workflows/more.yml:job:jobs.plain -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
-records sha256 78b2e5c10f4f3ac7dce8c460c99939d99bc0c76e2b5b194fa5290bfd5c022b66
+records sha256 c81c5587b4617515842a841dc6f31be76c14e9bd724b205ca17ef59dc167d7fa

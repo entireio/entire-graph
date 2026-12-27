@@ -114,3 +114,19 @@ export function saveUser(user) {
   return axios.post("/api/users", user);
 }
 
+file "web/spread_args.ts" 120
+import axios from "axios";
+
+export function viaSpread(id, ...rest) {
+  return axios.get(`/api/users/${id}`, ...rest);
+}
+
+file "web/spread_fetch.ts" 93
+export function viaFetchSpread(id, ...rest) {
+  return fetch(`/api/users/${id}`, ...rest);
+}
+
+file "web/module_level.ts" 41
+const id = 7;
+fetch(`/api/users/${id}`);
+

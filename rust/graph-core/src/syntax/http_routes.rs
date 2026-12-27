@@ -183,6 +183,10 @@ fn call(n: Node, src: &[u8], apps: &[String]) -> (Option<Call>, Option<Route>) {
         return (None, None);
     };
     let args = arguments(n);
+    // A spread among the arguments may hold any URL, init or config.
+    if args.iter().any(|a| a.ty() == b"spread_element") {
+        return (None, None);
+    }
     let mut url = Vec::new();
     if function.ty() == b"identifier" && function.text(src) == b"fetch" {
         let method = match args.as_slice() {

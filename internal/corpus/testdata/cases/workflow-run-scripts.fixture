@@ -126,3 +126,25 @@ file "scripts/env.sh" 17
 #!/bin/sh
 cd app
 
+file ".github/workflows/wrapped.yml" 427
+on: push
+jobs:
+  builtin_source:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          builtin source ./scripts/env.sh
+          ./scripts/build.sh
+  command_dot:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          command . ./scripts/env.sh
+          ./scripts/build.sh
+  time_source:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          time source ./scripts/env.sh
+          ./scripts/build.sh
+

@@ -503,7 +503,7 @@ Relation vocabulary:
   It adds one only when the client is certain (a `fetch` the file does not
   bind, or `axios` default-imported from the client package in a file that
   writes no `baseURL`, `defaults` or `create`), the method is the init
-  object's plain literal `method: "X"` property or absent (GET; a getter, a method or a computed key gives none), the `fetch` init (its second argument) and the `axios` config (second for get and delete, third for post, put and patch; the body before it may be anything) are object literals written in place with plain keys only, no config key being `baseURL`, `url`, `params` or `transformRequest`, and no argument follows them, the path is literal apart from
+  object's plain literal `method: "X"` property or absent (GET; a getter, a method or a computed key gives none), the `fetch` init (its second argument) and the `axios` config (second for get and delete, third for post, put and patch; the body before it may be anything) are object literals written in place with plain keys only, no config key being `baseURL`, `url`, `params` or `transformRequest`, no argument follows them and none is a spread, a request outside every function being the file's own, as other module-level calls are, the path is literal apart from
   at most one interpolated segment, a name in it is a `const` string
   declared once in the same file, and exactly one route in the repository
   may serve that method and path: every route any scan found counts,
