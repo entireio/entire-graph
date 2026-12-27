@@ -1,129 +1,7 @@
 //! Bind native call expressions recorded by the two grammars. The Objective-C
 //! resolver handles message sends separately, even inside a C++ method.
 use super::*;
-use crate::syntax::c_family::objcpp::{enclosing_scopes, Call, Facts as NativeFacts};
-
-enum Lookup<'a> {
-    Missing,
-    Later,
-    Blocked,
-    // A using-declaration and a directive can reach the same function.
-    Callable(&'a str),
-}
-
-// For a bare name, a using-directive contributes at the nearest namespace
-// enclosing both the directive and its target. A nearer declaration wins.
-fn common_namespace<'a>(scope: &'a str, target: &str) -> &'a str {
-    enclosing_scopes(scope)
-        .find(|&s| {
-            target == s
-                || target
-                    .strip_prefix(s)
-                    .is_some_and(|rest| rest.starts_with("::"))
-        })
-        .unwrap_or_default()
-}
-
-// Bare calls search the class and its bases before the enclosing
-// namespace. A base's own namespace is not on this path.
-fn native_owner<'a>(
-    facts: &'a NativeFacts,
-    site: &Call,
-    start: &'a str,
-    at: usize,
-    qualified: bool,
-    lookup: impl Fn(&'a str) -> Lookup<'a>,
-) -> Option<&'a str> {
-    let name = site.name.as_str();
-    let mut later_competitor = false;
-    let mut deferred = HashMap::<_, Vec<_>>::new();
-    let mut nominated = HashSet::new();
-    for enclosing in enclosing_scopes(start) {
-        let mut current = enclosing;
-        let mut remaining = facts.bases.len();
-        loop {
-            if current.is_empty() && site.file_value
-                || facts
-                    .fields
-                    .get(current)
-                    .is_some_and(|fields| fields.contains_key(name))
-            {
-                return None;
-            }
-            let mut found = None;
-            let mut pending = deferred.remove(current).unwrap_or_default();
-            let mut next = Some(current);
-            while let Some(scope) = next {
-                for candidate in facts.namespace_scopes(scope) {
-                    if facts.namespace_value(candidate, name, at).is_some() {
-                        return None;
-                    }
-                    match lookup(candidate) {
-                        Lookup::Missing => {}
-                        Lookup::Later => later_competitor |= !candidate.is_empty(),
-                        Lookup::Blocked => return None,
-                        Lookup::Callable(origin) => {
-                            if found.is_some_and(|(_, other)| other != origin) {
-                                return None;
-                            }
-                            if found.is_none() || candidate == origin {
-                                found = Some((candidate, origin));
-                            }
-                            // Qualified lookup follows explicit and implicit
-                            // directives only on a miss in this namespace.
-                            if qualified {
-                                break;
-                            }
-                        }
-                    }
-                    for directive in facts.directives.get(candidate).into_iter().flatten() {
-                        if directive.start > at
-                            || directive
-                                .block_end
-                                .is_some_and(|end| qualified || at >= end)
-                        {
-                            continue;
-                        }
-                        let target = directive.owner.as_deref()?;
-                        // A namespace can be nominated repeatedly or in a cycle.
-                        if !nominated.insert(target) {
-                            continue;
-                        }
-                        let level = if qualified {
-                            current
-                        } else {
-                            common_namespace(current, target)
-                        };
-                        if level == current {
-                            pending.push(target);
-                        } else {
-                            deferred.entry(level).or_default().push(target);
-                        }
-                    }
-                }
-                next = pending.pop();
-            }
-            if let Some((candidate, _)) = found {
-                return Some(candidate);
-            }
-            if qualified {
-                return Some(current);
-            }
-            // A header could declare either later function. Only infer a
-            // file-scope target after exhausting visible names, with no
-            // competing declaration in a nearer namespace.
-            if current.is_empty() {
-                return (!later_competitor).then_some(current);
-            }
-            let Some(base) = facts.bases.get(current) else {
-                break;
-            };
-            remaining = remaining.checked_sub(1)?;
-            current = base.as_deref()?;
-        }
-    }
-    None
-}
+use crate::syntax::c_family::objcpp::{Call, Declaration, Facts as NativeFacts};
 
 impl Calls<'_> {
     fn native_target<'a>(
@@ -153,18 +31,26 @@ impl Calls<'_> {
         };
         let prototype = |owner: &str| facts.prototypes.get(owner)?.get(name);
         // Namespace initializers have no caller to supply a lexical scope.
-        let mut start = site
+        let start = site
             .owner
             .as_deref()
             .or_else(|| from.map(scope))
             .or(site.initializer_scope.as_deref())
             .unwrap_or_default();
-        let imports = facts.imports.get(name).into_iter().flatten();
-        let mut at = site.at;
-        let mut qualified = site.owner.is_some();
-        let owner = loop {
-            let mut declarations = imports.clone().filter(|i| i.start <= at);
-            let owner = native_owner(facts, site, start, at, qualified, |candidate| {
+        let (owner, at) = facts.lookup(
+            name,
+            start,
+            site.at,
+            site.owner.is_some(),
+            |candidate, at| {
+                if facts
+                    .fields
+                    .get(candidate)
+                    .is_some_and(|fields| fields.contains_key(name))
+                    || facts.namespace_value(candidate, name, at).is_some()
+                {
+                    return Declaration::Blocked;
+                }
                 // A member body sees the complete class. In a namespace
                 // only a visible function can hide a same-scope type.
                 let class = facts.fields.contains_key(candidate);
@@ -175,32 +61,19 @@ impl Calls<'_> {
                     .map(|s| s.source_start_byte)
                     .chain(prototype(candidate).map(|p| p.start))
                     .min();
-                let mut imported = declarations.clone().filter(|i| i.scope == candidate);
-                if let Some(import) = imported.next() {
-                    // Do not choose among overloads from different scopes.
-                    if first.is_some_and(visible) || imported.any(|i| i.owner != import.owner) {
-                        return Lookup::Blocked;
-                    }
-                    return Lookup::Callable(&import.owner);
-                }
                 let ty = facts.types.get(candidate).and_then(|types| types.get(name));
                 match first {
-                    Some(pos) if visible(pos) => Lookup::Callable(candidate),
+                    Some(pos) if visible(pos) => Declaration::Visible,
                     // A class name is also injected into its own scope.
-                    _ if class && candidate.rsplit("::").next() == Some(name) => Lookup::Blocked,
-                    _ if ty.is_some_and(|&pos| visible(pos)) => Lookup::Blocked,
-                    Some(_) => Lookup::Later,
-                    None => Lookup::Missing,
+                    _ if class && candidate.rsplit("::").next() == Some(name) => {
+                        Declaration::Blocked
+                    }
+                    _ if ty.is_some_and(|&pos| visible(pos)) => Declaration::Blocked,
+                    Some(_) => Declaration::Later,
+                    None => Declaration::Missing,
                 }
-            })?;
-            let Some(first) = declarations.find(|i| i.scope == owner) else {
-                break owner;
-            };
-            // Each hop is qualified and looks back to the point of import.
-            start = &first.owner;
-            at = first.start.checked_sub(1)?;
-            qualified = true;
-        };
+            },
+        )?;
         let local = native.filter(|s| scope(s) == owner);
         // Prefer a sole definition to its declaration. Do not break an
         // overload tie by order, distance, or the first matching spelling.

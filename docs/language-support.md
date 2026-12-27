@@ -729,6 +729,14 @@ a unique external definition in another `.mm` file when the parsed
 parameter types match. Ambiguous overloads and unknown receivers get no
 call edge.
 
+For a bare call or a receiver such as `meter` in `meter.read()`, lookup
+checks visible declarations and `using namespace` directives at each
+scope. A nearer binding wins. If a namespace is declared only in a header,
+the index cannot tell which names it contributes. For example, after a
+file-scope `using namespace std;` with no parsed declaration of `std`,
+the index omits the edge for `helper()` even when the file defines
+`helper`. An explicit `::helper()` can still reach that definition.
+
 ## Objective-C methods and messages
 
 The default Rust engine qualifies an Objective-C method by its class and full

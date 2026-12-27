@@ -5,7 +5,6 @@ use std::ops::Range;
 
 #[derive(PartialEq, Eq)]
 enum BindingScope {
-    File,
     Instance,
     Local,
     Import(String),
@@ -67,14 +66,10 @@ impl Names {
         };
         let mut parts = name.split("::");
         let first = parts.next().unwrap_or_default();
-        let local = locals
-            .iter()
-            .rev()
-            .take_while(|v| v.scope != BindingScope::File)
-            .find_map(|v| match &v.scope {
-                BindingScope::Qualifier(target) if v.name == first => Some(target.clone()),
-                _ => None,
-            });
+        let local = locals.iter().rev().find_map(|v| match &v.scope {
+            BindingScope::Qualifier(target) if v.name == first => Some(target.clone()),
+            _ => None,
+        });
         let Some(mut path) =
             local.or_else(|| enclosing_scopes(scope).find_map(|s| child(s, first)))
         else {
@@ -428,10 +423,223 @@ impl Facts {
     }
 }
 
-pub(crate) fn enclosing_scopes(scope: &str) -> impl Iterator<Item = &str> {
+fn enclosing_scopes(scope: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(scope), |s| {
         (!s.is_empty()).then(|| s.rsplit_once("::").map_or("", |p| p.0))
     })
+}
+
+// For a bare name, a using-directive contributes at the nearest namespace
+// enclosing both the directive and its target. A nearer declaration wins.
+fn common_namespace<'a>(scope: &'a str, target: &str) -> &'a str {
+    enclosing_scopes(scope)
+        .find(|&s| {
+            target == s
+                || target
+                    .strip_prefix(s)
+                    .is_some_and(|rest| rest.starts_with("::"))
+        })
+        .unwrap_or_default()
+}
+
+// A lookup can advance to the enclosing scope only on a proven miss.
+pub(crate) enum Declaration {
+    Missing,
+    Later,
+    Blocked,
+    Visible,
+}
+
+enum Lookup<'a> {
+    Missing,
+    Blocked,
+    Found {
+        origin: &'a str,
+        imported_at: Option<usize>,
+    },
+}
+
+impl Facts {
+    // Return the declaring scope and the point at which the name was bound.
+    // A using-declaration fixes that point. A directive keeps the use site.
+    pub(crate) fn lookup<'a>(
+        &'a self,
+        name: &str,
+        mut start: &'a str,
+        mut at: usize,
+        mut qualified: bool,
+        probe: impl Fn(&'a str, usize) -> Declaration,
+    ) -> Option<(&'a str, usize)> {
+        let imports = self.imports.get(name).into_iter().flatten();
+        loop {
+            let mut later = None;
+            let mut competitor = false;
+            let fallback = if qualified { start } else { "" };
+            let result = self.lookup_scopes(start, at, qualified, |candidate| {
+                let direct = probe(candidate, at);
+                let mut visible = imports
+                    .clone()
+                    .filter(|i| i.start <= at && i.scope == candidate);
+                if let Some(import) = visible.next() {
+                    if matches!(direct, Declaration::Visible | Declaration::Blocked)
+                        || visible.any(|i| i.owner != import.owner)
+                    {
+                        return Lookup::Blocked;
+                    }
+                    return Lookup::Found {
+                        origin: &import.owner,
+                        imported_at: Some(import.start),
+                    };
+                }
+                match direct {
+                    Declaration::Visible => Lookup::Found {
+                        origin: candidate,
+                        imported_at: None,
+                    },
+                    Declaration::Later => {
+                        // A header could declare this function. Only infer
+                        // a file target without a nearer competitor.
+                        if candidate == fallback {
+                            later = Some(candidate);
+                        } else {
+                            competitor = true;
+                        }
+                        Lookup::Missing
+                    }
+                    Declaration::Missing => Lookup::Missing,
+                    Declaration::Blocked => Lookup::Blocked,
+                }
+            });
+            match result {
+                Lookup::Found {
+                    origin,
+                    imported_at: None,
+                } => return Some((origin, at)),
+                Lookup::Found {
+                    origin,
+                    imported_at: Some(pos),
+                } => {
+                    start = origin;
+                    at = pos.checked_sub(1)?;
+                    qualified = true;
+                }
+                Lookup::Missing if qualified || !competitor => return Some((later?, at)),
+                Lookup::Missing | Lookup::Blocked => return None,
+            }
+        }
+    }
+
+    // A file object competes at global scope. A declaration without a
+    // known type hides outer objects just as a typed declaration does.
+    fn receiver_type(&self, name: &str, scope: &str, at: usize, qualified: bool) -> Option<String> {
+        let object = |origin: &str, pos| {
+            if let Some(value) = self.namespace_value(origin, name, pos) {
+                Some(value.ty.as_deref())
+            } else if origin.is_empty() {
+                self.objc
+                    .binding(name, pos)
+                    .and_then(|(ty, param)| (!param).then_some(ty))
+            } else {
+                None
+            }
+        };
+        let (owner, pos) = self.lookup(name, scope, at, qualified, |origin, pos| {
+            match object(origin, pos) {
+                Some(Some(_)) => Declaration::Visible,
+                Some(None) => Declaration::Blocked,
+                None => Declaration::Missing,
+            }
+        })?;
+        object(owner, pos).flatten().map(str::to_owned)
+    }
+
+    // Both a receiver and a bare callee search the class and its bases
+    // before the enclosing namespace. A base's namespace is not on this path.
+    fn lookup_scopes<'a>(
+        &'a self,
+        start: &'a str,
+        at: usize,
+        qualified: bool,
+        mut probe: impl FnMut(&'a str) -> Lookup<'a>,
+    ) -> Lookup<'a> {
+        let mut deferred = HashMap::<_, Vec<_>>::new();
+        let mut nominated = HashSet::new();
+        'enclosing: for enclosing in enclosing_scopes(start) {
+            let mut current = enclosing;
+            for _ in 0..=self.bases.len() {
+                let mut found = Lookup::Missing;
+                let mut pending = deferred.remove(current).unwrap_or_default();
+                let mut next = Some(current);
+                while let Some(scope) = next {
+                    for candidate in self.namespace_scopes(scope) {
+                        match probe(candidate) {
+                            Lookup::Missing => {}
+                            Lookup::Blocked => return Lookup::Blocked,
+                            Lookup::Found {
+                                origin,
+                                imported_at,
+                            } => {
+                                if matches!(found, Lookup::Found { origin: other, .. } if other != origin)
+                                {
+                                    return Lookup::Blocked;
+                                }
+                                if matches!(found, Lookup::Missing) || candidate == origin {
+                                    found = Lookup::Found {
+                                        origin,
+                                        imported_at,
+                                    };
+                                }
+                                // Qualified lookup follows directives only
+                                // on a miss in the named namespace.
+                                if qualified {
+                                    break;
+                                }
+                            }
+                        }
+                        for directive in self.directives.get(candidate).into_iter().flatten() {
+                            if directive.start > at
+                                || directive
+                                    .block_end
+                                    .is_some_and(|end| qualified || at >= end)
+                            {
+                                continue;
+                            }
+                            // Even a direct unqualified hit can compete with
+                            // an unseen declaration in an included header.
+                            let Some(target) = directive.owner.as_deref() else {
+                                return Lookup::Blocked;
+                            };
+                            if !nominated.insert(target) {
+                                continue;
+                            }
+                            let level = if qualified {
+                                current
+                            } else {
+                                common_namespace(current, target)
+                            };
+                            if level == current {
+                                pending.push(target);
+                            } else {
+                                deferred.entry(level).or_default().push(target);
+                            }
+                        }
+                    }
+                    next = pending.pop();
+                }
+                if qualified || !matches!(found, Lookup::Missing) {
+                    return found;
+                }
+                match self.bases.get(current) {
+                    None => continue 'enclosing,
+                    Some(None) => return Lookup::Blocked,
+                    Some(Some(base)) => current = base,
+                }
+            }
+            // More hops than declared bases implies a cycle.
+            return Lookup::Blocked;
+        }
+        Lookup::Missing
+    }
 }
 
 // The C++ grammar can parse `int (*cb)() = f;` as
@@ -515,18 +723,14 @@ fn bindings(
         };
         value_names(d, src, |name| {
             let ty = declared_type(n, src).map(|ty| names.owner(scope, ty, facts));
-            if global && !scope.is_empty() && n.ty() == b"declaration" {
+            if global && n.ty() == b"declaration" {
                 facts.bind_namespace_value(scope, name, visible.start, ty);
             } else {
                 names.values.push(Binding {
                     name,
                     ty,
                     visible: visible.clone(),
-                    scope: if global {
-                        BindingScope::File
-                    } else {
-                        BindingScope::Local
-                    },
+                    scope: BindingScope::Local,
                 });
             }
         });
@@ -646,7 +850,6 @@ fn call(
         }
         Some(None)
     };
-    let mut file_value = false;
     let (token, owner) = match callee.ty() {
         b"identifier" => {
             let name = text(callee, src);
@@ -656,7 +859,6 @@ fn call(
             if let Some(value) = visible(name) {
                 match &value.scope {
                     BindingScope::Import(owner) => imported = Some(owner.clone()),
-                    BindingScope::File => file_value = true,
                     _ => return None,
                 }
             }
@@ -664,7 +866,9 @@ fn call(
                 && facts
                     .objc
                     .binding(name, n.start())
-                    .is_some_and(|(_, param)| param || !file_value)
+                    .is_some_and(|(_, param)| {
+                        param || facts.namespace_value("", name, n.start()).is_none()
+                    })
             {
                 return None;
             }
@@ -672,15 +876,6 @@ fn call(
         }
         b"qualified_identifier" => {
             let (name, path) = qualified_name(callee, src)?;
-            if path.is_empty() {
-                // :: skips local bindings, but a file-scope callback still
-                // hides an imported function of the same name.
-                file_value = names.values.iter().any(|v| {
-                    v.scope == BindingScope::File
-                        && v.name == text(name, src)
-                        && v.visible.contains(&n.start())
-                });
-            }
             (name, Some(names.owner(scope, &path, facts)))
         }
         b"field_expression" => {
@@ -696,26 +891,24 @@ fn call(
                     // The two trees share a lexical scope. A C++ local
                     // shadows a method parameter, which in turn shadows
                     // an instance variable or a file-level C++ object.
-                    let native = visible(name);
-                    let objc = facts.objc.binding(name, n.start());
-                    if let Some(local) = native.filter(|v| v.scope != BindingScope::File) {
-                        local.ty.clone()?
+                    if let Some(local) = visible(name) {
+                        match &local.scope {
+                            BindingScope::Import(owner) => facts.receiver_type(
+                                name,
+                                owner,
+                                local.visible.start.checked_sub(1)?,
+                                true,
+                            )?,
+                            _ => local.ty.clone()?,
+                        }
                     } else if let Some(field) =
                         enclosing_scopes(scope).find_map(|class| member(class, name))
                     {
                         field?
-                    } else if let Some((class, true)) = objc {
+                    } else if let Some((class, true)) = facts.objc.binding(name, n.start()) {
                         class?.to_owned()
-                    } else if let Some(value) = enclosing_scopes(scope)
-                        .flat_map(|s| facts.namespace_scopes(s))
-                        .find_map(|s| facts.namespace_value(s, name, n.start()))
-                    {
-                        value.ty.clone()?
                     } else {
-                        native
-                            .and_then(|v| v.ty.as_deref())
-                            .or_else(|| objc?.0)?
-                            .to_owned()
+                        facts.receiver_type(name, scope, n.start(), false)?
                     }
                 }
                 _ => return None,
@@ -731,7 +924,6 @@ fn call(
         at: token.start(),
         name: text(token, src).into(),
         owner,
-        file_value,
         initializer_scope: initializer.then(|| scope.to_owned()),
     })
 }
@@ -774,9 +966,11 @@ fn lambda_children(n: Node, src: &[u8], values: &mut Vec<Binding>) -> Vec<Node> 
         let name = text(id, src);
         if let Some(expr) = init {
             children.push(expr);
-        } else if values.iter().rev().any(|v| {
-            v.scope != BindingScope::File && v.name == name && v.visible.contains(&capture.start())
-        }) {
+        } else if values
+            .iter()
+            .rev()
+            .any(|v| v.name == name && v.visible.contains(&capture.start()))
+        {
             // A simple capture retains the enclosing local's receiver type.
             continue;
         }

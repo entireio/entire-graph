@@ -7,7 +7,7 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 mod native;
 use native::native_calls;
-pub(crate) use native::{enclosing_scopes, Parameters};
+pub(crate) use native::{Declaration, Parameters};
 
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
@@ -81,7 +81,6 @@ pub(crate) struct Call {
     pub at: usize,
     pub name: String,
     pub owner: Option<String>,
-    pub file_value: bool,
     // File-level initializers have no caller symbol to supply a lexical scope.
     pub initializer_scope: Option<String>,
 }

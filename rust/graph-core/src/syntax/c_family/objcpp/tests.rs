@@ -1467,6 +1467,169 @@ namespace M {
 }
 
 #[test]
+fn receiver_directives_follow_named_imports_at_the_declaration() {
+    let src = r#"struct A { int get() { return 1; } };
+struct B { int get() { return 2; } };
+A x;
+namespace M {
+    namespace N { B x; }
+    namespace Via { using N::x; }
+    using namespace Via;
+    int through() { return x.get(); }
+    using N::x;
+    int repeated() { return x.get(); }
+    int local() { using N::x; return x.get(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "local -> B.get:2",
+            "repeated -> B.get:2",
+            "through -> B.get:2"
+        ]
+    );
+}
+
+#[test]
+fn receiver_directives_follow_the_visible_object_at_each_call() {
+    let src = r#"struct Outside { int probe(){ return 1; } };
+struct Inside { int probe(){ return 2; } };
+Outside unit;
+namespace Deck {
+  namespace Cabin { Inside unit; }
+  int before(){ return unit.probe(); }
+  using namespace Cabin;
+  int after(){ return unit.probe(); }
+  int nearer(Outside unit){ return unit.probe(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "after -> Inside.probe:2",
+            "before -> Outside.probe:1",
+            "nearer -> Outside.probe:1"
+        ]
+    );
+}
+
+#[test]
+fn receiver_directives_respect_blocks_reopening_and_shared_origins() {
+    let src = r#"struct A { int get() { return 1; } };
+struct B { int get() { return 2; } };
+A x;
+namespace M {
+    namespace N { B x; }
+    namespace Alias = N;
+    int local() { using namespace Alias; return x.get(); }
+    int ended() { return x.get(); }
+    namespace Child {
+        using namespace N;
+        int imported() { return x.get(); }
+        A x;
+        int nearer() { return x.get(); }
+    }
+    namespace Via { using namespace N; }
+    using namespace Via;
+    using namespace Alias;
+}
+namespace M { int reopened() { return x.get(); } }
+int outside() { return x.get(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "ended -> A.get:1",
+            "imported -> B.get:2",
+            "local -> B.get:2",
+            "nearer -> A.get:1",
+            "outside -> A.get:1",
+            "reopened -> B.get:2"
+        ]
+    );
+}
+
+#[test]
+fn competing_receiver_origins_do_not_choose_a_type_or_fall_back() {
+    let src = r#"struct A { int get() { return 1; } };
+struct B { int get() { return 2; } };
+A x;
+namespace M {
+    namespace L { B x; }
+    namespace R { B x; }
+    using namespace L;
+    int unique() { return x.get(); }
+    using namespace R;
+    int ambiguous() { return x.get(); }
+    int shadow(A x) { return x.get(); }
+}
+namespace Other { B x; }
+using namespace Other;
+int fileConflict() { return x.get(); }
+"#;
+    // Distinct objects remain ambiguous even if they share a declared type.
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["shadow -> A.get:1", "unique -> B.get:2"]
+    );
+}
+
+#[test]
+fn unknown_file_directive_blocks_bare_helpers_but_not_qualified_calls() {
+    let src = r#"#include "local-only.h"
+using namespace Remote;
+static int pulse(){return 7;}
+int readout(){return pulse();}
+int anchored(){return ::pulse();}
+__attribute__((objc_root_class)) @interface Gauge
+- (int)sample;
+@end
+@implementation Gauge
+- (int)sample {return pulse();}
+@end
+"#;
+    assert_eq!(calls_with_target_lines(src), ["anchored -> pulse:3"]);
+}
+
+#[test]
+fn known_empty_directive_keeps_helpers_and_file_receivers() {
+    let src = r#"namespace Remote {}
+using namespace Remote;
+static int pulse() { return 7; }
+int readout() { return pulse(); }
+struct Meter { int get() { return 1; } };
+Meter meter;
+int readMeter() { return meter.get(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["readMeter -> Meter.get:5", "readout -> pulse:3"]
+    );
+}
+
+#[test]
+fn unresolved_receiver_origins_stop_before_the_outer_object() {
+    let src = r#"#include "local-only.h"
+struct Meter { int get() { return 1; } };
+Meter meter;
+namespace M {
+    namespace N { auto meter = Meter{}; }
+    using namespace N;
+    int opaque() { return meter.get(); }
+}
+int before() { return meter.get(); }
+using namespace Remote;
+int unknown() { return meter.get(); }
+int local(Meter meter) { return meter.get(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["before -> Meter.get:2", "local -> Meter.get:2"]
+    );
+}
+
+#[test]
 fn unknown_using_directives_block_only_dependent_lookup() {
     let src = r#"#include "Header.h"
 int pulse() { return 0; }
