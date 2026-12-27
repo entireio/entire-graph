@@ -1,0 +1,57 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "calc/calc.go" 130
+package calc
+
+func Add(a, b int) int {
+	return a + b
+}
+
+func Mul(a, b int) int {
+	return a * b
+}
+
+func Unused() int {
+	return 0
+}
+
+file "calc/calc_test.go" 494
+package calc_test
+
+import (
+	"testing"
+
+	"example.com/m/calc"
+)
+
+func TestAdd(t *testing.T) {
+	if calc.Add(1, 2) != 3 {
+		t.Fatal("add")
+	}
+}
+
+func TestSumOfTwo(t *testing.T) {
+	if calc.Add(2, 3) != 5 {
+		t.Fatal("sum")
+	}
+}
+
+func check(a, b int) int {
+	return calc.Mul(a, b)
+}
+
+func TestProduct(t *testing.T) {
+	if check(2, 3) != 6 {
+		t.Fatal("product")
+	}
+}
+
+func TestMentionsOnly(t *testing.T) {
+	// calc.Unused() is imported with the package but only named here.
+	t.Log("calc.Unused()")
+}
+

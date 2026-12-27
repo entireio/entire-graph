@@ -675,9 +675,15 @@ fn resolve_with_sites(
     // test in an inline #[cfg(test)] module reads as a production caller.
     let mut rust_tests = edges::rust_tests::Scopes::new(inv);
     let mut dependencies = manifests::Links::new(inv);
+    let mut test_calls = if full {
+        edges::test_calls::Calls::new(inv)
+    } else {
+        edges::test_calls::Calls::default()
+    };
     let mut observe = |r: Relation| {
         if full {
-            bridges.observe(&r)
+            bridges.observe(&r);
+            test_calls.observe(&r);
         }
         rust_tests.observe(&r);
         dependencies.observe(&r);
@@ -742,6 +748,8 @@ fn resolve_with_sites(
             inv.failures.extend(failures);
             inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
         }
+        // After the naming-convention pass, which keeps the pairs it relates.
+        test_calls.finish(&mut emit);
     }
     hcl::resolve(inv, &mut emit);
     yaml::resolve(inv, &mut emit);

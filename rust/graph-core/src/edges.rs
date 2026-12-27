@@ -39,6 +39,7 @@ mod specialists;
 mod sql_tables;
 mod swift_exposure;
 mod templates;
+pub(crate) mod test_calls;
 mod type_imports;
 mod verilog;
 mod vue;

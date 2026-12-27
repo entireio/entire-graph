@@ -502,6 +502,15 @@ Relation vocabulary:
     and named callbacks. The provider emits one `import_resolved` edge per
     spec file and resolved subject. The `test_call` evidence points to the
     line where the callback exercises the imported subject.
+  - With `test_import_call` evidence (full profile), `from_id` identifies a
+    test-named function or method in a conventional test file, and `to_id` a
+    symbol of a file that is not a test file. The test calls it through an
+    import the engine resolved (an `import_resolved` call), either itself
+    (detail `direct`) or through a helper of its own file that it calls
+    (detail `helper`). Names need not match. Only resolved calls count: a name
+    in a string or a comment, or a call resolved by name only, links nothing.
+    The call's own evidence follows. A pair the naming convention already
+    relates keeps its `test_name` relation.
 - `SIMILAR_TO` — near-duplicate symbol bodies, found by MinHash+LSH over
   normalized function/method bodies. Tiny bodies are suppressed and only pairs
   above an estimated-Jaccard threshold are emitted, with the estimate as
