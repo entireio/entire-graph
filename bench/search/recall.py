@@ -42,6 +42,8 @@ class Target(NamedTuple):
     kind: str
     line: int
     name: str
+    # Compact results omit signatures. Require one only at a shared location.
+    signature: str = ""
 
 
 class Case(NamedTuple):
@@ -135,51 +137,95 @@ def test_file(path):
             or file.name.endswith(("_test.go", "_test.py", "Test.java", "Tests.java")))
 
 
-def test_cases(records, corpus, excluded=frozenset()):
+def test_declaration(record):
+    name = record["name"]
+    signature = record.get("signature", "")
+    if record["language"] == "Go":
+        return (record["file_path"].endswith("_test.go") and record["kind"] == "function"
+                and name.startswith("Test") and not name[4:5].islower()
+                and re.fullmatch(rf"func\s+{re.escape(name)}\s*\(\s*(?:\w+\s*)?"
+                                 r"\*\s*(?:\w+\s*\.\s*)?T\s*,?\s*\)", signature) is not None)
+    if record["language"] == "Python":
+        file = Path(record["file_path"]).name
+        return name.startswith("test_") and (file.startswith("test_") or file.endswith("_test.py"))
+    if record["language"] == "Java":
+        # A string argument to another annotation is not a test marker.
+        signature = re.sub(r'"(?:\\.|[^"\\])*"', '""', signature)
+        return (record["kind"] == "method"
+                and re.search(r"(?:^|\s)@(?:[\w$]+\.)*Test(?=[\s(]|$)", signature) is not None)
+    return False
+
+
+def location(symbol):
+    return Target(symbol["file_path"], symbol["kind"], symbol["start_line"],
+                  symbol.get("qualified_name") or symbol["name"])
+
+
+def targets_at(site, declared, selected):
+    """Resolve a call or diff against every declaration at this exact location."""
+    if not (set(selected) - {""}).issubset(declared):
+        return []
+    if len(declared) == 1:
+        return [site]
+    if not declared or not all(declared) or len(set(declared)) != len(declared):
+        return []
+    if not all(selected):
+        # Body changes omit the signature. Only a change to every overload is clear.
+        if len(selected) != len(declared):
+            return []
+        selected = declared
+    return [site._replace(signature=s) for s in selected]
+
+
+def checked_records(records, commit, profile, source):
     header = next(records, None)
     if not header:
         raise ValueError("empty snapshot")
-    if header["commit"] != corpus.pin or header["profile"] != "full":
+    if header["commit"] != commit or header["profile"] != profile:
         raise ValueError("snapshot does not describe the requested pin and profile")
-
-    tests, functions = {}, {}
-    calls = defaultdict(set)
     for record in records:
-        kind = record["record_type"]
-        if kind == "summary":
+        if record["record_type"] == "summary":
             if next(records, None) is not None:
                 raise ValueError("records after snapshot summary")
             if failures := record.get("partial_failures"):
-                print(f"{corpus.name}: {len(failures)} snapshot partial failures", file=sys.stderr)
-            break
+                print(f"{source}: {len(failures)} snapshot partial failures", file=sys.stderr)
+            return
+        yield record
+    raise ValueError("incomplete snapshot (no final summary)")
+
+
+def test_cases(records, corpus, excluded=frozenset()):
+    tests, functions = {}, {}
+    declarations = defaultdict(list)
+    calls = defaultdict(set)
+    for record in checked_records(records, corpus.pin, "full", corpus.name):
+        kind = record["record_type"]
         if kind == "symbol" and record["language"] == corpus.language and record["kind"] in FUNCTIONS:
             name = record["name"]
             if test_file(record["file_path"]):
-                if words(name)[:1] == ["test"] or "@Test" in record.get("signature", ""):
+                if test_declaration(record):
                     tests[record["id"]] = name
             else:
-                target = Target(record["file_path"], record["kind"], record["start_line"],
-                                record["qualified_name"])
-                functions[record["id"]] = (name, target)
+                site, signature = location(record), record.get("signature", "")
+                declarations[site].append(signature)
+                functions[record["id"]] = (name, site, signature)
         elif (kind == "relation" and record["type"] in {"CALLS", "ASYNC_CALLS"}
               and record["from_id"] in tests and record["to_id"] in functions
               and record.get("resolution") in {"exact", "package", "import_resolved", "type_inferred"}
               and record.get("provenance") != "AMBIGUOUS"):
             calls[record["from_id"]].add(record["to_id"])
-    else:
-        raise ValueError("incomplete snapshot (no final summary)")
 
     queries = defaultdict(set)
     for caller, callees in calls.items():
         matches = []
         for callee in callees:
-            name, target = functions[callee]
+            name, site, signature = functions[callee]
             query = mask(tests[caller], name)
             if query is not None:
-                matches.append((query, target))
+                matches.append((query, site, signature))
         if len(matches) == 1 and matches[0][0]:
-            query, target = matches[0]
-            queries[query].add(target)
+            query, site, signature = matches[0]
+            queries[query].update(targets_at(site, declarations[site], [signature]))
     # Deduplicate equivalent tests and discard descriptions with conflicting answers.
     cases = (Case(corpus.pin, query, tuple(targets))
              for query, targets in queries.items() if len(targets) == 1)
@@ -187,17 +233,45 @@ def test_cases(records, corpus, excluded=frozenset()):
                   key=lambda c: hashlib.sha256(c.query.encode()).digest())[:SAMPLE]
 
 
-def commit_case(diff, parent, commit, subject):
+def commit_case(diff, parent, commit, subject, symbols):
     if (diff["base"], diff["head"]) != (parent, commit):
         raise ValueError("diff revisions do not match the requested commit and parent")
-    targets = set()
+    changes = defaultdict(list)
     for file in diff["files"] or []:
         for change in file.get("changes") or []:
             if change["kind"] in FUNCTIONS and change["type"] != "removed":
-                targets.add(Target(file["path"], change["kind"], change["after_start_line"],
-                                   change["name"]))
-    if targets:
-        return Case(commit, subject, tuple(sorted(targets)))
+                site = Target(file["path"], change["kind"], change["after_start_line"],
+                              change["name"])
+                changes[site].append(change.get("new_signature", ""))
+    if not changes:
+        return None
+    declarations = defaultdict(list)
+    for symbol in symbols:
+        if symbol["kind"] in FUNCTIONS and (site := location(symbol)) in changes:
+            declarations[site].append(symbol.get("signature", ""))
+    targets = set()
+    for site, selected in changes.items():
+        resolved = targets_at(site, declarations[site], selected)
+        if not resolved:
+            # Never improve recall by dropping the uncertain part of the answer.
+            print(f"{commit}: skipping subject with uncertain declarations", file=sys.stderr)
+            return None
+        targets.update(resolved)
+    return Case(commit, subject, tuple(sorted(targets)))
+
+
+def revision_symbols(repo, env, labels, commit):
+    # Read the postimage, including unchanged overloads. Only the disposable
+    # clone moves. Do not check out code or retain a stream for every commit.
+    run(repo, env, "git", "update-ref", "--no-deref", "HEAD", commit)
+    with tempfile.TemporaryDirectory(dir=repo.parent) as scratch:
+        path = Path(scratch) / "symbols.ndjson"
+        run(repo, dict(env, XDG_CACHE_HOME=scratch), labels, "symbols",
+            "--repo", ".", "--profile", "syntax-only",
+            "--format", "ndjson", "--output", path)
+        with path.open(encoding="utf-8") as stream:
+            yield from checked_records(map(json.loads, stream), commit, "syntax-only",
+                                       f"{repo.name} {commit}")
 
 
 def commit_cases(repo, env, labels, excluded):
@@ -213,7 +287,7 @@ def commit_cases(repo, env, labels, excluded):
                               "--head", commit, "--max-seconds", "0", "--json"))
         if warnings := diff.get("warnings"):
             print(f"{repo.name} {commit}: {len(warnings)} diff warnings", file=sys.stderr)
-        case = commit_case(diff, parent, commit, subject)
+        case = commit_case(diff, parent, commit, subject, revision_symbols(repo, env, labels, commit))
         if case and not case.excluded(excluded):
             cases.append(case)
             if len(cases) == SAMPLE:
@@ -228,10 +302,20 @@ def recall(case, answer):
         raise ValueError("response for a different query")
     ranks = {}
     for position, hit in enumerate(answer["results"], start=1):
-        if hit.get("kind") in FUNCTIONS:
-            target = Target(hit["file_path"], hit["kind"], hit["symbol_start_line"],
-                            hit["qualified_name"])
-            ranks.setdefault(target, position)
+        if hit.get("kind") not in FUNCTIONS:
+            continue
+        line = hit.get("symbol_start_line")
+        # Only these compact rows guarantee that start_line is the declaration,
+        # not a snippet somewhere in the function body.
+        if not line and hit.get("section") in {"related", "covering-test"}:
+            line = hit.get("start_line")
+        name = hit.get("qualified_name") or hit.get("symbol_name")
+        if not line or not name or not hit.get("file_path"):
+            continue
+        site = Target(hit["file_path"], hit["kind"], line, name)
+        ranks.setdefault(site, position)
+        if signature := hit.get("signature"):
+            ranks.setdefault(site._replace(signature=signature), position)
     return [sum(ranks.get(t, k + 1) <= k for t in case.targets) / len(case.targets)
             for k in CUTOFFS]
 

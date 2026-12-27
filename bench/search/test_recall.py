@@ -1,6 +1,6 @@
 """Offline checks for the function recall benchmark."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -20,7 +20,8 @@ LOCAL = recall.Corpus("graph", "Go", "file:///unused", PIN)
 
 def symbol(name, path):
     return dict(record_type="symbol", id=name, name=name, qualified_name=name,
-                file_path=path, kind="function", language="Go", start_line=2)
+                file_path=path, kind="function", language="Go", start_line=2,
+                signature=f"func {name}(t *testing.T)")
 
 
 def call(test, function, resolution="package"):
@@ -28,9 +29,9 @@ def call(test, function, resolution="package"):
                 resolution=resolution)
 
 
-def cases(*records):
+def cases(*records, language="Go"):
     return recall.test_cases(iter([dict(commit=PIN, profile="full"), *records,
-                                   dict(record_type="summary")]), LOCAL)
+                                   dict(record_type="summary")]), LOCAL._replace(language=language))
 
 
 class Labels(unittest.TestCase):
@@ -66,15 +67,74 @@ class Labels(unittest.TestCase):
         expected = recall.Case(PIN, "bounds input", (target,))
         self.assertEqual(cases(*records), [expected])
         self.assertEqual(cases(*records, call(test, "Bounds")), [])
+        self.assertEqual(cases(*records[:2], dict(call(test, "ClipValue"),
+                                                  provenance="AMBIGUOUS")), [])
         self.assertEqual(cases(*records, symbol("Store", "store.go"),
                                symbol("TestStoreBoundsInput", "store_test.go"),
                                call("TestStoreBoundsInput", "Store")), [])
+
+    def test_only_test_declarations_supply_queries(self):
+        for language, path, name, kind, signature, eligible in [
+            ("Go", "cap_test.go", "TestCapLimits", "function",
+             "func TestCapLimits(t *testing.T)", True),
+            ("Go", "cap_test.go", "testCapLimits", "function",
+             "func testCapLimits(t *testing.T)", False),
+            ("Go", "cap_test.go", "TestCapLimits", "method",
+             "func (s Suite) TestCapLimits(t *testing.T)", False),
+            ("Go", "cap_test.go", "TestCapLimits", "function", "func TestCapLimits()", False),
+            ("Go", "test/cap.go", "TestCapLimits", "function",
+             "func TestCapLimits(t *testing.T)", False),
+            ("Python", "tests/test_cap.py", "test_cap_limits", "function",
+             "def test_cap_limits()", True),
+            ("Python", "tests/test_cap.py", "TestCapLimits", "function",
+             "def TestCapLimits()", False),
+            ("Python", "tests/helpers.py", "test_cap_limits", "function",
+             "def test_cap_limits()", False),
+            ("Java", "CapTest.java", "capLimits", "method", "@Test void capLimits()", True),
+            ("Java", "CapTest.java", "capLimits", "method",
+             "@org.junit.jupiter.api.Test void capLimits()", True),
+            ("Java", "CapTest.java", "testCapLimits", "method",
+             "@TestOnly void testCapLimits()", False),
+            ("Java", "CapTest.java", "testCapLimits", "method",
+             '@Label("a @Test example") void testCapLimits()', False),
+            ("Java", "CapTest.java", "testCapLimits", "method", "void testCapLimits()", False),
+        ]:
+            with self.subTest(path=path, signature=signature):
+                caller = dict(symbol(name, path), language=language, kind=kind, signature=signature)
+                target = dict(symbol("Cap", "src/cap" + Path(path).suffix), language=language)
+                found = cases(caller, target, call(name, "Cap"), language=language)
+                self.assertEqual([c.query for c in found], ["limits"] if eligible else [])
+
+    def test_only_the_resolved_overload_can_score(self):
+        test = dict(symbol("putEmpty", "BoxTest.java"), kind="method", language="Java",
+                    signature="@Test void putEmpty()")
+        first = dict(symbol("put", "Box.java"), kind="method", language="Java", id="int",
+                     qualified_name="Box.put", signature="void put(int n)")
+        second = dict(first, id="string", signature="void put(String s)")
+        link = call("putEmpty", "string", "type_inferred")
+        records = [test, first, second]
+        self.assertEqual(cases(*records, dict(link, provenance="AMBIGUOUS"), language="Java"), [])
+        self.assertEqual(cases(*records, link, call("putEmpty", "int"), language="Java"), [])
+        case, = cases(*records, link, language="Java")
+        hit = dict(file_path="Box.java", kind="method", qualified_name="Box.put",
+                   section="related", start_line=2)
+        answer = dict(commit=PIN, profile="full", query="empty",
+                      results=[hit, dict(hit, signature=first["signature"])])
+        self.assertEqual(recall.recall(case, answer), [0, 0])
+        answer["results"].append(dict(hit, symbol_start_line=2, signature=second["signature"]))
+        self.assertEqual(recall.recall(case, answer), [1, 1])
 
     def test_reject_incomplete_or_wrong_snapshot(self):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             recall.test_cases(iter([dict(commit=PIN, profile="full")]), LOCAL)
         with self.assertRaisesRegex(ValueError, "pin"):
             recall.test_cases(iter([dict(commit="stale", profile="full")]), LOCAL)
+        header = dict(commit=PIN, profile="syntax-only")
+        summary = dict(record_type="summary")
+        with self.assertRaisesRegex(ValueError, "after snapshot summary"):
+            list(recall.checked_records(iter([header, summary, summary]), PIN, "syntax-only", "a"))
+        with self.assertRaisesRegex(ValueError, "profile"):
+            list(recall.checked_records(iter([header, summary]), PIN, "full", "a"))
 
     def test_sampling_is_independent_of_snapshot_order(self):
         functions = [symbol(name, "lib.go") for name in ("Append", "Remove", "Find")]
@@ -114,17 +174,55 @@ class Labels(unittest.TestCase):
                                       dict(kind="class", type="added")]),
             dict(path="b.py", changes=[modified]),
         ])
-        self.assertEqual(recall.commit_case(diff, "parent", PIN, "change access"),
+        symbols = [dict(symbol("Box.open", path), kind="method", start_line=8)
+                   for path in ("a.py", "b.py")]
+        symbols.append(dict(symbol("close", "a.py"), start_line=20))
+        self.assertEqual(recall.commit_case(diff, "parent", PIN, "change access", symbols),
                          recall.Case(PIN, "change access", (
                              recall.Target("a.py", "function", 20, "close"),
                              recall.Target("a.py", "method", 8, "Box.open"),
                              recall.Target("b.py", "method", 8, "Box.open"))))
         with self.assertRaisesRegex(ValueError, "revisions"):
-            recall.commit_case(diff, "wrong", PIN, "change access")
-        self.assertIsNone(recall.commit_case(dict(diff, files=[]), "parent", PIN, "docs"))
+            recall.commit_case(diff, "wrong", PIN, "change access", symbols)
+        self.assertIsNone(recall.commit_case(dict(diff, files=[]), "parent", PIN, "docs", []))
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertIsNone(recall.commit_case(diff, "parent", PIN, "change access", symbols[:-1]))
+        self.assertIn("skipping subject", errors.getvalue())
+
+    def test_signature_selects_only_the_changed_overload(self):
+        first = dict(symbol("put", "Box.java"), kind="method", language="Java",
+                     qualified_name="Box.put", signature="int put(int n)")
+        second = dict(first, signature="int put(String s)")
+        change = dict(kind="method", type="added", name="Box.put", after_start_line=2,
+                      new_signature=second["signature"])
+        diff = dict(base="parent", head=PIN, files=[dict(path="Box.java", changes=[change])])
+        case = recall.commit_case(diff, "parent", PIN, "new entry", [first, second])
+        self.assertEqual(case.targets, (recall.Target("Box.java", "method", 2, "Box.put",
+                                                     second["signature"]),))
+        with redirect_stderr(io.StringIO()):
+            for records in ([first], [second, second]):
+                self.assertIsNone(recall.commit_case(diff, "parent", PIN, "new entry", records))
 
 
 class Scoring(unittest.TestCase):
+    def test_compact_declaration_locations_keep_raw_ranks(self):
+        target = recall.Target("a.go", "function", 7, "Read")
+        case = recall.Case(PIN, "bytes", (target,))
+        for section in ("related", "covering-test"):
+            with self.subTest(section=section):
+                hit = dict(file_path="a.go", kind="function", start_line=7, section=section,
+                           symbol_name="Read")
+                misses = [dict(hit, start_line=8), dict(hit, section=""),
+                          dict(hit, symbol_start_line=8), dict(hit, symbol_name="Other"),
+                          dict(hit, qualified_name="Other.Read"), dict(hit, start_line=None),
+                          dict(kind="method"), dict(hit, file_path="b.go")]
+                answer = dict(commit=PIN, profile="full", query=case.query, results=misses)
+                self.assertEqual(recall.recall(case, answer), [0, 0])
+                answer["results"] = misses + [dict(kind="class")] * 2 + [hit]
+                self.assertEqual(recall.recall(case, answer), [0, 1])
+                answer["results"] = [dict(hit, symbol_name=None, qualified_name="Read")]
+                self.assertEqual(recall.recall(case, answer), [1, 1])
+
     def test_cutoffs_count_raw_positions_and_distinct_targets(self):
         gold = tuple(recall.Target("lib.py", "method", line, "Box.put") for line in (5, 10, 15, 20))
         case = recall.Case(PIN, "store data", gold)
@@ -178,14 +276,17 @@ class LocalHistory(unittest.TestCase):
         self.write("go.mod", "module example.invalid/limits\n\ngo 1.22\n")
         self.write("cap.go", "package limits\nfunc CapCount(n int) int { return n }\n")
         self.write("cap_test.go", 'package limits\nimport "testing"\n'
-                   'func TestCapCountLimitsOverflow(t *testing.T) { CapCount(20) }\n')
+                   'func TestCapCountLimitsOverflow(t *testing.T) { CapCount(20) }\n'
+                   'func testCapCountHelper(t *testing.T) { CapCount(1) }\n')
         self.write("size.py", "def clamp_size(n):\n    return n\n")
         self.write("tests/test_size.py", "from size import clamp_size\n"
-                   "def test_clamp_size_limits_overflow():\n    assert clamp_size(15) == 10\n")
+                   "def test_clamp_size_limits_overflow():\n    assert clamp_size(15) == 10\n"
+                   "def TestClampSizeHelper():\n    return clamp_size(1)\n")
         self.write("src/main/java/demo/Limit.java", "package demo;\npublic class Limit {\n"
                    "  public static int cropLength(int n) { return n; }\n}\n")
         self.write("src/test/java/demo/LimitTest.java", "package demo;\nclass LimitTest {\n"
-                   "  @Test public void testCropLengthLimitsOverflow() { Limit.cropLength(12); }\n}\n")
+                   "  @Test public void testCropLengthLimitsOverflow() { Limit.cropLength(12); }\n"
+                   "  @TestOnly public void cropLengthHelper() { Limit.cropLength(1); }\n}\n")
         self.commit("Initial rules")
         self.write("cap.go", "package limits\nfunc CapCount(n int) int { "
                    "limitsOverflow := 10; return min(n, limitsOverflow) }\n")
@@ -262,6 +363,38 @@ class LocalHistory(unittest.TestCase):
         blocked = frozenset([hashlib.sha256(b"clamp_size").hexdigest()])
         cases = recall.commit_cases(self.source, self.env, self.graph.resolve(), blocked)
         self.assertEqual([c.commit for c in cases], [self.added])
+
+    def overload_history(self):
+        def overloads(number, text, subject):
+            self.write("Box.java", f"class Box {{ int put(int n) {{ return n + {number}; }} "
+                       f"int put(String s) {{ return s.length() + {text}; }} }}\n")
+            return self.commit(subject)
+
+        added = overloads(1, 1, "Add both entries")
+        single = overloads(2, 1, "Change only one entry")
+        both = overloads(3, 3, "Change both entries")
+        self.write("Box.java", "class Box {}\n")
+        self.commit("Remove both entries")
+        return added, single, both
+
+    def test_same_line_overloads_at_the_searched_revision(self):
+        added, single, both = self.overload_history()
+        with redirect_stderr(io.StringIO()) as errors:
+            cases = {c.commit: c for c in recall.commit_cases(
+                self.source, self.env, self.graph.resolve(), frozenset())}
+        # A body-only change has no signature in the diff. Never guess which one.
+        self.assertNotIn(single, cases)
+        self.assertIn(f"{single}: skipping subject", errors.getvalue())
+        for commit in (added, both):
+            with self.subTest(commit=commit):
+                case = cases[commit]
+                self.assertEqual(len(case.targets), 2)
+                hit = dict(file_path="Box.java", kind="method", symbol_start_line=1,
+                           qualified_name="Box.put", signature="int put(int n)")
+                answer = dict(commit=commit, profile="full", query=case.query, results=[hit, hit])
+                self.assertEqual(recall.recall(case, answer), [0.5, 0.5])
+                answer["results"].append(dict(hit, signature="int put(String s)"))
+                self.assertEqual(recall.recall(case, answer), [1, 1])
 
 
 if __name__ == "__main__":
