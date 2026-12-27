@@ -188,8 +188,9 @@ entire graph stats --repo . [--since 30d|7d|all] [--format text|json] [--session
 
 Local report over Claude Code transcripts in `~/.claude/projects/<path-slug>/`,
 Codex rollouts for this checkout under `$CODEX_HOME/sessions/` (default
-`~/.codex/sessions/`) and Cursor JSONL in
-`~/.cursor/projects/<path-slug>/agent-transcripts/`. `--sessions-dir`
+`~/.codex/sessions/`), Cursor JSONL in
+`~/.cursor/projects/<path-slug>/agent-transcripts/` and Devin's session database
+(`~/.local/share/devin/cli/sessions.db`). `--sessions-dir`
 overrides discovery. Use `--verbose` for counts by host or `by_host` in JSON.
 The report includes graph
 calls per verb vs. exploration calls (`Read` whole-file / `Read` line-range / `Grep` / `Glob` /

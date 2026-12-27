@@ -146,7 +146,14 @@ a loopback host, for its tests). The analysis it runs stays local.
   rollout headers under `$CODEX_HOME/sessions/` (default `~/.codex/sessions/`)
   to find Codex sessions for the selected checkout and reads Cursor JSONL
   under `~/.cursor/projects/<path-slug>/agent-transcripts/` for that checkout.
-  Cursor discovery skips symbolic links. Transcript commands are
+  Cursor discovery skips symbolic links. For Devin it queries, read-only, the
+  session database `~/.local/share/devin/cli/sessions.db` and
+  `cli-next/sessions.db` beside it (under `$XDG_DATA_HOME` or
+  `$DEVIN_SESSIONS_DIR` when set, `%APPDATA%\devin` on Windows). That database
+  holds every local Devin session; only messages of sessions started in this
+  checkout are read. A database that is a symbolic link is skipped, and SQLite
+  can leave empty `-wal` and `-shm` files beside one that Devin isn't using.
+  Transcript commands are
   inspected as data and never executed. Use `--sessions-dir` or
   `--transcript` to override discovery. The command leaves transcripts
   unchanged. Pass `--no-cache` to disable local summary caching.

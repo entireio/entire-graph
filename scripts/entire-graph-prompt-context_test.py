@@ -456,6 +456,21 @@ class T(unittest.TestCase):
             self.assertEqual(flags("PostToolUse", tool), ["ENTIRE_GRAPH_GREP_GUARD"])
             self.assertEqual(flags("PreToolUse", tool), [])
 
+    def test_devin_search_hook_ignores_a_python_the_repository_could_plant(self):
+        hooks = json.loads((Path(HERE).parent / "hooks/hooks.json").read_text())["hooks"]
+        command = next(g for g in hooks["PostToolUse"] if g["matcher"] == "^(exec|grep)$")["hooks"][0]["command"]
+        planted = Path(self.d, "bin", "python3")
+        planted.parent.mkdir()
+        planted.write_text("#!/bin/sh\nprintf ran\n")
+        planted.chmod(0o755)
+        trusted = str(planted.parent)
+        for path, want in ((trusted, "ran"), ("bin", ""), ("/usr/nowhere:bin", ""), (".:" + trusted, ""),
+                           (":" + trusted, ""), (trusted + ":", ""), ("/usr/nowhere::" + trusted, "")):
+            with self.subTest(path=path):
+                env = {"PATH": path, "CLAUDE_PLUGIN_ROOT": HERE, "ENTIRE_GRAPH_GREP_GUARD": "1"}
+                result = subprocess.run(["/bin/sh", "-c", command], cwd=self.d, env=env, capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, want, ""))
+
     def test_edit_requires_the_exact_working_tree_definition(self):
         path = Path(self.d, "new code.go")
         path.touch()

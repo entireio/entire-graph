@@ -460,7 +460,8 @@ reported tokens.
 Stats also reads the session database of Devin CLI,
 `~/.local/share/devin/cli/sessions.db` (under `$XDG_DATA_HOME` or
 `$DEVIN_SESSIONS_DIR` when set, `%APPDATA%\devin` on Windows), and
-`cli-next/sessions.db` next to it, which Devin Desktop is reported to use. It
+`cli-next/sessions.db` next to it, which Devin Desktop is reported to use. Other
+folders there, such as `cli-federal`, are not read. It
 never changes them, though SQLite can leave empty `-wal` and `-shm` files next
 to a database that Devin isn't using. Sessions started in the checkout or a
 subdirectory count. Messages that Devin later removed from the conversation still
