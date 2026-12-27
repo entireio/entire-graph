@@ -14,8 +14,11 @@ they were declared. Prototypes and forward declarations in included headers
 make later definitions visible from the include onward. Header lookup agrees
 with `IMPORTS`, and includes inside declarations leave nearby members intact.
 Class and struct definitions written outside a namespace keep their
-qualified owner for member lookup. In plain C++ files, same-file calls
-retain their original confidence and overload ambiguity evidence.
+qualified owner for member lookup. An unreadable qualifier no longer
+discards the class, its methods or nested types. An unqualified C++ call
+can find a single visible function through the namespaces of its declared
+argument types. In plain C++ files, same-file calls retain their original
+confidence and overload ambiguity evidence.
 The PHP and C++ revisions advance for qualified IDs. The C++ revision also
 covers class lookup, receiver scopes, type bindings, namespace aliases,
 transitive directives, declaration order across includes, qualified

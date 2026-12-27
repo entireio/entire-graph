@@ -442,6 +442,78 @@ pub(in crate::edges) fn alias_owner<'a>(
     members.next().is_none().then_some((owner, member))
 }
 
+// Only a parsed, unqualified invocation can add candidates after an
+// ordinary miss. Resolve each argument's type where it was declared,
+// then search the associated namespaces at the invocation.
+pub(in crate::edges) fn argument_dependent_lookup<'a>(
+    files: &Files<'_>,
+    file: &File,
+    from: &Symbol,
+    call: &namespaces::Call,
+    symbols: impl Fn(&str) -> Option<&'a [&'a Symbol]>,
+) -> Option<&'a Symbol> {
+    if call.arguments.is_empty() {
+        return None;
+    }
+    let sites = namespaces::sites(file)?;
+    let expansion = files.expansion(file)?;
+    let visible = |s: &Symbol, at: Position| {
+        expansion
+            .position(&s.file_path, s.source_start_byte)
+            .is_some_and(|pos| pos <= at)
+            || expansion
+                .forwards
+                .get(&s.qualified_name)
+                .is_some_and(|&pos| pos <= at)
+    };
+    let resolve_type = |unit: &File, scope: &Symbol, at: usize, path: &str| {
+        let position = expansion.position(&unit.path, at)?;
+        let types = symbols(path.rsplit('.').next()?)?
+            .iter()
+            .copied()
+            .filter(|s| s.language == "C++" && super::is_type(s) && visible(s, position));
+        let Choice::Bound(ty) = choose(files, unit, Some(scope), at, path, types) else {
+            return None;
+        };
+        matches!(ty.kind.as_str(), "class" | "struct" | "enum" | "union").then_some(ty)
+    };
+    let mut arguments = Vec::with_capacity(call.arguments.len());
+    for span in &call.arguments {
+        let arg = std::str::from_utf8(file.content.get(span.clone())?).ok()?;
+        let binding = sites.variable(arg, call.at)?;
+        let ty = resolve_type(file, from, binding.span.start, binding.path.as_deref()?)?;
+        let owner = files.namespaces.get(parent(&ty.qualified_name))?;
+        if !owner.iter().any(|ns| ns.id == ty.container_id) {
+            return None;
+        }
+        arguments.push(ty);
+    }
+    let at = expansion.position(&file.path, call.at)?;
+    let mut functions = symbols(call.name())?.iter().copied().filter(|s| {
+        s.language == "C++"
+            && s.kind == "function"
+            && visible(s, at)
+            && arguments
+                .iter()
+                .any(|ty| parent(&ty.qualified_name) == parent(&s.qualified_name))
+    });
+    let target = functions.next()?;
+    if functions.next().is_some() {
+        return None;
+    }
+    // Namespace membership alone cannot prove a call. Require the
+    // declared parameter types, in order, without guessing conversions.
+    let unit = files.get(&target.file_path)?;
+    let start = target.source_start_byte;
+    let mut params = namespaces::sites(unit)?.parameter_paths(start)?;
+    for ty in arguments {
+        if resolve_type(unit, target, start, params.next()?)?.id != ty.id {
+            return None;
+        }
+    }
+    params.next().is_none().then_some(target)
+}
+
 pub(in crate::edges) fn choose<'a>(
     files: &Files<'_>,
     file: &File,
@@ -450,9 +522,22 @@ pub(in crate::edges) fn choose<'a>(
     spelling: &str,
     candidates: impl Iterator<Item = &'a Symbol> + Clone,
 ) -> Choice<'a> {
+    ordinary_lookup(files, file, from, at, spelling, candidates).unwrap_or(Choice::Blocked)
+}
+
+// Only an unqualified miss permits argument-dependent lookup. A conflict,
+// a failed qualifier or missing syntax already decides the lookup.
+pub(in crate::edges) fn ordinary_lookup<'a>(
+    files: &Files<'_>,
+    file: &File,
+    from: Option<&Symbol>,
+    at: usize,
+    spelling: &str,
+    candidates: impl Iterator<Item = &'a Symbol> + Clone,
+) -> Option<Choice<'a>> {
     use Choice::*;
     let Some(expansion) = files.expansion(file) else {
-        return Blocked;
+        return Some(Blocked);
     };
     let normalized;
     let name = if spelling.contains("::") {
@@ -492,7 +577,7 @@ pub(in crate::edges) fn choose<'a>(
             .map_or("", |s| s.qualified_name.as_str())
     };
     let Some(position) = expansion.position(&file.path, at) else {
-        return Blocked;
+        return Some(Blocked);
     };
     let imports = &expansion.imports;
     let visible = &imports[..imports.partition_point(|&(_, pos)| pos <= position)];
@@ -523,19 +608,18 @@ pub(in crate::edges) fn choose<'a>(
                 }
         })
     {
-        return Unconstrained;
+        return Some(Unconstrained);
     }
     match lookup.resolve(scope, name, false) {
-        Some(Target::Symbol(s)) => return Bound(s),
-        Some(_) => return Blocked,
+        Some(Target::Symbol(s)) => return Some(Bound(s)),
+        Some(_) => return Some(Blocked),
+        None if !name.contains('.') => return None,
         None => {}
     }
-    if name.contains('.') {
-        if let Some((_, alias)) = alias_owner(file, name) {
-            if let Some(s) = candidates.clone().find(|s| s.id == alias.id) {
-                return Bound(s);
-            }
+    if let Some((_, alias)) = alias_owner(file, name) {
+        if let Some(s) = candidates.clone().find(|s| s.id == alias.id) {
+            return Some(Bound(s));
         }
     }
-    Blocked
+    Some(Blocked)
 }

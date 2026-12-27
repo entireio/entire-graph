@@ -1,7 +1,7 @@
 //! Lexical namespace declarations. A name here is assembled from the
 //! grammar's identifier tokens, including when comments separate them.
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 fn line(node: Node) -> usize {
@@ -78,6 +78,9 @@ pub(crate) struct Sites {
     calls: Vec<Call>,
     pub variables: HashMap<String, Vec<Variable>>,
     pub signatures: HashMap<usize, Vec<(bool, String)>>,
+    // Signature references can omit a primitive or strip a pointer. Such
+    // a list is not evidence for matching an argument list.
+    opaque_parameters: HashSet<usize>,
 }
 
 #[derive(Debug)]
@@ -85,6 +88,9 @@ pub(crate) struct Call {
     pub at: usize,
     pub path: String,
     pub construction: bool,
+    // Identifier spans only. A partial argument list cannot establish
+    // all the namespaces that participate in argument-dependent lookup.
+    pub arguments: Box<[Range<usize>]>,
 }
 
 impl Call {
@@ -353,6 +359,36 @@ fn cpp_binding(mut n: Node, src: &[u8]) -> Option<String> {
     None
 }
 
+// A declaration can hide a name without supplying a usable receiver
+// type (a primitive, callback parameter or block-scope prototype).
+type Hidden = HashMap<String, Vec<Range<usize>>>;
+
+fn hide(hidden: &mut Hidden, decl: Node, src: &[u8], until: usize) {
+    if let Some((name, _)) = c_family::binding(decl, src, false) {
+        hidden.entry(name).or_default().push(decl.start()..until);
+    }
+}
+
+// The type path alone describes a value or reference, not a pointer,
+// array or function declarator.
+fn object_declarator(decl: Node) -> bool {
+    if decl.has_error() {
+        return false;
+    }
+    let decl = decl
+        .field(b"declarator")
+        .filter(|_| decl.ty() == b"init_declarator")
+        .unwrap_or(decl);
+    match decl.ty() {
+        b"identifier" => true,
+        b"reference_declarator" | b"abstract_reference_declarator" => decl
+            .children()
+            .iter()
+            .all(|n| matches!(n.ty(), b"identifier" | b"comment")),
+        _ => false,
+    }
+}
+
 impl Sites {
     pub(crate) fn calls_in(&self, span: Range<usize>) -> &[Call] {
         let lo = self.calls.partition_point(|c| c.at < span.start);
@@ -360,7 +396,67 @@ impl Sites {
         &self.calls[lo..hi]
     }
 
-    fn cpp_reference(&mut self, n: Node, src: &[u8]) {
+    pub(crate) fn parameter_paths(&self, at: usize) -> Option<impl Iterator<Item = &str>> {
+        if self.opaque_parameters.contains(&at) {
+            return None;
+        }
+        Some(
+            self.signatures
+                .get(&at)?
+                .iter()
+                .filter_map(|(param, path)| param.then_some(path.as_str())),
+        )
+    }
+
+    pub(crate) fn variable(&self, name: &str, at: usize) -> Option<&Variable> {
+        self.variables
+            .get(name)?
+            .iter()
+            .rev()
+            .find(|v| v.span.contains(&at))
+    }
+
+    fn arguments(
+        &self,
+        n: Node,
+        name: &str,
+        src: &[u8],
+        hidden: &Hidden,
+    ) -> Option<Box<[Range<usize>]>> {
+        let at = n.start();
+        let blocked = |id: &str, since: usize| {
+            hidden.get(id).is_some_and(|ranges| {
+                ranges
+                    .iter()
+                    .rev()
+                    .any(|r| r.start >= since && r.contains(&at))
+            })
+        };
+        if n.ty() != b"call_expression"
+            || n.field(b"function")?.ty() != b"identifier"
+            || n.has_error()
+            || blocked(name, 0)
+            || self.variable(name, at).is_some()
+        {
+            return None;
+        }
+        n.field(b"arguments")?
+            .children()
+            .into_iter()
+            .filter(|arg| arg.ty() != b"comment")
+            .map(|arg| {
+                if arg.ty() != b"identifier" {
+                    return None;
+                }
+                let id = std::str::from_utf8(arg.text(src)).ok()?;
+                let binding = self.variable(id, at)?;
+                (!binding.deduced && binding.path.is_some() && !blocked(id, binding.span.start))
+                    .then(|| arg.start()..arg.end())
+            })
+            .collect()
+    }
+
+    fn cpp_reference(&mut self, n: Node, src: &[u8], hidden: &mut Hidden) {
         let param = matches!(
             n.ty(),
             b"parameter_declaration" | b"optional_parameter_declaration"
@@ -376,18 +472,34 @@ impl Sites {
         if n.ty() == b"declaration" {
             // Fields and externs have separate visibility rules. Locals
             // expire at the end of the block that declares them.
-            let Some(block) = n.parent().filter(|p| p.ty() == b"compound_statement") else {
-                return;
-            };
-            if n.children().iter().any(|child| {
-                child.ty() == b"storage_class_specifier" && child.text(src) == b"extern"
-            }) {
+            let Some(mut block) = n.parent() else { return };
+            if matches!(block.ty(), b"condition_clause" | b"init_statement") {
+                let Some(statement) = block.parent() else {
+                    return;
+                };
+                block = statement;
+            }
+            if block.ty() != b"compound_statement" {
+                if matches!(
+                    block.ty(),
+                    b"for_statement" | b"if_statement" | b"while_statement" | b"switch_statement"
+                ) {
+                    for decl in c_family::declarators(n) {
+                        hide(hidden, decl, src, block.end());
+                    }
+                }
                 return;
             }
+            let external = n.children().iter().any(|child| {
+                child.ty() == b"storage_class_specifier" && child.text(src) == b"extern"
+            });
             let declared = cpp_path(ty, src);
             let deduced = matches!(ty.ty(), b"placeholder_type_specifier" | b"auto");
             for decl in c_family::declarators(n) {
-                let Some(var) = cpp_binding(decl, src) else {
+                if external || declared.is_none() || !object_declarator(decl) {
+                    hide(hidden, decl, src, block.end());
+                }
+                let Some(var) = cpp_binding(decl, src).filter(|_| !external) else {
                     continue;
                 };
                 // Leave ordinary untyped locals to receiver inference. A
@@ -424,10 +536,9 @@ impl Sites {
             }
             return;
         }
-        let Some(name) = cpp_path(ty, src) else {
-            return;
-        };
+        let name = cpp_path(ty, src);
         if call {
+            let Some(name) = name else { return };
             // Flow facts and reference ranges identify the callee token,
             // including when the expression starts with a qualifier.
             let mut token = ty;
@@ -437,10 +548,12 @@ impl Sites {
                 };
                 token = next;
             }
+            let arguments = self.arguments(n, &name, src, hidden).unwrap_or_default();
             self.calls.push(Call {
                 at: token.start(),
                 path: name,
                 construction: n.ty() == b"new_expression",
+                arguments,
             });
             return;
         }
@@ -456,7 +569,16 @@ impl Sites {
                 let Some(parent) = owner.parent() else { return };
                 owner = parent;
             }
+
+            let decls = c_family::declarators(n);
+            if name.is_none() || decls.iter().any(|&d| !object_declarator(d)) {
+                self.opaque_parameters.insert(owner.start());
+                for decl in decls {
+                    hide(hidden, decl, src, owner.end());
+                }
+            }
         }
+        let Some(name) = name else { return };
         if param || n.ty() == b"function_definition" || n.ty() == b"field_declaration" {
             let decls = if matches!(owner.ty(), b"field_declaration" | b"declaration") {
                 c_family::declarators(owner)
@@ -586,11 +708,19 @@ fn cpp_forward(n: Node, src: &[u8], sites: &mut Sites) {
 
 pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
     let mut sites = Sites::default();
+    // The walk visits declarations before uses. Even locals with no
+    // receiver type can hide a free function until their block ends.
+    let mut hidden = HashMap::new();
     let mut include_parser = None;
     let mut pending = vec![root];
     while let Some(n) = pending.pop() {
         match n.ty() {
             b"namespace_definition" if cpp_name(n, src).is_some() => sites.named = true,
+            b"for_range_loop" => {
+                for decl in c_family::declarators(n) {
+                    hide(&mut hidden, decl, src, n.end());
+                }
+            }
             b"preproc_include" | b"comment" => {
                 sites
                     .includes
@@ -608,14 +738,14 @@ pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
             }
             b"declaration" => {
                 cpp_forward(n, src, &mut sites);
-                sites.cpp_reference(n, src);
+                sites.cpp_reference(n, src, &mut hidden);
             }
             b"parameter_declaration"
             | b"optional_parameter_declaration"
             | b"function_definition"
             | b"field_declaration"
             | b"call_expression"
-            | b"new_expression" => sites.cpp_reference(n, src),
+            | b"new_expression" => sites.cpp_reference(n, src, &mut hidden),
             _ => {}
         }
         if !matches!(n.ty(), b"using_declaration" | b"namespace_alias_definition") {

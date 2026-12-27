@@ -327,8 +327,8 @@ impl<'a> Resolver<'a> {
                                 s.bodyless,
                             )))
                 });
-                let choice = member.unwrap_or_else(|| {
-                    cpp::choose(
+                let choice = member.or_else(|| {
+                    cpp::ordinary_lookup(
                         self.index.cpp,
                         file,
                         Some(from),
@@ -338,7 +338,28 @@ impl<'a> Resolver<'a> {
                     )
                 });
                 match choice {
-                    Choice::Bound(to) => {
+                    None => {
+                        // ADL proves one visible declaration. Do not expand it
+                        // into an overload set that can include later members.
+                        if let Some(to) = cpp::argument_dependent_lookup(
+                            self.index.cpp,
+                            file,
+                            from,
+                            call,
+                            |key| self.index.by_name.get(key).map(Bucket::all),
+                        ) {
+                            send(
+                                to,
+                                0.86,
+                                "C++ call resolved through argument-dependent lookup",
+                                "module",
+                                "type_inferred",
+                                Some(call.at),
+                            );
+                        }
+                        constrained = true;
+                    }
+                    Some(Choice::Bound(to)) => {
                         if matches!(to.kind.as_str(), "method" | "function") {
                             let group = candidates.clone().filter(|s| {
                                 if !qualified && to.kind == "method" {
@@ -410,8 +431,8 @@ impl<'a> Resolver<'a> {
                         }
                         constrained = true;
                     }
-                    Choice::Blocked => constrained = true,
-                    Choice::Unconstrained => {}
+                    Some(Choice::Blocked) => constrained = true,
+                    Some(Choice::Unconstrained) => {}
                 }
             }
             // A prototype has no parsed invocation. Never invent a call

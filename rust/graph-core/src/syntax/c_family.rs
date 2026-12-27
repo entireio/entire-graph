@@ -497,10 +497,9 @@ fn walk_scoped(
                     // Keep the written owner for the entire body, including
                     // nested types. A leading :: starts at global scope.
                     let written = if sites.is_some() && id.ty() == b"qualified_identifier" {
-                        let Some(path) = namespaces::cpp_path(id, src) else {
-                            continue;
-                        };
-                        Some(match path.strip_prefix('.') {
+                        // A recovered name can still have a usable leaf and
+                        // body even when its qualifier is not trustworthy.
+                        namespaces::cpp_path(id, src).map(|path| match path.strip_prefix('.') {
                             Some(global) => global.to_owned(),
                             None => qualify(&namespace, &path),
                         })

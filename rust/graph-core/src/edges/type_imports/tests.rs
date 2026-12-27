@@ -5993,6 +5993,204 @@ fn cpp_a_forward_declaration_does_not_hide_the_class_definition() {
     }
 }
 
+// Compare the entire call set, including the absence of edges from
+// ambiguous and shadowed sites. Keep cross-file targets explicit.
+fn cpp_call_edges<'a>(rows: &'a [Relation], file: &str) -> Vec<(&'a str, &'a str, &'a str)> {
+    let prefix = format!(":C++:{file}:");
+    let mut calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS")
+        .map(|r| {
+            (
+                r.from_id.trim_start_matches(&prefix),
+                r.to_id.trim_start_matches(&prefix),
+                r.resolution.as_str(),
+            )
+        })
+        .collect();
+    calls.sort_unstable();
+    calls
+}
+
+#[test]
+fn cpp_argument_lookup_uses_the_visible_type_at_each_call() {
+    let source = r#"
+namespace n { struct C {}; void consume(C&) {} }
+void run(n::C& c) { consume(c); }
+namespace other { struct C {}; void consume(C&) {} }
+void local() { n::C c; consume(c); }
+void imported() { using n::C; C c; { using other::C; consume(c); } }
+void both(n::C& c) { { other::C c; consume(c); } consume(c); }
+struct Handler { void consume(n::C&) {} void invoke(n::C& c) { consume(c); } };
+void qualified(n::C& c) { n::consume(c); }
+"#;
+    let rows = fixture(true, &[("adl.cpp", "C++", source)]);
+    assert_eq!(
+        cpp_call_edges(&rows, "adl.cpp"),
+        [
+            ("function:both", "function:n.consume", "type_inferred"),
+            ("function:both", "function:other.consume", "type_inferred"),
+            ("function:imported", "function:n.consume", "type_inferred"),
+            ("function:local", "function:n.consume", "type_inferred"),
+            (
+                "function:qualified",
+                "function:n.consume",
+                "import_resolved"
+            ),
+            ("function:run", "function:n.consume", "type_inferred"),
+            (
+                "method:Handler.invoke",
+                "method:Handler.consume",
+                "type_inferred"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_requires_one_visible_associated_target() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "adl.cpp",
+                "C++",
+                r#"
+namespace n { struct C {}; void consume(C&) {} }
+namespace other { struct D {}; void unrelated(n::C&) {} }
+void shadow(n::C& c) { { int c = 0; consume(c); } }
+void unknown(n::C& c) { consume(missing); }
+void wrong(n::C& c) { unrelated(c); }
+void late(n::C& c) { later(c); }
+namespace n { void later(C&) {} void pair(C&, other::D&) {} }
+namespace other { void pair(n::C&, D&) {} }
+void ambiguous(n::C& c, other::D& d) { pair(c, d); }
+void hidden(n::C& c) { int consume = 0; consume(c); }
+void prototype(n::C& c) { void consume(n::C&); consume(c); }
+void partial(n::C& c) { pair(c, missing); }
+void conflict(n::C& c) { using other::consume; consume(c); }
+void invisible(n::C& c) { elsewhere(c); }
+void control(n::C& c) { consume(c); }
+"#,
+            ),
+            (
+                "separate.cpp",
+                "C++",
+                "namespace n { struct C; void elsewhere(C&) {} }",
+            ),
+        ],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "adl.cpp"),
+        [("function:control", "function:n.consume", "type_inferred"),]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_uses_included_declarations_and_ignores_unrelated_namesakes() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "items.hpp",
+                "C++",
+                "namespace shop { struct Item {}; void send(Item&) {} }",
+            ),
+            (
+                "order.cpp",
+                "C++",
+                r#"
+#include "items.hpp"
+namespace spare { void send(shop::Item&) {} }
+void post(shop::Item& item) { send(item); }
+void explicit_call(shop::Item& item) { spare::send(item); }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "order.cpp"),
+        [
+            (
+                "function:explicit_call",
+                "function:spare.send",
+                "import_resolved"
+            ),
+            (
+                "function:post",
+                ":C++:items.hpp:function:shop.send",
+                "type_inferred"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_does_not_guess_parameter_types_or_overloads() {
+    let rows = fixture(
+        true,
+        &[(
+            "proof.cpp",
+            "C++",
+            r#"
+namespace n {
+struct C {}; struct D {};
+void same(C&) {} void different(D&) {} void raw(int) {}
+void overload(C&) {} void overload(D&) {} void two(C&, C&) {}
+void mixed(C&, int) {} void expects_ptr(C*) {}
+void early(C&) {}
+}
+void earliest(n::C& c) { early(c); }
+namespace n { void early(D&) {} }
+void test(n::C& c) { same(c); different(c); raw(c); overload(c); two(c); mixed(c); expects_ptr(c); }
+void isptr(n::C* c) { same(c); }
+void nested(n::C& c) { auto f = [](int c) { same(c); }; }
+void pointer(n::C& c, void (*same)(n::C&)) { same(c); }
+void loop(n::C& c) { for (int c = 0; c < 1; ++c) { same(c); } }
+void condition(n::C& c) { if (int c = 1) same(c); }
+void range(n::C& c) { for (auto c : values) { same(c); } }
+void inner(int c) { { n::C c; same(c); } }
+void after(n::C& c) { { int same; } same(c); }
+void mix(n::C& c) { two(c, c); }
+"#,
+        )],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "proof.cpp"),
+        [
+            ("function:after", "function:n.same", "type_inferred"),
+            (
+                "function:earliest",
+                "function:n.early#sig:dfee395e41f73be8",
+                "type_inferred"
+            ),
+            ("function:inner", "function:n.same", "type_inferred"),
+            ("function:mix", "function:n.two", "type_inferred"),
+            ("function:test", "function:n.same", "type_inferred"),
+        ]
+    );
+}
+
+#[test]
+fn cpp_failed_aggregate_paths_preserve_plain_ids_and_diagnostics() {
+    for (source, errors) in [
+        ("struct Outer { struct Inner; }; struct Outer::@Inner { void hit() {} struct Child {}; };", 1),
+        ("struct Outer { template<class> struct Inner; }; template<> struct Outer::template Inner<int> { void hit() {} struct Child {}; };", 0),
+    ] {
+        let inv = parsed(true, &[("plain.cpp", "C++", source)]);
+        let mut ids: Vec<_> = inv.files[0].symbols.iter().map(|s| s.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [
+            ":C++:plain.cpp:method:Inner.hit",
+            ":C++:plain.cpp:struct:Child",
+            ":C++:plain.cpp:struct:Inner",
+            ":C++:plain.cpp:struct:Outer",
+        ]);
+        assert_eq!(inv.failures.len(), errors);
+        assert!(inv.failures.iter().all(|f| f.code == "E_PARSE_ERROR"));
+    }
+}
+
 #[test]
 fn cpp_qualified_class_definition_owns_its_members_outside_the_namespace() {
     let source = r#"
