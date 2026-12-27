@@ -89,7 +89,7 @@ impl Calls {
         if self.in_tests.is_empty()
             || !matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
             || r.target_kind != "symbol"
-            || r.from_id == r.to_id
+            || super::recursive(r)
             || !(self.tests.contains_key(&r.from_id) || self.helpers.contains(&r.from_id))
         {
             return;

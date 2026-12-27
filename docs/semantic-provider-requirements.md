@@ -338,6 +338,10 @@ Relation vocabulary:
   that emits the edge; C emits it in the full profile only)
   and the reason `direct recursion: call expression resolved to the caller
   itself`; the edge is `exact` at confidence 0.92, like any same-file call.
+  A component that renders itself (a JSX, Svelte or Astro tag naming the
+  enclosing component) carries the same mark first, ahead of its
+  `render_site` evidence. Every consumer decides by that mark on a self-call,
+  never by the endpoints alone.
   The engine emits it only where the call can bind to nothing else: the
   call lies in the body, below the line of the declaration's name and
   outside any declaration nested in the function, it is a call (not a
@@ -352,7 +356,8 @@ Relation vocabulary:
   `neighbors` report the same counts as without it, and a recursive function
   with no other caller still reports that it has none. A single-function
   cycle is never reported as a cycle, and search ranking ignores the edge.
-  The edge is listed by `edges`, `snapshot` and the other relation streams.
+  The edge is listed by `edges`, `snapshot` and the other relation streams;
+  `context` spends none of its relation slots on it.
   Mutual recursion stays two ordinary edges and counts as usual.
 - `CONSTRUCTS` — a call expression or a [Go composite literal](language-support.md#go-composite-literals)
   constructs a known type.

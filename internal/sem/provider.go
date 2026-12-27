@@ -799,7 +799,7 @@ func (s profileSpec) keeps(r *RelationRecord) bool {
 		return false
 	}
 	if !s.includeEvidence {
-		if marker || RecursiveCall(*r) && len(r.Evidence) > 0 && r.Evidence[0].Kind == RecursiveEvidence {
+		if marker || RecursiveCall(*r) {
 			r.Evidence = r.Evidence[:1:1]
 		} else {
 			r.Evidence = nil

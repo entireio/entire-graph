@@ -1244,6 +1244,37 @@ fn shared_lines(symbols: &[Symbol]) -> HashSet<usize> {
 pub(crate) const RECURSIVE: &str = "recursive";
 const RECURSIVE_REASON: &str = "direct recursion: call expression resolved to the caller itself";
 
+/// Whether `r` is a call of a symbol to itself carrying the recursive mark,
+/// the one test every pass and the host apply to leave it out of counts.
+pub(crate) fn recursive(r: &Relation) -> bool {
+    matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
+        && r.from_id == r.to_id
+        && r.evidence.first().is_some_and(|e| e.kind == RECURSIVE)
+}
+
+/// Puts the recursive mark first on a call `r` of `from` to itself, so any
+/// pass that emits a self-call (a call scan, a component rendering itself)
+/// marks it alike. Any other relation is left unchanged.
+pub(crate) fn mark_recursive(r: &mut Relation, from: &Symbol) {
+    if !matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
+        || r.from_id != r.to_id
+        || r.from_id != from.id
+        || recursive(r)
+    {
+        return;
+    }
+    r.evidence.insert(
+        0,
+        Evidence::new(
+            RECURSIVE,
+            &from.file_path,
+            from.start_line,
+            from.end_line,
+            &from.name,
+        ),
+    );
+}
+
 struct Calls<'a> {
     sites: Option<&'a scip::Sites<'a>>,
     line_starts: &'a [usize],
@@ -1376,13 +1407,7 @@ pub(super) fn recursion(
         return None;
     }
     let mut r = resolved_call(from, from, 0.92, RECURSIVE_REASON, "file", "exact");
-    r.evidence.push(Evidence::new(
-        RECURSIVE,
-        &from.file_path,
-        from.start_line,
-        from.end_line,
-        &from.name,
-    ));
+    mark_recursive(&mut r, from);
     Some(r)
 }
 
@@ -1867,6 +1892,11 @@ mod tests {
                 "C",
                 "int fact(int n)\n{\n    return fact(n - 1);\n}\n\nint plain(int n)\n{\n    return n;\n}\n",
             ),
+            (
+                "t.jsx",
+                "JavaScript",
+                "export function Tree({ node }) {\n  return <ul>{node.kids.map((k) => <Tree node={k} />)}</ul>;\n}\n",
+            ),
         ];
         for full in [false, true] {
             let mut inv = Inventory {
@@ -1886,7 +1916,8 @@ mod tests {
             let mut names: Vec<_> = selves.iter().map(|r| r.to_id.as_str()).collect();
             names.sort();
             // C keeps no fast-profile self-edge: its fast scan is not hooked.
-            let mut want = vec!["a.go:function:fib", "a.py:function:fact"];
+            // A component rendering itself carries the same mark.
+            let mut want = vec!["a.go:function:fib", "t.jsx:function:Tree", "a.py:function:fact"];
             if full {
                 want.insert(0, "b.c:function:fact");
             }
@@ -1896,9 +1927,12 @@ mod tests {
             }
             for r in selves {
                 assert_eq!((r.kind.as_str(), r.resolution.as_str()), ("CALLS", "exact"));
-                assert_eq!(r.confidence, 0.92);
-                assert_eq!(r.reason, RECURSIVE_REASON);
                 assert_eq!(r.evidence[0].kind, RECURSIVE);
+                assert!(recursive(r));
+                if !r.from_id.contains("t.jsx") {
+                    assert_eq!(r.confidence, 0.92);
+                    assert_eq!(r.reason, RECURSIVE_REASON);
+                }
             }
         }
     }

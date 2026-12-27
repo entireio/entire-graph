@@ -558,8 +558,7 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
                     e.kind.as_str(),
                     edges::rust_tests::TEST_SCOPE | edges::rust_tests::TEST_SUPPORT
                 ),
-                "CALLS" => r.from_id == r.to_id && e.kind == edges::RECURSIVE,
-                _ => false,
+                _ => edges::recursive(&r),
             });
             r.evidence.truncate(usize::from(marker));
         }

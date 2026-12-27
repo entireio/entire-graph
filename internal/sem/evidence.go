@@ -61,19 +61,25 @@ func WorstEvidenceState(states ...EvidenceState) EvidenceState {
 const RecursiveEvidence = "recursive"
 
 // RecursiveCall reports whether relation is direct recursion: a call from a
-// symbol to itself. The engine's recursion rule marks it with
-// RecursiveEvidence; a self-render of a JSX component, emitted before that
-// rule, is recursion too and carries render_site evidence. The edge is listed with
-// the others, but it never counts as a caller, callee or dependent, and it
-// carries no ranking signal; every consumer that gathers those skips it.
-// Mutual recursion is two ordinary edges and counts as usual.
+// symbol to itself that carries RecursiveEvidence first. The engine puts that
+// mark on every self-call it emits, from a call scan or from a component that
+// renders itself, and every profile keeps it. The edge is listed with the
+// others, but it never counts as a caller, callee or dependent, and it carries
+// no ranking signal; every consumer that gathers those asks this predicate,
+// or recursiveCallSQL for a store query. Mutual recursion is two ordinary
+// edges and counts as usual.
 func RecursiveCall(relation RelationRecord) bool {
 	switch relation.Type {
 	case "CALLS", "CONSTRUCTS", "ASYNC_CALLS":
-		return relation.FromID == relation.ToID
+		return relation.FromID == relation.ToID && len(relation.Evidence) > 0 &&
+			relation.Evidence[0].Kind == RecursiveEvidence
 	}
 	return false
 }
+
+// recursiveCallSQL is RecursiveCall over a row of the store's relations
+// table, whose extra column holds the evidence.
+const recursiveCallSQL = `(type IN ('CALLS', 'CONSTRUCTS', 'ASYNC_CALLS') AND from_id = to_id AND json_extract(extra, '$.evidence[0].kind') IS '` + RecursiveEvidence + `')`
 
 // RelationEvidenceState classifies one relation edge. It is a pure re-classification of data
 // the graph already computes — the Resolution vocabulary provider.go already emits, the

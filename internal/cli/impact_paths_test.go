@@ -412,3 +412,170 @@ func TestRecursiveCallNeverCounts(t *testing.T) {
 		t.Fatalf("lone recursive neighbors: %+v", neighbors.Matches)
 	}
 }
+
+// recursionRepo holds Fact, called by Use and by itself; Lone, called only
+// by itself; and Tree, a component that renders itself and is rendered by
+// App. The second commit changes Lone's body.
+func recursionRepo(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	git(t, repo, "config", "user.name", "Recursion Test")
+	git(t, repo, "config", "user.email", "recursion@example.invalid")
+	write(t, repo, "use.go", "package calc\n\nfunc Use() int { return Fact(3) }\n")
+	lone := "package calc\n\nfunc Fact(n int) int {\n\tif n < 2 {\n\t\treturn 1\n\t}\n\treturn n * Fact(n-1)\n}\n\nfunc Lone(n int) int {\n\tif n == 0 {\n\t\treturn 0\n\t}\n\treturn Lone(n - 1)\n}\n"
+	write(t, repo, "calc.go", lone)
+	write(t, repo, "tree.jsx", "export function Tree({ node }) {\n  return (\n    <ul>\n      {node.children.map((c) => <Tree node={c} />)}\n    </ul>\n  );\n}\n\nexport function App() {\n  return <Tree node={{ children: [] }} />;\n}\n")
+	contextAncestorCommit(t, repo, "base")
+	write(t, repo, "calc.go", strings.Replace(lone, "return 0\n", "return 1\n", 1))
+	contextAncestorCommit(t, repo, "change")
+	return repo
+}
+
+// Every command that walks call edges, by name, on a function that calls
+// itself: the self-call never counts as a caller, callee or dependent, a
+// function whose only caller is itself reports none, a path never runs
+// through it and a context answer spends no slot on it. The snapshot lists
+// each self-call once, with the recursive mark first, in every profile that
+// emits calls; a component rendering itself carries the same mark.
+func TestRecursiveCallEveryCommand(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "1")
+	repo := recursionRepo(t)
+	run := func(t *testing.T, args ...string) map[string]any {
+		t.Helper()
+		out, err := runCLIInRepo(t, repo, append(args, "--repo", repo, "--format", "json")...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal([]byte(out), &decoded); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return decoded
+	}
+	number := func(v any, path ...string) float64 {
+		for _, key := range path {
+			v, _ = v.(map[string]any)[key]
+		}
+		n, _ := v.(float64)
+		return n
+	}
+	list := func(v any, key string) []any {
+		m, _ := v.(map[string]any)
+		items, _ := m[key].([]any)
+		return items
+	}
+	cases := map[string]func(t *testing.T){
+		"snapshot": func(t *testing.T) {
+			for _, profile := range []string{"fast", "full"} {
+				out, err := runCLIInRepo(t, repo, "snapshot", "--repo", repo, "--format", "ndjson", "--profile", profile)
+				if err != nil {
+					t.Fatalf("%s: %v", profile, err)
+				}
+				var selves []string
+				for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+					var r struct {
+						RecordType string `json:"record_type"`
+						FromID     string `json:"from_id"`
+						ToID       string `json:"to_id"`
+						Type       string `json:"type"`
+						Evidence   []struct {
+							Kind string `json:"kind"`
+						} `json:"evidence"`
+					}
+					if err := json.Unmarshal([]byte(line), &r); err != nil {
+						t.Fatal(err)
+					}
+					if r.RecordType != "relation" || r.FromID != r.ToID || r.Type != "CALLS" {
+						continue
+					}
+					if len(r.Evidence) == 0 || r.Evidence[0].Kind != sem.RecursiveEvidence {
+						t.Errorf("%s: unmarked self-call %s", profile, line)
+					}
+					selves = append(selves, r.FromID[strings.Index(r.FromID, ":")+1:])
+				}
+				slices.Sort(selves)
+				if got := strings.Join(selves, " "); got != "Go:calc.go:function:Fact Go:calc.go:function:Lone JavaScript:tree.jsx:function:Tree" {
+					t.Errorf("%s self-calls: %s", profile, got)
+				}
+			}
+		},
+		"impact": func(t *testing.T) {
+			for _, extra := range [][]string{nil, {"--head"}, {"--depth", "all"}, {"--head", "--depth", "all"}} {
+				fact := run(t, append([]string{"impact", "--symbol", "Fact"}, extra...)...)
+				if number(fact, "callers", "total") != 1 || number(fact, "callees", "total") != 0 {
+					t.Errorf("impact Fact %v: callers %v callees %v", extra, fact["callers"], fact["callees"])
+				}
+				lone := run(t, append([]string{"impact", "--symbol", "Lone"}, extra...)...)
+				if number(lone, "callers", "total") != 0 || number(lone, "callees", "total") != 0 || lone["degenerate"] != true {
+					t.Errorf("impact Lone %v: callers %v callees %v degenerate %v", extra, lone["callers"], lone["callees"], lone["degenerate"])
+				}
+			}
+		},
+		"neighbors": func(t *testing.T) {
+			for _, extra := range [][]string{nil, {"--head"}, {"--depth", "2"}} {
+				for symbol, want := range map[string]int{"Fact": 1, "Lone": 0, "Tree": 1} {
+					matches := list(run(t, append([]string{"neighbors", "--symbol", symbol, "--direction", "both"}, extra...)...), "matches")
+					if len(matches) != 1 || len(list(matches[0], "incoming")) != want || len(list(matches[0], "outgoing")) != 0 || len(list(matches[0], "paths")) != 0 {
+						t.Errorf("neighbors %s %v: %v", symbol, extra, matches)
+					}
+				}
+			}
+		},
+		"risk": func(t *testing.T) {
+			entries := list(run(t, "risk", "--base", "HEAD~1", "--head", "HEAD"), "entries")
+			if len(entries) != 1 {
+				t.Fatalf("risk entries: %v", entries)
+			}
+			entry := entries[0].(map[string]any)
+			if entry["name"] != "Lone" || number(entry, "dependents_count") != 0 ||
+				number(entry, "graph_evidence", "direct_callers") != 0 || number(entry, "graph_evidence", "callees") != 0 {
+				t.Errorf("risk Lone: %v", entry)
+			}
+		},
+		"path": func(t *testing.T) {
+			if p := run(t, "path", "--from", "Use", "--to", "Fact"); p["found"] != true || number(p, "hops") != 1 {
+				t.Errorf("path Use to Fact: %v", p)
+			}
+			// A miss is an answer with a non-zero exit.
+			out, _ := runCLIInRepo(t, repo, "path", "--from", "Lone", "--to", "Fact", "--undirected", "--repo", repo, "--format", "json")
+			var p map[string]any
+			if err := json.Unmarshal([]byte(out), &p); err != nil || p["found"] != false {
+				t.Errorf("path Lone to Fact: %v %s", err, out)
+			}
+		},
+		"context": func(t *testing.T) {
+			cacheDir := t.TempDir()
+			var out bytes.Buffer
+			if err := runIndex(t.Context(), Options{Stdout: &out, Stderr: &out, Version: "test"}, []string{"--repo", repo, "--cache-dir", cacheDir, "--format", "json"}); err != nil {
+				t.Fatalf("index: %v\n%s", err, out.String())
+			}
+			for _, task := range []string{"Lone", "Fact", "Tree"} {
+				out.Reset()
+				if err := runContext(t.Context(), Options{Stdout: &out, Stderr: &out, Version: "test"}, []string{"--repo", repo, "--cache-dir", cacheDir, "--task", task}); err != nil {
+					t.Fatalf("context %s: %v\n%s", task, err, out.String())
+				}
+				var result struct {
+					Relations []struct {
+						FromID string `json:"from_id"`
+						ToID   string `json:"to_id"`
+					} `json:"relations"`
+				}
+				if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+					t.Fatalf("context %s: %v\n%s", task, err, out.String())
+				}
+				if len(result.Relations) == 0 || slices.ContainsFunc(result.Relations, func(r struct {
+					FromID string `json:"from_id"`
+					ToID   string `json:"to_id"`
+				}) bool {
+					return r.FromID == r.ToID
+				}) {
+					t.Errorf("context %s: %s", task, out.String())
+				}
+			}
+		},
+	}
+	for name, check := range cases {
+		t.Run(name, check)
+	}
+}

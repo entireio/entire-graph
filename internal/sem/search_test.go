@@ -1969,8 +1969,8 @@ func TestSearchGraphCallerBoostsCountDistinctProductionCallers(t *testing.T) {
 		{FromID: "caller1", ToID: "caller2", Type: "CALLS", Confidence: 0.5},
 		// Structural relations are not caller evidence.
 		{FromID: "caller1", ToID: "caller2", Type: "CONTAINS", Confidence: 1.0},
-		// Self-edges are ignored.
-		{FromID: "impl", ToID: "impl", Type: "CALLS", Confidence: 1.0},
+		// A recursive self-call is ignored.
+		{FromID: "impl", ToID: "impl", Type: "CALLS", Confidence: 1.0, Evidence: []Evidence{{Kind: RecursiveEvidence}}},
 	}
 
 	boosts := searchGraphCallerBoosts(relations, testSearchSymbolIndex(symbolsByID))
