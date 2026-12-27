@@ -380,6 +380,86 @@ func Compass() {}
 	}
 }
 
+func TestSearchWholeNameInDescription(t *testing.T) {
+	// Both methods contain every query word. The preview's extra signature
+	// match is just a local variable moved into the parameter list.
+	checkScoringModes(t, map[string]string{"Basin.java": `class Basin {
+    int drain(int count) {
+        // Remove a packet from the queue.
+        int stale = count;
+        return stale;
+    }
+
+    int drainPreview(int stale) {
+        // Remove a packet from the queue.
+        int count = stale;
+        return count;
+    }
+}
+`}, "drain stale packet queue", func(t *testing.T, hits []SearchResult) {
+		if hits[0].SymbolName != "drain" {
+			t.Errorf("whole method name lost to %q at %g", hits[0].SymbolName, hits[0].Score)
+		}
+		if !slices.ContainsFunc(hits, func(hit SearchResult) bool {
+			return hit.SymbolName == "drainPreview" && searchResultHasSignal(hit, "signature")
+		}) {
+			t.Error("missing compound name with a matching parameter")
+		}
+	})
+}
+
+func TestSearchSparseWholeNameCredit(t *testing.T) {
+	// Both passages supply the same words. The whole name should stay
+	// ahead of one component plus a parameter, by less as coverage falls.
+	df := map[string]int{"mend": 1, "torn": 1, "canvas": 1, "sail": 1}
+	var previous float64
+	for _, query := range []string{"mend torn", "mend torn canvas", "mend torn canvas sail"} {
+		hits := []searchCandidate{
+			{result: SearchResult{SymbolID: "a", Kind: "function", SymbolName: "Mend", Signature: "func Mend(size int)"}},
+			{result: SearchResult{SymbolID: "b", Kind: "function", SymbolName: "MendLater", Signature: "func MendLater(torn int)"}},
+		}
+		q := buildSparseSearchQuery(query)
+		for i := range hits {
+			hits[i].termCounts, hits[i].docLength = searchTermCounts("mend torn canvas sail", q)
+		}
+		scoreSparseCandidates(hits, q, df, 1, 4)
+		margin := hits[0].score - hits[1].score
+		if margin <= 0 || previous > 0 && margin >= previous {
+			t.Errorf("%q whole-name margin %g, previous %g", query, margin, previous)
+		}
+		previous = margin
+	}
+}
+
+func TestSearchWholeNameSupport(t *testing.T) {
+	q := buildSearchQuery("weave cotton ribbons")
+	words := searchNameWords(q, map[string]int{"weave": 2, "cotton": 1, "ribbons": 2}, 2)
+	discount := func(name, qualified, text string) float64 {
+		c := searchCandidate{
+			result:     SearchResult{SymbolName: name, QualifiedName: qualified, Kind: "method", Signals: []string{"symbol-name"}},
+			termCounts: make(map[string]int),
+		}
+		addSearchTermCounts(c.termCounts, text, q, &c.inflected)
+		return partialSearchNameDiscount(&c, q, words)
+	}
+	alone := discount("Weave", "", "weave")
+	alternate := discount("Weave", "", "weave ribbon")
+	literal := discount("Weave", "", "weave ribbons")
+	both := discount("Weave", "", "weave cotton ribbons")
+	if !(alone > alternate && alternate > literal && literal > both && both > 0) {
+		t.Errorf("discounts for isolated, inflected, literal and both words: %g, %g, %g, %g", alone, alternate, literal, both)
+	}
+	if discount("Weave", "", "weave ribbons ribbons ribbon") != literal {
+		t.Error("multiple spellings counted more than once")
+	}
+	if discount("Weave", "Cotton.Weave", "weave cotton") != discount("Weave", "Cotton.Weave", "weave") {
+		t.Error("a word in the qualifier also counted as supporting text")
+	}
+	if discount("WeaveMore", "", "weave cotton ribbons") != discount("WeaveMore", "", "weave") {
+		t.Error("an identifier component received whole-name credit")
+	}
+}
+
 func TestSearchNameBonusCountsDistinctPresentWords(t *testing.T) {
 	symbol := SymbolRecord{ID: "unit", Name: "HarborWatch", Kind: "function", StartLine: 1, EndLine: 1}
 	score := func(query string) float64 {

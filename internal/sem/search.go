@@ -4562,7 +4562,7 @@ func scoreSparseCandidates(
 			})
 			candidate.score += nameScore
 			candidate.result.Signals = appendUnique(candidate.result.Signals, nameSignals...)
-			candidate.score -= partialSearchNameDiscount(candidate.result, q, nameWords)
+			candidate.score -= partialSearchNameDiscount(candidate, q, nameWords)
 		}
 		for _, term := range q.terms {
 			frequency, credit := searchTermCredit(candidate.termCounts[term], candidate.inflected[term])
@@ -5056,7 +5056,7 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 			coverage = coveredWeight / total
 		}
 		candidate.score = candidate.baseScore + bm25 + 7*coverage + minFloat64(24, codeTokenBonus)
-		candidate.score -= partialSearchNameDiscount(candidate.result, q, nameWords)
+		candidate.score -= partialSearchNameDiscount(candidate, q, nameWords)
 		candidate.score += searchNameCoverageWeight * searchNameTermCoverage(candidate.result, q, idf)
 		// trail 18's kind/subject/dotted-call structural bonuses (orthogonal to the
 		// caller-degree boost that trail 10 applies as a separate step). Centrality was
@@ -8294,24 +8294,35 @@ func searchNameWordBonus(q searchQuery, symbol SymbolRecord, lower, term string)
 }
 
 // The initial scan can see a name before document frequencies are known.
-// A name match earns at least the same credit as a signature match.
-// Scale only the extra credit for naming the word. Otherwise moving a
-// word from a parameter to the name can lower a long query's score.
-func partialSearchNameDiscount(r SearchResult, q searchQuery, words []searchNameWord) float64 {
+// Keep at least the credit for a signature match. A whole name is worth
+// twice a name token, so it can keep a second share when other words in
+// the same document back it up. An isolated name earns no such credit.
+func partialSearchNameDiscount(c *searchCandidate, q searchQuery, words []searchNameWord) float64 {
+	r := c.result
 	if len(words) < 2 || !searchResultHasSignal(r, "symbol-name") || searchResultHasSignal(r, "exact-symbol") || proseParentPath(r.FilePath) {
 		return 0
 	}
 	symbol := SymbolRecord{Name: r.SymbolName, QualifiedName: r.QualifiedName, Kind: r.Kind}
 	lower := strings.ToLower(symbol.Name)
-	var premium, matches, total float64
+	canMatchWhole := q.words[lower]
+	var premium, matches, total, wholeNameFloor, support float64
 	for _, word := range words {
 		total += word.weight
 		if bonus := searchNameWordBonus(q, symbol, lower, word.term); bonus > 0 {
-			premium += bonus - searchSignatureWeight*q.weights[word.term]
+			floor := searchSignatureWeight * q.weights[word.term]
+			premium += bonus - floor
 			matches += word.weight
+			if lower == word.term {
+				wholeNameFloor = floor
+			}
+		} else if canMatchWhole {
+			// Count each remaining word once, with the same spelling
+			// credit as the text scorer. Never reuse a name match.
+			_, credit := searchTermCredit(c.termCounts[word.term], c.inflected[word.term])
+			support += credit * word.weight
 		}
 	}
-	return premium * (total - matches) / total
+	return (premium*(total-matches) - wholeNameFloor*support) / total
 }
 
 func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {

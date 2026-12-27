@@ -52,6 +52,11 @@ word never counts for as much as two. Repeated and absent words do not
 dilute that share. When deciding whether a query is about a declaration,
 search also considers the indexed parts of compound identifiers.
 
+When a query word matches the whole symbol name, the other words in the
+same result help distinguish it from a match inside a longer name. Each
+word outside the qualified name contributes once, with partial credit
+for an inflection. A whole name alone gets no extra support.
+
 A direct lookup by name or qualified name keeps the usual scoring windows
 for all candidates. A function that only mentions the name contributes to
 the average document length used to rank identically named declarations.
