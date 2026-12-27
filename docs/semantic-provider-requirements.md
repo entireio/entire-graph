@@ -408,6 +408,26 @@ Relation vocabulary:
   Wrapped `Mount` arguments make nested router placement unknown. Losing a
   captured middleware value's identity preserves evidence that it may rewrite
   paths, so escaped or reassigned closures cannot invent bare routes.
+  In the Rust engine, Go route detection operates across all files of a Go
+  package (same directory and `package` clause, keeping `pkg` and `pkg_test`
+  separate and isolating malformed files when collecting package facts).
+  Same-package handlers, struct-field routers (`http.ServeMux`, `chi.Mux`,
+  `gin.Engine`, `echo.Echo`, `fiber.App`, `mux.Router`, `httprouter.Router`
+  and constructor-assigned fields, excluding non-root, group and
+  conflicting-framework fields), package-level router variables (excluding
+  reassigned, addressed, duplicate or escaped ones), and package-level string
+  constants or never-written string vars (shadowed by parameters, local vars
+  and local consts) resolve across files of the package. Returned routers
+  created by a factory function in another file of the package and mounted by
+  the caller with a static prefix keep their routes with that prefix;
+  same-file returned routers and unmounted or `StripPrefix`-wrapped routers
+  stay omitted. Bare names never resolve across different packages without an
+  import link; cross-package import following is out of scope. Each resolved
+  handler also gets an inbound `CALLS` edge from the registering function
+  (`resolution: "exact"` same-file, `"package"` cross-file, evidence kind
+  `go_route_handler_call`). Package routes are cached by a fingerprint over
+  the package's sorted file paths, contents and symbols so editing one file
+  re-derives routes only for that package.
 - `HANDLES_GRPC` / `HANDLES_GRAPHQL` / `HANDLES_TRPC` — service boundary edges
   from protobuf RPC declarations, GraphQL operation literals, JS/TS GraphQL
   resolver-map fields and modular resolver root objects (`Query`, `Mutation`,

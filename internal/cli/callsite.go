@@ -371,7 +371,7 @@ func templateCallSite(evidence []sem.Evidence, dropped int) *callSite {
 // an ordinary call needs source recovery.
 func callEvidenceSpan(evidence []sem.Evidence) (filePath string, start, end int, token string, ok bool) {
 	for _, item := range evidence {
-		if item.Kind != "call_site" || item.StartLine <= 0 {
+		if (item.Kind != "call_site" && item.Kind != "go_route_handler_call") || item.StartLine <= 0 {
 			continue
 		}
 		return item.FilePath, item.StartLine, item.EndLine, item.Detail, true

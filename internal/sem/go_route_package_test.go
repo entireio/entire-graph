@@ -1,0 +1,930 @@
+package sem
+
+import (
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+)
+
+func snapshotSymbolsByID(snapshot ProviderSnapshot) map[string]SymbolRecord {
+	byID := make(map[string]SymbolRecord, len(snapshot.Symbols))
+	for _, sym := range snapshot.Symbols {
+		byID[sym.ID] = sym
+	}
+	return byID
+}
+
+func findHandlesRoute(snapshot ProviderSnapshot, from, route string) (RelationRecord, bool) {
+	wantTo := externalID("route", route)
+	for _, rel := range snapshot.Relations {
+		if rel.Type == "HANDLES_ROUTE" && lastSegment(rel.FromID) == from && rel.ToID == wantTo {
+			return rel, true
+		}
+	}
+	return RelationRecord{}, false
+}
+
+func findCallsRelation(snapshot ProviderSnapshot, from, to string) (RelationRecord, bool) {
+	for _, rel := range snapshot.Relations {
+		if rel.Type == "CALLS" && lastSegment(rel.FromID) == from && lastSegment(rel.ToID) == to {
+			return rel, true
+		}
+	}
+	return RelationRecord{}, false
+}
+
+func hasEvidenceKind(rel RelationRecord, kind string) bool {
+	for _, ev := range rel.Evidence {
+		if ev.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func routeRelationKeys(snapshot ProviderSnapshot) []string {
+	var out []string
+	for _, rel := range snapshot.Relations {
+		if rel.Type == "HANDLES_ROUTE" {
+			out = append(out, lastSegment(rel.FromID)+" "+rel.ToID)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func callsRelationKeys(snapshot ProviderSnapshot) []string {
+	var out []string
+	for _, rel := range snapshot.Relations {
+		if rel.Type == "CALLS" {
+			out = append(out, lastSegment(rel.FromID)+" -> "+lastSegment(rel.ToID)+" ["+rel.Resolution+"]")
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hasAnyRoute(snapshot ProviderSnapshot, route string) bool {
+	wantTo := externalID("route", route)
+	for _, rel := range snapshot.Relations {
+		if rel.Type == "HANDLES_ROUTE" && rel.ToID == wantTo {
+			return true
+		}
+	}
+	return false
+}
+
+// Criterion (1): handlers declared in another file of the same package receive
+// HANDLES_ROUTE and an inbound package-resolved CALLS edge with evidence kind
+// go_route_handler_call. Same-file handlers keep exact CALLS resolution.
+func TestGoRoutePackageCrossFileHandlers(t *testing.T) {
+	t.Run("cross_file", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "main.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
+
+func main() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", healthHandler)
+	r := gin.New()
+	r.GET("/users", listUsers)
+	api := r.Group("/api")
+	api.POST("/orders", createOrder)
+	http.ListenAndServe(":8080", mux)
+	r.Run(":8081")
+}
+`)
+		writeFile(t, repo, "handlers.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
+
+func healthHandler(w http.ResponseWriter, r *http.Request) {}
+func listUsers(c *gin.Context)                             {}
+func createOrder(c *gin.Context)                           {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			handler string
+			route   string
+		}{
+			{"healthHandler", "/health"},
+			{"listUsers", "/users"},
+			{"createOrder", "/api/orders"},
+		} {
+			if _, ok := findHandlesRoute(snapshot, tc.handler, tc.route); !ok {
+				t.Fatalf("missing HANDLES_ROUTE %s -> %s (routes: %v)", tc.handler, tc.route, routeRelationKeys(snapshot))
+			}
+			if _, ok := findHandlesRoute(snapshot, "main", tc.route); ok {
+				t.Fatalf("HANDLES_ROUTE %s wrongly attributed to main (routes: %v)", tc.route, routeRelationKeys(snapshot))
+			}
+			call, ok := findCallsRelation(snapshot, "main", tc.handler)
+			if !ok {
+				t.Fatalf("missing CALLS main -> %s (calls: %v)", tc.handler, callsRelationKeys(snapshot))
+			}
+			if call.Resolution != "package" {
+				t.Fatalf("CALLS main -> %s resolution = %q, want %q: %#v", tc.handler, call.Resolution, "package", call)
+			}
+			if !hasEvidenceKind(call, "go_route_handler_call") {
+				t.Fatalf("CALLS main -> %s missing evidence kind go_route_handler_call: %#v", tc.handler, call)
+			}
+		}
+		if hasAnyRoute(snapshot, "/orders") {
+			t.Fatalf("bare /orders route emitted (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("same_file_control", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "main.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
+
+func healthHandler(w http.ResponseWriter, r *http.Request) {}
+func listUsers(c *gin.Context)                             {}
+func createOrder(c *gin.Context)                           {}
+
+func main() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", healthHandler)
+	r := gin.New()
+	r.GET("/users", listUsers)
+	api := r.Group("/api")
+	api.POST("/orders", createOrder)
+	http.ListenAndServe(":8080", mux)
+	r.Run(":8081")
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			handler string
+			route   string
+		}{
+			{"healthHandler", "/health"},
+			{"listUsers", "/users"},
+			{"createOrder", "/api/orders"},
+		} {
+			if _, ok := findHandlesRoute(snapshot, tc.handler, tc.route); !ok {
+				t.Fatalf("missing HANDLES_ROUTE %s -> %s (routes: %v)", tc.handler, tc.route, routeRelationKeys(snapshot))
+			}
+			call, ok := findCallsRelation(snapshot, "main", tc.handler)
+			if !ok {
+				t.Fatalf("missing CALLS main -> %s (calls: %v)", tc.handler, callsRelationKeys(snapshot))
+			}
+			if call.Resolution != "exact" {
+				t.Fatalf("same-file CALLS main -> %s resolution = %q, want %q: %#v", tc.handler, call.Resolution, "exact", call)
+			}
+		}
+	})
+}
+
+// Criterion (2): a mountable router held in a struct field declared in another
+// file of the package yields an unplaced route; ambiguous non-router fields and
+// group fields stay omitted.
+func TestGoRoutePackageStructFieldRouter(t *testing.T) {
+	t.Run("cross_file_mountable_field", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "server.go", `package api
+
+import "github.com/go-chi/chi/v5"
+
+type Server struct {
+	Mux *chi.Mux
+}
+`)
+		writeFile(t, repo, "routes.go", `package api
+
+import "net/http"
+
+func (s *Server) routes() {
+	s.Mux.Get("/readyz", s.ready)
+}
+
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, ok := findHandlesRoute(snapshot, "Server.ready", "/readyz")
+		if !ok {
+			t.Fatalf("missing HANDLES_ROUTE Server.ready -> /readyz (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if rel.Confidence != 0.66 || rel.Resolution != "pattern" || !slices.Equal(rel.WarningCodes, []string{"ROUTE_PREFIX_UNRESOLVED"}) {
+			t.Fatalf("Server.ready -> /readyz not marked unplaced: %#v", rel)
+		}
+		if _, ok := findCallsRelation(snapshot, "Server.routes", "Server.ready"); !ok {
+			t.Fatalf("missing CALLS Server.routes -> Server.ready (calls: %v)", callsRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("ambiguous_non_router_field_control", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "types.go", `package api
+
+import (
+	"sync"
+
+	"github.com/go-chi/chi/v5"
+)
+
+type T struct {
+	Mux sync.Mutex
+}
+
+type U struct {
+	Mux *chi.Mux
+}
+`)
+		writeFile(t, repo, "routes.go", `package api
+
+import "net/http"
+
+func (u *U) routes() {
+	u.Mux.Get("/ambiguous", u.ambiguous)
+}
+
+func (u *U) ambiguous(w http.ResponseWriter, r *http.Request) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if routes := routeRelationKeys(snapshot); len(routes) != 0 {
+			t.Fatalf("ambiguous struct field emitted routes: %v", routes)
+		}
+	})
+
+	t.Run("group_field_control", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "types.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+type G struct {
+	Group *gin.RouterGroup
+}
+`)
+		writeFile(t, repo, "routes.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+func (g *G) routes() {
+	g.Group.GET("/group", g.grouped)
+}
+
+func (g *G) grouped(c *gin.Context) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if routes := routeRelationKeys(snapshot); len(routes) != 0 {
+			t.Fatalf("group struct field emitted routes: %v", routes)
+		}
+	})
+}
+
+// Criterion (3): a package-level router variable declared in another file
+// resolves registrations, while shadowed, reassigned, or undeclared receivers
+// emit no route.
+func TestGoRoutePackageVarRouter(t *testing.T) {
+	t.Run("cross_file_package_var", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "router.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+var r = gin.New()
+`)
+		writeFile(t, repo, "routes.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+func register() {
+	r.GET("/x", h)
+}
+
+func h(c *gin.Context) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "h", "/x"); !ok {
+			t.Fatalf("missing HANDLES_ROUTE h -> /x (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findCallsRelation(snapshot, "register", "h"); !ok {
+			t.Fatalf("missing CALLS register -> h (calls: %v)", callsRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("shadowed_by_local_param_or_var_control", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "router.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+var r = gin.New()
+
+type customClient struct{}
+
+func (c *customClient) GET(path string, handler any) {}
+func other() *customClient                           { return &customClient{} }
+`)
+		writeFile(t, repo, "routes.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+func registerParamShadow(r *customClient) {
+	r.GET("/param-shadow", h)
+}
+
+func registerVarShadow() {
+	r := other()
+	r.GET("/var-shadow", h)
+}
+
+func h(c *gin.Context) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{"/param-shadow", "/var-shadow"} {
+			if hasAnyRoute(snapshot, forbidden) {
+				t.Fatalf("shadowed package router var emitted %s (routes: %v)", forbidden, routeRelationKeys(snapshot))
+			}
+		}
+	})
+
+	t.Run("reassigned_package_var_control", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "router.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+var r = gin.New()
+
+func wrap(e *gin.Engine) *gin.Engine { return e }
+`)
+		writeFile(t, repo, "mutate.go", `package api
+
+func init() {
+	r = wrap(r)
+}
+`)
+		writeFile(t, repo, "routes.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+func register() {
+	r.GET("/reassigned", h)
+}
+
+func h(c *gin.Context) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/reassigned") {
+			t.Fatalf("reassigned package router var emitted /reassigned (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("undeclared_bare_receiver_control", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "routes.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+func registerUndeclared() {
+	u.GET("/y", h)
+}
+
+func h(c *gin.Context) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/y") {
+			t.Fatalf("undeclared bare receiver emitted /y (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+}
+
+// Criterion (4): package-level string constants resolve group prefixes across
+// files; shadowed params, shadowed non-string local constants, and mutated
+// package vars emit no route.
+func TestGoRoutePackageStringConstant(t *testing.T) {
+	t.Run("cross_file_const", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "paths.go", `package api
+
+const apiV1 = "/api/v1"
+`)
+		writeFile(t, repo, "routes.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+func register(r *gin.Engine) {
+	api := r.Group(apiV1)
+	api.GET("/items", listItems)
+}
+
+func listItems(c *gin.Context) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "listItems", "/api/v1/items"); !ok {
+			t.Fatalf("missing HANDLES_ROUTE listItems -> /api/v1/items (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findCallsRelation(snapshot, "register", "listItems"); !ok {
+			t.Fatalf("missing CALLS register -> listItems (calls: %v)", callsRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("param_and_non_string_const_shadow_controls", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "paths.go", `package api
+
+const apiV1 = "/api/v1"
+`)
+		writeFile(t, repo, "routes.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+func registerShadow(r *gin.Engine, apiV1 string) {
+	api := r.Group(apiV1)
+	api.GET("/shadow", listItems)
+}
+
+func registerConstShadow(r *gin.Engine) {
+	const apiV1 = 5
+	api := r.Group(apiV1)
+	api.GET("/const-shadow", listItems)
+}
+
+func listItems(c *gin.Context) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{"/api/v1/shadow", "/shadow", "/api/v1/const-shadow", "/const-shadow"} {
+			if hasAnyRoute(snapshot, forbidden) {
+				t.Fatalf("shadowed const emitted %s (routes: %v)", forbidden, routeRelationKeys(snapshot))
+			}
+		}
+	})
+
+	t.Run("mutated_package_var_control", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "paths.go", `package api
+
+var apiV1 = "/api/v1"
+`)
+		writeFile(t, repo, "mutate.go", `package api
+
+func init() {
+	apiV1 = "/other"
+}
+`)
+		writeFile(t, repo, "routes.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+func register(r *gin.Engine) {
+	api := r.Group(apiV1)
+	api.GET("/mutated", listItems)
+}
+
+func listItems(c *gin.Context) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{"/api/v1/mutated", "/other/mutated", "/mutated"} {
+			if hasAnyRoute(snapshot, forbidden) {
+				t.Fatalf("mutated package var emitted %s (routes: %v)", forbidden, routeRelationKeys(snapshot))
+			}
+		}
+	})
+}
+
+// Criterion (e): a router returned by a factory in another file and mounted by
+// the caller composes under the mount prefix; unmounted, wrapped, and same-file
+// returned routers emit no route.
+func TestGoRoutePackageMountedFactory(t *testing.T) {
+	t.Run("cross_file_direct_and_aliased_mount", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func newSub() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/ping", ping)
+	return r
+}
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+`)
+		writeFile(t, repo, "main.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/v1", newSub())
+	sub := newSub()
+	root.Mount("/v2", sub)
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, route := range []string{"/v1/ping", "/v2/ping"} {
+			if _, ok := findHandlesRoute(snapshot, "ping", route); !ok {
+				t.Fatalf("missing HANDLES_ROUTE ping -> %s (routes: %v)", route, routeRelationKeys(snapshot))
+			}
+		}
+		if hasAnyRoute(snapshot, "/ping") {
+			t.Fatalf("bare /ping emitted (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findCallsRelation(snapshot, "newSub", "ping"); !ok {
+			t.Fatalf("missing CALLS newSub -> ping (calls: %v)", callsRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("cross_file_method_factory_mount", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "todos.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+type todosResource struct{}
+
+func (rs todosResource) Routes() chi.Router {
+	r := chi.NewRouter()
+	r.Get("/list", listTodos)
+	return r
+}
+
+func listTodos(w http.ResponseWriter, r *http.Request) {}
+`)
+		writeFile(t, repo, "main.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	r := chi.NewRouter()
+	r.Mount("/todos", todosResource{}.Routes())
+	http.ListenAndServe(":8080", r)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "listTodos", "/todos/list"); !ok {
+			t.Fatalf("missing HANDLES_ROUTE listTodos -> /todos/list (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/list") {
+			t.Fatalf("bare /list emitted (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findCallsRelation(snapshot, "todosResource.Routes", "listTodos"); !ok {
+			t.Fatalf("missing CALLS todosResource.Routes -> listTodos (calls: %v)", callsRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("unmounted_factory_control", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func unmounted() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/orphan", orphan)
+	return r
+}
+
+func orphan(w http.ResponseWriter, r *http.Request) {}
+`)
+		writeFile(t, repo, "main.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	root := chi.NewRouter()
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/orphan") {
+			t.Fatalf("unmounted factory emitted /orphan (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("wrapped_mount_control", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func newSub() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/ping", ping)
+	return r
+}
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+`)
+		writeFile(t, repo, "main.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func wrap(h http.Handler) http.Handler { return h }
+
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/v3", http.StripPrefix("/v3", newSub()))
+	root.Mount("/v4", wrap(newSub()))
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{"/v3/ping", "/v4/ping", "/ping"} {
+			if hasAnyRoute(snapshot, forbidden) {
+				t.Fatalf("wrapped mount emitted %s (routes: %v)", forbidden, routeRelationKeys(snapshot))
+			}
+		}
+	})
+
+	t.Run("same_file_factory_mount_control", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "main.go", `package main
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func adminRoutes() chi.Router {
+	sub := chi.NewRouter()
+	sub.Get("/stats", statsHandler)
+	return sub
+}
+
+func statsHandler(w http.ResponseWriter, r *http.Request) {}
+
+func main() {
+	r := chi.NewRouter()
+	r.Mount("/admin", adminRoutes())
+	http.ListenAndServe(":8080", r)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{"/admin/stats", "/stats"} {
+			if hasAnyRoute(snapshot, forbidden) {
+				t.Fatalf("same-file mounted factory emitted %s (routes: %v)", forbidden, routeRelationKeys(snapshot))
+			}
+		}
+		for _, rel := range snapshot.Relations {
+			if rel.Type == "HANDLES_ROUTE" {
+				from := lastSegment(rel.FromID)
+				if from == "adminRoutes" || from == "statsHandler" {
+					t.Fatalf("same-file mounted factory attributed route to %s: %#v", from, rel)
+				}
+			}
+		}
+	})
+}
+
+// Criterion (5): bare handlers, struct fields, package vars, constants, and
+// factories must not leak across packages (different directories or foo vs
+// foo_test in the same directory).
+func TestGoRoutePackageCrossPackageIsolation(t *testing.T) {
+	t.Run("separate_directories", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "pkg1/handlers.go", `package pkg1
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/go-chi/chi/v5"
+)
+
+const apiV1 = "/api/v1"
+
+var r = gin.New()
+
+type Server struct {
+	Mux *chi.Mux
+}
+
+func healthHandler(w http.ResponseWriter, r *http.Request) {}
+
+func newSub() *chi.Mux {
+	sub := chi.NewRouter()
+	sub.Get("/ping", ping)
+	return sub
+}
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+`)
+		writeFile(t, repo, "pkg2/routes.go", `package pkg2
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/go-chi/chi/v5"
+)
+
+func register() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", healthHandler)
+	r.GET("/x", healthHandler)
+	http.ListenAndServe(":8080", mux)
+}
+
+func registerGroup(engine *gin.Engine) {
+	api := engine.Group(apiV1)
+	api.GET("/items", healthHandler)
+}
+
+func (s *Server) routes() {
+	s.Mux.Get("/readyz", healthHandler)
+}
+
+func mount() {
+	root := chi.NewRouter()
+	root.Mount("/v1", newSub())
+	http.ListenAndServe(":8081", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		byID := snapshotSymbolsByID(snapshot)
+		for _, rel := range snapshot.Relations {
+			fromFile := byID[rel.FromID].FilePath
+			toFile := byID[rel.ToID].FilePath
+			if rel.Type == "HANDLES_ROUTE" && strings.HasPrefix(fromFile, "pkg1/") {
+				t.Fatalf("pkg1 symbol claimed route from pkg2: %#v (from=%s)", rel, fromFile)
+			}
+			if rel.Type == "CALLS" && strings.HasPrefix(fromFile, "pkg2/") && strings.HasPrefix(toFile, "pkg1/") {
+				t.Fatalf("CALLS crossed from pkg2 to pkg1: %#v (from=%s to=%s)", rel, fromFile, toFile)
+			}
+		}
+		for _, forbidden := range []string{"/x", "/api/v1/items", "/readyz", "/v1/ping"} {
+			if hasAnyRoute(snapshot, forbidden) {
+				t.Fatalf("cross-package resolution emitted %s (routes: %v)", forbidden, routeRelationKeys(snapshot))
+			}
+		}
+	})
+
+	t.Run("same_directory_external_test_package", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "pkg/a.go", `package foo
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/go-chi/chi/v5"
+)
+
+const apiV1 = "/api/v1"
+
+var r = gin.New()
+
+func healthHandler(w http.ResponseWriter, r *http.Request) {}
+
+func newSub() *chi.Mux {
+	sub := chi.NewRouter()
+	sub.Get("/ping", ping)
+	return sub
+}
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+`)
+		writeFile(t, repo, "pkg/a_test.go", `package foo_test
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/go-chi/chi/v5"
+)
+
+func TestRoutes(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", healthHandler)
+	r.GET("/x", healthHandler)
+	root := chi.NewRouter()
+	root.Mount("/v1", newSub())
+	http.ListenAndServe(":8080", mux)
+	http.ListenAndServe(":8081", root)
+}
+
+func registerGroup(engine *gin.Engine) {
+	api := engine.Group(apiV1)
+	api.GET("/items", healthHandler)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		byID := snapshotSymbolsByID(snapshot)
+		for _, rel := range snapshot.Relations {
+			fromFile := byID[rel.FromID].FilePath
+			toFile := byID[rel.ToID].FilePath
+			if rel.Type == "HANDLES_ROUTE" && fromFile == "pkg/a.go" {
+				t.Fatalf("package foo symbol claimed route from foo_test: %#v", rel)
+			}
+			if rel.Type == "CALLS" && fromFile == "pkg/a_test.go" && toFile == "pkg/a.go" && hasEvidenceKind(rel, "go_route_handler_call") {
+				t.Fatalf("route handler CALLS crossed from foo_test to foo: %#v", rel)
+			}
+		}
+		for _, forbidden := range []string{"/x", "/api/v1/items", "/v1/ping"} {
+			if hasAnyRoute(snapshot, forbidden) {
+				t.Fatalf("foo_test leaked package foo route %s (routes: %v)", forbidden, routeRelationKeys(snapshot))
+			}
+		}
+	})
+}

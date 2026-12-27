@@ -266,7 +266,16 @@ func ping() {
 			found[lastSegment(relation.FromID)+" "+relation.ToID] = relation
 		}
 		if relation.Type == "CALLS" && strings.HasSuffix(relation.ToID, "handleLogin") {
-			t.Fatalf("client call matched to an unplaced route: %#v", relation)
+			isRouteBridge := false
+			for _, evidence := range relation.Evidence {
+				if evidence.Kind == "route_endpoint_match" {
+					isRouteBridge = true
+					break
+				}
+			}
+			if isRouteBridge || lastSegment(relation.FromID) == "ping" {
+				t.Fatalf("client call matched to an unplaced route: %#v", relation)
+			}
 		}
 	}
 	for key, confidence := range map[string]float64{

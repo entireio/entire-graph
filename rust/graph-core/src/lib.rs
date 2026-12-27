@@ -744,7 +744,7 @@ fn resolve_with_sites(
             .filter(|s| s.kind == "route")
             .map(|s| s.name.clone()),
     );
-    incremental::check_routes(inv, &routes.handled);
+    incremental::check_routes(inv, &routes.handled, &routes.rederived);
     let failures =
         edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);
