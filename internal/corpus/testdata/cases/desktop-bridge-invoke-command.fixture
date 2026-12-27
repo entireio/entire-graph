@@ -112,8 +112,9 @@ file "grouped/Cargo.toml" 45
 name = "grouped"
 version = "0.1.0"
 
-file "grouped/src/lib.rs" 86
-use tauri::{command, plugin::{Builder, TauriPlugin}};
+file "grouped/src/lib.rs" 106
+use tauri::{plugin::{Builder, TauriPlugin}, Manager};
+use tauri::command;
 
 #[command]
 fn grouped_cmd() {}

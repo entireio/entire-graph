@@ -1,4 +1,4 @@
-stats files=18 parsed=18 symbols=41 relations=87 partial_failures=0 completeness=ok
+stats files=18 parsed=18 symbols=41 relations=88 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only TypeScript=semantic
 file "app/Cargo.toml" TOML
 file "app/src/main.rs" Rust
@@ -25,7 +25,7 @@ external external:import:@tauri-apps/api/core import "@tauri-apps/api/core"
 external external:import:tauri::command import "tauri::command"
 external external:import:tauri::plugin::* import "tauri::plugin::*"
 external external:import:tauri::plugin::Builder as PluginBuilder import "tauri::plugin::Builder as PluginBuilder"
-external external:import:tauri::{command, plugin::{Builder, TauriPlugin}} import "tauri::{command, plugin::{Builder, TauriPlugin}}"
+external external:import:tauri::{plugin::{Builder, TauriPlugin}, Manager} import "tauri::{plugin::{Builder, TauriPlugin}, Manager}"
 external external:symbol:@tauri-apps/api/core.invoke symbol "@tauri-apps/api/core.invoke"
 symbol TOML:app/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:app/Cargo.toml:setting:name 2-2 "setting name"
@@ -38,7 +38,7 @@ symbol Rust:glob/src/lib.rs:function:glob_cmd 5-5 "fn glob_cmd()"
 symbol TOML:grouped/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:grouped/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:grouped/Cargo.toml:setting:version 3-3 "setting version"
-symbol Rust:grouped/src/lib.rs:function:grouped_cmd 4-4 "fn grouped_cmd()"
+symbol Rust:grouped/src/lib.rs:function:grouped_cmd 5-5 "fn grouped_cmd()"
 symbol TOML:plugins/store/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:plugins/store/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:plugins/store/Cargo.toml:setting:version 3-3 "setting version"
@@ -145,7 +145,8 @@ DEFINES file:src/store.ts -> TypeScript:src/store.ts:function:readStore exact 1 
 IMPORTS file:app/src/main.rs -> external:import:tauri::command name_only 0.8 external/external
 IMPORTS file:glob/src/lib.rs -> external:import:tauri::command name_only 0.8 external/external
 IMPORTS file:glob/src/lib.rs -> external:import:tauri::plugin::* name_only 0.8 external/external
-IMPORTS file:grouped/src/lib.rs -> external:import:tauri::{command, plugin::{Builder, TauriPlugin}} name_only 0.8 external/external
+IMPORTS file:grouped/src/lib.rs -> external:import:tauri::command name_only 0.8 external/external
+IMPORTS file:grouped/src/lib.rs -> external:import:tauri::{plugin::{Builder, TauriPlugin}, Manager} name_only 0.8 external/external
 IMPORTS file:plugins/store/src/lib.rs -> external:import:tauri::command name_only 0.8 external/external
 IMPORTS file:renamed/src/lib.rs -> external:import:tauri::command name_only 0.8 external/external
 IMPORTS file:renamed/src/lib.rs -> external:import:tauri::plugin::Builder as PluginBuilder name_only 0.8 external/external
@@ -155,4 +156,4 @@ IMPORTS file:src/oneline.ts -> external:import:@tauri-apps/api/core name_only 0.
 IMPORTS file:src/plugins.ts -> external:import:@tauri-apps/api/core name_only 0.8 external/external
 IMPORTS file:src/store.ts -> external:import:@tauri-apps/api/core name_only 0.8 external/external
 SIMILAR_TO TypeScript:src/oneline.ts:function:first -> TypeScript:src/oneline.ts:function:second pattern 1 workspace/symbol
-records sha256 67efe0be7b0af69933e9796d5ef8328dff8b31ac8c8f28e8832a114318c437fc
+records sha256 5531118431662586dcee34e1ee2ee63a7c275962148ee42a75f1591a6890428f
