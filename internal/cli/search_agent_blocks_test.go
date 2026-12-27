@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -243,8 +244,12 @@ func TestFitAgentSearchSuffixesSkipsOnlyWhatDoesNotFit(t *testing.T) {
 	payload := []byte("1. a.go:1\n")
 	// The middle block is too large for the remaining cap; the small one after it must still ride
 	// along, because the blocks are independent.
-	suffixes := [][]byte{[]byte("VERIFY: x\n"), bytes.Repeat([]byte("L"), 200), []byte("D: y\n")}
-	got := string(fitAgentSearchSuffixes(payload, suffixes, len(payload)+16))
+	suffixes := agentSearchSuffixes{verify: []byte("VERIFY: x\n"), cluster: bytes.Repeat([]byte("L"), 200), card: []byte("D: y\n")}
+	fitted, kept := fitAgentSearchSuffixes(payload, suffixes, len(payload)+16)
+	if len(kept.cluster) != 0 || len(kept.verify) == 0 || len(kept.card) == 0 {
+		t.Fatalf("recorded suffixes disagree with the fitted blocks: %+v", kept)
+	}
+	got := string(fitted)
 	if !strings.Contains(got, "VERIFY: x") || !strings.Contains(got, "D: y") {
 		t.Fatalf("both small blocks should fit: %q", got)
 	}
@@ -253,6 +258,83 @@ func TestFitAgentSearchSuffixesSkipsOnlyWhatDoesNotFit(t *testing.T) {
 	}
 	if len(got) > len(payload)+16 {
 		t.Fatalf("the cap was exceeded: %d", len(got))
+	}
+}
+
+func TestHeadAgentSearchChecksFittedBlocks(t *testing.T) {
+	response := searchAgentBlockResponse()
+	response.VerifyCommand = nil
+	response.ClosedSet.Sites[0].FilePath = "Branch.java"
+	response.ContainerMap = &sem.SearchContainerMap{FilePath: "Holder.java", Members: []sem.SearchContainerMember{{Name: "value"}}}
+	response.TypeCard = []sem.TypeCardEntry{{Name: "Key", FilePath: "Key.java", Line: 1}}
+	response.Results[0].SymbolNameLine = 12
+	for _, query := range []string{response.Query, "cacheKey"} {
+		response.Query = query
+		for _, budget := range []int{1, 64, 128, 256, 512, 4096} {
+			var reads []string
+			answer, err := fitHeadAgentSearch(response, budget, false, agentSearchRender{exactName: true}, func(path string) ([]string, bool) {
+				reads = append(reads, path)
+				return nil, false
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := renderAgentSearchForTest(t, response, budget, true)
+			if string(answer.payload) != want {
+				t.Fatalf("%q budget %d changed the fitted output:\n%s\nwant:\n%s", query, budget, answer.payload, want)
+			}
+			for _, path := range sem.SearchResponsePaths(response) {
+				visible := strings.Contains(want, path)
+				if slices.Contains(answer.paths, path) != visible {
+					t.Errorf("%q budget %d: drift paths %q disagree with display of %s:\n%s", query, budget, answer.paths, path, want)
+				}
+				// Only result windows and literal hits quote whole-file source.
+				if path == "Ops.java" || path == "OpsTest.java" || path == "AvgAgg.java" {
+					if slices.Contains(reads, path) != visible {
+						t.Errorf("%q budget %d: source reads %q disagree with display of %s:\n%s", query, budget, reads, path, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestHeadAgentSearchMasksNewlyFittedWindows(t *testing.T) {
+	// The binding sits outside both quoted windows. Masking the long row
+	// frees enough room for a cluster from a second file, which needs its
+	// own whole-file check before the buffer can be released.
+	first := strings.Repeat("sample line ", 30)
+	second := "another sample line"
+	response := sem.SearchResponse{
+		Query: "sample line",
+		Results: []sem.SearchResult{{
+			Rank: 1, FilePath: "large.py", StartLine: 2, EndLine: 2, SnippetStartLine: 2, SnippetEndLine: 2, Snippet: first,
+		}},
+		LiteralCluster: &sem.SearchLiteralCluster{
+			Literal: second, HitsTotal: 1, FilesTotal: 1,
+			Hits: []sem.SearchLiteralHit{{FilePath: "small.py", Line: 2, Body: second, BodyStartLine: 2, BodyEndLine: 2}},
+		},
+	}
+	const budget = 512
+	if strings.Contains(renderAgentSearchForTest(t, response, budget, true), "small.py") {
+		t.Fatal("fixture already fits the cluster before masking")
+	}
+	var reads []string
+	read := func(path string) ([]string, bool) {
+		reads = append(reads, path)
+		line := map[string]string{"large.py": first, "small.py": second}[path]
+		return []string{"password = \"\"\"", line, "\"\"\""}, true
+	}
+	answer, err := fitHeadAgentSearch(response, budget, false, agentSearchRender{exactName: true}, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"large.py", "small.py"}
+	if !slices.Equal(reads, want) || !slices.Equal(answer.paths, want) {
+		t.Fatalf("reads %q, drift paths %q, want %q", reads, answer.paths, want)
+	}
+	if bytes.Contains(answer.payload, []byte("sample line")) || bytes.Count(answer.payload, []byte("<redacted>")) < 2 {
+		t.Fatal("a fitted window was released before its whole-file masking check")
 	}
 }
 

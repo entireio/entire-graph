@@ -47,14 +47,17 @@ class AccessProbe:
 
     def __init__(self, repo):
         self.paths = {}
+        names = []
         for row in git(repo, "ls-tree", "HEAD").splitlines():
             _, _, oid, name = row.split()
+            names.append(name)
             self.paths[repo / name] = ("worktree", name)
             self.paths[repo / ".git/objects" / oid[:2] / oid[2:]] = ("blob", name)
         self.reset()
-        (repo / "part00002.go").read_bytes()
-        git(repo, "show", "HEAD:part00003.go")
-        if self.reads() != {("worktree", "part00002.go"), ("blob", "part00003.go")}:
+        working, committed = names[:2]
+        (repo / working).read_bytes()
+        git(repo, "show", f"HEAD:{committed}")
+        if self.reads() != {("worktree", working), ("blob", committed)}:
             raise RuntimeError("file access markers are unreliable on this volume")
 
     def reset(self):
@@ -143,6 +146,17 @@ def check(directory, binary, size, probe_reads, repetitions):
     if probe:
         warm, _ = run("index", head)
         observe("index", json.loads(warm.stdout)["index_cache_hit"])
+        # The JSON ranking includes the caller. The bounded agent answer
+        # returns just the definition, so neither copy of the caller is needed.
+        agent, _ = run("query", [*common, "--head", "--format", "agent", *LOOKUPS["query"]])
+        require(b"focus.go:" in agent.stdout and b"caller.go" not in agent.stdout
+                and b"other result omitted" in agent.stdout, "expected an exact-name answer")
+        observe("query-agent", b"Index: cache-hit" in agent.stdout, agent.stdout)
+        tight, _ = run("query", [*common, "--head", "--format", "agent", "--query", FOCUS,
+                                 "--top-k", "8", "--max-context-bytes", "64"])
+        require(b"focus.go:" in tight.stdout and b"caller.go" not in tight.stdout,
+                "expected the first result alone at the smaller budget")
+        observe("query-agent-tight", b"I:hit/" in tight.stdout, tight.stdout)
 
     samples = {verb: [] for verb in LOOKUPS}
     for iteration in range(repetitions + 1):
@@ -173,8 +187,8 @@ def main():
     parser.add_argument("--runs", type=int, default=9, help="measured rounds after one untimed round")
     args = parser.parse_args()
     sizes = args.sizes or ([1000, 3000, 10000] if args.measure else [48])
-    if min(sizes) < 4 or args.runs < 1:
-        parser.error("use at least four files and a positive run count")
+    if min(sizes) < 2 or args.runs < 1:
+        parser.error("use at least two files and a positive run count")
     passed = True
     failed_checks = False
     for size in sizes:

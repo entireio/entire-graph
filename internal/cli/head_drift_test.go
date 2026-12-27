@@ -234,6 +234,51 @@ func TestQueryHeadDriftIgnoresFilesOnlyItsDiagnosticsName(t *testing.T) {
 	}
 }
 
+func TestQueryHeadExactNameChecksOnlyReturnedFiles(t *testing.T) {
+	const focus = "package grove\n\nfunc SummitBeacon() string {\n password := \"syntheticCanary\"\n return password\n}\n"
+	const caller = "package grove\n\nfunc ReadTimber() string { return SummitBeacon() }\n"
+	repo := newRiskScopeRepo(t, map[string]string{"focus.go": focus, "caller.go": caller})
+	write(t, repo, "focus.go", focus+"// edited\n")
+	write(t, repo, "caller.go", caller+"// edited\n")
+	for _, store := range []string{"1", "0"} {
+		t.Run("store="+store, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", store)
+			common := []string{"--head", "--profile", "full", "--cache-dir", t.TempDir()}
+			runHeadDriftCLI(t, repo, "", append([]string{"index"}, common...)...)
+			query := func(format string, budget ...string) string {
+				args := append([]string{"query", "--query", "SummitBeacon", "--top-k", "8", "--format", format}, common...)
+				return runHeadDriftCLI(t, repo, "", append(args, budget...)...)
+			}
+			for _, out := range []string{query("agent"), query("agent", "--max-context-bytes", "4096")} {
+				if !strings.Contains(out, "Index: cache-hit") || !strings.Contains(out, "1 other result omitted") ||
+					!strings.Contains(out, headDriftLine("focus.go")) || strings.Contains(out, "caller.go") {
+					t.Errorf("want a warm answer warning only about the definition:\n%s", out)
+				}
+				if !strings.Contains(out, "<redacted>") || strings.Contains(out, "syntheticCanary") || strings.Contains(out, "[complete]") {
+					t.Errorf("exact definition lost its masking safeguards:\n%s", out)
+				}
+			}
+			// An exact answer needs room for its omission note. The ordinary
+			// fallback may have room for just the first result, or for none.
+			tight := query("agent", "--max-context-bytes", "64")
+			if !strings.Contains(tight, headDriftLine("focus.go")) || strings.Contains(tight, "caller.go") {
+				t.Errorf("tight answer should check just the definition:\n%s", tight)
+			}
+			if tiny := query("agent", "--max-context-bytes", "1"); strings.Contains(tiny, sem.HeadWorktreeDiffersCode) {
+				t.Errorf("answer with no locations checked a file:\n%s", tiny)
+			}
+			// Both files appear in the unbounded ranking and still need checking.
+			if paths := headDriftJSONPaths(t, query("json")); !slices.Equal(paths, []string{"caller.go", "focus.go"}) {
+				t.Errorf("JSON drift paths = %v, want the caller and definition", paths)
+			}
+			out := query("agent", "--max-context-bytes", "0")
+			if !strings.Contains(out, headDriftLine("caller.go")) || !strings.Contains(out, headDriftLine("focus.go")) {
+				t.Errorf("unbounded answer lost a drift warning:\n%s", out)
+			}
+		})
+	}
+}
+
 // A working-tree answer cannot be stale against itself, so its paths are never
 // collected.
 func TestHeadDriftSkipsPathCollectionForAWorkingTreeAnswer(t *testing.T) {
