@@ -9,8 +9,11 @@ helper functions (including transitive helpers), and when routers, groups, or
 middleware variables used in `Use` are rewritten or escape inside a closure.
 A middleware variable reassigned after `Use` keeps the router's routes, and a
 named result shadows a package constant of the same name. A sub-router
-mounted inside a `Route` or `Group` closure takes the closure's prefix, and a
-router field passed to `Mount` gives no route.
+mounted inside a `Route` or `Group` closure takes the closure's prefix. A
+`Mount` gives no route where the code does not show that it runs once: inside
+an `if`, a loop or a closure the sub-router was not created in, or for a
+router field, a group, or a router whose framework does not strip the mount
+prefix.
 
 Struct-field routers (including `*chi.Mux`, `*echo.Echo`, `*gin.Engine`,
 `*fiber.App`, `*mux.Router`, `*httprouter.Router`, and fields assigned from

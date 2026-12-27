@@ -874,7 +874,7 @@ func reg(r *gin.Engine) (n int) { r.Group(prefix).GET("/x", xH); return }
 			want: []string{"/v1/x -> xH"},
 		},
 		{
-			name: "mount inside a Route closure keeps the closure prefix",
+			name: "mount inside a Route closure of an outer router gives no route",
 			content: `package p
 import (
 	"net/http"
@@ -886,6 +886,25 @@ func main() {
 	admin := chi.NewRouter()
 	admin.Get("/stats", stats)
 	r.Route("/api", func(api chi.Router) { api.Mount("/admin", admin) })
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "mount inside a Route closure keeps the closure prefix",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func stats(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Route("/api", func(api chi.Router) {
+		admin := chi.NewRouter()
+		admin.Get("/stats", stats)
+		api.Mount("/admin", admin)
+	})
 	http.ListenAndServe(":1", r)
 }
 `,
@@ -909,6 +928,103 @@ func main() {
 	http.ListenAndServe(":1", root)
 }
 `,
+		},
+		{
+			name: "mount inside an if gives no route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func stats(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	admin := chi.NewRouter()
+	admin.Get("/stats", stats)
+	if len(r.Routes()) == 0 {
+		r.Mount("/admin", admin)
+	}
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "mount inside a loop gives no route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func stats(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	admin := chi.NewRouter()
+	admin.Get("/stats", stats)
+	for i := 0; i < 2; i++ {
+		r.Mount("/admin", admin)
+	}
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "control mount in a plain block keeps its route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func stats(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	admin := chi.NewRouter()
+	admin.Get("/stats", stats)
+	{
+		r.Mount("/admin", admin)
+	}
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/admin/stats -> stats"},
+		},
+		{
+			name: "ServeMux parameter route is placed at its own pattern",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(mux *http.ServeMux) { mux.HandleFunc("/x", xH) }
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "mounted fiber group gives no route",
+			content: `package p
+import "github.com/gofiber/fiber/v3"
+func xH(c fiber.Ctx) error { return nil }
+func main() {
+	app := fiber.New()
+	sub := fiber.New()
+	api := sub.Group("/v")
+	api.Get("/x", xH)
+	app.Mount("/m", api)
+	app.Listen(":1")
+}
+`,
+		},
+		{
+			name: "control mounted fiber app keeps its route",
+			content: `package p
+import "github.com/gofiber/fiber/v3"
+func xH(c fiber.Ctx) error { return nil }
+func main() {
+	app := fiber.New()
+	sub := fiber.New()
+	sub.Get("/x", xH)
+	app.Mount("/m", sub)
+	app.Listen(":1")
+}
+`,
+			want: []string{"/m/x -> xH"},
 		},
 		// (d) chi router held in a struct field.
 		{

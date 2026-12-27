@@ -105,6 +105,9 @@ struct Origin {
     unplaced: bool,
     returned: bool,
     mounts: usize,
+    /// Region the router was created in; a mount elsewhere may run zero or
+    /// many times.
+    region: usize,
     mount_parent: Option<OriginId>,
     mount_prefix: String,
 }
@@ -161,6 +164,9 @@ struct Scope<'a> {
     vars: HashMap<&'a str, BindingId>,
     /// Start offset of the `for` statement this scope opens, if any.
     loop_start: Option<usize>,
+    /// Straight-line region of this scope: a function, branch or loop body
+    /// opens a fresh one, a plain block keeps its parent's.
+    region: usize,
 }
 
 #[derive(Default)]
@@ -1561,6 +1567,7 @@ struct Resolver<'a> {
     rewritten_decls: HashSet<usize>,
     mw_edges: Vec<(BindingId, BindingId)>,
     mw_use_observers: HashMap<BindingId, Vec<OriginId>>,
+    next_region: usize,
     candidates: Vec<Candidate<'a>>,
     spans: Vec<(usize, usize)>,
     fn_depth: usize,
@@ -1574,10 +1581,12 @@ impl<'a> Resolver<'a> {
 
     fn new_origin(&mut self, framework: &'static str, mountable: bool, unplaced: bool) -> OriginId {
         let id = self.origins.len();
+        let region = self.current_region();
         self.origins.push(Origin {
             framework,
             mountable,
             unplaced,
+            region,
             ..Default::default()
         });
         id
@@ -1593,10 +1602,28 @@ impl<'a> Resolver<'a> {
         if is_fn {
             self.fn_depth += 1;
         }
+        let region = self.current_region();
         self.scopes.push(Scope {
             vars: HashMap::new(),
             loop_start: None,
+            region,
         });
+        if is_fn {
+            self.open_region();
+        }
+    }
+
+    fn current_region(&self) -> usize {
+        self.scopes.last().map_or(0, |s| s.region)
+    }
+
+    /// Gives the innermost scope a fresh region.
+    fn open_region(&mut self) {
+        self.next_region += 1;
+        let region = self.next_region;
+        if let Some(top) = self.scopes.last_mut() {
+            top.region = region;
+        }
     }
 
     fn pop_scope(&mut self, is_fn: bool) {
@@ -2291,6 +2318,9 @@ impl<'a> Resolver<'a> {
     fn step_stmt(&mut self, node: Node, stack: &mut Vec<WalkTask>) -> bool {
         if is_aux_scope(node.ty()) && node.ty() != b"func_literal" {
             self.push_scope(false);
+            if node.ty() != b"block" {
+                self.open_region();
+            }
             if node.ty() == b"for_statement" {
                 if let Some(top) = self.scopes.last_mut() {
                     top.loop_start = Some(node.start());
@@ -2303,6 +2333,7 @@ impl<'a> Resolver<'a> {
         match node.ty() {
             b"type_switch_statement" => {
                 self.push_scope(false);
+                self.open_region();
                 stack.push(WalkTask::PopScope(false));
                 let init = node.field(b"initializer");
                 let value = node.field(b"value");
@@ -2711,7 +2742,15 @@ impl<'a> Resolver<'a> {
                 // A router held in a field is shared by every struct with a
                 // field of that name, so a mount of it places none of them.
                 let target_is_field = self.field_router(target).is_some();
-                let t_oid = self.resolve_receiver(target).and_then(|(b, _)| b.origin);
+                let sub = self.resolve_receiver(target);
+                let t_oid = sub.as_ref().and_then(|(b, _)| b.origin);
+                // Only a whole chi or fiber router strips the mount prefix; a
+                // group of one carries a prefix of its own.
+                let sub_is_plain_router = sub.as_ref().is_some_and(|(b, _)| {
+                    b.kind == BindingKind::Known
+                        && b.prefix.is_empty()
+                        && matches!(b.framework, "chi" | "fiber")
+                });
                 // The receiver's own prefix (a `Route`/`Group` closure
                 // parameter) is part of the mount prefix.
                 let recv = self
@@ -2726,7 +2765,12 @@ impl<'a> Resolver<'a> {
                 if let Some(toid) = t_oid {
                     if let Some((roid, prefix)) = self
                         .eval_string(args[0])
-                        .filter(|p| p.starts_with('/') && !target_is_field)
+                        .filter(|p| {
+                            p.starts_with('/')
+                                && !target_is_field
+                                && sub_is_plain_router
+                                && self.origins[toid].region == self.current_region()
+                        })
                         .and_then(full_prefix)
                     {
                         let t = &mut self.origins[toid];
@@ -3263,7 +3307,9 @@ pub(super) fn go(
         scopes: vec![Scope {
             vars: HashMap::new(),
             loop_start: None,
+            region: 0,
         }],
+        next_region: 0,
         param_origins: HashMap::new(),
         param_args: HashMap::new(),
         method_param_targets: HashMap::new(),
