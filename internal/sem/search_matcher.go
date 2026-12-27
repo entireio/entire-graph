@@ -11,6 +11,9 @@ type searchTermMatcher struct {
 	termCount   int
 	aliasTerms  map[int]string
 	aliasTokens map[string][]int
+	stems       []int
+	forms       []int
+	query       *searchQuery
 }
 
 type searchMatcherNode struct {
@@ -26,7 +29,7 @@ type searchFallbackTerm struct {
 
 // Query aliases carry stricter boundaries than the caller's explicit substrings.
 func newSearchQueryTermMatcher(q searchQuery) searchTermMatcher {
-	matcher := newSearchMatcherWithForms(q.terms, q.inflections)
+	matcher := newSearchMatcherWithForms(q.terms, &q)
 	matcher.aliasTerms = map[int]string{}
 	matcher.aliasTokens = map[string][]int{}
 	termIndexes := map[string]int{}
@@ -45,10 +48,10 @@ func newSearchQueryTermMatcher(q searchQuery) searchTermMatcher {
 }
 
 func newSearchTermMatcher(terms []string) searchTermMatcher {
-	return newSearchMatcherWithForms(terms, searchInflections{})
+	return newSearchMatcherWithForms(terms, nil)
 }
 
-func newSearchMatcherWithForms(terms []string, forms searchInflections) searchTermMatcher {
+func newSearchMatcherWithForms(terms []string, q *searchQuery) searchTermMatcher {
 	matcher := searchTermMatcher{
 		nodes:     []searchMatcherNode{{next: map[byte]int{}}},
 		termCount: len(terms),
@@ -75,9 +78,23 @@ func newSearchMatcherWithForms(terms []string, forms searchInflections) searchTe
 	}
 	for index, term := range terms {
 		add(index, term)
-		for _, spelling := range forms.probes[term] {
-			add(index, spelling)
+		if q == nil || q.inferredAbbreviations[term] {
+			continue
 		}
+		if q.weights[term] > 0 && q.weights[term] < 1 {
+			matcher.stems = append(matcher.stems, index)
+		}
+		if len(q.inflections.probes[term]) > 0 {
+			// A shared extra slot says a spelling might be present. Never
+			// count that substring as a hit for the written term itself.
+			matcher.forms = append(matcher.forms, index)
+			for _, spelling := range q.inflections.probes[term] {
+				add(len(terms), spelling)
+			}
+		}
+	}
+	if len(matcher.forms)+len(matcher.stems) > 0 {
+		matcher.query = q
 	}
 	matcher.buildFailures()
 	return matcher
@@ -113,7 +130,15 @@ func (matcher *searchTermMatcher) buildFailures() {
 }
 
 func (matcher searchTermMatcher) match(text string) []bool {
-	found := make([]bool, matcher.termCount)
+	return matcher.matchText(text, true)
+}
+
+func (matcher searchTermMatcher) matchText(text string, inflect bool) []bool {
+	size := matcher.termCount
+	if len(matcher.forms) > 0 {
+		size++
+	}
+	found := make([]bool, size)
 	scanText := text
 	var views []string
 	if !asciiString(text) {
@@ -122,7 +147,7 @@ func (matcher searchTermMatcher) match(text string) []bool {
 		// accent-free term (`impot`) names accented text (`impôt`).
 		views = searchTextViews(scanText)
 	}
-	remaining := matcher.scan(scanText, found, matcher.termCount)
+	remaining := matcher.scan(scanText, found, size)
 	for _, view := range views {
 		remaining = matcher.scan(view, found, remaining)
 	}
@@ -137,6 +162,37 @@ func (matcher searchTermMatcher) match(text string) []bool {
 				found[fallback.index] = found[fallback.index] || strings.Contains(view, fallback.term)
 			}
 		}
+	}
+	// Keep ordinary substring lookup cheap. Only inferred hits need the
+	// scorer's word boundaries: "storyboard" is not evidence for "stories"
+	// and "attached" alone does not also contain the inferred word "attach".
+	verify := false
+	if len(matcher.forms) > 0 {
+		if inflect && found[matcher.termCount] {
+			for _, i := range matcher.forms {
+				verify = verify || !found[i]
+			}
+		}
+		found = found[:matcher.termCount]
+	}
+	for _, i := range matcher.stems {
+		verify = verify || found[i]
+	}
+	if verify {
+		q := matcher.query
+		counts, _ := searchTermCounts(text, *q)
+		if inflect {
+			for _, i := range matcher.forms {
+				found[i] = found[i] || counts[q.terms[i]] > 0
+			}
+		}
+		for _, i := range matcher.stems {
+			found[i] = counts[q.terms[i]] > 0
+		}
+		for i, term := range matcher.aliasTerms {
+			found[i] = counts[term] > 0
+		}
+		return found
 	}
 	if len(matcher.aliasTerms) > 0 {
 		for index := range matcher.aliasTerms {

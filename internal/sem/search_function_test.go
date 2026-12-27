@@ -310,6 +310,62 @@ func TestSearchTextUsesNameInflections(t *testing.T) {
 	}
 }
 
+func TestSearchInflectionFileCounts(t *testing.T) {
+	paths := []string{"story.go", "stories.go", "unrelated.go", "match.go"}
+	files := map[string]string{"unrelated.go": "storyboard", "match.go": "storyboard story"}
+	options := SearchOptions{ContextLines: 1, MaxRegionLines: 5, MaxSnippetLines: 3}
+	for _, single := range []bool{true, false} {
+		tracker := &searchContentReadTracker{read: func(path string) (string, bool) { return files[path], true }}
+		scan, err := scanSearchFiles(t.Context(), buildSearchQuery("stories"), paths, nil, nil,
+			&searchSymbolIndex{}, nil, options, tracker.Read, tracker, single)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The body in match.go and the literal stories.go path count.
+		// Neither an inflected path nor a substring is another document.
+		if scan.contentDF["stories"] != 1 || scan.fileDF["stories"] != 2 {
+			t.Errorf("single=%t: content %v, files %v", single, scan.contentDF, scan.fileDF)
+		}
+	}
+}
+
+func TestSearchInflectionPresence(t *testing.T) {
+	var absentScore float64
+	for _, tc := range []struct {
+		word string
+		want int
+	}{
+		{"casebook", 0}, {"storyboard", 0}, {"story", 1}, {"stories", 1},
+	} {
+		repo := t.TempDir()
+		write(t, repo, "unit.go", "package sampler\n// "+tc.word+"\nfunc HarborWatch() {}\n")
+		var df map[string]int
+		response, err := SearchRepository(t.Context(), repo, "test", "harbor stories", SearchOptions{
+			Worktree: true, Profile: ProfileFull, IndexAllFiles: true, TopK: 10, DisableCache: true,
+			idfObserver: func(got map[string]int, _ int, _ bool) { df = got },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(response.Results) == 0 || response.Results[0].SymbolName != "HarborWatch" || df["harbor"] != 1 {
+			t.Fatalf("lost HarborWatch with %q, frequencies %v", tc.word, df)
+		}
+		hit := response.Results[0]
+		if df["stories"] != tc.want {
+			t.Errorf("stories in %q has frequency %d, want %d", tc.word, df["stories"], tc.want)
+		}
+		if tc.want == 1 && !containsString(hit.Signals, "all-query-terms") {
+			t.Errorf("incomplete evidence for %q: %v", tc.word, hit.Signals)
+		}
+		if tc.word == "casebook" {
+			absentScore = hit.Score
+		}
+		if tc.want == 0 && (hit.Score != absentScore || !containsString(hit.Signals, "all-query-terms")) {
+			t.Errorf("absent word diluted %q: score %g, want %g with all terms, got %v", tc.word, hit.Score, absentScore, hit.Signals)
+		}
+	}
+}
+
 func TestSearchSparseInflections(t *testing.T) {
 	lines := []string{"package sampler", "// Count crates.", `func Record() string { return "story" }`}
 	options := SearchOptions{MaxRegionLines: 8, MaxSnippetLines: 1}

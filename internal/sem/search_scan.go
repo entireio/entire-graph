@@ -37,7 +37,7 @@ func scanSearchFiles(ctx context.Context, q searchQuery, paths []string, files [
 		return strings.IndexByte(content, 0) < 0
 	}
 	count := func(path string, matches []bool) {
-		pathMatches := matcher.match(filepath.ToSlash(path))
+		pathMatches := matcher.matchText(filepath.ToSlash(path), false)
 		for i, term := range q.terms {
 			if matches[i] || pathMatches[i] {
 				scan.fileDF[term]++
