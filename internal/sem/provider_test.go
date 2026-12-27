@@ -12741,6 +12741,25 @@ export async function GET(request: Request) {
 		t.Fatalf("route source = %#v", route)
 	}
 
+	rootRoute := symbolByKindAndName(snapshot.Symbols, "route", "/api/internal/post-transcription/tick")
+	if rootRoute.ID == "" {
+		t.Fatalf("missing route boundary for repo-root src/app path in %#v", snapshot.Symbols)
+	}
+	if RustEngineEnabled() {
+		nested := symbolByKindAndName(snapshot.Symbols, "route", "/api/internal/feed-crawler/tick")
+		if nested.ID == "" || nested.FilePath != "apps/web/src/app/api/internal/feed-crawler/tick/route.ts" ||
+			nested.StartLine != 5 || nested.EndLine != 7 || nested.ContainerID == "" {
+			t.Fatalf("expected route at the GET handler, got %#v", nested)
+		}
+		for _, symbol := range snapshot.Symbols {
+			if symbol.Kind == "workflow" {
+				t.Errorf("route path alone produced a workflow: %#v", symbol)
+			}
+		}
+		return
+	}
+
+	// The frozen Go engine still synthesizes workflows for these paths.
 	workflow := symbolByKindAndName(snapshot.Symbols, "workflow", "feed-crawler")
 	if workflow.ID == "" {
 		t.Fatalf("missing workflow boundary in %#v", snapshot.Symbols)
@@ -12749,10 +12768,6 @@ export async function GET(request: Request) {
 		t.Fatalf("workflow source = %#v", workflow)
 	}
 
-	rootRoute := symbolByKindAndName(snapshot.Symbols, "route", "/api/internal/post-transcription/tick")
-	if rootRoute.ID == "" {
-		t.Fatalf("missing route boundary for repo-root src/app path in %#v", snapshot.Symbols)
-	}
 	rootWorkflow := symbolByKindAndName(snapshot.Symbols, "workflow", "post-transcription")
 	if rootWorkflow.ID == "" {
 		t.Fatalf("missing workflow boundary for repo-root src/app path in %#v", snapshot.Symbols)
