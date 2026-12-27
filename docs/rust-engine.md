@@ -82,6 +82,9 @@ type. For example, inside `object Main extends App`, both `extends Helper`
 and `extends app.Helper` can still name the trait in package `app`.
 A competing inherited member on an incomplete branch remains uncertain.
 A type declared in the current template takes precedence over an import.
+Inside a block, a local object can qualify both a parent such as `O.T`
+and an imported helper such as `O.help`. Neither the object nor its
+members are visible by that path in a sibling block.
 An explicit import can name a qualifier, and a wildcard respects renamed
 or excluded types. A path starting with `_root_.` starts at the root package,
 including in an import. A Scala 2 early initializer contributes no parent of
@@ -107,7 +110,13 @@ Named arguments, literal types and explicit type arguments can rule out
 overloads. For example, `this.go[String](1)` selects `go[A](x: Any)` over
 `go(x: Int)`. Method type parameters match by position, so `go[B](x: B)`
 can override `go[A](x: A)`. This also applies to nested types and
-inherited defaults. The caller's scope determines explicit type arguments.
+inherited defaults. Lookup binds each part of a composite type where it
+was declared. If two traits import different classes named `Item`, their
+`Array[Item]` parameters describe distinct overloads. An unshadowed method
+parameter of type `Array[a.Item]` can identify the matching overload.
+An abstract type member, inherited alias or enclosing type parameter can
+still identify a unique method. Conflicting bindings leave the call
+unresolved. The caller's scope determines explicit type arguments.
 Lookup checks visible declarations and imports before treating a simple
 name as a built-in. If a class named `Int` is in scope, `this.go(1)`
 selects `go(x: Any)` over `go(x: Int)`. Writing `go(x: scala.Int)` gives

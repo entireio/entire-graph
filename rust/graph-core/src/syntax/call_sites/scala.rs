@@ -54,6 +54,13 @@ pub(crate) struct Declarations {
     pub imports: Imports,
 }
 
+impl Declarations {
+    pub(crate) fn in_block(&self, decl: &Declaration) -> bool {
+        std::iter::successors(Some(decl), |d| self.types.get(&d.enclosing?))
+            .any(|d| d.local_scope.is_some())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Parameter {
     pub name: String,
@@ -92,6 +99,9 @@ pub(crate) enum BoundKind {
 pub(crate) struct Argument {
     pub name: Option<String>,
     pub literal: Option<&'static str>,
+    // A simple argument can use the caller's declared parameter type
+    // only when its nearest binding belongs to that method.
+    pub parameter: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -435,7 +445,14 @@ fn argument(mut value: Node, src: &[u8]) -> Option<Argument> {
         }),
         _ => None,
     };
-    Some(Argument { name, literal })
+    let parameter = (value.ty() == b"identifier")
+        .then(|| path(value, src))
+        .flatten();
+    Some(Argument {
+        name,
+        literal,
+        parameter,
+    })
 }
 
 fn is_this(n: Node, src: &[u8]) -> bool {
@@ -582,13 +599,13 @@ impl Bindings {
         }
     }
 
-    fn binding(&self, name: &str, at: usize) -> Option<Form> {
+    fn binding(&self, name: &str, at: usize) -> Option<(usize, Form)> {
         self.0
             .get(name)?
             .iter()
             .filter(|(range, _)| range.contains(&at))
             .min_by_key(|(range, _)| range.len())
-            .map(|(_, form)| *form)
+            .map(|(scope, form)| (scope.start, *form))
     }
 }
 
@@ -725,11 +742,19 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         }
     }
     for call in &mut facts.this_calls {
+        for arg in &mut call.args {
+            if let Some(name) = &arg.parameter {
+                let binding = bindings.binding(name, call.method.start);
+                if !matches!(binding, Some((start, Form::Shadowed)) if Some(start) == call.caller) {
+                    arg.parameter = None;
+                }
+            }
+        }
         if call.form == Form::Bare {
             if let Ok(name) = std::str::from_utf8(&src[call.method.clone()]) {
                 call.form = bindings
                     .binding(name, call.method.start)
-                    .unwrap_or(Form::Bare);
+                    .map_or(Form::Bare, |(_, form)| form);
             }
         }
     }

@@ -15,5 +15,8 @@ type parameters. Renaming a method type parameter preserves its override.
 A unique bounded method or inherited JVM method can still win. Lookup
 prefers methods that need no defaults, then favors fixed arity for
 equivalent matches. When only the repeated match is exact and the fixed
-method also applies without defaults, the call stays unresolved. Scala
-revision 17 refreshes cached relations.
+method also applies without defaults, the call stays unresolved.
+Array overloads distinguish imported types with the same name. A
+unique method remains callable through an abstract or inherited type
+binding. Local objects can qualify parents and imported helpers within
+their block. Scala revision 18 refreshes cached relations.

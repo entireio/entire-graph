@@ -2,9 +2,7 @@
 mod parents;
 use super::*;
 use crate::syntax::call_sites::{
-    scala::{
-        Argument, BoundKind, Declaration, Form, Imports, Method, ThisCall, TypeBound, TypeName,
-    },
+    scala::{BoundKind, Declaration, Form, Imports, Method, ThisCall, TypeBound, TypeName},
     Exclusions,
 };
 pub(in crate::edges::full_calls) use parents::Parents;
@@ -38,8 +36,8 @@ struct Owner<'a> {
 type Bases<'a> = HashMap<&'a str, Vec<Option<&'a str>>>;
 type Arguments<'a> = HashMap<&'a str, ParameterType<'a>>;
 
-impl Owner<'_> {
-    fn expand_alias<'a>(&'a self, ty: &'a TypeName, shadowed: &[String]) -> &'a TypeName {
+impl<'a> Owner<'a> {
+    fn expand_alias(&self, ty: &'a TypeName, shadowed: &[String]) -> &'a TypeName {
         match ty.0.as_slice() {
             [name] if !shadowed.contains(name) => self
                 .decl
@@ -52,85 +50,79 @@ impl Owner<'_> {
     }
 }
 
-#[derive(Clone, PartialEq)]
-enum TypeKind<'a> {
-    Builtin,
+// Preserve the binding of each component across substitutions. Spelling
+// alone would conflate Array[Item] in two different import scopes.
+#[derive(Clone, Copy, PartialEq)]
+enum TypePart<'a> {
+    Builtin(&'static str),
     Declared(&'a str),
-    // A binding exists but has no unique target. This also prevents
-    // selecting a lone candidate on a potentially shadowed literal.
+    Member(&'a str, &'a str),
+    MethodParameter(usize),
+    Punctuation(&'a str),
+    Unknown(&'a str),
     Ambiguous,
-    // Byte offset in the remaining type and position in the method's
-    // type parameter list, for each occurrence (including nested ones).
-    MethodParameters(Vec<(usize, usize)>),
-    Unknown,
 }
 
 #[derive(Clone, PartialEq)]
-struct ParameterType<'a> {
-    name: String,
-    kind: TypeKind<'a>,
-}
+struct ParameterType<'a>(Vec<TypePart<'a>>);
 
 impl<'a> ParameterType<'a> {
-    // Apply direct method parameters only after comparing declarations.
+    // Only a direct use of a method parameter takes the actual type here.
     // A nested occurrence such as List[A] is not the type A itself.
     fn applied<'s>(&'s self, actual: &'s [Self]) -> &'s Self {
-        let TypeKind::MethodParameters(parameters) = &self.kind else {
-            return self;
-        };
-        match parameters.as_slice() {
-            [(0, slot)] if self.name.is_empty() => actual.get(*slot).unwrap_or(self),
+        match self.0.as_slice() {
+            [TypePart::MethodParameter(slot)] => actual.get(*slot).unwrap_or(self),
             _ => self,
         }
     }
+
+    // Scala arrays are invariant. Never infer this property for a
+    // shadowing class called Array or an unresolved type constructor.
+    fn concrete_array(&self) -> bool {
+        matches!(
+            self.0.as_slice(),
+            [
+                TypePart::Builtin("Array"),
+                TypePart::Punctuation("["),
+                ..,
+                TypePart::Punctuation("]")
+            ]
+        ) && self.0.iter().all(|part| {
+            matches!(
+                part,
+                TypePart::Builtin(_) | TypePart::Declared(_) | TypePart::Punctuation(_)
+            )
+        })
+    }
 }
 
-// Carry the binding from the scope where a type argument was written.
-// Re-resolving its spelling in a base can capture an unrelated class.
+// Resolve each type in the scope where it was written, before passing
+// it through a parent which may bind the same name differently.
 fn specialize<'a>(
-    ty: &TypeName,
+    ty: &'a TypeName,
     args: Option<&Arguments<'a>>,
     shadowed: &[String],
     source: &Symbol,
     call_at: Option<usize>,
     types: &Parents<'a>,
 ) -> Option<ParameterType<'a>> {
-    let mut name = String::new();
-    let mut parameters = Vec::new();
+    let mut parts = Vec::with_capacity(ty.0.len());
     for part in &ty.0 {
-        // Record method parameters by position before substituting class
-        // arguments. This also preserves shadowing inside nested types.
         if let Some(index) = shadowed.iter().position(|p| p == part) {
-            parameters.push((name.len(), index));
-            continue;
-        }
-        let (spelling, kind) = if let Some(bound) = args.and_then(|map| map.get(part.as_str())) {
-            (bound.name.as_str(), bound.kind.clone())
+            parts.push(TypePart::MethodParameter(index));
+        } else if let Some(bound) = args.and_then(|map| map.get(part.as_str())) {
+            parts.extend_from_slice(&bound.0);
         } else if matches!(part.as_str(), "[" | "]" | ",") {
-            (part.as_str(), TypeKind::Unknown)
+            parts.push(TypePart::Punctuation(part));
         } else {
-            types.parameter_type(source, part, call_at)
-        };
-        // Qualify nested built-ins only after binding each component.
-        // List[Int] and List[scala.Int] agree unless Int is shadowed.
-        if ty.0.len() != 1 && kind == TypeKind::Builtin {
-            name.push_str("scala.");
+            parts.push(types.parameter_type(source, part, call_at));
         }
-        name.push_str(spelling);
         // Repeated nesting such as Pair[A, A] can grow exponentially.
-        if name.len() > 65536 {
+        if parts.len() > 65536 {
             return None;
         }
-        if ty.0.len() == 1 {
-            return Some(ParameterType { name, kind });
-        }
     }
-    let kind = if !parameters.is_empty() {
-        TypeKind::MethodParameters(parameters)
-    } else {
-        TypeKind::Unknown
-    };
-    Some(ParameterType { name, kind })
+    Some(ParameterType(parts))
 }
 
 // Reverse postorder visits a child before each of its parents. Compose
@@ -210,11 +202,11 @@ impl<'a> Candidate<'a> {
                 // require a subtype relationship with the argument.
                 BoundKind::Context => continue,
             };
-            let matches = match (&sub.kind, &sup.kind) {
-                (_, TypeKind::Builtin) if sup.name == "Any" => true,
-                (TypeKind::Builtin, TypeKind::Builtin) => sub.name == sup.name,
-                (TypeKind::Declared(from), TypeKind::Declared(to)) if from == to => true,
-                (TypeKind::Declared(from), TypeKind::Declared(to)) => {
+            let matches = match (sub.0.as_slice(), sup.0.as_slice()) {
+                (_, [TypePart::Builtin("Any")]) => true,
+                ([TypePart::Builtin(a)], [TypePart::Builtin(b)]) => a == b,
+                ([TypePart::Declared(from)], [TypePart::Declared(to)]) if from == to => true,
+                ([TypePart::Declared(from)], [TypePart::Declared(to)]) => {
                     let (ancestors, _, incomplete) = linearize(from, bases);
                     let found = ancestors.contains(to);
                     if !found && incomplete {
@@ -222,8 +214,8 @@ impl<'a> Candidate<'a> {
                     }
                     found
                 }
-                (TypeKind::Builtin, TypeKind::Declared(_))
-                | (TypeKind::Declared(_), TypeKind::Builtin) => false,
+                ([TypePart::Builtin(_)], [TypePart::Declared(_)])
+                | ([TypePart::Declared(_)], [TypePart::Builtin(_)]) => false,
                 _ => return None,
             };
             if !matches {
@@ -348,9 +340,10 @@ impl Applicability<'_> {
 fn applicable<'a>(
     candidate: &'a Candidate,
     defaults: &[bool],
-    args: &[Argument],
-    type_args: Option<&'a [ParameterType]>,
+    site: &'a Application,
 ) -> Option<Applicability<'a>> {
+    let args = &site.call.args;
+    let type_args = site.type_args.as_deref();
     let params = &candidate.method.params;
     let mut used = vec![false; params.len()];
     let mut widened = Vec::new();
@@ -370,23 +363,26 @@ fn applicable<'a>(
         used[i] = true;
         let ty = candidate.types[i].applied(type_args.unwrap_or_default());
         let Some(literal) = arg.literal else {
+            if let Some(actual) = site.arrays.get(&position) {
+                if ty.concrete_array() && ty != actual {
+                    return None;
+                }
+            }
             uncertain.push((position, ty));
             continue;
         };
-        match ty.kind {
-            TypeKind::Unknown | TypeKind::Ambiguous | TypeKind::MethodParameters(_) => {
-                uncertain.push((position, ty))
-            }
-            TypeKind::Declared(_) => return None,
-            TypeKind::Builtin if ty.name == literal => {}
-            TypeKind::Builtin => match (literal, ty.name.as_str()) {
+        match ty.0.as_slice() {
+            [TypePart::Declared(_)] => return None,
+            [TypePart::Builtin(name)] if *name == literal => {}
+            [TypePart::Builtin(name)] => match (literal, *name) {
                 ("Int", "Long" | "Float" | "Double" | "Byte" | "Short" | "Char")
                 | ("Long", "Float" | "Double")
                 | ("Float", "Double")
                 | ("Char", "Int" | "Long" | "Float" | "Double")
-                | (_, "Any") => widened.push((position, ty.name.as_str())),
+                | (_, "Any") => widened.push((position, *name)),
                 _ => return None,
             },
+            _ => uncertain.push((position, ty)),
         }
     }
     let mut omitted = false;
@@ -438,7 +434,7 @@ fn select<'a>(
                 }
             }
         }
-        let Some(score) = applicable(current, &defaults, &site.call.args, type_args) else {
+        let Some(score) = applicable(current, &defaults, site) else {
             continue;
         };
         if let Some(actual) = type_args {
@@ -449,8 +445,8 @@ fn select<'a>(
         // A unique declaration cannot prove a conversion involving an
         // explicit type argument or an ambiguous type binding.
         if score.uncertain.iter().any(|(position, ty)| {
-            site.call.args[*position].literal.is_some()
-                && (type_args.is_some() || ty.kind == TypeKind::Ambiguous)
+            ty.0.contains(&TypePart::Ambiguous)
+                || (type_args.is_some() && site.call.args[*position].literal.is_some())
         }) {
             return None;
         }
@@ -477,6 +473,7 @@ fn select<'a>(
 struct Application<'a> {
     call: &'a ThisCall,
     type_args: Option<Vec<ParameterType<'a>>>,
+    arrays: HashMap<usize, ParameterType<'a>>,
     name: &'a str,
     file: &'a str,
     direct: bool,
@@ -559,7 +556,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 if ty != id && !accessible(method, &owner.decl.path, &self.owners[id].decl.path) {
                     continue;
                 }
-                let resolve = |param: &TypeName| {
+                let resolve = |param: &'a TypeName| {
                     specialize(
                         owner.expand_alias(param, &method.formals),
                         bindings.get(ty),
@@ -643,9 +640,24 @@ impl<'i, 'a> Lookup<'i, 'a> {
             )
         };
         let imported = |scope: &str, path: &str| {
-            let path = parents::qualified(scope, path);
             let (prefix, method) = path.rsplit_once('.')?;
-            let Some(object) = *self.objects.get(prefix)? else {
+            let local = std::iter::successors(Some(id), |owner| self.owners[owner].enclosing)
+                .map(|owner| &self.owners[owner])
+                .find(|owner| owner.decl.path == scope)
+                .and_then(|owner| {
+                    self.types.local_object(
+                        owner.symbol,
+                        prefix,
+                        site.call.method.start,
+                        &caller.decl.path,
+                    )
+                });
+            let Some(object) = local.or_else(|| {
+                self.objects
+                    .get(parents::qualified(scope, prefix).as_str())
+                    .copied()
+            })?
+            else {
                 return Some(None);
             };
             if caller.decl.in_package && !self.owners[object].decl.in_package {
@@ -741,7 +753,7 @@ impl<'a> Dispatch<'a> {
                     bases.insert(id, ordered.collect());
                 }
                 by_start.insert(s.source_start_byte, id);
-                if decl.singleton {
+                if decl.singleton && !facts.in_block(decl) {
                     lookup
                         .objects
                         .entry(&decl.path)
@@ -771,7 +783,9 @@ impl<'a> Dispatch<'a> {
                 let Some(method) = facts.methods.get(&s.source_start_byte) else {
                     continue;
                 };
-                if s.kind != "method" || s.local {
+                // Parsed method declarations exclude local functions. A member
+                // of a block-local template is also marked local on the symbol.
+                if s.kind != "method" {
                     continue;
                 }
                 if let Some(owner) = lookup.owners.get_mut(s.container_id.as_str()) {
@@ -795,12 +809,29 @@ impl<'a> Dispatch<'a> {
                     Form::Local(at) => functions.get(&at).copied().filter(|s| s.name == name),
                     _ => None,
                 };
+                let caller = call.caller.and_then(|at| facts.methods.get(&at));
+                let shadowed = caller.map_or(&[][..], |method| method.formals.as_slice());
+                let owner = &lookup.owners[id];
+                let arrays = call
+                    .args
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, arg)| {
+                        let name = arg.parameter.as_ref()?;
+                        let param = caller?
+                            .params
+                            .iter()
+                            .find(|p| p.name == *name && !p.repeated)?;
+                        let ty = owner.expand_alias(&param.ty, shadowed);
+                        if ty.0.len() == 1 {
+                            return None;
+                        }
+                        let actual =
+                            specialize(ty, None, shadowed, owner.symbol, call.caller, types)?;
+                        actual.concrete_array().then_some((i, actual))
+                    })
+                    .collect();
                 let type_args = call.type_args.as_ref().map(|args| {
-                    let shadowed = call
-                        .caller
-                        .and_then(|at| facts.methods.get(&at))
-                        .map_or(&[][..], |method| method.formals.as_slice());
-                    let owner = &lookup.owners[id];
                     args.iter()
                         .map(|ty| {
                             let (ty, at) = calls.type_argument(ty, call.method.start)?;
@@ -819,6 +850,7 @@ impl<'a> Dispatch<'a> {
                 sites.entry(id).or_insert_with(Vec::new).push(Application {
                     call,
                     type_args,
+                    arrays,
                     name,
                     file: &file.path,
                     direct,
@@ -881,6 +913,7 @@ impl<'a> Dispatch<'a> {
                     // the name-only fallback sees them.
                     if target.is_some_and(|(s, single)| {
                         single
+                            && !s.local
                             && ((s.container_id == id && call.form != Form::Bare)
                                 || (unique && call.form == Form::Bare && s.file_path == file))
                     }) {
@@ -2348,6 +2381,287 @@ mod tests {
             );
             check_overloads(&src, &[("C.run", "def go(x: Any) =")]);
         }
+    }
+
+    #[test]
+    fn scala_composite_types_keep_their_declaration_scopes() {
+        check(
+            &[
+                ("A.scala", "package a\nclass Item"),
+                ("B.scala", "package b\nclass Item"),
+                (
+                    "Composed.scala",
+                    r#"
+                    class Base {
+                      import a.Item
+                      def go(xs: Array[Item]) = 0
+                      def pick(items: Array[Item]) = 1
+                    }
+                    trait Extra extends Base {
+                      import b.Item
+                      def go(xs: Array[Item]) = 2
+                      def pick(other: Array[Item]) = 3
+                    }
+                    class C extends Base with Extra {
+                      def run(xs: Array[a.Item]) = this.go(xs)
+                      def other(xs: Array[b.Item]) = go(xs)
+                      def unknown(xs: Any) = this.go(xs)
+                      def named(xs: Array[a.Item]) = this.pick(items = xs)
+                      def namedOther(xs: Array[b.Item]) = this.pick(other = xs)
+                    }
+                    class Same extends Base {
+                      override def go(xs: Array[a.Item]) = 4
+                      def run(xs: Array[a.Item]) = this.go(xs)
+                    }
+                "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("C.named", "Base.pick"),
+                        ("C.namedOther", "Extra.pick"),
+                        ("C.other", "Extra.go"),
+                        ("C.run", "Base.go"),
+                        ("Same.run", "Same.go"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_opaque_members_allow_only_unambiguous_calls() {
+        check(
+            &[(
+                "Opaque.scala",
+                r#"
+                    trait Box {
+                      type T
+                      def put(x: T) = 0
+                      def run() = this.put(1)
+                    }
+                    trait Types { type Id = Long }
+                    class Repo extends Types {
+                      def find(id: Id) = 0
+                      def run() = find(1)
+                      def explicit() = this.find(1)
+                    }
+                    class Outer[A] {
+                      class Inner {
+                        def store(x: A) = 0
+                        def run() = this.store(1)
+                      }
+                    }
+                    class Multiple extends Types {
+                      def pick(x: Id) = 0
+                      def pick(x: Any) = 1
+                      def run() = this.pick(1)
+                    }
+                    trait Other { type Id = String }
+                    class Conflict extends Types with Other {
+                      def find(id: Id) = 0
+                      def run() = this.find(1)
+                    }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Box.run", "Box.put"),
+                        ("Inner.run", "Inner.store"),
+                        ("Repo.explicit", "Repo.find"),
+                        ("Repo.run", "Repo.find"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_qualified_parents_use_only_visible_local_objects() {
+        check(
+            &[(
+                "Local.scala",
+                r#"
+                    class Outer {
+                      def f() = {
+                        object O { trait T { def go() = 1 } }
+                        class C extends O.T { def r() = this.go() }
+                        class D extends O.T { def bare() = go() }
+                      }
+                      def sibling() = {
+                        class Isolated extends O.T { def r() = this.go() }
+                      }
+                    }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [("C.r", "T.go"), ("D.bare", "T.go"),]
+                );
+                let mut parents: Vec<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "IMPLEMENTS")
+                    .map(|r| {
+                        (
+                            r.from_id.rsplit(':').next().unwrap(),
+                            r.to_id.rsplit(':').next().unwrap(),
+                        )
+                    })
+                    .collect();
+                parents.sort_unstable();
+                assert_eq!(parents, [("C", "T"), ("D", "T")]);
+            },
+        );
+    }
+
+    #[test]
+    fn scala_composite_arguments_use_the_parameter_binding() {
+        check(
+            &[
+                ("A.scala", "package a\nclass Item"),
+                ("B.scala", "package b\nclass Item"),
+                (
+                    "Scopes.scala",
+                    r#"
+                    class Parent[A] {
+                      def go(xs: Array[A]) = 0
+                      def nested(xs: Array[Array[A]]) = 0
+                    }
+                    class Distinct extends Parent[a.Item] {
+                      import b.{Item => Value}
+                      def go(xs: Array[Value]) = 1
+                      def nested(xs: Array[Array[Value]]) = 1
+                      def run(xs: Array[a.Item]) = this.go(xs)
+                      def bare(xs: scala.Array[b.Item]) = go(xs)
+                      def deep(xs: Array[Array[a.Item]]) = this.nested(xs)
+                      def decoy(xs: Array[a.Item], ys: Any) = { val xs = ys; this.go(xs) }
+                      def other(xs: Array[Long]) = this.go(xs)
+                      def local(xs: Array[a.Item]) = { import b.Item; this.go((xs)) }
+                    }
+                    class Renamed extends Parent[a.Item] {
+                      import a.{Item => Value}
+                      override def go(xs: Array[Value]) = 1
+                      def run(xs: Array[a.Item]) = this.go(xs)
+                    }
+                    class NoProof extends Parent[a.Item] {
+                      import a._
+                      import b._
+                      def go(xs: Array[Item]) = 2
+                      def run(xs: Array[a.Item]) = this.go(xs)
+                    }
+                "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Distinct.bare", "Distinct.go"),
+                        ("Distinct.deep", "Parent.nested"),
+                        ("Distinct.local", "Parent.go"),
+                        ("Distinct.run", "Parent.go"),
+                        ("Renamed.run", "Renamed.go"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_local_qualifiers_shadow_only_their_own_namespace() {
+        check(
+            &[(
+                "Parent.scala",
+                r#"
+                    object Lib { trait T { def go() = 0 } }
+                    class Host {
+                      def build() = {
+                        class Lib { def direct() = 1 }
+                        object Lib {
+                          trait Service { def serve() = 1 }
+                          object Nested { trait Inner { def act() = 1 } }
+                        }
+                        class Local extends Lib { def run() = this.direct() }
+                        class Qualified extends Lib.Service { def run() = this.serve() }
+                        class Deep extends Lib.Nested.Inner { def run() = this.act() }
+                        class Missing extends Lib.T { def run() = this.go() }
+                        class Absolute extends _root_.Lib.T { def run() = this.go() }
+                        import Lib.{Service => Alias}
+                        class Imported extends Alias { def run() = this.serve() }
+                      }
+                      def another() = {
+                        class Sibling extends Lib.T { def run() = this.go() }
+                        class Escaped extends Lib.Service { def run() = this.serve() }
+                      }
+                    }
+                    class Outside extends Host.Lib.Service { def run() = this.serve() }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Absolute.run", "T.go"),
+                        ("Deep.run", "Inner.act"),
+                        ("Imported.run", "Service.serve"),
+                        ("Local.run", "Lib.direct"),
+                        ("Qualified.run", "Service.serve"),
+                        ("Sibling.run", "T.go"),
+                    ]
+                );
+                for edge in rows.iter().filter(|edge| edge.kind == "IMPLEMENTS") {
+                    assert!(
+                        !["Missing", "Escaped", "Outside"]
+                            .iter()
+                            .any(|name| edge.from_id.ends_with(name)),
+                        "{edge:?}"
+                    );
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn scala_local_object_imports_need_a_visible_qualifier() {
+        check(
+            &[(
+                "Qualifier.scala",
+                r#"
+                class Outer {
+                    def build() = {
+                        object Helpers {
+                            trait Parent { def serve() = 1 }
+                            def help() = 2
+                        }
+                        class Inside extends Helpers.Parent {
+                            import Helpers.help
+                            def run() = { this.serve(); help() }
+                        }
+                    }
+                    def sibling() = {
+                        class Outside extends Helpers.Parent {
+                            import Helpers.help
+                            def run() = { this.serve(); help() }
+                        }
+                    }
+                }
+            "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Inside.run", "Helpers.help"),
+                        ("Inside.run", "Parent.serve")
+                    ]
+                );
+            },
+        );
     }
 
     #[test]
