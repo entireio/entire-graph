@@ -9,6 +9,8 @@ fn native_owner<'a>(
     facts: &'a NativeFacts,
     site: &Call,
     start: &'a str,
+    at: usize,
+    qualified: bool,
     declares: impl Fn(&str) -> bool,
 ) -> Option<&'a str> {
     let name = site.name.as_str();
@@ -29,11 +31,11 @@ fn native_owner<'a>(
             // parent and its unnamed namespace are ambiguous.
             let mut found = None;
             for candidate in facts.namespace_scopes(current) {
-                if facts.namespace_value(candidate, name, site.at).is_some() {
+                if facts.namespace_value(candidate, name, at).is_some() {
                     return None;
                 }
                 if declares(candidate) {
-                    if site.owner.is_some() {
+                    if qualified {
                         return Some(candidate);
                     }
                     if found.replace(candidate).is_some() {
@@ -41,8 +43,13 @@ fn native_owner<'a>(
                     }
                 }
             }
-            if found.is_some() || site.owner.is_some() {
+            if found.is_some() {
                 return found;
+            }
+            // A header may have declared a later definition. Only use
+            // that fallback after visible names, at the end of lookup.
+            if qualified || current.is_empty() {
+                return Some(current);
             }
             let Some(base) = facts.bases.get(current) else {
                 break;
@@ -80,29 +87,50 @@ impl Calls<'_> {
                 .get(&s.source_start_byte)
                 .map_or("", String::as_str)
         };
-        let prototype = |owner: &str| {
+        let prototype = |owner: &str, at: usize| {
             facts
                 .prototypes
                 .get(owner)?
                 .get(name)
-                .filter(|p| p.start <= site.at)
+                .filter(|p| p.start <= at)
         };
         // Namespace initializers have no caller to supply a lexical scope.
-        let start = site
+        let mut start = site
             .owner
             .as_deref()
             .or_else(|| from.map(scope))
             .or(site.initializer_scope.as_deref())
             .unwrap_or_default();
-        let owner = native_owner(facts, site, start, |candidate| {
+        let imports = facts.imports.get(name).into_iter().flatten();
+        let mut at = site.at;
+        let mut qualified = site.owner.is_some();
+        let owner = loop {
             // Class bodies see later members. A namespace needs a visible
             // declaration before it can hide an outer function.
-            prototype(candidate).is_some()
-                || native.clone().any(|s| {
-                    scope(s) == candidate
-                        && (s.source_start_byte <= site.at || facts.fields.contains_key(candidate))
-                })
-        })?;
+            let declares = |candidate: &str| {
+                prototype(candidate, at).is_some()
+                    || native.clone().any(|s| {
+                        scope(s) == candidate
+                            && (s.source_start_byte <= at || facts.fields.contains_key(candidate))
+                    })
+            };
+            let visible = imports.clone().filter(|i| i.start <= at);
+            let owner = native_owner(facts, site, start, at, qualified, |candidate| {
+                declares(candidate) || visible.clone().any(|i| i.scope == candidate)
+            })?;
+            let mut imported = visible.filter(|i| i.scope == owner);
+            let Some(first) = imported.next() else {
+                break owner;
+            };
+            // Do not choose among overloads contributed by different scopes.
+            if declares(owner) || imported.any(|i| i.owner != first.owner) {
+                return None;
+            }
+            // Each hop is qualified and looks back to the point of import.
+            start = &first.owner;
+            at = first.start.checked_sub(1)?;
+            qualified = true;
+        };
         let local = native.filter(|s| scope(s) == owner);
         // Prefer a sole definition to its declaration. Do not break an
         // overload tie by order, distance, or the first matching spelling.
@@ -117,7 +145,7 @@ impl Calls<'_> {
                 return None;
             }
         }
-        let prototype = prototype(owner);
+        let prototype = prototype(owner, at);
         if let Some(target) = definition {
             let signature = |s: &Symbol| facts.parameters.get(&s.source_start_byte);
             if let Some(decl) = declaration {

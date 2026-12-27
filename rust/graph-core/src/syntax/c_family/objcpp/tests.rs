@@ -1037,6 +1037,176 @@ int insideSwitch(int (*callback)(), int key) {
 }
 
 #[test]
+fn header_declarations_allow_later_file_definitions_after_visible_lookup() {
+    let src = r#"#include "Api.h"
+int run() { return helper(); }
+namespace N {
+    int direct() { return ::helper(); }
+    int helper() { return 2; }
+    int local() { return helper(); }
+}
+int helper() { return 1; }
+namespace { int first() { return 3; } }
+int early() { return first(); }
+int first() { return 4; }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "direct -> helper",
+                "early -> first",
+                "local -> helper",
+                "run -> helper"
+            ]
+        );
+        assert_eq!(target_lines(&inv), [5, 8, 8, 9]);
+    }
+}
+
+#[test]
+fn header_declared_method_owners_retain_the_enclosing_namespace() {
+    let src = r#"#include "Foo.h"
+int helper() { return 1; }
+namespace N {
+    int helper() { return 2; }
+    int Foo::bar() { return helper(); }
+    int invoke(Foo &value) { return value.bar(); }
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["bar -> helper", "invoke -> bar"]);
+        assert_eq!(target_lines(&inv), [4, 5]);
+    }
+}
+
+#[test]
+fn using_declarations_bind_from_their_declaration_in_the_importing_scope() {
+    let src = r#"int pulse() { return 1; }
+namespace N { int pulse() { return 2; } }
+namespace M {
+    int before() { return pulse(); }
+    using N::pulse;
+    int run() { return pulse(); }
+    int direct() { return ::pulse(); }
+}
+namespace M { namespace Inner { int nested() { return pulse(); } } }
+int qualified() { return M::pulse(); }
+int outside() { return pulse(); }
+int block() { using ::N::pulse; return pulse(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "before -> pulse",
+                "block -> pulse",
+                "direct -> pulse",
+                "nested -> pulse",
+                "outside -> pulse",
+                "qualified -> pulse",
+                "run -> pulse"
+            ]
+        );
+        assert_eq!(target_lines(&inv), [1, 1, 1, 2, 2, 2, 2]);
+    }
+}
+
+#[test]
+fn imported_prototypes_and_header_owners_do_not_leak_to_other_files() {
+    let src = r#"#include "Foo.h"
+int pulse();
+namespace N {
+    int pulse();
+    int Foo::bar() { return pulse(); }
+}
+namespace M { using N::pulse; int run() { return pulse(); } }
+namespace File { using ::pulse; int direct() { return pulse(); } }
+namespace A { int next(); }
+namespace B { using A::next; int local() { return next(); } }
+namespace A { int next() { return 3; } }
+"#;
+    for full in [false, true] {
+        let mut inv = inventory(src, false, full);
+        inv.files.push(File {
+            id: "file:other".into(),
+            path: "Other.mm".into(),
+            language: "Objective-C++".into(),
+            content: b"int pulse() { return 1; }\nint next() { return 2; }".to_vec(),
+            ..Default::default()
+        });
+        inv.files[0].cached = true;
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut targets = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                for file in &inv.files {
+                    if let Some(s) = file.symbols.iter().find(|s| s.id == r.to_id) {
+                        targets.push((file.path.as_str(), s.name.as_str(), s.start_line));
+                    }
+                }
+            }
+        });
+        targets.sort_unstable();
+        if full {
+            assert_eq!(calls(&inv), ["direct -> pulse", "local -> next"]);
+            assert_eq!(
+                targets,
+                [("Other.mm", "pulse", 1), ("Sample.mm", "next", 11)]
+            );
+        } else {
+            assert_eq!(calls(&inv), ["local -> next"]);
+            assert_eq!(targets, [("Sample.mm", "next", 11)]);
+        }
+    }
+}
+
+#[test]
+fn using_declarations_do_not_choose_between_competing_imports() {
+    let src = r#"namespace A { int pick(int) { return 1; } }
+namespace B { int pick(double) { return 2; } }
+namespace M {
+    using A::pick;
+    int early() { return pick(1); }
+    using B::pick;
+    int mixed() { return pick(1); }
+}
+int block() { using A::pick; using B::pick; return pick(1); }
+int direct() { return B::pick(1.0); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["direct -> pick", "early -> pick"]);
+        assert_eq!(target_lines(&inv), [1, 2]);
+    }
+}
+
+#[test]
+fn class_using_keeps_the_derived_method_ahead_of_the_base() {
+    let src = r#"struct Base { int read() { return 1; } };
+struct Derived : Base {
+    using Base::read;
+    int read() { return 2; }
+    int run() { return read(); }
+};
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["Derived.run -> Derived.read"]);
+        assert_eq!(target_lines(&inv), [4]);
+    }
+}
+
+#[test]
 fn namespace_prototypes_stop_outer_lookup_from_their_declaration() {
     let src = r#"int pulse() { return 1; }
 namespace N {

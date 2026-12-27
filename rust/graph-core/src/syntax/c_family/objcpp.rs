@@ -26,6 +26,9 @@ pub(crate) struct Facts {
     // become visible only at their point of declaration.
     namespace_values: HashMap<String, HashMap<String, NamespaceValue>>,
     pub prototypes: HashMap<String, HashMap<String, Prototype>>,
+    // A using-declaration introduces the name here, but the definition
+    // and any matching prototype still belong to the imported scope.
+    pub imports: HashMap<String, Vec<UsingDeclaration>>,
     // An unnamed namespace is implicitly imported by its parent, but
     // declarations in the parent still take priority in qualified lookup.
     anonymous: HashMap<String, String>,
@@ -33,6 +36,13 @@ pub(crate) struct Facts {
     pub exported: HashSet<usize>,
     // Even an ivar without a named receiver type hides an outer function.
     ivars: HashMap<String, HashMap<String, Option<String>>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct UsingDeclaration {
+    pub scope: String,
+    pub owner: String,
+    pub start: usize,
 }
 
 #[derive(Debug)]

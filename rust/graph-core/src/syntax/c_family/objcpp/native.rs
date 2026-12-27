@@ -8,6 +8,7 @@ enum BindingScope {
     File,
     Instance,
     Local,
+    Import(String),
 }
 
 struct Binding {
@@ -54,6 +55,73 @@ impl Names {
             path = child(&path, part).unwrap_or_else(|| qualified(&path, part));
         }
         path
+    }
+
+    fn import(
+        &mut self,
+        n: Node,
+        src: &[u8],
+        scope: &str,
+        block_end: Option<usize>,
+        facts: &mut Facts,
+    ) {
+        // A class-scope using-declaration participates in member lookup.
+        // A block binding would bypass a member of the derived class.
+        if block_end.is_some()
+            && n.parent()
+                .is_some_and(|p| p.ty() == b"field_declaration_list")
+        {
+            return;
+        }
+        // Only a using-declaration introduces a single name. A directive
+        // such as using namespace A::B does not declare B.
+        let parts = n.all_children();
+        if parts
+            .iter()
+            .any(|c| matches!(c.ty(), b"namespace" | b"enum"))
+        {
+            return;
+        }
+        let Some((id, path)) = parts
+            .into_iter()
+            .find(|c| c.ty() == b"qualified_identifier")
+            .and_then(|c| qualified_name(c, src))
+            .filter(|(id, _)| matches!(id.ty(), b"type_identifier" | b"identifier"))
+        else {
+            return;
+        };
+        let name = text(id, src);
+        let owner = self.owner(scope, &path, facts);
+        if let Some(end) = block_end {
+            let mut binding = BindingScope::Import(owner);
+            // Imports in one block can form an overload set. Keep the
+            // shadowing name without selecting a target by source order.
+            if self.values.iter().rev().any(|v| {
+                v.name == name
+                    && v.visible.end == end
+                    && matches!(v.scope, BindingScope::Import(_) | BindingScope::Local)
+                    && v.scope != binding
+            }) {
+                binding = BindingScope::Local;
+            }
+            self.values.push(Binding {
+                name: name.into(),
+                ty: None,
+                visible: n.end()..end,
+                scope: binding,
+            });
+        } else {
+            self.scopes.insert(qualified(scope, name));
+            facts
+                .imports
+                .entry(name.into())
+                .or_default()
+                .push(UsingDeclaration {
+                    scope: scope.into(),
+                    owner,
+                    start: n.end(),
+                });
+        }
     }
 
     fn enter(&mut self, scope: &str, n: Node, src: &[u8], facts: &mut Facts) {
@@ -365,6 +433,23 @@ fn method_bindings(
     }
 }
 
+// Calls and using-declarations have the same nested qualified identifiers.
+// Only the final token names the callable and supplies its measured site.
+fn qualified_name(mut name: Node, src: &[u8]) -> Option<(Node, String)> {
+    let mut owners = Vec::new();
+    while name.ty() == b"qualified_identifier" {
+        if let Some(owner) = name.field(b"scope") {
+            owners.push(text(owner, src));
+        } else if owners.is_empty() && name.all_children().first()?.ty() == b"::" {
+            owners.push("");
+        } else {
+            return None;
+        }
+        name = name.field(b"name")?;
+    }
+    Some((name, owners.join("::")))
+}
+
 fn call(
     n: Node,
     src: &[u8],
@@ -411,37 +496,26 @@ fn call(
             let name = text(callee, src);
             // A local wins immediately. Both trees can see the same file
             // declaration, which only hides a target at file scope.
+            let mut imported = None;
             if let Some(value) = visible(name) {
-                if value.scope != BindingScope::File {
-                    return None;
+                match &value.scope {
+                    BindingScope::Import(owner) => imported = Some(owner.clone()),
+                    BindingScope::File => file_value = true,
+                    _ => return None,
                 }
-                file_value = true;
             }
-            if facts
-                .objc
-                .binding(name, n.start())
-                .is_some_and(|(_, param)| param || !file_value)
+            if imported.is_none()
+                && facts
+                    .objc
+                    .binding(name, n.start())
+                    .is_some_and(|(_, param)| param || !file_value)
             {
                 return None;
             }
-            (callee, None)
+            (callee, imported)
         }
         b"qualified_identifier" => {
-            // Each scope operator introduces another qualified node. The
-            // final identifier alone supplies the name and measured site.
-            let mut name = callee;
-            let mut owners = Vec::new();
-            while name.ty() == b"qualified_identifier" {
-                if let Some(owner) = name.field(b"scope") {
-                    owners.push(text(owner, src));
-                } else if owners.is_empty() && name.all_children().first()?.ty() == b"::" {
-                    owners.push("");
-                } else {
-                    return None;
-                }
-                name = name.field(b"name")?;
-            }
-            let path = owners.join("::");
+            let (name, path) = qualified_name(callee, src)?;
             if path.is_empty() {
                 // :: skips local bindings, but a file-scope callback still
                 // hides an imported function of the same name.
@@ -607,23 +681,20 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
             // A namespace can introduce a type without defining it. Stop
             // at that name too. Following an alias by spelling alone could
             // select an unrelated definition in an outer namespace.
-            b"alias_declaration" | b"type_definition" | b"using_declaration"
-                if global && !scope.is_empty() =>
-            {
-                let alias = match n.ty() {
-                    b"alias_declaration" => n.field(b"name"),
-                    b"type_definition" => n.field(b"declarator"),
-                    _ => n
-                        .children()
-                        .into_iter()
-                        .find(|c| c.ty() == b"qualified_identifier")
-                        .and_then(|c| c.field(b"name")),
+            b"alias_declaration" | b"type_definition" if global && !scope.is_empty() => {
+                let alias = if n.ty() == b"alias_declaration" {
+                    n.field(b"name")
+                } else {
+                    n.field(b"declarator")
                 };
                 if let Some(id) =
                     alias.filter(|t| matches!(t.ty(), b"type_identifier" | b"identifier"))
                 {
                     names.scopes.insert(format!("{scope}::{}", text(id, src)));
                 }
+            }
+            b"using_declaration" if !n.has_error() => {
+                names.import(n, src, &scope, (!global).then_some(end), facts);
             }
             b"function_definition" => {
                 end = n.end();
@@ -635,7 +706,17 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                     // qualified name omits unnamed namespace components.
                     if let Some((name, _)) = binding(d, src, false) {
                         if let Some((owner, _)) = name.rsplit_once("::") {
-                            scope = names.owner(&scope, owner, facts).into();
+                            let mut path = names.owner(&scope, owner, facts);
+                            // An out-of-line definition must be in an enclosing
+                            // namespace of its class. We may only see the
+                            // definition when the declaration is in a header.
+                            if !owner.starts_with("::")
+                                && !enclosing_scopes(&path).any(|s| s == scope.as_ref())
+                            {
+                                path = qualified(&scope, owner);
+                            }
+                            names.scopes.insert(path.clone());
+                            scope = path.into();
                         }
                     }
                 }
