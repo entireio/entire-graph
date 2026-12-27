@@ -97,9 +97,18 @@ pub(crate) struct Import {
     pub visible: Range<usize>,
     pub target: String,
     pub excluded: Vec<String>,
+    #[serde(default)]
+    pub method_local: bool,
 }
 
-fn import(n: Node, region: Node, scope: &str, src: &[u8], imports: &mut Imports) {
+fn import(
+    n: Node,
+    region: Node,
+    scope: &str,
+    method_local: bool,
+    src: &[u8],
+    imports: &mut Imports,
+) {
     let mut bind = |name: String, target: String, excluded: Vec<String>| {
         imports
             .entry(qualified(scope, name))
@@ -108,6 +117,7 @@ fn import(n: Node, region: Node, scope: &str, src: &[u8], imports: &mut Imports)
                 visible: n.end()..region.end(),
                 target,
                 excluded,
+                method_local,
             });
     };
     // Commas between import paths are direct children. A selector
@@ -497,7 +507,14 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         }
         match n.ty() {
             b"block" | b"indented_block" | b"template_body" => region = n,
-            b"import_declaration" => import(n, region, scope, src, &mut declarations.imports),
+            b"import_declaration" => import(
+                n,
+                region,
+                scope,
+                caller.is_some(),
+                src,
+                &mut declarations.imports,
+            ),
             b"class_definition" | b"trait_definition" | b"object_definition" => {
                 let name = n.field(b"name").and_then(|name| path(name, src));
                 owner = name.map(|name| qualified(scope, name)).map(|path| {

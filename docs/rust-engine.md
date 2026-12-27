@@ -77,8 +77,11 @@ inheritance edges. A known JVM base can supply an inherited method.
 
 Parameters, local functions, member values and pattern bindings shadow
 bare calls only where the binding is visible. A bare helper can refer to a
-visible import or enclosing method even when a parent is unknown. Missing
-parents and cycles cannot redirect a call to an unrelated method.
+visible import or enclosing method even when a parent is unknown. Inside
+a method, `import Utils.go` makes a subsequent `go()` in that block call
+`Utils.go` ahead of an inherited method. It leaves `this.go()` and calls
+outside the block unchanged. Missing parents and cycles cannot redirect
+a call to an unrelated method.
 
 An override can inherit default arguments from its base signature. For
 example, `Root[A].go(x: A)` and an override of `go(x: Int)` in a child

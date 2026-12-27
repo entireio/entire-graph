@@ -349,10 +349,14 @@ impl<'i, 'a> Lookup<'i, 'a> {
         select(&methods, args).map(|s| (s, methods.len() == 1))
     }
 
-    // Only a lexical binding can justify a bare helper call when the
-    // receiver has no known member of that name. Do not let an unrelated
-    // declaration win merely because it is closer in the file.
-    fn helper(&self, id: &'a str, site: &Application) -> Option<Option<&'a Symbol>> {
+    // A method-local import can shadow a member. Only look outside the
+    // method when the receiver has no known member of that name.
+    fn helper(
+        &self,
+        id: &'a str,
+        site: &Application,
+        has_member: bool,
+    ) -> Option<Option<&'a Symbol>> {
         let caller = &self.owners[id];
         if caller.imports.is_empty() && caller.enclosing.is_none() {
             return None;
@@ -375,6 +379,19 @@ impl<'i, 'a> Lookup<'i, 'a> {
             }
             resolve(object, id, method)
         };
+        let in_scope = |scope: &str, local_only| {
+            parents::import_target(
+                caller.imports,
+                scope,
+                site.call.method.start,
+                site.name,
+                local_only,
+                imported,
+            )
+        };
+        if has_member {
+            return in_scope(&caller.decl.path, true);
+        }
         for scope in parents::scopes(&caller.decl.path) {
             if let Some(owner) = outer.filter(|&t| self.owners[t].decl.path == scope) {
                 if let Some(found) = resolve(owner, owner, site.name) {
@@ -382,13 +399,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 }
                 outer = self.owners[owner].enclosing;
             }
-            if let Some(found) = parents::import_target(
-                caller.imports,
-                scope,
-                site.call.method.start,
-                site.name,
-                imported,
-            ) {
+            if let Some(found) = in_scope(scope, false) {
                 return Some(found);
             }
         }
@@ -531,19 +542,25 @@ impl<'a> Dispatch<'a> {
                     local,
                 } = site;
                 let mut lexical = local.is_some();
+                let member = || {
+                    bindings
+                        .as_ref()
+                        .and_then(|b| lookup.method(&order[..visible], id, name, &call.args, b))
+                };
                 let target = match call.form {
                     Form::Local(_) => local.map(|s| (s, false)),
                     Form::Shadowed => None,
-                    Form::Bare
-                        if !order.iter().any(|ty| {
-                            index.methods.get(ty).is_some_and(|m| m.contains_key(name))
-                        }) =>
-                    {
-                        match lookup.helper(id, &site) {
+                    Form::Bare => {
+                        let has_member = order
+                            .iter()
+                            .any(|ty| index.methods.get(ty).is_some_and(|m| m.contains_key(name)));
+                        match lookup.helper(id, &site, has_member) {
                             Some(Some(helper)) => {
                                 lexical = true;
                                 Some((helper, false))
                             }
+                            Some(None) if has_member => None,
+                            None if has_member => member(),
                             None if !incomplete => continue,
                             _ => {
                                 result.non_member.insert((file, call.caller, name));
@@ -551,9 +568,7 @@ impl<'a> Dispatch<'a> {
                             }
                         }
                     }
-                    _ => bindings
-                        .as_ref()
-                        .and_then(|b| lookup.method(&order[..visible], id, name, &call.args, b)),
+                    _ => member(),
                 };
                 if direct {
                     // Consume undecidable calls and known losers before
@@ -846,6 +861,52 @@ mod tests {
                     }
                 }
                 assert!(call_pairs(rows, |r| r.from_id.ends_with("Missing.run")).is_empty());
+            },
+        );
+    }
+
+    #[test]
+    fn scala_method_imports_precede_inherited_bare_calls() {
+        check(
+            &[
+                ("Base.scala", "class Base { def go(): Int = 0 }"),
+                (
+                    "Client.scala",
+                    r#"
+                    object Utils { def go(): Int = 1; def other(): Int = 2 }
+                    object More { def go(): Int = 3 }
+                    class C extends Base {
+                        def run() = { import Utils.go; go() }
+                        def plain() = go()
+                        def selected() = { import Utils.go; this.go() }
+                        def scoped() = { { import Utils.go; go() }; go() }
+                        def early() = { go(); import Utils.go; 0 }
+                        def aliased() = { import Utils.{other => go}; go() }
+                        def wildcard() = { import Utils._; go() }
+                        def hidden() = { import Utils.{go => _, _}; go() }
+                        def ambiguous() = { import Utils.go; import More.go; go() }
+                        def missing() = { import Unknown.go; go() }
+                    }
+                    class D extends Base { import Utils.go; def run() = go() }
+                "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("C.aliased", "Utils.other"),
+                        ("C.early", "Base.go"),
+                        ("C.hidden", "Base.go"),
+                        ("C.plain", "Base.go"),
+                        ("C.run", "Utils.go"),
+                        ("C.scoped", "Base.go"),
+                        ("C.scoped", "Utils.go"),
+                        ("C.selected", "Base.go"),
+                        ("C.wildcard", "Utils.go"),
+                        ("D.run", "Base.go"),
+                    ]
+                );
             },
         );
     }
