@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "unrelated.ex" Elixir
+symbol Elixir:unrelated.ex:module:Service 1-3 "defmodule Service"
+symbol Elixir:unrelated.ex:method:Service.fetch 2-2 "def fetch(), do: :ok" qualified "Service.fetch" in Elixir:unrelated.ex:module:Service
+symbol Elixir:unrelated.ex:module:Caller 4-10 "defmodule Caller"
+symbol Elixir:unrelated.ex:method:Caller.own 5-5 "def own(), do: :ok" qualified "Caller.own" in Elixir:unrelated.ex:module:Caller
+symbol Elixir:unrelated.ex:method:Caller.go 6-9 "def go()" qualified "Caller.go" in Elixir:unrelated.ex:module:Caller
+CALLS Elixir:unrelated.ex:method:Caller.go -> Elixir:unrelated.ex:method:Caller.own exact 0.92 file/symbol
+CALLS Elixir:unrelated.ex:method:Caller.go -> Elixir:unrelated.ex:method:Service.fetch exact 0.92 file/symbol
+CALLS Elixir:unrelated.ex:module:Caller -> Elixir:unrelated.ex:method:Service.fetch exact 0.92 file/symbol
+CONTAINS Elixir:unrelated.ex:module:Caller -> Elixir:unrelated.ex:method:Caller.go exact 1 file/symbol
+CONTAINS Elixir:unrelated.ex:module:Caller -> Elixir:unrelated.ex:method:Caller.own exact 1 file/symbol
+CONTAINS Elixir:unrelated.ex:module:Service -> Elixir:unrelated.ex:method:Service.fetch exact 1 file/symbol
+DEFINES file:unrelated.ex -> Elixir:unrelated.ex:method:Caller.go exact 1 file/symbol
+DEFINES file:unrelated.ex -> Elixir:unrelated.ex:method:Caller.own exact 1 file/symbol
+DEFINES file:unrelated.ex -> Elixir:unrelated.ex:method:Service.fetch exact 1 file/symbol
+DEFINES file:unrelated.ex -> Elixir:unrelated.ex:module:Caller exact 1 file/symbol
+DEFINES file:unrelated.ex -> Elixir:unrelated.ex:module:Service exact 1 file/symbol
+records sha256 48fd2e4a50c59fa14959a2b9c76bc535c77c5dd27607e35fb80c94cafbadd06a

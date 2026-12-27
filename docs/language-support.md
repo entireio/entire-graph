@@ -641,6 +641,30 @@ only to the base method. In Java and Kotlin, a call on a class that inherits an
 interface default method links to that method when exactly one supertype
 supplies it.
 
+## Bare calls to methods
+
+In Java, C#, C++, Kotlin, Scala, Swift, Dart and Groovy, a call without a
+receiver such as `fetch()` binds to a method only when the method belongs to
+a class the caller can reach: its own class, a class that encloses it, or an
+ancestor of either. Parts of one class count as that class: a C# partial
+class, a Scala companion object, a Kotlin companion object, a Swift
+extension, the receiver type of a Kotlin extension function and the type a
+Dart extension is on. A C++ member defined out of line has the class of its
+declaration. So `fetch()` inside `Caller.go()` gives no edge to
+`Service.fetch` of an unrelated class, in the same file or another one. A
+function outside every class, a constructor and a target named by an import
+(a Java `import static`, a C# `using static`, a Scala import) are not judged
+by this rule.
+
+Ancestors come from the full profile's type hierarchy. The fast profile has
+none, so there a bare call reaches only the caller's own and enclosing
+classes, and an inherited method gets no edge. A base class outside the
+repository is unknown in either profile, as is the receiver a Kotlin
+`with(s) { ... }` block gives. Rust, Elixir and Ruby are not judged: the
+Rust bare-name scan also collects `Type::name()` paths, Elixir imports are
+not read, and Ruby's ancestry is not in the hierarchy. The data-flow pass,
+which reads qualified calls by their last name, is not judged either.
+
 ## Astro and Svelte
 
 The [Rust engine](rust-engine.md) parses Astro's leading `---` front matter as TypeScript and

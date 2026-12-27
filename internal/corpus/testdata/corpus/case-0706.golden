@@ -24,10 +24,10 @@ symbol C++:outer.cpp:method:OuterCpp.a 3-3 "void a()" qualified "OuterCpp.a" in 
 symbol C++:outer.cpp:method:OuterCpp.b 4-4 "void b()" qualified "OuterCpp.b" in C++:outer.cpp:class:OuterCpp
 symbol C++:outer.cpp:class:Inner 5-8 "class Inner" in C++:outer.cpp:class:OuterCpp
 symbol C++:outer.cpp:method:Inner.b 7-7 "void b()" qualified "Inner.b" in C++:outer.cpp:class:Inner
-CALLS C#:Outer.cs:method:OuterCs.A -> C#:Outer.cs:method:OuterCs.B name_only 0.62 file/symbol
-CALLS C++:outer.cpp:method:OuterCpp.a -> C++:outer.cpp:method:OuterCpp.b name_only 0.62 file/symbol
-CALLS Java:Outer.java:method:Outer.a -> Java:Outer.java:method:Outer.b name_only 0.62 file/symbol
-CALLS Scala:Outer.scala:method:OuterSc.a -> Scala:Outer.scala:method:OuterSc.b name_only 0.62 file/symbol
+CALLS C#:Outer.cs:method:OuterCs.A -> C#:Outer.cs:method:OuterCs.B exact 0.92 file/symbol
+CALLS C++:outer.cpp:method:OuterCpp.a -> C++:outer.cpp:method:OuterCpp.b exact 0.92 file/symbol
+CALLS Java:Outer.java:method:Outer.a -> Java:Outer.java:method:Outer.b exact 0.92 file/symbol
+CALLS Scala:Outer.scala:method:OuterSc.a -> Scala:Outer.scala:method:OuterSc.b exact 0.92 file/symbol
 CONTAINS C#:Outer.cs:class:Inner -> C#:Outer.cs:method:Inner.B exact 1 file/symbol
 CONTAINS C#:Outer.cs:class:OuterCs -> C#:Outer.cs:class:Inner exact 1 file/symbol
 CONTAINS C#:Outer.cs:class:OuterCs -> C#:Outer.cs:method:OuterCs.A exact 1 file/symbol
@@ -67,4 +67,4 @@ DEFINES file:outer.cpp -> C++:outer.cpp:method:OuterCpp.b exact 1 file/symbol
 SIMILAR_TO C#:Outer.cs:method:OuterCs.A -> C++:outer.cpp:method:OuterCpp.a pattern 1 workspace/symbol
 SIMILAR_TO C#:Outer.cs:method:OuterCs.A -> Java:Outer.java:method:Outer.a pattern 1 workspace/symbol
 SIMILAR_TO C++:outer.cpp:method:OuterCpp.a -> Java:Outer.java:method:Outer.a pattern 1 workspace/symbol
-records sha256 615390373bc10b6531c7eb887b291c94a86bc54c9fd4868da0c92657dfc81faa
+records sha256 79aa9d1241e58624a30b81b447de615d18fa916a80fd98ca5ea0bea91d5d65cc

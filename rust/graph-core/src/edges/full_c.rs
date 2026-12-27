@@ -2,7 +2,7 @@
 //! order in overload sets, and do not allocate a Vec for every global name.
 use super::full_calls::variables::{Shadow, Shadows};
 use super::type_imports::{cpp, Choice};
-use super::{is_type, resolved_call, resolver, scip};
+use super::{is_type, resolved_call, resolver, scip, Reach};
 use crate::model::*;
 use crate::syntax::namespaces;
 use std::collections::{HashMap, HashSet};
@@ -38,6 +38,8 @@ pub(crate) struct Index<'a> {
 pub(super) struct Resolver<'a> {
     index: &'a Index<'a>,
     supers: &'a HashMap<&'a str, Vec<&'a str>>,
+    // The symbols of the file being resolved.
+    symbols: &'a [Symbol],
 }
 
 pub(crate) fn compatible(lang: &str, to: &Symbol) -> bool {
@@ -147,10 +149,15 @@ impl<'a> Index<'a> {
         }
     }
 
-    pub(super) fn resolver<'s>(&'s self, calls: &'s super::full_calls::Index<'_>) -> Resolver<'s> {
+    pub(super) fn resolver<'s>(
+        &'s self,
+        calls: &'s super::full_calls::Index<'_>,
+        symbols: &'s [Symbol],
+    ) -> Resolver<'s> {
         Resolver {
             index: self,
             supers: &calls.supers,
+            symbols,
         }
     }
 
@@ -443,6 +450,26 @@ impl<'a> Resolver<'a> {
                 return;
             }
         }
+        // A bare C++ call binds to a method only of a class the caller can
+        // reach. A qualified call names its class in its path; C has no
+        // methods to reach and is not judged, nor are the names of the flow
+        // pass (`allow_methods`).
+        let reach = std::cell::OnceCell::new();
+        let candidates = candidates.filter(|s| {
+            allow_methods
+                || calls.iter().any(|call| call.path == s.qualified_name)
+                || reach
+                    .get_or_init(|| {
+                        Reach::new(
+                            &from.language,
+                            Some(from),
+                            self.index.class_owner(from).unwrap_or(""),
+                            self.symbols,
+                            Some(self.supers),
+                        )
+                    })
+                    .reaches(s)
+        });
         let mut best: Option<&Symbol> = None;
         let mut n = 0;
         for to in candidates.clone().filter(|s| s.file_path == from.file_path) {

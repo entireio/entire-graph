@@ -1,0 +1,4 @@
+Groovy binds a bare call to a method only of the caller's class or an ancestor
++ Groovy:Unrelated.groovy:method:Caller.go -> Groovy:Unrelated.groovy:method:Caller.own
+- Groovy:Unrelated.groovy:method:Caller.go -> Groovy:Unrelated.groovy:method:Service.fetch
++ Groovy:Unrelated.groovy:method:Child.a -> Groovy:Unrelated.groovy:method:Parent.local

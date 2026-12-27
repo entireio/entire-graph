@@ -1,0 +1,12 @@
+Kotlin binds a bare call to a method only of the caller's class, its companion object, an enclosing class, an ancestor or an extension's receiver type, and keeps top-level functions
++ Kotlin:Unrelated.kt:method:Caller.go -> Kotlin:Unrelated.kt:method:Caller.own
+- Kotlin:Unrelated.kt:method:Caller.go -> Kotlin:Unrelated.kt:method:Service.fetch
++ Kotlin:Caller2.kt:method:Caller2.go2 -> Kotlin:Caller2.kt:method:Caller2.own2
+- Kotlin:Caller2.kt:method:Caller2.go2 -> Kotlin:Remote.kt:method:Remote.pull
++ Kotlin:Kept.kt:method:Child.a -> Kotlin:Kept.kt:method:Parent.local
++ Kotlin:Kept.kt:method:Child.a -> Kotlin:Base.kt:function:topLevel
++ Kotlin:Kept.kt:method:Child.a -> Kotlin:Kept.kt:method:Child.Companion.viaCompanion
++ Kotlin:Kept.kt:method:Inner.b -> Kotlin:Kept.kt:method:Child.a
++ Kotlin:Kept.kt:method:Far.d -> Kotlin:Base.kt:method:Base.inherited
++ Kotlin:Kept.kt:function:ext -> Kotlin:Base.kt:method:Svc.svcCall
++ Kotlin:Kept.kt:function:useWith -> Kotlin:Base.kt:method:Svc.svcCall

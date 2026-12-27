@@ -1,0 +1,5 @@
+Dart binds a bare call to a method only of the caller's class, an ancestor or the type an extension is on
++ Dart:unrelated.dart:method:Caller.go -> Dart:unrelated.dart:method:Caller.own
+- Dart:unrelated.dart:method:Caller.go -> Dart:unrelated.dart:method:Service.fetch
++ Dart:unrelated.dart:method:Child.a -> Dart:unrelated.dart:method:Parent.local
++ Dart:unrelated.dart:method:CallerX.viaExt -> Dart:unrelated.dart:method:Caller.own

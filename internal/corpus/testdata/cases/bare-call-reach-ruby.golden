@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=9 relations=15 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "unrelated.rb" Ruby
+symbol Ruby:unrelated.rb:class:Service 1-3 "class Service"
+symbol Ruby:unrelated.rb:method:Service.fetch 2-2 "def fetch; end" qualified "Service.fetch" in Ruby:unrelated.rb:class:Service
+symbol Ruby:unrelated.rb:class:Caller 4-10 "class Caller"
+symbol Ruby:unrelated.rb:method:Caller.own 5-5 "def own; end" qualified "Caller.own" in Ruby:unrelated.rb:class:Caller
+symbol Ruby:unrelated.rb:method:Caller.go 6-9 "def go" qualified "Caller.go" in Ruby:unrelated.rb:class:Caller
+symbol Ruby:unrelated.rb:class:Parent 11-13 "class Parent"
+symbol Ruby:unrelated.rb:method:Parent.local 12-12 "def local; end" qualified "Parent.local" in Ruby:unrelated.rb:class:Parent
+symbol Ruby:unrelated.rb:class:Child 14-18 "class Child < Parent"
+symbol Ruby:unrelated.rb:method:Child.a 15-17 "def a" qualified "Child.a" in Ruby:unrelated.rb:class:Child
+CALLS Ruby:unrelated.rb:method:Caller.go -> Ruby:unrelated.rb:method:Caller.own type_inferred 0.85 file/symbol
+CONTAINS Ruby:unrelated.rb:class:Caller -> Ruby:unrelated.rb:method:Caller.go exact 1 file/symbol
+CONTAINS Ruby:unrelated.rb:class:Caller -> Ruby:unrelated.rb:method:Caller.own exact 1 file/symbol
+CONTAINS Ruby:unrelated.rb:class:Child -> Ruby:unrelated.rb:method:Child.a exact 1 file/symbol
+CONTAINS Ruby:unrelated.rb:class:Parent -> Ruby:unrelated.rb:method:Parent.local exact 1 file/symbol
+CONTAINS Ruby:unrelated.rb:class:Service -> Ruby:unrelated.rb:method:Service.fetch exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:class:Caller exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:class:Child exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:class:Parent exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:class:Service exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:method:Caller.go exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:method:Caller.own exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:method:Child.a exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:method:Parent.local exact 1 file/symbol
+DEFINES file:unrelated.rb -> Ruby:unrelated.rb:method:Service.fetch exact 1 file/symbol
+records sha256 14144c420a65fce74562d82f1343cf0362d330da0b15063154fddcca47fd6179

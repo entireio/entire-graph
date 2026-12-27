@@ -1,0 +1,3 @@
+Rust resolves a method call on self to the caller's own type
++ Rust:unrelated.rs:method:Caller.go -> Rust:unrelated.rs:method:Caller.own type_inferred
+- Rust:unrelated.rs:method:Caller.go -> Rust:unrelated.rs:method:Service.fetch

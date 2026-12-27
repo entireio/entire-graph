@@ -1,0 +1,78 @@
+stats files=5 parsed=5 symbols=22 relations=46 partial_failures=2 completeness=unsafe
+languages Swift=semantic
+failure E_PARSE_ERROR "Caller2.swift"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 17 near \"func own2() {}\""
+failure E_PARSE_ERROR "Unrelated.swift"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 16 near \"func own() {}\""
+file "Base.swift" Swift
+file "Caller2.swift" Swift
+file "Kept.swift" Swift
+file "Remote.swift" Swift
+file "Unrelated.swift" Swift
+symbol Swift:Base.swift:class:Base 1-1 "class Base"
+symbol Swift:Base.swift:method:Base.inherited 1-1 "func inherited()" qualified "Base.inherited" in Swift:Base.swift:class:Base
+symbol Swift:Base.swift:function:freeFn 2-2 "func freeFn()"
+symbol Swift:Base.swift:class:Ext 3-3 "class Ext"
+symbol Swift:Base.swift:method:Ext.extOwn 3-3 "func extOwn()" qualified "Ext.extOwn" in Swift:Base.swift:class:Ext
+symbol Swift:Caller2.swift:class:Caller2 1-1 "class Caller2"
+symbol Swift:Caller2.swift:method:Caller2.go2 1-1 "func go2()" qualified "Caller2.go2" in Swift:Caller2.swift:class:Caller2
+symbol Swift:Caller2.swift:method:Caller2.own2 1-1 "func own2()" qualified "Caller2.own2" in Swift:Caller2.swift:class:Caller2
+symbol Swift:Kept.swift:class:Parent 1-1 "class Parent"
+symbol Swift:Kept.swift:method:Parent.local 1-1 "func local()" qualified "Parent.local" in Swift:Kept.swift:class:Parent
+symbol Swift:Kept.swift:class:Child 2-2 "class Child: Parent"
+symbol Swift:Kept.swift:method:Child.a 2-2 "func a()" qualified "Child.a" in Swift:Kept.swift:class:Child
+symbol Swift:Kept.swift:class:Far 3-3 "class Far: Base"
+symbol Swift:Kept.swift:method:Far.d 3-3 "func d()" qualified "Far.d" in Swift:Kept.swift:class:Far
+symbol Swift:Kept.swift:method:Ext.viaExt 4-4 "func viaExt()" qualified "Ext.viaExt"
+symbol Swift:Remote.swift:class:Remote 1-1 "class Remote"
+symbol Swift:Remote.swift:method:Remote.pull 1-1 "func pull()" qualified "Remote.pull" in Swift:Remote.swift:class:Remote
+symbol Swift:Unrelated.swift:class:Service 1-1 "class Service"
+symbol Swift:Unrelated.swift:method:Service.fetch 1-1 "func fetch()" qualified "Service.fetch" in Swift:Unrelated.swift:class:Service
+symbol Swift:Unrelated.swift:class:Caller 2-2 "class Caller"
+symbol Swift:Unrelated.swift:method:Caller.go 2-2 "func go()" qualified "Caller.go" in Swift:Unrelated.swift:class:Caller
+symbol Swift:Unrelated.swift:method:Caller.own 2-2 "func own()" qualified "Caller.own" in Swift:Unrelated.swift:class:Caller
+CALLS Swift:Caller2.swift:method:Caller2.go2 -> Swift:Caller2.swift:method:Caller2.own2 exact 0.92 file/symbol
+CALLS Swift:Kept.swift:method:Child.a -> Swift:Base.swift:function:freeFn name_only 0.68 workspace/symbol
+CALLS Swift:Kept.swift:method:Child.a -> Swift:Kept.swift:method:Parent.local exact 0.92 file/symbol
+CALLS Swift:Kept.swift:method:Ext.viaExt -> Swift:Base.swift:method:Ext.extOwn name_only 0.68 workspace/symbol
+CALLS Swift:Kept.swift:method:Far.d -> Swift:Base.swift:method:Base.inherited name_only 0.68 workspace/symbol
+CALLS Swift:Unrelated.swift:method:Caller.go -> Swift:Unrelated.swift:method:Caller.own exact 0.92 file/symbol
+CONTAINS Swift:Base.swift:class:Base -> Swift:Base.swift:method:Base.inherited exact 1 file/symbol
+CONTAINS Swift:Base.swift:class:Ext -> Swift:Base.swift:method:Ext.extOwn exact 1 file/symbol
+CONTAINS Swift:Base.swift:class:Ext -> Swift:Kept.swift:method:Ext.viaExt exact 1 module/symbol
+CONTAINS Swift:Caller2.swift:class:Caller2 -> Swift:Caller2.swift:method:Caller2.go2 exact 1 file/symbol
+CONTAINS Swift:Caller2.swift:class:Caller2 -> Swift:Caller2.swift:method:Caller2.own2 exact 1 file/symbol
+CONTAINS Swift:Kept.swift:class:Child -> Swift:Kept.swift:method:Child.a exact 1 file/symbol
+CONTAINS Swift:Kept.swift:class:Far -> Swift:Kept.swift:method:Far.d exact 1 file/symbol
+CONTAINS Swift:Kept.swift:class:Parent -> Swift:Kept.swift:method:Parent.local exact 1 file/symbol
+CONTAINS Swift:Remote.swift:class:Remote -> Swift:Remote.swift:method:Remote.pull exact 1 file/symbol
+CONTAINS Swift:Unrelated.swift:class:Caller -> Swift:Unrelated.swift:method:Caller.go exact 1 file/symbol
+CONTAINS Swift:Unrelated.swift:class:Caller -> Swift:Unrelated.swift:method:Caller.own exact 1 file/symbol
+CONTAINS Swift:Unrelated.swift:class:Service -> Swift:Unrelated.swift:method:Service.fetch exact 1 file/symbol
+DEFINES file:Base.swift -> Swift:Base.swift:class:Base exact 1 file/symbol
+DEFINES file:Base.swift -> Swift:Base.swift:class:Ext exact 1 file/symbol
+DEFINES file:Base.swift -> Swift:Base.swift:function:freeFn exact 1 file/symbol
+DEFINES file:Base.swift -> Swift:Base.swift:method:Base.inherited exact 1 file/symbol
+DEFINES file:Base.swift -> Swift:Base.swift:method:Ext.extOwn exact 1 file/symbol
+DEFINES file:Caller2.swift -> Swift:Caller2.swift:class:Caller2 exact 1 file/symbol
+DEFINES file:Caller2.swift -> Swift:Caller2.swift:method:Caller2.go2 exact 1 file/symbol
+DEFINES file:Caller2.swift -> Swift:Caller2.swift:method:Caller2.own2 exact 1 file/symbol
+DEFINES file:Kept.swift -> Swift:Kept.swift:class:Child exact 1 file/symbol
+DEFINES file:Kept.swift -> Swift:Kept.swift:class:Far exact 1 file/symbol
+DEFINES file:Kept.swift -> Swift:Kept.swift:class:Parent exact 1 file/symbol
+DEFINES file:Kept.swift -> Swift:Kept.swift:method:Child.a exact 1 file/symbol
+DEFINES file:Kept.swift -> Swift:Kept.swift:method:Ext.viaExt exact 1 file/symbol
+DEFINES file:Kept.swift -> Swift:Kept.swift:method:Far.d exact 1 file/symbol
+DEFINES file:Kept.swift -> Swift:Kept.swift:method:Parent.local exact 1 file/symbol
+DEFINES file:Remote.swift -> Swift:Remote.swift:class:Remote exact 1 file/symbol
+DEFINES file:Remote.swift -> Swift:Remote.swift:method:Remote.pull exact 1 file/symbol
+DEFINES file:Unrelated.swift -> Swift:Unrelated.swift:class:Caller exact 1 file/symbol
+DEFINES file:Unrelated.swift -> Swift:Unrelated.swift:class:Service exact 1 file/symbol
+DEFINES file:Unrelated.swift -> Swift:Unrelated.swift:method:Caller.go exact 1 file/symbol
+DEFINES file:Unrelated.swift -> Swift:Unrelated.swift:method:Caller.own exact 1 file/symbol
+DEFINES file:Unrelated.swift -> Swift:Unrelated.swift:method:Service.fetch exact 1 file/symbol
+EXTENDS Swift:Kept.swift:class:Child -> Swift:Kept.swift:class:Parent exact 0.9 file/symbol
+EXTENDS Swift:Kept.swift:class:Far -> Swift:Base.swift:class:Base name_only 0.85 module/symbol
+INHERITS Swift:Kept.swift:class:Child -> Swift:Kept.swift:class:Parent exact 0.9 file/symbol
+INHERITS Swift:Kept.swift:class:Far -> Swift:Base.swift:class:Base name_only 0.85 module/symbol
+SIMILAR_TO Swift:Caller2.swift:method:Caller2.go2 -> Swift:Caller2.swift:method:Caller2.own2 pattern 1 workspace/symbol
+SIMILAR_TO Swift:Unrelated.swift:method:Caller.go -> Swift:Unrelated.swift:method:Caller.own pattern 1 workspace/symbol
+records sha256 c1f670b6e805740fa3c7ddf12b3ac7ecbe4cc88995a022d6b2b63e3581548094

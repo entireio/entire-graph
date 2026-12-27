@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Unrelated.groovy" 230
+class Service {
+    void fetch() {}
+}
+class Caller {
+    void own() {}
+    void go() {
+        fetch()
+        own()
+    }
+}
+class Parent {
+    void local() {}
+}
+class Child extends Parent {
+    void a() {
+        local()
+    }
+}
+

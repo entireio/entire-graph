@@ -23,7 +23,7 @@ symbol Dart:sample.dart:class:Id 45-47 "extension type Id(int value)"
 symbol Dart:sample.dart:method:Id.doubled 46-46 "int doubled()" qualified "Id.doubled" in Dart:sample.dart:class:Id
 CALLS Dart:sample.dart:method:Dog.fetch -> Dart:sample.dart:method:Dog.speak exact 0.92 file/symbol
 CALLS Dart:sample.dart:method:Dog.speak -> Dart:sample.dart:method:Walker.walk exact 0.92 file/symbol
-CALLS Dart:sample.dart:method:DogExt.bark -> Dart:sample.dart:method:Dog.speak name_only 0.62 file/symbol
+CALLS Dart:sample.dart:method:DogExt.bark -> Dart:sample.dart:method:Dog.speak exact 0.92 file/symbol
 CONSTRUCTS Dart:sample.dart:method:Dog.named -> Dart:sample.dart:class:Dog exact 0.92 file/symbol
 CONTAINS Dart:sample.dart:class:Animal -> Dart:sample.dart:method:Animal.name exact 1 file/symbol
 CONTAINS Dart:sample.dart:class:Animal -> Dart:sample.dart:method:Animal.speak exact 1 file/symbol
@@ -64,4 +64,4 @@ OVERRIDES Dart:sample.dart:method:Dog.speak -> Dart:sample.dart:method:Animal.sp
 PARAM_TYPE Dart:sample.dart:method:Dog.compareTo -> Dart:sample.dart:class:Dog exact 0.85 file/symbol
 USES_TYPE Dart:sample.dart:method:Dog.compareTo -> Dart:sample.dart:class:Dog exact 0.85 file/symbol
 USES_TYPE Dart:sample.dart:method:Dog.named -> Dart:sample.dart:class:Dog exact 0.85 file/symbol
-records sha256 ddb18508bf908fddcadb42f7b2d759857bd7764163058a5a9206368474600da0
+records sha256 a6e0bbf80777239b9c8b59510fc2a92f3968e2a8f2422843c74ba94033dea73a

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Base.java" 35
+class Base { void inherited() {} }
+
+file "Caller2.java" 64
+class Caller2 { void own2() {} void go2() { pull(); own2(); } }
+
+file "Kept.java" 421
+import static util.Util.helper;
+interface Greeter { default void greet() {} }
+class Parent { void local() {} }
+class Child extends Parent implements Greeter {
+  void a() { local(); inherited2(); greet(); helper(); }
+  class Inner { void b() { a(); } }
+  void c() { Runnable r = new Runnable() { public void run() { a(); } }; }
+}
+class Far extends Base { void d() { inherited(); } }
+class Parent2 { void inherited2() {} }
+
+file "Remote.java" 32
+class Remote { void pull() {} }
+
+file "Unrelated.java" 95
+class Service { void fetch() {} }
+class Caller { void own() {} void go() { fetch(); own(); } }
+
+file "util/Util.java" 67
+package util;
+public class Util { public static void helper() {} }
+

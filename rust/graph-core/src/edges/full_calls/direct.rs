@@ -416,21 +416,7 @@ impl Calls<'_> {
                     .is_some_and(|all| all.iter().any(|s| is_type(s)))
         });
         let id = from.map_or(&self.source.id, |s| &s.id);
-        let methods = allow_methods
-            || matches!(
-                lang,
-                "Java"
-                    | "C#"
-                    | "C++"
-                    | "Dart"
-                    | "Elixir"
-                    | "Groovy"
-                    | "Kotlin"
-                    | "Scala"
-                    | "Ruby"
-                    | "Swift"
-                    | "Rust"
-            );
+        let methods = allow_methods || bare_methods(lang);
         let eligible = |s: &&Symbol| {
             s.kind != "macro"
                 && self.direct_candidate(s)
@@ -438,6 +424,17 @@ impl Calls<'_> {
                 && (lang != "PHP" || !is_type(s))
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| self.local_reachable(p, s)))
+        };
+        // A bare call binds to a method only of a class the caller can
+        // reach. The import paths below (a binding, a Java static import, a
+        // C# `using static`) name their target and are not judged here, nor
+        // are the names of the flow pass (`allow_methods`), which spell
+        // qualified calls bare.
+        let reach = std::cell::OnceCell::new();
+        let reaches = |s: &Symbol| {
+            allow_methods
+                || !bare_methods(lang)
+                || reach.get_or_init(|| self.reach(from)).reaches(s)
         };
         let build =
             |to: &Symbol, confidence: f64, reason: &str, scope: &str, resolution: &str| Relation {
@@ -490,7 +487,8 @@ impl Calls<'_> {
             .into_iter()
             .flatten()
             .copied()
-            .filter(eligible);
+            .filter(eligible)
+            .filter(|s| reaches(s));
         if let Some(mut best) = local.next() {
             let at = from.map_or(0, |s| s.start_line);
             let mut count = 1;
@@ -770,7 +768,9 @@ impl Calls<'_> {
         // candidates have already been considered in the active script's
         // lexical scope. Do not reintroduce hidden names via the workspace.
         let mut it = candidates.filter(|s| {
-            (lang != "Svelte" || s.file_path != self.source.path) && self.unbound_visible(from, s)
+            (lang != "Svelte" || s.file_path != self.source.path)
+                && self.unbound_visible(from, s)
+                && reaches(s)
         });
         let Some(first) = it.next() else {
             return vec![];

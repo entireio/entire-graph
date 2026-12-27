@@ -1,0 +1,38 @@
+stats files=1 parsed=1 symbols=11 relations=23 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "unrelated.dart" Dart
+symbol Dart:unrelated.dart:class:Service 1-1 "class Service"
+symbol Dart:unrelated.dart:method:Service.fetch 1-1 "void fetch()" qualified "Service.fetch" in Dart:unrelated.dart:class:Service
+symbol Dart:unrelated.dart:class:Caller 2-2 "class Caller"
+symbol Dart:unrelated.dart:method:Caller.go 2-2 "void go()" qualified "Caller.go" in Dart:unrelated.dart:class:Caller
+symbol Dart:unrelated.dart:method:Caller.own 2-2 "void own()" qualified "Caller.own" in Dart:unrelated.dart:class:Caller
+symbol Dart:unrelated.dart:class:Parent 3-3 "class Parent"
+symbol Dart:unrelated.dart:method:Parent.local 3-3 "void local()" qualified "Parent.local" in Dart:unrelated.dart:class:Parent
+symbol Dart:unrelated.dart:class:Child 4-4 "class Child extends Parent"
+symbol Dart:unrelated.dart:method:Child.a 4-4 "void a()" qualified "Child.a" in Dart:unrelated.dart:class:Child
+symbol Dart:unrelated.dart:type:CallerX 5-5 "extension CallerX on Caller"
+symbol Dart:unrelated.dart:method:CallerX.viaExt 5-5 "void viaExt()" qualified "CallerX.viaExt" in Dart:unrelated.dart:type:CallerX
+CALLS Dart:unrelated.dart:method:Caller.go -> Dart:unrelated.dart:method:Caller.own exact 0.92 file/symbol
+CALLS Dart:unrelated.dart:method:CallerX.viaExt -> Dart:unrelated.dart:method:Caller.own exact 0.92 file/symbol
+CALLS Dart:unrelated.dart:method:Child.a -> Dart:unrelated.dart:method:Parent.local exact 0.92 file/symbol
+CONTAINS Dart:unrelated.dart:class:Caller -> Dart:unrelated.dart:method:Caller.go exact 1 file/symbol
+CONTAINS Dart:unrelated.dart:class:Caller -> Dart:unrelated.dart:method:Caller.own exact 1 file/symbol
+CONTAINS Dart:unrelated.dart:class:Child -> Dart:unrelated.dart:method:Child.a exact 1 file/symbol
+CONTAINS Dart:unrelated.dart:class:Parent -> Dart:unrelated.dart:method:Parent.local exact 1 file/symbol
+CONTAINS Dart:unrelated.dart:class:Service -> Dart:unrelated.dart:method:Service.fetch exact 1 file/symbol
+CONTAINS Dart:unrelated.dart:type:CallerX -> Dart:unrelated.dart:method:CallerX.viaExt exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:class:Caller exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:class:Child exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:class:Parent exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:class:Service exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:method:Caller.go exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:method:Caller.own exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:method:CallerX.viaExt exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:method:Child.a exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:method:Parent.local exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:method:Service.fetch exact 1 file/symbol
+DEFINES file:unrelated.dart -> Dart:unrelated.dart:type:CallerX exact 1 file/symbol
+EXTENDS Dart:unrelated.dart:class:Child -> Dart:unrelated.dart:class:Parent exact 0.9 file/symbol
+INHERITS Dart:unrelated.dart:class:Child -> Dart:unrelated.dart:class:Parent exact 0.9 file/symbol
+SIMILAR_TO Dart:unrelated.dart:method:Caller.go -> Dart:unrelated.dart:method:Caller.own pattern 1 workspace/symbol
+records sha256 ea59c56a879f950e332a3d272fc3631343d1bd5261eb6321cccac4fbec8cd5ba

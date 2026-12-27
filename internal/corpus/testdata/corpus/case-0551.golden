@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=20 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=12 relations=18 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 file "B.cs" C#
@@ -16,8 +16,6 @@ symbol C#:C.cs:class:Inventory 2-2 "public class Inventory"
 symbol C#:C.cs:class:Slot#sig:c19c8c93752244a1#2 2-2 "public class Slot"
 symbol C#:C.cs:class:V 3-3 "public class V"
 symbol C#:C.cs:method:V.Go 3-3 "public void Go()" qualified "V.Go" in C#:C.cs:class:V
-CALLS C#:A.cs:method:U.Mk -> C#:B.cs:method:Helpers.List name_only 0.68 workspace/symbol
-CALLS C#:A.cs:method:U.Mk -> C#:B.cs:method:Helpers.WaitForSeconds name_only 0.68 workspace/symbol
 CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Bounds exact 1 file/symbol
 CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Mk exact 1 file/symbol
 CONTAINS C#:B.cs:class:Helpers -> C#:B.cs:method:Helpers.List exact 1 file/symbol
@@ -36,4 +34,4 @@ DEFINES file:C.cs -> C#:C.cs:class:Slot#sig:c19c8c93752244a1#2 exact 1 file/symb
 DEFINES file:C.cs -> C#:C.cs:class:V exact 1 file/symbol
 DEFINES file:C.cs -> C#:C.cs:method:V.Go exact 1 file/symbol
 IMPORTS file:A.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
-records sha256 6b05dc580d3200e2e16861d91d2cbeef2504019a9c867974c05dc91b6bfdc42e
+records sha256 e83899784d5e403f32742aeb77fa51ae293a4be7b735ebe0c1c8dbbedc7a3acb

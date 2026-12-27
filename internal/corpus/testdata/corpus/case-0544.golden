@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=16 relations=31 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=16 relations=33 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A1.cs" C#
 file "A2.cs" C#
@@ -20,7 +20,9 @@ symbol C#:U.cs:method:U.Go 1-1 "public void Go(Engine e)" qualified "U.Go" in C#
 symbol C#:Z.cs:class:Unrelated 1-1 "public class Unrelated"
 symbol C#:Z.cs:method:Unrelated.B 1-1 "public void B()" qualified "Unrelated.B" in C#:Z.cs:class:Unrelated
 symbol C#:Z.cs:method:Unrelated.Helper 1-1 "public void Helper()" qualified "Unrelated.Helper" in C#:Z.cs:class:Unrelated
+CALLS C#:A1.cs:method:Engine.Start -> C#:A2.cs:method:Engine.Helper name_only 0.68 workspace/symbol
 CALLS C#:A1.cs:method:Engine.Start -> C#:A2.cs:method:Engine.Helper2 type_inferred 0.9 module/symbol
+CALLS C#:A1.cs:method:Inner.A -> C#:A2.cs:method:Inner.B name_only 0.68 workspace/symbol
 CALLS C#:U.cs:method:U.Go -> C#:A1.cs:method:Engine.Start type_inferred 0.83 module/symbol
 CALLS C#:U.cs:method:U.Go -> C#:A2.cs:method:Engine.Helper type_inferred 0.83 module/symbol
 CONTAINS C#:A1.cs:class:Engine -> C#:A1.cs:method:Engine.Start exact 1 file/symbol
@@ -51,4 +53,4 @@ PARAM_TYPE C#:U.cs:method:U.Go -> C#:A1.cs:class:Engine import_resolved 0.85 mod
 SIMILAR_TO C#:A2.cs:method:Engine.Helper -> C#:A2.cs:method:Engine.Helper2 pattern 1 workspace/symbol
 SIMILAR_TO C#:Z.cs:method:Unrelated.B -> C#:Z.cs:method:Unrelated.Helper pattern 1 workspace/symbol
 USES_TYPE C#:U.cs:method:U.Go -> C#:A1.cs:class:Engine import_resolved 0.85 module/symbol
-records sha256 8a942849997628d8d127ab9a85b4ff81f2fd38b11425639de19802ae33469573
+records sha256 372f83ad581227e4d0b60b1430447a51d3a088cacb3f5d65b7e4381853d81383

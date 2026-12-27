@@ -1,0 +1,9 @@
+Swift binds a bare call to a method only of the caller's class, an extension of it or an ancestor, and keeps free functions
++ Swift:Unrelated.swift:method:Caller.go -> Swift:Unrelated.swift:method:Caller.own
+- Swift:Unrelated.swift:method:Caller.go -> Swift:Unrelated.swift:method:Service.fetch
++ Swift:Caller2.swift:method:Caller2.go2 -> Swift:Caller2.swift:method:Caller2.own2
+- Swift:Caller2.swift:method:Caller2.go2 -> Swift:Remote.swift:method:Remote.pull
++ Swift:Kept.swift:method:Child.a -> Swift:Kept.swift:method:Parent.local
++ Swift:Kept.swift:method:Child.a -> Swift:Base.swift:function:freeFn
++ Swift:Kept.swift:method:Ext.viaExt -> Swift:Base.swift:method:Ext.extOwn
++ Swift:Kept.swift:method:Far.d -> Swift:Base.swift:method:Base.inherited

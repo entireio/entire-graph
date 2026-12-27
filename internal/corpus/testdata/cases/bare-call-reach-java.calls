@@ -1,0 +1,12 @@
+Java binds a bare call to a method only of the caller's class, an enclosing class or an ancestor, and keeps static imports, interface defaults, anonymous classes and inherited calls across files
++ Java:Unrelated.java:method:Caller.go -> Java:Unrelated.java:method:Caller.own
+- Java:Unrelated.java:method:Caller.go -> Java:Unrelated.java:method:Service.fetch
++ Java:Caller2.java:method:Caller2.go2 -> Java:Caller2.java:method:Caller2.own2
+- Java:Caller2.java:method:Caller2.go2 -> Java:Remote.java:method:Remote.pull
++ Java:Kept.java:method:Child.a -> Java:Kept.java:method:Parent.local
++ Java:Kept.java:method:Child.a -> Java:Kept.java:method:Greeter.greet
++ Java:Kept.java:method:Child.a -> Java:util/Util.java:method:Util.helper import_resolved
+- Java:Kept.java:method:Child.a -> Java:Kept.java:method:Parent2.inherited2
++ Java:Kept.java:method:Inner.b -> Java:Kept.java:method:Child.a
++ Java:Kept.java:method:Child.run -> Java:Kept.java:method:Child.a
++ Java:Kept.java:method:Far.d -> Java:Base.java:method:Base.inherited

@@ -11,8 +11,8 @@ symbol Swift:a.swift:class:Zother 9-13 "class Zother"
 symbol Swift:a.swift:method:Zother.ping 10-10 "func ping()" qualified "Zother.ping" in Swift:a.swift:class:Zother
 symbol Swift:a.swift:method:Zother.save 11-11 "func save()" qualified "Zother.save" in Swift:a.swift:class:Zother
 symbol Swift:a.swift:method:Zother.own 12-12 "func own()" qualified "Zother.own" in Swift:a.swift:class:Zother
-CALLS Swift:a.swift:method:Child.go -> Swift:a.swift:method:Base.save name_only 0.62 file/symbol
-CALLS Swift:a.swift:method:Zother.own -> Swift:a.swift:method:Zother.save name_only 0.62 file/symbol
+CALLS Swift:a.swift:method:Child.go -> Swift:a.swift:method:Base.save exact 0.92 file/symbol
+CALLS Swift:a.swift:method:Zother.own -> Swift:a.swift:method:Zother.save exact 0.92 file/symbol
 CONTAINS Swift:a.swift:class:Base -> Swift:a.swift:method:Base.ping exact 1 file/symbol
 CONTAINS Swift:a.swift:class:Base -> Swift:a.swift:method:Base.save exact 1 file/symbol
 CONTAINS Swift:a.swift:class:Child -> Swift:a.swift:method:Child.go exact 1 file/symbol
@@ -33,4 +33,4 @@ DEFINES file:a.swift -> Swift:a.swift:method:Zother.save exact 1 file/symbol
 EXTENDS Swift:a.swift:class:Child -> Swift:a.swift:class:Base exact 0.9 file/symbol
 INHERITS Swift:a.swift:class:Child -> Swift:a.swift:class:Base exact 0.9 file/symbol
 OVERRIDES Swift:a.swift:method:Child.ping -> Swift:a.swift:method:Base.ping exact 0.85 module/symbol
-records sha256 f0013c15612e62ceaced6a8f8c6bcf8b180e9f14235396779c4ff452497f725b
+records sha256 396b94165c05a18bc835dd1909b9c8bbc33fb3b3ec7f6a69150f8c3eb7a4ed35

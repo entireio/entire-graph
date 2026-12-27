@@ -1,0 +1,8 @@
+C++ binds a bare call to a method only of the caller's class or an ancestor, also from a member defined out of line
++ C++:unrelated.cpp:method:Caller.go -> C++:unrelated.cpp:method:Caller.own
+- C++:unrelated.cpp:method:Caller.go -> C++:unrelated.cpp:method:Service.fetch
++ C++:caller2.cpp:method:Caller2.go2 -> C++:caller2.cpp:method:Caller2.own2
+- C++:caller2.cpp:method:Caller2.go2 -> C++:remote.h:method:Remote.pull
++ C++:kept.cpp:method:Child.a -> C++:kept.cpp:method:Parent.local
++ C++:kept.cpp:method:Far.d -> C++:base.h:method:Base.inherited
++ C++:kept.cpp:function:outLine -> C++:kept.cpp:function:ownOut

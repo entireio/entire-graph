@@ -1,0 +1,4 @@
+Elixir binds a bare call to a function of the caller's own module
++ Elixir:unrelated.ex:method:Caller.go -> Elixir:unrelated.ex:method:Caller.own
+- Elixir:unrelated.ex:method:Caller.go -> Elixir:unrelated.ex:method:Service.fetch
+- Elixir:unrelated.ex:module:Caller -> Elixir:unrelated.ex:method:Service.fetch

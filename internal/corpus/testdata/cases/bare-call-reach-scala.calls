@@ -1,0 +1,8 @@
+Scala binds a bare call to a method only of the caller's class, its companion object, an enclosing class or an ancestor, and keeps wildcard imports
++ Scala:Unrelated.scala:method:Caller.go -> Scala:Unrelated.scala:method:Caller.own
+- Scala:Unrelated.scala:method:Caller.go -> Scala:Unrelated.scala:method:Service.fetch
++ Scala:Caller2.scala:method:Caller2.go2 -> Scala:Caller2.scala:method:Caller2.own2
+- Scala:Caller2.scala:method:Caller2.go2 -> Scala:Remote.scala:method:Remote.pull
++ Scala:Kept.scala:method:Child.a -> Scala:Kept.scala:method:Parent.local
++ Scala:Kept.scala:method:Child.a -> Scala:Base.scala:method:Util.help import_resolved
++ Scala:Kept.scala:method:Inner.b -> Scala:Kept.scala:method:Child.a

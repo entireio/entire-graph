@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=23 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=21 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 external external:import:System import "System"
@@ -12,9 +12,7 @@ symbol C#:A.cs:method:V.Go 13-15 "public void Go()" qualified "V.Go" in C#:A.cs:
 symbol C#:A.cs:class:Own 17-23 "public class Own"
 symbol C#:A.cs:method:Own.Pause 18-19 "public void Pause()" qualified "Own.Pause" in C#:A.cs:class:Own
 symbol C#:A.cs:method:Own.Go 20-22 "public void Go()" qualified "Own.Go" in C#:A.cs:class:Own
-CALLS C#:A.cs:method:Own.Go -> C#:A.cs:method:Own.Pause name_only 0.62 file/symbol
-CALLS C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause name_only 0.62 file/symbol
-CALLS C#:A.cs:method:V.Go -> C#:A.cs:method:Own.Pause name_only 0.62 file/symbol
+CALLS C#:A.cs:method:Own.Go -> C#:A.cs:method:Own.Pause exact 0.92 file/symbol
 CONTAINS C#:A.cs:class:Handle -> C#:A.cs:method:Handle.Pause exact 1 file/symbol
 CONTAINS C#:A.cs:class:Own -> C#:A.cs:method:Own.Go exact 1 file/symbol
 CONTAINS C#:A.cs:class:Own -> C#:A.cs:method:Own.Pause exact 1 file/symbol
@@ -35,4 +33,4 @@ IMPORTS file:A.cs -> external:import:System name_only 0.8 external/external
 SIMILAR_TO C#:A.cs:method:Own.Go -> C#:A.cs:method:U.Go pattern 1 workspace/symbol
 SIMILAR_TO C#:A.cs:method:Own.Go -> C#:A.cs:method:V.Go pattern 1 workspace/symbol
 SIMILAR_TO C#:A.cs:method:U.Go -> C#:A.cs:method:V.Go pattern 1 workspace/symbol
-records sha256 acbbb44cc750f907a531851428d345ca2523fd0ae5eab805a30573c280188927
+records sha256 fe4046b8f3297819e59c03dc089ada47ef914f8a0a2e6c4d5f315a7b44badf9a

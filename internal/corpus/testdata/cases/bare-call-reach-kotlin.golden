@@ -1,0 +1,94 @@
+stats files=5 parsed=5 symbols=27 relations=59 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Base.kt" Kotlin
+file "Caller2.kt" Kotlin
+file "Kept.kt" Kotlin
+file "Remote.kt" Kotlin
+file "Unrelated.kt" Kotlin
+symbol Kotlin:Base.kt:class:Base 1-3 "open class Base"
+symbol Kotlin:Base.kt:method:Base.inherited 2-2 "fun inherited()" qualified "Base.inherited" in Kotlin:Base.kt:class:Base
+symbol Kotlin:Base.kt:class:Svc 4-6 "class Svc"
+symbol Kotlin:Base.kt:method:Svc.svcCall 5-5 "fun svcCall()" qualified "Svc.svcCall" in Kotlin:Base.kt:class:Svc
+symbol Kotlin:Base.kt:function:topLevel 7-7 "fun topLevel()"
+symbol Kotlin:Caller2.kt:class:Caller2 1-7 "class Caller2"
+symbol Kotlin:Caller2.kt:method:Caller2.own2 2-2 "fun own2()" qualified "Caller2.own2" in Kotlin:Caller2.kt:class:Caller2
+symbol Kotlin:Caller2.kt:method:Caller2.go2 3-6 "fun go2()" qualified "Caller2.go2" in Kotlin:Caller2.kt:class:Caller2
+symbol Kotlin:Kept.kt:class:Parent 1-3 "open class Parent"
+symbol Kotlin:Kept.kt:method:Parent.local 2-2 "fun local()" qualified "Parent.local" in Kotlin:Kept.kt:class:Parent
+symbol Kotlin:Kept.kt:class:Child 4-18 "class Child : Parent()"
+symbol Kotlin:Kept.kt:method:Child.a 5-9 "fun a()" qualified "Child.a" in Kotlin:Kept.kt:class:Child
+symbol Kotlin:Kept.kt:class:Inner 10-14 "inner class Inner" in Kotlin:Kept.kt:class:Child
+symbol Kotlin:Kept.kt:method:Inner.b 11-13 "fun b()" qualified "Inner.b" in Kotlin:Kept.kt:class:Inner
+symbol Kotlin:Kept.kt:class:Child.Companion 15-17 "companion object" qualified "Child.Companion" in Kotlin:Kept.kt:class:Child
+symbol Kotlin:Kept.kt:method:Child.Companion.viaCompanion 16-16 "fun viaCompanion()" qualified "Child.Companion.viaCompanion" in Kotlin:Kept.kt:class:Child.Companion
+symbol Kotlin:Kept.kt:class:Far 19-23 "class Far : Base()"
+symbol Kotlin:Kept.kt:method:Far.d 20-22 "fun d()" qualified "Far.d" in Kotlin:Kept.kt:class:Far
+symbol Kotlin:Kept.kt:function:ext 24-26 "fun Svc.ext()"
+symbol Kotlin:Kept.kt:function:useWith 27-31 "fun useWith(s: Svc)"
+symbol Kotlin:Remote.kt:class:Remote 1-3 "class Remote"
+symbol Kotlin:Remote.kt:method:Remote.pull 2-2 "fun pull()" qualified "Remote.pull" in Kotlin:Remote.kt:class:Remote
+symbol Kotlin:Unrelated.kt:class:Service 1-3 "class Service"
+symbol Kotlin:Unrelated.kt:method:Service.fetch 2-2 "fun fetch()" qualified "Service.fetch" in Kotlin:Unrelated.kt:class:Service
+symbol Kotlin:Unrelated.kt:class:Caller 4-10 "class Caller"
+symbol Kotlin:Unrelated.kt:method:Caller.own 5-5 "fun own()" qualified "Caller.own" in Kotlin:Unrelated.kt:class:Caller
+symbol Kotlin:Unrelated.kt:method:Caller.go 6-9 "fun go()" qualified "Caller.go" in Kotlin:Unrelated.kt:class:Caller
+CALLS Kotlin:Caller2.kt:method:Caller2.go2 -> Kotlin:Caller2.kt:method:Caller2.own2 exact 0.92 file/symbol
+CALLS Kotlin:Kept.kt:function:ext -> Kotlin:Base.kt:method:Svc.svcCall name_only 0.68 workspace/symbol
+CALLS Kotlin:Kept.kt:method:Child.a -> Kotlin:Base.kt:function:topLevel name_only 0.68 workspace/symbol
+CALLS Kotlin:Kept.kt:method:Child.a -> Kotlin:Kept.kt:method:Child.Companion.viaCompanion exact 0.92 file/symbol
+CALLS Kotlin:Kept.kt:method:Child.a -> Kotlin:Kept.kt:method:Parent.local exact 0.92 file/symbol
+CALLS Kotlin:Kept.kt:method:Far.d -> Kotlin:Base.kt:method:Base.inherited name_only 0.68 workspace/symbol
+CALLS Kotlin:Kept.kt:method:Inner.b -> Kotlin:Kept.kt:method:Child.a exact 0.92 file/symbol
+CALLS Kotlin:Unrelated.kt:method:Caller.go -> Kotlin:Unrelated.kt:method:Caller.own exact 0.92 file/symbol
+CONTAINS Kotlin:Base.kt:class:Base -> Kotlin:Base.kt:method:Base.inherited exact 1 file/symbol
+CONTAINS Kotlin:Base.kt:class:Svc -> Kotlin:Base.kt:method:Svc.svcCall exact 1 file/symbol
+CONTAINS Kotlin:Base.kt:class:Svc -> Kotlin:Kept.kt:function:ext name_only 0.8 extension/symbol
+CONTAINS Kotlin:Caller2.kt:class:Caller2 -> Kotlin:Caller2.kt:method:Caller2.go2 exact 1 file/symbol
+CONTAINS Kotlin:Caller2.kt:class:Caller2 -> Kotlin:Caller2.kt:method:Caller2.own2 exact 1 file/symbol
+CONTAINS Kotlin:Kept.kt:class:Child.Companion -> Kotlin:Kept.kt:method:Child.Companion.viaCompanion exact 1 file/symbol
+CONTAINS Kotlin:Kept.kt:class:Child -> Kotlin:Kept.kt:class:Child.Companion exact 1 file/symbol
+CONTAINS Kotlin:Kept.kt:class:Child -> Kotlin:Kept.kt:class:Inner exact 1 file/symbol
+CONTAINS Kotlin:Kept.kt:class:Child -> Kotlin:Kept.kt:method:Child.a exact 1 file/symbol
+CONTAINS Kotlin:Kept.kt:class:Far -> Kotlin:Kept.kt:method:Far.d exact 1 file/symbol
+CONTAINS Kotlin:Kept.kt:class:Inner -> Kotlin:Kept.kt:method:Inner.b exact 1 file/symbol
+CONTAINS Kotlin:Kept.kt:class:Parent -> Kotlin:Kept.kt:method:Parent.local exact 1 file/symbol
+CONTAINS Kotlin:Remote.kt:class:Remote -> Kotlin:Remote.kt:method:Remote.pull exact 1 file/symbol
+CONTAINS Kotlin:Unrelated.kt:class:Caller -> Kotlin:Unrelated.kt:method:Caller.go exact 1 file/symbol
+CONTAINS Kotlin:Unrelated.kt:class:Caller -> Kotlin:Unrelated.kt:method:Caller.own exact 1 file/symbol
+CONTAINS Kotlin:Unrelated.kt:class:Service -> Kotlin:Unrelated.kt:method:Service.fetch exact 1 file/symbol
+DEFINES file:Base.kt -> Kotlin:Base.kt:class:Base exact 1 file/symbol
+DEFINES file:Base.kt -> Kotlin:Base.kt:class:Svc exact 1 file/symbol
+DEFINES file:Base.kt -> Kotlin:Base.kt:function:topLevel exact 1 file/symbol
+DEFINES file:Base.kt -> Kotlin:Base.kt:method:Base.inherited exact 1 file/symbol
+DEFINES file:Base.kt -> Kotlin:Base.kt:method:Svc.svcCall exact 1 file/symbol
+DEFINES file:Caller2.kt -> Kotlin:Caller2.kt:class:Caller2 exact 1 file/symbol
+DEFINES file:Caller2.kt -> Kotlin:Caller2.kt:method:Caller2.go2 exact 1 file/symbol
+DEFINES file:Caller2.kt -> Kotlin:Caller2.kt:method:Caller2.own2 exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:class:Child exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:class:Child.Companion exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:class:Far exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:class:Inner exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:class:Parent exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:function:ext exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:function:useWith exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:method:Child.Companion.viaCompanion exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:method:Child.a exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:method:Far.d exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:method:Inner.b exact 1 file/symbol
+DEFINES file:Kept.kt -> Kotlin:Kept.kt:method:Parent.local exact 1 file/symbol
+DEFINES file:Remote.kt -> Kotlin:Remote.kt:class:Remote exact 1 file/symbol
+DEFINES file:Remote.kt -> Kotlin:Remote.kt:method:Remote.pull exact 1 file/symbol
+DEFINES file:Unrelated.kt -> Kotlin:Unrelated.kt:class:Caller exact 1 file/symbol
+DEFINES file:Unrelated.kt -> Kotlin:Unrelated.kt:class:Service exact 1 file/symbol
+DEFINES file:Unrelated.kt -> Kotlin:Unrelated.kt:method:Caller.go exact 1 file/symbol
+DEFINES file:Unrelated.kt -> Kotlin:Unrelated.kt:method:Caller.own exact 1 file/symbol
+DEFINES file:Unrelated.kt -> Kotlin:Unrelated.kt:method:Service.fetch exact 1 file/symbol
+EXTENDS Kotlin:Kept.kt:class:Child -> Kotlin:Kept.kt:class:Parent exact 0.9 file/symbol
+EXTENDS Kotlin:Kept.kt:class:Far -> Kotlin:Base.kt:class:Base name_only 0.85 module/symbol
+INHERITS Kotlin:Kept.kt:class:Child -> Kotlin:Kept.kt:class:Parent exact 0.9 file/symbol
+INHERITS Kotlin:Kept.kt:class:Far -> Kotlin:Base.kt:class:Base name_only 0.85 module/symbol
+PARAM_TYPE Kotlin:Kept.kt:function:useWith -> Kotlin:Base.kt:class:Svc name_only 0.75 module/symbol
+RETURNS_TYPE Kotlin:Kept.kt:function:ext -> Kotlin:Base.kt:class:Svc name_only 0.75 module/symbol
+USES_TYPE Kotlin:Kept.kt:function:ext -> Kotlin:Base.kt:class:Svc name_only 0.75 module/symbol
+USES_TYPE Kotlin:Kept.kt:function:useWith -> Kotlin:Base.kt:class:Svc name_only 0.75 module/symbol
+records sha256 0c053a415dd819f891e1e80f36a3f86f07c22824621db11a60deae7e657a9b82

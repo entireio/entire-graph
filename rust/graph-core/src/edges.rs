@@ -88,6 +88,8 @@ pub(crate) use modules::clean as clean_path;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
+mod reach;
+use reach::{bare_methods, kotlin_receiver, Reach};
 mod references;
 pub(crate) mod routes;
 mod ruby;
@@ -661,7 +663,7 @@ pub(crate) fn resolve_masked_with_sites(
             .as_ref()
             .filter(|_| matches!(f.language.as_str(), "C" | "C++"))
             .zip(extra.as_ref())
-            .map(|(index, calls)| index.resolver(calls));
+            .map(|(index, calls)| index.resolver(calls, &f.symbols));
         let go = go.as_ref().filter(|_| f.language == "Go");
         let mut literals = go.map_or_else(Default::default, |go| go.composites(f, sites, inv.full));
         let go = go.filter(|_| inv.full);
@@ -718,6 +720,7 @@ pub(crate) fn resolve_masked_with_sites(
             foreign: &foreign,
             children,
             bindings: &bindings,
+            supers: extra.as_ref().map(|index| &index.supers),
             python_stars: Default::default(),
             js_scripts: &js_scripts,
             scope_timeout: inv.scope_timeout.as_ref(),
@@ -1341,6 +1344,9 @@ struct Calls<'a> {
     global: &'a ByName<'a>,
     foreign: &'a [&'a Symbol],
     bindings: &'a imports::Bindings<'a>,
+    // Every resolved supertype by type id, from the full profile's
+    // hierarchy; None in the fast profile.
+    supers: Option<&'a HashMap<&'a str, Vec<&'a str>>>,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
     // Lexical scopes of Rust and Java files, parsed on first use.
@@ -1696,6 +1702,17 @@ impl Calls<'_> {
         names
     }
 
+    /// What a bare call in `from` can reach (see `Reach`).
+    fn reach<'s>(&'s self, from: Option<&'s Symbol>) -> Reach<'s> {
+        Reach::new(
+            &self.source.language,
+            from,
+            from.map_or("", |s| s.container_id.as_str()),
+            &self.source.symbols,
+            self.supers,
+        )
+    }
+
     fn scan(
         &self,
         from: Option<&Symbol>,
@@ -1705,20 +1722,7 @@ impl Calls<'_> {
     ) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
-        let methods = matches!(
-            lang,
-            "Java"
-                | "C#"
-                | "C++"
-                | "Dart"
-                | "Elixir"
-                | "Groovy"
-                | "Kotlin"
-                | "Scala"
-                | "Ruby"
-                | "Swift"
-                | "Rust"
-        );
+        let methods = bare_methods(lang);
         let eligible = |s: &&Symbol| {
             self.direct_candidate(s)
                 && (methods || s.kind != "method")
@@ -1726,6 +1730,10 @@ impl Calls<'_> {
                 && &s.id != id
                 && (!s.local || from.is_some_and(|p| self.local_reachable(p, s)))
         };
+        // A bare call binds to a method only of a class the caller can
+        // reach. An import binding names its target and is not judged here.
+        let reach = std::cell::OnceCell::new();
+        let reaches = |s: &Symbol| !methods || reach.get_or_init(|| self.reach(from)).reaches(s);
         let python = (lang == "Python").then(|| python::mask(block));
         let template = (lang == "Rust")
             .then(|| modules::mask_codegen(block))
@@ -1913,7 +1921,8 @@ impl Calls<'_> {
                 .into_iter()
                 .flatten()
                 .copied()
-                .filter(eligible);
+                .filter(eligible)
+                .filter(|s| reaches(s));
             if let Some(to) = local.next() {
                 // A captured or local parameter can hide a same-file class
                 // even when the file has no corresponding import.
@@ -2048,7 +2057,9 @@ impl Calls<'_> {
                         );
                     }
                 } else if lang == "Dart" {
-                    if let Some(to) = dart::sibling(&self.source.path, candidates) {
+                    if let Some(to) =
+                        dart::sibling(&self.source.path, candidates.filter(|s| reaches(s)))
+                    {
                         add(
                             to,
                             0.8,
