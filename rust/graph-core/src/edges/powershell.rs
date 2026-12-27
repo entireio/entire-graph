@@ -286,8 +286,10 @@ impl<'a> Index<'a> {
             }
             return *target;
         }
-        // Only Import-Module can supply a missing extension. A filename
-        // such as Rates.psm1 must never fall through to Rates.psm1.psm1.
+        // After checking directories and exact files, Import-Module can
+        // append an extension only to an undotted final component. Even
+        // ./Contoso.Tools is a filename here. Bare Contoso.Tools uses the
+        // module index above.
         if matches!(invocation, Invocation::Module(import) if !import.using)
             && !path.rsplit('/').next()?.contains('.')
         {
@@ -1100,6 +1102,76 @@ function Invoke-Test { Get-ItemCount; Get-More; Hidden }"#,
                 }
             }
         }
+    }
+
+    fn assert_rate_import(edges: &[Relation], target: &str) {
+        assert_eq!(edges.len(), 2, "{target}: {edges:?}");
+        assert_eq!(edges[0].kind, "IMPORTS");
+        assert_eq!(edges[0].from_id, "run.ps1");
+        assert_eq!(edges[0].to_id, target);
+        assert_eq!(edges[1].kind, "CALLS");
+        assert_eq!(edges[1].from_id, ":PowerShell:run.ps1:function:Show-Rate");
+        assert_eq!(
+            edges[1].to_id,
+            format!(":PowerShell:{target}:function:Get-Rate")
+        );
+        assert!(edges
+            .iter()
+            .all(|edge| edge.resolution == "import_resolved"));
+    }
+
+    #[test]
+    fn dotted_module_paths_are_distinct_from_bare_names() {
+        for command in ["Import-Module", "using module"] {
+            // Use separate consumers so an explicit import cannot supply
+            // the call target for an unresolved path in the same scope.
+            let load = |spec: &str| {
+                let script = format!("{command} {spec}\nfunction Show-Rate {{ Get-Rate }}");
+                run(&[
+                    ("run.ps1", &script),
+                    ("Contoso.Tools.psm1", "function Get-Rate { 12 }"),
+                ])
+            };
+            let edges = load("./Contoso.Tools");
+            assert_eq!(edges.len(), 1, "{command}: {edges:?}");
+            assert_eq!(edges[0].kind, "IMPORTS");
+            assert_eq!(edges[0].resolution, "name_only");
+            assert_eq!(edges[0].to_id, "external:import:./contoso.tools");
+            assert_eq!(edges[0].evidence[0].detail, "./Contoso.Tools");
+
+            assert_rate_import(&load("Contoso.Tools"), "Contoso.Tools.psm1");
+            assert_rate_import(&load("./Contoso.Tools.psm1"), "Contoso.Tools.psm1");
+        }
+    }
+
+    #[test]
+    fn dotted_directories_do_not_block_module_lookup() {
+        for command in ["Import-Module", "using module"] {
+            let script = format!("{command} ./Contoso.Tools\nfunction Show-Rate {{ Get-Rate }}");
+            let edges = run(&[
+                ("run.ps1", &script),
+                ("Contoso.Tools.psm1", "function Get-Rate { 12 }"),
+                (
+                    "Contoso.Tools/Contoso.Tools.psm1",
+                    "function Get-Rate { 29 }",
+                ),
+            ]);
+            assert_rate_import(&edges, "Contoso.Tools/Contoso.Tools.psm1");
+        }
+
+        let load = |command: &str| {
+            let script = format!("{command} ./v1.2/Rates\nfunction Show-Rate {{ Get-Rate }}");
+            run(&[
+                ("run.ps1", &script),
+                ("v1.2/Rates.psm1", "function Get-Rate {}"),
+            ])
+        };
+        assert_rate_import(&load("Import-Module"), "v1.2/Rates.psm1");
+        let edges = load("using module");
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].kind, "IMPORTS");
+        assert_eq!(edges[0].to_id, "external:import:./v1.2/rates");
+        assert_eq!(edges[0].resolution, "name_only");
     }
 
     #[test]

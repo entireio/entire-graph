@@ -524,6 +524,19 @@ A bare specifier such as `Rates` or `Rates.psm1` names a module. Graph
 looks up the whole name, including any suffix, and requires a unique
 module location in the repository.
 
+For example, `Import-Module Contoso.Tools` and `using module Contoso.Tools`
+look up a module by name. Graph uses the repository index for this lookup.
+At runtime the module must be discoverable on the module search path.
+With only a sibling `Contoso.Tools.psm1`, the relative path `./Contoso.Tools`
+produces a `name_only` import and no call to the sibling's functions.
+Use `./Contoso.Tools.psm1` to select the file. If `./Contoso.Tools` is a
+directory, both commands look inside it first.
+
+Only `Import-Module` infers an extension for a relative path, and only
+when the final component has no dot. For example, `Import-Module ./v1.2/Rates`
+can load `v1.2/Rates.psm1`. The corresponding `using module` directive
+requires the filename or a module directory.
+
 Both `using module` and `Import-Module` honor an explicit filename.
 If `./Rates.psm1` is missing, `Rates.psm1.psm1` cannot supply its functions.
 A directory path such as `./Rates/` selects `Rates/Rates.psd1` or
