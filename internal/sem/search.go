@@ -4281,14 +4281,21 @@ func sparseCandidatesForFile(
 	}
 	chunkLines := maxInt(1, options.MaxRegionLines)
 	stride := minInt(sparseSearchChunkStrideLines, chunkLines)
-	pathCounts, _ := sparseSearchTermCounts(filepath.ToSlash(filePath), sparseQuery)
+	// Inflections describe source text. Keep the existing path evidence
+	// separate and count it once per window, as before.
+	pathQuery := sparseQuery
+	pathQuery.inflections = searchInflections{}
+	pathCounts, pathLength := sparseSearchTermCounts(filepath.ToSlash(filePath), pathQuery)
 	documentCount := 0
 	documentLength := 0
 	var out []searchCandidate
 	for start := 1; start <= len(lines); start += stride {
 		end := minInt(len(lines), start+chunkLines-1)
-		text := filepath.ToSlash(filePath) + "\n" + strings.Join(lines[start-1:end], "\n")
-		counts, length := sparseSearchTermCounts(text, sparseQuery)
+		counts, length := sparseSearchTermCounts(strings.Join(lines[start-1:end], "\n"), sparseQuery)
+		for term, n := range pathCounts {
+			counts[term] += n
+		}
+		length += pathLength
 		documentCount++
 		documentLength += maxInt(1, length)
 		if len(counts) > 0 {
@@ -7357,6 +7364,7 @@ func buildSparseSearchQueryExpanded(query string, expanded searchQuery) searchQu
 		terms:                 terms,
 		termSet:               termSet,
 		weights:               weights,
+		inflections:           expanded.inflections,
 		inferredAbbreviations: aliases,
 		aliasTokens:           searchAliasTokenIndex(terms, aliases),
 		words:                 searchQueryWords(rawLower),
@@ -7509,6 +7517,12 @@ func sparseSearchTermCounts(text string, q searchQuery) (map[string]int, int) {
 	for _, token := range tokens {
 		if q.termSet[token] && !q.inferredAbbreviations[token] {
 			counts[token]++
+		}
+		// The two scorers share spellings but have separate term caps.
+		for _, term := range q.inflections.words[token] {
+			if q.termSet[term] && !q.inferredAbbreviations[term] {
+				counts[term]++
+			}
 		}
 	}
 	if len(q.inferredAbbreviations) > 0 {

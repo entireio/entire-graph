@@ -310,6 +310,40 @@ func TestSearchTextUsesNameInflections(t *testing.T) {
 	}
 }
 
+func TestSearchSparseInflections(t *testing.T) {
+	lines := []string{"package sampler", "// Count crates.", `func Record() string { return "story" }`}
+	options := SearchOptions{MaxRegionLines: 8, MaxSnippetLines: 1}
+	for _, tc := range []struct {
+		query, file string
+		focus       int
+	}{
+		{"crate", "units.go", 2}, {"stories", "story.go", 3}, {"story", "units.go", 3},
+	} {
+		q := buildSparseSearchQuery(tc.query)
+		hits, _, _ := sparseCandidatesForFile(q, tc.file, "Go", lines, options)
+		if len(hits) != 1 || hits[0].termCounts[tc.query] != 1 || hits[0].result.FocusLine != tc.focus {
+			t.Errorf("%q expected one sparse match on line %d, got %v", tc.query, tc.focus, hits)
+		}
+	}
+	// Without the body match only the literal path word earns a hit.
+	for _, query := range []string{"stories", "story"} {
+		hits, _, _ := sparseCandidatesForFile(buildSparseSearchQuery(query), "story.go", "Go",
+			[]string{"// storyboard"}, options)
+		want := 0
+		if query == "story" {
+			want = 1
+		}
+		if len(hits) != want || (want == 1 && !containsString(hits[0].result.Signals, "path")) {
+			t.Errorf("path hit for %q = %v", query, hits)
+		}
+	}
+	// Model a shorter sparse term list without building a query up to its cap.
+	q := buildSparseSearchQueryExpanded("crates", buildSearchQuery("crates stories"))
+	if counts, _ := sparseSearchTermCounts("story", q); len(counts) != 0 {
+		t.Errorf("credited a term outside the sparse query: %v", counts)
+	}
+}
+
 func TestSearchMethodDocumentInsideContainer(t *testing.T) {
 	// The class is split for display. Its last window falls inside coat,
 	// which also gets its own complete lexical document.
