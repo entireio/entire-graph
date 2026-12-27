@@ -39,6 +39,10 @@ with nearby context. A distant repeat therefore need not enlarge the
 passage. The displayed window favors distinct query words close together.
 Its size does not change the document's term counts or length.
 
+Search follows Rust documentation across multiline attributes and
+attributes with trailing comments. It excludes Rust module documentation
+and treats a blank line before the declaration as a break.
+
 A match in a name earns the same credit as a match in the signature,
 plus a bonus proportional to the share of distinct query words the name
 covers. A word found in fewer documents carries more weight, but one
@@ -46,9 +50,9 @@ word never counts for as much as two. Repeated and absent words do not
 dilute that share. When deciding whether a query is about a declaration,
 search also considers the indexed parts of compound identifiers.
 
-A direct lookup by name keeps the usual scoring window and exact-name
-bonus. Extra comment lines, inflected spellings and covering test names
-do not give one of several identically named declarations an advantage.
+A direct lookup by name or qualified name keeps the usual scoring windows
+for all candidates. A function that only mentions the name contributes to
+the average document length used to rank identically named declarations.
 
 When the indexed graph resolves a covering test to a function, matching
 words in the test's name contribute to the function's score. The
@@ -56,6 +60,8 @@ words in the test's name contribute to the function's score. The
 function even when several tests or edges supply it. An inline test can
 qualify through its resolved `TESTS` edge. A test-scope file marker,
 a helper in a test file or a name-only guess does not establish coverage.
+An explicit test-support marker takes precedence over a test-like name,
+even when the graph resolves the helper's call.
 A selective index can omit the target, in which case there is no credit
 to transfer.
 
@@ -63,7 +69,8 @@ Comment and body words use the same singular and plural forms as names.
 For example, `story` matches `stories` in either direction. An alternate
 spelling earns partial credit once if the requested spelling is missing.
 If both occur, only the requested spelling counts toward frequency.
-A longer word like `storyboard` does not earn credit for `story`. The
+A longer word like `storyboard` neither earns credit for `story` nor
+reduces the name bonus for other words in a descriptive query. The
 extra text windows searched by `--deep` use the same rules for scoring
 and choosing the focus line. Paths keep their existing matching rules.
 Prose documents keep their own word-family and heading scores in both

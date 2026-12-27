@@ -13,6 +13,7 @@ type searchTermMatcher struct {
 	aliasTokens map[string][]int
 	stems       []int
 	forms       []int
+	checkWords  bool
 	query       *searchQuery
 }
 
@@ -78,7 +79,7 @@ func newSearchMatcherWithForms(terms []string, q *searchQuery) searchTermMatcher
 	}
 	for index, term := range terms {
 		add(index, term)
-		if q == nil || q.inferredAbbreviations[term] {
+		if q == nil || q.declarationLookup || q.inferredAbbreviations[term] {
 			continue
 		}
 		if q.weights[term] > 0 && q.weights[term] < 1 {
@@ -93,7 +94,10 @@ func newSearchMatcherWithForms(terms []string, q *searchQuery) searchTermMatcher
 			}
 		}
 	}
-	if len(matcher.forms)+len(matcher.stems) > 0 {
+	// A substring can find a file, but must not add a missing word to
+	// the denominator used for name coverage.
+	matcher.checkWords = q != nil && !q.declarationLookup && len(q.words) > 0
+	if matcher.checkWords || len(matcher.forms)+len(matcher.stems) > 0 {
 		matcher.query = q
 	}
 	matcher.buildFailures()
@@ -130,6 +134,8 @@ func (matcher *searchTermMatcher) buildFailures() {
 }
 
 func (matcher searchTermMatcher) match(text string) []bool {
+	// Generic substring probes do not compute document frequencies.
+	matcher.checkWords = false
 	return matcher.matchFile("", text, true)
 }
 
@@ -141,6 +147,8 @@ func (matcher searchTermMatcher) matchFile(path, text string, inflect bool) []bo
 		inflect = false
 		matcher.stems = nil
 	}
+	// Paths retain their literal substring matching policy.
+	matcher.checkWords = matcher.checkWords && inflect
 	size := matcher.termCount
 	if len(matcher.forms) > 0 {
 		size++
@@ -148,15 +156,16 @@ func (matcher searchTermMatcher) matchFile(path, text string, inflect bool) []bo
 	found := make([]bool, size)
 	scanText := text
 	var views []string
-	if !asciiString(text) {
+	nonASCII := !asciiString(text)
+	if nonASCII {
 		scanText = strings.ToLower(text)
 		// Decomposed text matches a term in composed form, and an
 		// accent-free term (`impot`) names accented text (`impôt`).
 		views = searchTextViews(scanText)
 	}
-	remaining := matcher.scan(scanText, found, size)
+	remaining, verify := matcher.scan(scanText, found, size)
 	for _, view := range views {
-		remaining = matcher.scan(view, found, remaining)
+		remaining, _ = matcher.scan(view, found, remaining)
 	}
 	if len(matcher.fallback) > 0 {
 		lower := strings.ToLower(text)
@@ -170,10 +179,13 @@ func (matcher searchTermMatcher) matchFile(path, text string, inflect bool) []bo
 			}
 		}
 	}
-	// Keep ordinary substring lookup cheap. Only inferred hits need the
-	// scorer's word boundaries: "storyboard" is not evidence for "stories"
-	// and "attached" alone does not also contain the inferred word "attach".
-	verify := false
+	// Case folding and accent removal can change byte offsets. Use the
+	// scorer's boundaries for these hits, too.
+	if matcher.checkWords && nonASCII {
+		for i, term := range matcher.query.terms {
+			verify = verify || found[i] && matcher.query.words[term]
+		}
+	}
 	if len(matcher.forms) > 0 {
 		if inflect && found[matcher.termCount] {
 			for _, i := range matcher.forms {
@@ -186,8 +198,11 @@ func (matcher searchTermMatcher) matchFile(path, text string, inflect bool) []bo
 		verify = verify || found[i]
 	}
 	if verify {
-		q := matcher.query
-		counts, _ := searchTermCounts(text, *q)
+		q := *matcher.query
+		if !inflect {
+			q.inflections = searchInflections{}
+		}
+		counts, _ := searchTermCounts(text, q)
 		if inflect {
 			for _, i := range matcher.forms {
 				found[i] = found[i] || counts[q.terms[i]] > 0
@@ -195,6 +210,13 @@ func (matcher searchTermMatcher) matchFile(path, text string, inflect bool) []bo
 		}
 		for _, i := range matcher.stems {
 			found[i] = counts[q.terms[i]] > 0
+		}
+		if matcher.checkWords {
+			for i, term := range q.terms {
+				if q.words[term] {
+					found[i] = counts[term] > 0
+				}
+			}
 		}
 		for i, term := range matcher.aliasTerms {
 			found[i] = counts[term] > 0
@@ -217,9 +239,10 @@ func (matcher searchTermMatcher) matchFile(path, text string, inflect bool) []bo
 }
 
 // scan runs the automaton over lowered text, marking the terms it finds, and
-// returns how many terms are still unfound.
-func (matcher searchTermMatcher) scan(scanText string, found []bool, remaining int) int {
+// returns the remaining count and whether a word needs token verification.
+func (matcher searchTermMatcher) scan(scanText string, found []bool, remaining int) (int, bool) {
 	state := 0
+	verify := false
 	for offset := 0; offset < len(scanText) && remaining > 0; offset++ {
 		character := scanText[offset]
 		if character >= 128 {
@@ -238,12 +261,21 @@ func (matcher searchTermMatcher) scan(scanText string, found []bool, remaining i
 		}
 		for _, index := range matcher.nodes[state].outputs {
 			if !found[index] {
+				// A full ASCII segment is already a token. Inside an
+				// identifier the same bytes may be a camel-case word or
+				// just a substring, so defer to the scorer.
+				if matcher.checkWords && !verify && index < matcher.termCount {
+					term := matcher.query.terms[index]
+					start := offset + 1 - len(term)
+					verify = matcher.query.words[term] && (start > 0 && asciiSearchAlnum(scanText[start-1]) ||
+						offset+1 < len(scanText) && asciiSearchAlnum(scanText[offset+1]))
+				}
 				found[index] = true
 				remaining--
 			}
 		}
 	}
-	return remaining
+	return remaining, verify
 }
 
 func asciiString(value string) bool {

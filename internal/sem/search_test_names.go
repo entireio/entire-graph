@@ -38,14 +38,15 @@ func searchDirectTestCaller(r SearchResult) bool {
 // its body, enclosing suite or file name. Multiple edges (including CALLS
 // and TESTS for the same pair) give each word one vote per target.
 func searchTestNameTerms(candidates []searchCandidate, q searchQuery, relations []RelationRecord, index *searchSymbolIndex) map[string]map[string]bool {
-	if searchQuerySupplied(q, searchTestIntentWords...) {
+	if q.declarationLookup || searchQuerySupplied(q, searchTestIntentWords...) {
 		return nil
 	}
 	sources := make(map[string]bool)
 	for i := range candidates {
 		r := &candidates[i].result
-		if r.SymbolID != "" && searchEnclosableSymbolKind(r.Kind) &&
-			searchResultHasSignal(*r, "symbol-name") && !searchResultHasSignal(*r, "exact-symbol") {
+		// Separate words can earn exact-symbol for a compacted test name.
+		// Only a direct declaration lookup above excludes that evidence.
+		if r.SymbolID != "" && searchEnclosableSymbolKind(r.Kind) && searchResultHasSignal(*r, "symbol-name") {
 			sources[r.SymbolID] = searchDirectTestCaller(*r)
 		}
 	}
@@ -54,6 +55,14 @@ func searchTestNameTerms(candidates []searchCandidate, q searchQuery, relations 
 	}
 	if index.lazy != nil {
 		relations = index.lazy.testNameRelations(sources)
+	}
+	// A file-level TESTS marker describes the caller, even when its
+	// resolved calls carry no scope evidence. Apply it before walking
+	// the calls so their order cannot turn a helper into a test.
+	for id, isTest := range TestScopedSymbolIDs(relations) {
+		if !isTest {
+			delete(sources, id)
+		}
 	}
 	names := make(map[string]map[string]int)
 	terms := make(map[string]map[string]bool)

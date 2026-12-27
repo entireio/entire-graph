@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"text/scanner"
 	"time"
 	"unicode"
 
@@ -995,6 +996,9 @@ type searchQuery struct {
 	termSet        map[string]bool
 	weights        map[string]float64
 	inflections    searchInflections
+	// A lookup by declaration name must keep the same BM25 population
+	// across files, including documents that only mention the name.
+	declarationLookup bool
 	// inferredAbbreviations require identifier boundaries even in substring scoring paths.
 	inferredAbbreviations map[string]bool
 	aliasTokens           map[string][]string
@@ -1677,6 +1681,10 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	sparseDocumentCount := selection.sparseDocumentCount
 	sparseDocumentLength := selection.sparseDocumentLength
 	sparseCandidates := append([]searchCandidate(nil), selection.sparseCandidates...)
+	if q.namesIndexedDeclaration(symbolsByID) {
+		q.declarationLookup = true
+		q.inflections = searchInflections{}
+	}
 	scan, err := scanSearchFiles(ctx, q, selectedFiles, snapshot.Files, fileLanguages, symbolsByID, symbolsByFile,
 		options, read, queryReads, useHead && cacheHit)
 	if err != nil {
@@ -4159,26 +4167,46 @@ func (q *searchQuery) namesDeclaration(symbol *SymbolRecord) bool {
 	return q.rawLower != "" && (strings.EqualFold(q.rawLower, symbol.Name) || strings.EqualFold(q.rawLower, symbol.QualifiedName))
 }
 
+func (q *searchQuery) namesIndexedDeclaration(index *searchSymbolIndex) bool {
+	if index.lazy == nil {
+		for i := range index.rows {
+			if q.namesDeclaration(&index.rows[i]) {
+				return true
+			}
+		}
+		return false
+	}
+	wanted := map[string]bool{q.rawLower: true}
+	for _, column := range []string{"name_fold", "qname_fold"} {
+		for symbol := range index.matching(column, wanted) {
+			if q.namesDeclaration(&symbol) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func candidatesForFile(q searchQuery, filePath, language string, lines []string, symbols []SymbolRecord, options SearchOptions) ([]searchCandidate, *searchCandidate) {
 	if proseParentPath(filePath) {
 		q.inflections = searchInflections{}
 	}
 	var out []searchCandidate
 	covered := make([]bool, len(lines)+1)
+	docs := searchFunctionDocs{lines: lines, language: language}
 	for i, symbol := range symbols {
 		start, end := clampRegion(symbol.StartLine, symbol.EndLine, len(lines))
 		if start == 0 {
 			continue
 		}
-		// For a direct lookup keep the original scoring window. Extending
-		// just one overload's comment changes its BM25 length and can
-		// reverse the order of declarations with the very same name.
-		document := symbol.ID != "" && searchEnclosableSymbolKind(symbol.Kind) && !q.namesDeclaration(&symbol)
+		// Changing even an unrelated function's scoring window changes
+		// the average length and can reverse two exact declarations.
+		document := !q.declarationLookup && symbol.ID != "" && searchEnclosableSymbolKind(symbol.Kind) && !q.namesDeclaration(&symbol)
 		searchStart := start
 		if document {
 			// A blank line separates a detached comment from the declaration.
 			// ContextLines limits displayed context, not the words we score.
-			searchStart = searchFunctionStart(lines, start, language)
+			searchStart = docs.functionStart(start)
 			// The file index orders declarations by start line. A preceding
 			// sibling may itself begin with a comment-like character.
 			if i > 0 && symbols[i-1].EndLine < start {
@@ -4201,7 +4229,7 @@ func candidatesForFile(q searchQuery, filePath, language string, lines []string,
 		regions := matchingLineRegions(q, lines, searchStart, end, options.ContextLines, options.MaxRegionLines)
 		for _, region := range regions {
 			attributed := attributeSearchRegion(q, lines, region[0], region[1], symbol, symbols)
-			if attributed.ID != "" && attributed.ID != symbol.ID {
+			if !q.declarationLookup && attributed.ID != "" && attributed.ID != symbol.ID {
 				// This window belongs to a parsed member. Its own iteration
 				// scores the complete document, including this window.
 				continue
@@ -4609,20 +4637,136 @@ func precedingDocumentationStart(lines []string, symbolStart, limit int) int {
 	return start
 }
 
+// Rust outer attributes may span lines or share a line. Only accept
+// complete attribute groups between the docs and parsed declaration.
+// Brackets inside strings and trailing comments do not delimit a group.
+func searchRustAttributeStart(lines []string, end int) int {
+	start := end
+	for start > 0 && !strings.HasPrefix(strings.TrimSpace(lines[start-1]), "#[") {
+		// Do not walk back through earlier items for an unrelated array.
+		line := strings.TrimSpace(lines[start-1])
+		if strings.HasSuffix(line, ";") || strings.HasSuffix(line, "}") {
+			return 0
+		}
+		start--
+	}
+	if start == 0 {
+		return 0
+	}
+	var tokens scanner.Scanner
+	tokens.Init(strings.NewReader(strings.Join(lines[start-1:end], "\n")))
+	tokens.Mode = scanner.ScanStrings | scanner.ScanChars | scanner.ScanComments | scanner.SkipComments
+	tokens.Error = func(*scanner.Scanner, string) {} // Malformed input is a boundary.
+	for tok := tokens.Scan(); tok != scanner.EOF; tok = tokens.Scan() {
+		if tok != '#' || tokens.Scan() != '[' {
+			return 0
+		}
+		for depth := 1; depth > 0; {
+			switch tokens.Scan() {
+			case scanner.EOF:
+				return 0
+			case '[':
+				depth++
+			case ']':
+				depth--
+			}
+		}
+	}
+	if tokens.ErrorCount != 0 {
+		return 0
+	}
+	return start
+}
+
+type searchFunctionDocs struct {
+	lines    []string
+	language string
+	goBlocks map[int]int // standalone block end line -> start line
+}
+
+// A Go block may contain another /*, and a raw string may contain */.
+// Scan from the start of the file once, only when a declaration follows
+// a possible block. Both delimiters must be clear of surrounding code.
+func searchGoBlockStarts(lines []string) map[int]int {
+	blocks := make(map[int]int)
+	source := strings.Join(lines, "\n")
+	var tokens scanner.Scanner
+	tokens.Init(strings.NewReader(source))
+	tokens.Mode = scanner.ScanStrings | scanner.ScanChars | scanner.ScanRawStrings | scanner.ScanComments
+	tokens.Error = func(*scanner.Scanner, string) {}
+	for tok := tokens.Scan(); tok != scanner.EOF; tok = tokens.Scan() {
+		if tok != scanner.Comment || !strings.HasPrefix(source[tokens.Offset:], "/*") {
+			continue
+		}
+		lineStart := strings.LastIndexByte(source[:tokens.Offset], '\n') + 1
+		if strings.TrimSpace(source[lineStart:tokens.Offset]) != "" {
+			continue
+		}
+		comment := tokens.TokenText()
+		rest, _, _ := strings.Cut(source[tokens.Offset+len(comment):], "\n")
+		if strings.HasSuffix(comment, "*/") && strings.TrimSpace(rest) == "" {
+			blocks[tokens.Line+strings.Count(comment, "\n")] = tokens.Line
+		}
+	}
+	return blocks
+}
+
+func (d *searchFunctionDocs) blockStart(end int) int {
+	lines, language := d.lines, d.language
+	if language == "Go" {
+		if d.goBlocks == nil {
+			d.goBlocks = searchGoBlockStarts(lines)
+		}
+		return d.goBlocks[end]
+	}
+	depth := 0
+	for n := end; n > 0; n-- {
+		line := strings.TrimSpace(lines[n-1])
+		if language == "Rust" {
+			// Rust permits nested block comments. An inner doc comment
+			// describes the enclosing module, not this declaration.
+			depth += strings.Count(line, "*/") - strings.Count(line, "/*")
+			if depth > 0 {
+				continue
+			}
+			if depth < 0 || strings.HasPrefix(line, "/*!") {
+				return 0
+			}
+		} else if n < end && strings.Contains(line, "*/") {
+			return 0
+		}
+		if strings.HasPrefix(line, "/*") {
+			return n
+		}
+		if language == "Rust" {
+			return 0
+		}
+	}
+	return 0
+}
+
 func searchFunctionStart(lines []string, start int, language string) int {
+	docs := searchFunctionDocs{lines: lines, language: language}
+	return docs.functionStart(start)
+}
+
+func (d *searchFunctionDocs) functionStart(start int) int {
+	lines, language := d.lines, d.language
 	for start > 1 {
 		line := strings.TrimSpace(lines[start-2])
-		// An outer attribute sits between Rust documentation and its
-		// declaration. A private member in JS or TS is never a hash comment.
+		if language == "Rust" && strings.HasPrefix(line, "//!") {
+			return start
+		}
+		if language == "Rust" && strings.Contains(line, "]") && !strings.HasPrefix(line, "//") {
+			if attr := searchRustAttributeStart(lines, start-1); attr > 0 {
+				start = attr
+				continue
+			}
+		}
+		// A private member in JS or TS is never a hash comment.
 		if strings.HasPrefix(line, "#") {
 			switch language {
-			case "Rust":
-				if !strings.HasPrefix(line, "#[") || !strings.HasSuffix(line, "]") {
-					return start
-				}
-				start--
-				continue
-			case "JavaScript", "TypeScript":
+			case "Rust", "JavaScript", "TypeScript":
 				return start
 			}
 		}
@@ -4630,18 +4774,9 @@ func searchFunctionStart(lines []string, start int, language string) int {
 		// them only between adjacent delimiters, never across a previous
 		// block or a trailing comment on another declaration.
 		if strings.HasSuffix(line, "*/") && !strings.HasPrefix(line, "//") {
-			open := start - 1
-			// A literal /* inside a non-nesting block is prose. Only a
-			// standalone opening delimiter can begin attached documentation.
-			for !strings.HasPrefix(line, "/*") {
-				open--
-				if open == 0 {
-					return start
-				}
-				line = strings.TrimSpace(lines[open-1])
-				if strings.Contains(line, "*/") {
-					return start
-				}
+			open := d.blockStart(start - 1)
+			if open == 0 {
+				return start
 			}
 			start = open
 			continue
@@ -4668,7 +4803,7 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 	var nameSignals []string
 	wholeFunction := false
 	if symbol.ID != "" {
-		if q.namesDeclaration(&symbol) {
+		if q.declarationLookup || q.namesDeclaration(&symbol) {
 			// Extra spellings in one body must not break a tie between
 			// identically named declarations.
 			q.inflections = searchInflections{}
@@ -8118,6 +8253,9 @@ type searchNameWord struct {
 // fraction of documents it rules out. A specific word is more informative
 // than a ubiquitous one, but never outweighs two ordinary words.
 func searchNameWords(q searchQuery, df map[string]int, documents int) []searchNameWord {
+	if q.declarationLookup {
+		return nil
+	}
 	words := make([]searchNameWord, 0, len(q.terms))
 	for _, term := range q.terms {
 		if n := df[term]; q.words[term] && n > 0 {

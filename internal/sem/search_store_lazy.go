@@ -279,8 +279,8 @@ func (g *lazySearchGraph) testNameRelations(sources map[string]bool) []RelationR
 		return nil
 	}
 	const query = "SELECT " + searchStoreRelationColumns + ` FROM relations
-		WHERE from_id IN (SELECT key FROM json_each(?1)) AND target_kind = 'symbol'
-		AND (type = 'TESTS' OR (type IN ('CALLS','ASYNC_CALLS')
+		WHERE from_id IN (SELECT key FROM json_each(?1))
+		AND (type = 'TESTS' OR (target_kind = 'symbol' AND type IN ('CALLS','ASYNC_CALLS')
 			AND from_id IN (SELECT key FROM json_each(?1) WHERE value)))`
 	var rows []RelationRecord
 	g.err = scanSearchStoreRows(g.ctx, g.store.db, query, func(scan rowScanner) error {

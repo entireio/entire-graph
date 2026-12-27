@@ -3,6 +3,7 @@ package sem
 import (
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -89,10 +90,39 @@ func TestSearchExactSymbolKeepsDeclaration(t *testing.T) {
 	}
 }
 
+func TestSearchExactSymbolOtherDocument(t *testing.T) {
+	// A third document changes the average length used by BM25. The
+	// preferred declaration on main changes when the long body is present.
+	files := map[string]string{
+		"alpha/item.go": "package alpha\n\nfunc Polish() string { return \"sparrow\" }\n",
+		"bravo/item.go": "package bravo\n\nfunc Polish() string {\n    var counter int\n" + strings.Repeat("    counter++\n", 13) + "    return \"polish\"\n}\n",
+	}
+	for _, tc := range []struct{ name, text, want string }{
+		{"pair", "", "alpha"}, {"literal", "polish", "bravo"}, {"plural", "polishes", "alpha"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.text != "" {
+				files["charlie/item.go"] = "package charlie\n\nfunc Finish() string {\n    var counter int\n" +
+					strings.Repeat("    counter = counter + len(\"copper\")\n", 46) + "    return \"" + tc.text + "\"\n}\n"
+			}
+			checkScoringModes(t, files, "Polish", func(t *testing.T, hits []SearchResult) {
+				first := hits[0]
+				want := "local/sample:Go:" + tc.want + "/item.go:function:Polish"
+				if first.SymbolID != want || first.SymbolStartLine != 3 || !containsString(first.Signals, "exact-symbol") {
+					t.Errorf("first = %s at %d %v, want %s at 3", first.SymbolID, first.SymbolStartLine, first.Signals, want)
+				}
+			})
+		})
+	}
+}
+
 func TestSearchAttachedDocumentation(t *testing.T) {
 	for _, tc := range []struct{ path, source, name string }{
 		{"units.rs", "/// marigold\n/// apricot\n#[inline]\npub fn polish() -> &'static str { \"saffron\" }\n", "polish"},
+		{"units.rs", "/// marigold\n/// apricot\n#[inline] // cold path\npub fn polish() -> &'static str { \"saffron\" }\n", "polish"},
+		{"units.rs", "/// marigold\n/// apricot\n#[cfg_attr(\n    feature = \"frost\",\n    inline\n)]\npub fn polish() -> &'static str { \"saffron\" }\n", "polish"},
 		{"units.go", "package sampler\n/* marigold\nline with /* slash star\napricot\n*/\nfunc Polish() string {return \"saffron\"}\n", "Polish"},
+		{"units.go", "package sampler\n/* marigold\nAn example begins here\n/* literal\napricot\n*/\nfunc Polish() string {return \"saffron\"}\n", "Polish"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			repo := t.TempDir()
@@ -105,6 +135,43 @@ func TestSearchAttachedDocumentation(t *testing.T) {
 				t.Errorf("missing documentation or body on %s: got %s %v", tc.name, first.SymbolID, first.Signals)
 			}
 		})
+	}
+}
+
+func TestSearchDocumentationBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		language, prefix string
+		want             int
+	}{
+		{"Rust", "/// first\n#[doc = \"a ] // b\"]\n#[inline] // ]\n", 1},
+		{"Rust", "/// first\n#[inline] #[cold]\n", 1},
+		{"Rust", "/// first\n#[inline] #[cold] // both\n", 1},
+		{"Rust", "/// first\n#[cfg_attr(\n    feature = \"[\", // ]\n    inline\n)] /* note */\n", 1},
+		{"Rust", "/// detached\n\n#[inline]\n", 3},
+		{"Rust", "/// detached\n#[inline]\nfn earlier() {} // ]\n", 4},
+		{"Rust", "/// detached\n#[inline] fn earlier() {}\n", 3},
+		{"Rust", "/// detached\n#[inline] fn earlier() {} #[cold]\n", 3},
+		{"Rust", "/// detached\n#![allow(unused)]\n", 3},
+		{"Rust", "/// detached\n#[foo([1, 2])\n", 3},
+		{"Rust", "//! module docs\n/// function docs\n", 2},
+		{"Rust", "/*! module docs */\n", 2},
+		{"Rust", "/** outer\n/* inner */\n*/\n", 1},
+		{"Go", "/* earlier */\nvar n int\n/* attached\n/* example\n*/\n", 3},
+		{"Go", "/* earlier */\nvar n int /* trailing */\n", 3},
+		{"Go", "/* earlier */ var n int /* trailing */\n", 2},
+		{"Go", "var banner = `\n/* raw\n`\n/* docs */\n", 4},
+		{"Go", "var banner = `\n*/\n`\n/* docs */\n", 4},
+		{"Go", "var banner = `\n*/\n/* fake\n`\n/* docs\n/* literal\n*/\n", 5},
+		{"Go", "var banner = `\n*/\n` /* trailing */\n", 4},
+		{"Go", "/* earlier */ var n int // */\n", 2},
+		{"Go", "/* docs */\nfunc earlier() {}\n/* more docs */\n", 3},
+		{"Go", "var n int /* trailing\n/* literal\n*/\n", 4},
+		{"Go", "/* detached */\n\n", 3},
+	} {
+		lines := strings.Split(tc.prefix+"declaration", "\n")
+		if got := searchFunctionStart(lines, len(lines), tc.language); got != tc.want {
+			t.Errorf("%s prefix %q: got start %d, want %d", tc.language, tc.prefix, got, tc.want)
+		}
 	}
 }
 
@@ -389,6 +456,7 @@ func TestSearchCoveringNameUsesResolvedTargets(t *testing.T) {
 		{ID: "other", Name: "Almond", FilePath: "units.go", Kind: "function"},
 		{ID: "known", Name: "Blend", FilePath: "units.go", Kind: "function"},
 		{ID: "decoy", Name: "Peel", FilePath: "units.go", Kind: "function"},
+		{ID: "async", Name: "should_foamy_almond", FilePath: "src/tests/mod.rs", Kind: "function"},
 	}
 	index, err := indexSearchSymbols(t.Context(), symbols, nil)
 	if err != nil {
@@ -398,7 +466,7 @@ func TestSearchCoveringNameUsesResolvedTargets(t *testing.T) {
 	for i, s := range symbols {
 		candidates[i].result = SearchResult{SymbolID: s.ID, SymbolName: s.Name, Kind: s.Kind, FilePath: s.FilePath}
 		candidates[i].termCounts = map[string]int{"zest": 1}
-		if i < 3 {
+		if i < 3 || s.ID == "async" {
 			candidates[i].result.Signals = []string{"symbol-name"}
 		}
 	}
@@ -410,6 +478,8 @@ func TestSearchCoveringNameUsesResolvedTargets(t *testing.T) {
 	marker := edge("test", "TESTS", "exact", "decoy")
 	marker.TargetKind = "file"
 	marker.Evidence = []Evidence{{Kind: TestScopeEvidenceKind}}
+	asyncMarker := support
+	asyncMarker.FromID, asyncMarker.TargetKind = "async", "file"
 	edges := []RelationRecord{
 		support, marker,
 		edge("test", "CALLS", "package", "known"),
@@ -423,6 +493,8 @@ func TestSearchCoveringNameUsesResolvedTargets(t *testing.T) {
 		edge("test", "CALLS", "exact", "helper"),
 		edge("helper", "CALLS", "exact", "decoy"),
 		edge("other", "CALLS", "exact", "decoy"),
+		edge("async", "ASYNC_CALLS", "exact", "decoy"),
+		asyncMarker, // Even when the support marker follows the call.
 	}
 	got := addSearchTestNames(candidates, q, edges, index, nil, nil, SearchOptions{})
 	for _, c := range got {
@@ -490,6 +562,42 @@ func TestRaisinPudding(t *testing.T) { if Trim() < 1 { t.Fail() } }
 				}
 				if found != (query == "raisin pudding") {
 					t.Errorf("test evidence for %q = %t", query, found)
+				}
+			})
+		})
+	}
+}
+
+func TestSearchExplicitSupportIsNotATest(t *testing.T) {
+	files := map[string]string{
+		"Cargo.toml":       "[package]\nname=\"sampler\"\nversion=\"0.1.0\"\nedition=\"2021\"\n",
+		"src/lib.rs":       "pub fn polish() -> i32 { 1 }\npub fn trim() -> i32 { 3 }\n#[cfg(test)]\nmod tests;\n",
+		"src/tests/mod.rs": "#![cfg(test)]\nuse crate::{polish, trim};\nfn should_foam_almond() -> i32 { polish() }\n#[test]\nfn raisin_pudding() { assert_eq!(trim(), 3); }\n",
+	}
+	for _, query := range []string{"foam almond", "raisin", "raisin pudding", "raisin_pudding"} {
+		t.Run(query, func(t *testing.T) {
+			checkScoringModes(t, files, query, func(t *testing.T, hits []SearchResult) {
+				if query == "raisin_pudding" {
+					// Main surfaces the production callee before its test.
+					if hits[0].SymbolID != "local/sample:Rust:src/lib.rs:function:trim" || !containsString(hits[0].Signals, "graph:calls") ||
+						len(hits) < 2 || hits[1].SymbolName != query || !containsString(hits[1].Signals, "exact-symbol") {
+						t.Errorf("changed direct lookup for %q: %v", query, hits)
+					}
+				}
+				var real bool
+				for _, hit := range hits {
+					if hit.SymbolName == "polish" && containsString(hit.Signals, "all-query-terms") {
+						t.Errorf("support code supplied all terms to %s", hit.SymbolID)
+					}
+					if containsString(hit.Signals, "test-name") {
+						if hit.SymbolName != "trim" {
+							t.Errorf("support code credited %s", hit.SymbolID)
+						}
+						real = true
+					}
+				}
+				if real != (query == "raisin" || query == "raisin pudding") {
+					t.Errorf("covering test evidence for %q = %t", query, real)
 				}
 			})
 		})
@@ -626,6 +734,32 @@ func TestSearchInflectionFileCounts(t *testing.T) {
 	}
 }
 
+func TestSearchWrittenWordFrequencies(t *testing.T) {
+	for _, tc := range []struct {
+		word, text string
+		want       bool
+	}{
+		{"item", "itemized", false}, {"item", "items", true},
+		{"café", "caféteria", false}, {"cafe", "café", true},
+		{"story", "history", false}, {"story", "history readStory", true},
+		{"story", "storyboard stories", true}, {"stories", "storiesbook", false},
+	} {
+		q := buildSearchQuery(tc.word)
+		matcher := newSearchQueryTermMatcher(q)
+		hits := matcher.matchFile("unit.go", tc.text, true)
+		counts, _ := searchTermCounts(tc.text, q)
+		i := slices.Index(q.terms, tc.word)
+		if i < 0 || hits[i] != tc.want || hits[i] != (counts[tc.word] > 0) {
+			t.Errorf("%q in %q: hits %v, terms %v, counts %v, want %t", tc.word, tc.text, hits, q.terms, counts, tc.want)
+		}
+	}
+	q := buildSearchQuery("harbor story")
+	hits := newSearchQueryTermMatcher(q).matchFile("storyboard.go", "storyboard.go", false)
+	if i := slices.Index(q.terms, "story"); i < 0 || !hits[i] {
+		t.Errorf("lost literal path evidence: %v", hits)
+	}
+}
+
 func TestSearchCodeInflectionsRespectProse(t *testing.T) {
 	paths := []string{"guide.md", "units.go", "notes.rst"}
 	files := map[string]string{"guide.md": "story", "units.go": "// story", "notes.rst": "stories"}
@@ -657,17 +791,25 @@ func TestSearchCodeInflectionsRespectProse(t *testing.T) {
 }
 
 func TestSearchInflectionPresence(t *testing.T) {
+	for _, word := range []string{"stories", "story"} {
+		t.Run(word, func(t *testing.T) { checkSearchWordPresence(t, word) })
+	}
+}
+
+func checkSearchWordPresence(t *testing.T, word string) {
+	t.Helper()
 	var absentScore float64
 	for _, tc := range []struct {
 		word string
 		want int
 	}{
-		{"casebook", 0}, {"storyboard", 0}, {"story", 1}, {"stories", 1},
+		{"casebook", 0}, {"storyboard", 0}, {"storiesbook", 0}, {"backstory", 0},
+		{"story", 1}, {"stories", 1}, {"readStory", 1}, {"storyboard stories", 1},
 	} {
 		repo := t.TempDir()
 		write(t, repo, "unit.go", "package sampler\n// "+tc.word+"\nfunc HarborWatch() {}\n")
 		var df map[string]int
-		response, err := SearchRepository(t.Context(), repo, "test", "harbor stories", SearchOptions{
+		response, err := SearchRepository(t.Context(), repo, "test", "harbor "+word, SearchOptions{
 			Worktree: true, Profile: ProfileFull, IndexAllFiles: true, TopK: 10, DisableCache: true,
 			idfObserver: func(got map[string]int, _ int, _ bool) { df = got },
 		})
@@ -678,8 +820,8 @@ func TestSearchInflectionPresence(t *testing.T) {
 			t.Fatalf("lost HarborWatch with %q, frequencies %v", tc.word, df)
 		}
 		hit := response.Results[0]
-		if df["stories"] != tc.want {
-			t.Errorf("stories in %q has frequency %d, want %d", tc.word, df["stories"], tc.want)
+		if df[word] != tc.want {
+			t.Errorf("%s in %q has frequency %d, want %d", word, tc.word, df[word], tc.want)
 		}
 		if tc.want == 1 && !containsString(hit.Signals, "all-query-terms") {
 			t.Errorf("incomplete evidence for %q: %v", tc.word, hit.Signals)
