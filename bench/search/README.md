@@ -35,13 +35,17 @@ sample. Each fetched HEAD must match its pin.
   acronyms and separators, remove the leading test marker and every occurrence
   of the target name, then search the remaining words. For example,
   `TestReadHTTPBodyHandlesEOF` calling `ReadHTTPBody` yields `handles eof`.
-  Skip empty descriptions, name-only or ambiguous links and conflicting
-  answers. Deduplicate identical queries and take up to 50 in ascending
-  SHA-256 order of the query text.
+  Skip empty descriptions. If tests produce the same description, keep it
+  only when every matching link identifies the same target. A name-only
+  or ambiguous link, an unresolved overload or conflicting answers exclude
+  that description. Take up to 50 distinct queries in ascending SHA-256
+  order of the query text.
 * **Commit subject.** Consider up to 128 non-merge commits reachable from
-  the pin in Git log order. Take the first 50 eligible subjects. Compare each
-  commit to its parent with Graph's semantic diff and search the tree of
-  **that commit**. Check the changed declarations against the syntax-only
+  the pin in Git log order. Merges count toward fetch depth, so deepen the
+  temporary clone if the shallow boundary falls inside that window. Take
+  the first 50 eligible subjects. Compare each commit to its parent with
+  Graph's semantic diff and search the tree of **that commit**.
+  Check the changed declarations against the syntax-only
   symbol stream at that revision, including unchanged overloads. Every
   distinct changed function or method still present, including additions
   and test functions, is an answer. Skip roots, empty subjects and changes

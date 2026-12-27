@@ -198,6 +198,7 @@ def test_cases(records, corpus, excluded=frozenset()):
     tests, functions = {}, {}
     declarations = defaultdict(list)
     calls = defaultdict(set)
+    uncertain = set()
     for record in checked_records(records, corpus.pin, "full", corpus.name):
         kind = record["record_type"]
         if kind == "symbol" and record["language"] == corpus.language and record["kind"] in FUNCTIONS:
@@ -210,10 +211,13 @@ def test_cases(records, corpus, excluded=frozenset()):
                 declarations[site].append(signature)
                 functions[record["id"]] = (name, site, signature)
         elif (kind == "relation" and record["type"] in {"CALLS", "ASYNC_CALLS"}
-              and record["from_id"] in tests and record["to_id"] in functions
-              and record.get("resolution") in {"exact", "package", "import_resolved", "type_inferred"}
-              and record.get("provenance") != "AMBIGUOUS"):
-            calls[record["from_id"]].add(record["to_id"])
+              and record["from_id"] in tests and record["to_id"] in functions):
+            caller, callee = record["from_id"], record["to_id"]
+            if (record.get("resolution") in {"exact", "package", "import_resolved", "type_inferred"}
+                    and record.get("provenance") != "AMBIGUOUS"):
+                calls[caller].add(callee)
+            elif query := mask(tests[caller], functions[callee][0]):
+                uncertain.add(query)
 
     queries = defaultdict(set)
     for caller, callees in calls.items():
@@ -223,12 +227,18 @@ def test_cases(records, corpus, excluded=frozenset()):
             query = mask(tests[caller], name)
             if query is not None:
                 matches.append((query, site, signature))
-        if len(matches) == 1 and matches[0][0]:
-            query, site, signature = matches[0]
-            queries[query].update(targets_at(site, declarations[site], [signature]))
-    # Deduplicate equivalent tests and discard descriptions with conflicting answers.
+        if len(matches) != 1:
+            uncertain.update(query for query, _, _ in matches)
+            continue
+        query, site, signature = matches[0]
+        targets = targets_at(site, declarations[site], [signature])
+        if not targets:
+            uncertain.add(query)
+        elif query:
+            queries[query].update(targets)
+    # A known answer must not hide an uncertain one from another test.
     cases = (Case(corpus.pin, query, tuple(targets))
-             for query, targets in queries.items() if len(targets) == 1)
+             for query, targets in queries.items() if query not in uncertain and len(targets) == 1)
     return sorted((c for c in cases if not c.excluded(excluded)),
                   key=lambda c: hashlib.sha256(c.query.encode()).digest())[:SAMPLE]
 
@@ -274,12 +284,16 @@ def revision_symbols(repo, env, labels, commit):
                                        f"{repo.name} {commit}")
 
 
-def commit_cases(repo, env, labels, excluded):
+def commit_window(repo, env):
     history = run(repo, env, "git", "log", "-z", "--no-merges", f"--max-count={HISTORY}",
                   "--format=%H%x00%P%x00%s", "HEAD")
     fields = iter(history.removesuffix("\0").split("\0"))
+    return zip(fields, fields, fields, strict=True)
+
+
+def commit_cases(repo, env, labels, excluded):
     cases = []
-    for commit, parent, subject in zip(fields, fields, fields, strict=True):
+    for commit, parent, subject in commit_window(repo, env):
         subject = subject.strip()
         if not parent or not subject:
             continue
@@ -348,17 +362,35 @@ def evaluate(repo, env, graph, corpus, kind, cases):
     }
 
 
+def fetch_pin(repo, env, corpus):
+    protocol = "https" if corpus.source.startswith("https://") else "file"
+    depth = HISTORY + 1
+    shallow = repo / ".git" / "shallow"
+    previous = set()
+    while True:
+        run(repo, dict(env, GIT_ALLOW_PROTOCOL=protocol), "git", "fetch", "--quiet",
+            "--no-tags", "--no-recurse-submodules", f"--depth={depth}", corpus.source, corpus.pin)
+        run(repo, env, "git", "update-ref", "--no-deref", "HEAD", "FETCH_HEAD")
+        if run(repo, env, "git", "rev-parse", "HEAD").strip() != corpus.pin:
+            raise ValueError("clone is not at the requested pin")
+        # Fetch depth counts merges. Git log treats a shallow boundary as a root,
+        # even when it is a merge, so deepen until the entire window is clear.
+        if not shallow.exists():
+            return
+        boundary = set(shallow.read_text(encoding="ascii").splitlines())
+        if not any(commit in boundary for commit, _, _ in commit_window(repo, env)):
+            return
+        if boundary == previous:
+            raise ValueError("cannot fetch the complete commit window")
+        previous = boundary
+        depth *= 2
+
+
 def measure(corpus, graph, labels, scratch, excluded):
     repo = scratch / corpus.name
     env = environment(scratch)
-    protocol = "https" if corpus.source.startswith("https://") else "file"
-    # Equivalent to clone --revision --no-checkout, including on older Git.
     run(scratch, env, "git", "init", "--quiet", repo)
-    run(repo, dict(env, GIT_ALLOW_PROTOCOL=protocol), "git", "fetch", "--quiet",
-        "--no-tags", "--no-recurse-submodules", f"--depth={HISTORY + 1}", corpus.source, corpus.pin)
-    run(repo, env, "git", "update-ref", "--no-deref", "HEAD", "FETCH_HEAD")
-    if run(repo, env, "git", "rev-parse", "HEAD").strip() != corpus.pin:
-        raise ValueError("clone is not at the requested pin")
+    fetch_pin(repo, env, corpus)
 
     snapshot = scratch / "snapshot.ndjson"
     run(repo, env, labels, "snapshot", "--repo", ".", "--profile", "full",

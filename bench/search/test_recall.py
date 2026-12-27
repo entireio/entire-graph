@@ -124,6 +124,42 @@ class Labels(unittest.TestCase):
         answer["results"].append(dict(hit, symbol_start_line=2, signature=second["signature"]))
         self.assertEqual(recall.recall(case, answer), [1, 1])
 
+    def test_shared_query_requires_every_target_to_be_unambiguous(self):
+        def method(owner, name, signature, key):
+            return dict(symbol(name, owner + ".java"), language="Java", kind="method",
+                        id=key, qualified_name=owner + "." + name, signature=signature)
+
+        known = method("Box", "put", "void put(int n)", "put")
+        other = method("Queue", "set", "void set(int n)", "int")
+        overload = dict(other, id="string", signature="void set(String s)")
+        tests = [method("BoxTest", "putEmpty", "@Test void putEmpty()", "box"),
+                 method("QueueTest", "setEmpty", "@Test void setEmpty()", "queue"),
+                 method("BoxTest", "putFull", "@Test void putFull()", "control")]
+        link = call("box", "put", "type_inferred")
+        second = call("queue", "int", "type_inferred")
+        control = call("control", "put", "type_inferred")
+        target = recall.Target("Box.java", "method", 2, "Box.put")
+        empty = recall.Case(PIN, "empty", (target,))
+        full = recall.Case(PIN, "full", (target,))
+        self.assertEqual(cases(*tests, known, link, language="Java"), [empty])
+        duplicate = dict(tests[0], id="again")
+        self.assertEqual(cases(*tests, duplicate, known, link, dict(link, from_id="again"),
+                               language="Java"), [empty])
+
+        for reason, declarations, links in [
+            ("unresolved overload", [dict(other, signature=""), dict(overload, signature="")],
+             [second]),
+            ("ambiguous link", [other], [dict(second, provenance="AMBIGUOUS")]),
+            ("unresolved link", [other], [dict(second, resolution="none")]),
+            ("name only", [other], [dict(second, resolution="name_only")]),
+            ("two named overloads", [other, overload], [second, dict(second, to_id="string")]),
+            ("different known target", [other], [second]),
+        ]:
+            for order in ([link, *links], [*links, link]):
+                with self.subTest(reason=reason, known_first=order[0] == link):
+                    self.assertEqual(cases(*tests, known, *declarations, *order, control,
+                                           language="Java"), [full])
+
     def test_reject_incomplete_or_wrong_snapshot(self):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             recall.test_cases(iter([dict(commit=PIN, profile="full")]), LOCAL)
@@ -347,6 +383,40 @@ class LocalHistory(unittest.TestCase):
         self.assertEqual(len({r["cases_sha256"] for r in rows[1::2]}), 1)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.pin)
         self.assertFalse(list(self.scratch.glob("graph-recall-*")))
+
+    def test_merges_do_not_shorten_the_commit_window(self):
+        def revision(subject, *parents):
+            return self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                            "commit-tree", self.pin + "^{tree}", "-m", subject,
+                            *(arg for parent in parents for arg in ("-p", parent)))
+
+        # Two parallel merges put both eligible commits at the shallow boundary.
+        side = revision("Add a default", self.changed)
+        left = revision("Merge left", self.added, side)
+        right = revision("Merge right", side, self.added)
+        tip = revision("Combine merges", left, right)
+        self.git("update-ref", "refs/heads/merges", tip)
+        corpus = recall.Corpus("graph", "Go", self.source.as_uri(), tip)
+        with patch.object(recall, "HISTORY", 2):
+            _, row = recall.measure(corpus, self.graph, self.graph, self.scratch, frozenset())
+        self.assertEqual(row["queries"], 2)
+
+    def test_fetch_stops_at_a_complete_window_or_reports_missing_history(self):
+        def fetch(name, source, limit):
+            repo = self.scratch / name
+            recall.run(self.scratch, self.env, "git", "init", "--quiet", repo)
+            corpus = recall.Corpus(name, "Go", source.as_uri(), self.pin)
+            with patch.object(recall, "HISTORY", limit):
+                recall.fetch_pin(repo, self.env, corpus)
+            return repo
+
+        # The boundary is the parent, outside the one-commit window.
+        shallow = fetch("short", self.source, 1)
+        count = recall.run(shallow, self.env, "git", "rev-list", "--count", "HEAD")
+        self.assertEqual(count.strip(), "2")
+        # The same source cannot supply the parent for a longer window.
+        with self.assertRaisesRegex(ValueError, "complete commit window"):
+            fetch("long", shallow, 2)
 
     def test_failure_cleans_up_without_publishing_partial_results(self):
         fixture = recall.Corpus("empty", "Unused", self.source.as_uri(), self.pin)
