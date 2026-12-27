@@ -32,17 +32,19 @@ a surprising hit can be audited instead of trusted.
 
 For a descriptive query, each parsed function or method is one lexical
 document. Words can match in its name, attached comment and body even
-when only a short region fits in the result. For length normalization,
-search counts the context around the declaration and each matching
-line, counting overlapping lines once. Distant unrelated lines do not
-dilute a match. The displayed window favors distinct query words close
-together. Its size does not change the document's term counts or length.
+when only a short region fits in the result. Search counts occurrences
+throughout the function. For length normalization it uses the tightest
+passage containing the distinct words that matched, measured in tokens
+with nearby context. A distant repeat therefore need not enlarge the
+passage. The displayed window favors distinct query words close together.
+Its size does not change the document's term counts or length.
 
 A match in a name earns the same credit as a match in the signature,
 plus a bonus proportional to the share of distinct query words the name
-covers. Repeated and absent words do not dilute that share. When deciding
-whether a query is about a declaration, search also considers the indexed
-parts of compound identifiers.
+covers. A word found in fewer documents carries more weight, but one
+word never counts for as much as two. Repeated and absent words do not
+dilute that share. When deciding whether a query is about a declaration,
+search also considers the indexed parts of compound identifiers.
 
 A direct lookup by name keeps the usual scoring window and exact-name
 bonus. Extra comment lines, inflected spellings and covering test names
@@ -58,11 +60,14 @@ A selective index can omit the target, in which case there is no credit
 to transfer.
 
 Comment and body words use the same singular and plural forms as names.
-For example, `story` matches `stories` in either direction. A longer
-word like `storyboard` does not earn credit for `story`. The extra text
-windows searched by `--deep` use the same forms. Paths keep their
-existing matching rules. Prose documents keep their own word-family
-and heading scores in both search modes.
+For example, `story` matches `stories` in either direction. An alternate
+spelling earns partial credit once if the requested spelling is missing.
+If both occur, only the requested spelling counts toward frequency.
+A longer word like `storyboard` does not earn credit for `story`. The
+extra text windows searched by `--deep` use the same rules for scoring
+and choosing the focus line. Paths keep their existing matching rules.
+Prose documents keep their own word-family and heading scores in both
+search modes.
 
 Generated files carry the `generated-prior` signal and are placed in the
 `docs-and-fixtures` section rather than the primary ranking, unless the query

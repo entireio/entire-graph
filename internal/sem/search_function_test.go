@@ -784,3 +784,233 @@ func TestSearchMethodDocumentInsideContainer(t *testing.T) {
 		}
 	}
 }
+
+// The singular can be both an inferred query stem and a spelling of the
+// written plural. Neither route is a second, independent piece of evidence.
+func TestSearchInflectionCredit(t *testing.T) {
+	for _, tc := range []struct{ word, alternate string }{
+		{"lanterns", "lantern"}, // also a generated stem
+		{"lantern", "lanterns"},
+		{"poppies", "poppy"}, // not a generated stem
+	} {
+		for _, deep := range []bool{false, true} {
+			mode := "body"
+			if deep {
+				mode = "sparse"
+			}
+			t.Run(tc.word+"/"+mode, func(t *testing.T) {
+				query := tc.word + " meadow"
+				q := buildSearchQuery(query)
+				if deep {
+					q = buildSparseSearchQuery(query)
+				}
+				df := map[string]int{tc.word: 1, tc.alternate: 1, "meadow": 1}
+				score := func(a, b string) float64 {
+					t.Helper()
+					lines := []string{"// meadow " + a + " " + b}
+					opts := SearchOptions{MaxRegionLines: 1, MaxSnippetLines: 1}
+					if deep {
+						c, n, size := sparseCandidatesForFile(q, "sample.go", "Go", lines, opts)
+						if len(c) != 1 {
+							t.Fatalf("missing sparse match for %v", lines)
+						}
+						scoreSparseCandidates(c, q, df, n, size)
+						return c[0].score
+					}
+					c, ok := makeSearchDocument(q, "sample.go", "Go", lines, 1, 1, SymbolRecord{}, opts, nil)
+					if !ok {
+						t.Fatalf("missing match for %v", lines)
+					}
+					hits := []searchCandidate{c}
+					scoreSearchCandidates(hits, q, df, 1)
+					if a != "oak" && !searchResultHasSignal(hits[0].result, "all-query-terms") {
+						t.Errorf("incomplete match for %v", lines)
+					}
+					return hits[0].score
+				}
+				twice, literal := score(tc.word, tc.word), score(tc.word, "oak")
+				mixed := score(tc.word, tc.alternate)
+				alternate, repeated := score(tc.alternate, "oak"), score(tc.alternate, tc.alternate)
+				miss := score("oak", "ash")
+				if !(twice > literal && literal == mixed && mixed > alternate && alternate == repeated && repeated > miss) {
+					t.Errorf("scores: two literals %g, literal %g, mixed %g, alternate %g, repeated alternate %g, absent %g",
+						twice, literal, mixed, alternate, repeated, miss)
+				}
+			})
+		}
+	}
+}
+
+func TestSearchLiteralBeforeInflection(t *testing.T) {
+	checkScoringModes(t, map[string]string{
+		"one.go": "package sample\n// lantern lantern lantern meadow\nfunc Polish() {}\n",
+		"two.go": "package sample\n// lanterns meadow\nfunc Ignite() {}\n",
+	}, "lanterns meadow", func(t *testing.T, hits []SearchResult) {
+		if hits[0].SymbolName != "Ignite" {
+			t.Errorf("wanted the literal comment first, got %s", hits[0].SymbolName)
+		}
+		for _, hit := range hits {
+			if hit.SymbolName == "Polish" && searchResultHasSignal(hit, "body") {
+				return
+			}
+		}
+		t.Error("lost inflection-only evidence")
+	})
+}
+
+// Both names cover one word and both documents cover the whole query.
+// Swapping only the file frequencies should swap the more informative name.
+func TestSearchNameCoverageDistinguishesSpecificWords(t *testing.T) {
+	for _, deep := range []bool{false, true} {
+		query := "wicker basket handle"
+		q := buildSearchQuery(query)
+		if deep {
+			q = buildSparseSearchQuery(query)
+		}
+		for _, rare := range []string{"wicker", "basket", ""} {
+			df := map[string]int{"wicker": 6, "basket": 6, "handle": 6}
+			if rare != "" {
+				df[rare] = 1
+			}
+			var candidates []searchCandidate
+			for _, name := range []string{"Wicker", "Basket"} {
+				r := SearchResult{SymbolName: name, SymbolID: name, Kind: "function"}
+				c := searchCandidate{result: r, termCounts: map[string]int{"wicker": 1, "basket": 1, "handle": 1}, docLength: 3}
+				if !deep {
+					c.baseScore, c.result.Signals = symbolSearchScore(q, SymbolRecord{Name: name, Kind: r.Kind})
+				}
+				candidates = append(candidates, c)
+			}
+			if deep {
+				scoreSparseCandidates(candidates, q, df, 6, 18)
+			} else {
+				scoreSearchCandidates(candidates, q, df, 6)
+			}
+			wicker, basket := candidates[0].score, candidates[1].score
+			if rare == "wicker" && wicker <= basket || rare == "basket" && basket <= wicker || rare == "" && wicker != basket {
+				t.Errorf("deep=%t, rare word %q: Wicker %g, Basket %g", deep, rare, wicker, basket)
+			}
+		}
+	}
+}
+
+func TestSearchRepeatedEvidenceOutsidePassage(t *testing.T) {
+	df := map[string]int{"coral": 1, "reef": 1, "diver": 1}
+	q := buildSearchQuery("coral reef diver").withCorpusPresence(df)
+	gap := strings.Repeat("step()\n", 40)
+	var candidates []searchCandidate
+	for _, extra := range []string{"step", "coral", "reef"} {
+		// Replace a word without changing the size of the function. A
+		// repeated hit must not make the original passage less relevant.
+		lines := strings.Split("func Gather() {\n"+gap+extra+"()\n"+gap+"coral()\nreef()\ndiver()\n"+gap+"}", "\n")
+		symbol := SymbolRecord{ID: "unit", Name: "Gather", Kind: "function", StartLine: 1, EndLine: len(lines)}
+		c, ok := makeSearchDocument(q, "sample.go", "Go", lines, 1, len(lines), symbol,
+			SearchOptions{MaxRegionLines: 12, MaxSnippetLines: 3}, nil)
+		if !ok || c.result.Snippet != "coral()\nreef()\ndiver()" {
+			t.Fatalf("missing passage for %s: %q", extra, c.result.Snippet)
+		}
+		candidates = append(candidates, c)
+	}
+	scoreSearchCandidates(candidates, q, df, 1)
+	for _, c := range candidates[1:] {
+		if c.score <= candidates[0].score {
+			t.Errorf("extra hit lowered score from %g to %g (length %d to %d)", candidates[0].score, c.score, candidates[0].docLength, c.docLength)
+		}
+	}
+}
+
+func TestSearchInflectionIsNotExactCode(t *testing.T) {
+	q := buildSearchQuery("LANTERNS")
+	for _, text := range []string{"lantern", "lanterns"} {
+		c, ok := makeSearchCandidate(q, "sample.go", "Go", []string{"// " + text}, 1, 1, SymbolRecord{}, 1)
+		if !ok {
+			t.Fatalf("missing match for %s", text)
+		}
+		hits := []searchCandidate{c}
+		scoreSearchCandidates(hits, q, map[string]int{"lanterns": 1, "lantern": 1}, 1)
+		if got := searchResultHasSignal(hits[0].result, "exact-code-token"); got != (text == "lanterns") {
+			t.Errorf("exact-code-token for %s: %t", text, got)
+		}
+	}
+}
+
+func TestSearchInflectionBeforeLiteralPassage(t *testing.T) {
+	// The first context is much denser than the second. All documents
+	// contain the same literal match at the end.
+	q := buildSearchQuery("lanterns")
+	gap := strings.Repeat("step()\n", 20)
+	var candidates []searchCandidate
+	for _, word := range []string{"other", "lantern", "lanterns"} {
+		lines := strings.Split("func Carry() {\n// "+word+" "+strings.Repeat("filler ", 90)+"\n"+gap+"lanterns()\n}", "\n")
+		symbol := SymbolRecord{ID: "unit", Name: "Carry", Kind: "function", StartLine: 1, EndLine: len(lines)}
+		c, ok := makeSearchCandidate(q, "sample.go", "Go", lines, 1, len(lines), symbol, 3)
+		if !ok || !strings.Contains(c.result.Snippet, "lanterns()") {
+			t.Fatalf("lost the later passage for %s: %q", word, c.result.Snippet)
+		}
+		candidates = append(candidates, c)
+	}
+	scoreSearchCandidates(candidates, q, map[string]int{"lanterns": 1, "lantern": 1}, 1)
+	base, mixed, repeated := candidates[0].score, candidates[1].score, candidates[2].score
+	if base != mixed || repeated <= base {
+		t.Errorf("literal %g, with distant alternate %g, with distant literal %g", base, mixed, repeated)
+	}
+}
+
+func TestSearchSparseFocusKeepsLiteralSymbol(t *testing.T) {
+	q := buildSparseSearchQuery("lanterns meadow")
+	for _, order := range [][]string{{"Polish", "Ignite"}, {"Ignite", "Polish"}} {
+		var lines []string
+		var symbols []SymbolRecord
+		for i, name := range order {
+			body := "lanterns meadow"
+			if name == "Polish" {
+				body = "lantern lantern lantern meadow"
+			}
+			lines = append(lines, "func "+name+"() string { return \""+body+"\" }")
+			symbols = append(symbols, SymbolRecord{ID: name, Name: name, Kind: "function", StartLine: i + 1, EndLine: i + 1})
+		}
+		hits, _, _ := sparseCandidatesForFile(q, "sample.go", "Go", lines, SearchOptions{MaxRegionLines: 2, MaxSnippetLines: 1})
+		if len(hits) != 1 {
+			t.Fatalf("expected one sparse window, got %d", len(hits))
+		}
+		attachSparseCandidateSymbols(hits, map[string][]SymbolRecord{"sample.go": symbols})
+		r := hits[0].result
+		if r.SymbolID != "Ignite" || r.FocusLine != r.SymbolStartLine {
+			t.Errorf("order %v attached window to %q at line %d", order, r.SymbolID, r.FocusLine)
+		}
+	}
+}
+
+func TestSearchSplitContainerEvidence(t *testing.T) {
+	// The chosen method displays its last passage. An earlier class
+	// window would expand to the same method at its focus line.
+	member := searchCandidate{
+		result: SearchResult{FilePath: "sample.ts", Kind: "method", SymbolID: "pack", SymbolStartLine: 4, SymbolEndLine: 105,
+			StartLine: 26, EndLine: 105, FocusLine: 104},
+		termCounts: map[string]int{"velvet": 1, "curtain": 1},
+		inflected:  searchInflectionHits{"curtain": 1},
+	}
+	for _, tc := range []struct {
+		name   string
+		focus  int
+		signal string
+		word   string
+		want   bool
+	}{
+		{"member body", 5, "body", "velvet", true},
+		{"outside the method", 2, "body", "velvet", false},
+		{"independent word", 5, "body", "silk", false},
+		{"independent spelling", 5, "body", "curtain", false},
+		{"class name", 5, "symbol-name", "velvet", false},
+		{"class signature", 5, "signature", "velvet", false},
+	} {
+		container := searchCandidate{
+			result: SearchResult{FilePath: "sample.ts", Kind: "class", SymbolID: "cabin", SymbolStartLine: 1, SymbolEndLine: 120,
+				StartLine: 1, EndLine: 12, FocusLine: tc.focus, Signals: appendUnique([]string{"body"}, tc.signal)},
+			termCounts: map[string]int{tc.word: 1},
+		}
+		if got := overlapsSelected(container, []searchCandidate{member}); got != tc.want {
+			t.Errorf("%s: overlap = %t, want %t", tc.name, got, tc.want)
+		}
+	}
+}

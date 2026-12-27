@@ -1036,6 +1036,7 @@ type searchCandidate struct {
 	result            SearchResult
 	aliases           []string
 	termCounts        map[string]int
+	inflected         searchInflectionHits
 	docLength         int
 	baseScore         float64
 	score             float64
@@ -4311,7 +4312,8 @@ func sparseCandidatesForFile(
 	var out []searchCandidate
 	for start := 1; start <= len(lines); start += stride {
 		end := minInt(len(lines), start+chunkLines-1)
-		counts, length := sparseSearchTermCounts(strings.Join(lines[start-1:end], "\n"), sparseQuery)
+		var inflected searchInflectionHits
+		counts, length := countSparseSearchTerms(strings.Join(lines[start-1:end], "\n"), sparseQuery, &inflected)
 		for term, n := range pathCounts {
 			counts[term] += n
 		}
@@ -4338,6 +4340,7 @@ func sparseCandidatesForFile(
 					Snippet:          "",
 				},
 				termCounts: counts,
+				inflected:  inflected,
 				docLength:  length,
 			})
 		}
@@ -4350,12 +4353,19 @@ func sparseCandidatesForFile(
 
 func sparseSearchFocusLine(q searchQuery, lines []string, start, end int) int {
 	bestLine := start
-	bestMatches := -1
+	bestMatches := 0.0
+	var inflected searchInflectionHits
 	for line := start; line <= end; line++ {
-		counts, _ := sparseSearchTermCounts(lines[line-1], q)
-		matches := 0
-		for _, count := range counts {
-			matches += count
+		clear(inflected)
+		counts, _ := countSparseSearchTerms(lines[line-1], q, &inflected)
+		if len(counts) == 0 {
+			continue
+		}
+		// This line also determines the symbol identity of the window.
+		matches := 0.0
+		for _, term := range q.terms {
+			n, credit := searchTermCredit(counts[term], inflected[term])
+			matches += float64(n) * credit
 		}
 		if matches > bestMatches {
 			bestLine = line
@@ -4506,7 +4516,7 @@ func scoreSparseCandidates(
 		return
 	}
 	averageLength := float64(maxInt(1, documentLength)) / float64(documentCount)
-	nameQuery := searchNameQuery(q, documentFrequency)
+	nameWords := searchNameWords(q, documentFrequency, documentCount)
 	for i := range candidates {
 		candidate := &candidates[i]
 		candidate.score += searchPathPrior(q, candidate.result.FilePath)
@@ -4525,17 +4535,17 @@ func scoreSparseCandidates(
 			})
 			candidate.score += nameScore
 			candidate.result.Signals = appendUnique(candidate.result.Signals, nameSignals...)
-			candidate.score -= partialSearchNameDiscount(candidate.result, nameQuery)
+			candidate.score -= partialSearchNameDiscount(candidate.result, q, nameWords)
 		}
 		for _, term := range q.terms {
-			frequency := candidate.termCounts[term]
+			frequency, credit := searchTermCredit(candidate.termCounts[term], candidate.inflected[term])
 			if frequency == 0 {
 				continue
 			}
 			df := documentFrequency[term]
 			inverse := math.Log(1 + (float64(documentCount-df)+0.5)/(float64(df)+0.5))
 			denominator := float64(frequency) + 1.2*(0.25+0.75*float64(maxInt(1, candidate.docLength))/averageLength)
-			candidate.score += q.weights[term] * inverse * (float64(frequency) * 2.2 / denominator)
+			candidate.score += credit * q.weights[term] * inverse * (float64(frequency) * 2.2 / denominator)
 		}
 	}
 }
@@ -4676,6 +4686,7 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 		return searchCandidate{}, false
 	}
 	var counts map[string]int
+	var inflected searchInflectionHits
 	var length, first, last int
 	if wholeFunction && end > start {
 		width := end - start + 1
@@ -4685,9 +4696,10 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 		if options.MaxSnippetLines > 0 {
 			width = minInt(width, options.MaxSnippetLines)
 		}
-		counts, length, first, last = searchFunctionTerms(q, lines, start, end, symbol.StartLine, width)
+		counts, length, first, last = searchFunctionTerms(q, lines, start, end, symbol.StartLine, width, &inflected)
 	} else {
-		counts, length = searchTermCounts(regionText, q)
+		counts = make(map[string]int)
+		length = addSearchTermCounts(counts, regionText, q, &inflected)
 		first, last = start, end
 	}
 	if bodyRequired && len(counts) == 0 {
@@ -4738,6 +4750,7 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 			Snippet:          snippet,
 		},
 		termCounts: counts,
+		inflected:  inflected,
 		docLength:  length,
 		baseScore:  pathScore + nameScore + searchPathPrior(q, filePath),
 		aliases:    append([]string(nil), symbol.Aliases...),
@@ -4808,19 +4821,26 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 	if len(candidates) == 0 {
 		return
 	}
-	nameQuery := searchNameQuery(q, fileDF)
+	nameWords := searchNameWords(q, fileDF, fileCount)
 	averageLength := 0.0
 	for _, candidate := range candidates {
 		averageLength += float64(maxInt(1, candidate.docLength))
 	}
 	averageLength /= float64(len(candidates))
-	queryWeight := 0.0
+	var queryWeight, bodyWeight float64
 	idf := make(map[string]float64, len(q.terms))
 	presentTerms := make([]string, 0, len(q.terms))
+	bodyTerms := make([]string, 0, len(q.terms))
 	for _, term := range q.terms {
 		df := fileDF[term]
 		weight := math.Log(1+(float64(fileCount-df)+0.5)/(float64(df)+0.5)) * q.weights[term]
 		idf[term] = weight
+		if !q.redundantStem(term) {
+			bodyTerms = append(bodyTerms, term)
+			if df > 0 {
+				bodyWeight += weight
+			}
+		}
 		if df == 0 {
 			// No indexed file contains this term, so no candidate can ever match it —
 			// and, being maximally rare, it would carry the LARGEST idf of the query.
@@ -4835,17 +4855,23 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 	}
 	for i := range candidates {
 		candidate := &candidates[i]
+		terms, total := bodyTerms, bodyWeight
+		codeBody := !searchResultHasSignal(candidate.result, "exact-symbol") && !proseParentPath(candidate.result.FilePath)
+		if !codeBody {
+			terms, total = q.terms, queryWeight
+		}
 		bm25 := 0.0
-		coveredWeight := 0.0
+		var matchedWeight, coveredWeight float64
 		codeTokenBonus := 0.0
-		for _, term := range q.terms {
-			frequency := candidate.termCounts[term]
+		for _, term := range terms {
+			frequency, credit := searchTermCredit(candidate.termCounts[term], candidate.inflected[term])
 			if frequency == 0 {
 				continue
 			}
-			weight := idf[term]
+			matchedWeight += idf[term]
+			weight := credit * idf[term]
 			coveredWeight += weight
-			if q.weights[term] >= 2 {
+			if credit == 1 && q.weights[term] >= 2 {
 				codeTokenBonus += 6 * q.weights[term]
 			}
 			denominator := float64(frequency) + 1.2*(0.25+0.75*float64(maxInt(1, candidate.docLength))/averageLength)
@@ -4864,7 +4890,7 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 		// Only the proportional name bonus counts written words. Keep the
 		// original subject test for exact names.
 		subject := q
-		if len(presentTerms) > 0 && !searchResultHasSignal(candidate.result, "exact-symbol") && !proseParentPath(candidate.result.FilePath) {
+		if len(presentTerms) > 0 && codeBody {
 			subject.terms = presentTerms
 		}
 		coversQuery := searchNameCoversQuery(candidate.result, subject)
@@ -4876,11 +4902,11 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 			codeTokenBonus *= 0.5
 		}
 		coverage := 0.0
-		if queryWeight > 0 {
-			coverage = coveredWeight / queryWeight
+		if total > 0 {
+			coverage = coveredWeight / total
 		}
 		candidate.score = candidate.baseScore + bm25 + 7*coverage + minFloat64(24, codeTokenBonus)
-		candidate.score -= partialSearchNameDiscount(candidate.result, nameQuery)
+		candidate.score -= partialSearchNameDiscount(candidate.result, q, nameWords)
 		candidate.score += searchNameCoverageWeight * searchNameTermCoverage(candidate.result, q, idf)
 		// trail 18's kind/subject/dotted-call structural bonuses (orthogonal to the
 		// caller-degree boost that trail 10 applies as a separate step). Centrality was
@@ -4893,7 +4919,9 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 		if codeTokenBonus > 0 {
 			candidate.result.Signals = appendUnique(candidate.result.Signals, "exact-code-token")
 		}
-		if coverage == 1 {
+		// The signal records a match even when an alternate spelling
+		// earned less than full credit in the coverage score.
+		if total > 0 && matchedWeight == total {
 			candidate.score += 2
 			candidate.result.Signals = appendUnique(candidate.result.Signals, "all-query-terms")
 		}
@@ -6564,10 +6592,35 @@ func adjustedSearchCandidateScore(
 		2*float64(perBaseName[baseKey])
 }
 
+// A container's opening window can focus inside a method whose best
+// passage is much later. Expanding that window would return the same
+// callable twice. Keep the container if it contributes evidence of its own.
+func (c *searchCandidate) repeatsMember(member *searchCandidate) bool {
+	r, m := &c.result, &member.result
+	if r.SymbolID == "" || m.SymbolID == "" || r.SymbolStartLine <= 0 ||
+		r.FocusLine < m.SymbolStartLine || r.FocusLine > m.SymbolEndLine ||
+		r.SymbolStartLine > m.SymbolStartLine || r.SymbolEndLine < m.SymbolEndLine ||
+		searchKindClass(r.Kind) != searchKindContainer || !searchEnclosableSymbolKind(m.Kind) ||
+		len(c.termCounts) == 0 || searchResultHasSignal(*r, "symbol-name") ||
+		searchResultHasSignal(*r, "exact-symbol") || searchResultHasSignal(*r, "signature") {
+		return false
+	}
+	for term, count := range c.termCounts {
+		available := member.termCounts[term]
+		if available < count || available-member.inflected[term] < count-c.inflected[term] {
+			return false
+		}
+	}
+	return true
+}
+
 func overlapsSelected(candidate searchCandidate, selected []searchCandidate) bool {
 	for _, existing := range selected {
 		if candidate.result.FilePath != existing.result.FilePath {
 			continue
+		}
+		if candidate.repeatsMember(&existing) {
+			return true
 		}
 		intersection := minInt(candidate.result.EndLine, existing.result.EndLine) - maxInt(candidate.result.StartLine, existing.result.StartLine) + 1
 		if intersection <= 0 {
@@ -7194,7 +7247,7 @@ func buildSearchQuery(query string) searchQuery {
 	}
 	for _, term := range originalTerms {
 		for _, related := range morphologicalSearchTerms(term) {
-			add(related, 0.55)
+			add(related, searchMorphologyWeight)
 		}
 	}
 	// Abbreviations have to enter the query as TERMS, not only as a name-coverage rule.
@@ -7476,6 +7529,8 @@ func codeLikeSearchToken(raw string) bool {
 	return uppercase >= 2 && lowercase > 0
 }
 
+const searchMorphologyWeight = 0.55
+
 func morphologicalSearchTerms(term string) []string {
 	var out []string
 	switch {
@@ -7576,6 +7631,10 @@ func sparseSearchTokens(text string) []string {
 }
 
 func sparseSearchTermCounts(text string, q searchQuery) (map[string]int, int) {
+	return countSparseSearchTerms(text, q, nil)
+}
+
+func countSparseSearchTerms(text string, q searchQuery, inflected *searchInflectionHits) (map[string]int, int) {
 	counts := map[string]int{}
 	tokens := sparseSearchTokens(text)
 	for _, token := range tokens {
@@ -7585,7 +7644,7 @@ func sparseSearchTermCounts(text string, q searchQuery) (map[string]int, int) {
 		// The two scorers share spellings but have separate term caps.
 		for _, term := range q.inflections.words[token] {
 			if q.termSet[term] && !q.inferredAbbreviations[term] {
-				counts[term]++
+				inflected.add(counts, term)
 			}
 		}
 	}
@@ -7597,62 +7656,111 @@ func sparseSearchTermCounts(text string, q searchQuery) (map[string]int, int) {
 	return counts, len(tokens)
 }
 
-// Count every occurrence, but normalize BM25 by the union of the contexts
-// around the declaration and matching lines. Unrelated stretches between
-// hits should not dilute a passage. Display limits never enter this length.
-func searchFunctionTerms(q searchQuery, lines []string, start, end, declaration, width int) (counts map[string]int, length, first, last int) {
+// Each match can end a passage. Keep its start offset until the trailing
+// context is known, then compare token counts. The last few passages end
+// at the function boundary. Space is independent of function length.
+type searchPassageLength struct {
+	tokens, coverage, length int
+	recent                   [defaultSearchContextLines + 1]struct {
+		lineStart, passageStart, coverage int
+	}
+}
+
+func (p *searchPassageLength) finish(index int) {
+	w := p.recent[index]
+	size := p.tokens - w.passageStart
+	if w.coverage > p.coverage || w.coverage == p.coverage && size < p.length {
+		p.coverage, p.length = w.coverage, size
+	}
+}
+
+// Count the whole function. Normalize by the tightest span covering all
+// distinct matches plus nearby context. A distant repeat contributes to
+// frequency without charging for a second passage. The display window
+// has its own width and never changes the score.
+func searchFunctionTerms(q searchQuery, lines []string, start, end, declaration, width int, inflected *searchInflectionHits) (counts map[string]int, length, first, last int) {
 	counts = make(map[string]int)
 	hits := make(map[string]int)
-	var previous [defaultSearchContextLines]int
-	through := start - 1
-	latest := make([]int, len(q.terms))
+	var alternatives searchInflectionHits
+	type position struct {
+		line, lineStart, before int
+		literal                 bool
+	}
+	latest := make([]position, len(q.terms))
+	var passage searchPassageLength
 	first, last = declaration, declaration
-	best := 0.0
+	best, bestTokens := 0.0, 0
 	for line := start; line <= end; line++ {
+		index := line % len(passage.recent)
+		passage.finish(index)
+		window := &passage.recent[index]
+		window.lineStart, window.coverage = passage.tokens, 0
 		clear(hits)
-		size := addSearchTermCounts(hits, lines[line-1], q)
-		if line == declaration || len(hits) > 0 {
-			// Include any preceding context the last passage did not cover.
-			for i := maxInt(through+1, line-len(previous)); i < line; i++ {
-				length += previous[i%len(previous)]
-			}
-			through = line + len(previous)
-		}
-		if line <= through {
-			length += size
-		} else {
-			previous[line%len(previous)] = size
-		}
+		clear(alternatives)
+		passage.tokens += addSearchTermCounts(hits, lines[line-1], q, &alternatives)
 		if len(hits) == 0 {
 			continue
 		}
-		// Each term's most recent hit suffices to score the window ending
-		// here. Repetition affects frequency, never the number of distinct
-		// words shown. Prefer a tighter span on equal coverage.
-		left, weight := line, 0.0
+		contextStart := maxInt(start, line-defaultSearchContextLines)
+		before := passage.recent[contextStart%len(passage.recent)].lineStart
+		window.passageStart = before
+		left, leftToken, weight := line, window.lineStart, 0.0
 		for i, term := range q.terms {
 			if n := hits[term]; n > 0 {
 				counts[term] += n
-				latest[i] = line
+				alternate := alternatives[term]
+				if alternate > 0 {
+					inflected.record(term, alternate)
+				}
+				if q.redundantStem(term) {
+					continue
+				}
+				if n > alternate || !latest[i].literal {
+					latest[i] = position{line, window.lineStart, before, n > alternate}
+				}
 			}
-			if latest[i] > 0 && line-latest[i] < width {
-				left = minInt(left, latest[i])
-				weight += q.weights[term]
+			hit := latest[i]
+			if hit.line == 0 {
+				continue
+			}
+			// Coverage only grows: one step for finding a word, another
+			// when a literal replaces an alternate as its best evidence.
+			window.passageStart = minInt(window.passageStart, hit.before)
+			window.coverage++
+			credit := searchMorphologyWeight
+			if hit.literal {
+				window.coverage++
+				credit = 1
+			}
+			if line-hit.line < width {
+				left = minInt(left, hit.line)
+				leftToken = minInt(leftToken, hit.lineStart)
+				weight += credit * q.weights[term]
 			}
 		}
-		if weight > best || weight == best && line-left < last-first {
-			best, first, last = weight, left, line
+		// With the same evidence on the same number of lines, prefer
+		// the snippet with less unrelated text.
+		tokens := passage.tokens - leftToken
+		tighter := line-left < last-first || line-left == last-first && tokens < bestTokens
+		if weight > best || weight == best && tighter {
+			best, bestTokens, first, last = weight, tokens, left, line
 		}
 	}
-	return counts, length, first, last
+	for i := range passage.recent {
+		passage.finish(i)
+	}
+	if passage.coverage == 0 {
+		passage.length = passage.tokens
+	}
+	return counts, passage.length, first, last
 }
 
 func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 	counts := map[string]int{}
-	return counts, addSearchTermCounts(counts, text, q)
+	return counts, addSearchTermCounts(counts, text, q, nil)
 }
 
-func addSearchTermCounts(counts map[string]int, text string, q searchQuery) int {
+func addSearchTermCounts(counts map[string]int, text string, q searchQuery, inflected *searchInflectionHits) int {
 	length := 0
 	for raw, wholeTokens := range searchSourceTokens(text) {
 		ordinaryTokens := wholeTokens
@@ -7676,7 +7784,7 @@ func addSearchTermCounts(counts map[string]int, text string, q searchQuery) int 
 				counts[strings.Clone(token)]++
 			}
 			for _, term := range q.inflections.words[token] {
-				counts[term]++
+				inflected.add(counts, term)
 			}
 		}
 		// Accent-free spellings and unspaced-script segments are evidence for
@@ -7686,7 +7794,7 @@ func addSearchTermCounts(counts map[string]int, text string, q searchQuery) int 
 				counts[token]++
 			}
 			for _, term := range q.inflections.words[token] {
-				counts[term]++
+				inflected.add(counts, term)
 			}
 		}
 		countSearchAliases(counts, q, wholeTokens)
@@ -8001,17 +8109,23 @@ func searchQueryWordSequence(rawLower string) []string {
 	return words
 }
 
-// Only distinct words the caller wrote and the corpus contains compete for
-// a share of the name bonus. Inferred aliases and stems add no words.
-func searchNameQuery(q searchQuery, df map[string]int) searchQuery {
-	words := make([]string, 0, len(q.terms))
+type searchNameWord struct {
+	term   string
+	weight float64
+}
+
+// Each distinct, present word the caller wrote gets one vote plus the
+// fraction of documents it rules out. A specific word is more informative
+// than a ubiquitous one, but never outweighs two ordinary words.
+func searchNameWords(q searchQuery, df map[string]int, documents int) []searchNameWord {
+	words := make([]searchNameWord, 0, len(q.terms))
 	for _, term := range q.terms {
-		if q.words[term] && df[term] > 0 {
-			words = append(words, term)
+		if n := df[term]; q.words[term] && n > 0 {
+			weight := 1 + float64(maxInt(0, documents-n))/float64(maxInt(1, documents))
+			words = append(words, searchNameWord{term, weight})
 		}
 	}
-	q.terms = words
-	return q
+	return words
 }
 
 const searchSignatureWeight = 1.5
@@ -8030,21 +8144,21 @@ func searchNameWordBonus(q searchQuery, symbol SymbolRecord, lower, term string)
 // A name match earns at least the same credit as a signature match.
 // Scale only the extra credit for naming the word. Otherwise moving a
 // word from a parameter to the name can lower a long query's score.
-func partialSearchNameDiscount(r SearchResult, q searchQuery) float64 {
-	if len(q.terms) < 2 || !searchResultHasSignal(r, "symbol-name") || searchResultHasSignal(r, "exact-symbol") || proseParentPath(r.FilePath) {
+func partialSearchNameDiscount(r SearchResult, q searchQuery, words []searchNameWord) float64 {
+	if len(words) < 2 || !searchResultHasSignal(r, "symbol-name") || searchResultHasSignal(r, "exact-symbol") || proseParentPath(r.FilePath) {
 		return 0
 	}
 	symbol := SymbolRecord{Name: r.SymbolName, QualifiedName: r.QualifiedName, Kind: r.Kind}
 	lower := strings.ToLower(symbol.Name)
-	var premium float64
-	matches := 0
-	for _, term := range q.terms {
-		if bonus := searchNameWordBonus(q, symbol, lower, term); bonus > 0 {
-			premium += bonus - searchSignatureWeight*q.weights[term]
-			matches++
+	var premium, matches, total float64
+	for _, word := range words {
+		total += word.weight
+		if bonus := searchNameWordBonus(q, symbol, lower, word.term); bonus > 0 {
+			premium += bonus - searchSignatureWeight*q.weights[word.term]
+			matches += word.weight
 		}
 	}
-	return premium * float64(len(q.terms)-matches) / float64(len(q.terms))
+	return premium * (total - matches) / total
 }
 
 func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
