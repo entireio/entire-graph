@@ -5,6 +5,10 @@ harness lives in `cmd/graph-bench` (driver) and `internal/bench` (measurement
 core); see `bench/README.md` for layout and flags. Its original WP10 plan is
 [archived](archive/2026-06-18-entire-graph-v2-implementation-plan.md).
 
+For search quality, the [function recall benchmark](../bench/search/README.md#function-recall)
+measures recall at 10 and 40 using masked test names and commit subjects
+on three pinned repositories.
+
 ## Parallel file parsing
 
 Run on an idle eight-core machine after `mise run build`.
