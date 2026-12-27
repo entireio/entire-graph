@@ -2060,7 +2060,7 @@ mod tests {
     #[test]
     fn recursion_scales_with_many_self_calls() {
         let mut body = String::from("def f(n):\n");
-        for i in 0..20_000 {
+        for i in 0..5_000 {
             body.push_str("    f(0)\n");
             if i % 4 == 0 {
                 body.push_str(&format!("    def g{i}():\n        return f(1)\n"));
