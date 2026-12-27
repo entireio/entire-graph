@@ -7,7 +7,8 @@ use std::ops::Range;
 enum BindingScope {
     Instance,
     Local,
-    Import(String),
+    // A conflicting block import still hides earlier imports of the name.
+    Import(Option<String>),
     Qualifier(String),
 }
 
@@ -23,8 +24,10 @@ struct Binding {
 // likewise hides a file-level object or function.
 #[derive(Default)]
 struct Names {
-    scopes: HashSet<String>,
-    aliases: HashMap<String, String>,
+    // Fields can be read long after their declaration. Reopening a
+    // namespace keeps the introduction point of its original name.
+    scopes: HashMap<String, usize>,
+    aliases: HashMap<String, (usize, String)>,
     values: Vec<Binding>,
 }
 
@@ -37,48 +40,84 @@ fn qualified(scope: &str, name: &str) -> String {
 }
 
 impl Names {
-    fn owner(&self, scope: &str, name: &str, facts: &Facts) -> String {
-        self.qualified_owner(scope, name, &self.values, facts)
+    fn alias(&self, path: &str, at: usize) -> Option<&str> {
+        let (start, target) = self.aliases.get(path)?;
+        (*start <= at).then_some(target)
+    }
+
+    fn owner(&self, scope: &str, name: &str, at: usize, facts: &Facts) -> Option<String> {
+        self.qualified_owner(scope, name, at, &self.values, facts)
     }
 
     fn qualified_owner(
         &self,
         scope: &str,
         name: &str,
+        at: usize,
         locals: &[Binding],
         facts: &Facts,
-    ) -> String {
-        let (scope, name, locals) = name
-            .strip_prefix("::")
-            .map_or((scope, name, locals), |n| ("", n, &[]));
-        // A private type may be used outside its namespace block. Only
-        // the first component of a relative name searches outwards.
-        let child = |parent: &str, part: &str| {
-            facts
-                .namespace_scopes(parent)
-                .map(|s| qualified(s, part))
-                .find_map(|path| {
-                    self.aliases
-                        .get(&path)
-                        .cloned()
-                        .or_else(|| self.scopes.contains(&path).then_some(path))
-                })
+    ) -> Option<String> {
+        // The empty prefix of ::f names the global namespace.
+        if name.is_empty() {
+            return Some(String::new());
+        }
+        let component = |scope: &str, part: &str, pos: usize, anchored: bool| {
+            let (origin, bound) = facts.lookup_name(
+                part,
+                scope,
+                pos,
+                anchored,
+                LookupKind::Qualifier,
+                |parent, bound| {
+                    let path = qualified(parent, part);
+                    let start = facts
+                        .types
+                        .get(parent)
+                        .and_then(|types| types.get(part))
+                        .or_else(|| self.scopes.get(&path));
+                    if start.is_some_and(|&start| start <= bound)
+                        || self.alias(&path, bound).is_some()
+                    {
+                        Declaration::Visible
+                    } else {
+                        Declaration::Missing
+                    }
+                },
+            )?;
+            let path = qualified(origin, part);
+            Some(self.alias(&path, bound).map(str::to_owned).unwrap_or(path))
         };
-        let mut parts = name.split("::");
-        let first = parts.next().unwrap_or_default();
-        let local = locals.iter().rev().find_map(|v| match &v.scope {
-            BindingScope::Qualifier(target) if v.name == first => Some(target.clone()),
-            _ => None,
-        });
-        let Some(mut path) =
-            local.or_else(|| enclosing_scopes(scope).find_map(|s| child(s, first)))
-        else {
-            return name.to_owned();
+
+        // Only the first component of a relative name searches outwards.
+        // A block using-declaration binds it at the import, just like a
+        // namespace using-declaration in Facts::lookup.
+        let anchored = name.starts_with("::");
+        let mut parts = name.trim_start_matches("::").split("::");
+        let first = parts.next()?;
+        let mut path = if anchored {
+            component("", first, at, true)?
+        } else if let Some(local) = locals.iter().rev().find(|v| {
+            v.name == first
+                && v.visible.contains(&at)
+                && matches!(
+                    v.scope,
+                    BindingScope::Qualifier(_) | BindingScope::Import(_)
+                )
+        }) {
+            match &local.scope {
+                BindingScope::Qualifier(target) => target.clone(),
+                BindingScope::Import(Some(owner)) => {
+                    component(owner, first, local.visible.start.checked_sub(1)?, true)?
+                }
+                _ => return None,
+            }
+        } else {
+            component(scope, first, at, false)?
         };
         for part in parts {
-            path = child(&path, part).unwrap_or_else(|| qualified(&path, part));
+            path = component(&path, part, at, true)?;
         }
-        path
+        Some(path)
     }
 
     fn namespace_alias(
@@ -115,10 +154,10 @@ impl Names {
         // the same name cannot change its target. An unknown target still
         // hides any outer namespace with the alias's name.
         let name = text(id, src);
-        let mut owner = self.owner(scope, &path, facts);
-        if !self.scopes.contains(&owner) {
-            owner = format!("<namespace@{}>", n.start());
-        }
+        let owner = self
+            .owner(scope, &path, n.start(), facts)
+            .filter(|path| self.scopes.contains_key(path))
+            .unwrap_or_else(|| format!("<namespace@{}>", n.start()));
         if let Some(end) = block_end {
             self.values.push(Binding {
                 name: name.into(),
@@ -127,7 +166,8 @@ impl Names {
                 scope: BindingScope::Qualifier(owner),
             });
         } else {
-            self.aliases.insert(qualified(scope, name), owner);
+            self.aliases
+                .insert(qualified(scope, name), (n.end(), owner));
         }
     }
 
@@ -163,8 +203,8 @@ impl Names {
                     }
                     _ => return None,
                 };
-                let owner = self.owner(scope, &path, facts);
-                self.scopes.contains(&owner).then_some(owner)
+                self.owner(scope, &path, n.start(), facts)
+                    .filter(|owner| self.scopes.contains_key(owner))
             });
             facts
                 .directives
@@ -186,7 +226,7 @@ impl Names {
             return;
         };
         let name = text(id, src);
-        let owner = self.owner(scope, &path, facts);
+        let owner = self.owner(scope, &path, n.start(), facts);
         if let Some(end) = block_end {
             let mut binding = BindingScope::Import(owner);
             // Imports in one block can form an overload set. Keep the
@@ -197,7 +237,7 @@ impl Names {
                     && matches!(v.scope, BindingScope::Import(_) | BindingScope::Local)
                     && v.scope != binding
             }) {
-                binding = BindingScope::Local;
+                binding = BindingScope::Import(None);
             }
             self.values.push(Binding {
                 name: name.into(),
@@ -206,14 +246,13 @@ impl Names {
                 scope: binding,
             });
         } else {
-            self.scopes.insert(qualified(scope, name));
             facts
                 .imports
                 .entry(name.into())
                 .or_default()
                 .push(UsingDeclaration {
                     scope: scope.into(),
-                    owner,
+                    owner: owner.unwrap_or_else(|| format!("<namespace@{}>", n.start())),
                     start: n.end(),
                 });
         }
@@ -258,9 +297,6 @@ impl Names {
                 scope: BindingScope::Qualifier(owner),
             });
         } else {
-            if alias && !scope.is_empty() {
-                self.scopes.insert(qualified(scope, name));
-            }
             facts
                 .types
                 .entry(scope.into())
@@ -271,7 +307,7 @@ impl Names {
     }
 
     fn enter(&mut self, scope: &str, n: Node, src: &[u8], facts: &mut Facts) {
-        self.scopes.insert(scope.to_owned());
+        self.scopes.entry(scope.to_owned()).or_insert(n.start());
         // Member function bodies see the whole class, including later
         // fields. Keep these names for out-of-line definitions as well.
         let Some(body) = n
@@ -296,7 +332,7 @@ impl Names {
                 .next()
                 .filter(|t| matches!(t.ty(), b"type_identifier" | b"qualified_identifier"))
                 .filter(|_| types.next().is_none() && !clause.has_error())
-                .map(|t| self.owner(parent, text(t, src), facts))
+                .and_then(|t| self.owner(parent, text(t, src), t.start(), facts))
                 .filter(|name| facts.fields.contains_key(name));
             facts.bases.insert(scope.to_owned(), base);
         }
@@ -309,7 +345,7 @@ impl Names {
             let is_static = has_static_specifier(field, src);
             for d in declarators(field) {
                 if let Some((name, false)) = binding(d, src, false) {
-                    let ty = declared_type(field, src).map(str::to_owned);
+                    let ty = declared_type(field, src).map(|ty| (ty.to_owned(), field.start()));
                     fields.insert(name, Field { ty, is_static });
                 }
             }
@@ -450,6 +486,12 @@ pub(crate) enum Declaration {
     Visible,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LookupKind {
+    Value,
+    Qualifier,
+}
+
 enum Lookup<'a> {
     Missing,
     Blocked,
@@ -465,17 +507,31 @@ impl Facts {
     pub(crate) fn lookup<'a>(
         &'a self,
         name: &str,
+        start: &'a str,
+        at: usize,
+        qualified: bool,
+        probe: impl Fn(&'a str, usize) -> Declaration,
+    ) -> Option<(&'a str, usize)> {
+        self.lookup_name(name, start, at, qualified, LookupKind::Value, probe)
+    }
+
+    fn lookup_name<'a>(
+        &'a self,
+        name: &str,
         mut start: &'a str,
         mut at: usize,
         mut qualified: bool,
+        kind: LookupKind,
         probe: impl Fn(&'a str, usize) -> Declaration,
     ) -> Option<(&'a str, usize)> {
         let imports = self.imports.get(name).into_iter().flatten();
         loop {
-            let mut later = None;
             let mut competitor = false;
             let fallback = if qualified { start } else { "" };
-            let result = self.lookup_scopes(start, at, qualified, |candidate| {
+            // A header can supply a missing qualifier. Keep the written
+            // path for an out-of-line definition only on a clean miss.
+            let mut later = (kind == LookupKind::Qualifier).then_some(fallback);
+            let result = self.lookup_scopes(start, at, qualified, kind, |candidate| {
                 let direct = probe(candidate, at);
                 let mut visible = imports
                     .clone()
@@ -560,6 +616,7 @@ impl Facts {
         start: &'a str,
         at: usize,
         qualified: bool,
+        kind: LookupKind,
         mut probe: impl FnMut(&'a str) -> Lookup<'a>,
     ) -> Lookup<'a> {
         let mut deferred = HashMap::<_, Vec<_>>::new();
@@ -604,9 +661,16 @@ impl Facts {
                             {
                                 continue;
                             }
-                            // Even a direct unqualified hit can compete with
-                            // an unseen declaration in an included header.
                             let Some(target) = directive.owner.as_deref() else {
+                                // A directly declared type cannot acquire an
+                                // overload from an unseen header. Still check
+                                // known imports for competing declarations.
+                                if kind == LookupKind::Qualifier
+                                    && candidate == current
+                                    && matches!(found, Lookup::Found { origin, .. } if origin == current)
+                                {
+                                    continue;
+                                }
                                 return Lookup::Blocked;
                             };
                             if !nominated.insert(target) {
@@ -631,6 +695,9 @@ impl Facts {
                 }
                 match self.bases.get(current) {
                     None => continue 'enclosing,
+                    // An unproved base blocks inherited value lookup, but
+                    // does not erase the written type of a direct field.
+                    Some(None) if kind == LookupKind::Qualifier => continue 'enclosing,
                     Some(None) => return Lookup::Blocked,
                     Some(Some(base)) => current = base,
                 }
@@ -722,7 +789,7 @@ fn bindings(
             d.field(b"declarator").unwrap_or(d).end()..end
         };
         value_names(d, src, |name| {
-            let ty = declared_type(n, src).map(|ty| names.owner(scope, ty, facts));
+            let ty = declared_type(n, src).and_then(|ty| names.owner(scope, ty, n.start(), facts));
             if global && n.ty() == b"declaration" {
                 facts.bind_namespace_value(scope, name, visible.start, ty);
             } else {
@@ -839,8 +906,8 @@ fn call(
                 return Some(
                     field
                         .ty
-                        .as_deref()
-                        .map(|ty| names.qualified_owner(owner, ty, &[], facts)),
+                        .as_ref()
+                        .and_then(|(ty, at)| names.qualified_owner(owner, ty, *at, &[], facts)),
                 );
             }
             let Some(base) = facts.bases.get(owner)?.as_deref() else {
@@ -858,7 +925,7 @@ fn call(
             let mut imported = None;
             if let Some(value) = visible(name) {
                 match &value.scope {
-                    BindingScope::Import(owner) => imported = Some(owner.clone()),
+                    BindingScope::Import(Some(owner)) => imported = Some(owner.clone()),
                     _ => return None,
                 }
             }
@@ -876,7 +943,7 @@ fn call(
         }
         b"qualified_identifier" => {
             let (name, path) = qualified_name(callee, src)?;
-            (name, Some(names.owner(scope, &path, facts)))
+            (name, Some(names.owner(scope, &path, n.start(), facts)?))
         }
         b"field_expression" => {
             let receiver = callee.field(b"argument")?;
@@ -893,7 +960,7 @@ fn call(
                     // an instance variable or a file-level C++ object.
                     if let Some(local) = visible(name) {
                         match &local.scope {
-                            BindingScope::Import(owner) => facts.receiver_type(
+                            BindingScope::Import(Some(owner)) => facts.receiver_type(
                                 name,
                                 owner,
                                 local.visible.start.checked_sub(1)?,
@@ -1033,12 +1100,12 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                     && n.field(b"name")
                         .is_some_and(|id| id.ty() == b"nested_namespace_specifier")
                 {
-                    names.scopes.extend(
-                        enclosing_scopes(&child)
-                            .skip(1)
-                            .take_while(|parent| *parent != scope.as_ref())
-                            .map(str::to_owned),
-                    );
+                    for parent in enclosing_scopes(&child)
+                        .skip(1)
+                        .take_while(|parent| *parent != scope.as_ref())
+                    {
+                        names.scopes.entry(parent.to_owned()).or_insert(n.start());
+                    }
                 }
                 scope = child.into();
                 names.enter(&scope, n, src, facts);
@@ -1062,7 +1129,9 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                     // qualified name omits unnamed namespace components.
                     if let Some((name, _)) = binding(d, src, false) {
                         if let Some((owner, _)) = name.rsplit_once("::") {
-                            let mut path = names.owner(&scope, owner, facts);
+                            let mut path = names
+                                .owner(&scope, owner, n.start(), facts)
+                                .unwrap_or_else(|| owner.trim_start_matches("::").to_owned());
                             // An out-of-line definition must be in an enclosing
                             // namespace of its class. We may only see the
                             // definition when the declaration is in a header.
@@ -1071,7 +1140,7 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                             {
                                 path = qualified(&scope, owner);
                             }
-                            names.scopes.insert(path.clone());
+                            names.scopes.entry(path.clone()).or_insert(n.start());
                             scope = path.into();
                         }
                     }

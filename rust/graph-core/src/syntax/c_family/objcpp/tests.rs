@@ -1467,6 +1467,174 @@ namespace M {
 }
 
 #[test]
+fn declared_types_follow_visible_directives_and_explicit_qualifiers() {
+    let src = r#"struct T { int get() { return 1; } };
+namespace M {
+    namespace N { struct T { int get() { return 2; } }; }
+    int before() { T x; return x.get(); }
+    using namespace N;
+    int run() { T x; return x.get(); }
+    int param(T &x) { return x.get(); }
+    int global() { ::T x; return x.get(); }
+    int nested() { N::T x; return x.get(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "before -> T.get:1",
+            "global -> T.get:1",
+            "nested -> T.get:3",
+            "param -> T.get:3",
+            "run -> T.get:3"
+        ]
+    );
+}
+
+#[test]
+fn competing_declared_types_never_select_an_outer_or_first_owner() {
+    let src = r#"struct T { int get() { return 1; } };
+namespace M {
+    namespace A { struct T { int get() { return 2; } }; }
+    namespace B { struct T { int get() { return 3; } }; }
+    using namespace A;
+    using namespace B;
+    int ambiguous() { T x; return x.get(); }
+    int left() { A::T x; return x.get(); }
+    int right() { B::T x; return x.get(); }
+    namespace Inner {
+        struct T { int get() { return 4; } };
+        int nearer() { T x; return x.get(); }
+    }
+}
+using namespace M::A;
+int competing() { T x; return x.get(); }
+int anchored() { ::T x; return x.get(); }
+int conflicting() { using M::A::T; using M::B::T; T x; return x.get(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "anchored -> T.get:1",
+            "left -> T.get:3",
+            "nearer -> T.get:11",
+            "right -> T.get:4"
+        ]
+    );
+}
+
+#[test]
+fn declared_types_bind_once_across_blocks_fields_and_reopened_namespaces() {
+    let src = r#"struct T { int get() { return 1; } };
+namespace M {
+    namespace N { struct T { int get() { return 2; } }; }
+    namespace Alias = N;
+    T early;
+    struct Saved { T value; int read(); };
+    int block() { using namespace Alias; T x; return x.get(); }
+    int ended() { T x; return x.get(); }
+    using namespace N;
+    namespace Via { using N::T; }
+    using namespace Via;
+}
+namespace M {
+    int previous() { return early.get(); }
+    int Saved::read() { return value.get(); }
+    struct Current { T value; int readNow() { return value.get(); } };
+    int again() { T x; return x.get(); }
+    int named() { using N::T; T x; return x.get(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "Current.readNow -> T.get:3",
+            "again -> T.get:3",
+            "block -> T.get:3",
+            "ended -> T.get:1",
+            "named -> T.get:3",
+            "previous -> T.get:1",
+            "read -> T.get:1"
+        ]
+    );
+}
+
+#[test]
+fn missing_imported_type_information_stops_before_an_outer_type() {
+    let src = r#"#include "local-only.h"
+struct T { int get() { return 1; } };
+namespace M {
+    using namespace Remote;
+    int unknown() { T x; return x.get(); }
+    int explicitType() { ::T x; return x.get(); }
+}
+int outside() { T x; return x.get(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["explicitType -> T.get:2", "outside -> T.get:2"]
+    );
+}
+
+#[test]
+fn imported_qualifiers_keep_relative_global_and_header_owners_distinct() {
+    let src = r#"#include "local-only.h"
+namespace API { struct T { int get() { return 1; } }; }
+namespace M {
+    namespace N {
+        namespace API { struct T { int get() { return 2; } }; }
+        struct Base { int pulse() { return 3; } };
+    }
+    using namespace N;
+    int relative() { API::T x; return x.get(); }
+    int absolute() { ::API::T x; return x.get(); }
+    struct Child : Base { int call() { return pulse(); } };
+}
+int use(Header &h) { return h.read(); }
+int Header::read() { return 4; }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "Child.call -> Base.pulse:6",
+            "absolute -> T.get:2",
+            "relative -> T.get:5",
+            "use -> read:14"
+        ]
+    );
+}
+
+#[test]
+fn field_type_qualifiers_ignore_later_aliases_and_namespaces() {
+    let src = r#"namespace M {
+    namespace N { namespace API { struct T { int get() { return 1; } }; } }
+    using namespace N;
+    struct Saved { API::T x; int read(); };
+    namespace Later { struct T { int get() { return 2; } }; }
+    namespace API = Later;
+    int Saved::read() { return x.get(); }
+    int current() { ::M::API::T x; return x.get(); }
+}
+namespace API { struct T { int get() { return 3; } }; }
+namespace Other {
+    struct Early { API::T x; int first(); };
+    namespace API { struct T { int get() { return 4; } }; }
+    int Early::first() { return x.get(); }
+    int last() { API::T x; return x.get(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "current -> T.get:5",
+            "first -> T.get:10",
+            "last -> T.get:13",
+            "read -> T.get:2"
+        ]
+    );
+}
+
+#[test]
 fn receiver_directives_follow_named_imports_at_the_declaration() {
     let src = r#"struct A { int get() { return 1; } };
 struct B { int get() { return 2; } };

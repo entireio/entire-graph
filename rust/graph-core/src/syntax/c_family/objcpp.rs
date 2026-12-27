@@ -66,7 +66,8 @@ pub(crate) struct Prototype {
 
 #[derive(Debug)]
 pub(crate) struct Field {
-    ty: Option<String>,
+    // Resolve a field in its declaring scope, before any later directives.
+    ty: Option<(String, usize)>,
     is_static: bool,
 }
 
