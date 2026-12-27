@@ -1037,6 +1037,176 @@ int insideSwitch(int (*callback)(), int key) {
 }
 
 #[test]
+fn namespace_prototypes_stop_outer_lookup_from_their_declaration() {
+    let src = r#"int pulse() { return 1; }
+namespace N {
+    int before() { return pulse(); }
+    int pulse();
+    int run() { return pulse(); }
+    int direct() { return ::pulse(); }
+    int seed = pulse();
+    namespace nested { int inner() { return pulse(); } }
+}
+namespace N { int reopened() { return pulse(); } }
+namespace sibling { int other() { return pulse(); } }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            ["before -> pulse", "direct -> pulse", "other -> pulse"]
+        );
+    }
+}
+
+#[test]
+fn namespace_prototypes_pair_only_with_compatible_local_definitions() {
+    let src = r#"int pulse() { return 1; }
+namespace N {
+    static int pulse();
+    int run() { return pulse(); }
+    int pick(int);
+    int uncertain() { return pick(1); }
+}
+namespace N {
+    int pulse() { return 2; }
+    int pick() { return 3; }
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["run -> pulse"]);
+        assert_eq!(target_lines(&inv), [9]);
+    }
+}
+
+#[test]
+fn global_prototype_excludes_anonymous_definition_from_qualified_lookup() {
+    let src = r#"int pulse();
+namespace {
+    int pulse() { return 1; }
+    int inside() { return pulse(); }
+}
+int run() { return ::pulse(); }
+namespace { int reopened() { return pulse(); } }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["inside -> pulse", "reopened -> pulse"]);
+        assert_eq!(target_lines(&inv), [3, 3]);
+        crate::edges::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" {
+                assert_eq!(r.resolution, "exact");
+            }
+        });
+    }
+}
+
+#[test]
+fn anonymous_namespaces_share_only_their_enclosing_scope() {
+    let src = r#"namespace { int pulse() { return 1; } }
+namespace N {
+    namespace { int pulse() { return 2; } }
+    int local() { return pulse(); }
+}
+namespace N { namespace { int again() { return pulse(); } } }
+int outside() { return pulse(); }
+int qualified() { return N::pulse(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "again -> pulse",
+                "local -> pulse",
+                "outside -> pulse",
+                "qualified -> pulse"
+            ]
+        );
+        assert_eq!(target_lines(&inv), [1, 3, 3, 3]);
+    }
+}
+
+#[test]
+fn anonymous_namespace_keeps_private_types_and_out_of_line_definitions() {
+    let src = r#"namespace {
+    int pulse() { return 1; }
+    struct Panel { int read(); };
+    int Panel::read() { return pulse(); }
+    Panel panel;
+    int inside() { return panel.read(); }
+}
+int outside() { Panel p; return p.read(); }
+int imported() { return panel.read(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "imported -> read",
+                "inside -> read",
+                "outside -> read",
+                "read -> pulse"
+            ]
+        );
+        assert_eq!(target_lines(&inv), [2, 4, 4, 4]);
+    }
+}
+
+#[test]
+fn qualified_lookup_prefers_direct_declarations_over_private_imports() {
+    let src = r#"struct Sensor { int read() { return 1; } };
+int source() { return 0; }
+int (*pulse)() = source;
+namespace {
+    int pulse() { return 1; }
+    struct Sensor { int read(); };
+    int Sensor::read() { return 2; }
+    int run() { Sensor s; return s.read(); }
+}
+int direct() { ::Sensor s; return s.read() + ::pulse(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["direct -> Sensor.read", "run -> read"]);
+        assert_eq!(target_lines(&inv), [1, 7]);
+    }
+}
+
+#[test]
+fn only_the_global_prototype_can_bind_an_external_definition() {
+    let mut inv = inventory(
+        r#"int pulse();
+namespace { int pulse() { return 1; } }
+int direct() { return ::pulse(); }
+namespace N { int pulse(); int shadow() { return pulse(); } }
+"#,
+        false,
+        true,
+    );
+    inv.files.push(File {
+        id: "file:other".into(),
+        path: "Other.mm".into(),
+        language: "Objective-C++".into(),
+        content: b"int pulse() { return 2; }".to_vec(),
+        ..Default::default()
+    });
+    inv.files[0].cached = true;
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert_eq!(calls(&inv), ["direct -> pulse"]);
+    assert_eq!(target_lines(&inv), [1]);
+}
+
+#[test]
 fn namespace_callbacks_hide_outer_functions_from_their_declaration_across_reopenings() {
     let src = r#"int pulse() { return 1; }
 int source() { return 2; }

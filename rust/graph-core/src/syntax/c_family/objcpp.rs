@@ -7,7 +7,7 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 mod native;
 use native::native_calls;
-pub(crate) use native::Parameters;
+pub(crate) use native::{enclosing_scopes, Parameters};
 
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
@@ -25,11 +25,21 @@ pub(crate) struct Facts {
     // Namespace blocks can reopen. Unlike class fields, these values
     // become visible only at their point of declaration.
     namespace_values: HashMap<String, HashMap<String, NamespaceValue>>,
-    pub prototypes: HashMap<String, Option<Parameters>>,
+    pub prototypes: HashMap<String, HashMap<String, Prototype>>,
+    // An unnamed namespace is implicitly imported by its parent, but
+    // declarations in the parent still take priority in qualified lookup.
+    anonymous: HashMap<String, String>,
     pub parameters: HashMap<usize, Parameters>,
     pub exported: HashSet<usize>,
     // Even an ivar without a named receiver type hides an outer function.
     ivars: HashMap<String, HashMap<String, Option<String>>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Prototype {
+    pub start: usize,
+    pub parameters: Option<Parameters>,
+    pub external: bool,
 }
 
 #[derive(Debug)]

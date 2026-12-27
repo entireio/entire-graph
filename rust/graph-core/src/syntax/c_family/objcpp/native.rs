@@ -26,19 +26,34 @@ struct Names {
     values: Vec<Binding>,
 }
 
-impl Names {
-    fn owner(&self, mut scope: &str, name: &str) -> String {
-        if let Some(absolute) = name.strip_prefix("::") {
-            return absolute.to_owned();
-        }
-        let first = name.split_once("::").map_or(name, |p| p.0);
-        while !scope.is_empty() {
-            if self.scopes.contains(&format!("{scope}::{first}")) {
-                return format!("{scope}::{name}");
-            }
-            scope = scope.rsplit_once("::").map_or("", |p| p.0);
-        }
+fn qualified(scope: &str, name: &str) -> String {
+    if scope.is_empty() {
         name.to_owned()
+    } else {
+        format!("{scope}::{name}")
+    }
+}
+
+impl Names {
+    fn owner(&self, scope: &str, name: &str, facts: &Facts) -> String {
+        let (scope, name) = name.strip_prefix("::").map_or((scope, name), |n| ("", n));
+        // A private type may be used outside its namespace block. Only
+        // the first component of a relative name searches outwards.
+        let child = |parent: &str, part: &str| {
+            facts
+                .namespace_scopes(parent)
+                .map(|s| qualified(s, part))
+                .find(|path| self.scopes.contains(path))
+        };
+        let mut parts = name.split("::");
+        let first = parts.next().unwrap_or_default();
+        let Some(mut path) = enclosing_scopes(scope).find_map(|s| child(s, first)) else {
+            return name.to_owned();
+        };
+        for part in parts {
+            path = child(&path, part).unwrap_or_else(|| qualified(&path, part));
+        }
+        path
     }
 
     fn enter(&mut self, scope: &str, n: Node, src: &[u8], facts: &mut Facts) {
@@ -67,7 +82,7 @@ impl Names {
                 .next()
                 .filter(|t| matches!(t.ty(), b"type_identifier" | b"qualified_identifier"))
                 .filter(|_| types.next().is_none() && !clause.has_error())
-                .map(|t| self.owner(parent, text(t, src)))
+                .map(|t| self.owner(parent, text(t, src), facts))
                 .filter(|name| facts.fields.contains_key(name));
             facts.bases.insert(scope.to_owned(), base);
         }
@@ -163,6 +178,10 @@ fn declared_type(n: Node, src: &[u8]) -> Option<&str> {
 }
 
 impl Facts {
+    pub(crate) fn namespace_scopes<'a>(&'a self, scope: &'a str) -> impl Iterator<Item = &'a str> {
+        std::iter::successors(Some(scope), |s| self.anonymous.get(*s).map(String::as_str))
+    }
+
     fn bind_namespace_value(
         &mut self,
         scope: &str,
@@ -190,8 +209,10 @@ impl Facts {
     }
 }
 
-fn enclosing_scopes(scope: &str) -> impl Iterator<Item = &str> {
-    std::iter::successors(Some(scope), |s| s.rsplit_once("::").map(|p| p.0))
+pub(crate) fn enclosing_scopes(scope: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(scope), |s| {
+        (!s.is_empty()).then(|| s.rsplit_once("::").map_or("", |p| p.0))
+    })
 }
 
 // In a namespace the C++ grammar can parse `int (*cb)() = f;` as
@@ -274,7 +295,7 @@ fn bindings(
             d.field(b"declarator").unwrap_or(d).end()..end
         };
         value_names(d, src, |name| {
-            let ty = declared_type(n, src).map(|ty| names.owner(scope, ty));
+            let ty = declared_type(n, src).map(|ty| names.owner(scope, ty, facts));
             if global && !scope.is_empty() && n.ty() == b"declaration" {
                 facts.bind_namespace_value(scope, name, visible.start, ty);
             } else {
@@ -375,7 +396,7 @@ fn call(
                     return Some(None);
                 }
                 // Resolve relative types where the field was declared.
-                return Some(field.ty.as_deref().map(|ty| names.owner(owner, ty)));
+                return Some(field.ty.as_deref().map(|ty| names.owner(owner, ty, facts)));
             }
             let Some(base) = facts.bases.get(owner)?.as_deref() else {
                 break;
@@ -421,7 +442,16 @@ fn call(
                 name = name.field(b"name")?;
             }
             let path = owners.join("::");
-            (name, Some(names.owner(scope, &path)))
+            if path.is_empty() {
+                // :: skips local bindings, but a file-scope callback still
+                // hides an imported function of the same name.
+                file_value = names.values.iter().any(|v| {
+                    v.scope == BindingScope::File
+                        && v.name == text(name, src)
+                        && v.visible.contains(&n.start())
+                });
+            }
+            (name, Some(names.owner(scope, &path, facts)))
         }
         b"field_expression" => {
             let receiver = callee.field(b"argument")?;
@@ -447,6 +477,7 @@ fn call(
                     } else if let Some((class, true)) = objc {
                         class?.to_owned()
                     } else if let Some(value) = enclosing_scopes(scope)
+                        .flat_map(|s| facts.namespace_scopes(s))
                         .find_map(|s| facts.namespace_value(s, name, n.start()))
                     {
                         value.ty.clone()?
@@ -558,21 +589,20 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
             | b"union_specifier" => {
                 end = n.end();
                 let name = n.field(b"name").map(|id| text(id, src));
-                // Namespace objects, like file-level objects, are hidden by
-                // fields. Anonymous namespaces still have internal linkage.
-                global &= n.ty() == b"namespace_definition" && name.is_some();
-                // Unnamed classes, structs and unions can define methods.
-                // Their private scopes never enter emitted symbol names.
-                let unnamed = (n.ty() != b"namespace_definition" && name.is_none())
-                    .then(|| format!("<unnamed@{}>", n.start()));
-                if let Some(name) = name.or(unnamed.as_deref()) {
-                    scope = if scope.is_empty() {
-                        name.into()
-                    } else {
-                        format!("{scope}::{name}").into()
-                    };
-                    names.enter(&scope, n, src, facts);
+                let namespace = n.ty() == b"namespace_definition";
+                global &= namespace;
+                // Unnamed namespace blocks reopen the same private scope
+                // within one parent. Unnamed classes are always distinct.
+                let child = match name {
+                    Some(name) => qualified(&scope, name),
+                    None if namespace => qualified(&scope, "<anonymous>"),
+                    None => qualified(&scope, &format!("<unnamed@{}>", n.start())),
+                };
+                if namespace && name.is_none() {
+                    facts.anonymous.insert(scope.to_string(), child.clone());
                 }
+                scope = child.into();
+                names.enter(&scope, n, src, facts);
             }
             // A namespace can introduce a type without defining it. Stop
             // at that name too. Following an alias by spelling alone could
@@ -597,12 +627,16 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
             }
             b"function_definition" => {
                 end = n.end();
-                if let Some(key) = n.field(b"declarator").and_then(|d| parameters(d, src)) {
-                    facts.parameters.insert(n.start(), key);
-                }
-                if let Some(qualified) = linkage::definition(n, src) {
-                    if let Some((owner, _)) = qualified.rsplit_once("::") {
-                        scope = owner.into();
+                if let Some(d) = n.field(b"declarator") {
+                    if let Some(key) = parameters(d, src) {
+                        facts.parameters.insert(n.start(), key);
+                    }
+                    // Resolve the written qualifier from here. A public
+                    // qualified name omits unnamed namespace components.
+                    if let Some((name, _)) = binding(d, src, false) {
+                        if let Some((owner, _)) = name.rsplit_once("::") {
+                            scope = names.owner(&scope, owner, facts).into();
+                        }
                     }
                 }
                 if !scope.is_empty() {
@@ -646,23 +680,27 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 end = n.end()
             }
             b"declaration" | b"parameter_declaration" | b"optional_parameter_declaration" => {
-                if n.ty() == b"declaration"
-                    && global
-                    && scope.is_empty()
-                    && !has_static_specifier(n, src)
-                {
+                if n.ty() == b"declaration" && global {
+                    let external = scope.is_empty() && !has_static_specifier(n, src);
                     for d in declarators(n) {
                         if let Some((name, true)) = binding(d, src, false) {
                             let key = parameters(d, src);
                             facts
                                 .prototypes
+                                .entry(scope.to_string())
+                                .or_default()
                                 .entry(name)
                                 .and_modify(|old| {
-                                    if *old != key {
-                                        *old = None;
+                                    old.external &= external;
+                                    if old.parameters != key {
+                                        old.parameters = None;
                                     }
                                 })
-                                .or_insert(key);
+                                .or_insert(Prototype {
+                                    start: d.end(),
+                                    parameters: key,
+                                    external,
+                                });
                         }
                     }
                 }
@@ -670,7 +708,7 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 // Parameters inside a prototype are local to that declaration.
                 end = n.end();
             }
-            b"expression_statement" if global && !scope.is_empty() => {
+            b"expression_statement" if global => {
                 if let Some((id, start)) = namespace_callback(n) {
                     facts.bind_namespace_value(&scope, text(id, src).into(), start, None);
                     initializer = true;

@@ -1,7 +1,58 @@
 //! Bind native call expressions recorded by the two grammars. The Objective-C
 //! resolver handles message sends separately, even inside a C++ method.
 use super::*;
-use crate::syntax::c_family::objcpp::{Call, Facts as NativeFacts};
+use crate::syntax::c_family::objcpp::{enclosing_scopes, Call, Facts as NativeFacts};
+
+// Bare calls search the class and its bases before the enclosing
+// namespace. A base's own namespace is not on this path.
+fn native_owner<'a>(
+    facts: &'a NativeFacts,
+    site: &Call,
+    start: &'a str,
+    declares: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    let name = site.name.as_str();
+    for enclosing in enclosing_scopes(start) {
+        let mut current = enclosing;
+        let mut remaining = facts.bases.len();
+        loop {
+            if current.is_empty() && site.file_value
+                || facts
+                    .fields
+                    .get(current)
+                    .is_some_and(|fields| fields.contains_key(name))
+            {
+                return None;
+            }
+            // Qualified lookup follows the implicit using-directive only
+            // on a miss. For bare names, competing declarations in the
+            // parent and its unnamed namespace are ambiguous.
+            let mut found = None;
+            for candidate in facts.namespace_scopes(current) {
+                if facts.namespace_value(candidate, name, site.at).is_some() {
+                    return None;
+                }
+                if declares(candidate) {
+                    if site.owner.is_some() {
+                        return Some(candidate);
+                    }
+                    if found.replace(candidate).is_some() {
+                        return None;
+                    }
+                }
+            }
+            if found.is_some() || site.owner.is_some() {
+                return found;
+            }
+            let Some(base) = facts.bases.get(current) else {
+                break;
+            };
+            remaining = remaining.checked_sub(1)?;
+            current = base.as_deref()?;
+        }
+    }
+    None
+}
 
 impl Calls<'_> {
     fn native_target<'a>(
@@ -23,45 +74,35 @@ impl Calls<'_> {
                     && matches!(s.kind.as_str(), "function" | "method")
                     && !facts.objc_starts.contains(&s.source_start_byte)
             });
-        let scope = |s: &Symbol| facts.scopes.get(&s.source_start_byte).map(String::as_str);
-        // Search outwards for a bare call. A namespace initializer has
-        // a lexical scope even though the edge starts at the file.
-        let mut owner = site.owner.as_deref();
-        if owner.is_none() {
-            owner = from.and_then(scope).or(site.initializer_scope.as_deref());
-            'lexical: while let Some(enclosing) = owner {
-                // Search the class and its bases before the enclosing
-                // namespace. A base's own namespace is not on this path.
-                let mut current = enclosing;
-                let mut remaining = facts.bases.len();
-                loop {
-                    if facts.namespace_value(current, name, site.at).is_some()
-                        || facts
-                            .fields
-                            .get(current)
-                            .is_some_and(|fields| fields.contains_key(name))
-                    {
-                        return None;
-                    }
-                    if native.clone().any(|s| scope(s) == Some(current)) {
-                        owner = Some(current);
-                        break 'lexical;
-                    }
-                    let Some(base) = facts.bases.get(current) else {
-                        break;
-                    };
-                    remaining = remaining.checked_sub(1)?;
-                    current = base.as_deref()?;
-                }
-                owner = enclosing.rsplit_once("::").map(|p| p.0);
-            }
-            if owner.is_none() && site.file_value {
-                return None;
-            }
-        }
-        // An explicit leading :: with no owner selects file scope even
-        // when a field or method in the enclosing class has the same name.
-        let owner = owner.filter(|o| !o.is_empty());
+        let scope = |s: &Symbol| {
+            facts
+                .scopes
+                .get(&s.source_start_byte)
+                .map_or("", String::as_str)
+        };
+        let prototype = |owner: &str| {
+            facts
+                .prototypes
+                .get(owner)?
+                .get(name)
+                .filter(|p| p.start <= site.at)
+        };
+        // Namespace initializers have no caller to supply a lexical scope.
+        let start = site
+            .owner
+            .as_deref()
+            .or_else(|| from.map(scope))
+            .or(site.initializer_scope.as_deref())
+            .unwrap_or_default();
+        let owner = native_owner(facts, site, start, |candidate| {
+            // Class bodies see later members. A namespace needs a visible
+            // declaration before it can hide an outer function.
+            prototype(candidate).is_some()
+                || native.clone().any(|s| {
+                    scope(s) == candidate
+                        && (s.source_start_byte <= site.at || facts.fields.contains_key(candidate))
+                })
+        })?;
         let local = native.filter(|s| scope(s) == owner);
         // Prefer a sole definition to its declaration. Do not break an
         // overload tie by order, distance, or the first matching spelling.
@@ -76,10 +117,7 @@ impl Calls<'_> {
                 return None;
             }
         }
-        let prototype = owner
-            .is_none()
-            .then(|| facts.prototypes.get(name))
-            .flatten();
+        let prototype = prototype(owner);
         if let Some(target) = definition {
             let signature = |s: &Symbol| facts.parameters.get(&s.source_start_byte);
             if let Some(decl) = declaration {
@@ -87,8 +125,8 @@ impl Calls<'_> {
                     return None;
                 }
             }
-            if let Some(key) = prototype {
-                if key.as_ref()? != signature(target)? {
+            if let Some(decl) = prototype {
+                if decl.parameters.as_ref()? != signature(target)? {
                     return None;
                 }
             }
@@ -98,7 +136,7 @@ impl Calls<'_> {
             return declaration;
         }
         // A name match in another translation unit alone proves nothing.
-        let key = prototype?.as_ref()?;
+        let key = prototype.filter(|p| p.external)?.parameters.as_ref()?;
         let [(unique, other)] = full?.objc.functions.get(name)?.as_slice() else {
             return None;
         };
@@ -156,26 +194,32 @@ impl Calls<'_> {
                 continue;
             }
             let local = self.source.path == to.file_path;
-            let (confidence, reason, resolution) =
-                if local && facts.scopes.contains_key(&to.source_start_byte) {
-                    (
-                        0.85,
-                        "C++ call resolved by its declared receiver or qualified owner",
-                        "type_inferred",
-                    )
-                } else if local {
-                    (
-                        0.92,
-                        "direct call expression resolved to same-file symbol",
-                        "exact",
-                    )
-                } else {
-                    (
-                        0.8,
-                        "declared function resolved to a unique external definition",
-                        "name_only",
-                    )
-                };
+            // A private file-level function still has a direct call. Its
+            // lookup scope must not make the fast profile drop that edge.
+            let qualified = local
+                && facts
+                    .scopes
+                    .get(&to.source_start_byte)
+                    .is_some_and(|owner| !facts.namespace_scopes("").any(|s| s == owner));
+            let (confidence, reason, resolution) = if qualified {
+                (
+                    0.85,
+                    "C++ call resolved by its declared receiver or qualified owner",
+                    "type_inferred",
+                )
+            } else if local {
+                (
+                    0.92,
+                    "direct call expression resolved to same-file symbol",
+                    "exact",
+                )
+            } else {
+                (
+                    0.8,
+                    "declared function resolved to a unique external definition",
+                    "name_only",
+                )
+            };
             let mut r = Relation {
                 record_type: "relation",
                 from_id: from.map_or(&self.source.id, |s| &s.id).clone(),
