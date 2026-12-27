@@ -3151,6 +3151,45 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_unconditional_blocks_keep_table_bindings() {
+        for (body, expected) in [
+            ("do M = {}; function M.ping() end end", Some("M.ping")),
+            (
+                "do do M = {} end end; function M.ping() end",
+                Some("M.ping"),
+            ),
+            ("do M = { ping = function() end } end", Some("M.ping")),
+            (
+                "do local a = {}; function a.ping() end; M = a end",
+                Some("a.ping"),
+            ),
+            ("do M = make(); M.ping = function() end end", Some("M.ping")),
+            ("do function M.ping() end end", None),
+            ("do local M = {}; function M.ping() end end", None),
+            (
+                "if flag then do M = {}; function M.ping() end end end",
+                None,
+            ),
+            ("while flag do M = {}; function M.ping() end end", None),
+            ("do M = {}; function M.ping() end end; M.ping = nil", None),
+        ] {
+            let source = format!("local M; {body}; return M");
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "ping",
+            &[
+                ("do function M.ping() end end; return M", Some("M.ping")),
+                ("do M.ping = function() end end; return M", Some("M.ping")),
+                (
+                    "if flag then do function M.ping() end end end; return M",
+                    None,
+                ),
+            ],
+        );
+    }
+
+    #[test]
     fn lua_unconditional_functions_keep_their_export_binding() {
         for (declaration, expected) in [
             ("local ping; do function ping() end end", Some("ping")),

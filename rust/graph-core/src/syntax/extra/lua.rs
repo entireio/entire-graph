@@ -342,9 +342,9 @@ impl<'a> Bindings<'a, '_> {
     fn receiver(&mut self, name: &'a [u8]) -> Value {
         match self.names.get(name) {
             Some(value) => value.clone(),
-            None if self.scopes.is_empty() => {
+            None if !self.conditional() => {
                 let table = self.table(None);
-                self.names.insert(name, Value::Table(table));
+                self.bind(name, Value::Table(table), false);
                 Value::Table(table)
             }
             _ => Value::Unknown,
@@ -765,10 +765,13 @@ impl<'a> Bindings<'a, '_> {
             if path.len() == 1 {
                 let first = value.and_then(|n| self.table_argument(n, src));
                 let rhs = first.as_deref().unwrap_or(rhs);
-                let binding = match single(rhs).filter(|_| self.scopes.is_empty()) {
+                // A do block can initialize a returned table, but only a
+                // local declared at file scope can own a module symbol.
+                let binding = match single(rhs).filter(|_| !self.conditional()) {
                     Some(expr) if expr.ty() == b"tableconstructor" => {
                         let node = if multiple { *target } else { stmt };
-                        let row = self.out.as_mut().filter(|_| local).map(|out| {
+                        let file_local = local && self.scopes.is_empty();
+                        let row = self.out.as_mut().filter(|_| file_local).map(|out| {
                             out.emit(node, Kind::Module, None, name, SCOPE_ONLY | LOCAL)
                         });
                         let table = self.table(row);
