@@ -2,7 +2,7 @@
 //! Keep the walk iterative and restrict generic node names by language.
 use super::*;
 
-mod lua;
+pub(super) mod lua;
 
 extern "C" {
     fn ts_node_next_named_sibling(n: Node) -> Node;

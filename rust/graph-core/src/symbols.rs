@@ -156,6 +156,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             && e.start_line > 0
             && e.end_line >= e.start_line
             && !(lang == "OCaml" && e.local)
+            // A Lua table owns only proven members. Its closing line can
+            // also start an unrelated declaration outside the constructor.
+            && !(lang == "Lua" && e.kind == "module")
         {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()

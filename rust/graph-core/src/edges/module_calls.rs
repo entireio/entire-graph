@@ -123,6 +123,28 @@ impl Modules<'_> {
         out
     }
 
+    // Distinguish successive bindings of the same table. A qualified function
+    // on a global table (function M.ping() ... return M) has no container.
+    fn lua_export(&self, target: usize) -> Option<(&str, &str)> {
+        let file = &self.inv.files[target];
+        let sites = file.module_sites.as_ref()?;
+        let (name, at) = sites.lua_export.as_ref()?;
+        let mut declared = false;
+        for table in &file.symbols {
+            if table.kind == "module" && &table.name == name {
+                declared = true;
+                if !table.local {
+                    return Some((name, table.id.as_str()));
+                }
+            }
+        }
+        let bound = sites
+            .locals
+            .get(name)
+            .is_some_and(|bindings| bindings.iter().any(|local| local.scope.contains(at)));
+        (!declared && !bound).then_some((name, ""))
+    }
+
     pub(in crate::edges) fn module_calls<'s>(
         &self,
         f: &File,
@@ -136,6 +158,7 @@ impl Modules<'_> {
         };
         let mut masked = None;
         let lang = f.language.as_str();
+        let mut lua_exports = HashMap::new();
         let mut owners = f
             .symbols
             .iter()
@@ -284,7 +307,22 @@ impl Modules<'_> {
                 "Lua" => {
                     let Some(i) = alias else { continue };
                     if let Some(target) = self.module_file(f, &i.spec) {
-                        selected.extend(candidates.filter(|s| s.file_path == self.path(target)));
+                        if let Some((name, owner)) = *lua_exports
+                            .entry(target)
+                            .or_insert_with(|| self.lua_export(target))
+                        {
+                            selected.extend(candidates.filter(|s| {
+                                s.file_path == self.path(target)
+                                    && s.container_id.as_str() == owner
+                                    && s.qualified_name.rsplit_once('.') == Some((name, rest))
+                            }));
+                        }
+                    }
+                    // A known import alias cannot fall back to a private
+                    // or unrelated function with the same short name.
+                    excluded = true;
+                    if selected.len() > 1 {
+                        selected.clear();
                     }
                 }
                 "Bash" | "Dart" => {
@@ -864,6 +902,60 @@ void outer() { ping(); }
                         .map(|e| &e.to_id)
                         .collect::<Vec<_>>();
                     assert_eq!(got, [&expected], "{path}: {spec}: {rows:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lua_require_selects_only_the_returned_table() {
+        let main = "local p = require('./lib')\nfunction use() p.ping() end";
+        let cases = [
+            (
+                "local Hidden = { ping = function() end }\nlocal Public = {}\nreturn Public",
+                None,
+            ),
+            (
+                "local Hidden = { ping = function() end }\nlocal Public = {}\n\
+                 function Public.ping() end\nreturn Public",
+                Some("Public.ping"),
+            ),
+            ("local Public = { ping = function() end }\nreturn (Public)", Some("Public.ping")),
+            ("local Hidden = {}\nHidden.ping = function() end\nreturn {}", None),
+            ("local Hidden = { ping = function() end }\ndo Hidden = nil end\nreturn Hidden", None),
+            ("local Hidden = { ping = function() end }\nlocal Public = {}\nreturn Public, Hidden", None),
+            ("local M = { ping = function() end }\nlocal M = {}\nreturn M", None),
+            ("function M.ping(M) end\nreturn M", Some("M.ping")),
+            ("local M = {}\ndo function M.ping() end end\nreturn M", Some("M.ping")),
+            ("local Hidden = { ping = function() end }", None),
+            ("local Public = { ping = function() end }\nreturn Public.child", None),
+            ("local Public = { ping = function() end }\nreturn choose(Public)", None),
+            ("local Public = {}\nPublic.ping = function() end\nreturn Public", Some("Public.ping")),
+        ];
+        for full in [false, true] {
+            for (client, path) in [("main.lua", "lib.lua"), ("main.luau", "lib.luau")] {
+                for (source, expected) in cases {
+                    let (_, rows) = fixture("Lua", full, &[(client, main), (path, source)]);
+                    assert!(
+                        rows.iter()
+                            .any(|r| r.kind == "IMPORTS" && r.to_id == format!("file:{path}")),
+                        "{path}: {rows:?}"
+                    );
+                    let calls: Vec<_> = rows
+                        .iter()
+                        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":use"))
+                        .map(|r| (r.to_id.clone(), r.resolution.as_str()))
+                        .collect();
+                    let want: Vec<_> = expected
+                        .map(|name| {
+                            (
+                                format!("local/test:Lua:{path}:function:{name}"),
+                                "import_resolved",
+                            )
+                        })
+                        .into_iter()
+                        .collect();
+                    assert_eq!(calls, want, "{source}: {rows:?}");
                 }
             }
         }

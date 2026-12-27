@@ -6,6 +6,8 @@ use std::{collections::HashMap, ops::Range};
 #[derive(Debug, Default)]
 pub(crate) struct Sites {
     pub imports: Vec<Import>,
+    // The first bare result and its return site, for Lua require calls.
+    pub lua_export: Option<(String, usize)>,
     // Dart library directives: re-exported libraries with their show/hide
     // combinators, part files, and the library a part belongs to.
     pub exports: Vec<Import>,
@@ -433,6 +435,14 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         false,
                     );
                 }
+            }
+            (Lua, b"module_return_statement") if parent.ty() == b"program" => {
+                sites.lua_export = extra::lua::returned(n, src.as_bytes())
+                    .into_iter()
+                    .next()
+                    .flatten()
+                    .and_then(|name| std::str::from_utf8(name).ok())
+                    .map(|name| (name.to_owned(), n.start()));
             }
             (Lua, b"function_statement") if n.child(b"local").is_some() => {
                 if let Some(id) = n.child(b"identifier") {

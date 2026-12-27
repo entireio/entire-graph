@@ -127,6 +127,10 @@ constructor or assigned directly to the table are members too. Use
 `entire graph neighbors --repo . --symbol Invoice --relation CONTAINS --direction out`
 to list its functions. Plain data tables, computed keys and returns from
 inside a function do not establish module ownership.
+File-level blocks can add members to a visible table. A block-local
+declaration hides the outer table until the block ends. A write to the
+outer name ends that binding. Calls through a literal `require` use the
+first returned table and skip private tables in the same file.
 
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and

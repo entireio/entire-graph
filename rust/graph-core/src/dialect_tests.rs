@@ -242,6 +242,86 @@ fn lua_table_initializer_and_function_calls_have_distinct_owners() {
 }
 
 #[test]
+fn lua_file_blocks_track_writes_and_restore_shadowed_tables() {
+    for path in ["blocks.lua", "blocks.luau"] {
+        let source = r#"
+local Data = {x=1}
+do Data = 0 end
+local M = {}
+do
+  function M.run() end
+  do local M = {} function M.hidden() end end
+  M.read = function() end
+end
+local Maybe = {}
+if condition then Maybe = 0 end
+local Kept = {}
+do local Kept = 0 end
+for Kept in iter() do Kept = 0 end
+local Choice = {}
+if condition then do Choice = nil end else function Choice.run() end end
+Choice.late = function() end
+return Data, Maybe, Kept
+"#;
+        let inv = inventory(&[("Lua", path, source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        assert_eq!(
+            symbols(&inv, path),
+            [
+                "module M",
+                "function M.run",
+                "function M.hidden",
+                "function M.read",
+                "module Kept",
+                "module Choice",
+                "function Choice.run",
+            ]
+        );
+        let rows = &inv.files[0].symbols;
+        assert_eq!(rows[1].container_id.as_str(), rows[0].id);
+        assert!(rows[2].container_id.is_empty());
+        assert_eq!(rows[3].container_id.as_str(), rows[0].id);
+        assert_eq!(rows[6].container_id.as_str(), rows[5].id);
+    }
+}
+
+#[test]
+fn lua_table_does_not_contain_a_sibling_on_its_closing_line() {
+    let src = "local M = {\n  x=1\n} local function helper() end\nfunction M.run() end\nreturn M";
+    let mut inv = inventory(&[("Lua", "sibling.lua", src)]);
+    assert_eq!(
+        symbols(&inv, "sibling.lua"),
+        ["module M", "function helper", "function M.run"]
+    );
+    assert!(inv.files[0].symbols[1].container_id.is_empty());
+    let mut contains = Vec::new();
+    crate::symbols::structural(&mut inv, &mut |r| {
+        if r.kind == "CONTAINS" {
+            contains.push((r.from_id, r.to_id))
+        }
+    });
+    let rows = &inv.files[0].symbols;
+    assert_eq!(contains, [(rows[0].id.clone(), rows[2].id.clone())]);
+}
+
+#[test]
+fn lua_parallel_assignment_resolves_members_before_rebinding() {
+    for assignment in [
+        "T, T.run = nil, function() end",
+        "T.run, T = function() end, nil",
+    ] {
+        let src = format!("local T = {{}}\n{assignment}\nT.late = function() end");
+        let inv = inventory(&[("Lua", "parallel.lua", &src)]);
+        assert_eq!(
+            symbols(&inv, "parallel.lua"),
+            ["module T", "function T.run"]
+        );
+        let rows = &inv.files[0].symbols;
+        assert_eq!(rows[1].container_id.as_str(), rows[0].id);
+    }
+}
+
+#[test]
 fn lua_nested_function_does_not_replace_a_module_binding() {
     let source = "local Invoice = {}\nlocal function nested()\n  local function Invoice() end\nend\nfunction Invoice.total() end\n";
     let inv = inventory(&[("Lua", "invoice.lua", source)]);
