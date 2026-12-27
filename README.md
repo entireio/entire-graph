@@ -161,9 +161,12 @@ and excludes unchanged lines between them. When the tool supplies the
 original file, the hook replays unique edits in order, discards overwritten
 replacements and checks the result against the current file. A verified
 edit keeps its location even if the replacement text occurs elsewhere.
-Without the original file, the hook checks for unique replacements from
-last to first. A deleted line must fall inside a definition, and an empty
-replacement requires the original file. A Write covers the file.
+Without the original file, the hook works backward. An earlier replacement
+must be unique in the current file and in every possible result of undoing
+later edits. If undoing an edit would produce more than eight versions,
+the hook stops checking earlier edits. A deleted line must fall inside a
+definition, and an empty replacement requires the original file. A Write
+covers the file.
 
 The hook matches edits to definition spans from `entire graph file` and asks
 `entire graph impact` about up to eight definitions in one batch. The batch
@@ -180,9 +183,11 @@ project are ignored.
 source searches with Grep or simple Bash invocations of `rg`, `grep`, `egrep`,
 `fgrep` and `git grep`. It checks parsed commands, file selectors and source
 directories. A source type or glob can narrow a directory search. An explicit
-Markdown file stays outside that scope. Quoted command text in arguments,
-unsupported command substitutions, here-documents and filters on piped output
-produce no hint. The guard runs neither the search nor the graph.
+Markdown file stays outside that scope. The guard accepts simple parameters
+such as `"${pattern:-needle}"`. Quoted command text in arguments, nested
+quotes in parameter expansions, unsupported command substitutions,
+here-documents and filters on piped output produce no hint. The guard runs
+neither the search nor the graph.
 
 The graph payload budget for prompt and edit hooks defaults to 2048 bytes.
 `ENTIRE_GRAPH_PROMPT_CONTEXT_BYTES` sets it up to 16384 bytes. Nonpositive

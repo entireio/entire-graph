@@ -652,6 +652,33 @@ class T(unittest.TestCase):
         path.write_text(before)
         self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), [])
 
+    def test_multiedit_ambiguous_undo_cannot_relocate_an_earlier_edit(self):
+        path = Path(self.d, "target.go")
+        before = ("func Untouched() float64 { return 2 }\nfunc Target() int { return 1 }\n"
+                  "func Peer() int { return 3 }\nfunc Independent() int { return 4 }\n")
+        path.write_text(before.replace("return 1", "return 3").replace("return 4", "return 5"))
+        symbols = [dict(id=i, start_line=i) for i in range(1, 5)]
+        independent = dict(old_string="return 4", new_string="return 5")
+        edits = [dict(old_string="return 1", new_string="return 2"),
+                 dict(old_string="int { return 2 }", new_string="int { return 3 }")]
+        # Either final copy could have overwritten the first edit. An unrelated
+        # change survives on either side of the ambiguous pair.
+        for sequence in ([independent, *edits], [*edits, independent]):
+            for original, want in (({}, symbols[3:]), ({"originalFile": before}, [symbols[1], symbols[3]])):
+                with self.subTest(edits=sequence, original=bool(original)):
+                    event = dict(tool_name="MultiEdit", tool_input=dict(edits=sequence), tool_response=original)
+                    self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), want)
+        incomplete = [edits[0], dict(new_string=edits[1]["new_string"]), independent]
+        event = dict(tool_name="MultiEdit", tool_input=dict(edits=incomplete))
+        self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), symbols[3:])
+
+    def test_multiedit_undo_includes_overlaps_and_never_samples(self):
+        self.assertEqual(pc.undo_replacement(["aaa"], "b", "aa", float("inf")), ["ba", "ab"])
+        repeated = "a" * (pc.MAX_UNDO_VERSIONS + 2)
+        self.assertEqual(pc.undo_replacement([repeated], "b", "aa", float("inf")), [])
+        with patch.object(pc.time, "monotonic", return_value=1), self.assertRaises(TimeoutError):
+            pc.undo_replacement(["aaa"], "b", "aa", 1)
+
     def test_multiedit_later_edit_replaces_part_of_an_earlier_value(self):
         path = Path(self.d, "target.go")
         before = "one = 20\ntwo = 10\n"
@@ -757,6 +784,20 @@ class T(unittest.TestCase):
         self.assertTrue(match('rg "$pattern" src'))
         self.assertTrue(match("grep -h --label=demo needle src/main.go"))
         self.assertFalse(match("rg -h needle src"))
+
+    def test_guard_keeps_parameter_expansion_in_its_argument(self):
+        def match(command):
+            return pc.source_search(dict(tool_name="Bash", tool_input=dict(command=command)))
+
+        for command in ('echo "${missing:-"a; rg needle src; b"}"',
+                        'printf "%s" "${message:+"x && grep value src/item.go && y"}"',
+                        'echo "${outer:-${inner:-"x | rg needle src | y"}}"',
+                        'echo "${missing:-"a; rg needle src; b"'):
+            with self.subTest(command=command):
+                self.assertFalse(match(command))
+        self.assertTrue(match('rg "${pattern}" src'))
+        self.assertTrue(match('rg "${pattern:-needle}" src'))
+        self.assertTrue(match('echo "${message}"; rg needle src'))
 
     def test_native_grep_uses_selectors_and_never_parses_the_pattern(self):
         env = dict(self.env, ENTIRE_GRAPH_GREP_GUARD="1")

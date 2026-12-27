@@ -33,6 +33,7 @@ EDIT_TIMEOUT_S = 2
 FILE_CARD_LIMIT = 512
 IMPACT_LIMIT = 8
 MAX_EDIT_CHARS = 1024 * 1024
+MAX_UNDO_VERSIONS = 8
 # Capability probe budget: `version --json` answers in well under a second when the graph is installed.
 PROBE_TIMEOUT_S = 3
 # A binary that predates --head rejects it ("search does not accept --head in entire-graph ...", or a generic
@@ -287,6 +288,25 @@ def unique_offset(text, part):
         return start
 
 
+def undo_replacement(versions, original, replacement, deadline):
+    """Keep every possible prior text, or stop inferring earlier locations."""
+    prior = []
+    for text in versions:
+        pos = text.find(replacement)
+        if pos < 0 or len(text) - len(replacement) + len(original) > MAX_EDIT_CHARS:
+            return []
+        while pos >= 0:
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            # Bound branching even for overlapping matches in repeated text.
+            # A partial set could make an ambiguous earlier edit look unique.
+            if len(prior) == MAX_UNDO_VERSIONS:
+                return []
+            prior.append(text[:pos] + original + text[pos + len(replacement):])
+            pos = text.find(replacement, pos + 1)
+    return prior
+
+
 def edit_offsets(event, edits, text, deadline):
     """Map surviving edits to final offsets. Only a missing preimage permits inference."""
     response = event.get("tool_response")
@@ -382,7 +402,7 @@ def edited_symbols(event, path, symbols, deadline):
                        s["start_line"] <= left and s.get("end_line", s["start_line"]) >= right)
 
     offsets = edit_offsets(event, edits, text, deadline)
-    intermediate = text
+    versions = [text]
     for index in reversed(range(len(edits))):
         if time.monotonic() >= deadline:
             raise TimeoutError
@@ -412,17 +432,18 @@ def edited_symbols(event, path, symbols, deadline):
             # Replay verified this location even if the same text occurs elsewhere.
             start = offsets[index]
         else:
-            # Without the original file, undo later edits before checking
-            # uniqueness. The only remaining copy of an overwritten value
-            # in the final file might belong to an untouched definition.
+            # A unique final copy may be untouched. Check uniqueness in every
+            # possible result of undoing the later edits, even ambiguous ones.
             start = unique_offset(text, replacement)
-            pos = start if intermediate is text else unique_offset(intermediate, replacement)
-            if pos is None:
-                continue
-            if index and original:
-                intermediate = intermediate[:pos] + original + intermediate[pos + len(replacement):]
-                if len(intermediate) > MAX_EDIT_CHARS:
-                    return []
+            if start is not None and any(unique_offset(version, replacement) is None
+                                         for version in versions if version is not text):
+                start = None
+            if index and "old_string" in edit:
+                versions = undo_replacement(versions, original, replacement, deadline)
+                if not versions:
+                    break
+            elif start is None:
+                break  # Cannot undo an ambiguous replacement without its old text.
         if start is None:
             continue
         line = 1 + text.count("\n", 0, start)
@@ -560,12 +581,13 @@ def source_or_directory(path):
 
 # Recognize operators before unquoting. A word can join unquoted and quoted
 # parts (--regexp='a b'), and a quoted '&&' is data, never a command boundary.
-# Decline command substitutions inside double quotes. Their inner quotes
-# belong to a different shell command and could expose a quoted separator.
+# Within double quotes, accept simple braced parameters as a unit. Decline
+# nested quoting and substitutions before an inner quote can expose operators.
 SHELL_TOKEN = re.compile(
     r"""(?P<skip>[ \t\r]+|#[^\n]*|[0-9]+>&[0-9]+(?=\s|[|;&]|$))"""
     r"""|(?P<redirect>[0-9]*>>?|&>)|(?P<operator>\|[|&]|&&|[|&;\n])"""
-    r"""|(?P<word>(?:[^\s'"\\|&;()<>`]|'[^']*'|"(?:[^"\\`$]|\$(?!\()|\\.)*"|\\.)+)""")
+    r"""|(?P<word>(?:[^\s'"\\|&;()<>`]|'[^']*'|\\."""
+    r"""|"(?:[^"\\`$]|\$(?![({])|\$\{[^{}"\\`$]*\}|\\.)*")+)""")
 
 
 def shell_commands(command):
