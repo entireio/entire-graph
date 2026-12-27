@@ -405,6 +405,19 @@ impl Calls<'_> {
         binding: Option<&imports::Binding<'_>>,
         local_name: Option<&str>,
     ) -> Vec<Relation> {
+        self.bound_targets_as(from, name, allow_methods, binding, local_name, true)
+    }
+    /// `bound_targets`, where `judge` false leaves every method eligible by
+    /// name: the fallback of a Java static import, whose class names it.
+    fn bound_targets_as(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        allow_methods: bool,
+        binding: Option<&imports::Binding<'_>>,
+        local_name: Option<&str>,
+        judge: bool,
+    ) -> Vec<Relation> {
         let lang = self.source.language.as_str();
         // `import static X.*;` names members, never a type: a type keeps the
         // resolution it has without that import.
@@ -432,9 +445,14 @@ impl Calls<'_> {
         // qualified calls bare. The same-file and global lookups below are.
         let reach = std::cell::OnceCell::new();
         let reaches = |s: &Symbol| {
-            allow_methods
+            !judge
+                || allow_methods
                 || !bare_methods(lang)
-                || reach.get_or_init(|| self.reach(from)).reaches(s)
+                || s.kind != "method"
+                || local_name.is_some_and(|l| self.bindings.contains_key(l))
+                || reach
+                    .get_or_init(|| self.reach(from, name))
+                    .reaches(s, self.type_imports.type_path(&s.container_id))
         };
         let build =
             |to: &Symbol, confidence: f64, reason: &str, scope: &str, resolution: &str| Relation {
@@ -478,7 +496,7 @@ impl Calls<'_> {
                 )],
                 JavaImport::External => vec![],
                 JavaImport::NameOnly => {
-                    self.bound_targets(from, name, allow_methods, None, local_name)
+                    self.bound_targets_as(from, name, allow_methods, None, local_name, false)
                 }
             };
         }
@@ -487,8 +505,7 @@ impl Calls<'_> {
             .into_iter()
             .flatten()
             .copied()
-            .filter(eligible)
-            .filter(|s| reaches(s));
+            .filter(eligible);
         if let Some(mut best) = local.next() {
             let at = from.map_or(0, |s| s.start_line);
             let mut count = 1;
@@ -497,6 +514,10 @@ impl Calls<'_> {
                 if other.start_line.abs_diff(at) < best.start_line.abs_diff(at) {
                     best = other
                 }
+            }
+            // An unreachable namesake still counts; it only gets no edge.
+            if !reaches(best) {
+                return vec![];
             }
             if count == 1 {
                 let mut targets = vec![build(

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=5 relations=11 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
 languages Rust=semantic
 file "unrelated.rs" Rust
 symbol Rust:unrelated.rs:struct:Service 1-1 "struct Service"
@@ -7,7 +7,6 @@ symbol Rust:unrelated.rs:struct:Caller 3-3 "struct Caller"
 symbol Rust:unrelated.rs:method:Caller.go 4-4 "fn go(&self)" qualified "Caller.go" in Rust:unrelated.rs:struct:Caller
 symbol Rust:unrelated.rs:method:Caller.own 4-4 "fn own(&self)" qualified "Caller.own" in Rust:unrelated.rs:struct:Caller
 CALLS Rust:unrelated.rs:method:Caller.go -> Rust:unrelated.rs:method:Caller.own type_inferred 0.9 file/symbol
-CALLS Rust:unrelated.rs:method:Caller.go -> Rust:unrelated.rs:method:Service.fetch exact 0.92 file/symbol
 CONTAINS Rust:unrelated.rs:struct:Caller -> Rust:unrelated.rs:method:Caller.go exact 1 file/symbol
 CONTAINS Rust:unrelated.rs:struct:Caller -> Rust:unrelated.rs:method:Caller.own exact 1 file/symbol
 CONTAINS Rust:unrelated.rs:struct:Service -> Rust:unrelated.rs:method:Service.fetch exact 1 file/symbol
@@ -17,4 +16,4 @@ DEFINES file:unrelated.rs -> Rust:unrelated.rs:method:Service.fetch exact 1 file
 DEFINES file:unrelated.rs -> Rust:unrelated.rs:struct:Caller exact 1 file/symbol
 DEFINES file:unrelated.rs -> Rust:unrelated.rs:struct:Service exact 1 file/symbol
 SIMILAR_TO Rust:unrelated.rs:method:Caller.go -> Rust:unrelated.rs:method:Caller.own pattern 1 workspace/symbol
-records sha256 1a51961e27e945195eb534523dbbea36be1892190c6d772fb2c68558ab26e7f8
+records sha256 424196d4b5ce7ee490262c136fd394b378c8dc06b37143ae64988a3634b9f569

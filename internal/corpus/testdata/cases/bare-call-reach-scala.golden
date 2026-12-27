@@ -32,7 +32,7 @@ symbol Scala:Unrelated.scala:class:Caller 4-10 "class Caller"
 symbol Scala:Unrelated.scala:method:Caller.own 5-5 "def own(): Unit =" qualified "Caller.own" in Scala:Unrelated.scala:class:Caller
 symbol Scala:Unrelated.scala:method:Caller.go 6-9 "def go(): Unit =" qualified "Caller.go" in Scala:Unrelated.scala:class:Caller
 CALLS Scala:Caller2.scala:method:Caller2.go2 -> Scala:Caller2.scala:method:Caller2.own2 exact 0.92 file/symbol
-CALLS Scala:Kept.scala:method:Child.a -> Scala:Base.scala:method:Util.help import_resolved 0.86 module/symbol
+CALLS Scala:Kept.scala:method:Child.a -> Scala:Base.scala:method:Util.help name_only 0.68 workspace/symbol
 CALLS Scala:Kept.scala:method:Child.a -> Scala:Kept.scala:method:Child.viaCompanion exact 0.92 file/symbol
 CALLS Scala:Kept.scala:method:Child.a -> Scala:Kept.scala:method:Parent.local exact 0.92 file/symbol
 CALLS Scala:Kept.scala:method:Inner.b -> Scala:Kept.scala:method:Child.a exact 0.92 file/symbol
@@ -80,4 +80,4 @@ EXTENDS Scala:Kept.scala:class:Far -> external:type:Base name_only 0.8 external/
 IMPORTS file:Kept.scala -> external:import:Util._ name_only 0.8 external/external
 INHERITS Scala:Kept.scala:class:Child#sig:1132851f5e645c03 -> Scala:Kept.scala:class:Parent exact 0.9 file/symbol
 INHERITS Scala:Kept.scala:class:Far -> external:type:Base name_only 0.8 external/external
-records sha256 8f47c429e4bc65f34765558c4d4cb885758c3fd90c9919fa3f168f669aea986e
+records sha256 a6abdef8927c2723353892be7fa1bf26af946938c123df6b747923a708de22c6

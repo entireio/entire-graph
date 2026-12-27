@@ -2,7 +2,7 @@
 //! order in overload sets, and do not allocate a Vec for every global name.
 use super::full_calls::variables::{Shadow, Shadows};
 use super::type_imports::{cpp, Choice};
-use super::{is_type, resolved_call, resolver, scip, Reach};
+use super::{is_type, resolved_call, resolver, scip, Lookup, Reach};
 use crate::model::*;
 use crate::syntax::namespaces;
 use std::collections::{HashMap, HashSet};
@@ -30,6 +30,10 @@ pub(crate) struct Index<'a> {
     cpp: &'a cpp::Files<'a>,
     members: HashMap<&'a str, &'a [Symbol]>,
     by_name: HashMap<&'a str, Bucket<'a>>,
+    // Every class by id, and the qualified names of the namespaces.
+    classes: HashMap<&'a str, &'a Symbol>,
+    namespaces: HashSet<&'a str>,
+    file_types: HashMap<&'a str, Vec<&'a Symbol>>,
 }
 
 // Borrow the resolved bases for this file only. The call index can
@@ -38,8 +42,8 @@ pub(crate) struct Index<'a> {
 pub(super) struct Resolver<'a> {
     index: &'a Index<'a>,
     supers: &'a HashMap<&'a str, Vec<&'a str>>,
-    // The symbols of the file being resolved.
-    symbols: &'a [Symbol],
+    // The types of the file being resolved.
+    types: &'a [&'a Symbol],
 }
 
 pub(crate) fn compatible(lang: &str, to: &Symbol) -> bool {
@@ -121,6 +125,9 @@ impl<'a> Index<'a> {
     pub(super) fn new(inv: &'a Inventory, cpp: &'a cpp::Files<'a>) -> Self {
         let mut by_name = HashMap::<_, Bucket<'a>>::new();
         let mut members = HashMap::new();
+        let mut classes = HashMap::new();
+        let mut namespaces = HashSet::new();
+        let mut file_types = HashMap::new();
         for f in &inv.files {
             if !matches!(f.language.as_str(), "C" | "C++" | "Objective-C") {
                 continue;
@@ -134,6 +141,15 @@ impl<'a> Index<'a> {
                         .entry(s.container_id.as_str())
                         .or_insert(f.symbols.as_slice());
                 }
+                if is_type(s) {
+                    classes.insert(s.id.as_str(), s);
+                    file_types
+                        .entry(f.path.as_str())
+                        .or_insert_with(Vec::new)
+                        .push(s);
+                } else if s.kind == "namespace" {
+                    namespaces.insert(s.qualified_name.as_str());
+                }
                 if matches!(s.kind.as_str(), "function" | "method") || is_type(s) {
                     by_name
                         .entry(s.name.as_str())
@@ -146,7 +162,21 @@ impl<'a> Index<'a> {
             by_name,
             members,
             cpp,
+            classes,
+            namespaces,
+            file_types,
         }
+    }
+
+    /// A class by its id, in any indexed file.
+    fn class(&self, id: &str) -> Option<&'a Symbol> {
+        self.classes.get(id).copied()
+    }
+
+    /// Whether `qualifier` (`a::b`) names a namespace of the repository.
+    fn namespace(&self, qualifier: &str) -> bool {
+        self.namespaces
+            .contains(qualifier.replace("::", ".").as_str())
     }
 
     pub(super) fn resolver<'s>(
@@ -157,7 +187,10 @@ impl<'a> Index<'a> {
         Resolver {
             index: self,
             supers: &calls.supers,
-            symbols,
+            types: symbols
+                .first()
+                .and_then(|s| self.file_types.get(s.file_path.as_str()))
+                .map_or(&[][..], Vec::as_slice),
         }
     }
 
@@ -469,25 +502,32 @@ impl<'a> Resolver<'a> {
                     &from.language,
                     Some(from),
                     self.index.class_owner(from).unwrap_or(""),
-                    self.symbols,
+                    vec![],
                     Some(self.supers),
-                    &|_| vec![],
+                    &Lookup {
+                        find: &|id| self.index.class(id),
+                        file_types: self.types,
+                        types: &|_| vec![],
+                        path: &|_| None,
+                    },
                 )
             });
             match s.cpp.as_ref().filter(|m| !m.definition_name.is_empty()) {
-                Some(_) if s.kind != "method" => self
-                    .index
-                    .class_owner(s)
-                    .is_none_or(|owner| reach.reaches_class(owner)),
-                _ => reach.reaches(s),
+                // A member defined out of line has the class of its one
+                // declaration; a function of a known namespace is no member.
+                Some(m) if s.kind != "method" => match self.index.class_owner(s) {
+                    Some(owner) => reach.reaches_class(owner),
+                    None => m
+                        .definition_name
+                        .rsplit_once("::")
+                        .is_some_and(|(qualifier, _)| self.index.namespace(qualifier)),
+                },
+                _ => reach.reaches(s, None),
             }
         };
         let mut best: Option<&Symbol> = None;
         let mut n = 0;
-        for to in candidates
-            .clone()
-            .filter(|s| s.file_path == from.file_path && reaches(s))
-        {
+        for to in candidates.clone().filter(|s| s.file_path == from.file_path) {
             n += 1;
             if best.is_none_or(|b| {
                 b.start_line.abs_diff(from.start_line) > to.start_line.abs_diff(from.start_line)
@@ -496,6 +536,10 @@ impl<'a> Resolver<'a> {
             }
         }
         if let Some(to) = best {
+            // An unreachable namesake still counts; it only gets no edge.
+            if !reaches(to) {
+                return;
+            }
             if n == 1 {
                 send(
                     to,

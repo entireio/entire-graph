@@ -643,32 +643,32 @@ supplies it.
 
 ## Bare calls to methods
 
-In Java, C#, C++, Kotlin, Scala, Swift, Dart and Groovy, a call without a
-receiver such as `fetch()` binds to a method only when the method belongs to
-a class the caller can reach: its own class, a class that encloses it, or an
-ancestor of either. Parts of one class count as that class and their
-ancestors as its own: a C# `partial` class, a Scala class and its companion
-object in one file, a Kotlin companion object, a Swift extension (a protocol
-extension's members reach the classes that adopt the protocol), the receiver
-type of a Kotlin extension function and the type a Dart extension is on. A
-C++ member defined out of line has the class of its declaration, as a caller
-and as a target. So `fetch()` inside `Caller.go()` gives no edge to
-`Service.fetch` of an unrelated class, in the same file or another one. A
-method the caller cannot reach still makes a name ambiguous: it does not
-leave another file's namesake as the one match. A function outside every
-class, a constructor, a qualified C++ call and a target an import binds (a
-Java `import static` of a method its class declares, a C# `using static`, a
-Scala import) are not judged by this rule. A Java static import of an
-inherited member takes the name-only path and so gets no edge.
+In Java, C#, C++, Kotlin, Scala, Swift, Dart, Groovy, Rust and Elixir, a
+call without a receiver such as `fetch()` gets no edge to a method of a class
+the caller cannot reach. A caller reaches its own class, a class that
+encloses it, and the ancestors of either; another part of the same class (a
+C# `partial` part with the same namespace-qualified path, a Scala companion
+object in the class's file, a Kotlin companion object, a Swift extension of
+a type name declared once); the type a Kotlin extension's receiver or a Dart
+extension's `on` type resolves to in that file; and the supertype of a Java
+anonymous class it sits in. A C++ member defined out of line has the class
+of its one declaration, as a caller and as a target; a definition whose
+class the repository does not declare, and is not a function of a declared
+namespace, is not reachable. A Rust call without a path never reaches a
+method. The rule only removes edges: a method the caller cannot reach still
+counts as a namesake, so no other candidate becomes unique and no confidence
+rises.
 
-Ancestors come from the full profile's type hierarchy. The fast profile has
-none, so there a bare call reaches only the caller's own and enclosing
-classes, and an inherited method gets no edge. A base class outside the
-repository is unknown in either profile, as is the receiver a Kotlin
-`with(s) { ... }` block gives. Rust, Elixir and Ruby are not judged: the
-Rust bare-name scan also collects `Type::name()` paths, Elixir imports are
-not read, and Ruby's ancestry is not in the hierarchy. The data-flow pass,
-which reads qualified calls by their last name, is not judged either.
+The rule does not judge a call whose target something else names or whose
+bare name another scope can rebind; those bind as before: a name an import
+binds (a Java `import static`, single or on demand, a C# `using static`, any
+import binding), a Kotlin caller holding a lambda (a receiver such as
+`with(s) { fetch() }` or `apply { }`), a Groovy caller holding a closure or
+any nested block, a Scala file with an import, an Elixir module with `import`
+or `use`, a Rust call with a path (`Type::name()`), and Ruby. The data-flow
+pass is not judged either. Ancestors come from the full profile's type
+hierarchy; the fast profile has none, so there an inherited method gets no
+edge, and a base class outside the repository is unknown in either profile.
 
 ## Astro and Svelte
 

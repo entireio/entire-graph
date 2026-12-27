@@ -4,5 +4,5 @@ Scala binds a bare call to a method only of the caller's class, its companion ob
 + Scala:Caller2.scala:method:Caller2.go2 -> Scala:Caller2.scala:method:Caller2.own2
 - Scala:Caller2.scala:method:Caller2.go2 -> Scala:Remote.scala:method:Remote.pull
 + Scala:Kept.scala:method:Child.a -> Scala:Kept.scala:method:Parent.local
-+ Scala:Kept.scala:method:Child.a -> Scala:Base.scala:method:Util.help import_resolved
++ Scala:Kept.scala:method:Child.a -> Scala:Base.scala:method:Util.help
 + Scala:Kept.scala:method:Inner.b -> Scala:Kept.scala:method:Child.a

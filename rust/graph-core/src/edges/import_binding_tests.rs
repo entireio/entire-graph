@@ -103,7 +103,11 @@ fn name_only(from: &str) -> Vec<String> {
         .iter()
         .map(|(p, t)| (p.as_str(), t.as_str()))
         .collect();
+    // The name-only path as it binds without the import: the bare-call reach
+    // rule leaves a static import's fallback unjudged.
+    crate::edges::reach::UNJUDGED.with(|off| off.set(true));
     let rows = graph(&refs);
+    crate::edges::reach::UNJUDGED.with(|off| off.set(false));
     LAST.with(|last| *last.borrow_mut() = files);
     calls(&rows, from)
 }
@@ -1159,10 +1163,10 @@ fn java_sealed_class_supertypes_stop_at_permits() {
             "package app;\n\nimport static p.Child.foo;\n\npublic class App {\n    public int go() {\n        return foo();\n    }\n}\n",
         ),
     ]);
-    // An inherited member takes the name-only path, where a bare call
-    // reaches no method of a class the caller cannot reach.
-    assert_name_only(&rows, "src/app/App.java:App.go");
-    // The class relation reads the same header: Parent, not `Parent permits Leaf`.
+    assert_eq!(
+        calls(&rows, "src/app/App.java:App.go"),
+        ["CALLS src/app/App.java:App.go -> src/p/Parent.java:Parent.foo"]
+    ); // The class relation reads the same header: Parent, not `Parent permits Leaf`.
     let extends: Vec<_> = rows.iter().filter(|r| r.starts_with("EXTENDS ")).collect();
     assert_eq!(
         extends,
@@ -1189,9 +1193,10 @@ fn java_relative_nested_superclass_resolves_through_its_outer_type() {
             "package app;\n\nimport static p.Child.foo;\n\npublic class App {\n    public int go() {\n        return foo();\n    }\n}\n",
         ),
     ]);
-    // An inherited member takes the name-only path, where a bare call
-    // reaches no method of a class the caller cannot reach.
-    assert_name_only(&rows, "src/app/App.java:App.go");
+    assert_eq!(
+        calls(&rows, "src/app/App.java:App.go"),
+        ["CALLS src/app/App.java:App.go -> src/p/Outer.java:Base.foo"]
+    );
 }
 
 fn edges_into(rows: &[String], prefix: &str) -> usize {
@@ -1793,8 +1798,15 @@ fn java_static_imports_outside_the_boundary_fall_back_to_name_only() {
             "package app;\n\nimport static p.K.create;\n\npublic class App {\n    public int go() {\n        return create();\n    }\n}\n",
         ),
     ]);
-    // Both take the name-only path, where a bare call reaches no method of
-    // a class the caller cannot reach, and neither gets an external edge.
+    // Both reach main's name-only targets, and neither gets an external edge.
+    assert_eq!(
+        calls(&rows, "src/u/U.java:U.r"),
+        ["CALLS src/u/U.java:U.r -> src/b/Base.java:Base.f"]
+    );
+    assert_eq!(
+        calls(&rows, "src/app/App.java:App.go"),
+        ["CALLS src/app/App.java:App.go -> src/p/K.kt:K.Factory.create"]
+    );
     for from in ["src/u/U.java:U.r", "src/app/App.java:App.go"] {
         assert_name_only(&rows, from);
     }

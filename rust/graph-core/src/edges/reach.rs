@@ -47,7 +47,7 @@ pub(super) fn kotlin_receiver(s: &Symbol) -> Option<&str> {
 // The receiver class of a Kotlin extension function, unless the receiver
 // is one of its own type parameters (`fun <T : Bound> T.f()`), which the
 // extension pass reads with its bound.
-fn kotlin_receiver_class(s: &Symbol) -> Option<&str> {
+pub(super) fn kotlin_receiver_class(s: &Symbol) -> Option<&str> {
     let receiver = kotlin_receiver(s)?;
     let parameters = s
         .signature
@@ -65,19 +65,36 @@ fn kotlin_receiver_class(s: &Symbol) -> Option<&str> {
     (!declared).then_some(receiver)
 }
 
-// The languages whose bare calls `Reach` judges. In Rust the bare-name
-// scan also collects `Type::name()` paths, an Elixir `import` makes another
-// module's functions bare-callable and is not read, and Ruby's ancestry is
-// not in the hierarchy: there a method stays eligible by name.
+// The languages whose bare calls `Reach` judges. Ruby's ancestry is not in
+// the hierarchy: there a method stays eligible by name.
 fn judged(language: &str) -> bool {
+    #[cfg(test)]
+    if UNJUDGED.with(|off| off.get()) {
+        return false;
+    }
     matches!(
         language,
-        "Java" | "C#" | "C++" | "Dart" | "Groovy" | "Kotlin" | "Scala" | "Swift"
+        "Java"
+            | "C#"
+            | "C++"
+            | "Dart"
+            | "Groovy"
+            | "Kotlin"
+            | "Scala"
+            | "Swift"
+            | "Rust"
+            | "Elixir"
     )
 }
 
-// The type a Dart extension extends: `Dog` of `extension DogExt on Dog`.
-fn dart_on(s: &Symbol) -> Option<&str> {
+#[cfg(test)]
+thread_local! {
+    // Set by tests that compare with the name-only output of `main`.
+    pub(crate) static UNJUDGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The type a Dart extension extends: `Dog` of `extension DogExt on Dog`.
+pub(super) fn dart_on(s: &Symbol) -> Option<&str> {
     if s.language != "Dart" {
         return None;
     }
@@ -85,17 +102,6 @@ fn dart_on(s: &Symbol) -> Option<&str> {
     words.next().filter(|w| *w == "extension")?;
     let on = words.skip_while(|w| *w != "on").nth(1)?;
     on.split(['<', '{']).next().filter(|t| !t.is_empty())
-}
-
-// Whether `s` is one part of a type declared in several, which share the
-// qualified name but not the symbol: a C# `partial` class, a Scala class
-// and its companion object in one file, a Swift type and its extensions.
-fn part(s: &Symbol) -> bool {
-    match s.language.as_str() {
-        "C#" => s.signature.split_whitespace().any(|w| w == "partial"),
-        "Scala" | "Swift" => true,
-        _ => false,
-    }
 }
 
 // The qualified name of the type that declares `s`: `Caller` of
@@ -109,63 +115,93 @@ fn owner_name(s: &Symbol) -> Option<&str> {
 }
 
 /// The classes a caller can reach a method of with a bare call: its own
-/// class, every declaration enclosing it, the other parts of these (partial
-/// classes, companion objects, extensions and the type a Dart extension is
-/// on), and the ancestors of all of them. Ancestors come from the full
-/// profile's hierarchy; without it they are unknown, and a method only they
-/// declare is not reachable.
+/// class, every declaration enclosing it, the other parts of these, the
+/// types the caller resolves for it (a Kotlin extension's receiver, a Dart
+/// extension's type, a Java anonymous class's supertype), and the
+/// ancestors of all of them. Ancestors come from the full profile's
+/// hierarchy; without it they are unknown, and a method only they declare
+/// is not reachable.
 pub(super) struct Reach<'s> {
     // False where the language is not judged: every method is reachable.
     judged: bool,
+    // False for a Rust call without a path, which reaches no method.
+    methods: bool,
     ids: HashSet<&'s str>,
-    // Qualified names of the parts, for a member recorded without a
-    // container (a Swift extension's); a Scala name counts in the caller's
-    // file only, where a companion object must be declared.
-    names: HashSet<&'s str>,
+    // Qualified names of parts recorded without a container (a Swift
+    // extension's members), and whether a part in another file counts: a
+    // Scala companion object sits in its class's file, and a Swift type
+    // name declared more than once names different types.
+    names: HashMap<&'s str, bool>,
+    // The namespace-qualified paths of the caller's C# classes: another
+    // `partial` part has the same one.
+    paths: HashSet<&'s str>,
     file: &'s str,
 }
 
+/// What `Reach::new` reads about the caller's repository.
+pub(super) struct Lookup<'s, 'l> {
+    /// The symbol of a type id, in any indexed file.
+    pub(super) find: &'l dyn Fn(&str) -> Option<&'s Symbol>,
+    /// The types of the caller's file.
+    pub(super) file_types: &'l [&'s Symbol],
+    /// The types of a qualified name in the caller's language.
+    pub(super) types: &'l dyn Fn(&str) -> Vec<&'s Symbol>,
+    /// The namespace-qualified path of a C# type id.
+    pub(super) path: &'l dyn Fn(&str) -> Option<&'s str>,
+}
+
 impl<'s> Reach<'s> {
+    /// A reach where nothing is judged: every method stays eligible.
+    pub(super) fn unjudged() -> Self {
+        Reach {
+            judged: false,
+            methods: true,
+            ids: HashSet::new(),
+            names: HashMap::new(),
+            paths: HashSet::new(),
+            file: "",
+        }
+    }
+
     /// `language` is the caller's file's; `owner` is the class of `from`
     /// (its container, or for a C++ member defined out of line the class of
-    /// its declaration); `symbols` are the symbols of the caller's file;
-    /// `types` gives the types of a qualified name in the caller's language.
+    /// its declaration); `roots` are types the caller resolved for it.
     pub(super) fn new(
         language: &str,
         from: Option<&'s Symbol>,
         owner: &'s str,
-        symbols: &'s [Symbol],
+        roots: Vec<&'s str>,
         supers: Option<&'s HashMap<&'s str, Vec<&'s str>>>,
-        types: &dyn Fn(&str) -> Vec<&'s Symbol>,
+        lookup: &Lookup<'s, '_>,
     ) -> Self {
-        let mut reach = Reach {
-            judged: judged(language),
-            ids: HashSet::new(),
-            names: HashSet::new(),
-            file: "",
-        };
+        let mut reach = Reach::unjudged();
+        reach.judged = judged(language);
         let Some(from) = from.filter(|_| reach.judged) else {
             return reach;
         };
         reach.file = &from.file_path;
+        if language == "Rust" {
+            // Only a call without a path is judged, and it reaches no method.
+            reach.methods = false;
+            return reach;
+        }
         let mut chain: Vec<&'s Symbol> = vec![];
         let mut named: Vec<&'s str> = vec![];
         if from.language == "Swift" && from.kind == "method" {
             // A Swift extension's method has no container, only its name.
             named.extend(owner_name(from));
         }
-        named.extend(kotlin_receiver_class(from));
+        let mut pending_roots = roots;
         let mut at = if is_type(from) || from.kind == "module" {
             from.id.as_str()
         } else {
             owner
         };
-        // The caller's class may be declared in another file (a C++ header):
-        // its ancestors count even when its symbol is not at hand.
-        let mut roots: Vec<&'s str> = vec![];
+        // The caller's class may be declared in another file (a C++ header),
+        // and so may the classes enclosing it.
         while !at.is_empty() && reach.ids.insert(at) {
-            roots.push(at);
-            let Some(s) = symbols.iter().find(|s| s.id == at) else {
+            pending_roots.push(at);
+            let Some(s) = (lookup.find)(at) else {
                 break;
             };
             chain.push(s);
@@ -173,28 +209,27 @@ impl<'s> Reach<'s> {
         }
         // A type whose span holds the caller encloses it, also where the
         // extractor records no container for a nested type (C#).
-        for s in symbols {
-            if is_type(s)
-                && s.source_start_byte < s.source_end_byte
+        for &s in lookup.file_types {
+            if s.source_start_byte < s.source_end_byte
                 && s.source_start_byte <= from.source_start_byte
                 && from.source_end_byte <= s.source_end_byte
                 && reach.ids.insert(&s.id)
             {
-                roots.push(&s.id);
+                pending_roots.push(&s.id);
                 chain.push(s);
             }
         }
         for s in &chain {
-            if part(s) {
-                named.push(&s.qualified_name);
+            match s.language.as_str() {
+                "Scala" | "Swift" => named.push(&s.qualified_name),
+                "C#" => reach.paths.extend((lookup.path)(&s.id)),
+                _ => {}
             }
-            named.extend(dart_on(s));
         }
         // A Kotlin companion object is part of its class.
         if from.language == "Kotlin" {
-            for s in symbols {
-                if is_type(s)
-                    && chain.iter().any(|c| c.id == s.container_id)
+            for &s in lookup.file_types {
+                if chain.iter().any(|c| c.id == s.container_id)
                     && s.signature.split_whitespace().any(|w| w == "companion")
                 {
                     reach.ids.insert(&s.id);
@@ -202,22 +237,22 @@ impl<'s> Reach<'s> {
             }
         }
         for name in named {
-            reach.names.insert(name);
-            for s in types(name) {
-                // An extension's type is one type; parts must be parts, and a
-                // Scala companion sits in its class's file.
-                if (part(s) || matches!(from.language.as_str(), "Dart" | "Kotlin"))
-                    && (s.language != "Scala" || s.file_path == from.file_path)
-                    && reach.ids.insert(&s.id)
-                {
-                    roots.push(&s.id);
+            let types = (lookup.types)(name);
+            let cross = from.language == "Swift" && types.len() <= 1;
+            reach.names.insert(name, cross);
+            for s in types {
+                if (cross || s.file_path == from.file_path) && reach.ids.insert(&s.id) {
+                    pending_roots.push(&s.id);
                 }
             }
+        }
+        for id in pending_roots.iter().copied() {
+            reach.ids.insert(id);
         }
         let Some(supers) = supers else {
             return reach;
         };
-        let mut pending: Vec<_> = roots.into_iter().map(|id| (id, 0)).collect();
+        let mut pending: Vec<_> = pending_roots.into_iter().map(|id| (id, 0)).collect();
         while let Some((id, depth)) = pending.pop() {
             if depth > 32 {
                 continue;
@@ -226,11 +261,9 @@ impl<'s> Reach<'s> {
                 if reach.ids.insert(base) {
                     pending.push((base, depth + 1));
                     // A Swift protocol extension's members carry only the
-                    // protocol's name, the last field of its id.
-                    if from.language == "Swift" {
-                        if let Some((_, name)) = base.rsplit_once(':') {
-                            reach.names.insert(name.split('#').next().unwrap_or(name));
-                        }
+                    // protocol's name.
+                    if let Some(s) = (lookup.find)(base).filter(|_| from.language == "Swift") {
+                        reach.names.insert(&s.qualified_name, true);
                     }
                 }
             }
@@ -240,15 +273,19 @@ impl<'s> Reach<'s> {
 
     /// Whether a bare call can bind to a method of the class `owner`.
     pub(super) fn reaches_class(&self, owner: &str) -> bool {
-        !self.judged || self.ids.contains(owner)
+        !self.judged || self.methods && self.ids.contains(owner)
     }
 
-    /// Whether a bare call can bind to `to`. Anything but a method, a
-    /// method declared outside every type, and a constructor (named for its
-    /// class, which the call names) are not judged here.
-    pub(super) fn reaches(&self, to: &Symbol) -> bool {
+    /// Whether a bare call can bind to `to`; `path` is the C# path of its
+    /// class. Anything but a method, a method declared outside every type,
+    /// and a constructor (named for its class, which the call names) are not
+    /// judged here.
+    pub(super) fn reaches(&self, to: &Symbol, path: Option<&str>) -> bool {
         if !self.judged || to.kind != "method" {
             return true;
+        }
+        if !self.methods {
+            return false;
         }
         let name = owner_name(to);
         if to.container_id.is_empty() && name.is_none()
@@ -257,8 +294,11 @@ impl<'s> Reach<'s> {
             return true;
         }
         self.ids.contains(to.container_id.as_str())
+            || path.is_some_and(|p| self.paths.contains(p))
             || name.is_some_and(|n| {
-                self.names.contains(n) && (to.language != "Scala" || to.file_path == self.file)
+                self.names
+                    .get(n)
+                    .is_some_and(|&cross| cross || to.file_path == self.file)
             })
     }
 }
@@ -357,6 +397,23 @@ mod tests {
             ],
         ),
         (
+            "Rust",
+            &[
+                ("u.rs", "struct Service;\nimpl Service { fn fetch(&self) {} }\nstruct Caller;\nimpl Caller {\n    fn own(&self) {}\n    fn go(&self) { fetch(); self.own(); }\n}\n"),
+                ("r.rs", "struct Remote;\nimpl Remote { fn pull(&self) {} }\n"),
+                ("c.rs", "struct Caller2;\nimpl Caller2 {\n    fn own2(&self) {}\n    fn go2(&self) { pull(); self.own2(); }\n}\n"),
+            ],
+        ),
+        (
+            "Elixir",
+            &[
+                ("u.ex", "defmodule Service do\n  def fetch(), do: :ok\nend\ndefmodule Caller do\n  def own(), do: :ok\n  def go() do\n    fetch()\n    own()\n  end\nend\n"),
+                ("r.ex", "defmodule Remote do\n  def pull(), do: :ok\nend\n"),
+                ("c.ex", "defmodule Caller2 do\n  def own2(), do: :ok\n  def go2() do\n    pull()\n    own2()\n  end\nend\n"),
+            ],
+        ),
+        // Ruby is not judged; it never emitted the wrong edge. A record only.
+        (
             "Ruby",
             &[
                 ("u.rb", "class Service\n  def fetch; end\nend\nclass Caller\n  def own; end\n  def go\n    fetch\n    own\n  end\nend\n"),
@@ -377,9 +434,10 @@ mod tests {
                         found.iter().all(|&to| to == own),
                         "{language} full={full}: {from} calls {found:?}"
                     );
-                    // C++ resolves bare calls in the full profile only; Ruby
-                    // resolves its own method through `self` there.
-                    if full || !matches!(language, "C++" | "Ruby") {
+                    // As on main, C++ resolves bare calls in the full profile
+                    // only, and Ruby and Rust reach their own method through
+                    // `self` there.
+                    if full || !matches!(language, "C++" | "Ruby" | "Rust") {
                         assert!(
                             found.contains(own),
                             "{language} full={full}: {from} calls {found:?}"
@@ -496,6 +554,20 @@ mod tests {
             &[("Child.a", "Parent.local"), ("ChildX.viaExt", "Child.a")],
         ),
         (
+            &[
+                ("G.java", "interface G { default void greet() {} }\n"),
+                ("C.java", "class C {\n  void m() {\n    new G() { public void run() { greet(); } };\n  }\n}\n"),
+            ],
+            &[("C.run", "G.greet")],
+        ),
+        (
+            &[
+                ("Svc.kt", "class Svc {\n    fun svcCall() {}\n}\n"),
+                ("W.kt", "fun useWith(s: Svc) {\n    with(s) {\n        svcCall()\n    }\n}\n"),
+            ],
+            &[("useWith", "Svc.svcCall")],
+        ),
+        (
             &[(
                 "k.dart",
                 "class Parent { void local() {} }\nclass Child extends Parent {}\nextension ChildX on Child { void viaExt() { local(); } }\n",
@@ -564,6 +636,162 @@ mod tests {
                 "{files:?}: {found:?}"
             );
         }
+    }
+
+    // A name shared with a type of another namespace, package or module is
+    // not that type; each case beside a control that keeps its edge.
+    #[test]
+    fn a_namesake_type_elsewhere_is_not_the_same_class() {
+        let cases: &[(&[(&str, &str)], &str, &str, bool)] = &[
+            // C# partial parts in two namespaces, then in one.
+            (
+                &[
+                    ("A.cs", "namespace A { partial class Caller { void own() {} void go() { fetch(); own(); } } }\n"),
+                    ("B.cs", "namespace B { partial class Caller { void fetch() {} } }\n"),
+                ],
+                "Caller.go",
+                "Caller.fetch",
+                false,
+            ),
+            (
+                &[
+                    ("A.cs", "namespace A { partial class Caller { void own() {} void go() { fetch(); own(); } } }\n"),
+                    ("B.cs", "namespace A { partial class Caller { void fetch() {} } }\n"),
+                ],
+                "Caller.go",
+                "Caller.fetch",
+                true,
+            ),
+            // A Kotlin extension receiver of another package, then its own.
+            (
+                &[
+                    ("a/Svc.kt", "package a\nclass Svc {\n    fun other() {}\n}\nfun Svc.ext() {\n    remoteOnly()\n}\n"),
+                    ("b/Svc.kt", "package b\nclass Svc {\n    fun remoteOnly() {}\n}\n"),
+                ],
+                "ext",
+                "Svc.remoteOnly",
+                false,
+            ),
+            (
+                &[
+                    ("a/Svc.kt", "package a\nclass Svc {\n    fun other() {}\n}\nfun Svc.ext() {\n    other()\n}\n"),
+                    ("b/Svc.kt", "package b\nclass Svc {\n    fun remoteOnly() {}\n}\n"),
+                ],
+                "ext",
+                "Svc.other",
+                true,
+            ),
+            // A Swift type name declared twice, then once with an extension.
+            (
+                &[
+                    ("S1.swift", "class Caller { func own() {}\n  func go() { pull(); own() } }\n"),
+                    ("Other/S2.swift", "class Caller { func pull() {} }\n"),
+                ],
+                "Caller.go",
+                "Caller.pull",
+                false,
+            ),
+            (
+                &[
+                    ("S1.swift", "class Caller { func own() {}\n  func go() { pull(); own() } }\n"),
+                    ("Other/S2.swift", "extension Caller { func pull() {} }\n"),
+                ],
+                "Caller.go",
+                "Caller.pull",
+                true,
+            ),
+            // A C++ overload set of an unrelated class in another file, then
+            // the caller's own overloads.
+            (
+                &[
+                    ("r.h", "class Remote { public:\n  void pull(int a) {}\n  void pull(double a) {}\n};\n"),
+                    ("c.cpp", "#include \"r.h\"\nclass Caller { public:\n  void go() { pull(1); }\n};\n"),
+                ],
+                "Caller.go",
+                "Remote.pull",
+                false,
+            ),
+            (
+                &[(
+                    "o.cpp",
+                    "class Caller { public:\n  void pull(int a) {}\n  void pull(double a) {}\n  void go() { pull(1); }\n};\n",
+                )],
+                "Caller.go",
+                "Caller.pull",
+                true,
+            ),
+            // A C++ member defined out of line for a class the repository does
+            // not declare, then a function of a declared namespace.
+            (
+                &[(
+                    "e.cpp",
+                    "void Ext::fetch() {}\nclass Caller { public:\n  void go() { fetch(); }\n};\n",
+                )],
+                "Caller.go",
+                "fetch",
+                false,
+            ),
+            (
+                &[(
+                    "n.cpp",
+                    "namespace ns { void fetch(); }\nvoid ns::fetch() {}\nclass Caller { public:\n  void go() { fetch(); }\n};\n",
+                )],
+                "Caller.go",
+                "fetch",
+                true,
+            ),
+        ];
+        for &(files, from, to, kept) in cases {
+            let rows = rows(files, true);
+            let found = callees(&rows, from);
+            // Overloads carry a `#sig:` suffix; match the qualified name.
+            let has = rows.iter().any(|r| {
+                r.kind == "CALLS"
+                    && r.from_id.ends_with(&format!(":{from}"))
+                    && r.to_id
+                        .split("#sig:")
+                        .next()
+                        .is_some_and(|t| t.ends_with(to))
+            });
+            if kept {
+                // Controls hold as on main.
+                assert!(has, "{files:?}: {from} calls {found:?}, not {to}");
+            } else {
+                assert!(!has, "{files:?}: {from} calls {found:?}");
+            }
+        }
+    }
+
+    // An unreachable namesake still makes a name ambiguous: no confidence
+    // rises, and a call inside a Kotlin lambda is judged as on main.
+    #[test]
+    fn unreachable_namesakes_still_count_and_lambdas_are_unjudged() {
+        let rows = rows(
+            &[(
+                "Outer.java",
+                "class Other { void b() {} }\nclass Outer {\n  void b() {}\n  void a() { b(); }\n}\n",
+            )],
+            true,
+        );
+        let a: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":Outer.a"))
+            .collect();
+        assert!(a.iter().all(|r| r.confidence < 0.9), "{a:?}");
+        let rows = rows_of(&[(
+            "A.kt",
+            "class Builder {\n    fun handle() {}\n}\nclass Host {\n    fun handle() {}\n    fun recv() = Builder().apply { handle() }\n}\n",
+        )]);
+        let recv: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":Host.recv"))
+            .map(|r| (r.to_id.rsplit(':').next().unwrap().to_owned(), r.confidence))
+            .collect();
+        assert!(recv.iter().all(|(_, c)| *c < 0.9), "{recv:?}");
+    }
+
+    fn rows_of(files: &[(&str, &str)]) -> Vec<crate::model::Relation> {
+        rows(files, true)
     }
 
     // Without the hierarchy of the full profile an ancestor is unknown: the

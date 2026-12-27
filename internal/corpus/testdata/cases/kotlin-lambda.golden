@@ -20,7 +20,7 @@ symbol Kotlin:A.kt:method:Host.recv 17-19 "fun recv(): Builder" qualified "Host.
 symbol Kotlin:A.kt:method:Host.obj 20-20 "fun obj(): Int" qualified "Host.obj" in Kotlin:A.kt:class:Host
 CALLS Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:method:Svc.handle type_inferred 0.8 file/symbol
 CALLS Kotlin:A.kt:method:Host.obj -> Kotlin:A.kt:method:Utils.util exact 0.82 file/symbol
-CALLS Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:method:Host.handle exact 0.92 file/symbol
+CALLS Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:method:Host.handle name_only 0.62 file/symbol
 CALLS Kotlin:A.kt:method:Host.shadow -> Kotlin:A.kt:function:makeOther exact 0.92 file/symbol
 CALLS Kotlin:A.kt:method:Host.shadow -> Kotlin:A.kt:method:Other.handle type_inferred 0.77 file/symbol
 CONSTRUCTS Kotlin:A.kt:function:makeOther -> Kotlin:A.kt:class:Other exact 0.92 file/symbol
@@ -64,4 +64,4 @@ USES_TYPE Kotlin:A.kt:function:makeOther -> Kotlin:A.kt:class:Other exact 0.85 f
 USES_TYPE Kotlin:A.kt:method:Host.constructor -> Kotlin:A.kt:class:Svc exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:class:Builder exact 0.85 file/symbol
-records sha256 98cfbd0f663c5180ac585278adb793e337613129179fc42f44c336f65ef9e8e4
+records sha256 9858f8a1fd19d8ee6d80f3c16fdd1b55c8a8bdcfa6b931303864d131d1ca1b0f

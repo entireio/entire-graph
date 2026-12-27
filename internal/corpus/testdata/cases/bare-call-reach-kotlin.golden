@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=27 relations=59 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=27 relations=60 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Base.kt" Kotlin
 file "Caller2.kt" Kotlin
@@ -34,6 +34,7 @@ symbol Kotlin:Unrelated.kt:method:Caller.own 5-5 "fun own()" qualified "Caller.o
 symbol Kotlin:Unrelated.kt:method:Caller.go 6-9 "fun go()" qualified "Caller.go" in Kotlin:Unrelated.kt:class:Caller
 CALLS Kotlin:Caller2.kt:method:Caller2.go2 -> Kotlin:Caller2.kt:method:Caller2.own2 exact 0.92 file/symbol
 CALLS Kotlin:Kept.kt:function:ext -> Kotlin:Base.kt:method:Svc.svcCall name_only 0.68 workspace/symbol
+CALLS Kotlin:Kept.kt:function:useWith -> Kotlin:Base.kt:method:Svc.svcCall name_only 0.68 workspace/symbol
 CALLS Kotlin:Kept.kt:method:Child.a -> Kotlin:Base.kt:function:topLevel name_only 0.68 workspace/symbol
 CALLS Kotlin:Kept.kt:method:Child.a -> Kotlin:Kept.kt:method:Child.Companion.viaCompanion exact 0.92 file/symbol
 CALLS Kotlin:Kept.kt:method:Child.a -> Kotlin:Kept.kt:method:Parent.local exact 0.92 file/symbol
@@ -91,4 +92,4 @@ PARAM_TYPE Kotlin:Kept.kt:function:useWith -> Kotlin:Base.kt:class:Svc name_only
 RETURNS_TYPE Kotlin:Kept.kt:function:ext -> Kotlin:Base.kt:class:Svc name_only 0.75 module/symbol
 USES_TYPE Kotlin:Kept.kt:function:ext -> Kotlin:Base.kt:class:Svc name_only 0.75 module/symbol
 USES_TYPE Kotlin:Kept.kt:function:useWith -> Kotlin:Base.kt:class:Svc name_only 0.75 module/symbol
-records sha256 0c053a415dd819f891e1e80f36a3f86f07c22824621db11a60deae7e657a9b82
+records sha256 8f1cd14aa14580979cdcd23f4f966af1c3ff72ff7f57f72e683ba658921bd498

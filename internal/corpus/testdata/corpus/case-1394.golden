@@ -28,7 +28,7 @@ symbol C++:physics.h:method:Physics.integrate#sig:697b8802704d27ec 6-6 "void int
 symbol C++:physics.h:method:Physics.tick#sig:76221dd054cb88ca 7-7 "void tick() override" qualified "Physics.tick" in C++:physics.h:class:Physics
 symbol C++:physics.h:method:Physics.solve#sig:f7b6c05266704b5c 8-8 "void solve()" qualified "Physics.solve" in C++:physics.h:class:Physics
 CALLS C++:audio.cpp:function:audioStart -> C++:audio.cpp:function:init exact 0.92 file/symbol
-CALLS C++:game.cpp:function:loop -> C++:game.cpp:function:init#sig:872f49b17cfe2731 exact 0.92 file/symbol
+CALLS C++:game.cpp:function:loop -> C++:game.cpp:function:init#sig:872f49b17cfe2731 name_only 0.62 file/symbol
 CALLS C++:game.cpp:function:loop -> C++:game.cpp:function:solve type_inferred 0.83 file/symbol
 CALLS C++:game.cpp:function:loop -> C++:physics.cpp:function:integrate type_inferred 0.83 module/symbol
 CALLS C++:game.cpp:function:loop -> C++:physics.cpp:function:snapEntityToFloor name_only 0.68 workspace/symbol
@@ -84,4 +84,4 @@ USES_TYPE C++:physics.cpp:function:solve -> C++:physics.h:class:Physics name_onl
 USES_TYPE C++:physics.cpp:function:step -> C++:physics.h:class:Physics name_only 0.75 module/symbol
 USES_TYPE C++:physics.cpp:function:tick#sig:14420b5ec678cdf1 -> C++:physics.h:class:Body name_only 0.75 module/symbol
 USES_TYPE C++:physics.cpp:function:tick#sig:4ce436c55e3ca2c8 -> C++:physics.h:class:Physics name_only 0.75 module/symbol
-records sha256 2261509a3e188720d4f5aca25a8e0ea008682f419e71d02a4e02d1c27d4c6e79
+records sha256 86aacc4e385ebfd1b976c90c93e100fbc1431ffc24f25493de2633fc55a54bc4

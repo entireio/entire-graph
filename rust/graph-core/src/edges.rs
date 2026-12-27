@@ -89,7 +89,7 @@ pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
 mod reach;
-use reach::{bare_methods, kotlin_receiver, Reach};
+use reach::{bare_methods, dart_on, kotlin_receiver, kotlin_receiver_class, Lookup, Reach};
 mod references;
 pub(crate) mod routes;
 mod ruby;
@@ -721,6 +721,8 @@ pub(crate) fn resolve_masked_with_sites(
             children,
             bindings: &bindings,
             supers: extra.as_ref().map(|index| &index.supers),
+            by_id: Default::default(),
+            bare_facts: Default::default(),
             python_stars: Default::default(),
             js_scripts: &js_scripts,
             scope_timeout: inv.scope_timeout.as_ref(),
@@ -1347,6 +1349,10 @@ struct Calls<'a> {
     // Every resolved supertype by type id, from the full profile's
     // hierarchy; None in the fast profile.
     supers: Option<&'a HashMap<&'a str, Vec<&'a str>>>,
+    // This file's symbols by id, its types, and what its syntax tree tells
+    // the bare-call reach rule, read on first use.
+    by_id: std::cell::OnceCell<(HashMap<String, usize>, Vec<usize>)>,
+    bare_facts: std::cell::OnceCell<Option<crate::syntax::bare_calls::Facts>>,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
     // Lexical scopes of Rust and Java files, parsed on first use.
@@ -1702,27 +1708,178 @@ impl Calls<'_> {
         names
     }
 
-    /// What a bare call in `from` can reach (see `Reach`).
-    fn reach<'s>(&'s self, from: Option<&'s Symbol>) -> Reach<'s> {
+    /// What a bare call of `name` in `from` can reach (see `Reach`). The
+    /// rule does not judge a name an import binds, nor a call whose bare
+    /// name another scope can rebind: in a Kotlin caller with a lambda, a
+    /// Groovy caller with a closure or a nested block, a Scala file with an
+    /// import, an Elixir module with `import` or `use`, or a Rust call with a
+    /// path. Those keep the eligibility by name.
+    fn reach<'s>(&'s self, from: Option<&'s Symbol>, name: &str) -> Reach<'s> {
+        let lang = self.source.language.as_str();
+        if self.bindings.contains_key(name) || from.is_some_and(|f| !self.judges(f, name)) {
+            return Reach::unjudged();
+        }
+        let symbols = &self.source.symbols;
+        let (by_id, types_at) = self.by_id.get_or_init(|| {
+            let by_id = symbols
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.id.clone(), i))
+                .collect();
+            let types = (0..symbols.len())
+                .filter(|&i| is_type(&symbols[i]))
+                .collect();
+            (by_id, types)
+        });
+        let file_types: Vec<&Symbol> = types_at.iter().map(|&i| &symbols[i]).collect();
+        let file_types = &file_types[..];
+        let types = |name: &str| -> Vec<&'s Symbol> {
+            let short = name.rsplit('.').next().unwrap_or(name);
+            self.global
+                .get(short)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|s| is_type(s) && s.qualified_name == name && s.language == lang)
+                .collect()
+        };
+        let mut roots = vec![];
+        if let Some(from) = from {
+            // A Kotlin extension's receiver: the type its name resolves to
+            // in this file, else none.
+            if let Some(receiver) = kotlin_receiver_class(from) {
+                let named = self.global.get(receiver).into_iter().flatten().copied();
+                if let Some(Some(t)) = self.type_imports.kotlin_type(
+                    self.source,
+                    from,
+                    receiver,
+                    named.filter(|s| is_type(s)),
+                ) {
+                    roots.push(t.id.as_str());
+                }
+            }
+            let holds = |s: &Symbol| {
+                s.source_start_byte <= from.source_start_byte
+                    && from.source_end_byte <= s.source_end_byte
+            };
+            // A Dart extension's type: the one type of that name declared in
+            // this file, which no import can shadow; else none.
+            for extension in file_types.iter().filter(|s| holds(s)) {
+                if let Some(on) = dart_on(extension) {
+                    if let [t] = file_types
+                        .iter()
+                        .filter(|t| t.name == on)
+                        .collect::<Vec<_>>()[..]
+                    {
+                        roots.push(t.id.as_str());
+                    }
+                }
+            }
+            // A Java anonymous class's supertype, by the one type of its name
+            // in this file, else in the workspace.
+            if let Some(facts) = self.bare_facts().filter(|_| lang == "Java") {
+                for (body, ty) in &facts.anonymous {
+                    if body.start <= from.source_start_byte && from.source_end_byte <= body.end {
+                        let local: Vec<_> = file_types.iter().filter(|t| &t.name == ty).collect();
+                        let all = || {
+                            self.global
+                                .get(ty.as_str())
+                                .into_iter()
+                                .flatten()
+                                .filter(|t| is_type(t) && t.language == "Java")
+                                .collect::<Vec<_>>()
+                        };
+                        match (&local[..], &all()[..]) {
+                            ([t], _) | ([], [t]) => roots.push(t.id.as_str()),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
         Reach::new(
-            &self.source.language,
+            lang,
             from,
             from.map_or("", |s| s.container_id.as_str()),
-            &self.source.symbols,
+            roots,
             self.supers,
-            &|name| {
-                let short = name.rsplit('.').next().unwrap_or(name);
-                self.global
-                    .get(short)
-                    .into_iter()
-                    .flatten()
-                    .copied()
-                    .filter(|s| {
-                        is_type(s) && s.qualified_name == name && s.language == self.source.language
-                    })
-                    .collect()
+            &Lookup {
+                find: &|id| by_id.get(id).map(|&i| &symbols[i]),
+                file_types,
+                types: &types,
+                path: &|id| self.type_imports.type_path(id),
             },
         )
+    }
+
+    /// The bare-call facts of this file's syntax tree.
+    fn bare_facts(&self) -> Option<&crate::syntax::bare_calls::Facts> {
+        self.bare_facts
+            .get_or_init(|| {
+                let mut facts = crate::syntax::bare_calls::read(
+                    &self.source.path,
+                    &self.source.language,
+                    &self.source.content,
+                )?;
+                if self.source.language == "Java" {
+                    let text = String::from_utf8_lossy(&self.source.content);
+                    facts.static_imports = java_header::java_class_header(&text)
+                        .static_imports
+                        .into_iter()
+                        .map(|import| import.member)
+                        .collect();
+                }
+                Some(facts)
+            })
+            .as_ref()
+    }
+
+    /// Whether the reach rule judges a bare call of `name` in `from`.
+    fn judges(&self, from: &Symbol, name: &str) -> bool {
+        let span = from.source_start_byte..from.source_end_byte;
+        match self.source.language.as_str() {
+            // A Kotlin lambda can carry a receiver that rebinds a bare name.
+            "Kotlin" => self.bare_facts().is_some_and(|f| {
+                !f.lambdas
+                    .iter()
+                    .any(|l| span.start <= l.start && l.end <= span.end)
+            }),
+            "Groovy" => {
+                // A closure can carry a delegate. Without a Groovy tree a
+                // closure cannot be told from a nested block: either one
+                // leaves the caller as it was.
+                let body = self.source.content.get(span).unwrap_or_default();
+                resolver::masked(&String::from_utf8_lossy(body))
+                    .matches('{')
+                    .count()
+                    <= 1
+            }
+            "Scala" => self.bare_facts().is_some_and(|f| f.imports.is_empty()),
+            // A static import names its target, also one it binds no name
+            // for (a class a workspace package may declare in another file).
+            "Java" => self.bare_facts().is_none_or(|f| {
+                !f.static_imports
+                    .iter()
+                    .any(|member| member.as_deref().is_none_or(|m| m == name))
+            }),
+            "Elixir" => self.bare_facts().is_some_and(|f| {
+                // The outermost module holding the caller, or the file.
+                let outer = f
+                    .modules
+                    .iter()
+                    .filter(|m| m.start <= span.start && span.end <= m.end)
+                    .min_by_key(|m| m.start);
+                f.imports.iter().all(|&at| {
+                    outer.is_some_and(|m| !m.contains(&at))
+                        && f.modules.iter().any(|m| m.contains(&at))
+                })
+            }),
+            "Rust" => self.bare_facts().is_some_and(|f| {
+                let within = |&(ref n, at): &(String, usize)| n == name && span.contains(&at);
+                f.unqualified.iter().any(within) && !f.qualified.iter().any(within)
+            }),
+            _ => true,
+        }
     }
 
     fn scan(
@@ -1744,8 +1901,15 @@ impl Calls<'_> {
         };
         // A bare call binds to a method only of a class the caller can
         // reach. An import binding names its target and is not judged here.
-        let reach = std::cell::OnceCell::new();
-        let reaches = |s: &Symbol| !methods || reach.get_or_init(|| self.reach(from)).reaches(s);
+        // A bare call binds to a method only of a class the caller can
+        // reach. An import binding names its target and is not judged here.
+        let reaches = |name: &str, s: &Symbol| {
+            !methods
+                || s.kind != "method"
+                || self
+                    .reach(from, name)
+                    .reaches(s, self.type_imports.type_path(&s.container_id))
+        };
         let python = (lang == "Python").then(|| python::mask(block));
         let template = (lang == "Rust")
             .then(|| modules::mask_codegen(block))
@@ -1933,8 +2097,7 @@ impl Calls<'_> {
                 .into_iter()
                 .flatten()
                 .copied()
-                .filter(eligible)
-                .filter(|s| reaches(s));
+                .filter(eligible);
             if let Some(to) = local.next() {
                 // A captured or local parameter can hide a same-file class
                 // even when the file has no corresponding import.
@@ -1947,7 +2110,8 @@ impl Calls<'_> {
                 {
                     continue;
                 }
-                if local.next().is_none() {
+                // An unreachable namesake still counts; it only gets no edge.
+                if local.next().is_none() && reaches(name, to) {
                     add(to, 0.92, call_forms::local_reason(lang, to), "exact")
                 }
                 continue;
@@ -2069,11 +2233,7 @@ impl Calls<'_> {
                         );
                     }
                 } else if lang == "Dart" {
-                    // A namesake the caller cannot reach still makes the
-                    // name ambiguous; it only gets no edge.
-                    if let Some(to) =
-                        dart::sibling(&self.source.path, candidates).filter(|s| reaches(s))
-                    {
+                    if let Some(to) = dart::sibling(&self.source.path, candidates) {
                         add(
                             to,
                             0.8,
