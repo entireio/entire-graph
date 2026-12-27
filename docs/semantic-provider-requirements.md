@@ -542,15 +542,18 @@ Relation vocabulary:
   dependency. The module directory replaces `.` in a subdirectory. The
   target names the first attribute after the instance selector, including
   provider-computed attributes. It requires a unique block in the same
-  module. `resource.aws_vpc.main.id` and `aws_vpc.main.id` share the
-  same target. In a resource or data source lifecycle postcondition,
+  module. `resource.aws_vpc.main.id` and `aws_vpc.main.id` link to the
+  same block and attribute. A whole-resource reference links only to the
+  block. In a resource or data source lifecycle postcondition,
   `self.id` reads the enclosing instance's `id`. A resource's provisioner
   and connection blocks also bind `self`. Other contexts, including
-  preconditions, do not. Dynamic iterators shadow resource names inside
-  `labels` and `content`, leaving `for_each` in the outer scope.
+  preconditions, do not. In an override file, `self` requires a unique
+  original declaration of that address in the same module.
+  Dynamic iterators shadow resource names inside `labels` and `content`,
+  leaving `for_each` in the outer scope. Both block and attribute links
+  follow these expression scopes and ignore comments and literal text.
   Full-profile `terraform_attribute` evidence locates the read.
-  Quoted text outside interpolation, comments and plain `.hcl` files add no
-  attribute dependencies.
+  Plain `.hcl` files add no Terraform attribute dependencies.
   In `build.gradle` and `build.gradle.kts`, literal project dependencies link
   the build files of modules included by the nearest Gradle settings file,
   using the default directory layout. A leading colon selects the build root.

@@ -140,19 +140,24 @@ fn plain_key(key: &str) -> bool {
 #[derive(Default)]
 pub(crate) struct Terraform<'a> {
     pub resources: Vec<&'a Symbol>,
-    pub reads: Vec<AttributeRead<'a>>,
+    pub reads: Vec<Traversal<'a>>,
 }
 
-pub(crate) struct AttributeRead<'a> {
+/// A block reference and its optional first attribute come from the same
+/// traversal. The offset lets nested blocks keep their own dependencies.
+pub(crate) struct Traversal<'a> {
     pub from: &'a Symbol,
-    pub target: AttributeTarget,
-    pub name: &'a str,
+    pub target: TraversalTarget,
+    pub attribute: Option<&'a str>,
+    pub detail: String,
+    pub offset: usize,
     pub start: usize,
     pub end: usize,
 }
 
-pub(crate) enum AttributeTarget {
-    Named(String),
+pub(crate) enum TraversalTarget {
+    Resource(String),
+    Block(String),
     SelfObject,
 }
 
@@ -277,19 +282,8 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
                     if id == b"self" && !matches!(scope, Scope::Instance | Scope::Provisioner) {
                         continue;
                     }
-                    if let Some((target, attr)) = resource_attribute(node, id, src) {
-                        let Ok(name) = std::str::from_utf8(attr.text(src)) else {
-                            continue;
-                        };
-                        let start = unsafe { ts_node_start_point(node).row as usize + 1 };
-                        let end = unsafe { ts_node_end_point(attr).row as usize + 1 };
-                        facts.reads.push(AttributeRead {
-                            from,
-                            target,
-                            name,
-                            start,
-                            end,
-                        });
+                    if let Some(read) = traversal(from, node, id, src) {
+                        facts.reads.push(read);
                     }
                     continue;
                 }
@@ -367,13 +361,11 @@ fn dynamic_scope<'a>(
 // Only named traversal steps identify the resource and its attribute.
 // An index selects an instance, not a field. Never copy its value into a
 // target or evidence. Further steps such as .tags.Name read the field tags.
-fn resource_attribute(mut root: Node, id: &[u8], src: &[u8]) -> Option<(AttributeTarget, Node)> {
-    if matches!(
-        id,
-        b"var" | b"local" | b"module" | b"path" | b"terraform" | b"count" | b"each"
-    ) {
+fn traversal<'a>(from: &'a Symbol, node: Node, id: &[u8], src: &'a [u8]) -> Option<Traversal<'a>> {
+    if matches!(id, b"path" | b"terraform" | b"count" | b"each") {
         return None;
     }
+    let mut root = node;
     let mut next = || {
         for _ in 0..LIMIT {
             if let Some(step) = root.sibling(true) {
@@ -395,38 +387,60 @@ fn resource_attribute(mut root: Node, id: &[u8], src: &[u8]) -> Option<(Attribut
             None
         }
     };
-    if id == b"self" {
-        return Some((AttributeTarget::SelfObject, field(next()?)?));
-    }
-    // resource.TYPE.NAME and TYPE.NAME denote the same managed resource.
-    let ty = if id == b"resource" {
-        field(next()?)?.text(src)
+    let text = |n: Node| std::str::from_utf8(n.text(src)).ok();
+    let (target, mut detail) = if id == b"self" {
+        (TraversalTarget::SelfObject, "self".to_owned())
     } else {
-        id
-    };
-    let mut address = std::str::from_utf8(ty).ok()?.to_owned();
-    let count = if id == b"data" { 2 } else { 1 };
-    for _ in 0..count {
-        address.push('.');
-        address.push_str(std::str::from_utf8(field(next()?)?.text(src)).ok()?);
-    }
-    let step = next()?;
-    let attr = match step.ty() {
-        b"index" => field(next()?)?,
-        b"splat" => {
-            let splat = step
-                .child(b"attr_splat")
-                .or_else(|| step.child(b"full_splat"))?;
-            field(
-                splat
-                    .children()
-                    .into_iter()
-                    .find(|n| n.ty() != b"comment")?,
-            )?
+        // resource.TYPE.NAME and TYPE.NAME denote the same managed resource.
+        let mut address = if id == b"resource" {
+            text(field(next()?)?)?.to_owned()
+        } else {
+            std::str::from_utf8(id).ok()?.to_owned()
+        };
+        for _ in 0..if id == b"data" { 2 } else { 1 } {
+            address.push('.');
+            address.push_str(text(field(next()?)?)?);
         }
-        _ => field(step)?,
+        let detail = if id == b"resource" {
+            format!("resource.{address}")
+        } else {
+            address.clone()
+        };
+        let target = match id {
+            b"var" | b"local" | b"module" => TraversalTarget::Block(address),
+            _ => TraversalTarget::Resource(address),
+        };
+        (target, detail)
     };
-    Some((AttributeTarget::Named(address), attr))
+    let attr = match next() {
+        Some(step) if step.ty() == b"index" && id != b"self" => next().and_then(field),
+        Some(step) if step.ty() == b"splat" && id != b"self" => step
+            .child(b"attr_splat")
+            .or_else(|| step.child(b"full_splat"))
+            .and_then(|s| s.children().into_iter().find(|n| n.ty() != b"comment"))
+            .and_then(field),
+        Some(step) => {
+            // Keep the named prefix as block evidence, stopping at any selector.
+            let first = field(step);
+            let mut part = first;
+            while let Some(name) = part {
+                detail.push('.');
+                detail.push_str(text(name)?);
+                part = next().and_then(field);
+            }
+            first
+        }
+        None => None,
+    };
+    Some(Traversal {
+        from,
+        target,
+        attribute: attr.and_then(text),
+        detail,
+        offset: node.start(),
+        start: unsafe { ts_node_start_point(node).row as usize + 1 },
+        end: unsafe { ts_node_end_point(attr.unwrap_or(node)).row as usize + 1 },
+    })
 }
 
 #[cfg(test)]

@@ -308,17 +308,17 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     if targets.is_empty() {
         return;
     }
-    attribute_dependencies(&files, emit);
     let lookup = |dir: &str, key: &str| targets.get(&(dir, key.to_string())).copied().flatten();
+    let terraform = terraform_dependencies(&files, &lookup, emit);
     for (i, f) in files.iter().enumerate() {
         let dir = module_dir(&f.path);
+        let parsed = terraform.get(f.path.as_str());
         for from in f.symbols.iter().filter(|s| s.kind == "block") {
-            let Some(text) = body(i, from) else {
-                continue;
-            };
             let mut emitted = HashSet::new();
-            let child = sources.get(from.id.as_str());
-            if let Some(child) = child {
+            if let Some(child) = sources.get(from.id.as_str()) {
+                let Some(text) = body(i, from) else {
+                    continue;
+                };
                 for (name, _) in attributes(&text) {
                     if MODULE_META.contains(&name.as_str()) {
                         continue;
@@ -335,31 +335,32 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                 }
             }
+            if let Some(reads) = parsed {
+                // References are in source order. A nested block and its
+                // enclosing block both depend on reads inside that span.
+                let first = reads.partition_point(|r| r.offset < from.source_start_byte);
+                for read in reads[first..]
+                    .iter()
+                    .take_while(|r| r.offset < from.source_end_byte)
+                {
+                    let output = sources
+                        .get(read.to.id.as_str())
+                        .and_then(|child| lookup(child, &format!("output.{}", read.output?)));
+                    emit_reference(from, read.to, output, &read.detail, &mut emitted, emit);
+                }
+                continue;
+            }
+            // Preserve the existing reader for non-Terraform HCL only.
+            let Some(text) = body(i, from) else {
+                continue;
+            };
             for token in REF.find_iter(&text) {
                 let mut key = token.as_str();
                 while let Some((parent, _)) = key.rsplit_once('.') {
                     if let Some(to) = lookup(dir, key) {
-                        if from.id != to.id && emitted.insert(&to.id) {
-                            emit(depends_on(
-                                from,
-                                to,
-                                "block references another block",
-                                token.as_str(),
-                            ));
-                        }
-                        if let Some(output) =
-                            module_output(&sources, to, key, &text[token.start()..])
-                                .and_then(|(child, name)| lookup(child, &format!("output.{name}")))
-                        {
-                            if emitted.insert(&output.id) {
-                                emit(depends_on(
-                                    from,
-                                    output,
-                                    "module reference reads a child module output",
-                                    token.as_str(),
-                                ));
-                            }
-                        }
+                        let output = module_output(&sources, to, key, &text[token.start()..])
+                            .and_then(|(child, name)| lookup(child, &format!("output.{name}")));
+                        emit_reference(from, to, output, token.as_str(), &mut emitted, emit);
                         break;
                     }
                     key = parent;
@@ -369,11 +370,50 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
 }
 
-/// Keep each named read separate from the block dependency. Providers can
-/// supply attributes such as `id` without a declaration in the source, so
-/// they are module-scoped config endpoints, not invented local symbols.
-fn attribute_dependencies(files: &[&File], emit: &mut dyn FnMut(Relation)) {
-    use crate::syntax::hcl::AttributeTarget;
+fn emit_reference<'a>(
+    from: &Symbol,
+    to: &'a Symbol,
+    output: Option<&'a Symbol>,
+    detail: &str,
+    emitted: &mut HashSet<&'a String>,
+    emit: &mut dyn FnMut(Relation),
+) {
+    if from.id != to.id && emitted.insert(&to.id) {
+        emit(depends_on(
+            from,
+            to,
+            "block references another block",
+            detail,
+        ));
+    }
+    if let Some(output) = output {
+        if emitted.insert(&output.id) {
+            emit(depends_on(
+                from,
+                output,
+                "module reference reads a child module output",
+                detail,
+            ));
+        }
+    }
+}
+
+struct BlockRead<'a> {
+    offset: usize,
+    to: &'a Symbol,
+    output: Option<&'a str>,
+    detail: String,
+}
+
+/// Resolve each Terraform traversal once. Record the block target even
+/// for whole-object references and emit distinct attribute dependencies
+/// for named fields, including fields supplied by a provider.
+fn terraform_dependencies<'a>(
+    files: &[&'a File],
+    lookup: &impl Fn(&str, &str) -> Option<&'a Symbol>,
+    emit: &mut dyn FnMut(Relation),
+) -> HashMap<&'a str, Vec<BlockRead<'a>>> {
+    use crate::syntax::hcl::TraversalTarget;
     fn address(s: &Symbol) -> &str {
         s.qualified_name
             .strip_prefix("resource.")
@@ -382,7 +422,10 @@ fn attribute_dependencies(files: &[&File], emit: &mut dyn FnMut(Relation)) {
     // Plain HCL in the same directory must neither supply nor obscure a target.
     let mut resources: HashMap<(&str, &str), Option<&Symbol>> = HashMap::new();
     let mut reads = Vec::new();
+    let mut blocks = HashMap::new();
     for f in files.iter().filter(|f| f.path.ends_with(".tf")) {
+        // Even an empty or invalid Terraform file must not fall back to text.
+        blocks.insert(f.path.as_str(), Vec::new());
         let facts = crate::syntax::hcl::terraform(f);
         if !is_override(&f.path) {
             let dir = module_dir(&f.path);
@@ -399,17 +442,46 @@ fn attribute_dependencies(files: &[&File], emit: &mut dyn FnMut(Relation)) {
     for read in reads {
         let from = read.from;
         let dir = module_dir(&from.file_path);
-        let (key, via_self) = match &read.target {
-            AttributeTarget::Named(name) => (name.as_str(), false),
-            AttributeTarget::SelfObject => (address(from), true),
-        };
-        let Some(Some(to)) = resources.get(&(dir, key)) else {
+        let Some(blocks) = blocks.get_mut(from.file_path.as_str()) else {
             continue;
         };
-        if (from.id == to.id) != via_self {
+        let (key, via_self) = match &read.target {
+            TraversalTarget::Block(key) => {
+                if let Some(to) =
+                    lookup(dir, key).filter(|s| !s.qualified_name.starts_with("resource."))
+                {
+                    blocks.push(BlockRead {
+                        offset: read.offset,
+                        to,
+                        output: read.attribute,
+                        detail: read.detail,
+                    });
+                }
+                continue;
+            }
+            TraversalTarget::Resource(name) => (name.as_str(), false),
+            TraversalTarget::SelfObject => (address(from), true),
+        };
+        let Some(&Some(to)) = resources.get(&(dir, key)) else {
+            continue;
+        };
+        // An override and its original declaration have different file
+        // IDs but represent the same instance in this module.
+        if (from.qualified_name == to.qualified_name) != via_self {
             continue;
         }
-        let detail = format!("{key}.{}", read.name);
+        if !via_self {
+            blocks.push(BlockRead {
+                offset: read.offset,
+                to,
+                output: None,
+                detail: read.detail,
+            });
+        }
+        let Some(name) = read.attribute else {
+            continue;
+        };
+        let detail = format!("{key}.{name}");
         if !seen.insert((&from.id, detail.clone())) {
             continue;
         }
@@ -433,6 +505,7 @@ fn attribute_dependencies(files: &[&File], emit: &mut dyn FnMut(Relation)) {
             ..Default::default()
         });
     }
+    blocks
 }
 
 /// For a `module.NAME` target reached from `module.NAME.OUT` or an
@@ -667,6 +740,137 @@ output "unknown" { value = resource.node.missing.id }
                     5
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn terraform_scope_controls_block_and_attribute_dependencies_together() {
+        let got = pairs(vec![fixture(
+            "main.tf",
+            r#"resource "node" "api" {}
+output "explicit" { value = resource.node.api.id }
+output "whole" { value = resource.node.api }
+output "shadow" { value = [for node in [] : node.api.value] }
+output "literal" { value = "node.api.literal" }
+output "escaped" { value = "$${node.api.escaped}" }
+output "comment" {
+  # node.api.comment
+  value = null
+}
+resource "service" "example" {
+  dynamic node {
+    for_each = []
+    content { name = node.api.name }
+  }
+}
+output "real" { value = "${node.api.host}" }
+"#,
+        )]);
+        let block = "main.tf:resource.node.api";
+        assert_eq!(
+            got,
+            own(&[
+                (
+                    "main.tf:output.explicit",
+                    "external:config:terraform:attribute:.:node.api.id"
+                ),
+                (
+                    "main.tf:output.real",
+                    "external:config:terraform:attribute:.:node.api.host"
+                ),
+                ("main.tf:output.explicit", block),
+                ("main.tf:output.whole", block),
+                ("main.tf:output.real", block),
+            ])
+        );
+    }
+
+    #[test]
+    fn terraform_nested_blocks_keep_real_reads_and_exclude_iterator_bindings() {
+        let got = pairs(vec![fixture(
+            "main.tf",
+            r#"resource "node" "api" {}
+resource "item" "base" {}
+resource "service" "app" {
+  dynamic "tag" {
+    for_each = node.api.inputs
+    iterator = (node)
+    content {
+      value = node.api.shadow
+      key = resource.item.base.id
+    }
+  }
+}
+"#,
+        )]);
+        let service = "main.tf:resource.service.app";
+        let dynamic = "main.tf:dynamic.tag";
+        let node = "main.tf:resource.node.api";
+        let item = "main.tf:resource.item.base";
+        assert_eq!(
+            got,
+            own(&[
+                (
+                    service,
+                    "external:config:terraform:attribute:.:node.api.inputs"
+                ),
+                (
+                    service,
+                    "external:config:terraform:attribute:.:item.base.id"
+                ),
+                (service, node),
+                (service, item),
+                (dynamic, node),
+                (dynamic, item),
+                ("main.tf:content", item),
+            ])
+        );
+    }
+
+    #[test]
+    fn terraform_override_self_requires_a_unique_original_in_the_module() {
+        let got = pairs(vec![
+            fixture(
+                "net/main.tf",
+                r#"resource "node" "api" {}
+data "node" "query" {}
+resource "node" "dup" {}
+"#,
+            ),
+            fixture("net/duplicate.tf", "resource \"node\" \"dup\" {}\n"),
+            fixture("other/main.tf", "resource \"node\" \"absent\" {}\n"),
+            fixture(
+                "net/override.tf",
+                r#"resource "node" "api" {
+  connection { host = self.host }
+  lifecycle { postcondition { condition = self.id != "" } }
+}
+resource "node" "absent" { connection { host = self.bad } }
+resource "node" "dup" { connection { host = self.ambiguous } }
+"#,
+            ),
+            fixture(
+                "net/dev_override.tf",
+                r#"data "node" "query" {
+  lifecycle { postcondition { condition = self.ready } }
+}
+"#,
+            ),
+        ]);
+        let owner = "net/override.tf:resource.node.api";
+        assert_eq!(
+            got,
+            own(&[
+                (
+                    "net/dev_override.tf:data.node.query",
+                    "external:config:terraform:attribute:net:data.node.query.ready"
+                ),
+                (
+                    owner,
+                    "external:config:terraform:attribute:net:node.api.host"
+                ),
+                (owner, "external:config:terraform:attribute:net:node.api.id"),
+            ])
         );
     }
 
