@@ -535,6 +535,16 @@ Relation vocabulary:
   variables, and `module.NAME.OUT` depends on the child's output. Names declared
   twice in one module, and remote module sources, get no edge; `override.tf`
   and `*_override.tf` files declare nothing of their own.
+  In Terraform `.tf` files the Rust engine also links each reading block to
+  each distinct resource or data source attribute it reads. For example,
+  `aws_vpc.main.id` in the root module adds a dependency on
+  `external:config:terraform:attribute:.:aws_vpc.main.id` alongside the block
+  dependency. The module directory replaces `.` in a subdirectory. The
+  target names the first attribute after the instance selector, including
+  provider-computed attributes. It requires a unique block in the same
+  module. Full-profile `terraform_attribute` evidence locates the read.
+  Quoted text outside interpolation, comments and plain `.hcl` files add no
+  attribute dependencies.
   In `build.gradle` and `build.gradle.kts`, literal project dependencies link
   the build files of modules included by the nearest Gradle settings file,
   using the default directory layout. A leading colon selects the build root.

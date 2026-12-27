@@ -308,6 +308,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     if targets.is_empty() {
         return;
     }
+    attribute_dependencies(&files, emit);
     let lookup = |dir: &str, key: &str| targets.get(&(dir, key.to_string())).copied().flatten();
     for (i, f) in files.iter().enumerate() {
         let dir = module_dir(&f.path);
@@ -365,6 +366,66 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 }
             }
         }
+    }
+}
+
+/// Keep each named read separate from the block dependency. Providers can
+/// supply attributes such as `id` without a declaration in the source, so
+/// they are module-scoped config endpoints, not invented local symbols.
+fn attribute_dependencies(files: &[&File], emit: &mut dyn FnMut(Relation)) {
+    // Plain HCL in the same directory must neither supply nor obscure a target.
+    let mut resources: HashMap<(&str, &str), Option<&Symbol>> = HashMap::new();
+    let mut reads = Vec::new();
+    for f in files.iter().filter(|f| f.path.ends_with(".tf")) {
+        let facts = crate::syntax::hcl::terraform(f);
+        if !is_override(&f.path) {
+            let dir = module_dir(&f.path);
+            for s in facts.resources {
+                let address = s
+                    .qualified_name
+                    .strip_prefix("resource.")
+                    .unwrap_or(&s.qualified_name);
+                resources
+                    .entry((dir, address))
+                    .and_modify(|t| *t = None)
+                    .or_insert(Some(s));
+            }
+        }
+        reads.extend(facts.reads);
+    }
+    let mut seen = HashSet::new();
+    for read in reads {
+        let from = read.from;
+        let dir = module_dir(&from.file_path);
+        let Some(Some(to)) = resources.get(&(dir, read.address.as_str())) else {
+            continue;
+        };
+        if from.id == to.id {
+            continue;
+        }
+        let detail = format!("{}.{}", read.address, read.name);
+        if !seen.insert((&from.id, detail.clone())) {
+            continue;
+        }
+        let module = if dir.is_empty() { "." } else { dir };
+        emit(Relation {
+            from_id: from.id.clone(),
+            to_id: format!("external:config:terraform:attribute:{module}:{detail}"),
+            kind: "RESOURCE_DEPENDS_ON".into(),
+            confidence: 0.9,
+            reason: "Terraform reference reads an attribute".into(),
+            relation_scope: "external".into(),
+            resolution: "pattern".into(),
+            target_kind: "config".into(),
+            evidence: vec![Evidence::new(
+                "terraform_attribute",
+                &from.file_path,
+                read.start,
+                read.end,
+                &detail,
+            )],
+            ..Default::default()
+        });
     }
 }
 
@@ -436,6 +497,155 @@ mod tests {
 
     fn pairs(files: Vec<File>) -> Vec<(String, String)> {
         edges(files).into_iter().map(|(f, t, _)| (f, t)).collect()
+    }
+
+    fn attribute_reads(files: Vec<File>) -> Vec<(String, String, usize)> {
+        let inv = Inventory {
+            files,
+            ..Default::default()
+        };
+        let mut reads = Vec::new();
+        resolve(&inv, &mut |e| {
+            if let Some(target) = e.to_id.strip_prefix("external:config:terraform:attribute:") {
+                assert_eq!(e.kind, "RESOURCE_DEPENDS_ON");
+                assert_eq!(e.target_kind, "config");
+                assert_eq!(e.evidence[0].kind, "terraform_attribute");
+                reads.push((e.from_id, target.into(), e.evidence[0].start_line));
+            }
+        });
+        reads
+    }
+
+    #[test]
+    fn terraform_reads_named_attributes_in_the_same_module() {
+        let reads = attribute_reads(vec![
+            fixture(
+                "net/nodes.tf",
+                "resource \"node\" \"api\" {}\ndata \"node\" \"lookup\" {}\n",
+            ),
+            fixture(
+                "net/use.tf",
+                r#"output "endpoint" {
+  value = [
+    node.api[0].host,
+    "${data.node.lookup.port}",
+    node.api[*].tags.Name,
+    node.api[each.key].host,
+    node.api.id,
+  ]
+}
+"#,
+            ),
+            fixture("other/nodes.tf", "resource \"node\" \"api\" {}\n"),
+            fixture("net/example.hcl", "resource \"node\" \"api\" {}\n"),
+        ]);
+        let owner = "test:HCL:net/use.tf:block:output.endpoint";
+        assert_eq!(
+            reads,
+            [
+                (owner.into(), "net:node.api.host".into(), 3),
+                (owner.into(), "net:data.node.lookup.port".into(), 4),
+                (owner.into(), "net:node.api.tags".into(), 5),
+                (owner.into(), "net:node.api.id".into(), 7),
+            ]
+        );
+    }
+
+    #[test]
+    fn terraform_requires_top_level_resource_labels_and_a_resource_root() {
+        let reads = attribute_reads(vec![fixture(
+            "main.tf",
+            r#"resource "node.api" {}
+resource "var" "cfg" {}
+resource "service" "wrapper" {
+  resource "node" "nested" {}
+}
+resource "node" "real" {}
+output "names" {
+  value = [node.api.fake, node.nested.fake, var.cfg.fake, (node.real).name]
+}
+"#,
+        )]);
+        assert_eq!(
+            reads,
+            [(
+                "test:HCL:main.tf:block:output.names".into(),
+                ".:node.real.name".into(),
+                8
+            )]
+        );
+    }
+
+    #[test]
+    fn terraform_iterators_bind_only_inside_their_scope() {
+        let reads = attribute_reads(vec![fixture(
+            "main.tf",
+            r#"resource "node" "api" {}
+resource "service" "example" {
+  dynamic "node" {
+    for_each = node.api.zones
+    content { name = node.api.shadow }
+  }
+  dynamic "route" {
+    iterator = node
+    for_each = node.api.routes
+    labels = [node.api.label]
+    content { path = node.api.path }
+  }
+  lifecycle { ignore_changes = [node.api.relative] }
+  names = [for node in node.api.names : node.api.name]
+  paths = "%{ for node in node.api.paths }${node.api.value}%{ endfor }"
+  active = node.api.enabled
+}
+"#,
+        )]);
+        let fields: Vec<_> = reads.iter().map(|(_, name, _)| name.as_str()).collect();
+        assert_eq!(
+            fields,
+            [
+                ".:node.api.zones",
+                ".:node.api.routes",
+                ".:node.api.names",
+                ".:node.api.paths",
+                ".:node.api.enabled",
+            ]
+        );
+    }
+
+    #[test]
+    fn terraform_skips_text_shadows_and_unknown_targets() {
+        let reads = attribute_reads(vec![
+            fixture(
+                "main.tf",
+                r#"resource "node" "api" {}
+resource "node" "dup" {}
+output "names" {
+  # node.api.comment
+  value = [
+    "node.api.literal",
+    "$${node.api.escaped}",
+    [for node in [] : node.api.shadow],
+    node.dup.id, node.missing.id, node.foreign.id, node.plain.id,
+    node.api, node.api["instance"], node.api.real,
+  ]
+}
+"#,
+            ),
+            fixture("other.tf", "resource \"node\" \"dup\" {}\n"),
+            fixture("child/main.tf", "resource \"node\" \"foreign\" {}\n"),
+            fixture(
+                "other.hcl",
+                "resource \"node\" \"plain\" {}\noutput \"x\" { value = node.api.host }\n",
+            ),
+        ]);
+        assert_eq!(
+            reads,
+            [(
+                "test:HCL:main.tf:block:output.names".into(),
+                ".:node.api.real".into(),
+                10
+            )]
+        );
     }
 
     fn own(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -534,6 +744,11 @@ mod tests {
             ),
         ]);
         let want = [
+            (
+                "modules/net/main.tf:output.subnet_id",
+                "external:config:terraform:attribute:modules/net:aws_subnet.s.id",
+                "Terraform reference reads an attribute",
+            ),
             (
                 "main.tf:module.net",
                 "modules/net/main.tf:variable.cidr",

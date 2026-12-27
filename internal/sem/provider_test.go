@@ -2951,10 +2951,26 @@ resource "aws_subnet" "web" {
 	}
 
 	var deps [][2]string
+	attributeReads := 0
 	for _, r := range snapshot.Relations {
 		if r.Type == "RESOURCE_DEPENDS_ON" {
+			if r.ToID == "external:config:terraform:attribute:.:aws_vpc.main.id" {
+				if lastSegment(r.FromID) != "resource.aws_subnet.web" || r.TargetKind != "config" ||
+					len(r.Evidence) != 1 || r.Evidence[0].Kind != "terraform_attribute" || r.Evidence[0].StartLine != 6 {
+					t.Fatalf("unexpected Terraform attribute read: %#v", r)
+				}
+				attributeReads++
+				continue
+			}
 			deps = append(deps, [2]string{lastSegment(r.FromID), lastSegment(r.ToID)})
 		}
+	}
+	wantReads := 0
+	if RustEngineEnabled() {
+		wantReads = 1
+	}
+	if attributeReads != wantReads {
+		t.Fatalf("got %d Terraform attribute reads, want %d", attributeReads, wantReads)
 	}
 	if len(deps) != 1 {
 		t.Fatalf("want exactly one dependency (subnet->vpc), got %v", deps)

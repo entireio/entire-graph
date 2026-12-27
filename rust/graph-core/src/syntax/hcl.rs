@@ -137,6 +137,229 @@ fn plain_key(key: &str) -> bool {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Terraform<'a> {
+    pub resources: Vec<&'a Symbol>,
+    pub reads: Vec<AttributeRead<'a>>,
+}
+
+pub(crate) struct AttributeRead<'a> {
+    pub from: &'a Symbol,
+    pub address: String,
+    pub name: &'a str,
+    pub start: usize,
+    pub end: usize,
+}
+
+// The host can restore declarations without a tree. Re-read only Terraform
+// files here, pairing each top-level block with its exact declaration span.
+pub(crate) fn terraform(file: &File) -> Terraform<'_> {
+    let mut facts = Terraform::default();
+    let src = file.content.as_slice();
+    let mut parser = Parser::new(unsafe { tree_sitter_hcl() });
+    let Some(tree) = parser.parse(src) else {
+        return facts;
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let Some(body) = root.child(b"body") else {
+        return facts;
+    };
+    let blocks: std::collections::HashMap<_, _> = file
+        .symbols
+        .iter()
+        .filter(|s| s.kind == "block")
+        .map(|s| ((s.source_start_byte, s.source_end_byte), s))
+        .collect();
+    for block in body
+        .children()
+        .into_iter()
+        .filter(|n| n.ty() == b"block" && !n.has_error())
+    {
+        let Some(&from) = blocks.get(&(block.start(), block.end())) else {
+            continue;
+        };
+        // A single dotted label can have the same flattened symbol name
+        // as two labels. Only the top-level two-label form is a target.
+        if matches!(identifier(block, src), Some(b"resource" | b"data")) {
+            let parts = block
+                .children()
+                .into_iter()
+                .filter(|c| matches!(c.ty(), b"identifier" | b"string_lit"));
+            if parts.count() != 3 || from.qualified_name.split('.').count() != 3 {
+                continue;
+            }
+            facts.resources.push(from);
+        }
+        if file.skip {
+            continue;
+        }
+        let Some(body) = block.child(b"body") else {
+            continue;
+        };
+        let mut stack = vec![(body, 0)];
+        let mut bound = Vec::<(&[u8], std::ops::Range<usize>)>::new();
+        while let Some((node, depth)) = stack.pop() {
+            if depth >= LIMIT {
+                continue;
+            }
+            bound.retain(|(_, scope)| node.start() < scope.end);
+            match node.ty() {
+                b"for_tuple_expr" | b"for_object_expr" | b"template_for" => {
+                    // The collection is evaluated before the loop binds its names.
+                    if let Some(intro) = node
+                        .child(b"for_intro")
+                        .or_else(|| node.child(b"template_for_start"))
+                    {
+                        for id in intro
+                            .children()
+                            .into_iter()
+                            .filter(|c| c.ty() == b"identifier")
+                        {
+                            bound.push((id.text(src), intro.end()..node.end()));
+                        }
+                    }
+                }
+                b"block" if identifier(node, src) == Some(b"dynamic") => {
+                    dynamic_scope(node, src, &mut bound);
+                }
+                // These are paths relative to the resource, not expressions.
+                b"attribute"
+                    if identifier(node, src) == Some(b"ignore_changes")
+                        && node
+                            .parent()
+                            .and_then(Node::parent)
+                            .and_then(|b| identifier(b, src))
+                            == Some(b"lifecycle") =>
+                {
+                    continue
+                }
+                b"variable_expr" => {
+                    let Some(id) = identifier(node, src) else {
+                        continue;
+                    };
+                    if bound
+                        .iter()
+                        .any(|(name, scope)| scope.contains(&node.start()) && *name == id)
+                    {
+                        continue;
+                    }
+                    if let Some((address, attr)) = resource_attribute(node, id, src) {
+                        let Ok(name) = std::str::from_utf8(attr.text(src)) else {
+                            continue;
+                        };
+                        let start = unsafe { ts_node_start_point(node).row as usize + 1 };
+                        let end = unsafe { ts_node_end_point(attr).row as usize + 1 };
+                        facts.reads.push(AttributeRead {
+                            from,
+                            address,
+                            name,
+                            start,
+                            end,
+                        });
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            stack.extend(node.children().into_iter().rev().map(|n| (n, depth + 1)));
+        }
+    }
+    facts
+}
+
+fn identifier(node: Node, src: &[u8]) -> Option<&[u8]> {
+    Some(node.child(b"identifier")?.text(src))
+}
+
+// A dynamic block's iterator is visible in labels and content, never in
+// its own for_each. Its default name is the block label.
+fn dynamic_scope<'a>(
+    block: Node,
+    src: &'a [u8],
+    bound: &mut Vec<(&'a [u8], std::ops::Range<usize>)>,
+) {
+    let Some(body) = block.child(b"body") else {
+        return;
+    };
+    let items = body.children();
+    let iterator = items
+        .iter()
+        .find(|n| n.ty() == b"attribute" && identifier(**n, src) == Some(b"iterator"));
+    let name = match iterator {
+        Some(item) => item
+            .child(b"expression")
+            .and_then(|e| e.child(b"variable_expr"))
+            .and_then(|v| identifier(v, src)),
+        None => block
+            .child(b"string_lit")
+            .and_then(|s| s.child(b"template_literal"))
+            .map(|n| n.text(src)),
+    };
+    if let Some(name) = name {
+        for item in items {
+            if matches!(identifier(item, src), Some(b"labels" | b"content")) {
+                bound.push((name, item.start()..item.end()));
+            }
+        }
+    }
+}
+
+// Only named traversal steps identify the resource and its attribute.
+// An index selects an instance, not a field. Never copy its value into a
+// target or evidence. Further steps such as .tags.Name read the field tags.
+fn resource_attribute(mut root: Node, id: &[u8], src: &[u8]) -> Option<(String, Node)> {
+    if matches!(
+        id,
+        b"var" | b"local" | b"module" | b"path" | b"terraform" | b"self" | b"count" | b"each"
+    ) {
+        return None;
+    }
+    let mut next = || {
+        for _ in 0..LIMIT {
+            if let Some(step) = root.sibling(true) {
+                root = step;
+                if step.ty() != b"comment" {
+                    return Some(step);
+                }
+            } else {
+                // Parentheses can group the receiver in (node.api).host.
+                root = root.parent().filter(|n| n.ty() == b"expression")?;
+            }
+        }
+        None
+    };
+    let field = |step: Node| {
+        if step.ty() == b"get_attr" {
+            step.child(b"identifier")
+        } else {
+            None
+        }
+    };
+    let mut address = std::str::from_utf8(id).ok()?.to_owned();
+    let count = if address == "data" { 2 } else { 1 };
+    for _ in 0..count {
+        address.push('.');
+        address.push_str(std::str::from_utf8(field(next()?)?.text(src)).ok()?);
+    }
+    let step = next()?;
+    let attr = match step.ty() {
+        b"index" => field(next()?)?,
+        b"splat" => {
+            let splat = step
+                .child(b"attr_splat")
+                .or_else(|| step.child(b"full_splat"))?;
+            field(
+                splat
+                    .children()
+                    .into_iter()
+                    .find(|n| n.ty() != b"comment")?,
+            )?
+        }
+        _ => field(step)?,
+    };
+    Some((address, attr))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

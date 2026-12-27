@@ -19,7 +19,7 @@ pub(crate) mod go_dispatch;
 mod go_gap;
 pub(crate) mod go_values;
 mod groovy;
-mod hcl;
+pub(crate) mod hcl;
 pub(crate) mod import_context;
 mod js_parameters;
 pub(crate) mod kotlin_members;
