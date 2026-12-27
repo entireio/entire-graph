@@ -119,8 +119,16 @@ mod tests {
             "eval \"$X\"\n./scripts/a.sh\n",
             "$CMD\n./scripts/a.sh\n",
             "bash() { :; }\nbash tools/b.sh\n",
+            // The search path, the working directory or an alias changes
+            // what a later path names.
+            "export PATH=bin:$PATH\n./scripts/a.sh\n",
+            "PWD=/x\n./scripts/a.sh\n",
+            "CDPATH=/x\n./scripts/a.sh\n",
+            "alias x=y\n./scripts/a.sh\n",
         ] {
             assert_eq!(paths(text), Vec::<String>::new(), "{text}");
         }
+        // The control: the same script with no context change is linked.
+        assert_eq!(paths("echo start\n./scripts/a.sh\n"), ["./scripts/a.sh"]);
     }
 }
