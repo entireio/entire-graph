@@ -1053,11 +1053,7 @@ trait ScopeVisitor<'a> {
     fn pop_scope(&mut self) {}
     fn bind(&mut self, _name: &'a str, _rhs: Option<Node>, _ty: &'a str) {}
     fn assign_target(&mut self, _name: &'a str) {}
-    /// Whether a variadic parameter binds its name; the Go resolver's
-    /// written-package-variable scan does not treat it as a local.
-    fn binds_variadic(&self) -> bool {
-        true
-    }
+
     fn visit(&mut self, _node: Node, _budget: &mut usize) -> bool {
         true
     }
@@ -1198,7 +1194,6 @@ fn walk_scoped<'a, V: ScopeVisitor<'a>>(
                 }
                 continue;
             }
-            b"variadic_parameter_declaration" if !visitor.binds_variadic() => continue,
             b"parameter_declaration" | b"variadic_parameter_declaration" => {
                 let ty = node.field(b"type").map_or("", |t| bare_type_name(t, src));
                 for name in param_names(node, src) {
@@ -1305,9 +1300,6 @@ impl<'a> WrittenPkgVars<'a, '_> {
 }
 
 impl<'a> ScopeVisitor<'a> for WrittenPkgVars<'a, '_> {
-    fn binds_variadic(&self) -> bool {
-        false
-    }
     fn push_scope(&mut self) {
         self.locals.push(HashSet::new());
     }
@@ -2067,6 +2059,40 @@ impl<'a> Resolver<'a> {
         Some((b, None))
     }
 
+    /// The one middleware path, for `Use` and `With`: each argument is asked
+    /// the strip helper; one that may strip makes `oid` opaque, and the
+    /// bindings a later write could change (the argument variable, or what a
+    /// closure captures) get observers that make `oid` opaque then.
+    fn apply_middleware(&mut self, args: &[Node], oid: OriginId) -> bool {
+        for &arg in args {
+            let arg_u = unparen(arg);
+            let Some(strips) = self.eval_may_strip(arg_u) else {
+                return false;
+            };
+            if strips {
+                self.origins[oid].opaque = true;
+            } else if arg_u.ty() == b"identifier" {
+                if let Some(bid) = self.lookup_id(self.text(arg_u)) {
+                    if self.later_writes_reach(bid) {
+                        self.mw_use_observers.entry(bid).or_default().push(oid);
+                    }
+                    // A stored closure: watch what it captured.
+                    if let Some(set) = self.bindings[bid].captures.clone() {
+                        if !charge(&mut self.budget, set.len()) {
+                            return false;
+                        }
+                        for &c in set.iter() {
+                            self.mw_use_observers.entry(c).or_default().push(oid);
+                        }
+                    }
+                }
+            } else if arg_u.ty() == b"func_literal" && !self.observe_closure_mw(arg_u, oid) {
+                return false;
+            }
+        }
+        true
+    }
+
     fn resolve_receiver(&mut self, mut recv: Node) -> Option<(Binding<'a>, Option<BindingId>)> {
         let mut segs = Vec::new();
         loop {
@@ -2075,21 +2101,17 @@ impl<'a> Resolver<'a> {
                 if !charge(&mut self.budget, 1) || segs.len() >= MAX_GROUP_CHAIN {
                     return None;
                 }
-                segs.push(grp_arg);
+                segs.push(Err(grp_arg));
                 recv = grp_recv;
                 continue;
             }
-            // chi's `r.With(mw...)`: the same router and prefix, behind the
-            // given middleware; one that may strip leaves it unknown.
+            // chi's `r.With(mw...)`: a router placed where its receiver is,
+            // behind the given middleware (see `apply_middleware`).
             if let Some((with_recv, mws)) = with_call_parts(recv, self.src) {
                 if !charge(&mut self.budget, 1 + mws.len()) || segs.len() >= MAX_GROUP_CHAIN {
                     return None;
                 }
-                for mw in mws {
-                    if self.eval_may_strip(mw)? {
-                        return None;
-                    }
-                }
+                segs.push(Ok(mws));
                 recv = with_recv;
                 continue;
             }
@@ -2114,14 +2136,41 @@ impl<'a> Resolver<'a> {
             return None;
         }
         let mut prefix = base.prefix;
-        for grp_arg in segs.into_iter().rev() {
-            let seg = self.eval_string(grp_arg)?;
-            if !seg.starts_with('/') || prefix.len().saturating_add(seg.len()) > MAX_PREFIX_BYTES {
-                return None;
+        let mut origin = base.origin;
+        for seg in segs.into_iter().rev() {
+            match seg {
+                Err(grp_arg) => {
+                    let seg = self.eval_string(grp_arg)?;
+                    if !seg.starts_with('/')
+                        || prefix.len().saturating_add(seg.len()) > MAX_PREFIX_BYTES
+                    {
+                        return None;
+                    }
+                    prefix = crate::edges::routes::join(&prefix, &seg);
+                }
+                Ok(mws) => match origin {
+                    // A child router placed exactly where its parent is.
+                    Some(parent) => {
+                        let child = self.new_origin(base.framework, false, false);
+                        let c = &mut self.origins[child];
+                        c.mounts = 1;
+                        c.mount_parent = Some(parent);
+                        origin = Some(child);
+                        if !self.apply_middleware(&mws, child) {
+                            return None;
+                        }
+                    }
+                    None => {
+                        for mw in mws {
+                            if self.eval_may_strip(mw)? {
+                                return None;
+                            }
+                        }
+                    }
+                },
             }
-            prefix = crate::edges::routes::join(&prefix, &seg);
         }
-        let mut out = Binding::known(prefix, base.origin, base.framework, true, "", self.fn_depth);
+        let mut out = Binding::known(prefix, origin, base.framework, true, "", self.fn_depth);
         out.source_binding = pbid;
         Some((out, pbid))
     }
@@ -3325,34 +3374,8 @@ impl<'a> Resolver<'a> {
             if let Some(rn) = recv_node {
                 let target_oid = self.resolve_receiver(rn).and_then(|(b, _)| b.origin);
                 if let Some(oid) = target_oid {
-                    for &arg in &args {
-                        let arg_u = unparen(arg);
-                        let Some(strips) = self.eval_may_strip(arg_u) else {
-                            return false;
-                        };
-                        if strips {
-                            self.origins[oid].opaque = true;
-                        } else if arg_u.ty() == b"identifier" {
-                            if let Some(bid) = self.lookup_id(self.text(arg_u)) {
-                                if self.later_writes_reach(bid) {
-                                    self.mw_use_observers.entry(bid).or_default().push(oid);
-                                }
-                                // A stored closure: watch what it captured,
-                                // one observer per captured binding.
-                                if let Some(set) = self.bindings[bid].captures.clone() {
-                                    if !charge(&mut self.budget, set.len()) {
-                                        return false;
-                                    }
-                                    for &c in set.iter() {
-                                        self.mw_use_observers.entry(c).or_default().push(oid);
-                                    }
-                                }
-                            }
-                        } else if arg_u.ty() == b"func_literal" {
-                            if !self.observe_closure_mw(arg_u, oid) {
-                                return false;
-                            }
-                        }
+                    if !self.apply_middleware(&args, oid) {
+                        return false;
                     }
                 }
             }
@@ -3362,6 +3385,11 @@ impl<'a> Resolver<'a> {
         if method == "Mount" && args.len() == 2 {
             if let Some(rn) = recv_node {
                 let target = unparen(args[1]);
+                // A mounted `With` result: the routers inside it are unknown.
+                let with_target = with_call_parts(target, self.src).is_some();
+                if with_target && !self.mark_opaque_in(target) {
+                    return false;
+                }
                 // A router held in a field is shared by every struct with a
                 // field of that name, so a mount of it places none of them.
                 let target_is_field = self.field_router(target).is_some()
@@ -3387,7 +3415,8 @@ impl<'a> Resolver<'a> {
                         .filter(|(_, p)| p.len().saturating_add(seg.len()) <= MAX_PREFIX_BYTES)
                         .map(|(oid, p)| (*oid, crate::edges::routes::join(p, &seg)))
                 };
-                if let Some(toid) = t_oid {
+                if with_target {
+                } else if let Some(toid) = t_oid {
                     if let Some((roid, prefix)) = self
                         .eval_string(args[0])
                         .filter(|p| {

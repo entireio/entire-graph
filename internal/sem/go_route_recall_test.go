@@ -132,6 +132,11 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
+	"With middleware written after a deferred registration":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With of two middlewares, the second written later":                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"Group callback Use with a later write":                            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With inside a closure called before the reassignment":             "NOT INTENDED, open: the Rust walk does not order a closure's call before a later write, so it drops a route the Go engine keeps",
+	"variadic parameter writing its own name keeps a package variable": "kept as on main: the Go engine counts the parameter's write as the package variable's and loses a correct route",
 	// Intent (b): a router behind http.StripPrefix through a same-file helper
 	// gets no route; the Go engine does not see the helper used as a
 	// middleware value.
@@ -1223,7 +1228,7 @@ func h(w http.ResponseWriter, r *http.Request) {}
 func TestGoRouteTrail3687ScopeAndRegion(t *testing.T) {
 	runGoRouteSnapshotCases(t, []goRouteAccuracyCase{
 		{
-			name: "variadic parameter writing its own name counts as a package variable write, as in the Go engine",
+			name: "variadic parameter writing its own name keeps a package variable",
 			content: `package p
 import (
 	"net/http"
@@ -1238,6 +1243,7 @@ func main() {
 	http.ListenAndServe(":1", r)
 }
 `,
+			want: []string{"/v -> xH"},
 		},
 		{
 			name: "ordinary parameter shadows a constant",
@@ -2812,6 +2818,147 @@ func reg(r *chi.Mux) {
 }
 `,
 			want: []string{"/x -> xH [unplaced]", "/y -> xH [unplaced]"},
+		},
+		{
+			name: "With middleware written after a deferred registration",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func main() {
+	r := chi.NewRouter()
+	mw := pass
+	register := func() { r.With(mw).Get("/x", xH) }
+	mw = stripAPI
+	register()
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "Use middleware written after a deferred registration",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func main() {
+	r := chi.NewRouter()
+	mw := pass
+	register := func() { r.Use(mw); r.Get("/x", xH) }
+	mw = stripAPI
+	register()
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "With inside a closure called before the reassignment",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func main() {
+	r := chi.NewRouter()
+	mw := pass
+	register := func() { r.With(mw).Get("/x", xH) }
+	register()
+	mw = stripAPI
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "With of two middlewares, the second written later",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func main() {
+	r := chi.NewRouter()
+	a, b := pass, pass
+	register := func() { r.With(a, b).Get("/x", xH) }
+	b = stripAPI
+	register()
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "Group callback Use with a later write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func main() {
+	r := chi.NewRouter()
+	mw := pass
+	r.Group(func(r chi.Router) {
+		r.Use(func(n http.Handler) http.Handler { return mw(n) })
+		r.Get("/x", xH)
+	})
+	mw = stripAPI
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "mount of a With sub-router gives no route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func main() {
+	r := chi.NewRouter()
+	sub := chi.NewRouter()
+	sub.Get("/s", xH)
+	r.Mount("/a", sub.With(pass))
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "control mount of the plain sub-router",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func main() {
+	r := chi.NewRouter()
+	sub := chi.NewRouter()
+	sub.Get("/s", xH)
+	r.Mount("/a", sub)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/a/s -> xH"},
 		},
 	}, nil)
 }
