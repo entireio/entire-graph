@@ -29,6 +29,8 @@ type checkoutView struct {
 	repo, tree string
 	roots      []Checkout
 	byPath     map[string]Checkout
+	// Preserve the same normalized names for HEAD and the worktree index.
+	named, ancestors map[string]string
 }
 
 type checkoutViewKey struct{}
@@ -46,10 +48,17 @@ func WithCheckouts(ctx context.Context, repo string, submodules bool, nested []s
 	if err != nil {
 		return ctx, err
 	}
+	// Only an independent workspace can select children without a parent
+	// tree. A missing marker inside another checkout is not sufficient.
+	_, markerErr := os.Lstat(filepath.Join(abs, ".git"))
+	if len(nested) != 0 && !submodules && errors.Is(markerErr, fs.ErrNotExist) && !repositoryHasGitMetadata(abs) {
+		view := &checkoutView{repo: abs}
+		return view.bind(ctx, false, slices.Clone(nested), nil, nil)
+	}
 	// A path below a checkout must not inherit names relative to its parent.
 	// Preserve the ordinary non-Git and unsafe-metadata fallback when no
 	// checkout has been explicitly requested.
-	if _, err := os.Lstat(filepath.Join(abs, ".git")); err != nil || !gitMetadataSafeForSubprocessContext(ctx, abs) {
+	if markerErr != nil || !gitMetadataSafeForSubprocessContext(ctx, abs) {
 		if submodules || len(nested) != 0 {
 			return ctx, errors.New("checkout discovery needs a Git worktree root with safe metadata")
 		}
@@ -80,7 +89,14 @@ func WithCheckouts(ctx context.Context, repo string, submodules bool, nested []s
 	if err != nil {
 		return ctx, err
 	}
-	roots, err := selectedCheckoutRoots(submodules, names, files, links)
+	view := &checkoutView{repo: abs, tree: tree}
+	return view.bind(ctx, submodules, names, files, links)
+}
+
+// An empty parent tree denotes a plain workspace. Every selected child
+// still has to pass the rooted directory and Git metadata checks.
+func (view *checkoutView) bind(ctx context.Context, submodules bool, names, files []string, links []gitutil.TreeLink) (context.Context, error) {
+	roots, err := view.selectedCheckoutRoots(submodules, names, files, links)
 	if err != nil {
 		return ctx, err
 	}
@@ -88,7 +104,7 @@ func WithCheckouts(ctx context.Context, repo string, submodules bool, nested []s
 		return ctx, nil
 	}
 	slices.SortFunc(roots, compareCheckoutPaths)
-	anchor, physical, err := newPathTraversalAnchor(abs, abs)
+	anchor, physical, err := newPathTraversalAnchor(view.repo, view.repo)
 	if err != nil {
 		return ctx, err
 	}
@@ -113,7 +129,7 @@ func WithCheckouts(ctx context.Context, repo string, submodules bool, nested []s
 			return ctx, err
 		}
 		c := &roots[i]
-		if !validCheckoutName(c.Path) || !localCheckout(ctx, physical, root, anchor, *c) {
+		if !validCheckoutName(c.Path) || !view.localCheckout(ctx, physical, root, anchor, *c) {
 			if c.Kind == SkipNestedRepository {
 				return ctx, fmt.Errorf("nested repository %q is not a safe local checkout", c.Path)
 			}
@@ -138,7 +154,8 @@ func WithCheckouts(ctx context.Context, repo string, submodules bool, nested []s
 	if err := ctx.Err(); err != nil {
 		return ctx, err
 	}
-	view := &checkoutView{repo: abs, tree: tree, roots: roots, byPath: make(map[string]Checkout, len(roots))}
+	view.roots = roots
+	view.byPath = make(map[string]Checkout, len(roots))
 	for _, c := range roots {
 		view.byPath[c.Path] = c
 	}
@@ -171,10 +188,27 @@ func validCheckoutName(name string) bool {
 	return err == nil
 }
 
+func foldCheckoutPath(path string) string { return strings.ToLower(norm.NFC.String(path)) }
+
+// Check both directions. A tracked file may be inside a named checkout or
+// occupy one of its ancestor paths. Match whole path components only.
+func (view *checkoutView) overlappingName(path string) string {
+	path = foldCheckoutPath(path)
+	if name := view.ancestors[path]; name != "" {
+		return name
+	}
+	for i, ch := range path {
+		if ch == '/' && view.named[path[:i]] != "" {
+			return view.named[path[:i]]
+		}
+	}
+	return view.named[path]
+}
+
 // A named clone may not shadow a tracked path, enter a gitlink by an
 // alternate spelling or overlap another selected root. Check the parent
 // listing once, even if a workspace names many children.
-func selectedCheckoutRoots(submodules bool, names, files []string, links []gitutil.TreeLink) ([]Checkout, error) {
+func (view *checkoutView) selectedCheckoutRoots(submodules bool, names, files []string, links []gitutil.TreeLink) ([]Checkout, error) {
 	var roots []Checkout
 	if submodules {
 		for _, link := range links {
@@ -186,45 +220,32 @@ func selectedCheckoutRoots(submodules bool, names, files []string, links []gitut
 	if len(names) == 0 {
 		return roots, nil
 	}
-	fold := func(path string) string { return strings.ToLower(norm.NFC.String(path)) }
-	selected := map[string]string{}
-	ancestors := map[string]string{}
-	overlap := func(p string) string {
-		path := fold(p)
-		if name := ancestors[path]; name != "" {
-			return name
-		}
-		for i, ch := range path {
-			if ch == '/' && selected[path[:i]] != "" {
-				return selected[path[:i]]
-			}
-		}
-		return selected[path]
-	}
+	view.named = make(map[string]string, len(names))
+	view.ancestors = make(map[string]string)
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
 		if !validCheckoutName(name) {
 			return nil, fmt.Errorf("nested repository %q must be a clean repository-relative directory", name)
 		}
-		if other := overlap(name); other != "" {
+		if other := view.overlappingName(name); other != "" {
 			return nil, fmt.Errorf("nested repositories %q and %q overlap", name, other)
 		}
-		path := fold(name)
-		selected[path] = name
+		path := foldCheckoutPath(name)
+		view.named[path] = name
 		for i, ch := range path {
 			if ch == '/' {
-				ancestors[path[:i]] = name
+				view.ancestors[path[:i]] = name
 			}
 		}
 		roots = append(roots, Checkout{Path: name, Kind: SkipNestedRepository})
 	}
 	for _, link := range links {
-		if name := overlap(link.Path); name != "" {
+		if name := view.overlappingName(link.Path); name != "" {
 			return nil, fmt.Errorf("nested repository %q overlaps a tracked link", name)
 		}
 	}
 	for _, p := range files {
-		if name := overlap(p); name != "" {
+		if name := view.overlappingName(p); name != "" {
 			return nil, fmt.Errorf("nested repository %q overlaps a tracked path", name)
 		}
 	}
@@ -265,18 +286,21 @@ func checkoutGitDir(dir string) (string, bool) {
 	return resolved, err == nil && targetInfo.IsDir()
 }
 
-func checkoutMetadataInside(parent, child string, submodule bool) bool {
+func (view *checkoutView) checkoutMetadataInside(parent, child string, submodule bool) bool {
 	dir, ok := checkoutGitDir(child)
 	if !ok {
 		return false
 	}
-	parentDir, ok := checkoutGitDir(parent)
-	if !ok {
-		return false
-	}
-	parentCommon, ok := gitCommonDir(parentDir)
-	if !ok {
-		return false
+	var parentDir, parentCommon string
+	if view.tree != "" {
+		parentDir, ok = checkoutGitDir(parent)
+		if !ok {
+			return false
+		}
+		parentCommon, ok = gitCommonDir(parentDir)
+		if !ok {
+			return false
+		}
 	}
 	inside := func(base, target string) bool {
 		rel, err := filepath.Rel(base, target)
@@ -288,7 +312,7 @@ func checkoutMetadataInside(parent, child string, submodule bool) bool {
 		if target == parentDir || target == parentCommon {
 			return false
 		}
-		if inside(parentDir, target) || inside(parentCommon, target) {
+		if parentDir != "" && (inside(parentDir, target) || inside(parentCommon, target)) {
 			return submodule && (inside(filepath.Join(parentDir, "modules"), target) ||
 				inside(filepath.Join(parentCommon, "modules"), target))
 		}
@@ -310,7 +334,7 @@ func checkoutMetadataInside(parent, child string, submodule bool) bool {
 // The sweep opener refuses mounts, redirects and symlinks at every component.
 // Require a real marker before asking Git anything in the child. Otherwise
 // discovery in an empty submodule directory would walk up to the parent.
-func localCheckout(ctx context.Context, parent string, root *sweepDirectoryRoot, anchor pathTraversalAnchor, c Checkout) bool {
+func (view *checkoutView) localCheckout(ctx context.Context, parent string, root *sweepDirectoryRoot, anchor pathTraversalAnchor, c Checkout) bool {
 	opened, err := root.Open(anchor, c.Path, func() bool { return ctx.Err() == nil })
 	if err != nil {
 		return false
@@ -326,7 +350,7 @@ func localCheckout(ctx context.Context, parent string, root *sweepDirectoryRoot,
 	if rel, err := filepath.Rel(requested, child); err != nil || rel != "." {
 		return false
 	}
-	if !checkoutMetadataInside(parent, child, c.Kind == SkipSubmodule) || !gitMetadataSafeForSubprocess(child) {
+	if !view.checkoutMetadataInside(parent, child, c.Kind == SkipSubmodule) || !gitMetadataSafeForSubprocess(child) {
 		return false
 	}
 	actual, err := gitutil.RepoRoot(ctx, child)

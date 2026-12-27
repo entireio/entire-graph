@@ -941,3 +941,191 @@ func TestCheckoutFlagBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func commitCheckoutFile(t *testing.T, dir, path, content string) string {
+	t.Helper()
+	write(t, dir, path, content)
+	git(t, dir, "add", "--", path)
+	git(t, dir, "-c", "user.name=Graph Test", "-c", "user.email=graph@example.invalid", "commit", "-qm", "record "+path)
+	return rev(t, dir, "HEAD")
+}
+
+func refuseCheckout(t *testing.T, root, reason string, args ...string) {
+	t.Helper()
+	var out bytes.Buffer
+	opts := Options{Version: "test", Env: EntireEnv{RepoRoot: root, PluginDataDir: t.TempDir()}, Stdout: &out}
+	err := Run(t.Context(), opts, args)
+	if err == nil || !strings.Contains(err.Error(), reason) || out.Len() != 0 {
+		t.Errorf("%v: want refusal containing %q before output, got %v (%d bytes)", args, reason, err, out.Len())
+	}
+}
+
+// The parent owns staged entries even before they appear in its HEAD. A
+// named checkout at a newer commit must not supply the parent's missing call.
+func TestCheckoutStagedParentOverlap(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "")
+	for _, kind := range []string{"gitlink", "file"} {
+		t.Run(kind, func(t *testing.T) {
+			repo := t.TempDir()
+			git(t, repo, "init", "-q")
+			commitCheckoutFile(t, repo, "app.ts", "import { newOnly } from './dep/lib'\nexport function caller() { return newOnly() }\n")
+			dir := filepath.Join(repo, "dep")
+			const parent = "export function parentOnly() { return 0 }\n"
+			if kind == "file" {
+				write(t, dir, "lib.ts", parent)
+				git(t, repo, "add", "dep/lib.ts")
+			}
+			git(t, repo, "init", "-q", dir)
+			commitCheckoutFile(t, dir, "lib.ts", "export function oldOnly() {}\n")
+			if kind == "gitlink" {
+				git(t, repo, "add", "dep")
+			}
+			newer := commitCheckoutFile(t, dir, "lib.ts", "export function newOnly() {}\n")
+			if kind == "file" {
+				write(t, dir, "lib.ts", parent)
+			}
+			plain := runGraph(t, repo, "snapshot", "--worktree")
+			if kind == "file" && !strings.Contains(plain, ":function:parentOnly") {
+				t.Fatal("ordinary worktree lost the parent definition")
+			}
+			if kind == "gitlink" {
+				var h sem.SnapshotHeader
+				if err := json.NewDecoder(strings.NewReader(plain)).Decode(&h); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(h.Checkouts, []sem.Checkout{{Path: "dep", Kind: "submodule", Skipped: "disabled"}}) {
+					t.Fatalf("unexpected staged gitlink disposition: %+v", h.Checkouts)
+				}
+			}
+			const overlap = "overlaps a tracked"
+			refuseCheckout(t, repo, overlap, "snapshot", "--worktree", "--nested-repo", "dep")
+			refuseCheckout(t, repo, overlap, "impact", "--symbol", "newOnly", "--submodules", "--nested-repo", "dep")
+			git(t, repo, "config", "--local", "graph.nestedRepo", "dep")
+			refuseCheckout(t, repo, overlap, "snapshot", "--worktree")
+			refuseCheckout(t, repo, overlap, "neighbors", "--symbol", "newOnly", "--direction", "in")
+			// A committed parent view still sees no tracked dep.
+			head := runGraph(t, repo, "snapshot")
+			if !strings.Contains(head, newer) || !strings.Contains(head, ":function:newOnly") {
+				t.Fatal("staged path changed the committed selection")
+			}
+		})
+	}
+}
+
+func TestCheckoutIndexOwnership(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "")
+	root := t.TempDir()
+	git(t, root, "init", "-q")
+	commitCheckoutFile(t, root, "main.ts", "export function rootFunction() {}\n")
+	git(t, root, "init", "-q", "sdk/lib")
+	child := commitCheckoutFile(t, filepath.Join(root, "sdk/lib"), "lib.ts", "export function target() {}\n")
+	write(t, root, "sdk/lib2/local.ts", "export function local() {}\n")
+	git(t, root, "add", "sdk/lib2/local.ts")
+	args := []string{"snapshot", "--worktree", "--nested-repo", "sdk/lib"}
+	if data := runGraph(t, root, args...); !strings.Contains(data, ":function:target") || !strings.Contains(data, ":function:local") {
+		t.Fatal("a sibling with a shared prefix changed the selection")
+	}
+	// A folded ancestor occupies the named path, even if the worktree
+	// still has the child directory. Do not fall back on an unreadable index.
+	git(t, root, "update-index", "--add", "--cacheinfo", "160000,"+child+",SDK")
+	refuseCheckout(t, root, "overlaps a tracked", args...)
+	write(t, root, ".git/index", "broken index\n")
+	refuseCheckout(t, root, "list Git index paths", args...)
+}
+
+// An outer Git repository is optional for a worktree assembled from
+// independent clones. Only the selected child commits supply their sources.
+func TestCheckoutNamedWorkspace(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "")
+	for _, layout := range []string{"ordinary", "separate"} {
+		t.Run(layout, func(t *testing.T) {
+			root := t.TempDir()
+			child := func(name, path, src string) string {
+				t.Helper()
+				dir := filepath.Join(root, name)
+				args := []string{"init", "-q"}
+				if layout == "separate" {
+					args = append(args, "--separate-git-dir", filepath.Join(root, name+"-storage"))
+				}
+				git(t, root, append(args, dir)...)
+				return commitCheckoutFile(t, dir, path, src)
+			}
+			consumer := child("consumer", "app.ts", "import { answer } from '../library/lib'\nexport function caller() { return answer() }\n")
+			library := child("library", "lib.ts", "export function answer() { return 42 }\n")
+			write(t, root, "library/lib.ts", "export function dirtyLibrary() {}\n")
+			write(t, root, "parent.ts", "export function parentControl() {}\n")
+			if !strings.Contains(runGraph(t, root, "snapshot", "--worktree"), ":function:dirtyLibrary") {
+				t.Fatal("ordinary filesystem fallback changed")
+			}
+			flags := []string{"--nested-repo", "library", "--nested-repo", "consumer"}
+			data := runGraph(t, root, append([]string{"snapshot", "--worktree"}, flags...)...)
+			var h sem.SnapshotHeader
+			if err := json.NewDecoder(strings.NewReader(data)).Decode(&h); err != nil {
+				t.Fatal(err)
+			}
+			want := []sem.Checkout{
+				{Path: "consumer", Kind: "nested_repository", Commit: consumer},
+				{Path: "library", Kind: "nested_repository", Commit: library},
+			}
+			if h.Commit != "" || h.Tree != "" || !slices.Equal(h.Checkouts, want) {
+				t.Fatalf("unexpected parent %q/%q or child commits %+v", h.Commit, h.Tree, h.Checkouts)
+			}
+			if !strings.Contains(data, ":function:parentControl") || !strings.Contains(data, ":library/lib.ts:function:answer") || strings.Contains(data, "dirtyLibrary") {
+				t.Fatal("workspace source set does not match the selected commits")
+			}
+			query := runGraph(t, root, append([]string{"query", "--query", "answer", "--format", "json"}, flags...)...)
+			if !strings.Contains(query, "return 42") || strings.Contains(query, "dirtyLibrary") {
+				t.Fatal("query did not read the selected library commit")
+			}
+			var neighbors neighborResponse
+			text := runGraph(t, root, append([]string{"neighbors", "--symbol", "answer", "--direction", "in", "--format", "json"}, flags...)...)
+			if err := json.Unmarshal([]byte(text), &neighbors); err != nil {
+				t.Fatal(err)
+			}
+			if len(neighbors.Matches) != 1 || neighbors.Matches[0].Symbol.FilePath != "library/lib.ts" || len(neighbors.Matches[0].Incoming) != 1 {
+				t.Fatal("missing cross-checkout incoming call")
+			}
+			edge := neighbors.Matches[0].Incoming[0]
+			if edge.Resolution != "import_resolved" || edge.Endpoint.Name != "caller" || edge.CallSite == nil ||
+				edge.CallSite.FilePath != "consumer/app.ts" || edge.CallSite.Line != 2 {
+				t.Fatalf("unexpected incoming call: %+v", edge)
+			}
+			var impact impactResponse
+			text = runGraph(t, root, append([]string{"impact", "--symbol", "answer", "--format", "json"}, flags...)...)
+			if err := json.Unmarshal([]byte(text), &impact); err != nil {
+				t.Fatal(err)
+			}
+			if impact.Focus == nil || impact.Focus.ID != neighbors.Matches[0].Symbol.ID || len(impact.Callers.Entries) != 1 ||
+				impact.Callers.Entries[0].Endpoint.ID != edge.Endpoint.ID || !reflect.DeepEqual(impact.Callers.Entries[0].CallSite, edge.CallSite) {
+				t.Fatal("impact disagrees with the selected incoming call")
+			}
+			refuseCheckout(t, root, "worktree view", "snapshot", "--nested-repo", "consumer")
+			one := runGraph(t, root, "snapshot", "--worktree", "--nested-repo", "consumer")
+			if strings.Contains(one, "library/lib.ts") || strings.Contains(one, "dirtyLibrary") {
+				t.Fatal("unselected child entered an explicit workspace view")
+			}
+			if _, err := os.Lstat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
+				t.Fatal("workspace acquired parent metadata")
+			}
+		})
+	}
+}
+
+func TestCheckoutWorkspaceBoundaries(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "")
+	root := t.TempDir()
+	outside := t.TempDir()
+	git(t, outside, "init", "-q")
+	commitCheckoutFile(t, outside, "blocked.ts", "export function blocked() {}\n")
+	write(t, root, "redirect/.git", "gitdir: "+filepath.ToSlash(filepath.Join(outside, ".git"))+"\n")
+	refuseCheckout(t, root, "not a safe local checkout", "snapshot", "--worktree", "--nested-repo", "redirect")
+	refuseCheckout(t, root, "Git worktree root", "snapshot", "--worktree", "--submodules", "--nested-repo", "redirect")
+	git(t, root, "init", "-q", "other")
+	commitCheckoutFile(t, filepath.Join(root, "other"), "other.ts", "export function other() {}\n")
+	write(t, root, "alias/.git", "gitdir: ../other/.git\n")
+	refuseCheckout(t, root, "not a safe local checkout", "snapshot", "--worktree", "--nested-repo", "alias")
+	// A subdirectory of an existing worktree is not an independent workspace.
+	git(t, outside, "init", "-q", "inner/child")
+	commitCheckoutFile(t, filepath.Join(outside, "inner/child"), "lib.ts", "export function inChild() {}\n")
+	refuseCheckout(t, filepath.Join(outside, "inner"), "Git worktree root", "snapshot", "--worktree", "--nested-repo", "child")
+}

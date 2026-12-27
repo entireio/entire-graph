@@ -509,7 +509,7 @@ Stream and record formats are specified in
 
 ### Include local checkouts
 
-By default Graph skips submodules and nested repositories. Run
+In a Git repository, Graph skips submodules and nested clones by default. Run
 `entire graph health --repo . --json` to see the paths and reasons. Both
 committed and worktree snapshots list disabled submodules in the header.
 A committed snapshot uses the parent tree for this list. A worktree snapshot
@@ -533,7 +533,21 @@ entire graph impact --repo . --head --symbol load --submodules --nested-repo com
 - `--nested-repo <path>` reads a named local checkout at its own committed
   HEAD. Use a clean slash-separated path relative to the parent repository
   root. Missing names, symlink traversal and overlaps with tracked paths,
-  submodules or other selected roots are errors.
+  submodules or other selected roots are errors. Worktree views also check
+  the parent index. Staging a file under a named root or staging the root
+  as a gitlink blocks that selection until the overlap is removed.
+
+In a plain directory with sibling clones, use a worktree view and name
+each clone you want to include.
+
+```sh
+entire graph snapshot --repo . --worktree --nested-repo consumer --nested-repo library
+```
+
+Graph reads ordinary workspace files and the named commits, skips other
+clones, and leaves the parent commit and tree empty. Without a selection,
+the ordinary filesystem walk still reads live files in these directories.
+A plain workspace has no parent Git configuration or submodule pins.
 
 Child reads always use those commits, including when the parent uses
 `--worktree`. The selection is one level deep. Child paths are prefixed with
