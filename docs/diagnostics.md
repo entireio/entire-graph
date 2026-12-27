@@ -67,6 +67,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `W_MERGED_BRANCH_FALLBACK` | `snapshot` | The head was already merged into the base, so it was compared with its merge base against the merge's first parent. |
 | `W_MERGE_BASE_COMPARISON` | `snapshot` | `A...B` or `--merge-base` compared the head with the merge base, not the base's tip. |
 | `W_MOVE_AMBIGUOUS` | `snapshot` | A moved entity had several equally similar destinations, so it is reported as a removal and an addition. |
+| `W_M_LANGUAGE_FALLBACK` | `snapshot` | The companion could not decide the language of `.m` files for the repository, so each was routed by its path and content alone. |
 | `W_NEWER_SCHEMA_MINOR` | `snapshot` | The artifact was written with a newer schema minor; fields this build does not know were ignored. |
 | `W_PATH_FILTER_NO_MATCH` | `snapshot` | A `diff` path filter matched no changed file the graph indexes. |
 | `W_QUOTED_SOURCE_REWRITTEN` | `file` | Quoted source from the file was rewritten for display (credentials masked, control characters neutralised); read the file before using it as an edit anchor. |

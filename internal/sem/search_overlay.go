@@ -30,6 +30,8 @@ var errInvalidOverlay = errors.New("worktree inputs cannot reuse committed parse
 // capped evidence to reconstruct a producer. Replay all producers through
 // the normal ordered, spillable reducers instead.
 type bodyOverlay struct {
+	// The companion's verdict for each .m file of this run.
+	mVerdicts     map[string]mVerdict
 	proof         *verifiedWorktree
 	engine        string
 	head          sourceContext
@@ -212,6 +214,11 @@ func (o *bodyOverlay) reuse(r *providerFileResult, file FileRecord, content stri
 	}
 	cached, ok := o.files[r.path]
 	if !ok || cached.Blob != file.Blob || cached.ID != file.ID {
+		return false
+	}
+	// An unchanged .m file whose repository or folder now decides another
+	// language is read again.
+	if v, ok := o.mVerdicts[r.path]; ok && v.decided() && v.Language != cached.Language {
 		return false
 	}
 	r.file, r.language, r.parsed, r.reused = &cached, cached.Language, true, true

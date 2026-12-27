@@ -574,3 +574,79 @@ func indexEntryPaths(entries []IndexEntry) []string {
 	}
 	return paths
 }
+
+// TestMVerdictKeysChangeOnlyWhereTheVerdictFlips covers the language of .m
+// files decided for the repository, then a folder, then the file. One header
+// added to a folder of a MATLAB-only repository changes the key of exactly
+// the .m files whose verdict flips; every other key, and every key of a file
+// that is not .m, stays byte-identical to the key without any verdict.
+func TestMVerdictKeysChangeOnlyWhereTheVerdictFlips(t *testing.T) {
+	engine, err := rustEnginePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	function := "function y = f(x)\ny = x;\nend\n"
+	before := map[string]string{
+		"+pkg/f.m":   function,
+		"a/g.m":      function,
+		"b/h.m":      function,
+		"lib/util.c": "int x;\n",
+		"README.md":  "notes\n",
+	}
+	after := maps.Clone(before)
+	after["a/x.h"] = "int y;\n"
+	decide := func(files map[string]string) map[string]mVerdict {
+		paths := slices.Sorted(maps.Keys(files))
+		read := func(p string) (string, bool) { s, ok := files[p]; return s, ok }
+		v, err := mFileVerdicts(t.Context(), engine, paths, read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	keys := func(files map[string]string, verdicts map[string]mVerdict) map[string]string {
+		c := &indexExtraction{entry: cacheEntry{relative: "ns"}, mVerdicts: verdicts}
+		out := map[string]string{}
+		for p, source := range files {
+			language := "Objective-C"
+			if !isMPath(p) {
+				language = "other"
+			}
+			if v, ok := verdicts[p]; ok && v.decided() {
+				language = v.Language
+			}
+			out[p] = c.inputKey(providerFileResult{path: p, language: language, source: source}, "rev")
+		}
+		return out
+	}
+	vBefore, vAfter := decide(before), decide(after)
+	for p, v := range vBefore {
+		if v != (mVerdict{"MATLAB", "repo"}) {
+			t.Fatalf("%s before: %+v", p, v)
+		}
+	}
+	want := map[string]mVerdict{
+		"+pkg/f.m": {"MATLAB", "folder"},
+		"a/g.m":    {"Objective-C", "folder"},
+		// `+pkg` and `a` tie: Objective-C.
+		"b/h.m": {"Objective-C", "folder"},
+	}
+	if !maps.Equal(vAfter, want) {
+		t.Fatalf("after: %+v", vAfter)
+	}
+	kBefore, kAfter := keys(before, vBefore), keys(after, vAfter)
+	plain := keys(before, nil)
+	for p := range before {
+		flipped := vBefore[p] != vAfter[p]
+		if changed := kBefore[p] != kAfter[p]; changed != flipped {
+			t.Errorf("%s: key changed %v, verdict flipped %v", p, changed, flipped)
+		}
+		if !isMPath(p) && kBefore[p] != plain[p] {
+			t.Errorf("%s: a file that is not .m has another key", p)
+		}
+	}
+	// A companion that cannot answer is an error the provider reports.
+	if _, err := mFileVerdicts(t.Context(), filepath.Join(t.TempDir(), "missing"), slices.Sorted(maps.Keys(before)), func(string) (string, bool) { return "", false }); err == nil {
+		t.Fatal("a missing companion gave verdicts")
+	}
+}

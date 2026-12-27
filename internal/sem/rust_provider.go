@@ -39,6 +39,9 @@ type rustSource struct {
 	Size           int             `json:"size"`
 	Skip           bool            `json:"skip"`
 	Cached         *int            `json:"cached,omitempty"`
+	// Decided marks a .m file whose language the repository or folder
+	// decided: the companion applies no content rule to it.
+	Decided bool `json:"decided,omitempty"`
 }
 
 func (p *rustProvider) close() {
@@ -120,6 +123,10 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		func(r providerFileResult) error {
 			src := rustSource{Path: rustWirePath(r.path), Size: len(r.source), Skip: !r.parsed}
 			if r.file != nil {
+				if v, ok := sc.mVerdicts[r.path]; ok && v.decided() {
+					r.language = v.Language
+					src.Decided = true
+				}
 				src.ID, src.Language = rustWirePath(r.file.ID), r.language
 				p.count++
 			}

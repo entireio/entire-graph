@@ -1323,6 +1323,9 @@ type sourceContext struct {
 	ignores  ignoreMatcher
 	close    func() error
 	warnings []ProviderWarning
+	// The companion's language for each .m file (m_verdict.go); nil when
+	// the listing holds none or the companion could not decide.
+	mVerdicts map[string]mVerdict
 	// repoIgnored reports what the REPOSITORY's own ignore files removed from the
 	// listing Git produced, or nil when they removed nothing.
 	repoIgnored *RepoIgnoreReport
@@ -1835,6 +1838,27 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			sc.extraction = options.extraction
 			if loaded == nil {
 				sc.extraction.start()
+			}
+		}
+		// The language of .m files, decided once for the whole listing
+		// before any is keyed or read.
+		if verdicts, verr := mFileVerdicts(ctx, engine, sc.paths, sc.read); verr != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			sc.warnings = append(sc.warnings, ProviderWarning{
+				Code:                 mLanguageFallbackCode,
+				Severity:             "warning",
+				EffectOnCompleteness: "the companion could not decide the language of .m files for the repository; each .m file is routed by its path and content alone",
+				Detail:               verr.Error(),
+			})
+		} else {
+			sc.mVerdicts = verdicts
+			if sc.extraction != nil {
+				sc.extraction.mVerdicts = verdicts
+			}
+			if sc.overlay != nil {
+				sc.overlay.mVerdicts = verdicts
 			}
 		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)

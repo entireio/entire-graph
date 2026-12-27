@@ -1,0 +1,122 @@
+package sem
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"path"
+	"strings"
+
+	"github.com/entireio/entire-graph/internal/gitutil"
+)
+
+// mVerdict is the language the companion decided for a .m file, MATLAB or
+// Objective-C, and the tier that decided it: "repo" or "repo-content" for
+// the whole repository, "folder" for its folder, "file" for its own content.
+// The rules live once, in the companion (inventory/m_verdict.rs).
+type mVerdict struct {
+	Language string `json:"language"`
+	Tier     string `json:"tier"`
+}
+
+// decided reports whether the repository or folder decided the language;
+// only a file-tier verdict leaves it to the file's content.
+func (v mVerdict) decided() bool { return v.Tier != "file" }
+
+// mLanguageFallbackCode reports that the companion could not decide .m
+// languages for the repository, so every .m file was routed by its path and
+// content alone, as before repository-level detection.
+const mLanguageFallbackCode = "W_M_LANGUAGE_FALLBACK"
+
+func isMPath(p string) bool { return strings.EqualFold(path.Ext(p), ".m") }
+
+// mFileVerdicts asks the companion once, with the whole listing, for the
+// language of every .m file. The companion names the .m files whose content
+// it needs (a repository without listing evidence, or a folder with evidence
+// for both); only those are read. No .m file in the listing: no call.
+func mFileVerdicts(ctx context.Context, engine string, paths []string, read contentReader) (map[string]mVerdict, error) {
+	wire := make([]string, 0, len(paths))
+	back := make(map[string]string, len(paths))
+	ms := 0
+	for _, p := range paths {
+		w := rustWirePath(p)
+		wire = append(wire, w)
+		back[w] = p
+		if isMPath(p) {
+			ms++
+		}
+	}
+	if ms == 0 {
+		return nil, nil
+	}
+	cmd := exec.CommandContext(ctx, engine, "--m-verdict-v1")
+	gitutil.HideConsoleWindow(cmd)
+	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	verdicts, err := exchangeMVerdicts(in, json.NewDecoder(out), wire, back, read)
+	in.Close()
+	if waitErr := cmd.Wait(); err == nil && waitErr != nil {
+		err = waitErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range paths {
+		if _, ok := verdicts[p]; isMPath(p) && !ok {
+			return nil, fmt.Errorf("no verdict for %s", p)
+		}
+	}
+	return verdicts, nil
+}
+
+func exchangeMVerdicts(in interface{ Write([]byte) (int, error) }, dec *json.Decoder, wire []string, back map[string]string, read contentReader) (map[string]mVerdict, error) {
+	enc := json.NewEncoder(in)
+	if err := enc.Encode(map[string]any{"paths": wire}); err != nil {
+		return nil, err
+	}
+	var need struct {
+		Need []string `json:"need"`
+	}
+	if err := dec.Decode(&need); err != nil {
+		return nil, fmt.Errorf("companion offers no .m verdict: %w", err)
+	}
+	contents := make(map[string]string, len(need.Need))
+	for _, w := range need.Need {
+		p, ok := back[w]
+		if !ok {
+			return nil, fmt.Errorf("companion asked for an unlisted path %q", w)
+		}
+		if text, ok := read(p); ok {
+			contents[w] = text
+		}
+	}
+	if err := enc.Encode(map[string]any{"contents": contents}); err != nil {
+		return nil, err
+	}
+	var reply struct {
+		Verdicts map[string]mVerdict `json:"verdicts"`
+	}
+	if err := dec.Decode(&reply); err != nil {
+		return nil, err
+	}
+	verdicts := make(map[string]mVerdict, len(reply.Verdicts))
+	for w, v := range reply.Verdicts {
+		p, ok := back[w]
+		if !ok {
+			return nil, fmt.Errorf("companion decided an unlisted path %q", w)
+		}
+		verdicts[p] = v
+	}
+	return verdicts, nil
+}
