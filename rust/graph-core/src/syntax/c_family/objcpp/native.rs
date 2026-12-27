@@ -152,13 +152,34 @@ impl Names {
         {
             return;
         }
-        // Only a using-declaration introduces a single name. A directive
-        // such as using namespace A::B does not declare B.
         let parts = n.all_children();
-        if parts
-            .iter()
-            .any(|c| matches!(c.ty(), b"namespace" | b"enum"))
-        {
+        if parts.iter().any(|c| c.ty() == b"enum") {
+            return;
+        }
+        if parts.iter().any(|c| c.ty() == b"namespace") {
+            // Resolve the namespace (including aliases) now, not a fixed
+            // list of its names. An unknown namespace can hide outer calls.
+            let owner = parts.into_iter().find_map(|id| {
+                let path = match id.ty() {
+                    b"identifier" => text(id, src).to_owned(),
+                    b"qualified_identifier" => {
+                        let (name, prefix) = qualified_name(id, src)?;
+                        format!("{prefix}::{}", text(name, src))
+                    }
+                    _ => return None,
+                };
+                let owner = self.owner(scope, &path, facts);
+                self.scopes.contains(&owner).then_some(owner)
+            });
+            facts
+                .directives
+                .entry(scope.into())
+                .or_default()
+                .push(UsingDirective {
+                    owner,
+                    start: n.end(),
+                    block_end,
+                });
             return;
         }
         let Some((id, path)) = parts
@@ -413,10 +434,10 @@ pub(crate) fn enclosing_scopes(scope: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-// In a namespace the C++ grammar can parse `int (*cb)() = f;` as
+// The C++ grammar can parse `int (*cb)() = f;` as
 // nested calls. Only accept a primitive type, a single pointer or
 // reference to an identifier and an empty parameter list.
-fn namespace_callback(statement: Node) -> Option<(Node, usize)> {
+fn callback_declaration(statement: Node) -> Option<(Node, usize)> {
     if statement.has_error() {
         return None;
     }
@@ -930,10 +951,20 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 // Parameters inside a prototype are local to that declaration.
                 end = n.end();
             }
-            b"expression_statement" if global => {
-                if let Some((id, start)) = namespace_callback(n) {
-                    facts.bind_namespace_value(&scope, text(id, src).into(), start, None);
-                    initializer = true;
+            b"expression_statement" => {
+                if let Some((id, start)) = callback_declaration(n) {
+                    let name = text(id, src).into();
+                    if global {
+                        facts.bind_namespace_value(&scope, name, start, None);
+                        initializer = true;
+                    } else {
+                        names.values.push(Binding {
+                            name,
+                            ty: None,
+                            visible: start..end,
+                            scope: BindingScope::Local,
+                        });
+                    }
                 }
             }
             b"field_declaration" => {

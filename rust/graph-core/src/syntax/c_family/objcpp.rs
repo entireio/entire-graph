@@ -31,6 +31,9 @@ pub(crate) struct Facts {
     // A using-declaration introduces the name here, but the definition
     // and any matching prototype still belong to the imported scope.
     pub imports: HashMap<String, Vec<UsingDeclaration>>,
+    // Unlike a using-declaration, a directive nominates a namespace. Its
+    // visible members are determined at each use, including after reopening.
+    pub directives: HashMap<String, Vec<UsingDirective>>,
     // An unnamed namespace is implicitly imported by its parent, but
     // declarations in the parent still take priority in qualified lookup.
     anonymous: HashMap<String, String>,
@@ -45,6 +48,13 @@ pub(crate) struct UsingDeclaration {
     pub scope: String,
     pub owner: String,
     pub start: usize,
+}
+
+#[derive(Debug)]
+pub(crate) struct UsingDirective {
+    pub owner: Option<String>,
+    pub start: usize,
+    pub block_end: Option<usize>,
 }
 
 #[derive(Debug)]

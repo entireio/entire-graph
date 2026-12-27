@@ -1306,6 +1306,202 @@ namespace N {
 }
 
 #[test]
+fn using_directives_bind_at_the_call_and_survive_reopening() {
+    let src = r#"int pulse() { return 0; }
+namespace M {
+    namespace N { int pulse() { return 1; } }
+    int before() { return pulse(); }
+    using namespace N;
+    int run() { return pulse(); }
+    int outer() { return ::pulse(); }
+}
+namespace M { int again() { return pulse(); } }
+int qualified() { return M::pulse(); }
+int outside() { return pulse(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "again -> pulse:3",
+            "before -> pulse:1",
+            "outer -> pulse:1",
+            "outside -> pulse:1",
+            "qualified -> pulse:3",
+            "run -> pulse:3"
+        ]
+    );
+}
+
+#[test]
+fn using_directives_respect_block_lifetimes_and_nearer_declarations() {
+    let src = r#"int pulse() { return 0; }
+namespace M {
+    namespace N { int pulse() { return 1; } }
+    namespace Alias = N;
+    int block() { using namespace Alias; return pulse(); }
+    int later() { return pulse(); }
+    namespace Child {
+        using namespace ::M /* qualifier */ :: N;
+        int imported() { return pulse(); }
+        int pulse() { return 2; }
+        int nearer() { return pulse(); }
+        int direct() { return Child::pulse(); }
+    }
+    int sibling() { return pulse(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "block -> pulse:3",
+            "direct -> pulse:10",
+            "imported -> pulse:3",
+            "later -> pulse:1",
+            "nearer -> pulse:10",
+            "sibling -> pulse:1"
+        ]
+    );
+}
+
+#[test]
+fn using_directives_do_not_choose_between_competing_namespaces() {
+    let src = r#"int pulse(int) { return 0; }
+namespace M {
+    namespace A { int pulse(int) { return 1; } }
+    namespace B { int pulse(double) { return 2; } }
+    using namespace A;
+    int unique() { return pulse(1); }
+    using namespace B;
+    int overloaded() { return pulse(1); }
+    int direct() { return A::pulse(1); }
+    int outer() { return ::pulse(1); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["direct -> pulse:3", "outer -> pulse:1", "unique -> pulse:3"]
+    );
+}
+
+#[test]
+fn using_directives_reaching_the_same_namespace_share_one_target() {
+    let src = r#"int pulse() { return 0; }
+namespace M {
+    namespace Lib { int pulse() { return 1; } }
+    namespace Left { using namespace Lib; }
+    namespace Right { using namespace Lib; }
+    using namespace Left;
+    using namespace Right;
+    int same() { return pulse(); }
+    int path() { return Left::pulse(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["path -> pulse:3", "same -> pulse:3"]
+    );
+}
+
+#[test]
+fn using_declarations_and_cyclic_directives_share_one_function() {
+    let src = r#"int pulse() { return 0; }
+namespace M {
+    namespace N { int pulse() { return 1; } }
+    namespace Indirect { using namespace N; }
+    namespace N { using namespace Indirect; }
+    using namespace Indirect;
+    using N::pulse;
+    int same() { return pulse(); }
+    int through() { return Indirect::pulse(); }
+    int direct() { return M::pulse(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["direct -> pulse:3", "same -> pulse:3", "through -> pulse:3"]
+    );
+}
+
+#[test]
+fn qualified_calls_prefer_direct_members_of_the_named_namespace() {
+    let src = r#"int pulse(int) { return 0; }
+namespace M {
+    namespace N { int pulse(double) { return 1; } }
+    using namespace N;
+    int pulse(int) { return 2; }
+    int competing() { return pulse(1); }
+    int direct() { return M::pulse(1); }
+    int outer() { return ::pulse(1); }
+}
+"#;
+    // Only the unqualified call would require overload resolution.
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["direct -> pulse:5", "outer -> pulse:1"]
+    );
+}
+
+#[test]
+fn block_directives_and_local_callbacks_end_with_their_block() {
+    let src = r#"int pulse() { return 0; }
+namespace M {
+    namespace N { int pulse() { return 1; } }
+    int go() { { using namespace N; return pulse(); } }
+    int after() { { using namespace N; } return pulse(); }
+    using namespace N;
+    int shadow() { int (*pulse)() = &::pulse; return pulse(); }
+    struct Holder {
+        int pulse() { return 2; }
+        int nearest() { return pulse(); }
+    };
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "Holder.nearest -> Holder.pulse:9",
+            "after -> pulse:1",
+            "go -> pulse:3"
+        ]
+    );
+}
+
+#[test]
+fn unknown_using_directives_block_only_dependent_lookup() {
+    let src = r#"#include "Header.h"
+int pulse() { return 0; }
+namespace M {
+    using namespace N;
+    int unknown() { return pulse(); }
+    int explicitGlobal() { return ::pulse(); }
+}
+int outside() { return pulse(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["explicitGlobal -> pulse:2", "outside -> pulse:2"]
+    );
+}
+
+#[test]
+fn using_directives_see_only_members_declared_by_the_call() {
+    let src = r#"int pulse() { return 0; }
+namespace M {
+    namespace N { int other() { return 1; } }
+    using namespace N;
+    int missing() { return pulse(); }
+    namespace N { int pulse() { return 2; } }
+    int added() { return pulse(); }
+    int keep() { return other(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["added -> pulse:6", "keep -> other:3", "missing -> pulse:1"]
+    );
+}
+
+#[test]
 fn using_declarations_bind_from_their_declaration_in_the_importing_scope() {
     let src = r#"int pulse() { return 1; }
 namespace N { int pulse() { return 2; } }

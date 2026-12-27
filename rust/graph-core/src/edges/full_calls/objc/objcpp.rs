@@ -3,11 +3,25 @@
 use super::*;
 use crate::syntax::c_family::objcpp::{enclosing_scopes, Call, Facts as NativeFacts};
 
-enum Lookup {
+enum Lookup<'a> {
     Missing,
     Later,
-    Type,
-    Callable,
+    Blocked,
+    // A using-declaration and a directive can reach the same function.
+    Callable(&'a str),
+}
+
+// For a bare name, a using-directive contributes at the nearest namespace
+// enclosing both the directive and its target. A nearer declaration wins.
+fn common_namespace<'a>(scope: &'a str, target: &str) -> &'a str {
+    enclosing_scopes(scope)
+        .find(|&s| {
+            target == s
+                || target
+                    .strip_prefix(s)
+                    .is_some_and(|rest| rest.starts_with("::"))
+        })
+        .unwrap_or_default()
 }
 
 // Bare calls search the class and its bases before the enclosing
@@ -18,10 +32,12 @@ fn native_owner<'a>(
     start: &'a str,
     at: usize,
     qualified: bool,
-    lookup: impl Fn(&str) -> Lookup,
+    lookup: impl Fn(&'a str) -> Lookup<'a>,
 ) -> Option<&'a str> {
     let name = site.name.as_str();
     let mut later_competitor = false;
+    let mut deferred = HashMap::<_, Vec<_>>::new();
+    let mut nominated = HashSet::new();
     for enclosing in enclosing_scopes(start) {
         let mut current = enclosing;
         let mut remaining = facts.bases.len();
@@ -34,28 +50,61 @@ fn native_owner<'a>(
             {
                 return None;
             }
-            // Qualified lookup follows the implicit using-directive only
-            // on a miss. For bare names, competing declarations in the
-            // parent and its unnamed namespace are ambiguous.
             let mut found = None;
-            for candidate in facts.namespace_scopes(current) {
-                if facts.namespace_value(candidate, name, at).is_some() {
-                    return None;
-                }
-                match lookup(candidate) {
-                    Lookup::Missing => {}
-                    Lookup::Later => later_competitor |= !candidate.is_empty(),
-                    Lookup::Type => return None,
-                    Lookup::Callable if qualified => return Some(candidate),
-                    Lookup::Callable => {
-                        if found.replace(candidate).is_some() {
-                            return None;
+            let mut pending = deferred.remove(current).unwrap_or_default();
+            let mut next = Some(current);
+            while let Some(scope) = next {
+                for candidate in facts.namespace_scopes(scope) {
+                    if facts.namespace_value(candidate, name, at).is_some() {
+                        return None;
+                    }
+                    match lookup(candidate) {
+                        Lookup::Missing => {}
+                        Lookup::Later => later_competitor |= !candidate.is_empty(),
+                        Lookup::Blocked => return None,
+                        Lookup::Callable(origin) => {
+                            if found.is_some_and(|(_, other)| other != origin) {
+                                return None;
+                            }
+                            if found.is_none() || candidate == origin {
+                                found = Some((candidate, origin));
+                            }
+                            // Qualified lookup follows explicit and implicit
+                            // directives only on a miss in this namespace.
+                            if qualified {
+                                break;
+                            }
+                        }
+                    }
+                    for directive in facts.directives.get(candidate).into_iter().flatten() {
+                        if directive.start > at
+                            || directive
+                                .block_end
+                                .is_some_and(|end| qualified || at >= end)
+                        {
+                            continue;
+                        }
+                        let target = directive.owner.as_deref()?;
+                        // A namespace can be nominated repeatedly or in a cycle.
+                        if !nominated.insert(target) {
+                            continue;
+                        }
+                        let level = if qualified {
+                            current
+                        } else {
+                            common_namespace(current, target)
+                        };
+                        if level == current {
+                            pending.push(target);
+                        } else {
+                            deferred.entry(level).or_default().push(target);
                         }
                     }
                 }
+                next = pending.pop();
             }
-            if found.is_some() {
-                return found;
+            if let Some((candidate, _)) = found {
+                return Some(candidate);
             }
             if qualified {
                 return Some(current);
@@ -114,7 +163,8 @@ impl Calls<'_> {
         let mut at = site.at;
         let mut qualified = site.owner.is_some();
         let owner = loop {
-            let lookup = |candidate: &str| {
+            let mut declarations = imports.clone().filter(|i| i.start <= at);
+            let owner = native_owner(facts, site, start, at, qualified, |candidate| {
                 // A member body sees the complete class. In a namespace
                 // only a visible function can hide a same-scope type.
                 let class = facts.fields.contains_key(candidate);
@@ -125,33 +175,27 @@ impl Calls<'_> {
                     .map(|s| s.source_start_byte)
                     .chain(prototype(candidate).map(|p| p.start))
                     .min();
+                let mut imported = declarations.clone().filter(|i| i.scope == candidate);
+                if let Some(import) = imported.next() {
+                    // Do not choose among overloads from different scopes.
+                    if first.is_some_and(visible) || imported.any(|i| i.owner != import.owner) {
+                        return Lookup::Blocked;
+                    }
+                    return Lookup::Callable(&import.owner);
+                }
                 let ty = facts.types.get(candidate).and_then(|types| types.get(name));
                 match first {
-                    Some(pos) if visible(pos) => Lookup::Callable,
+                    Some(pos) if visible(pos) => Lookup::Callable(candidate),
                     // A class name is also injected into its own scope.
-                    _ if class && candidate.rsplit("::").next() == Some(name) => Lookup::Type,
-                    _ if ty.is_some_and(|&pos| visible(pos)) => Lookup::Type,
+                    _ if class && candidate.rsplit("::").next() == Some(name) => Lookup::Blocked,
+                    _ if ty.is_some_and(|&pos| visible(pos)) => Lookup::Blocked,
                     Some(_) => Lookup::Later,
                     None => Lookup::Missing,
                 }
-            };
-            let visible = imports.clone().filter(|i| i.start <= at);
-            let owner = native_owner(facts, site, start, at, qualified, |candidate| {
-                if visible.clone().any(|i| i.scope == candidate) {
-                    Lookup::Callable
-                } else {
-                    lookup(candidate)
-                }
             })?;
-            let mut imported = visible.filter(|i| i.scope == owner);
-            let Some(first) = imported.next() else {
+            let Some(first) = declarations.find(|i| i.scope == owner) else {
                 break owner;
             };
-            // Do not choose among overloads contributed by different scopes.
-            if matches!(lookup(owner), Lookup::Callable) || imported.any(|i| i.owner != first.owner)
-            {
-                return None;
-            }
             // Each hop is qualified and looks back to the point of import.
             start = &first.owner;
             at = first.start.checked_sub(1)?;
