@@ -45,8 +45,6 @@ pub(super) struct PackageFacts<'a> {
     pub factories: HashMap<FnKey, FactorySummary>,
     /// Pending cross-file factory mount sites recorded during Pass 3 and expanded in Pass 4.
     pub factory_mounts: Vec<PendingFactoryMount>,
-    /// Package function and method symbols keyed by `FnKey`.
-    pub fn_symbols: HashMap<FnKey, &'a Symbol>,
 }
 
 #[derive(Default)]
@@ -561,7 +559,6 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
         hidden_pkg_routers: HashSet::new(),
         factories: HashMap::new(),
         factory_mounts: Vec::new(),
-        fn_symbols: HashMap::new(),
     };
 
     // 1. Index handler symbols across all files in the package (including malformed
@@ -618,7 +615,9 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
     let mut var_names: HashSet<String> = HashSet::new();
     let mut pkg_router_raw: Vec<(usize, String, Node)> = Vec::new();
     let mut pkg_router_seen: HashMap<String, usize> = HashMap::new();
+    let mut zero_value_http_muxes: HashSet<String> = HashSet::new();
     let mut var_written: HashSet<String> = HashSet::new();
+    let mut var_assigned: HashSet<String> = HashSet::new();
     let mut field_candidates: Vec<(Option<String>, String, Option<&'static str>)> = Vec::new();
     let mut fn_return_router: HashMap<FnKey, usize> = HashMap::new();
 
@@ -705,6 +704,9 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                     if values.get(i).is_none() {
                                         *pkg_router_seen.entry(name.to_owned()).or_insert(0) += 1;
                                         facts.pkg_routers.insert(name.to_owned(), None);
+                                        if t == "http.ServeMux" {
+                                            zero_value_http_muxes.insert(name.to_owned());
+                                        }
                                     }
                                 } else if let Some(base) = type_base_name(t) {
                                     facts.pkg_var_types.insert(name.to_owned(), base.to_owned());
@@ -774,15 +776,6 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                         } else {
                             FnKey::method(recv_ty, name)
                         };
-                        let line = unsafe { ts_node_start_point(decl).row } as usize + 1;
-                        if let Some(sym) = pf.file.symbols.iter().find(|s| {
-                            s.name == name
-                                && s.start_line <= line
-                                && s.end_line >= line
-                                && matches!(s.kind.as_str(), "function" | "method")
-                        }) {
-                            facts.fn_symbols.insert(key.clone(), sym);
-                        }
                         if let Some(result) = decl.field(b"result") {
                             let rt = node_text(src, result).trim();
                             if let Some(base) = type_base_name(rt) {
@@ -1093,6 +1086,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                 && var_names.contains(name)
                             {
                                 var_written.insert(name.to_owned());
+                                var_assigned.insert(name.to_owned());
                             }
                         }
                     }
@@ -1143,6 +1137,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                                 && var_names.contains(id)
                                             {
                                                 var_written.insert(id.to_owned());
+                                                var_assigned.insert(id.to_owned());
                                             }
                                             let is_strip = rhs_nodes.get(i).is_some_and(|r| {
                                                 r.ty() == b"func_literal"
@@ -1196,6 +1191,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                             && var_names.contains(id)
                                         {
                                             var_written.insert(id.to_owned());
+                                            var_assigned.insert(id.to_owned());
                                         }
                                     }
                                 }
@@ -1259,8 +1255,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                             | "httptest.NewUnstartedServer"
                                     ) {
                                         if let Some(&target) = args.last() {
-                                            let ttext = node_text(src, target).trim();
-                                            if is_bare_ident(ttext) {
+                                            if let Some(ttext) = unwrap_addr_ident(target, src) {
                                                 facts
                                                     .served
                                                     .insert((fkey.clone(), ttext.to_owned()));
@@ -1386,8 +1381,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                         && fun_text.strip_suffix(".Group").is_none()
                                     {
                                         for arg in &args {
-                                            if arg.ty() == b"identifier" {
-                                                let aname = node_text(src, *arg);
+                                            if let Some(aname) = unwrap_addr_ident(*arg, src) {
                                                 if !fact_is_shadowed(&fact_scopes, aname)
                                                     && pkg_router_names.contains(aname)
                                                 {
@@ -1502,6 +1496,23 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
     for name in &router_dupes {
         facts.pkg_routers.insert(name.clone(), None);
     }
+    for name in zero_value_http_muxes {
+        if !router_dupes.contains(&name)
+            && !var_assigned.contains(&name)
+            && !facts.hidden_pkg_routers.contains(&name)
+        {
+            facts.pkg_routers.insert(
+                name.clone(),
+                Some(RouterState {
+                    framework: "http".into(),
+                    prefix: Some(String::new()),
+                    is_http: true,
+                    unplaced: !facts.served_pkg_routers.contains(&name),
+                    factory: None,
+                }),
+            );
+        }
+    }
     let mut pkg_router_parents: Vec<(String, String)> = Vec::new();
     for _ in 0..16 {
         let mut changed = false;
@@ -1590,6 +1601,22 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
     facts
 }
 
+/// Return the bare identifier name for `ident` or `&ident` (skipping parens).
+fn unwrap_addr_ident<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+    let cur = unwrap_parens(node);
+    if cur.ty() == b"identifier" {
+        return Some(node_text(src, cur));
+    }
+    if cur.ty() == b"unary_expression" {
+        let operand = unwrap_parens(cur.field(b"operand")?);
+        let op = src.get(cur.start()..cur.field(b"operand")?.start())?.trim();
+        if op == "&" && operand.ty() == b"identifier" {
+            return Some(node_text(src, operand));
+        }
+    }
+    None
+}
+
 fn mark_hidden_target_scoped(
     target: Node,
     src: &str,
@@ -1597,14 +1624,14 @@ fn mark_hidden_target_scoped(
     facts: &mut PackageFacts<'_>,
     fact_scopes: &[HashSet<&str>],
 ) {
-    match target.ty() {
-        b"identifier" => {
-            let name = node_text(src, target);
-            facts.hidden.insert((fkey.clone(), name.to_owned()));
-            if !fact_is_shadowed(fact_scopes, name) {
-                facts.hidden_pkg_routers.insert(name.to_owned());
-            }
+    if let Some(name) = unwrap_addr_ident(target, src) {
+        facts.hidden.insert((fkey.clone(), name.to_owned()));
+        if !fact_is_shadowed(fact_scopes, name) {
+            facts.hidden_pkg_routers.insert(name.to_owned());
         }
+        return;
+    }
+    match target.ty() {
         b"selector_expression" => {
             if let Some(field) = target.field(b"field") {
                 facts

@@ -1710,6 +1710,142 @@ func main() {
 		}
 	})
 
+	t.Run("multiple_init_functions_attribute_calls_to_own_decl", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "a.go", `package app
+
+import "net/http"
+
+func handlerA(w http.ResponseWriter, r *http.Request) {}
+
+func init() {
+	http.HandleFunc("/a", handlerA)
+}
+`)
+		writeFile(t, repo, "b.go", `package app
+
+import "net/http"
+
+func handlerB(w http.ResponseWriter, r *http.Request) {}
+
+func init() {
+	http.HandleFunc("/b", handlerB)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		symbols := snapshotSymbolsByID(snapshot)
+		var callA, callB string
+		for _, rel := range snapshot.Relations {
+			if rel.Type == "CALLS" && hasEvidenceKind(rel, "go_route_handler_call") {
+				switch lastSegment(rel.ToID) {
+				case "handlerA":
+					callA = symbols[rel.FromID].FilePath
+				case "handlerB":
+					callB = symbols[rel.FromID].FilePath
+				}
+			}
+		}
+		if callA != "a.go" || callB != "b.go" {
+			t.Fatalf("init CALLS attributed to wrong files: handlerA<-%q handlerB<-%q", callA, callB)
+		}
+	})
+
+	t.Run("pkg_zero_value_servemux_emits_route", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "mux.go", `package app
+
+import "net/http"
+
+var mux http.ServeMux
+var strippedMux http.ServeMux
+var nilMux *http.ServeMux
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import "net/http"
+
+func health(w http.ResponseWriter, r *http.Request) {}
+func hidden(w http.ResponseWriter, r *http.Request) {}
+func skipped(w http.ResponseWriter, r *http.Request) {}
+
+func register() {
+	mux.HandleFunc("/health", health)
+	http.ListenAndServe(":8080", &mux)
+	strippedMux.HandleFunc("/hidden", hidden)
+	http.Handle("/", http.StripPrefix("/a", &strippedMux))
+	nilMux.HandleFunc("/skipped", skipped)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, ok := findHandlesRoute(snapshot, "health", "/health")
+		if !ok {
+			t.Fatalf("missing /health from package zero-value http.ServeMux (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if slices.Contains(rel.WarningCodes, "ROUTE_PREFIX_UNRESOLVED") {
+			t.Fatalf("served zero-value mux /health should be placed, got: %#v", rel)
+		}
+		if hasAnyRoute(snapshot, "/hidden") {
+			t.Fatalf("StripPrefix on &strippedMux leaked /hidden (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/skipped") {
+			t.Fatalf("uninitialized pointer *http.ServeMux emitted /skipped (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("factory_conditional_subrouter_keeps_factory_prefix", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func pprof(w http.ResponseWriter, r *http.Request) {}
+
+func newSub(debug bool) *chi.Mux {
+	r := chi.NewRouter()
+	if debug {
+		d := chi.NewRouter()
+		d.Get("/pprof", pprof)
+		r.Mount("/debug", d)
+	}
+	return r
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/api", newSub(true))
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "pprof", "/api/debug/pprof"); !ok {
+			t.Fatalf("missing /api/debug/pprof from conditional factory subrouter (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/debug/pprof") {
+			t.Fatalf("conditional factory subrouter emitted unprefixed /debug/pprof (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
 	t.Run("reassigned_factory_router_drops_stale_routes", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "sub.go", `package app

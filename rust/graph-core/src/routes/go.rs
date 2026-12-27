@@ -1044,7 +1044,7 @@ func bad(
     }
 
     #[test]
-    fn multi_mount_factory_budget_emits_single_package_diagnostic() {
+    fn multi_mount_factory_budget_emits_caller_file_diagnostic() {
         // Case 1: Multiple mounts in the same caller file hitting MAX_FACTORY_EXPANSIONS
         // emit one file-scoped E_GO_ROUTE_BUDGET_EXCEEDED diagnostic on that caller.
         let mut factories = String::from(

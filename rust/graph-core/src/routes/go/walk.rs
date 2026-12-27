@@ -113,6 +113,7 @@ enum WalkStep {
     EnterVarInitClosure(Node, usize, FnKey),
     AfterDecl(Node),
     ExitScope,
+    ExitClosure,
 }
 
 fn resolve_receiver_node<'a>(
@@ -287,13 +288,16 @@ pub(super) fn resolve_package_with_budget(
         let mut wrapped_returned_names: HashSet<&str> = HashSet::new();
         let mut pending_closures: HashMap<usize, RouterState> = HashMap::new();
         let mut in_factory = false;
-        let mut fn_body_depth = 0usize;
+        let mut closure_depth = 0usize;
         let mut stack = vec![WalkStep::Enter(pf.root, 0usize)];
 
         while let Some(step) = stack.pop() {
             match step {
                 WalkStep::ExitScope => {
                     scopes.pop();
+                }
+                WalkStep::ExitClosure => {
+                    closure_depth = closure_depth.saturating_sub(1);
                 }
                 WalkStep::EnterVarInitClosure(closure, depth, key) => {
                     current_fn = key;
@@ -341,7 +345,7 @@ pub(super) fn resolve_package_with_budget(
                                     pidx,
                                     &pf.imports,
                                     &current_fn,
-                                    in_factory && scopes.scopes.len() <= fn_body_depth,
+                                    in_factory && closure_depth == 0,
                                     &returned_names,
                                     &wrapped_returned_names,
                                     &mut scopes,
@@ -364,7 +368,7 @@ pub(super) fn resolve_package_with_budget(
                                 pidx,
                                 &pf.imports,
                                 &current_fn,
-                                in_factory && scopes.scopes.len() <= fn_body_depth,
+                                in_factory && closure_depth == 0,
                                 &returned_names,
                                 &wrapped_returned_names,
                                 &mut scopes,
@@ -494,13 +498,20 @@ pub(super) fn resolve_package_with_budget(
                             } else {
                                 FnKey::method(recv_ty, fname)
                             };
-                            current_fn_sym_id = facts
-                                .fn_symbols
-                                .get(&current_fn)
+                            let decl_line = unsafe { ts_node_start_point(n).row } as usize + 1;
+                            current_fn_sym_id = f
+                                .symbols
+                                .iter()
+                                .filter(|s| {
+                                    s.name == fname
+                                        && s.start_line <= decl_line
+                                        && s.end_line >= decl_line
+                                        && matches!(s.kind.as_str(), "function" | "method")
+                                })
+                                .min_by_key(|s| s.end_line - s.start_line)
                                 .map(|s| s.id.clone())
                                 .unwrap_or_default();
                             in_factory = facts.factories.contains_key(&current_fn);
-                            fn_body_depth = scopes.scopes.len() + 1;
                             let (direct, wrapped) = n
                                 .field(b"body")
                                 .map(|b| returned_router_names(b, src))
@@ -519,6 +530,8 @@ pub(super) fn resolve_package_with_budget(
                             }
                         }
                     } else if n.ty() == b"func_literal" {
+                        closure_depth += 1;
+                        stack.push(WalkStep::ExitClosure);
                         if let Some(bound) = pending_closures.remove(&n.start()) {
                             if let Some(param) = n.field(b"parameters").and_then(|p| {
                                 p.children()
