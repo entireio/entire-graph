@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -10,14 +11,18 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
 func main() {
+	// A closed stdout or stderr pipe must reach the write error path.
+	signal.Ignore(syscall.SIGPIPE)
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -32,7 +37,10 @@ func (s *scope) set(value string) error {
 		return errors.New("specify only once")
 	}
 	value = strings.TrimPrefix(strings.TrimSuffix(value, "/"), "./")
-	if !fs.ValidPath(value) || strings.ContainsAny(value, "\\:") {
+	// Reject drive prefixes on every host, but allow colons in filenames.
+	drive := len(value) >= 2 && value[1] == ':' &&
+		('A' <= value[0] && value[0] <= 'Z' || 'a' <= value[0] && value[0] <= 'z')
+	if !fs.ValidPath(value) || strings.Contains(value, "\\") || drive {
 		return errors.New("expected a repository-relative file or directory using /")
 	}
 	s.path, s.files = value, make(map[string]bool)
@@ -82,7 +90,15 @@ func (r *rule) observe(record any) error {
 	return nil
 }
 
-func run(ctx context.Context, args []string, out, errOut io.Writer) int {
+func run(ctx context.Context, args []string, out, stderr io.Writer) (code int) {
+	// flag.PrintDefaults and Usage cannot return errors. Flush the shared
+	// diagnostic writer on every exit, including successful --help.
+	errOut := bufio.NewWriter(stderr)
+	defer func() {
+		if errOut.Flush() != nil {
+			code = 1
+		}
+	}()
 	flags := flag.NewFlagSet("graph-check", flag.ContinueOnError)
 	flags.SetOutput(errOut)
 	flags.Usage = func() {
@@ -131,10 +147,12 @@ func (r *rule) report(out, errOut io.Writer) int {
 			incomplete = true
 		}
 	}
+	truncated := false
 	for _, w := range r.summary.Warnings {
 		if w.Code == "W_FILE_LIMIT" {
 			fmt.Fprintln(errOut, "Incomplete: W_FILE_LIMIT")
-			incomplete = true
+			truncated = true
+			break
 		}
 	}
 	for _, pair := range slices.Sorted(maps.Keys(r.violations)) {
@@ -146,14 +164,22 @@ func (r *rule) report(out, errOut io.Writer) int {
 	if len(r.violations) > 0 {
 		return 5
 	}
-	if incomplete {
+	// A truncated inventory cannot establish that a scope is absent.
+	if truncated {
 		return 4
 	}
+	missing := false
 	for _, s := range []scope{r.from, r.forbidden} {
 		if len(s.files) == 0 {
 			fmt.Fprintf(errOut, "No indexed files at %q\n", s.path)
-			return 1
+			missing = true
 		}
+	}
+	if missing {
+		return 1
+	}
+	if incomplete {
+		return 4
 	}
 	return 0
 }

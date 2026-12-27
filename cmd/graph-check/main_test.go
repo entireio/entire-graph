@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -46,6 +47,9 @@ func TestCheckArguments(t *testing.T) {
 		{}, {"--from", "ui"}, {"--forbid-import", "storage"},
 		{"--from", "../ui", "--forbid-import", "storage"},
 		{"--from", "ui", "--forbid-import", "/storage"},
+		{"--from", "C:/ui", "--forbid-import", "storage"},
+		{"--from", "ui", "--forbid-import", "d:storage"},
+		{"--from", "ui", "--forbid-import", "C:\\storage"},
 		{"--from", "ui", "--from", "other", "--forbid-import", "storage"},
 		{"--repo", ".", "--repo", "other", "--from", "ui", "--forbid-import", "storage"},
 		{"--from", "ui", "--forbid-import", "storage", "extra"},
@@ -53,6 +57,16 @@ func TestCheckArguments(t *testing.T) {
 		var stderr bytes.Buffer
 		if code := run(t.Context(), args, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "Usage: graph-check") {
 			t.Errorf("%q: exit %d, stderr %q", args, code, stderr.String())
+		}
+	}
+}
+
+func TestCheckColonPaths(t *testing.T) {
+	// Use exact POSIX names without requiring the host filesystem to support them.
+	for _, path := range []string{"ui/panel:v2.ts", "storage/db:v2.ts", "data:v2/file.ts"} {
+		var s scope
+		if err := s.set(path); err != nil || !s.contains(path) {
+			t.Errorf("exact path %q: scope %q, error %v", path, s.path, err)
 		}
 	}
 }
@@ -71,17 +85,41 @@ func TestCheckRecordedEdges(t *testing.T) {
 		sem.FileRecord{ID: "target", Path: "storage/b.ts"},
 		sem.SymbolRecord{ID: "callee", FilePath: "storage/b.ts"},
 		sem.SymbolRecord{ID: "unindexed", FilePath: "storage/missing.ts"},
-		sem.RelationRecord{Type: "CALLS", FromID: "caller", ToID: "callee"},
-		sem.RelationRecord{Type: "IMPORTS", FromID: "source", ToID: "storage/b.ts"},
-		sem.RelationRecord{Type: "IMPORTS", FromID: "caller", ToID: "unindexed"},
 	} {
 		if err := r.observe(record); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code := r.report(io.Discard, io.Discard); code != 0 {
-		t.Fatalf("a call or unknown endpoint broke the rule: %d", code)
+	for _, tc := range []struct {
+		name, relation, from, to string
+		code                     int
+	}{
+		{"file to file", "IMPORTS", "source", "target", 5},
+		{"file to symbol", "IMPORTS", "source", "callee", 5},
+		{"symbol to file", "IMPORTS", "caller", "target", 5},
+		{"symbol to symbol", "IMPORTS", "caller", "callee", 5},
+		{"non-import", "CALLS", "caller", "callee", 0},
+		{"unknown source", "IMPORTS", "unknown", "target", 0},
+		{"path is not an ID", "IMPORTS", "source", "storage/b.ts", 0},
+		{"unindexed symbol", "IMPORTS", "caller", "unindexed", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clear(r.violations)
+			edge := sem.RelationRecord{Type: tc.relation, FromID: tc.from, ToID: tc.to}
+			if err := r.observe(edge); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			want := ""
+			if tc.code == 5 {
+				want = "\"ui/a.ts\" -> \"storage/b.ts\"\n"
+			}
+			if code := r.report(&out, io.Discard); code != tc.code || out.String() != want {
+				t.Fatalf("exit %d, stdout %q", code, out.String())
+			}
+		})
 	}
+	clear(r.violations)
 	for _, from := range []string{"caller", "source"} {
 		if err := r.observe(sem.RelationRecord{Type: "IMPORTS", FromID: from, ToID: "callee"}); err != nil {
 			t.Fatal(err)
@@ -89,7 +127,7 @@ func TestCheckRecordedEdges(t *testing.T) {
 	}
 	var out bytes.Buffer
 	if code := r.report(&out, io.Discard); code != 5 || out.String() != "\"ui/a.ts\" -> \"storage/b.ts\"\n" {
-		t.Fatalf("exit %d, stdout %q", code, out.String())
+		t.Fatalf("duplicate file pair: exit %d, stdout %q", code, out.String())
 	}
 }
 
@@ -120,5 +158,74 @@ func TestCheckCoverage(t *testing.T) {
 	var out bytes.Buffer
 	if code := r.report(&out, io.Discard); code != 5 || out.String() != "pair\n" {
 		t.Fatalf("known violation in truncated inventory: exit %d, stdout %q", code, out.String())
+	}
+}
+
+func TestCheckMissingScope(t *testing.T) {
+	for _, tc := range []struct{ present, missing string }{{"ui", "storage"}, {"storage", "ui"}} {
+		t.Run(tc.missing, func(t *testing.T) {
+			r := newRule()
+			if err := r.from.set("ui"); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.forbidden.set("storage"); err != nil {
+				t.Fatal(err)
+			}
+			path := tc.present + "/bad.ts"
+			if err := r.observe(sem.FileRecord{ID: "bad", Path: path}); err != nil {
+				t.Fatal(err)
+			}
+			r.summary.PartialFailures = []sem.PartialFailure{{Code: "E_PARSE_ERROR", FilePath: path, EffectScope: sem.EffectScopeFile}}
+			var stderr bytes.Buffer
+			want := "Incomplete: E_PARSE_ERROR \"" + path + "\"\nNo indexed files at \"" + tc.missing + "\"\n"
+			if code := r.report(io.Discard, &stderr); code != 1 || stderr.String() != want {
+				t.Fatalf("complete inventory: exit %d, stderr %q", code, stderr.String())
+			}
+			stderr.Reset()
+			r.summary.Warnings = []sem.ProviderWarning{{Code: "W_FILE_LIMIT"}}
+			if code := r.report(io.Discard, &stderr); code != 4 || !strings.Contains(stderr.String(), "W_FILE_LIMIT") || strings.Contains(stderr.String(), "No indexed files") {
+				t.Fatalf("truncated inventory: exit %d, stderr %q", code, stderr.String())
+			}
+		})
+	}
+}
+
+type failedWriter struct{}
+
+func (failedWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestCheckWriteErrors(t *testing.T) {
+	if code := run(t.Context(), []string{"--help"}, io.Discard, failedWriter{}); code != 1 {
+		t.Fatalf("unwritable help: exit %d", code)
+	}
+	args := []string{"--repo", "testdata/layers", "--from", "ui", "--forbid-import", "storage"}
+	if code := run(t.Context(), args, failedWriter{}, io.Discard); code != 1 {
+		t.Fatalf("unwritable report: exit %d", code)
+	}
+	t.Setenv("ENTIRE_GRAPH_MAX_FILES", "1")
+	if code := run(t.Context(), args, io.Discard, failedWriter{}); code != 1 {
+		t.Fatalf("unwritable incomplete diagnostic: exit %d", code)
+	}
+}
+
+// Only a real standard descriptor triggers Go's default SIGPIPE termination.
+func TestCheckClosedPipe(t *testing.T) {
+	if os.Getenv("GRAPH_CHECK_PIPE_CHILD") == "1" {
+		os.Args = []string{"graph-check", "--help"}
+		main()
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCheckClosedPipe$")
+	cmd.Env = append(os.Environ(), "GRAPH_CHECK_PIPE_CHILD=1")
+	cmd.Stderr = writer
+	if err := cmd.Run(); cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Fatalf("closed stderr: want exit 1, got %v", err)
 	}
 }
