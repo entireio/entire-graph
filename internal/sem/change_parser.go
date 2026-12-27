@@ -83,7 +83,7 @@ func (p *changeParser) parseIn(ctx context.Context, path, content string, verdic
 		}
 	}
 	requested, wire := spec.language, spec.language
-	if v, ok := verdicts[path]; ok && v.decided() {
+	if v, ok := verdicts[path]; ok {
 		requested, wire = v.Language, "="+v.Language
 	}
 	entities, language, status, err := pipe.request(path, wire, requested, content)

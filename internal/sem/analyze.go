@@ -216,7 +216,11 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			if ctx.Err() != nil {
 				return Result{}, ctx.Err()
 			}
-			baseM, headM = nil, nil
+			var paths []string
+			for _, f := range changed {
+				paths = append(paths, f.Path, f.OldPath)
+			}
+			baseM, headM = mFallbackVerdicts(paths), mFallbackVerdicts(paths)
 			policyWarnings = append(policyWarnings, mLanguageFallbackWarning(err))
 		}
 	}

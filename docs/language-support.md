@@ -1233,15 +1233,16 @@ and asset catalogs (`.xcodeproj`, `.xcworkspace`, `.pbxproj`, `.xcassets`),
 `.podspec`, `Podfile` and `.pch`; for MATLAB `.mat`, `.mlx`, `.slx`,
 `.mlapp` and `.m` files in `+package` or `@class` folders. A `.h` file, a
 `private` folder, `.fig` and `.prj` are neutral. Strong evidence for one
-language decides every `.m` file of the repository. Without any, the
-language the strict majority of the `.m` files' content names decides
-them all, and none naming one is Objective-C. Strong evidence for both, or
-a tie, sends each folder through the same two steps over its own files,
-then to its nearest decided parent; a folder nothing decides leaves each
-file to its content. A file whose content names a language always keeps
-it; one whose content names none takes the strict majority of its folder,
-then of the repository, then Objective-C. Under a MATLAB verdict a
-file whose content is decisively Objective-C is read as Objective-C. The
+language decides the repository. Content evidence has two strengths:
+strong evidence is what only one language writes (preprocessor lines,
+Objective-C directives, C comments, typed C declarations; MATLAB
+`function` and `classdef` lines, `%` comments, `...` continuations, blocks
+closed by `end`), weak evidence is what both can write. A file with strong
+evidence for one language only keeps it, whatever its repository or folder
+says. Every other file takes its scope: strong listing evidence of the
+repository, else of its folder or nearest parent, else the majority of
+strong files in its folder, then in the repository, else Objective-C. If
+the companion cannot decide, every `.m` file is Objective-C. The
 verdict comes from the whole listing, before any selection, and with the
 tier that decided it is part of a `.m` file's cache key.
 

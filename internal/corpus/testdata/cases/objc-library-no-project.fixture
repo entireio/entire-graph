@@ -28,6 +28,10 @@ file "Sources/Store.m" 120
 
 file "Sources/empty.m" 0
 
+file "Sources/frag.m" 23
+x = 1;
+y = compute(x);
+
 file "Sources/private/util.m" 61
 // shared helpers
 static int util(int x) {

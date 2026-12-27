@@ -589,7 +589,7 @@ func TestMVerdictKeysChangeOnlyWhereTheVerdictFlips(t *testing.T) {
 	function := "function y = f(x)\ny = x;\nend\n"
 	before := map[string]string{
 		"+pkg/f.m":   function,
-		"a/g.m":      function,
+		"a/g.m":      "X(red)\n",
 		"b/h.m":      function,
 		"lib/util.c": "int x;\n",
 		"README.md":  "notes\n",
@@ -613,7 +613,7 @@ func TestMVerdictKeysChangeOnlyWhereTheVerdictFlips(t *testing.T) {
 			if !isMPath(p) {
 				language = "other"
 			}
-			if v, ok := verdicts[p]; ok && v.decided() {
+			if v, ok := verdicts[p]; ok {
 				language = v.Language
 			}
 			out[p] = c.inputKey(providerFileResult{path: p, language: language, source: source}, "rev")
@@ -621,16 +621,15 @@ func TestMVerdictKeysChangeOnlyWhereTheVerdictFlips(t *testing.T) {
 		return out
 	}
 	vBefore, vAfter := decide(before), decide(after)
-	for p, v := range vBefore {
-		if v != (mVerdict{"MATLAB", "repo"}) {
-			t.Fatalf("%s before: %+v", p, v)
-		}
+	// Function files keep MATLAB by their own strong evidence; the call-only
+	// file follows its scope.
+	if !maps.Equal(vBefore, map[string]mVerdict{"+pkg/f.m": {"MATLAB", "file"}, "a/g.m": {"MATLAB", "repo"}, "b/h.m": {"MATLAB", "file"}}) {
+		t.Fatalf("before: %+v", vBefore)
 	}
 	want := map[string]mVerdict{
-		"+pkg/f.m": {"MATLAB", "folder"},
+		"+pkg/f.m": {"MATLAB", "file"},
 		"a/g.m":    {"Objective-C", "folder"},
-		// No strong evidence in `b`: its content decides.
-		"b/h.m": {"MATLAB", "folder"},
+		"b/h.m":    {"MATLAB", "file"},
 	}
 	if !maps.Equal(vAfter, want) {
 		t.Fatalf("after: %+v", vAfter)

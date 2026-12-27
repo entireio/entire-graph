@@ -253,11 +253,11 @@ func TestMLanguageIsOneDecisionForSnapshotsAndDiffs(t *testing.T) {
 	}
 	// An interface file makes the repository Objective-C, a MATLAB-looking
 	// .m too.
-	repo := identityTestRepo(t, map[string]string{"App.xib": "<document/>\n", "f.m": matlabLike})
+	repo := identityTestRepo(t, map[string]string{"App.xib": "<document/>\n", "f.m": "X(red)\n"})
 	if _, _, files := snapshotBytesWithWorkers(t, repo, 1); language(files, "f.m") != "Objective-C" {
 		t.Fatalf("snapshot reads f.m as %q", language(files, "f.m"))
 	}
-	if got := parsed(repo, "HEAD", "f.m", matlabLike); got != "Objective-C" {
+	if got := parsed(repo, "HEAD", "f.m", "X(red)\n"); got != "Objective-C" {
 		t.Fatalf("diff reads f.m as %q", got)
 	}
 	// MATLAB data make the repository MATLAB, a call-only .m too.
@@ -271,12 +271,12 @@ func TestMLanguageIsOneDecisionForSnapshotsAndDiffs(t *testing.T) {
 	// The first interface file: the base reads f.m as MATLAB, the head as
 	// Objective-C, each by its own tree; the head's Objective-C parse fails,
 	// so the diff reports that file instead of mixing languages.
-	repo = identityTestRepo(t, map[string]string{"f.m": matlabLike, "g.m": matlabLike})
-	commit(repo, map[string]string{"View.xib": "<document/>\n", "f.m": matlabLike + "% more\n"})
-	if got := parsed(repo, "HEAD~1", "f.m", matlabLike); got != "MATLAB" {
+	repo = identityTestRepo(t, map[string]string{"f.m": "X(red)\n", "g.m": matlabLike})
+	commit(repo, map[string]string{"View.xib": "<document/>\n", "f.m": "X(red)\nX(blue)\n"})
+	if got := parsed(repo, "HEAD~1", "f.m", "X(red)\n"); got != "MATLAB" {
 		t.Fatalf("the base reads f.m as %q", got)
 	}
-	if got := parsed(repo, "HEAD", "f.m", matlabLike); got != "Objective-C" {
+	if got := parsed(repo, "HEAD", "f.m", "X(red)\n"); got != "Objective-C" {
 		t.Fatalf("the head reads f.m as %q", got)
 	}
 	res, err := AnalyzeGitRange(t.Context(), repo, "HEAD~1", "HEAD", nil)
@@ -303,7 +303,7 @@ func TestDiffVerdictAppliesTheIndexPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo := identityTestRepo(t, map[string]string{"ignored/App.xib": "<document/>\n", "f.m": "function y = f(x)\ny = x;\nend\n"})
+	repo := identityTestRepo(t, map[string]string{"ignored/App.xib": "<document/>\n", "f.m": "X(red)\n", "g.m": "function y = g(x)\ny = x;\nend\n"})
 	admit := func(p string) bool { return !strings.HasPrefix(p, "ignored/") }
 	verdicts, err := treeMVerdicts(t.Context(), engine, repo, "HEAD", admit)
 	if err != nil {

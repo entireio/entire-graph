@@ -389,6 +389,7 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 			return nil, nil, ctx.Err()
 		} else {
 			warnings = append(warnings, mLanguageFallbackWarning(err))
+			mVerdicts = mFallbackVerdicts(files)
 		}
 	}
 	scanCandidate := func(workerCtx context.Context, i int, path string) candidateScan {

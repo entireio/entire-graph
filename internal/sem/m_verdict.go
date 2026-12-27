@@ -21,11 +21,6 @@ type mVerdict struct {
 	Tier     string `json:"tier"`
 }
 
-// decided reports whether the verdict is final when the file is read, the
-// companion's guard aside. Every tier is: the file tier comes from the same
-// classifier and carries the majority's language for content naming none.
-func (v mVerdict) decided() bool { return true }
-
 // mLanguageFallbackCode reports that the companion could not decide .m
 // languages for the repository, so every .m file was routed by its path and
 // content alone, as before repository-level detection.
@@ -38,13 +33,26 @@ func isMPath(p string) bool { return strings.EqualFold(path.Ext(p), ".m") }
 var mVerdictBatchBytes = 4 << 20
 
 // mSourceLanguage is the language a file is sent to the companion with, and
-// whether its repository or folder decided it. A file the overlay reused
-// keeps the language it was read as, guard included.
+// whether the verdict decided it. A file the overlay reused keeps the
+// language it was read as, guard included.
 func mSourceLanguage(r providerFileResult, verdicts map[string]mVerdict) (string, bool) {
-	if v, ok := verdicts[r.path]; ok && v.decided() && !r.reused {
+	if v, ok := verdicts[r.path]; ok && !r.reused {
 		return v.Language, true
 	}
 	return r.language, false
+}
+
+// mFallbackVerdicts is what a run uses when the companion could not decide:
+// Objective-C for every .m file, as before MATLAB was read, with no content
+// rule; the tier keeps those keys apart from decided ones.
+func mFallbackVerdicts(paths []string) map[string]mVerdict {
+	out := map[string]mVerdict{}
+	for _, p := range paths {
+		if isMPath(p) {
+			out[p] = mVerdict{"Objective-C", "fallback"}
+		}
+	}
+	return out
 }
 
 // mFileVerdicts asks the companion once, with the whole listing, for the

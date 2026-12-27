@@ -1,10 +1,11 @@
-stats files=6 parsed=6 symbols=8 relations=17 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=8 relations=17 partial_failures=0 completeness=ok
 languages Objective-C=semantic
 file "Sources/Cache.h" Objective-C
 file "Sources/Cache.m" Objective-C
 file "Sources/Store.h" Objective-C
 file "Sources/Store.m" Objective-C
 file "Sources/empty.m" Objective-C
+file "Sources/frag.m" Objective-C
 file "Sources/private/util.m" Objective-C
 external external:type:NSObject type "NSObject"
 symbol Objective-C:Sources/Cache.h:class:Cache 2-4 "@interface Cache : NSObject - (void)refresh; @end"
@@ -32,4 +33,4 @@ EXTENDS Objective-C:Sources/Cache.h:class:Cache -> external:type:NSObject name_o
 EXTENDS Objective-C:Sources/Store.h:class:Store -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Sources/Cache.h:class:Cache -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Sources/Store.h:class:Store -> external:type:NSObject name_only 0.8 external/external
-records sha256 0e9feacbdd291259f34aa29ee22c44231ae3d3511fbb333e9b4ab49c167a673b
+records sha256 fedb7d90ee43d4040461d42c9090ae749749f9fc9c1d8924a062ba69623bbb95
