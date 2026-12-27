@@ -1634,6 +1634,60 @@ mod tests {
     }
 
     #[test]
+    fn typescript_omitted_workspace_builds_keep_imports_and_calls() {
+        for (output, source) in [
+            ("lib/index.js", "lib/src/index.ts"),
+            ("build/index.js", "lib/src/index.ts"),
+            ("esm/index.js", "lib/src/index.ts"),
+            ("dist/esm/index.js", "lib/src/index.ts"),
+            ("dist/index.mjs", "lib/src/index.ts"),
+            ("dist/index.js", "lib/src/index.tsx"),
+            ("esm/index.mjs", "lib/src/index.mts"),
+            ("dist/cjs/index.cjs", "lib/src/index.cts"),
+            ("build/index.jsx", "lib/src/index.tsx"),
+            ("dist/index.js", "lib/src/index.ts"),
+            (".build/src/index.js", "lib/src/index.ts"),
+        ] {
+            let manifest = serde_json::json!({
+                "name": "lib", "exports": {".": {"import": format!("./{output}")}}
+            });
+            let mut inv = crate::inventory::fixture_bytes(&[
+                ("lib/package.json", manifest.to_string().as_bytes()),
+                (source, b"export function run() {}"),
+                ("lib/index.ts", b"export function run() {}"),
+                (
+                    "app/tsconfig.json",
+                    br#"{"compilerOptions":{"customConditions":["source"]}}"#,
+                ),
+                (
+                    "app/main.ts",
+                    br#"import { run } from "lib";
+                    export function use() { run(); }"#,
+                ),
+            ]);
+            crate::populate_with_options(&mut inv, 1, false);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut imports = Vec::new();
+            let mut calls = Vec::new();
+            super::super::resolve(&inv, &mut |r| {
+                if r.kind == "IMPORTS" && r.from_id.ends_with("app/main.ts") {
+                    assert_eq!(r.resolution, "import_resolved", "{output}");
+                    imports.push(r.to_id);
+                } else if r.kind == "CALLS" && r.from_id.ends_with(":function:use") {
+                    assert_eq!(r.resolution, "import_resolved", "{output}");
+                    calls.push(r.to_id);
+                }
+            });
+            assert_eq!(imports, [format!("{}:file:{source}", inv.key)], "{output}");
+            assert_eq!(
+                calls,
+                [format!("{}:TypeScript:{source}:function:run", inv.key)],
+                "{output}"
+            );
+        }
+    }
+
+    #[test]
     fn typescript_missing_exports_do_not_bind_conventional_files() {
         let mut inv = crate::inventory::fixture_bytes(&[
             ("app/tsconfig.json", br#"{"compilerOptions":{"moduleResolution":"bundler","customConditions":["source"]}}"#),

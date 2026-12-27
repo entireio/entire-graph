@@ -1666,6 +1666,71 @@ mod tests {
     }
 
     #[test]
+    fn typescript_workspace_mirrors_require_one_matching_active_entry() {
+        let inv = crate::inventory::fixture_bytes(&[
+            (
+                "app/tsconfig.json",
+                br#"{"compilerOptions":{"customConditions":["source"]}}"#,
+            ),
+            (
+                "app/package.json",
+                br##"{"imports":{"#feature":"lib/features/red"}}"##,
+            ),
+            ("app/main.ts", b""),
+            (
+                "lib/package.json",
+                br#"{"name":"lib","exports":{
+                "./features/*":"./dist/esm/features/*/index.mjs",
+                "./present":{"source":"./build/present.js","import":"./actual.ts"},
+                "./closed":{"source":"./lib/closed.js","import":null},
+                "./inactive":{"other":"./esm/inactive.js"},
+                "./ambiguous":"./lib/ambiguous.js",
+                "./renamed":"./lib/other.js",
+                "./private":"./dist/private/internal.js",
+                "./directory":"./build/directory.js"
+            }}"#,
+            ),
+            ("lib/src/features/red/index.tsx", b""),
+            ("lib/actual.ts", b""),
+            ("lib/src/present.ts", b""),
+            ("lib/src/closed.ts", b""),
+            ("lib/src/inactive.ts", b""),
+            ("lib/src/ambiguous.ts", b""),
+            ("lib/src/ambiguous.tsx", b""),
+            ("lib/src/renamed.ts", b""),
+            ("lib/src/other.ts", b""),
+            ("lib/src/private.ts", b""),
+            ("lib/src/directory/index.ts", b""),
+            ("lib/src/unlisted.ts", b""),
+        ]);
+        let modules = crate::edges::modules::Modules::new(&inv);
+        let resolve = |spec: &str| {
+            modules
+                .resolve("app/main.ts", spec)
+                .map(|r| inv.files[r.0].path.as_str())
+        };
+        for spec in ["lib/features/red", "#feature"] {
+            assert_eq!(
+                resolve(spec),
+                Some("lib/src/features/red/index.tsx"),
+                "{spec}"
+            );
+        }
+        assert_eq!(resolve("lib/present"), Some("lib/actual.ts"));
+        for spec in [
+            "lib/closed",
+            "lib/inactive",
+            "lib/ambiguous",
+            "lib/renamed",
+            "lib/private",
+            "lib/directory",
+            "lib/unlisted",
+        ] {
+            assert_eq!(resolve(spec), None, "{spec}");
+        }
+    }
+
+    #[test]
     fn typescript_missing_targets_try_only_other_active_branches_of_the_same_key() {
         let inv = crate::inventory::fixture_bytes(&[
             ("app/main.ts", b""),

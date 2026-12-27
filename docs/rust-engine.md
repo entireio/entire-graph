@@ -51,8 +51,10 @@ An inactive condition or missing target file lets the next active branch
 of that key resolve. An active `null` target blocks later conditions.
 An exhausted export map never falls through to an unrelated package
 index or subpath. An explicit filename cannot select a directory. When
-all concrete targets are absent, a workspace export of a JavaScript build
-output can still resolve to its matching TypeScript entry point under `src/`.
+all concrete targets are absent, a workspace export can resolve to a unique
+TypeScript source under `src/` if the build path mirrors the requested entry.
+For example, an omitted `./dist/esm/index.mjs` or `./lib/index.js` can select
+`src/index.ts` or `src/index.tsx`. If both exist, the entry stays unresolved.
 A top-level `"exports": null` leaves ordinary package lookup
 available. When a private import names a workspace package, its exports
 use the same conditions as a direct import from that file.
