@@ -1111,3 +1111,22 @@ fn a_long_chain_of_overrides_resolves_quickly() {
     // Only the last class, which nothing extends, binds its own call.
     assert_eq!(calls, 1);
 }
+
+// Declarations whose bracketed values span lines balance; `syms f(t)`
+// defines `f`; a `!` escape leaves the file unbound.
+#[test]
+fn multiline_values_symbolic_functions_and_shell_escapes() {
+    let class = "classdef A\n properties\n  M double = [1 2\n   3 4]\n  C double = [0 0 1; ... first row\n   1 0 0]\n  Opts struct = struct('a', 1, ...\n   'b', 2) % options\n end\n methods\n  function f(obj)\n   helper();\n  end\n end\nend\n";
+    assert_eq!(
+        edges(&[("A.m", class), ("helper.m", HELPER)]),
+        ["A.f CALLS helper"]
+    );
+    let syms = "function a()\nsyms helper(t)\nhelper(1);\nend\n";
+    assert!(edges(&[("a.m", syms), ("helper.m", HELPER)]).is_empty());
+    let shell = "function a()\n!make helper\nhelper();\nend\n";
+    let (inv, failures) = inventory(&[("a.m", shell), ("helper.m", HELPER)]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    let mut found = Vec::new();
+    resolve(&inv, &mut |e| found.push(e));
+    assert!(found.is_empty());
+}

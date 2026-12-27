@@ -214,6 +214,9 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
     // that starts one.
     let mut at_start = true;
     let mut head = false;
+    // In a class file, and within a block of declarations.
+    let mut class = false;
+    let mut declarations = false;
     while i < b.len() {
         let c = b[i];
         if c == b'\n' {
@@ -265,6 +268,11 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
             continue;
         }
         line_start = false;
+        // `!` opening a statement is a shell escape in one dialect and a
+        // negation in the other: the reader cannot tell code from text.
+        if at_start && c == b'!' && b.get(i + 1) != Some(&b'=') {
+            doubt = true;
+        }
         if c == b'%' || c == b'#' {
             i = src[i..].find('\n').map_or(b.len(), |k| i + k);
             continue;
@@ -347,8 +355,29 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
             space_before: space,
             start: at_start,
         });
+        // Declaration blocks hold `name type {validators} = value`, never
+        // commands: their values may span lines inside brackets.
+        if kind == Kind::Ident && before == 0 && at_start {
+            if closer(text) {
+                declarations = false;
+            } else if text == "classdef" {
+                class = true;
+            } else if (class && matches!(text, "properties" | "events" | "enumeration"))
+                || text == "arguments"
+            {
+                let mut j = i;
+                while b.get(j).is_some_and(|&c| c == b' ' || c == b'\t') {
+                    j += 1;
+                }
+                let paren = b.get(j) == Some(&b'(') && (j > i || text != "arguments");
+                declarations |= paren
+                    || b.get(j)
+                        .is_none_or(|&c| matches!(c, b'\r' | b'\n' | b';' | b',' | b'%' | b'#'));
+            }
+        }
         let named = kind == Kind::Ident
             && before == 0
+            && !declarations
             && ((at_start && !keyword(text)) || (head && after_dot && !space));
         // A statement can follow these on their line: `else hold on`.
         at_start = kind == Kind::End
@@ -411,7 +440,7 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     // command text: the reader cannot tell where it ends.
                     if unsure {
                         doubt = true;
-                        i = src[word..].find('\n').map_or(b.len(), |k| word + k);
+                        i = src[open..].find('\n').map_or(b.len(), |k| open + k);
                     }
                 }
                 out.push(Token {
@@ -1303,9 +1332,11 @@ fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     // each word that is a name may be one it defines in the workspace.
     if ts.get(k).is_some_and(|n| n.kind == Kind::Command) {
         while let Some(w) = ts.get(k).filter(|n| n.kind == Kind::Command) {
+            // The name a word starts with: `x`, or `f` of `syms f(t)`.
             let b = w.text.as_bytes();
-            if b.first().is_some_and(|&c| name_start(c)) && b.iter().all(|&c| name_byte(c)) {
-                out.assign(func, w.text, true);
+            if b.first().is_some_and(|&c| name_start(c)) {
+                let end = b.iter().position(|&c| !name_byte(c)).unwrap_or(b.len());
+                out.assign(func, &w.text[..end], true);
             }
             k += 1;
         }
