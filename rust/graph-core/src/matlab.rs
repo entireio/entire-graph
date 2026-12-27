@@ -13,6 +13,7 @@
 use crate::model::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -34,6 +35,8 @@ struct Token<'a> {
     // Bracket depth before the token; `end` closes a block only at zero.
     depth: usize,
     space_before: bool,
+    // The lexer saw a statement start here, where it decides command syntax.
+    start: bool,
 }
 
 impl Token<'_> {
@@ -113,6 +116,15 @@ fn arguments_block(ts: &[Token], i: usize) -> bool {
             .is_none_or(|n| n.kind == Kind::End || (n.is("(") && n.space_before))
 }
 
+// The bytes of a name; any byte of a non-ASCII character counts.
+fn name_start(c: u8) -> bool {
+    c.is_ascii_alphabetic() || c == b'_' || c >= 0x80
+}
+
+fn name_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80
+}
+
 fn keyword(text: &str) -> bool {
     KEYWORDS.contains(&text) || closer(text)
 }
@@ -130,26 +142,25 @@ const OPERATORS: &[&str] = &[
 // Whether the blanks at `i`, after the name that starts a statement, lead
 // to command syntax: a word that is no operator followed by a blank.
 // `x = 1`, `f (x)` and `a - b` are expressions, `hold on` and `a -b` are
-// commands.
-fn command_follows(src: &str, i: usize) -> bool {
+// commands. None where a continuation follows the name: the reader cannot
+// tell.
+fn command_follows(src: &str, i: usize) -> Option<bool> {
     let b = src.as_bytes();
     let mut j = i;
     while b.get(j).is_some_and(|&c| c == b' ' || c == b'\t') {
         j += 1;
     }
-    let Some(&c) = b.get(j).filter(|_| j > i) else {
-        return false;
-    };
-    if matches!(c, b'\r' | b'\n' | b';' | b',' | b'%' | b'#' | b'(' | b'=')
-        || src[j..].starts_with("...")
-    {
-        return false;
+    if b[j..].starts_with(b"...") {
+        return None;
     }
-    if c.is_ascii_alphanumeric()
-        || c >= 0x80
-        || matches!(c, b'_' | b'\'' | b'"' | b'[' | b'{' | b'@')
-    {
-        return true;
+    let Some(&c) = b.get(j).filter(|_| j > i) else {
+        return Some(false);
+    };
+    if matches!(c, b'\r' | b'\n' | b';' | b',' | b'%' | b'#' | b'(' | b'=') {
+        return Some(false);
+    }
+    if name_byte(c) || matches!(c, b'\'' | b'"' | b'[' | b'{' | b'@') {
+        return Some(true);
     }
     let width = if src
         .get(j..j + 2)
@@ -159,8 +170,10 @@ fn command_follows(src: &str, i: usize) -> bool {
     } else {
         1
     };
-    !b.get(j + width)
-        .is_none_or(|&n| matches!(n, b' ' | b'\t' | b'\r' | b'\n' | b';' | b',' | b'%' | b'#'))
+    Some(
+        !b.get(j + width)
+            .is_none_or(|&n| matches!(n, b' ' | b'\t' | b'\r' | b'\n' | b';' | b',' | b'%' | b'#')),
+    )
 }
 
 // Where a string that opens at `start` ends: after its closing quote, or at
@@ -211,6 +224,7 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     line,
                     depth,
                     space_before: space,
+                    start: at_start,
                 });
                 at_start = true;
             }
@@ -283,8 +297,8 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                 i = src[start..].find('\n').map_or(b.len(), |k| start + k);
             }
             kind = Kind::Str;
-        } else if c.is_ascii_alphabetic() || c == b'_' || c >= 0x80 {
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] >= 0x80) {
+        } else if name_start(c) {
+            while i < b.len() && name_byte(b[i]) {
                 i += 1;
             }
             kind = Kind::Ident;
@@ -331,6 +345,7 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
             line,
             depth: before,
             space_before: space,
+            start: at_start,
         });
         let named = kind == Kind::Ident
             && before == 0
@@ -345,18 +360,23 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                 ));
         space = false;
         // The name goes on through `.name` without blanks: `pkg.setup on`.
-        let dotted = b.get(i) == Some(&b'.')
-            && b.get(i + 1)
-                .is_some_and(|&n| n.is_ascii_alphabetic() || n == b'_' || n >= 0x80);
+        let dotted = b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(|&n| name_start(n));
         head = if kind == Kind::Punct && text == "." {
             head
         } else {
             named && dotted
         };
-        if named && !dotted && command_follows(src, i) {
+        let command = if named && !dotted {
+            command_follows(src, i)
+        } else {
+            Some(false)
+        };
+        doubt |= command.is_none();
+        if command == Some(true) {
             head = false;
             // The words up to the end of the statement: blanks part them,
-            // quotes group them, and `;`, `,` or a comment ends them.
+            // quotes and brackets group them, and `;`, `,` or a comment
+            // ends them.
             loop {
                 while b.get(i).is_some_and(|&c| matches!(c, b' ' | b'\t' | b'\r')) {
                     i += 1;
@@ -367,9 +387,17 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     break;
                 }
                 let word = i;
+                let mut nest = 0usize;
                 while let Some(&c) = b.get(i) {
-                    if matches!(c, b' ' | b'\t' | b'\r' | b'\n' | b';' | b',' | b'%' | b'#') {
+                    if matches!(c, b'\n' | b'%' | b'#')
+                        || (nest == 0 && matches!(c, b' ' | b'\t' | b'\r' | b';' | b','))
+                    {
                         break;
+                    }
+                    match c {
+                        b'(' | b'[' | b'{' => nest += 1,
+                        b')' | b']' | b'}' => nest = nest.saturating_sub(1),
+                        _ => {}
                     }
                     let open = i;
                     let unsure = if c == b'\'' || c == b'"' {
@@ -392,6 +420,7 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     line,
                     depth: 0,
                     space_before: true,
+                    start: false,
                 });
             }
         }
@@ -850,7 +879,7 @@ pub(crate) fn scan(src: &str) -> Scan {
             // abstract, or in its own file of the class folder.
             if at_start && (t.ident() || t.is("[")) && matches!(section, Section::Methods { .. }) {
                 let (mut def, _) = function_header(&ts, i, i, &stack, &out);
-                if !def.name.ends_with('.') {
+                if !def.name.is_empty() {
                     def.bodyless = true;
                     out.defs.push(def);
                 }
@@ -885,6 +914,12 @@ pub(crate) fn scan(src: &str) -> Scan {
             i += 1;
             continue;
         };
+        // A statement the lexer did not see start, after a header's `)` or
+        // an `else` within a line: it cannot tell a command, so nothing binds.
+        if at_start && t.ident() && !keyword(t.text) && !t.start {
+            i = skip_statement(&ts, i);
+            continue;
+        }
         if at_start && t.ident() && !keyword(t.text) {
             i = statement(&ts, i, func, &mut out);
             statement_start = i < ts.len() && ts[i].kind == Kind::End;
@@ -1001,14 +1036,16 @@ fn function_header(
         }
         k = eq + 1;
     }
-    let mut name = String::new();
+    // `name`, or `get.Name` and `set.Name` in a class; any other header
+    // names nothing.
     let mut parts = Vec::new();
+    let mut dot = true;
     while let Some(t) = header.get(k) {
-        if t.ident() {
-            name.push_str(t.text);
+        if t.ident() && dot {
             parts.push(t.text);
-        } else if t.is(".") && !name.is_empty() {
-            name.push('.');
+            dot = false;
+        } else if t.is(".") && !dot {
+            dot = true;
         } else {
             break;
         }
@@ -1041,23 +1078,46 @@ fn function_header(
         Block::Members(s) => Some(*s),
         _ => None,
     });
+    let in_class = parent.is_some_and(|p| p.1);
+    let valid = !dot
+        && match parts.as_slice() {
+            [_] => true,
+            ["get" | "set", _] => in_class,
+            _ => false,
+        };
+    let name = if valid {
+        parts.join(".")
+    } else {
+        String::new()
+    };
+    let within = |p: usize| {
+        if name.is_empty() || out.defs[p].name.is_empty() {
+            String::new()
+        } else {
+            format!("{}.{name}", out.defs[p].name)
+        }
+    };
     let (kind, qualified) = match parent {
         Some((p, true)) => (
             DefKind::Method {
                 static_: matches!(section, Some(Section::Methods { static_: true })),
             },
-            format!("{}.{name}", out.defs[p].name),
+            within(p),
         ),
-        Some((p, false)) => (DefKind::Function, format!("{}.{name}", out.defs[p].name)),
-        None => (DefKind::Function, name),
+        Some((p, false)) => (DefKind::Function, within(p)),
+        None => (DefKind::Function, name.clone()),
     };
     let line = ts[at].line;
     (
         Def {
             kind,
             name: qualified,
-            last: parts.last().map_or(String::new(), |p| (*p).to_owned()),
-            accessor: parent.is_some_and(|p| p.1) && matches!(parts.as_slice(), ["get" | "set", _]),
+            last: if valid {
+                parts.last().map_or(String::new(), |p| (*p).to_owned())
+            } else {
+                String::new()
+            },
+            accessor: valid && parts.len() == 2,
             signature,
             start: line,
             end: line,
@@ -1244,9 +1304,7 @@ fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     if ts.get(k).is_some_and(|n| n.kind == Kind::Command) {
         while let Some(w) = ts.get(k).filter(|n| n.kind == Kind::Command) {
             let b = w.text.as_bytes();
-            if b.first().is_some_and(u8::is_ascii_alphabetic)
-                && b.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
-            {
+            if b.first().is_some_and(|&c| name_start(c)) && b.iter().all(|&c| name_byte(c)) {
                 out.assign(func, w.text, true);
             }
             k += 1;
@@ -1499,7 +1557,12 @@ impl<'a> Unit<'a> {
         let symbols = scan
             .defs
             .iter()
-            .map(|d| at.get(&(d.start, d.last.as_str())).copied())
+            .map(|d| {
+                let named = d.kind == DefKind::Script || !d.name.is_empty();
+                at.get(&(d.start, d.last.as_str()))
+                    .copied()
+                    .filter(|_| named)
+            })
             .collect();
         Unit {
             file,
@@ -1577,6 +1640,7 @@ struct Project<'a> {
     definers: HashMap<String, Vec<Option<(usize, usize)>>>,
     uncertain_classes: Vec<(usize, usize)>,
     overrides: RefCell<HashMap<((usize, usize), String), bool>>,
+    ancestries: RefCell<HashMap<(usize, usize), Rc<(HashSet<(usize, usize)>, bool)>>>,
 }
 
 impl<'a> Project<'a> {
@@ -1596,6 +1660,7 @@ impl<'a> Project<'a> {
             definers: HashMap::new(),
             uncertain_classes: Vec::new(),
             overrides: RefCell::default(),
+            ancestries: RefCell::default(),
             units: Vec::new(),
         };
         for (i, u) in units.iter().enumerate() {
@@ -1684,7 +1749,7 @@ impl<'a> Project<'a> {
             .chain(self.uncertain_classes.iter().copied().map(Some))
             .any(|d| match d {
                 None => true,
-                Some(d) => d != class && self.may_extend(d, class, &mut HashSet::new()),
+                Some(d) => d != class && self.may_extend(d, class),
             });
         self.overrides.borrow_mut().insert(key, found);
         found
@@ -1692,27 +1757,38 @@ impl<'a> Project<'a> {
 
     // Whether `class` extends `ancestor`, or may through a parent that was
     // not read.
-    fn may_extend(
-        &self,
-        (unit, class): (usize, usize),
-        ancestor: (usize, usize),
-        visited: &mut HashSet<(usize, usize)>,
-    ) -> bool {
-        if (unit, class) == ancestor {
-            return true;
+    fn may_extend(&self, class: (usize, usize), ancestor: (usize, usize)) -> bool {
+        let ancestry = self.ancestry(class);
+        ancestry.1 || ancestry.0.contains(&ancestor)
+    }
+
+    // Per class, once: the read classes it extends, itself included, and
+    // whether a parent on the way was not read.
+    fn ancestry(&self, class: (usize, usize)) -> Rc<(HashSet<(usize, usize)>, bool)> {
+        if let Some(known) = self.ancestries.borrow().get(&class) {
+            return known.clone();
         }
-        if !visited.insert((unit, class)) {
-            return false;
+        let mut seen = HashSet::from([class]);
+        let mut open = false;
+        let mut queue = vec![class];
+        while let Some((unit, _)) = queue.pop() {
+            for (parent, _) in &self.units[unit].scan.parents {
+                if parent.len() == 1 && parent[0] == "handle" {
+                    continue;
+                }
+                match self.class_named(parent) {
+                    Some(p) => {
+                        if seen.insert(p) {
+                            queue.push(p);
+                        }
+                    }
+                    None => open = true,
+                }
+            }
         }
-        self.units[unit].scan.parents.iter().any(|(parent, _)| {
-            if parent.len() == 1 && parent[0] == "handle" {
-                return false;
-            }
-            match self.class_named(parent) {
-                Some(p) => self.may_extend(p, ancestor, visited),
-                None => true,
-            }
-        })
+        let ancestry = Rc::new((seen, open));
+        self.ancestries.borrow_mut().insert(class, ancestry.clone());
+        ancestry
     }
 
     // The method a call on the caller's own object of `class` runs: one

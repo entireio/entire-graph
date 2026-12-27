@@ -1030,3 +1030,84 @@ fn the_shared_passes_add_nothing_to_matlab() {
     assert_eq!(all, own);
     assert_eq!(own.len(), 1);
 }
+
+// Declarations with validators and values keep their brackets whole, so
+// the class balances and its calls bind.
+#[test]
+fn declarations_with_commas_in_brackets_balance() {
+    let class = "classdef Gauge\n properties\n  Value double {mustBeInRange(Value,0,1)} = 0.5\n  Data double = [1, 2]\n  Names = {'a', 'b'}\n end\n methods\n  function show(obj, opts)\n   arguments\n    obj\n    opts.Name string {mustBeMember(opts.Name,[\"a\",\"b\"])} = \"a\"\n   end\n   helper();\n  end\n end\nend\n";
+    assert_eq!(
+        edges(&[("Gauge.m", class), ("helper.m", HELPER)]),
+        ["Gauge.show CALLS helper"]
+    );
+}
+
+// A command word in any script is a name, as the lexer reads names.
+#[test]
+fn non_ascii_command_words_are_names() {
+    let src = "function a()\nsyms \u{e9}\n\u{e9}(1);\nend\n";
+    let target = "function \u{e9}(x)\nend\n";
+    assert!(edges(&[("a.m", src), ("\u{e9}.m", target)]).is_empty());
+}
+
+// Where the lexer could not decide command syntax, nothing binds.
+#[test]
+fn undecided_command_syntax_binds_nothing() {
+    let on = "function on()\nend\n";
+    for src in [
+        "function f(x) hold on\nend\n",
+        "function f(x)\nif x else hold on, end\nend\n",
+    ] {
+        assert!(edges(&[("f.m", src), ("on.m", on)]).is_empty(), "{src}");
+    }
+    let src = "function f(x)\nhold ...\n on\nend\n";
+    let (inv, failures) = inventory(&[("f.m", src), ("on.m", on)]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    let mut found = Vec::new();
+    resolve(&inv, &mut |e| found.push(e));
+    assert!(found.is_empty());
+}
+
+// A header that names no function, or a dotted name that is no accessor,
+// declares nothing.
+#[test]
+fn headers_without_a_name_declare_nothing() {
+    let src = "function outer\n function\n end\nend\n";
+    assert_eq!(symbols(&[("outer.m", src)]), ["function:outer"]);
+    let class = "classdef Cls\n properties\n  V\n end\n methods\n  function\n  end\n  function r = V.get.x(obj)\n  end\n  function r = get.V(obj)\n  end\n end\nend\n";
+    assert_eq!(
+        symbols(&[("Cls.m", class)]),
+        ["class:Cls", "property:Cls.V", "method:Cls.get.V"]
+    );
+}
+
+// A chain of classes that each override a method resolves without a walk
+// per definer.
+#[test]
+fn a_long_chain_of_overrides_resolves_quickly() {
+    let n = 1500;
+    let files: Vec<(String, String)> = (0..n)
+        .map(|k| {
+            let parent = if k == 0 { "handle".to_owned() } else { format!("C{}", k - 1) };
+            (
+                format!("C{k}.m"),
+                format!("classdef C{k} < {parent}\n methods\n  function m(obj)\n   obj.m();\n  end\n end\nend\n"),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, s)| (p.as_str(), s.as_str()))
+        .collect();
+    let (inv, _) = inventory(&refs);
+    let start = std::time::Instant::now();
+    let mut calls = 0;
+    resolve(&inv, &mut |e| calls += usize::from(e.kind == "CALLS"));
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        start.elapsed()
+    );
+    // Only the last class, which nothing extends, binds its own call.
+    assert_eq!(calls, 1);
+}
