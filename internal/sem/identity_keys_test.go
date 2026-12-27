@@ -284,6 +284,7 @@ func TestTreeKeyLanguagesCoverEverySnapshotLanguage(t *testing.T) {
 	repo := identityTestRepo(t, map[string]string{
 		"cpp.h":    "namespace n { class Box { public: int v; }; }\n",
 		"objc.h":   "@interface Box : NSObject\n@end\n",
+		"twice.m":  "function y = twice(x)\ny = 2 * x;\nend\n",
 		"tool":     "#!/usr/bin/env python3\ndef main():\n    return 1\n",
 		"run":      "#!/bin/sh\nhello() { echo hi; }\n",
 		"Rakefile": "task :build do\n  puts 'x'\nend\n",
