@@ -408,6 +408,23 @@ impl<'a> Index<'a> {
                         .iter()
                         .any(|c| c.name == name && c.container_id == s.id)
             }) {
+                if let Some(s) = from.filter(|s| s.name == name) {
+                    let same_file: Vec<_> = self
+                        .named(name)
+                        .iter()
+                        .copied()
+                        .filter(|c| c.file_path == f.path)
+                        .collect();
+                    let shadowed = f
+                        .symbols
+                        .iter()
+                        .any(|c| c.name == name && c.container_id == s.id);
+                    if let Some(r) =
+                        super::recursion(s, &same_file, shadowed, &f.content, &masked, offset)
+                    {
+                        emit(r);
+                    }
+                }
                 continue;
             }
             if let Some(r) = self.direct(f, from, name, false) {

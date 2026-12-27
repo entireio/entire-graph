@@ -343,3 +343,72 @@ func TestImpactPathsNamedTests(t *testing.T) {
 		}
 	}
 }
+
+// A recursive self-call is listed with the other edges but never counts:
+// impact, its deep walk, risk and neighbors answer exactly as for the same
+// graph without self-calls, and a function whose only caller is itself
+// reports none. Mutual recursion is two ordinary edges and still counts.
+func TestRecursiveCallNeverCounts(t *testing.T) {
+	recursive := func(id string) sem.RelationRecord {
+		r := impactEdge(id, id, "CALLS")
+		r.Evidence = []sem.Evidence{{Kind: sem.RecursiveEvidence, FilePath: id + ".go", StartLine: 2, EndLine: 5, Detail: id}}
+		return r
+	}
+	base := []sem.RelationRecord{
+		impactEdge("B", "Root", "CALLS"), impactEdge("E", "B", "CALLS"), impactEdge("Root", "C", "CALLS"),
+		impactEdge("C", "D", "CALLS"), impactEdge("D", "C", "CALLS"),
+	}
+	plain := impactGraph(base...)
+	looped := impactGraph(append(slices.Clone(base), recursive("Root"), recursive("B"), recursive("C"))...)
+	same := func(what string, want, got any) {
+		t.Helper()
+		w, _ := json.Marshal(want)
+		g, _ := json.Marshal(got)
+		if !bytes.Equal(w, g) {
+			t.Errorf("%s with self-calls:\n got %s\nwant %s", what, g, w)
+		}
+	}
+	for _, focus := range []string{"Root", "C"} {
+		for _, depth := range []string{"2", "all"} {
+			f, err := parseImpactFlags([]string{"--symbol", focus, "--depth", depth})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := buildImpactAnalysis(t.Context(), plain, f, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := buildImpactAnalysis(t.Context(), looped, f, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			same("impact "+focus+" depth "+depth, want, got)
+		}
+		flags := neighborFlags{Symbol: focus, Relation: "CALLS", Direction: "both", Depth: 2, Limit: 10}
+		same("neighbors "+focus, buildNeighborResponseFromReader(plain, flags, nil), buildNeighborResponseFromReader(looped, flags, nil))
+		item := riskChangedEntity{change: sem.EntityChange{Type: "body_changed", Kind: "function", Name: focus, AfterStartLine: 2}, path: focus + ".go", language: "Go", assessable: true}
+		same("risk "+focus, buildRiskEntry(plain, item, nil, true, ""), buildRiskEntry(looped, item, nil, true, ""))
+	}
+	// C and D call each other: each is the other's caller and callee.
+	mutual := buildNeighborResponseFromReader(looped, neighborFlags{Symbol: "D", Relation: "CALLS", Direction: "both", Depth: 1, Limit: 10}, nil)
+	if len(mutual.Matches) != 1 || len(mutual.Matches[0].Incoming) != 1 || len(mutual.Matches[0].Outgoing) != 1 {
+		t.Fatalf("mutual recursion: %+v", mutual.Matches)
+	}
+	// A function whose only caller is itself has no callers and no callees.
+	alone := impactGraph(recursive("Root"))
+	f, err := parseImpactFlags([]string{"--symbol", "Root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := buildImpactAnalysis(t.Context(), alone, f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reason := impactDegenerateReason(response); response.Callers.Direct != 0 || response.Callers.Transitive != 0 || response.Callees.Total != 0 || reason == "" {
+		t.Fatalf("lone recursive function: callers %+v callees %+v degenerate %q", response.Callers, response.Callees, reason)
+	}
+	neighbors := buildNeighborResponseFromReader(alone, neighborFlags{Symbol: "Root", Relation: "CALLS", Direction: "both", Depth: 2, Limit: 10}, nil)
+	if len(neighbors.Matches) != 1 || len(neighbors.Matches[0].Incoming)+len(neighbors.Matches[0].Outgoing)+len(neighbors.Matches[0].Paths) != 0 {
+		t.Fatalf("lone recursive neighbors: %+v", neighbors.Matches)
+	}
+}

@@ -50,6 +50,9 @@ impl Calls<'_> {
                         .is_some_and(|py| py.method_calls_name(s, name, &self.source.symbols)))
                     || self.nested_declaration(s, name)
             }) {
+                if let Some(r) = self.recursion(from, name, &block, offset) {
+                    emit(r);
+                }
                 continue;
             }
             if let Some(scopes) = self.py.as_ref().filter(|scopes| {

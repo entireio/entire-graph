@@ -788,7 +788,8 @@ func (s profileSpec) emits(relationType string) bool { return s.relations[relati
 // keeps reports whether the profile emits a relation and drops the evidence it
 // omits. A test-scope marker (a Rust function in a #[cfg(test)] module) is the
 // only sign that its source is test code in a production file, so a profile
-// with testScopeMarkers keeps it and its first evidence item.
+// with testScopeMarkers keeps it and its first evidence item. Every profile
+// keeps the mark of a recursive self-call the same way.
 func (s profileSpec) keeps(r *RelationRecord) bool {
 	marker := s.testScopeMarkers && isTestScopeMarker(*r)
 	if !s.emits(r.Type) && !marker {
@@ -798,7 +799,7 @@ func (s profileSpec) keeps(r *RelationRecord) bool {
 		return false
 	}
 	if !s.includeEvidence {
-		if marker {
+		if marker || RecursiveCall(*r) && len(r.Evidence) > 0 && r.Evidence[0].Kind == RecursiveEvidence {
 			r.Evidence = r.Evidence[:1:1]
 		} else {
 			r.Evidence = nil

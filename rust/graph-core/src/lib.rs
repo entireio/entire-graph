@@ -551,14 +551,16 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
         }
         if !full {
             // A test-scope TESTS relation keeps its scope marker, the only
-            // sign that its source is test code in a production file.
-            let marker = r.kind == "TESTS"
-                && r.evidence.first().is_some_and(|e| {
-                    matches!(
-                        e.kind.as_str(),
-                        edges::rust_tests::TEST_SCOPE | edges::rust_tests::TEST_SUPPORT
-                    )
-                });
+            // sign that its source is test code in a production file, and a
+            // recursive call keeps the mark that leaves it out of counts.
+            let marker = r.evidence.first().is_some_and(|e| match r.kind.as_str() {
+                "TESTS" => matches!(
+                    e.kind.as_str(),
+                    edges::rust_tests::TEST_SCOPE | edges::rust_tests::TEST_SUPPORT
+                ),
+                "CALLS" => e.kind == edges::RECURSIVE,
+                _ => false,
+            });
             r.evidence.truncate(usize::from(marker));
         }
         r.record_type = "relation";

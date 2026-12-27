@@ -330,6 +330,24 @@ Relation vocabulary:
 - `IMPORTS`
 - `CALLS` — includes JSX and TSX renders from the enclosing symbol to the
   component declaration. `render_site` evidence identifies the opening tag.
+  Direct recursion is an edge. A function that calls itself gets one `CALLS`
+  edge from itself to itself, marked as recursive. A self-call is a real
+  dependency: changing the function's contract changes its own call. The
+  mark is a first evidence item of kind `recursive` (kept in every profile)
+  and the reason `direct recursion: call expression resolved to the caller
+  itself`; the edge is `exact` at confidence 0.92, like any same-file call.
+  The engine emits it only where the call can bind to nothing else: the
+  call lies in the body, below the line of the declaration's name, the
+  function is the only declaration of that name in its file, and no import,
+  parameter or nested scope shadows the name. A method qualifies only in
+  languages where a bare call reaches the receiver (Java, C#, C++, Dart,
+  Groovy, Kotlin, Scala, Ruby, Swift). A one-line body gets no edge. That
+  edge never counts as a caller or a dependent. `impact`, `risk` and
+  `neighbors` report the same counts as without it, and a recursive function
+  with no other caller still reports that it has none. A single-function
+  cycle is never reported as a cycle, and search ranking ignores the edge.
+  The edge is listed by `edges`, `snapshot` and the other relation streams.
+  Mutual recursion stays two ordinary edges and counts as usual.
 - `CONSTRUCTS` — a call expression or a [Go composite literal](language-support.md#go-composite-literals)
   constructs a known type.
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.

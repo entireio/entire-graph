@@ -1,0 +1,27 @@
+A function that calls its own name in its body gets one CALLS edge to itself, marked recursive; a declaration header, a parameter of the same name, a nested namesake, an overload and a method whose bare call reaches a module function give none, and mutual recursion stays two ordinary edges
++ Python:a.py:function:fact -> Python:a.py:function:fact exact
++ JavaScript:a.js:function:walk -> JavaScript:a.js:function:walk exact
++ TypeScript:a.ts:function:count -> TypeScript:a.ts:function:count exact
++ Java:B.java:method:B.fact -> Java:B.java:method:B.fact exact
++ C:b.c:function:fact -> C:b.c:function:fact exact
++ Go:a.go:function:fib -> Go:a.go:function:fib exact
++ Rust:a.rs:function:depth -> Rust:a.rs:function:depth exact
++ Ruby:a.rb:function:fact -> Ruby:a.rb:function:fact exact
++ Kotlin:b.kt:function:countdown -> Kotlin:b.kt:function:countdown exact
++ Python:a.py:function:is_even -> Python:a.py:function:is_odd exact
++ Python:a.py:function:is_odd -> Python:a.py:function:is_even exact
++ Python:b.py:method:Tree.walk -> Python:b.py:function:walk exact
+- Python:b.py:method:Tree.walk -> Python:b.py:method:Tree.walk
+- Python:b.py:function:outer#sig:a01fc34648e2c00e -> Python:b.py:function:outer#sig:a01fc34648e2c00e
+- Python:a.py:function:plain -> Python:a.py:function:plain
+- Python:a.py:function:shadowed -> Python:a.py:function:shadowed
+- JavaScript:a.js:function:plain -> JavaScript:a.js:function:plain
+- TypeScript:a.ts:function:plain -> TypeScript:a.ts:function:plain
+- Java:B.java:method:B.plain -> Java:B.java:method:B.plain
+- C:b.c:function:plain -> C:b.c:function:plain
+- Go:a.go:function:plain -> Go:a.go:function:plain
+- Rust:a.rs:function:plain -> Rust:a.rs:function:plain
+- Ruby:a.rb:function:plain -> Ruby:a.rb:function:plain
+- Kotlin:b.kt:function:plain -> Kotlin:b.kt:function:plain
+- Java:A.java:method:A.over#sig:7617144ad15dc90e -> Java:A.java:method:A.over#sig:7617144ad15dc90e
+- Java:A.java:method:A.over#sig:c7dad5970c9d6680 -> Java:A.java:method:A.over#sig:c7dad5970c9d6680

@@ -282,7 +282,7 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []
 				if current.seed && bases[current.id] && g.edges[index].Type == "OVERRIDES" {
 					continue
 				}
-				if g.allowed(g.edges[index]) {
+				if g.allowed(g.edges[index]) && !sem.RecursiveCall(g.edges[index]) {
 					edges = append(edges, g.edges[index])
 				}
 			}

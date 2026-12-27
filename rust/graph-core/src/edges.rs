@@ -1238,6 +1238,11 @@ fn shared_lines(symbols: &[Symbol]) -> HashSet<usize> {
     shared
 }
 
+/// Reason and evidence kind of a direct recursion edge, the mark every
+/// consumer reads to leave it out of caller and dependent counts.
+pub(crate) const RECURSIVE: &str = "recursive";
+const RECURSIVE_REASON: &str = "direct recursion: call expression resolved to the caller itself";
+
 struct Calls<'a> {
     sites: Option<&'a scip::Sites<'a>>,
     line_starts: &'a [usize],
@@ -1286,6 +1291,97 @@ struct Calls<'a> {
     rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
     // Call sites of this Dart source's local functions, collected on first use.
     dart_locals: std::cell::OnceCell<dart::LocalSites>,
+}
+
+/// Direct recursion: the edge from the caller to itself, when a bare call
+/// to its own name in its body can bind to nothing else. Each call scan
+/// drops that name because a scanned block also holds the declaration
+/// header; this asks again for the body alone. The call must lie below the
+/// line of the declaration's name token, which the syntax tree records, so
+/// a header never counts and a one-line body gets no edge. The caller must
+/// be the only declaration of the name in `same_file`, and the scan must
+/// not have found the name `shadowed` by an import, parameter or scope. A
+/// bare call in a method reaches the method only where the language calls
+/// an unqualified name on the receiver. `block` starts at byte `offset` of
+/// `content` and may be masked, keeping its byte positions.
+pub(super) fn recursion(
+    from: &Symbol,
+    same_file: &[&Symbol],
+    shadowed: bool,
+    content: &[u8],
+    block: &str,
+    offset: usize,
+) -> Option<Relation> {
+    let lang = from.language.as_str();
+    let callable = match from.kind.as_str() {
+        "function" => true,
+        "method" => matches!(
+            lang,
+            "Java" | "C#" | "C++" | "Dart" | "Groovy" | "Kotlin" | "Scala" | "Ruby" | "Swift"
+        ),
+        _ => false,
+    };
+    if !callable
+        || shadowed
+        || flows::params(from).contains(from.name.as_str())
+        || !matches!(same_file, [only] if only.id == from.id)
+    {
+        return None;
+    }
+    // The end of the name token's line: as many line breaks after the
+    // declaration's first byte as the name lies below its first line, plus one.
+    let below = from.name_line.checked_sub(from.start_line)? + 1;
+    let header = content
+        .get(from.source_start_byte..from.source_end_byte.min(content.len()))?
+        .iter()
+        .enumerate()
+        .filter(|(_, &b)| b == b'\n')
+        .nth(below - 1)?
+        .0;
+    let body = (from.source_start_byte + header + 1).checked_sub(offset)?;
+    let names = resolver::scan_names(block.get(body..)?, js(lang), lang == "Dart", false);
+    if !names.contains_key(from.name.as_str()) {
+        return None;
+    }
+    let mut r = resolved_call(from, from, 0.92, RECURSIVE_REASON, "file", "exact");
+    r.evidence.push(Evidence::new(
+        RECURSIVE,
+        &from.file_path,
+        from.start_line,
+        from.end_line,
+        &from.name,
+    ));
+    Some(r)
+}
+
+impl Calls<'_> {
+    /// `recursion` for a bare call to `name` in this source file.
+    fn recursion(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        block: &str,
+        offset: usize,
+    ) -> Option<Relation> {
+        let from = from.filter(|s| s.name == name)?;
+        // A Java method shadows a static import of its own name.
+        let imported =
+            self.bindings.contains_key(name) && !(from.language == "Java" && from.kind == "method");
+        let shadowed = imported
+            || self
+                .py
+                .as_ref()
+                .is_some_and(|py| !py.generic_allowed(Some(from), name));
+        let same_file = self.file.get(name).map_or(&[][..], Vec::as_slice);
+        recursion(
+            from,
+            same_file,
+            shadowed,
+            &self.source.content,
+            block,
+            offset,
+        )
+    }
 }
 
 impl Calls<'_> {
@@ -1422,6 +1518,9 @@ impl Calls<'_> {
                 continue;
             }
             if self.skip_name(from, name, block) {
+                if let Some(r) = self.recursion(from, name, block, offset) {
+                    emit(r);
+                }
                 continue;
             }
             let mut add = |to: &Symbol, confidence: f64, reason: &str, resolution: &str| {
@@ -1714,6 +1813,60 @@ mod tests {
             ..Default::default()
         })
     }
+    #[test]
+    fn direct_recursion_is_one_marked_self_edge() {
+        let sources = [
+            (
+                "a.py",
+                "Python",
+                "def fact(n):\n    return 1 if n < 2 else n * fact(n - 1)\n\ndef plain(n):\n    return n\n\ndef hidden(hidden):\n    return hidden(1)\n",
+            ),
+            (
+                "a.go",
+                "Go",
+                "package a\n\nfunc fib(n int) int {\n\treturn fib(n - 1)\n}\n\nfunc plain(n int) int {\n\treturn n\n}\n",
+            ),
+            (
+                "b.c",
+                "C",
+                "int fact(int n)\n{\n    return fact(n - 1);\n}\n\nint plain(int n)\n{\n    return n;\n}\n",
+            ),
+        ];
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: sources.iter().map(|&(p, l, c)| file(p, l, c)).collect(),
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let mut rows = vec![];
+            resolve_masked(
+                &inv,
+                &mut |r| rows.push(r),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+            let mut names: Vec<_> = selves.iter().map(|r| r.to_id.as_str()).collect();
+            names.sort();
+            // C keeps no fast-profile self-edge: its fast scan is not hooked.
+            let mut want = vec!["a.go:function:fib", "a.py:function:fact"];
+            if full {
+                want.insert(0, "b.c:function:fact");
+            }
+            assert_eq!(names.len(), want.len(), "full={full}: {names:?}");
+            for (got, want) in names.iter().zip(&want) {
+                assert!(got.ends_with(want), "full={full}: {got} is not {want}");
+            }
+            for r in selves {
+                assert_eq!((r.kind.as_str(), r.resolution.as_str()), ("CALLS", "exact"));
+                assert_eq!(r.confidence, 0.92);
+                assert_eq!(r.reason, RECURSIVE_REASON);
+                assert_eq!(r.evidence[0].kind, RECURSIVE);
+            }
+        }
+    }
+
     #[test]
     fn receiver_scope_timeout_is_reported_once_per_file() {
         let php = format!(

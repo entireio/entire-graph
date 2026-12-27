@@ -283,6 +283,28 @@ impl<'a> Index<'a> {
                 // A nested #define is a child even though it is not callable.
                 // Neither its declaration nor its uses name a workspace function.
                 if name == from.name || !top && children.contains(&(from.id.as_str(), name)) {
+                    if name == from.name && !top {
+                        let same_file: Vec<_> = self
+                            .by_name
+                            .get(name)
+                            .map_or(&[][..], |bucket| bucket.all())
+                            .iter()
+                            .copied()
+                            .filter(|s| s.file_path == file.path)
+                            .collect();
+                        let scanned = stripped.as_deref().or(cpp.as_deref()).unwrap_or(block);
+                        let shadowed = children.contains(&(from.id.as_str(), name));
+                        if let Some(r) = super::recursion(
+                            from,
+                            &same_file,
+                            shadowed,
+                            &file.content,
+                            scanned,
+                            offset,
+                        ) {
+                            emit(r);
+                        }
+                    }
                     continue;
                 }
                 self.resolve(from, name, false, &mut |mut r| {

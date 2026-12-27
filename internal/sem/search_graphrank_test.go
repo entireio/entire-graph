@@ -347,3 +347,25 @@ func TestGraphRankWorktreeParity(t *testing.T) {
 		t.Fatalf("default worktree stats: %s (%v)", data, err)
 	}
 }
+
+// A recursive self-call carries no ranking signal: it adds no transition,
+// so the recursive symbol keeps no mass of its own.
+func TestGraphRankIgnoresRecursiveCalls(t *testing.T) {
+	index := map[string]int{"a": 0, "b": 1}
+	edges := []RelationRecord{{Type: "CALLS", FromID: "a", ToID: "b", Confidence: .75}}
+	want, _, err := graphRankTransitions(t.Context(), index, edges)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"CALLS", "CONSTRUCTS", "ASYNC_CALLS"} {
+		edges = append(edges, RelationRecord{Type: kind, FromID: "b", ToID: "b", Confidence: .92,
+			Evidence: []Evidence{{Kind: RecursiveEvidence}}})
+	}
+	got, _, err := graphRankTransitions(t.Context(), index, edges)
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v (err %v)", got, want, err)
+	}
+	if !RecursiveCall(edges[1]) || RecursiveCall(edges[0]) || RecursiveCall(RelationRecord{Type: "IMPORTS", FromID: "a", ToID: "a"}) {
+		t.Fatal("RecursiveCall: wrong verdict")
+	}
+}

@@ -675,6 +675,9 @@ impl Calls<'_> {
                 continue;
             }
             if self.skip_name(from, name, block) {
+                if let Some(r) = self.recursion(from, name, block, offset) {
+                    emit(r);
+                }
                 continue;
             }
             if let (Some(scope), Some(from)) = (&scope, from) {

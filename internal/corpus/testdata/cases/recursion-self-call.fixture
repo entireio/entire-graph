@@ -1,0 +1,119 @@
+fixture-archive v1
+file "A.java" 176
+class A {
+    int fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); }
+    int plain(int n) { return n + 1; }
+    void over(int n) { over("x"); }
+    void over(String s) { }
+}
+
+file "B.java" 137
+class B {
+    int fact(int n) {
+        return n <= 1 ? 1 : n * fact(n - 1);
+    }
+
+    int plain(int n) {
+        return n + 1;
+    }
+}
+
+file "a.c" 92
+int fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); }
+int plain(int n) { return n + 1; }
+
+file "b.c" 101
+int fact(int n)
+{
+    return n <= 1 ? 1 : n * fact(n - 1);
+}
+
+int plain(int n)
+{
+    return n + 1;
+}
+
+file "a.go" 132
+package main
+
+func fib(n int) int {
+	if n < 2 {
+		return n
+	}
+	return fib(n-1) + fib(n-2)
+}
+
+func plain(n int) int { return n + 1 }
+
+file "a.js" 154
+function walk(node) {
+  for (const c of node.children) walk(c);
+}
+function plain(x) {
+  return x + 1;
+}
+const arrow = (n) => (n <= 0 ? 0 : arrow(n - 1));
+
+file "a.py" 262
+def fact(n):
+    return 1 if n <= 1 else n * fact(n - 1)
+
+def plain(n):
+    return n + 1
+
+def shadowed(shadowed):
+    return shadowed(1)
+
+def is_even(n):
+    return True if n == 0 else is_odd(n - 1)
+
+def is_odd(n):
+    return False if n == 0 else is_even(n - 1)
+
+file "b.py" 142
+class Tree:
+    def walk(self):
+        walk()
+
+
+def walk():
+    return 0
+
+
+def outer():
+    def outer():
+        return 1
+    return outer()
+
+file "a.rb" 73
+def fact(n)
+  n <= 1 ? 1 : n * fact(n - 1)
+end
+
+def plain(n)
+  n + 1
+end
+
+file "a.rs" 108
+fn depth(n: u32) -> u32 {
+    if n == 0 { 0 } else { 1 + depth(n - 1) }
+}
+fn plain(n: u32) -> u32 { n + 1 }
+
+file "a.ts" 164
+export function count(xs: number[]): number {
+  return xs.length === 0 ? 0 : 1 + count(xs.slice(1));
+}
+export function plain(x: number): number {
+  return x + 1;
+}
+
+file "b.kt" 123
+fun countdown(n: Int): Int {
+    return if (n <= 0) 0 else countdown(n - 1)
+}
+
+fun plain(n: Int): Int {
+    return n + 1
+}
+

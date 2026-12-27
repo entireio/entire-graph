@@ -1,0 +1,117 @@
+stats files=12 parsed=12 symbols=35 relations=67 partial_failures=0 completeness=ok
+languages C=semantic Go=semantic Java=semantic JavaScript=semantic Kotlin=semantic Python=semantic Ruby=semantic Rust=semantic TypeScript=semantic
+file "A.java" Java
+file "B.java" Java
+file "a.c" C
+file "a.go" Go
+file "a.js" JavaScript
+file "a.py" Python
+file "a.rb" Ruby
+file "a.rs" Rust
+file "a.ts" TypeScript
+file "b.c" C
+file "b.kt" Kotlin
+file "b.py" Python
+symbol Java:A.java:class:A 1-6 "class A"
+symbol Java:A.java:method:A.fact 2-2 "int fact(int n)" qualified "A.fact" in Java:A.java:class:A
+symbol Java:A.java:method:A.plain 3-3 "int plain(int n)" qualified "A.plain" in Java:A.java:class:A
+symbol Java:A.java:method:A.over#sig:7617144ad15dc90e 4-4 "void over(int n)" qualified "A.over" in Java:A.java:class:A
+symbol Java:A.java:method:A.over#sig:c7dad5970c9d6680 5-5 "void over(String s)" qualified "A.over" in Java:A.java:class:A
+symbol Java:B.java:class:B 1-9 "class B"
+symbol Java:B.java:method:B.fact 2-4 "int fact(int n)" qualified "B.fact" in Java:B.java:class:B
+symbol Java:B.java:method:B.plain 6-8 "int plain(int n)" qualified "B.plain" in Java:B.java:class:B
+symbol C:a.c:function:fact 1-1 "int fact(int n)"
+symbol C:a.c:function:plain 2-2 "int plain(int n)"
+symbol Go:a.go:function:fib 3-8 "func fib(n int) int"
+symbol Go:a.go:function:plain 10-10 "func plain(n int) int"
+symbol JavaScript:a.js:function:walk 1-3 "function walk(node)"
+symbol JavaScript:a.js:function:plain 4-6 "function plain(x)"
+symbol JavaScript:a.js:function:arrow 7-7 "arrow = (n) =>"
+symbol Python:a.py:function:fact 1-2 "def fact(n)"
+symbol Python:a.py:function:plain 4-5 "def plain(n)"
+symbol Python:a.py:function:shadowed 7-8 "def shadowed(shadowed)"
+symbol Python:a.py:function:is_even 10-11 "def is_even(n)"
+symbol Python:a.py:function:is_odd 13-14 "def is_odd(n)"
+symbol Ruby:a.rb:function:fact 1-3 "def fact(n)"
+symbol Ruby:a.rb:function:plain 5-7 "def plain(n)"
+symbol Rust:a.rs:function:depth 1-3 "fn depth(n: u32) -> u32"
+symbol Rust:a.rs:function:plain 4-4 "fn plain(n: u32) -> u32"
+symbol TypeScript:a.ts:function:count 1-3 "function count(xs: number[]): number"
+symbol TypeScript:a.ts:function:plain 4-6 "function plain(x: number): number"
+symbol C:b.c:function:fact 1-4 "int fact(int n)"
+symbol C:b.c:function:plain 6-9 "int plain(int n)"
+symbol Kotlin:b.kt:function:countdown 1-3 "fun countdown(n: Int): Int"
+symbol Kotlin:b.kt:function:plain 5-7 "fun plain(n: Int): Int"
+symbol Python:b.py:class:Tree 1-3 "class Tree"
+symbol Python:b.py:method:Tree.walk 2-3 "def walk(self)" qualified "Tree.walk" in Python:b.py:class:Tree
+symbol Python:b.py:function:walk 6-7 "def walk()"
+symbol Python:b.py:function:outer#sig:a01fc34648e2c00e 10-13 "def outer()"
+symbol Python:b.py:function:outer#sig:a01fc34648e2c00e#2 11-12 "def outer()" in Python:b.py:function:outer#sig:a01fc34648e2c00e
+CALLS C:b.c:function:fact -> C:b.c:function:fact exact 0.92 file/symbol
+CALLS Go:a.go:function:fib -> Go:a.go:function:fib exact 0.92 file/symbol
+CALLS Java:B.java:method:B.fact -> Java:B.java:method:B.fact exact 0.92 file/symbol
+CALLS JavaScript:a.js:function:walk -> JavaScript:a.js:function:walk exact 0.92 file/symbol
+CALLS Kotlin:b.kt:function:countdown -> Kotlin:b.kt:function:countdown exact 0.92 file/symbol
+CALLS Python:a.py:function:fact -> Python:a.py:function:fact exact 0.92 file/symbol
+CALLS Python:a.py:function:is_even -> Python:a.py:function:is_odd exact 0.92 file/symbol
+CALLS Python:a.py:function:is_odd -> Python:a.py:function:is_even exact 0.92 file/symbol
+CALLS Python:b.py:method:Tree.walk -> Python:b.py:function:walk exact 0.92 file/symbol
+CALLS Ruby:a.rb:function:fact -> Ruby:a.rb:function:fact exact 0.92 file/symbol
+CALLS Rust:a.rs:function:depth -> Rust:a.rs:function:depth exact 0.92 file/symbol
+CALLS TypeScript:a.ts:function:count -> TypeScript:a.ts:function:count exact 0.92 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.fact exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.over#sig:7617144ad15dc90e exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.over#sig:c7dad5970c9d6680 exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.plain exact 1 file/symbol
+CONTAINS Java:B.java:class:B -> Java:B.java:method:B.fact exact 1 file/symbol
+CONTAINS Java:B.java:class:B -> Java:B.java:method:B.plain exact 1 file/symbol
+CONTAINS Python:b.py:class:Tree -> Python:b.py:method:Tree.walk exact 1 file/symbol
+CONTAINS Python:b.py:function:outer#sig:a01fc34648e2c00e -> Python:b.py:function:outer#sig:a01fc34648e2c00e#2 exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:A exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.fact exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.over#sig:7617144ad15dc90e exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.over#sig:c7dad5970c9d6680 exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.plain exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:class:B exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:method:B.fact exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:method:B.plain exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:fact exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:plain exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:fib exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:plain exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:arrow exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:plain exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:walk exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:fact exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:is_even exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:is_odd exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:plain exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:shadowed exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:function:fact exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:function:plain exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:function:depth exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:function:plain exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:count exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:plain exact 1 file/symbol
+DEFINES file:b.c -> C:b.c:function:fact exact 1 file/symbol
+DEFINES file:b.c -> C:b.c:function:plain exact 1 file/symbol
+DEFINES file:b.kt -> Kotlin:b.kt:function:countdown exact 1 file/symbol
+DEFINES file:b.kt -> Kotlin:b.kt:function:plain exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:class:Tree exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:outer#sig:a01fc34648e2c00e exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:outer#sig:a01fc34648e2c00e#2 exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:walk exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:method:Tree.walk exact 1 file/symbol
+SIMILAR_TO C:a.c:function:fact -> C:b.c:function:fact pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:fact -> Java:A.java:method:A.fact pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:fact -> Java:B.java:method:B.fact pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:plain -> C:b.c:function:plain pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:plain -> Java:A.java:method:A.plain pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
+SIMILAR_TO C:b.c:function:fact -> Java:A.java:method:A.fact pattern 1 workspace/symbol
+SIMILAR_TO C:b.c:function:fact -> Java:B.java:method:B.fact pattern 1 workspace/symbol
+SIMILAR_TO C:b.c:function:plain -> Java:A.java:method:A.plain pattern 1 workspace/symbol
+SIMILAR_TO C:b.c:function:plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
+SIMILAR_TO Java:A.java:method:A.fact -> Java:B.java:method:B.fact pattern 1 workspace/symbol
+SIMILAR_TO Java:A.java:method:A.plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
+records sha256 2121ca892c3f75c78bfef3edec6d980e34a89ec4cb8366d300bda5ef5cb2d0a7
