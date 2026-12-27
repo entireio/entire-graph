@@ -53,15 +53,20 @@ available. When a private import names a workspace package, its exports
 use the same conditions as a direct import from that file.
 
 An explicit TypeScript `paths` match with a local target takes precedence
-over either package map. Scoped and global import maps still precede
-`paths`. If no path target exists, package lookup continues.
+over either package map. Scoped and global import maps take precedence
+over both `paths` and workspace packages, even without a matching path.
+If no map or path target exists, package lookup continues.
 
 Static imports in `.cts` select `require` and those in `.mts` select
 `import`. In Node16 and NodeNext projects, `.ts` and `.tsx` use the nearest
 `package.json`. Its `"type": "module"` selects `import`, otherwise they
-select `require`. Explicit `require` and dynamic `import()` use their own
+select `require`. Legacy CommonJS projects keep the `import` branch for
+static `.ts` and `.tsx` imports. Explicit `require` and dynamic `import()` use their own
 conditions. A local namespace loader can shadow a static import without
-changing which implementation callers outside its scope reach.
+changing which implementation callers outside its scope reach. A
+destructured constructor selects its class at the `new` expression.
+The first parameter of a direct `import().then()` fulfillment callback
+receives the imported namespace.
 When no runtime branch matches, `types` can supply a target. Projects
 without `customConditions` keep the `module` and `browser` fallbacks.
 JavaScript keeps using the root config and root private imports map.

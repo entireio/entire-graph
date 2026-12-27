@@ -820,7 +820,6 @@ impl Maps {
             .as_deref()
             .or(config.module_resolution.as_deref());
         match module {
-            Some("commonjs") => Mode::Require,
             Some("node16" | "node18" | "node20" | "nodenext") => {
                 if nearest(&self.private, path).is_some_and(|(_, scope)| scope.is_module) {
                     Mode::Import
@@ -970,10 +969,8 @@ impl Maps {
         };
         let package = |name: &str| {
             if mode.is_some() {
-                if let Some(found) = paths(name) {
-                    // Preserve import maps ahead of paths. If no path
-                    // resolves, leave the package lookup order unchanged.
-                    return Ok(Some(import_map(name).unwrap_or(found)));
+                if let Some(found) = import_map(name).or_else(|| paths(name)) {
+                    return Ok(Some(found));
                 }
             }
             find_package(name, conditions)
@@ -995,11 +992,8 @@ impl Maps {
                 ));
             }
         }
-        if let Some(found) = import_map(spec) {
-            return Some(found);
-        }
         if mode.is_none() {
-            if let Some(found) = paths(spec) {
+            if let Some(found) = import_map(spec).or_else(|| paths(spec)) {
                 return Some(found);
             }
         }
@@ -1506,13 +1500,25 @@ mod tests {
             (
                 "import-map.json",
                 br#"{
-                "imports":{"alias":"./map.ts","missing":"./absent.ts"},
+                "imports":{"alias":"./map.ts","missing":"./absent.ts","pkg":"./map.ts"},
                 "scopes":{"./app/":{"alias":"./scoped.ts"}}
             }"#,
             ),
             ("main.ts", b""),
             ("app/main.ts", b""),
             ("app/main.js", b""),
+            (
+                "pkg/package.json",
+                br#"{"name":"pkg","exports":"./index.ts"}"#,
+            ),
+            ("pkg/index.ts", b""),
+            ("plain/tsconfig.json", b"{}"),
+            ("plain/main.ts", b""),
+            (
+                "override/tsconfig.json",
+                br#"{"compilerOptions":{"paths":{"pkg":["../path.ts"]}}}"#,
+            ),
+            ("override/main.ts", b""),
             ("path.ts", b""),
             ("map.ts", b""),
             ("scoped.ts", b""),
@@ -1523,6 +1529,10 @@ mod tests {
             ("app/main.ts", "alias", "scoped.ts"),
             ("app/main.js", "alias", "scoped.ts"),
             ("app/main.ts", "missing", "path.ts"),
+            ("plain/main.ts", "pkg", "map.ts"),
+            ("main.ts", "pkg", "map.ts"),
+            ("override/main.ts", "pkg", "map.ts"),
+            ("app/main.js", "pkg", "pkg/index.ts"),
         ] {
             let resolved = modules
                 .resolve(path, spec)
@@ -1559,6 +1569,12 @@ mod tests {
             ),
             ("app/other/main.ts", b""),
             (
+                "legacy/tsconfig.json",
+                br#"{"compilerOptions":{"module":"commonjs"}}"#,
+            ),
+            ("legacy/main.ts", b""),
+            ("legacy/main.tsx", b""),
+            (
                 "lib/package.json",
                 br#"{"name":"lib","exports":{"import":"./esm.mts","require":"./common.cts"}}"#,
             ),
@@ -1573,6 +1589,8 @@ mod tests {
             ("app/main.mts", "lib/esm.mts"),
             ("app/sub/main.ts", "lib/common.cts"),
             ("app/other/main.ts", "lib/esm.mts"),
+            ("legacy/main.ts", "lib/esm.mts"),
+            ("legacy/main.tsx", "lib/esm.mts"),
         ] {
             for spec in ["lib", "#via"] {
                 let resolved = modules

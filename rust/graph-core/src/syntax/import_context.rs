@@ -46,6 +46,9 @@ pub(crate) struct Sites {
     // reassigned receiver has no target. Other calls use the file binding.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ts_receivers: BTreeMap<usize, Option<usize>>,
+    // Receiver call offset -> constructor and its lexical loader declaration.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ts_constructors: BTreeMap<usize, (String, Option<usize>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,9 +74,34 @@ impl LoaderBinding {
     }
 }
 
+// Only the fulfillment handler's first argument receives the module.
+fn import_callback(call: Node, src: &[u8]) -> Option<Node> {
+    let member = call.parent().filter(|n| n.ty() == b"member_expression")?;
+    if member.field(b"object")?.start() != call.start()
+        || member.field(b"property")?.text(src) != b"then"
+    {
+        return None;
+    }
+    let then = member.parent().filter(|n| n.ty() == b"call_expression")?;
+    let first = |n: Node| n.children().into_iter().find(|n| n.ty() != b"comment");
+    let callback = first(then.field(b"arguments")?)?;
+    if !matches!(callback.ty(), b"arrow_function" | b"function_expression") {
+        return None;
+    }
+    let param = callback
+        .field(b"parameter")
+        .or_else(|| first(callback.field(b"parameters")?))?;
+    let param = param.field(b"pattern").unwrap_or(param);
+    (param.ty() == b"identifier").then_some(param)
+}
+
 // A direct assignment can bind the module, a selected export, or individual
 // members of a destructuring pattern. Never bind the result of a chained call.
-fn loader_bindings(call: Node, require: bool) -> Vec<LoaderBinding> {
+fn loader_bindings(
+    call: Node,
+    require: bool,
+    patterns: &mut Vec<(Node, Node)>,
+) -> Vec<LoaderBinding> {
     let Some(mut parent) = call.parent() else {
         return vec![];
     };
@@ -124,6 +152,7 @@ fn loader_bindings(call: Node, require: bool) -> Vec<LoaderBinding> {
                 ),
                 _ => return None,
             };
+            patterns.push((local, parent));
             Some(LoaderBinding::new(
                 local,
                 Some(export),
@@ -368,19 +397,29 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
         }
         let program = root.start()..root.end();
         let mut namespaces = HashSet::new();
+        let mut patterns = Vec::new();
+        let mut members = HashSet::new();
         for (node, callee, scope) in calls {
             let require = callee.ty() != b"import";
             // A local declaration hides an outer namespace even when the
             // apparent loader is shadowed or its argument is unknown.
             let parsed = (lang == Language::TypeScript).then(|| {
-                let mut bindings = loader_bindings(node, require);
+                let mut bindings = loader_bindings(node, require, &mut patterns);
+                if !require {
+                    if let Some(param) = import_callback(node, src) {
+                        patterns.push((param, param));
+                        bindings.push(LoaderBinding::new(param, None, Some(param.start())));
+                    }
+                }
                 for binding in &mut bindings {
+                    let name = &src[binding.local.clone()];
                     if binding.member.is_none() {
-                        let name = &src[binding.local.clone()];
                         namespaces.insert(name);
                         if script.scope(name, binding.local.start) == Some(&program) {
                             binding.declaration = None;
                         }
+                    } else {
+                        members.insert(name);
                     }
                 }
                 TypeScriptLoader { require, bindings }
@@ -417,6 +456,14 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 );
             }
         }
+        // These bindings supply receivers, never literal loader arguments.
+        for (local, decl) in patterns {
+            script
+                .declarations
+                .entry(local.text(src))
+                .or_default()
+                .push(decl);
+        }
         // Reuse the same lexical scopes and write checks as the loader.
         // An unrelated parameter must never fall back to an outer import.
         for (receiver, open) in receivers {
@@ -430,6 +477,35 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     .binding(name, receiver)
                     .and_then(|(decl, write)| write.is_none().then_some(decl.start()));
                 sites.ts_receivers.insert(open, declaration);
+            }
+            if members.is_empty() {
+                continue;
+            }
+            let Some((instance, written)) = script.binding(name, receiver) else {
+                continue;
+            };
+            let Some(ctor) = instance
+                .field(b"value")
+                .filter(|n| n.ty() == b"new_expression")
+                .and_then(|n| n.field(b"constructor"))
+                .filter(|n| n.ty() == b"identifier")
+            else {
+                continue;
+            };
+            let class = ctor.text(src);
+            if members.contains(class)
+                && script
+                    .scope(class, ctor.start())
+                    .is_some_and(|s| s != &program)
+            {
+                let declaration = script.binding(class, ctor).and_then(|(decl, write)| {
+                    (written.is_none() && write.is_none()).then_some(decl.start())
+                });
+                if let Ok(class) = std::str::from_utf8(class) {
+                    sites
+                        .ts_constructors
+                        .insert(open, (class.to_owned(), declaration));
+                }
             }
         }
     }

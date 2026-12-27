@@ -1442,6 +1442,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn typescript_instances_use_the_constructor_loader_in_scope() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("widget.ts", b"export class Widget { run() {} }"),
+            ("other.ts", b"export class Widget { run() {} }"),
+            ("main.ts", br#"import { Widget } from './other';
+                export function outer() { const w = new Widget(); w.run(); }
+                export function local() { const { Widget } = require('./widget'); const w = new Widget(); w.run(); }
+                export function renamed() { const { Widget: W } = require('./widget'); const w = new W(); w.run(); }
+                export function changed(other: any) { let { Widget } = require('./widget'); Widget = other; const w = new Widget(); w.run(); }
+                export function hidden(require: any) { const { Widget } = require('./widget'); const w = new Widget(); w.run(); }"#),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with(":method:Widget.run") {
+                assert_eq!(r.resolution, "type_inferred");
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        for (caller, target) in [
+            ("outer", "other"),
+            ("local", "widget"),
+            ("renamed", "widget"),
+        ] {
+            assert!(
+                calls
+                    .iter()
+                    .any(|(from, to)| from.ends_with(&format!(":function:{caller}"))
+                        && to.ends_with(&format!(":{target}.ts:method:Widget.run"))),
+                "{calls:?}"
+            );
+        }
+        assert_eq!(calls.len(), 3, "{calls:?}");
+    }
+
+    #[test]
     fn typescript_namespace_calls_use_the_visible_loader_declaration() {
         let mut inv = crate::inventory::fixture_bytes(&[
             ("lib/package.json", br#"{"name":"lib","exports":{"import":"./esm.mts","require":"./cjs.cts"}}"#),
@@ -1456,6 +1493,10 @@ mod tests {
                 export function changed(other: any) { let api = require("lib"); api = other; api.run(); }
                 export function missing() { api.run(); const api = require("lib"); }
                 export function localOnly() { const other = require("lib"); other.run(); }
+                export function fulfilled() { return import("lib").then(m => m.run()); }
+                export function annotated() { return import("lib").then((m: any) => m.run()); }
+                export function rejected() { return import("lib").then(undefined, m => m.run()); }
+                export function unrelated() { return import("lib").catch(m => m.run()); }
                 export function sibling() { other.run(); }"#),
             ("hidden.mts", br#"import * as api from "lib";
                 export function lookalike(require) { const api = require("lib"); api.run(); }"#),
@@ -1482,6 +1523,10 @@ mod tests {
             ("changed", vec![]),
             ("missing", vec![]),
             ("localOnly", vec!["cjs.cts"]),
+            ("fulfilled", vec!["esm.mts"]),
+            ("annotated", vec!["esm.mts"]),
+            ("rejected", vec![]),
+            ("unrelated", vec![]),
             ("sibling", vec![]),
             ("common", vec!["cjs.cts"]),
             ("dynamic", vec!["esm.mts"]),

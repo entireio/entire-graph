@@ -822,6 +822,13 @@ impl<'a> Calls<'a> {
                 .ts_receivers
                 .get(&(offset + open))
         };
+        let local_constructor = |open: usize| {
+            self.source
+                .import_sites
+                .as_ref()?
+                .ts_constructors
+                .get(&(offset + open))
+        };
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
         let pattern = if javascript {
@@ -1071,6 +1078,7 @@ impl<'a> Calls<'a> {
             }
             if !receiver.is_empty()
                 && (local.is_some()
+                    || local_constructor(open).is_some()
                     || required
                     || vars.shadows.contains_key(receiver)
                     // Each such C# site keeps its own lookup: a local of
@@ -1364,7 +1372,26 @@ impl<'a> Calls<'a> {
                 } else {
                     from
                 };
-                let Some(owner) = self.receiver_owner(idx, origin, ty, Some(call.method)) else {
+                let owner = if let Some((class, pos)) = call.arg_open.and_then(local_constructor) {
+                    // Resolve the type where the instance was constructed. A
+                    // file import of the same name may refer to another class.
+                    let Some(binding) = pos.and_then(|at| self.destructured(class, at)) else {
+                        continue;
+                    };
+                    let export = binding.member.as_deref().unwrap_or(class);
+                    self.type_imports
+                        .choose(
+                            self.source,
+                            Some(from),
+                            class,
+                            Some(binding),
+                            self.named(export).filter(|s| is_type(s)),
+                        )
+                        .or_else(|| None)
+                } else {
+                    self.receiver_owner(idx, origin, ty, Some(call.method))
+                };
+                let Some(owner) = owner else {
                     continue;
                 };
                 protocol = owner.kind == "protocol";
