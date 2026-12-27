@@ -32,9 +32,11 @@ mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
 mod csharp_paths;
+pub(crate) mod desktop_bridge;
 pub(crate) use csharp_paths::{path_key, same_name, same_path, spellings, UsingKind, UsingLevel};
 pub(crate) mod csharp_patterns;
 pub(crate) mod field_types;
+pub(crate) mod http_routes;
 pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
@@ -52,6 +54,7 @@ pub(crate) mod python_scopes;
 mod recovery;
 pub(crate) mod references;
 pub(crate) mod ruby_scopes;
+pub(crate) mod run_scripts;
 pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
@@ -59,6 +62,7 @@ pub(crate) mod rust_receivers;
 mod secondary;
 pub(crate) mod solidity;
 mod sql;
+mod test_markers;
 pub(crate) use sql::tables as sql_tables;
 pub(crate) mod zig_paths;
 
@@ -977,6 +981,7 @@ fn parse_masked(
                     parameter_names(row.node, src)
                 };
                 entity.signature_types = signature_types(row.node, src);
+                entity.test_marker = test_markers::marked(row.node, src, lang);
             }
         }
         blocks::entities(root, src, lang, &mut parsed.entities);

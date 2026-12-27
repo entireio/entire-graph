@@ -719,7 +719,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     for file in files.iter().filter(|f| f.language == "Dockerfile") {
         dockerfile(file, emit);
     }
-    workflows::resolve(&files, emit);
+    workflows::resolve(inv, &files, emit);
     let docs = files
         .iter()
         .filter(|f| f.language == "YAML")

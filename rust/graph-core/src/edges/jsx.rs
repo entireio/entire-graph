@@ -231,7 +231,7 @@ impl Renders {
                         Component::Local { .. } => ("file", "exact"),
                         Component::Import { .. } => ("module", "import_resolved"),
                     };
-                    result.edges.push(resolved_call(
+                    let mut r = resolved_call(
                         from,
                         to,
                         0.95,
@@ -242,7 +242,10 @@ impl Renders {
                         },
                         scope,
                         resolution,
-                    ));
+                    );
+                    // A component rendering itself is recursion, marked so.
+                    mark_recursive(&mut r, from);
+                    result.edges.push(r);
                     result.edges.len() - 1
                 });
             if let Some(positions) = positions {

@@ -614,6 +614,30 @@ impl<'a> Resolver<'a> {
                 if name == from.name && !calls(name).iter().any(|c| c.path.contains('.'))
                     || !top && children.contains(&(from.id.as_str(), name))
                 {
+                    if name == from.name && !top {
+                        let same_file: Vec<_> = self
+                            .index
+                            .by_name
+                            .get(name)
+                            .map_or(&[][..], |bucket| bucket.all())
+                            .iter()
+                            .copied()
+                            .filter(|s| s.file_path == file.path)
+                            .collect();
+                        let scanned = stripped.as_deref().or(cpp.as_deref()).unwrap_or(block);
+                        let shadowed = children.contains(&(from.id.as_str(), name));
+                        if let Some(r) = super::recursion(
+                            from,
+                            &same_file,
+                            shadowed,
+                            &file.content,
+                            &file.symbols,
+                            scanned,
+                            offset,
+                        ) {
+                            emit(r);
+                        }
+                    }
                     continue;
                 }
                 self.resolve(from, name, false, calls(name), &mut |mut r, at| {

@@ -39,6 +39,7 @@ mod specialists;
 mod sql_tables;
 mod swift_exposure;
 mod templates;
+pub(crate) mod test_calls;
 mod type_imports;
 mod verilog;
 mod vue;
@@ -83,6 +84,7 @@ fn append_evidence(edge: &mut Relation, item: Evidence) {
 }
 mod js_maps;
 mod modules;
+pub(crate) use modules::clean as clean_path;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
@@ -287,7 +289,7 @@ pub(crate) fn resolve_masked_with_sites(
         let mut stores = vue.store_imports(f, bindings);
         let mut tests = (inv.full
             && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
-            && specs::spec_path(&f.path))
+            && specs::test_path(&f.path))
         .then(|| {
             specs::Specs::new(bindings.iter().map(|(local, b)| {
                 (
@@ -725,6 +727,7 @@ pub(crate) fn resolve_masked_with_sites(
             rust_facts: &rust_facts,
             rust_macros: &rust_macros,
             dart_locals: Default::default(),
+            py_values: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -1281,6 +1284,42 @@ fn shared_lines(symbols: &[Symbol]) -> HashSet<usize> {
     shared
 }
 
+/// Reason and evidence kind of a direct recursion edge, the mark every
+/// consumer reads to leave it out of caller and dependent counts.
+pub(crate) const RECURSIVE: &str = "recursive";
+const RECURSIVE_REASON: &str = "direct recursion: call expression resolved to the caller itself";
+
+/// Whether `r` is a call of a symbol to itself carrying the recursive mark,
+/// the one test every pass and the host apply to leave it out of counts.
+pub(crate) fn recursive(r: &Relation) -> bool {
+    matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
+        && r.from_id == r.to_id
+        && r.evidence.first().is_some_and(|e| e.kind == RECURSIVE)
+}
+
+/// Puts the recursive mark first on a call `r` of `from` to itself, so any
+/// pass that emits a self-call (a call scan, a component rendering itself)
+/// marks it alike. Any other relation is left unchanged.
+pub(crate) fn mark_recursive(r: &mut Relation, from: &Symbol) {
+    if !matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
+        || r.from_id != r.to_id
+        || r.from_id != from.id
+        || recursive(r)
+    {
+        return;
+    }
+    r.evidence.insert(
+        0,
+        Evidence::new(
+            RECURSIVE,
+            &from.file_path,
+            from.start_line,
+            from.end_line,
+            &from.name,
+        ),
+    );
+}
+
 struct Calls<'a> {
     sites: Option<&'a scip::Sites<'a>>,
     line_starts: &'a [usize],
@@ -1329,6 +1368,249 @@ struct Calls<'a> {
     rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
     // Call sites of this Dart source's local functions, collected on first use.
     dart_locals: std::cell::OnceCell<dart::LocalSites>,
+    // Python names the file uses other than as a callee, once per file.
+    py_values: std::cell::OnceCell<HashSet<String>>,
+}
+
+/// Direct recursion: the edge from the caller to itself, when a bare call
+/// to its own name in its body can bind to nothing else. Each call scan
+/// drops that name because a scanned block also holds the declaration
+/// header; this asks again for the body alone. A call counts only below
+/// the header, which ends where the syntax tree's body node starts (or,
+/// where the source differs from the normalized signature, at the end of
+/// the name token's line), so a header never counts;
+/// only outside every declaration nested in the caller, whose calls are
+/// its own; and only as a call, never as a callback argument or behind a
+/// qualifier (`a::f`, `a->f`, `$a`, `\\f`). The caller must be the only
+/// declaration of the name in `same_file`, and the scan must not have found
+/// the name `shadowed` by an import, parameter or scope. Only a function of
+/// C, Go, Python or Rust qualifies: none of them overloads a function, so
+/// no same-named declaration of another file can take the call, whereas a
+/// method, a C++ member defined out of line, or a function of a language
+/// that overloads or redefines functions may bind elsewhere. Every other use of the name in the body (a
+/// local binding such as `f := other`, an assignment, a value reference)
+/// leaves the call undecided, so it gives no edge. `block` starts at byte `offset` of `content` and
+/// may be masked, keeping its byte positions; `symbols` are the file's.
+pub(super) fn recursion(
+    from: &Symbol,
+    same_file: &[&Symbol],
+    shadowed: bool,
+    content: &[u8],
+    symbols: &[Symbol],
+    block: &str,
+    offset: usize,
+) -> Option<Relation> {
+    let lang = from.language.as_str();
+    if from.kind != "function"
+        || !matches!(lang, "C" | "Go" | "Python" | "Rust")
+        // A header read as C can hold a C++ member defined out of line, or
+        // a C++ overload declared without a body that the call takes.
+        || lang == "C" && (from.qualified_name.contains("::") || from.file_path.ends_with(".h"))
+        || shadowed
+        || flows::params(from).contains(from.name.as_str())
+        || !matches!(same_file, [only] if only.id == from.id)
+    {
+        return None;
+    }
+    let source = content.get(from.source_start_byte..from.source_end_byte.min(content.len()))?;
+    // The signature is the header up to the body node of the syntax tree;
+    // where the source starts with it verbatim, the body follows it, on the
+    // same line or not. Otherwise the body starts at the end of the name
+    // token's line: as many line breaks after the declaration's first byte
+    // as the name lies below its first line, plus one.
+    let header = if !from.signature.is_empty() && source.starts_with(from.signature.as_bytes()) {
+        from.signature.len()
+    } else {
+        let below = from.name_line.checked_sub(from.start_line)? + 1;
+        source
+            .iter()
+            .enumerate()
+            .filter(|(_, &b)| b == b'\n')
+            .nth(below - 1)?
+            .0
+            + 1
+    };
+    // A parameter named like the function, such as a C function pointer
+    // `int f(int (*f)(int))` that the parameter list does not report,
+    // shadows it: the name may appear in the header only once.
+    let head = resolver::masked(&String::from_utf8_lossy(source.get(..header)?));
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
+    let named = head
+        .as_bytes()
+        .split(|&b| !word(b))
+        .filter(|w| *w == from.name.as_bytes())
+        .count();
+    if named > 1 {
+        return None;
+    }
+    let body = (from.source_start_byte + header).checked_sub(offset)?;
+    let text = block.get(body..)?;
+    let mut tokens = scip::Tokens::default();
+    resolver::scan_names_with_sites(
+        text,
+        js(lang),
+        lang == "Dart",
+        false,
+        None,
+        Some(&mut tokens),
+    );
+    // The spans of the declarations nested in the caller, merged and sorted
+    // once, so each call is looked up rather than tested against every symbol.
+    let mut spans: Vec<(usize, usize)> = symbols
+        .iter()
+        .filter(|s| {
+            s.id != from.id
+                && from.source_start_byte <= s.source_start_byte
+                && s.source_end_byte <= from.source_end_byte
+        })
+        .map(|s| (s.source_start_byte, s.source_end_byte))
+        .collect();
+    spans.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
+    for (a, b) in spans {
+        match merged.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    let nested = |at: usize| {
+        let i = merged.partition_point(|&(a, _)| a <= at);
+        i > 0 && at < merged[i - 1].1
+    };
+    let qualified = |at: usize| {
+        let before = text.as_bytes()[..at].trim_ascii_end();
+        [b"::".as_slice(), b"->", b".", b"\\", b"$"]
+            .iter()
+            .any(|q| before.ends_with(q))
+    };
+    let name = from.name.as_bytes();
+    // Every whole-word use of the name in the body outside strings and
+    // comments: a caller may pass the block unmasked, so it is masked here,
+    // keeping byte positions, as the call scan skips literals.
+    let masked = resolver::masked(text);
+    let bytes = masked.as_bytes();
+    let uses: Vec<usize> = (0..bytes.len().saturating_sub(name.len() - 1))
+        .filter(|&at| {
+            bytes[at..].starts_with(name)
+                && !bytes
+                    .get(at.wrapping_sub(1))
+                    .is_some_and(|&b| at > 0 && word(b))
+                && !bytes.get(at + name.len()).is_some_and(|&b| word(b))
+        })
+        .collect();
+    let mut calls = tokens.offsets(&from.name).to_vec();
+    // A Rust call with explicit type arguments, `f::<T>(n)`, is a call the
+    // generic scan does not read: the name, `::<`, balanced type arguments
+    // without parentheses or a block, then `(`.
+    if lang == "Rust" {
+        for &at in &uses {
+            let rest = &bytes[at + name.len()..];
+            let Some(args) = rest.trim_ascii_start().strip_prefix(b"::") else {
+                continue;
+            };
+            let Some(args) = args.trim_ascii_start().strip_prefix(b"<") else {
+                continue;
+            };
+            let mut depth = 1usize;
+            let mut end = None;
+            for (i, &b) in args.iter().enumerate() {
+                match b {
+                    b'<' => depth += 1,
+                    b'>' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(i);
+                            break;
+                        }
+                    }
+                    b'(' | b')' | b'{' | b'}' | b';' => break,
+                    _ => {}
+                }
+            }
+            if end.is_some_and(|e| args[e + 1..].trim_ascii_start().starts_with(b"(")) {
+                calls.push(at);
+            }
+        }
+        calls.sort_unstable();
+        calls.dedup();
+    }
+    let call_set: HashSet<usize> = calls.iter().copied().collect();
+    if uses.iter().any(|at| !call_set.contains(at))
+        || !calls
+            .iter()
+            .any(|&at| !tokens.callback(at) && !qualified(at) && !nested(offset + body + at))
+    {
+        return None;
+    }
+    let mut r = resolved_call(from, from, 0.92, RECURSIVE_REASON, "file", "exact");
+    mark_recursive(&mut r, from);
+    Some(r)
+}
+
+impl Calls<'_> {
+    /// The names this Python file uses anywhere other than right before a
+    /// call's `(`: an assignment, a value reference or an attribute
+    /// access. Strings and comments are masked; computed once per file.
+    fn python_values(&self) -> &HashSet<String> {
+        self.py_values.get_or_init(|| {
+            let masked = python::mask(&String::from_utf8_lossy(&self.source.content));
+            let b = masked.as_bytes();
+            let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80;
+            let mut out = HashSet::new();
+            let mut i = 0;
+            while i < b.len() {
+                if !word(b[i]) || b[i].is_ascii_digit() {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < b.len() && word(b[i]) {
+                    i += 1;
+                }
+                let next = b[i..].iter().find(|c| !matches!(c, b' ' | b'\t'));
+                if next != Some(&b'(') {
+                    out.insert(String::from_utf8_lossy(&b[start..i]).into_owned());
+                }
+            }
+            out
+        })
+    }
+
+    /// `recursion` for a bare call to `name` in this source file.
+    fn recursion(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        block: &str,
+        offset: usize,
+    ) -> Option<Relation> {
+        let from = from.filter(|s| s.name == name)?;
+        // A Java method shadows a static import of its own name.
+        let imported =
+            self.bindings.contains_key(name) && !(from.language == "Java" && from.kind == "method");
+        let shadowed = imported
+            || self
+                .py
+                .as_ref()
+                .is_some_and(|py| !py.generic_allowed(Some(from), name))
+            // A Python module can rebind the function anywhere (`f = g`,
+            // `f = deco(f)`); a name the file uses other than as a callee
+            // is never decided.
+            || from.language == "Python" && self.python_values().contains(name)
+            // The JavaScript scopes do not record a local `const` that
+            // shadows the function, so a JavaScript call is never decided.
+            || js(&from.language);
+        let same_file = self.file.get(name).map_or(&[][..], Vec::as_slice);
+        recursion(
+            from,
+            same_file,
+            shadowed,
+            &self.source.content,
+            &self.source.symbols,
+            block,
+            offset,
+        )
+    }
 }
 
 impl Calls<'_> {
@@ -1512,6 +1794,9 @@ impl Calls<'_> {
                 continue;
             }
             if self.skip_name(from, name, block) {
+                if let Some(r) = self.recursion(from, name, block, offset) {
+                    emit(r);
+                }
                 continue;
             }
             let mut add = |to: &Symbol, confidence: f64, reason: &str, resolution: &str| {
@@ -1804,6 +2089,177 @@ mod tests {
             ..Default::default()
         })
     }
+    #[test]
+    fn direct_recursion_is_one_marked_self_edge() {
+        let sources = [
+            (
+                "a.py",
+                "Python",
+                "def fact(n):\n    return 1 if n < 2 else n * fact(n - 1)\n\ndef plain(n):\n    return n\n\ndef hidden(hidden):\n    return hidden(1)\n",
+            ),
+            (
+                "a.go",
+                "Go",
+                "package a\n\nfunc fib(n int) int {\n\treturn fib(n - 1)\n}\n\nfunc plain(n int) int {\n\treturn n\n}\n",
+            ),
+            (
+                "b.c",
+                "C",
+                "int fact(int n)\n{\n    return fact(n - 1);\n}\n\nint plain(int n)\n{\n    return n;\n}\n",
+            ),
+            (
+                "t.jsx",
+                "JavaScript",
+                "export function Tree({ node }) {\n  return <ul>{node.kids.map((k) => <Tree node={k} />)}</ul>;\n}\n",
+            ),
+        ];
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: sources.iter().map(|&(p, l, c)| file(p, l, c)).collect(),
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let mut rows = vec![];
+            resolve_masked(
+                &inv,
+                &mut |r| rows.push(r),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+            let mut names: Vec<_> = selves.iter().map(|r| r.to_id.as_str()).collect();
+            names.sort();
+            // C keeps no fast-profile self-edge: its fast scan is not hooked.
+            // A component rendering itself carries the same mark.
+            let mut want = vec![
+                "a.go:function:fib",
+                "t.jsx:function:Tree",
+                "a.py:function:fact",
+            ];
+            if full {
+                want.insert(0, "b.c:function:fact");
+            }
+            assert_eq!(names.len(), want.len(), "full={full}: {names:?}");
+            for (got, want) in names.iter().zip(&want) {
+                assert!(got.ends_with(want), "full={full}: {got} is not {want}");
+            }
+            for r in selves {
+                assert_eq!((r.kind.as_str(), r.resolution.as_str()), ("CALLS", "exact"));
+                assert_eq!(r.evidence[0].kind, RECURSIVE);
+                assert!(recursive(r));
+                if !r.from_id.contains("t.jsx") {
+                    assert_eq!(r.confidence, 0.92);
+                    assert_eq!(r.reason, RECURSIVE_REASON);
+                }
+            }
+        }
+    }
+
+    // A Python module that rebinds the function anywhere, a C header,
+    // where a C++ overload declared without a body can take the call, and a
+    // C function pointer parameter named like the function give no edge.
+    #[test]
+    fn recursion_refuses_a_rebound_name_and_a_header() {
+        let sources = [
+            (
+                "a.py",
+                "Python",
+                "def f(n):\n    return f(n - 1)\n\ndef g(n):\n    return 0\n\nf = g\n",
+            ),
+            (
+                "b.py",
+                "Python",
+                "def h(n):\n    return h(n - 1)\n\nh = wrap(h)\n",
+            ),
+            (
+                "u.h",
+                "C",
+                "int f(int n);\nstatic inline int f2(double x) { return f2(1); }\n",
+            ),
+            ("p.c", "C", "int f(int (*f)(int)) { return f(0); }\n"),
+            // A turbofish that is not followed by a call is a value use.
+            ("v.rs", "Rust", "fn v<T>(n: usize) -> usize {\n    let g = v::<T>;\n    if n > 0 { v::<T>(n - 1) } else { 0 }\n}\n"),
+        ];
+        let mut inv = Inventory {
+            full: true,
+            files: sources.iter().map(|&(p, l, c)| file(p, l, c)).collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut rows = vec![];
+        resolve_masked(
+            &inv,
+            &mut |r| rows.push(r),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+        assert!(selves.is_empty(), "{selves:?}");
+    }
+
+    // A generated body with many self-calls and nested declarations is
+    // decided in time linear in its size.
+    #[test]
+    fn recursion_scales_with_many_self_calls() {
+        let mut body = String::from("def f(n):\n");
+        for i in 0..5_000 {
+            body.push_str("    f(0)\n");
+            if i % 4 == 0 {
+                body.push_str(&format!("    def g{i}():\n        return f(1)\n"));
+            }
+        }
+        let mut inv = Inventory {
+            full: true,
+            files: vec![file("big.py", "Python", &body)],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let started = std::time::Instant::now();
+        let mut rows = vec![];
+        resolve_masked(
+            &inv,
+            &mut |r| rows.push(r),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        let selves = rows
+            .iter()
+            .filter(|r| r.from_id == r.to_id && r.to_id.ends_with("big.py:function:f"))
+            .count();
+        assert_eq!(selves, 1);
+    }
+
+    // A comment or a string naming the function is no use of it: the body
+    // is masked before its uses are counted, whatever block the scan passed.
+    #[test]
+    fn recursion_ignores_the_name_in_comments_and_strings() {
+        let rust = "fn walk(n: u32) -> u32 {\n    // walk again\n    log(\"walk\");\n    if n == 0 { 0 } else { walk(n - 1) }\n}\n\nfn log(_: &str) {}\n\nfn typed<T>(n: usize) {\n    if n > 0 {\n        typed::<Vec<T>>(n - 1);\n    }\n}\n";
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![file("src/lib.rs", "Rust", rust)],
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let mut rows = vec![];
+            resolve_masked(
+                &inv,
+                &mut |r| rows.push(r),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let mut selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+            selves.sort_by(|a, b| a.to_id.cmp(&b.to_id));
+            // A turbofish self-call `typed::<Vec<T>>(n - 1)` is a call too.
+            assert_eq!(selves.len(), 2, "full={full}: {selves:?}");
+            assert!(selves[0].to_id.ends_with("src/lib.rs:function:typed"));
+            assert!(selves[1].to_id.ends_with("src/lib.rs:function:walk"));
+            assert!(selves.iter().all(|r| recursive(r)));
+        }
+    }
+
     #[test]
     fn receiver_scope_timeout_is_reported_once_per_file() {
         let php = format!(

@@ -1,0 +1,64 @@
+fixture-archive v1
+file "text/parse.go" 57
+package text
+
+func parse(s string) int { return len(s) }
+
+file "text/calc.go" 55
+package text
+
+func Sum(a, b int) int {
+	return a + b
+}
+
+file "text/calc_test.go" 106
+package text
+
+import "testing"
+
+func TestTotal(t *testing.T) {
+	if Sum(1, 2) != 3 {
+		t.Fatal("sum")
+	}
+}
+
+file "clean.py" 35
+def clean(s):
+    return s.strip()
+
+file "tests/test_parse.py" 34
+def test_parse():
+    assert True
+
+file "tests/test_clean.py" 34
+def test_clean():
+    assert True
+
+file "clamp.c" 47
+int clamp(int x)
+{
+    return x < 0 ? 0 : x;
+}
+
+file "tests/clamp_test.cpp" 22
+void test_clamp()
+{
+}
+
+file "Sources/Fmt/fmt.swift" 49
+func fmt(_ s: String) -> String {
+    return s
+}
+
+file "tests/test_fmt.py" 32
+def test_fmt():
+    assert True
+
+file "tests/test_clamp.py" 34
+def test_clamp():
+    assert True
+
+file "tests/fmt_test.c" 24
+void test_fmt(void) {
+}
+

@@ -1,0 +1,6 @@
+A Python test links to the unit it calls through a resolved import, directly or through a helper of its own file, even when the names do not match; a name-matched test keeps its naming link, and a symbol that is imported but only named in a comment or string gets none
++ TESTS Python:tests/test_calc.py:function:test_add -> Python:calc.py:function:add import_resolved
++ TESTS Python:tests/test_calc.py:function:test_sum_of_two -> Python:calc.py:function:add import_resolved
++ TESTS Python:tests/test_calc.py:function:test_product -> Python:calc.py:function:mul import_resolved
+- TESTS Python:tests/test_calc.py:function:test_mentions_only -> Python:calc.py:function:unused
+- TESTS Python:tests/test_calc.py:function:test_product -> Python:calc.py:function:add

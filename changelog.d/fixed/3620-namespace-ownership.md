@@ -33,6 +33,7 @@ revision also covers class lookup, receiver scopes, type bindings, namespace ali
 transitive directives, declaration order across includes, qualified
 aggregate definitions, same-file calls and cache recovery.
 Headers with named C++ namespaces use C++ in every profile. If that probe
-times out, the original reader still supplies declarations. The core
-revision advances so all caches are rebuilt with both the shared header
-handling and parsed import sites.
+times out, the original reader still supplies declarations. A qualified
+C++ call can reach a different function with the caller's name. Direct
+C recursion keeps its self-edge. The core revision advances so caches
+are rebuilt with these rules, shared header handling and parsed import sites.

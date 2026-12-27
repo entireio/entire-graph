@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=5 relations=14 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=5 relations=15 partial_failures=0 completeness=ok
 languages Python=semantic
 file "src/flask/__init__.py" Python
 file "src/flask/app.py" Python
@@ -20,6 +20,7 @@ DEFINES file:tests/test_basic.py -> Python:tests/test_basic.py:function:test_run
 IMPORTS file:src/flask/__init__.py -> file:src/flask/app.py import_resolved 0.95 module/file
 IMPORTS file:tests/test_basic.py -> file:src/flask/__init__.py import_resolved 0.88 module/file
 PARAM_TYPE Python:tests/test_basic.py:function:test_run -> Python:src/flask/app.py:class:Flask import_resolved 0.85 module/symbol
+TESTS Python:tests/test_basic.py:function:test_make -> Python:src/flask/app.py:class:Flask import_resolved 0.8 module/symbol
 TESTS Python:tests/test_basic.py:function:test_run -> Python:src/flask/app.py:method:Flask.run name_only 0.8 module/symbol
 USES_TYPE Python:tests/test_basic.py:function:test_run -> Python:src/flask/app.py:class:Flask import_resolved 0.85 module/symbol
-records sha256 283aa1f03daf971fdb09367fdb79c025237469f3654b43ada613868cb8ea12b5
+records sha256 00c6dfb972a9d9fc7fbe64b4cff2a0aaccdadd13a680f94716ab0a0f57a71fd0
