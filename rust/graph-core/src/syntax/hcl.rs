@@ -140,6 +140,8 @@ fn plain_key(key: &str) -> bool {
 #[derive(Default)]
 pub(crate) struct Terraform<'a> {
     pub resources: Vec<&'a Symbol>,
+    // A header recovered without a block symbol can only rule out a target.
+    pub incomplete_resources: Vec<String>,
     pub reads: Vec<Traversal<'a>>,
 }
 
@@ -178,17 +180,92 @@ fn intact_header(block: Node) -> bool {
     false
 }
 
-// Recovery can put an unfinished selector (e.g. the '[' in node.api[)
-// beside the attribute or just outside its body. Do not treat the clean
-// prefix as a whole-object reference.
+// ERROR can replace the root, sit beside the body, or be an item in it.
+// Only complete items before the damaged header are still top-level.
+// A block after its opening brace may be nested in the damaged block.
+fn terraform_items(root: Node, src: &[u8], incomplete: &mut Vec<String>) -> Vec<Node> {
+    if !root.has_error() {
+        return root.child(b"body").map(Node::children).unwrap_or_default();
+    }
+    let mut items = Vec::new();
+    let mut collect = |node: Node| {
+        if node.ty() != b"ERROR" {
+            items.push(node);
+            return;
+        }
+        let mut parts = node
+            .children()
+            .into_iter()
+            .filter(|n| n.ty() != b"comment")
+            .peekable();
+        while let Some(item) = parts.next_if(|n| matches!(n.ty(), b"block" | b"attribute")) {
+            items.push(item);
+        }
+        incomplete.extend(recovered_address(parts, src));
+    };
+    if root.ty() == b"ERROR" {
+        collect(root);
+    } else {
+        for node in root.children() {
+            if node.ty() == b"body" {
+                node.children().into_iter().for_each(&mut collect);
+            } else {
+                collect(node);
+            }
+        }
+    }
+    items
+}
+
+// Require the kind, both labels and the opening brace with no intervening error.
+fn recovered_address(parts: impl Iterator<Item = Node>, src: &[u8]) -> Option<String> {
+    let mut parts = parts.take_while(|n| !n.has_error());
+    let kind = parts.next()?;
+    if kind.ty() != b"identifier" {
+        return None;
+    }
+    let prefix = match kind.text(src) {
+        b"resource" => "",
+        b"data" => "data.",
+        _ => return None,
+    };
+    let mut label = || {
+        let part = parts.next()?;
+        let value = match part.ty() {
+            b"identifier" => part,
+            b"string_lit" => part.child(b"template_literal")?,
+            _ => return None,
+        };
+        let name = std::str::from_utf8(value.text(src)).ok()?;
+        (!name.is_empty() && !name.contains('.')).then_some(name)
+    };
+    let ty = label()?;
+    let name = label()?;
+    (parts.next()?.ty() == b"block_start").then(|| format!("{prefix}{ty}.{name}"))
+}
+
+// Recovery can put an unfinished selector beside the attribute or just
+// outside its body. Comments can separate the prefix from the error, but
+// a newline outside a comment ends the argument.
 fn intact_attribute(attr: Node) -> bool {
     if attr.has_error() {
         return false;
     }
-    let next = attr.sibling(true).or_else(|| attr.parent()?.sibling(true));
-    !next.is_some_and(|n| {
-        n.ty() == b"ERROR" && unsafe { ts_node_start_point(n).row == ts_node_end_point(attr).row }
-    })
+    let mut end = unsafe { ts_node_end_point(attr).row };
+    for node in [Some(attr), attr.parent()].into_iter().flatten() {
+        let mut next = node.sibling(true);
+        while let Some(n) = next {
+            if unsafe { ts_node_start_point(n).row } != end {
+                return true;
+            }
+            if n.ty() != b"comment" {
+                return n.ty() != b"ERROR";
+            }
+            end = unsafe { ts_node_end_point(n).row };
+            next = n.sibling(true);
+        }
+    }
+    true
 }
 
 // The host can restore declarations without a tree. Re-read only Terraform
@@ -201,17 +278,14 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
         return facts;
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
-    let Some(body) = root.child(b"body") else {
-        return facts;
-    };
+    let items = terraform_items(root, src, &mut facts.incomplete_resources);
     let blocks: std::collections::HashMap<_, _> = file
         .symbols
         .iter()
         .filter(|s| s.kind == "block")
         .map(|s| ((s.source_start_byte, s.source_end_byte), s))
         .collect();
-    for block in body
-        .children()
+    for block in items
         .into_iter()
         .filter(|n| n.ty() == b"block" && intact_header(*n))
     {

@@ -421,6 +421,7 @@ fn terraform_dependencies<'a>(
     }
     // Plain HCL in the same directory must neither supply nor obscure a target.
     let mut resources: HashMap<(&str, &str), Option<&Symbol>> = HashMap::new();
+    let mut incomplete = Vec::new();
     let mut reads = Vec::new();
     let mut blocks = HashMap::new();
     for f in files.iter().filter(|f| f.path.ends_with(".tf")) {
@@ -429,6 +430,7 @@ fn terraform_dependencies<'a>(
         let facts = crate::syntax::hcl::terraform(f);
         if !is_override(&f.path) {
             let dir = module_dir(&f.path);
+            incomplete.extend(facts.incomplete_resources.into_iter().map(|key| (dir, key)));
             for s in facts.resources {
                 resources
                     .entry((dir, address(s)))
@@ -437,6 +439,10 @@ fn terraform_dependencies<'a>(
             }
         }
         reads.extend(facts.reads);
+    }
+    // Apply these after indexing so file order cannot hide a duplicate.
+    for (dir, key) in &incomplete {
+        resources.remove(&(*dir, key.as_str()));
     }
     let mut seen = HashSet::new();
     for read in reads {
@@ -731,6 +737,121 @@ resource "thing" "use" {
                 (owner, "main.tf:resource.node.api"),
             ])
         );
+    }
+
+    #[test]
+    fn terraform_comments_do_not_hide_unfinished_selectors() {
+        let owner = "main.tf:resource.client.view";
+        for suffix in ["/* c */ [", "/* c */ /* d */ [", "/* c\n d */ ["] {
+            let src = format!(
+                r#"resource "box" "a" {{}}
+resource "box" "ok" {{}}
+resource "client" "view" {{
+  control = box.ok.name /* c */ [0]
+  value = box.a.id {suffix}
+}}
+"#
+            );
+            assert_eq!(
+                pairs(vec![fixture("main.tf", &src)]),
+                own(&[
+                    (owner, "external:config:terraform:attribute:.:box.ok.name"),
+                    (owner, "main.tf:resource.box.ok"),
+                ]),
+                "{suffix}"
+            );
+        }
+    }
+
+    #[test]
+    fn terraform_recovered_headers_withhold_only_the_ambiguous_address() {
+        let src = r#"resource "box" "a" {}
+data "box" "a" {}
+output "read" { value = [box.a.id, resource.box.a.id, data.box.a.id] }
+"#;
+        let reader = "main.tf:output.read";
+        // An invalid token can leave just a header under ERROR, with no
+        // block symbol. Check either file order and both namespaces.
+        for (path, header, unique) in [
+            ("other.tf", "resource", "data.box.a"),
+            ("first.tf", "data", "resource.box.a"),
+        ] {
+            let other = format!("{header} \"box\" \"a\" {{\n  bad = @\n}}\n");
+            let key = unique.strip_prefix("resource.").unwrap_or(unique);
+            assert_eq!(
+                pairs(vec![fixture("main.tf", src), fixture(path, &other)]),
+                own(&[
+                    (
+                        reader,
+                        &format!("external:config:terraform:attribute:.:{key}.id")
+                    ),
+                    (reader, &format!("main.tf:{unique}")),
+                ]),
+                "{header}"
+            );
+        }
+    }
+
+    #[test]
+    fn terraform_root_error_preserves_blocks_before_the_damaged_header() {
+        let reader = "main.tf:output.read";
+        let inner = "other.tf:output.inner";
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                r#"resource "box" "a" {}
+output "read" { value = [box.a.id, box.ok.name] }
+"#,
+            ),
+            fixture(
+                "other.tf",
+                r#"resource "box" "ok" {}
+output "inner" { value = box.ok.name }
+resource "box" "a" {
+  bad = @
+}
+"#,
+            ),
+        ]);
+        let name = "external:config:terraform:attribute:.:box.ok.name";
+        let target = "other.tf:resource.box.ok";
+        assert_eq!(
+            got,
+            own(&[
+                (reader, name),
+                (inner, name),
+                (reader, target),
+                (inner, target)
+            ])
+        );
+    }
+
+    #[test]
+    fn terraform_recovered_headers_require_a_top_level_declaration_in_the_module() {
+        let src = r#"resource "box" "a" {}
+output "read" { value = box.a.id }
+"#;
+        let duplicate = r#"resource "box" "a" { bad = @ }"#;
+        let nested = "resource \"wrapper\" \"outer\" {\n  resource \"box\" \"a\" {}\n  bad = @\n}";
+        let reader = "main.tf:output.read";
+        let main = || fixture("main.tf", src);
+        assert_eq!(
+            pairs(vec![
+                main(),
+                fixture("child/other.tf", duplicate),
+                fixture("local_override.tf", duplicate),
+                fixture("other.hcl", duplicate),
+                fixture("nested.tf", nested),
+                fixture("invalid.tf", r#"resource "box" @ "a" { bad = @ }"#),
+            ]),
+            own(&[
+                (reader, "external:config:terraform:attribute:.:box.a.id"),
+                (reader, "main.tf:resource.box.a"),
+            ])
+        );
+        // Recovery may place the error beside a valid top-level body.
+        let trailing = "resource \"box\" \"ok\" {}\nresource /* c */ box \"a\" { bad = @ }\n";
+        assert!(pairs(vec![main(), fixture("other.tf", trailing)]).is_empty());
     }
 
     #[test]
