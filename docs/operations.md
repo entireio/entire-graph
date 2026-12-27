@@ -254,7 +254,7 @@ The script checks the answers and cache hits outside each measurement.
 It prints raw wall-clock samples and medians as JSON and exits nonzero
 if the 3,000-file query median reaches 0.8 seconds.
 See [warm lookup measurements](#warm-lookup-measurements) for the
-three-round comparison and its CPU activity limits.
+three-round comparison and the observed CPU load.
 
 On a new tree, the native indexer can reuse declarations from the previous
 index across commits and branches. A local pack under `extraction/v3-<core identity revision>`
@@ -345,39 +345,49 @@ print after the answer.
 
 ### Warm lookup measurements
 
-These historical measurements compare `6aea52edd` with `b2a11f9ee` on
-macOS 27.3.1 with 18 physical cores, 18 logical CPUs and 36 GiB of memory.
-They predate the changes to masking and filter sizing. The current build
-needs a fresh isolated run to verify the 0.8-second target.
+On 3,000 generated Go files, all three warm `query --head` runs with the
+updated CLI finished under 0.8 seconds. The median was 0.7301 seconds.
+The table compares two CLI builds on the same committed trees.
 
-Each build used the same native companion and generated Git trees, a
-separate cache and one warm-up per command. Three rounds alternated build
-order. The [benchmark command](#prewarming-with-index) runs the same
-[fixtures and answer checks](../scripts/benchmark-warm-index.py) for one
-build at a time. Every lookup used `--head --profile full --format json`
-and found the expected definition or caller on an index hit.
+- Baseline `8f7faf1d97615217ff7e9fc11845ea3af33c9801`
+- Updated CLI `38b7245c1edeae238e3c60dd745137d2b3036f75`
 
-Samples are wall-clock seconds in run order. Spread is the maximum minus
-the minimum before rounding. The comparison excluded busy intervals using
-host CPU counters, requiring at least 90% idle before and after each run
-and allowing 10% background use during it plus three ticks for rounding.
-The small sample and frequent exclusions limit the results to quiet
-intervals on this machine and workload.
+Both builds used the baseline's native companion, separate caches and
+one warm-up per lookup after indexing. The [benchmark command](#prewarming-with-index)
+runs the same [fixtures and answer checks](../scripts/benchmark-warm-index.py)
+for one build at a time. For this comparison, each lookup ran on both
+builds in succession, alternating which went first across three rounds.
+Each process used `--head --profile full --format json` and returned the
+expected definition or caller on an index hit.
 
-| Files | Command | `6aea52edd` samples | Median | Spread | `b2a11f9ee` samples | Median | Spread |
+The machine ran macOS 27.3.1 with 18 physical cores, 18 logical CPUs and
+36 GiB of memory. Other heavy jobs were excluded. Lighter activity
+continued during a 15-second cooldown and the measurements. Total CPU
+use across all cores ranged from 14.1% to 40.2% during lookups, with a
+median of 21.1%. The thermal state was fair throughout. Estimated
+background CPU use differed by up to 15.4 percentage points within a
+pair of runs. The small sample and varying load limit comparisons
+between builds to this workload and machine.
+
+Samples are wall-clock seconds in run order, including process startup
+and output capture. Indexing, warm-up and validation were outside the
+timed interval. All 72 samples are included. Spread is the maximum minus
+the minimum before rounding.
+
+| Files | Command | `8f7faf1d9` samples | Median | Spread | `38b7245c1` samples | Median | Spread |
 | ---: | --- | --- | ---: | ---: | --- | ---: | ---: |
-| 1000 | `query` | 1.4149, 1.3726, 1.3723 | 1.3726 | 0.0425 | 0.6427, 0.6360, 0.6400 | 0.6400 | 0.0067 |
-| 1000 | `def` | 0.5719, 0.5719, 0.5684 | 0.5719 | 0.0035 | 0.5882, 0.5728, 0.5751 | 0.5751 | 0.0154 |
-| 1000 | `neighbors` | 0.6519, 0.6561, 0.6588 | 0.6561 | 0.0069 | 0.6485, 0.6662, 0.6527 | 0.6527 | 0.0177 |
-| 1000 | `impact` | 0.6553, 0.6536, 0.6502 | 0.6536 | 0.0051 | 0.6541, 0.6561, 0.6500 | 0.6541 | 0.0061 |
-| 3000 | `query` | 1.7354, 1.7404, 1.7542 | 1.7404 | 0.0188 | 0.7263, 0.7231, 0.7336 | 0.7263 | 0.0105 |
-| 3000 | `def` | 0.6537, 0.6554, 0.6672 | 0.6554 | 0.0135 | 0.6563, 0.6569, 0.6538 | 0.6563 | 0.0031 |
-| 3000 | `neighbors` | 0.7650, 0.7566, 0.7618 | 0.7618 | 0.0084 | 0.7545, 0.7564, 0.7667 | 0.7564 | 0.0122 |
-| 3000 | `impact` | 0.7695, 0.7577, 0.7608 | 0.7608 | 0.0118 | 0.7644, 0.7619, 0.7688 | 0.7644 | 0.0069 |
-| 10000 | `query` | 3.1017, 3.0879, 3.0807 | 3.0879 | 0.0210 | 1.0422, 1.0310, 1.0317 | 1.0317 | 0.0111 |
-| 10000 | `def` | 0.9380, 0.9500, 0.9440 | 0.9440 | 0.0120 | 0.9577, 0.9391, 0.9936 | 0.9577 | 0.0544 |
-| 10000 | `neighbors` | 1.0917, 1.0905, 1.1040 | 1.0917 | 0.0135 | 1.0920, 1.0968, 1.0944 | 1.0944 | 0.0048 |
-| 10000 | `impact` | 1.0826, 1.0929, 1.0942 | 1.0929 | 0.0116 | 1.0883, 1.0889, 1.1001 | 1.0889 | 0.0118 |
+| 1000 | `query` | 1.3780, 1.4078, 1.3964 | 1.3964 | 0.0298 | 0.5703, 0.5867, 0.5669 | 0.5703 | 0.0197 |
+| 1000 | `def` | 0.5934, 0.5801, 0.5875 | 0.5875 | 0.0133 | 0.5118, 0.4938, 0.5013 | 0.5013 | 0.0180 |
+| 1000 | `neighbors` | 0.6749, 0.6899, 0.6828 | 0.6828 | 0.0150 | 0.5568, 0.5726, 0.5707 | 0.5707 | 0.0159 |
+| 1000 | `impact` | 0.6866, 0.6609, 0.6872 | 0.6866 | 0.0263 | 0.5781, 0.5738, 0.5851 | 0.5781 | 0.0114 |
+| 3000 | `query` | 1.8077, 1.7405, 1.7001 | 1.7405 | 0.1076 | 0.7301, 0.7321, 0.6693 | 0.7301 | 0.0628 |
+| 3000 | `def` | 0.6679, 0.7016, 0.6837 | 0.6837 | 0.0337 | 0.5807, 0.5692, 0.5718 | 0.5718 | 0.0115 |
+| 3000 | `neighbors` | 0.7773, 0.7710, 0.7651 | 0.7710 | 0.0122 | 0.6691, 0.6686, 0.6536 | 0.6686 | 0.0155 |
+| 3000 | `impact` | 0.7871, 0.7762, 0.7907 | 0.7871 | 0.0146 | 0.6395, 0.6607, 0.6543 | 0.6543 | 0.0213 |
+| 10000 | `query` | 2.9276, 2.8655, 2.8086 | 2.8655 | 0.1190 | 0.9466, 0.8732, 0.8495 | 0.8732 | 0.0971 |
+| 10000 | `def` | 0.9202, 0.9380, 0.9249 | 0.9249 | 0.0178 | 0.8308, 0.7820, 0.7718 | 0.7820 | 0.0590 |
+| 10000 | `neighbors` | 1.0669, 1.0438, 1.0548 | 1.0548 | 0.0231 | 0.8974, 0.8871, 0.8990 | 0.8974 | 0.0120 |
+| 10000 | `impact` | 1.0486, 1.0757, 1.0729 | 1.0729 | 0.0271 | 0.9118, 0.9218, 0.9249 | 0.9218 | 0.0131 |
 
 ### Memory and temporary storage
 
