@@ -12,6 +12,10 @@ pub(super) struct Step {
     pub run: Option<Run>,
     pub dir: Option<String>,
     pub shell: Option<String>,
+    // A checkout step, and whether its `with:` sets `path:` or
+    // `repository:`, putting the code elsewhere or checking out another one.
+    pub checkout: bool,
+    pub moves: bool,
 }
 
 pub(super) struct Run {
@@ -143,18 +147,34 @@ impl<'a> Files<'a> {
         job: &Symbol,
         steps: &[Step],
         defaults: &Defaults,
+        runs_on: Option<&str>,
         emit: &mut dyn FnMut(Relation),
     ) {
+        // A checkout elsewhere means a relative path names other files.
+        if steps.iter().any(|s| s.checkout && s.moves) {
+            return;
+        }
+        // With no shell set, the runner picks it: only a literal label that
+        // names no Windows runner runs a POSIX shell.
+        let posix_runner = runs_on.is_some_and(|r| {
+            let r = r.trim().trim_matches(['"', '\'']);
+            !r.is_empty()
+                && !r.contains(['$', '{', '[', ' ', ','])
+                && !r.to_ascii_lowercase().contains("windows")
+        });
         let mut seen = BTreeSet::new();
         for step in steps {
             let Some(run) = &step.run else {
                 continue;
             };
             let shell = step.shell.as_deref().or(defaults.shell.as_deref());
-            let posix = shell.is_none_or(|s| {
-                let program = s.split_whitespace().next().unwrap_or_default();
-                matches!(program, "bash" | "sh")
-            });
+            let posix = match shell {
+                None => posix_runner,
+                Some(s) => {
+                    let program = s.split_whitespace().next().unwrap_or_default();
+                    matches!(program, "bash" | "sh")
+                }
+            };
             let dir = step
                 .dir
                 .as_deref()

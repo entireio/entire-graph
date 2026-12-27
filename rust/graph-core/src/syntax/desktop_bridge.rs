@@ -19,8 +19,35 @@ pub(crate) const EVIDENCE: &str = "desktop_command_match";
 
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let files = || inv.files.iter().filter(|f| !f.skip);
+    // A crate that builds a plugin serves its commands under the plugin's
+    // prefix, never to a bare `invoke("name")`: its directory, the one of
+    // its manifest, is left out. A crate is the nearest directory above a
+    // file that holds a manifest.
+    let manifests: Vec<&str> = files()
+        .filter_map(|f| {
+            (f.path == "Cargo.toml")
+                .then_some("")
+                .or_else(|| f.path.strip_suffix("/Cargo.toml"))
+        })
+        .collect();
+    let krate = |path: &str| {
+        manifests
+            .iter()
+            .copied()
+            .filter(|d| d.is_empty() || path.starts_with(&format!("{d}/")))
+            .max_by_key(|d| d.len())
+            .map(str::to_owned)
+    };
+    let plugins: std::collections::HashSet<String> = files()
+        .filter(|f| f.language == "Rust" && contains(&f.content, b"plugin::Builder"))
+        .filter_map(|f| krate(&f.path))
+        .collect();
     let mut commands = BTreeMap::<String, Vec<&Symbol>>::new();
-    for f in files().filter(|f| f.language == "Rust" && contains(&f.content, ATTRIBUTE)) {
+    for f in files().filter(|f| {
+        f.language == "Rust"
+            && contains(&f.content, ATTRIBUTE)
+            && krate(&f.path).is_none_or(|k| !plugins.contains(&k))
+    }) {
         for (name, function, line) in rust_commands(f) {
             let Some(s) = symbol_at(f, line, |s| {
                 matches!(s.kind.as_str(), "function" | "method") && s.name == function
@@ -41,11 +68,16 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             let Some([target]) = commands.get(&name).map(Vec::as_slice) else {
                 continue;
             };
-            let Some(caller) = symbol_at(f, line, |s| {
-                !matches!(s.kind.as_str(), "module" | "file" | "namespace")
-            }) else {
-                continue;
+            // A call outside every declaration is the file's own, as the
+            // engine records other top-level calls.
+            let file = Symbol {
+                id: f.id.clone(),
+                ..Default::default()
             };
+            let caller = symbol_at(f, line, |s| {
+                !matches!(s.kind.as_str(), "module" | "file" | "namespace")
+            })
+            .unwrap_or(&file);
             let mut r =
                 crate::edges::resolved_call(caller, target, 0.9, REASON, "workspace", "exact");
             r.evidence

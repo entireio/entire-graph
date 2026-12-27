@@ -64,3 +64,29 @@ export function localInvoke() {
   return invoke("greet");
 }
 
+file "plugins/store/Cargo.toml" 43
+[package]
+name = "store"
+version = "0.1.0"
+
+file "plugins/store/src/lib.rs" 141
+use tauri::command;
+
+#[command]
+fn read_store() -> String {
+    String::new()
+}
+
+pub fn init() {
+    tauri::plugin::Builder::new("store");
+}
+
+file "src/store.ts" 148
+import { invoke } from "@tauri-apps/api/core";
+
+export function readStore() {
+  return invoke("read_store");
+}
+
+invoke("greet", { name: "start" });
+

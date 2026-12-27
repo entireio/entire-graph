@@ -43,6 +43,7 @@ pub(super) fn resolve(inv: &Inventory, files: &[&File], emit: &mut dyn FnMut(Rel
             let mut needs = BTreeSet::new();
             let mut uses = BTreeSet::new();
             let mut steps = vec![];
+            let mut runs_on = None;
             let block = Block {
                 key: "",
                 value: "",
@@ -77,12 +78,13 @@ pub(super) fn resolve(inv: &Inventory, files: &[&File], emit: &mut dyn FnMut(Rel
                     "uses" => {
                         uses.insert(field.value);
                     }
+                    "runs-on" => runs_on = Some(field.value),
                     "steps" => step_actions(body, field.start + 1, &mut uses, &mut steps),
                     _ => (),
                 }
             }
             let defaults = run_scripts::defaults(&lines, &fields).or(&workflow_defaults);
-            scripts.resolve(&file.path, job, &steps, &defaults, emit);
+            scripts.resolve(&file.path, job, &steps, &defaults, runs_on, emit);
             for name in needs {
                 if let Some(target) = jobs.get(name).filter(|t| t.id != job.id) {
                     emit(resources::local(
@@ -135,6 +137,8 @@ fn step_actions<'a>(
 ) {
     let mut level = None;
     let mut key_indent = None;
+    // Inside a step's `with:` block.
+    let mut with = false;
     for (i, line) in body.iter().enumerate().filter(|(_, l)| !ignored(l)) {
         let n = indent(line);
         let text = if let Some(rest) = line.trim_start().strip_prefix("- ") {
@@ -143,19 +147,38 @@ fn step_actions<'a>(
             }
             key_indent = Some(n + 2 + indent(rest));
             steps.push(run_scripts::Step::default());
+            with = false;
             rest
         } else if key_indent == Some(n) {
             line
         } else {
+            // A `with:` input that moves or replaces the repository's files.
+            if with
+                && key_indent.is_some_and(|k| n > k)
+                && matches!(pair(line.trim_start()), Some(("path" | "repository", _)))
+            {
+                if let Some(step) = steps.last_mut() {
+                    step.moves = true;
+                }
+            }
             continue;
         };
         let key = key_indent.unwrap_or(n);
         let Some(step) = steps.last_mut() else {
             continue;
         };
+        // Only the lines under a `with:` key are its inputs.
+        with = false;
         match pair(text) {
             Some(("uses", action)) => {
+                step.checkout = action.starts_with("actions/checkout");
                 uses.insert(action);
+            }
+            Some(("with", value)) => {
+                with = true;
+                if value.contains("path:") || value.contains("repository:") {
+                    step.moves = true;
+                }
             }
             Some(("run", value)) => step.run = run_scripts::text(body, i, key, value, offset),
             Some(("working-directory", value)) => step.dir = Some(value.to_owned()),

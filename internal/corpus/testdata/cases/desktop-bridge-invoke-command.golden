@@ -1,12 +1,24 @@
-stats files=5 parsed=5 symbols=14 relations=27 partial_failures=0 completeness=ok
-languages Rust=semantic TypeScript=semantic
+stats files=8 parsed=8 symbols=20 relations=40 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only TypeScript=semantic
+file "plugins/store/Cargo.toml" TOML
+file "plugins/store/src/lib.rs" Rust
 file "src-tauri/src/files.rs" Rust
 file "src-tauri/src/main.rs" Rust
 file "src/app.ts" TypeScript
 file "src/ipc.ts" TypeScript
 file "src/local.ts" TypeScript
+file "src/store.ts" TypeScript
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
 external external:import:@tauri-apps/api/core import "@tauri-apps/api/core"
+external external:import:tauri::command import "tauri::command"
 external external:symbol:@tauri-apps/api/core.invoke symbol "@tauri-apps/api/core.invoke"
+symbol TOML:plugins/store/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:plugins/store/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:plugins/store/Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:plugins/store/src/lib.rs:function:read_store 4-6 "fn read_store() -> String"
+symbol Rust:plugins/store/src/lib.rs:function:init 8-10 "pub fn init()"
 symbol Rust:src-tauri/src/files.rs:function:duplicate 2-2 "pub fn duplicate()"
 symbol Rust:src-tauri/src/main.rs:function:greet 4-6 "fn greet(name: String) -> String"
 symbol Rust:src-tauri/src/main.rs:function:write_file 9-11 "fn write_file(path: String)"
@@ -21,6 +33,7 @@ symbol TypeScript:src/app.ts:function:ambiguousName 19-21 "function ambiguousNam
 symbol TypeScript:src/app.ts:function:notACommand 23-25 "function notACommand()"
 symbol TypeScript:src/ipc.ts:function:invoke 1-3 "function invoke(name: string)"
 symbol TypeScript:src/local.ts:function:localInvoke 3-5 "function localInvoke()"
+symbol TypeScript:src/store.ts:function:readStore 3-5 "function readStore()"
 CALLS Rust:src-tauri/src/main.rs:function:main -> Rust:src-tauri/src/main.rs:function:helper exact 0.92 file/symbol
 CALLS TypeScript:src/app.ts:function:ambiguousName -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78 external/external
 CALLS TypeScript:src/app.ts:function:byOriginalName -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78 external/external
@@ -31,7 +44,17 @@ CALLS TypeScript:src/app.ts:function:notACommand -> external:symbol:@tauri-apps/
 CALLS TypeScript:src/app.ts:function:saveFile -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78 external/external
 CALLS TypeScript:src/app.ts:function:saveFile -> Rust:src-tauri/src/main.rs:function:write_file exact 0.9 workspace/symbol
 CALLS TypeScript:src/local.ts:function:localInvoke -> TypeScript:src/ipc.ts:function:invoke import_resolved 0.86 module/symbol
+CALLS TypeScript:src/store.ts:function:readStore -> external:symbol:@tauri-apps/api/core.invoke import_external 0.78 external/external
+CALLS file:src/store.ts -> Rust:src-tauri/src/main.rs:function:greet exact 0.9 workspace/symbol
+CONFIGURES TOML:plugins/store/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:plugins/store/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:plugins/store/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
 DATA_FLOWS TypeScript:src/ipc.ts:function:invoke -> TypeScript:src/local.ts:function:localInvoke import_resolved 0.75 module/symbol
+DEFINES file:plugins/store/Cargo.toml -> TOML:plugins/store/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:plugins/store/Cargo.toml -> TOML:plugins/store/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:plugins/store/Cargo.toml -> TOML:plugins/store/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:plugins/store/src/lib.rs -> Rust:plugins/store/src/lib.rs:function:init exact 1 file/symbol
+DEFINES file:plugins/store/src/lib.rs -> Rust:plugins/store/src/lib.rs:function:read_store exact 1 file/symbol
 DEFINES file:src-tauri/src/files.rs -> Rust:src-tauri/src/files.rs:function:duplicate exact 1 file/symbol
 DEFINES file:src-tauri/src/main.rs -> Rust:src-tauri/src/main.rs:function:duplicate exact 1 file/symbol
 DEFINES file:src-tauri/src/main.rs -> Rust:src-tauri/src/main.rs:function:greet exact 1 file/symbol
@@ -46,6 +69,9 @@ DEFINES file:src/app.ts -> TypeScript:src/app.ts:function:notACommand exact 1 fi
 DEFINES file:src/app.ts -> TypeScript:src/app.ts:function:saveFile exact 1 file/symbol
 DEFINES file:src/ipc.ts -> TypeScript:src/ipc.ts:function:invoke exact 1 file/symbol
 DEFINES file:src/local.ts -> TypeScript:src/local.ts:function:localInvoke exact 1 file/symbol
+DEFINES file:src/store.ts -> TypeScript:src/store.ts:function:readStore exact 1 file/symbol
+IMPORTS file:plugins/store/src/lib.rs -> external:import:tauri::command name_only 0.8 external/external
 IMPORTS file:src/app.ts -> external:import:@tauri-apps/api/core name_only 0.8 external/external
 IMPORTS file:src/local.ts -> file:src/ipc.ts import_resolved 0.95 module/file
-records sha256 823139e8b1426ab5e0298043ac18bb7ce4c18e790cf2f190604fb563e85f6f6f
+IMPORTS file:src/store.ts -> external:import:@tauri-apps/api/core name_only 0.8 external/external
+records sha256 2e458bb4dc96ac440193b6b37a60ca181dd8029e8123103e69f40387d6b7ae75

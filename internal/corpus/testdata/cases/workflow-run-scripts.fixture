@@ -1,4 +1,36 @@
 fixture-archive v1
+file ".github/workflows/more.yml" 632
+on: push
+jobs:
+  moved:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      - run: ./scripts/build.sh
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: example/tools }
+      - run: ./scripts/build.sh
+  win:
+    runs-on: windows-latest
+    steps:
+      - run: ./scripts/build.sh
+  matrix:
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: ./scripts/build.sh
+  plain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: ./scripts/build.sh
+
 file ".github/workflows/ci.yml" 570
 on: push
 jobs:

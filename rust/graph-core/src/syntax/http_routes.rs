@@ -268,6 +268,8 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut facts = Facts::default();
     let mut apps = Vec::new();
+    // Whether `axios` is the client package's own default import.
+    let mut axios_package = false;
     // File-level declarations: constants, the app, imports.
     for top in root.children() {
         let (decl, exported) = match top.ty() {
@@ -281,6 +283,16 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
             let Some(source) = decl.field(b"source").and_then(|s| string(s, src)) else {
                 continue;
             };
+            if source == "axios"
+                && decl.children().into_iter().any(|c| {
+                    c.ty() == b"import_clause"
+                        && c.children()
+                            .into_iter()
+                            .any(|i| i.ty() == b"identifier" && i.text(src) == b"axios")
+                })
+            {
+                axios_package = true;
+            }
             let mut stack = decl.children();
             while let Some(c) = stack.pop() {
                 if c.ty() == b"import_specifier" {
@@ -332,9 +344,17 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
     // Apps another app mounts (`app.use("/v1", api)`): their routes are
     // served under a prefix this table does not compose.
     let mut mounted = std::collections::HashSet::new();
+    // A client configured in the file (`baseURL`, `defaults`, `create`)
+    // sends its calls somewhere this table does not read.
+    let mut configured = false;
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         match n.ty() {
+            b"property_identifier" | b"shorthand_property_identifier"
+                if matches!(n.text(src), b"baseURL" | b"defaults" | b"create") =>
+            {
+                configured = true;
+            }
             b"variable_declarator" => {
                 if let Some(name) = n.field(b"name") {
                     bound(name, src, &mut facts.declared)
@@ -408,7 +428,8 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
     // of `fetch`, a second `axios`) may be any function: its calls bind
     // nothing.
     let bound = |name: &str| facts.declared.get(name).copied().unwrap_or(0);
-    let (fetch, axios) = (bound("fetch") == 0, bound("axios") <= 1);
+    let fetch = bound("fetch") == 0;
+    let axios = axios_package && bound("axios") == 1 && !configured;
     facts.calls.retain(|c| {
         if fetches.contains(&c.start) {
             fetch

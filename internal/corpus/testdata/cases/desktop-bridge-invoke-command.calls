@@ -7,3 +7,5 @@ A TypeScript invoke of the desktop bridge package calls the Rust command functio
 - TypeScript:src/app.ts:function:ambiguousName -> Rust:src-tauri/src/files.rs:function:duplicate
 - TypeScript:src/app.ts:function:notACommand -> Rust:src-tauri/src/main.rs:function:helper
 - TypeScript:src/local.ts:function:localInvoke -> Rust:src-tauri/src/main.rs:function:greet
+- TypeScript:src/store.ts:function:readStore -> Rust:plugins/store/src/lib.rs:function:read_store
++ file:src/store.ts -> Rust:src-tauri/src/main.rs:function:greet exact
