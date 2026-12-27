@@ -46,6 +46,18 @@ and PHP first-class callable references. TypeScript dynamic imports in text
 or comments produce no import edge. Rust also separates C# declarations on
 one line and respects Kotlin lambda parameters and Python import rebinding.
 
+In Scala, direct calls use the parsed callee and each method's byte range.
+A method sharing the line with a class header cannot inherit its parameter
+defaults. An extractor pattern such as `case Box(n)` produces no construction.
+Both `new Service(r)` and a case class application such as `Box(n)` retain
+their `CONSTRUCTS` edges. This includes explicit type arguments such as
+`new Box[Int](n)` and `Box[Int](n)`. Both `this save(1)` and
+`this save(1).toInt` call the infix method `save`. An infix operator
+cannot construct a class of the same name. A recovered subtree can still
+supply calls while the file reports `E_PARSE_ERROR`. Restoring cached Scala
+call sites shares the bounded parse retry. A persistent timeout keeps the
+cached symbols and reports that direct relations may be missing.
+
 In the multilang-relations fixture, the Kotlin declaration
 `class Session(val token: String)` does not instantiate `Session`.
 The Rust fixture includes the constructor declaration and omits the
