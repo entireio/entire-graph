@@ -53,22 +53,17 @@ An exhausted export map never falls through to an unrelated package
 index or subpath. An explicit filename cannot select a directory.
 A top-level `"exports": null` leaves ordinary package lookup available.
 
-When every active target file is absent, a TypeScript import can still
-reach the source of an unbuilt workspace export. The exporting package's
-own config supplies `outDir` and `rootDir`, including inherited settings.
-The output must be inside the configured `outDir`. A configured `rootDir`
-preserves the path below the output directory, so `generated/parts/a.js`
-with `outDir: "generated"` and `rootDir: "code"` maps to `code/parts/a.ts`.
-The lookup stays within the package.
+When every active target file is absent, TypeScript workspace imports
+can still use the ordinary package entry for a matching export. The package
+root takes precedence over `src/`. For example, an omitted `dist/main.js`
+can keep the package's `index.ts` or `src/index.ts`. It cannot redirect an
+import to `src/main.ts`. A subpath must match the requested entry. Competing
+source extensions at the selected location leave the entry unresolved.
 
-For missing settings, the resolver uses a limited heuristic. Without
-`outDir` it recognizes only `dist`, `.build`, `build`, `out`, `lib`, `esm`
-and `cjs`. Without `rootDir` the build path must mirror the requested
-entry after optional `esm`, `cjs` or `src` layers. The resolver checks
-`src/` first, then the package root. For the package entry alone, an
-omitted `main.js` can also use `src/index.ts` if no matching main source
-exists. Competing source extensions at the same location leave the entry
-unresolved.
+The exporting package's inherited or explicit `outDir` and `rootDir` can
+rule out a conflicting entry. They never supply a new target. For example,
+setting `rootDir` to `code` cannot turn an absent `generated/index.js` into
+an import of `code/index.ts`.
 
 An explicit TypeScript `paths` match with a local target takes precedence
 over either package map. Scoped and global import maps take precedence

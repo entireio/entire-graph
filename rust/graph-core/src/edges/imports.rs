@@ -1735,40 +1735,53 @@ mod tests {
         ] {
             let manifest = serde_json::json!({
                 "name": "lib", "exports": {".": {"import": format!("./{output}")}}
-            });
-            let mut inv = crate::inventory::fixture_bytes(&[
-                ("lib/package.json", manifest.to_string().as_bytes()),
-                (source, b"export function run() {}"),
-                ("lib/index.ts", b"export function run() {}"),
-                (
-                    "app/tsconfig.json",
-                    br#"{"compilerOptions":{"customConditions":["source"]}}"#,
-                ),
-                (
-                    "app/main.ts",
-                    br#"import { run } from "lib";
-                    export function use() { run(); }"#,
-                ),
-            ]);
-            crate::populate_with_options(&mut inv, 1, false);
-            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-            let mut imports = Vec::new();
-            let mut calls = Vec::new();
-            super::super::resolve(&inv, &mut |r| {
-                if r.kind == "IMPORTS" && r.from_id.ends_with("app/main.ts") {
-                    assert_eq!(r.resolution, "import_resolved", "{output}");
-                    imports.push(r.to_id);
-                } else if r.kind == "CALLS" && r.from_id.ends_with(":function:use") {
-                    assert_eq!(r.resolution, "import_resolved", "{output}");
-                    calls.push(r.to_id);
+            })
+            .to_string();
+            // Test each layout both on its own and with a competing root
+            // entry. Missing outputs must keep ordinary package precedence.
+            for with_root in [false, true] {
+                let mut files: Vec<(&str, &[u8])> = vec![
+                    ("lib/package.json", manifest.as_bytes()),
+                    (source, b"export function run() {}"),
+                    (
+                        "app/tsconfig.json",
+                        br#"{"compilerOptions":{"customConditions":["source"]}}"#,
+                    ),
+                    (
+                        "app/main.ts",
+                        br#"import { run } from "lib";
+                        export function use() { run(); }"#,
+                    ),
+                ];
+                if with_root {
+                    files.push(("lib/index.ts", b"export function run() {}"));
                 }
-            });
-            assert_eq!(imports, [format!("{}:file:{source}", inv.key)], "{output}");
-            assert_eq!(
-                calls,
-                [format!("{}:TypeScript:{source}:function:run", inv.key)],
-                "{output}"
-            );
+                let expected = if with_root { "lib/index.ts" } else { source };
+                let mut inv = crate::inventory::fixture_bytes(&files);
+                crate::populate_with_options(&mut inv, 1, false);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let mut imports = Vec::new();
+                let mut calls = Vec::new();
+                super::super::resolve(&inv, &mut |r| {
+                    if r.kind == "IMPORTS" && r.from_id.ends_with("app/main.ts") {
+                        assert_eq!(r.resolution, "import_resolved", "{output}");
+                        imports.push(r.to_id);
+                    } else if r.kind == "CALLS" && r.from_id.ends_with(":function:use") {
+                        assert_eq!(r.resolution, "import_resolved", "{output}");
+                        calls.push(r.to_id);
+                    }
+                });
+                assert_eq!(
+                    imports,
+                    [format!("{}:file:{expected}", inv.key)],
+                    "{output}, root {with_root}"
+                );
+                assert_eq!(
+                    calls,
+                    [format!("{}:TypeScript:{expected}:function:run", inv.key)],
+                    "{output}, root {with_root}"
+                );
+            }
         }
     }
 

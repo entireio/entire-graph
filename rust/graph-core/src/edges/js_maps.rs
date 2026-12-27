@@ -290,22 +290,23 @@ fn valid_package_path(path: &str) -> bool {
     !path.split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
-// Without an explicit source root, strip only known build layers. Keep
-// the entire requested subpath, including a possible trailing /index.
-fn conventional_entry<'a>(subpath: &str, mut name: &'a str) -> Option<&'a str> {
+// A main output for "." still checks the existing package index.
+// Subpaths must retain the whole entry name and any trailing /index.
+fn matches_entry(subpath: &str, mut output: &str, source: &str) -> bool {
     let entry = subpath.strip_prefix('/').unwrap_or("index");
     loop {
-        if name == entry
-            || name.strip_suffix("/index") == Some(entry)
-            || (subpath.is_empty() && name == "main")
-        {
-            return Some(name);
+        let name = if subpath.is_empty() && output == "main" {
+            entry
+        } else {
+            output
+        };
+        if name == entry || name.strip_suffix("/index") == Some(entry) {
+            return source == name || source.strip_prefix("src/") == Some(name);
         }
-        let (layer, rest) = name.split_once('/')?;
-        if !matches!(layer, "esm" | "cjs" | "src") {
-            return None;
-        }
-        name = rest;
+        let Some(("esm" | "cjs" | "src", rest)) = output.split_once('/') else {
+            return false;
+        };
+        output = rest;
     }
 }
 
@@ -879,77 +880,70 @@ impl Maps {
         self.chain(path).pop()
     }
 
-    // Called only for an active workspace export after all concrete targets
-    // miss. Its build settings belong to the exporter, never the importer.
-    pub(super) fn mirrored_source(
+    // The package lookup has already selected a file. Compiler settings
+    // can rule it out, but never turn an output path into a new source path.
+    pub(super) fn allows_package_entry(
         &self,
         root: &str,
         subpath: &str,
         target: &str,
-        file: impl Fn(&str) -> Option<usize>,
-    ) -> Option<usize> {
-        let (output, ext) = package_relative(target)?.rsplit_once('.')?;
-        // Removing the extension can itself leave an empty, . or .. component.
-        if !valid_package_path(output) {
-            return None;
+        source: &str,
+        exists: impl Fn(&str) -> bool,
+    ) -> bool {
+        let Some((output, ext)) = package_relative(target).and_then(|p| p.rsplit_once('.')) else {
+            return false;
+        };
+        let Some((base, source_ext)) = source.rsplit_once('.') else {
+            return false;
+        };
+        let Some(relative) = base.strip_prefix(root).and_then(|p| p.strip_prefix('/')) else {
+            return false;
+        };
+        let Some((_, name)) = output.split_once('/') else {
+            return false;
+        };
+        if !valid_package_path(output) || !matches_entry(subpath, name, relative) {
+            return false;
         }
-        let sources: &[&str] = match ext {
+        if let Some(config) = self
+            .nearest
+            .get(root)
+            .and_then(|path| self.configs.get(path))
+        {
+            if !config.unreadable.is_empty() {
+                return false;
+            }
+            // Compare both paths relative to the package. A prefix match
+            // must end at a directory boundary.
+            for (dir, path) in [
+                (config.out_dir.as_deref(), output),
+                (config.root_dir.as_deref(), relative),
+            ] {
+                if let Some(dir) = dir.filter(|&dir| dir != root) {
+                    let Some(prefix) = dir.strip_prefix(root).and_then(|p| p.strip_prefix('/'))
+                    else {
+                        return false;
+                    };
+                    if !path
+                        .strip_prefix(prefix)
+                        .is_some_and(|p| p.starts_with('/'))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        // An omitted output cannot select between competing source extensions.
+        let extensions: &[&str] = match ext {
             "js" | "jsx" => &["ts", "tsx"],
             "mjs" => &["mts", "ts", "tsx"],
             "cjs" => &["cts", "ts", "tsx"],
-            _ => return None,
+            _ => return false,
         };
-        let config = self
-            .nearest
-            .get(root)
-            .and_then(|path| self.configs.get(path));
-        if config.is_some_and(|c| !c.unreadable.is_empty()) {
-            return None;
-        }
-        let out_dir = config.and_then(|c| c.out_dir.as_deref());
-        let root_dir = config.and_then(|c| c.root_dir.as_deref());
-        let name = match out_dir {
-            Some(dir) if dir == root => output,
-            Some(dir) => {
-                let relative = dir.strip_prefix(root)?.strip_prefix('/')?;
-                output.strip_prefix(relative)?.strip_prefix('/')?
-            }
-            None => {
-                let (dir, rest) = output.split_once('/')?;
-                if !matches!(
-                    dir,
-                    "dist" | ".build" | "build" | "lib" | "esm" | "cjs" | "out"
-                ) {
-                    return None;
-                }
-                rest
-            }
-        };
-        // An explicit source root preserves the path below outDir. Never
-        // leave this package or try a conventional root on a miss.
-        let mut candidates = Vec::new();
-        if let Some(dir) = root_dir {
-            if dir != root && !dir.strip_prefix(root)?.starts_with('/') {
-                return None;
-            }
-            candidates.push(format!("{dir}/{name}"));
-        } else {
-            let name = conventional_entry(subpath, name)?;
-            candidates.push(format!("{root}/src/{name}"));
-            candidates.push(format!("{root}/{name}"));
-            if subpath.is_empty() && name == "main" {
-                candidates.push(format!("{root}/src/index"));
-            }
-        }
-        for base in candidates {
-            let mut matches = sources
+        extensions.contains(&source_ext)
+            && !extensions
                 .iter()
-                .filter_map(|ext| file(&format!("{base}.{ext}")));
-            if let Some(source) = matches.next() {
-                return matches.next().is_none().then_some(source);
-            }
-        }
-        None
+                .any(|&other| other != source_ext && exists(&format!("{base}.{other}")))
     }
 
     // Only static TypeScript imports depend on the project module kind.
@@ -1777,11 +1771,11 @@ mod tests {
     }
 
     #[test]
-    fn typescript_build_layout_comes_from_the_exporting_package() {
+    fn typescript_build_settings_only_reject_conflicting_package_entries() {
         let inv = crate::inventory::fixture_bytes(&[
             ("app/main.ts", b""),
             ("app/tsconfig.json", br#"{"compilerOptions":{"outDir":"build","rootDir":"src"}}"#),
-            ("app/package.json", br##"{"imports":{"#part":"lib/part"}}"##),
+            ("app/package.json", br##"{"imports":{"#part":"lib/part","#actual":"lib/actual"}}"##),
             ("base.json", br#"{"compilerOptions":{"rootDir":"${configDir}/code","outDir":"${configDir}/old"}}"#),
             ("lib/tsconfig.json", br#"{"extends":"../base.json","exclude":[],
                 "compilerOptions":{"outDir":"./generated/esm"}}"#),
@@ -1823,6 +1817,13 @@ mod tests {
             ("invalid/tsconfig.json", br#"{"compilerOptions":{"outDir":"/invalid/dist"}}"#),
             ("invalid/package.json", br#"{"name":"invalid","exports":"./dist/index.js"}"#),
             ("invalid/src/index.ts", b""),
+            ("generated/tsconfig.json", br#"{"compilerOptions":{"outDir":"generated","rootDir":"code"}}"#),
+            ("generated/package.json", br#"{"name":"generated","exports":"./generated/index.js"}"#),
+            ("generated/code/index.ts", b""),
+            ("redirect/tsconfig.json", br#"{"compilerOptions":{"outDir":"dist","rootDir":"code"}}"#),
+            ("redirect/package.json", br#"{"name":"redirect","exports":"./dist/index.js"}"#),
+            ("redirect/index.ts", b""),
+            ("redirect/code/index.ts", b""),
         ]);
         let modules = crate::edges::modules::Modules::new(&inv);
         let resolve = |spec: &str| {
@@ -1831,16 +1832,19 @@ mod tests {
                 .map(|r| inv.files[r.0].path.as_str())
         };
         for (spec, expected) in [
-            ("lib", "lib/code/index.ts"),
-            ("lib/part", "lib/code/parts/blue.tsx"),
-            ("#part", "lib/code/parts/blue.tsx"),
             ("lib/actual", "lib/generated/esm/actual.js"),
+            ("#actual", "lib/generated/esm/actual.js"),
             ("flat", "flat/index.ts"),
             ("partial", "partial/src/index.ts"),
         ] {
             assert_eq!(resolve(spec), Some(expected), "{spec}");
         }
         for spec in [
+            "lib",
+            "lib/part",
+            "#part",
+            "generated",
+            "redirect",
             "lib/other",
             "lib/prefix",
             "lib/old",
@@ -1881,6 +1885,24 @@ mod tests {
             ("exact/src/index.ts", b""),
             ("exact/src/main.ts", b""),
             (
+                "both/package.json",
+                br#"{"name":"both","exports":"./dist/index.js"}"#,
+            ),
+            ("both/index.ts", b""),
+            ("both/src/index.ts", b""),
+            (
+                "ambiguous/package.json",
+                br#"{"name":"ambiguous","exports":"./dist/index.js"}"#,
+            ),
+            ("ambiguous/index.ts", b""),
+            ("ambiguous/index.tsx", b""),
+            ("ambiguous/src/index.ts", b""),
+            (
+                "mainonly/package.json",
+                br#"{"name":"mainonly","exports":"./dist/main.js"}"#,
+            ),
+            ("mainonly/src/main.ts", b""),
+            (
                 "unknown/package.json",
                 br#"{"name":"unknown","exports":"./dist/unrelated.js"}"#,
             ),
@@ -1892,7 +1914,10 @@ mod tests {
             ("root", Some("root/index.ts")),
             ("out", Some("out/src/index.ts")),
             ("entry", Some("entry/src/index.ts")),
-            ("exact", Some("exact/src/main.ts")),
+            ("exact", Some("exact/src/index.ts")),
+            ("both", Some("both/index.ts")),
+            ("ambiguous", None),
+            ("mainonly", None),
             ("entry/alias", None),
             ("unknown", None),
         ] {

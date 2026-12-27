@@ -659,17 +659,23 @@ impl<'a> Modules<'a> {
                     Ok(Some(i)) => return Ok(Some(pkg.resolution(i, true))),
                     Err(Blocked::Explicit) => return Err(Blocked::Explicit),
                     _ if project => {
-                        // Check all concrete targets before inferring source.
-                        // Never fall back to an unrelated index or subpath.
+                        // Only an active export can admit the ordinary package
+                        // entry. Keep the same precedence as a package without
+                        // exports, after exhausting concrete targets.
                         if !pkg.root.is_empty() {
-                            let source = |target: &str| {
-                                self.js_maps
-                                    .mirrored_source(&pkg.root, rest, target, |file| {
-                                        self.local.file(file)
-                                    })
-                                    .filter(different)
+                            let entry = self.javascript_target(pkg, module).filter(different);
+                            let fallback = |target: &str| {
+                                entry.filter(|&i| {
+                                    self.js_maps.allows_package_entry(
+                                        &pkg.root,
+                                        rest,
+                                        target,
+                                        &self.inv.files[i].path,
+                                        |path| self.local.file(path).is_some(),
+                                    )
+                                })
                             };
-                            if let Some(i) = lookup_export(exports, &key, conditions, source)? {
+                            if let Some(i) = lookup_export(exports, &key, conditions, fallback)? {
                                 return Ok(Some(pkg.resolution(i, false)));
                             }
                         }
