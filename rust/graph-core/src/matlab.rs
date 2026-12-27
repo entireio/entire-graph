@@ -619,6 +619,8 @@ pub(crate) struct Reference {
 pub(crate) struct Scan {
     pub defs: Vec<Def>,
     pub references: Vec<Reference>,
+    // The caller and name of each command-form statement, `setup arg`.
+    pub commands: Vec<(usize, String)>,
     // Parents of the class as written, dotted names split.
     pub parents: Vec<(Vec<String>, usize)>,
     // Names each function assigns, its parameters and outputs.
@@ -1516,6 +1518,9 @@ fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     // Command syntax, `syms x` or `hold on`: the command binds nothing, and
     // each word that is a name may be one it defines in the workspace.
     if ts.get(k).is_some_and(|n| n.kind == Kind::Command) {
+        if path.len() == 1 {
+            out.commands.push((func, t.text.to_owned()));
+        }
         while let Some(w) = ts.get(k).filter(|n| n.kind == Kind::Command) {
             // The name a word starts with: `x`, or `f` of `syms f(t)`.
             let b = w.text.as_bytes();
@@ -1867,6 +1872,8 @@ struct Project<'a> {
     // reader is uncertain of may define any name.
     definers: HashMap<String, Vec<Option<(usize, usize)>>>,
     uncertain_classes: Vec<(usize, usize)>,
+    // Per file, the root functions whose body names a read script.
+    script_callers: HashSet<(usize, usize)>,
     overrides: RefCell<HashMap<((usize, usize), String), bool>>,
     // By class and name, what `method` answered.
     found_methods: RefCell<HashMap<((usize, usize), String), Result<Option<(usize, usize)>, ()>>>,
@@ -1889,6 +1896,7 @@ impl<'a> Project<'a> {
             class_folders: HashMap::new(),
             definers: HashMap::new(),
             uncertain_classes: Vec::new(),
+            script_callers: HashSet::new(),
             overrides: RefCell::default(),
             found_methods: RefCell::default(),
             ancestries: RefCell::default(),
@@ -1964,6 +1972,33 @@ impl<'a> Project<'a> {
                 .entry(name.to_owned())
                 .or_default()
                 .push(owner);
+        }
+        // A body that names a script file anywhere runs it in its own
+        // workspace, as a statement or a command.
+        let scripts: HashSet<&str> = units
+            .iter()
+            .filter(|u| {
+                u.scan
+                    .defs
+                    .first()
+                    .is_some_and(|d| d.kind == DefKind::Script)
+            })
+            .filter(|u| u.file.path.ends_with(".m"))
+            .map(|u| stem(&u.file.path))
+            .collect();
+        for (i, u) in units.iter().enumerate() {
+            let s = &u.scan;
+            let named = s
+                .references
+                .iter()
+                .filter(|r| r.path.len() == 1)
+                .map(|r| (r.caller, r.path[0].as_str()))
+                .chain(s.commands.iter().map(|(c, n)| (*c, n.as_str())));
+            for (caller, name) in named {
+                if scripts.contains(name) && !s.is_variable(caller, name) {
+                    project.script_callers.insert((i, s.roots[caller]));
+                }
+            }
         }
         project.units = units;
         project
@@ -2192,11 +2227,19 @@ impl<'a> Project<'a> {
         Ok(found)
     }
 
+    // Whether a function's body binds nothing: it evaluates text or
+    // imports names, or it runs a read script, which may assign any name
+    // in its workspace.
+    fn opaque(&self, unit: usize, caller: usize) -> bool {
+        let s = &self.units[unit].scan;
+        s.is_opaque(caller) || self.script_callers.contains(&(unit, s.roots[caller]))
+    }
+
     fn resolve_reference(&self, unit: usize, r: &Reference) -> Option<(usize, usize)> {
         let u = &self.units[unit];
         let s = &u.scan;
         let caller = r.caller;
-        if s.uncertain || s.defs[caller].kind == DefKind::Script || s.is_opaque(caller) {
+        if s.uncertain || s.defs[caller].kind == DefKind::Script || self.opaque(unit, caller) {
             return None;
         }
         let head = r.path[0].as_str();

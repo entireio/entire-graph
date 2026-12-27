@@ -1537,3 +1537,40 @@ fn accessors_on_one_line_keep_their_own_calls() {
         "{got:?}"
     );
 }
+
+#[test]
+fn a_body_that_runs_a_read_script_binds_nothing() {
+    let setup = "helper = [1 2];\n";
+    let helper = "function r = helper(x)\nr = x;\nend\n";
+    let tool = "function r = tool(x)\nr = x;\nend\n";
+    for (case, body, want) in [
+        ("script before the call", "setup;\nhelper(1);", &[][..]),
+        ("call before the script", "helper(1);\nsetup;", &[][..]),
+        (
+            "script inside an if",
+            "if true\n  setup\nend\nhelper(1);",
+            &[][..],
+        ),
+        ("script as a command", "setup now\nhelper(1);", &[][..]),
+        (
+            "function file named bare",
+            "tool\nhelper(1);",
+            &["caller CALLS tool", "caller CALLS helper"][..],
+        ),
+    ] {
+        let src = format!("function caller()\n{body}\nend\nfunction other()\nhelper(2);\nend\n");
+        let mut got = edges(&[
+            ("setup.m", setup),
+            ("helper.m", helper),
+            ("tool.m", tool),
+            ("caller.m", &src),
+        ]);
+        // The sibling that runs no script binds as before.
+        assert!(
+            got.contains(&"other CALLS helper".to_owned()),
+            "{case}: {got:?}"
+        );
+        got.retain(|e| !e.starts_with("other "));
+        assert_eq!(got, want, "{case}");
+    }
+}
