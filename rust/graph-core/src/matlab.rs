@@ -236,6 +236,11 @@ fn lex(src: &str) -> (Vec<Token<'_>>, Option<&'static str>) {
     // that starts one.
     let mut at_start = true;
     let mut head = false;
+    // Within the header of a condition or loop, `if (x) hold on`, where a
+    // name after a value and a blank starts the statement it guards; and
+    // after `catch`, whose identifier comes first.
+    let mut header = false;
+    let mut catch_name = false;
     // In a class file, the blocks open there, and within a block of
     // declarations. Sections open only directly inside `classdef`.
     let mut class = false;
@@ -257,6 +262,8 @@ fn lex(src: &str) -> (Vec<Token<'_>>, Option<&'static str>) {
                     list: false,
                 });
                 at_start = true;
+                header = false;
+                catch_name = false;
             }
             head = false;
             line += 1;
@@ -324,14 +331,13 @@ fn lex(src: &str) -> (Vec<Token<'_>>, Option<&'static str>) {
         let start = i;
         let prev = out.last();
         let after_dot = prev.is_some_and(|t| t.kind == Kind::Punct && t.text == ".");
-        // A quote right after a value is the transpose operator. After a
-        // blank, outside `[]` and `{}`, it may also open a command's string,
-        // `disp 'hi'`: a quote that closes later on the line is a string,
-        // and only one that does not, `y = x ';`, is a transpose. Inside
-        // `[]` and `{}` a blank parts elements, so it opens a string.
+        // A quote after a value is the transpose operator, also after a
+        // blank outside `[]` and `{}`; inside them a blank parts elements,
+        // so it opens a string. Command text, `disp 'hi'`, reads its own
+        // quotes as strings.
         let in_list = brackets.last().is_some_and(|&c| c != b'(');
         let transpose = c == b'\''
-            && (!space || (!in_list && !string_end(b, i, c, false).1))
+            && (!space || !in_list)
             && prev.is_some_and(|t| {
                 (t.kind == Kind::Ident && (!keyword(t.text) || (t.text == "end" && t.depth > 0)))
                     || matches!(t.kind, Kind::Number | Kind::Str)
@@ -388,6 +394,24 @@ fn lex(src: &str) -> (Vec<Token<'_>>, Option<&'static str>) {
         }
         let text = &src[start..i];
         let before = depth;
+        if header
+            && kind == Kind::Ident
+            && before == 0
+            && space
+            && !keyword(text)
+            && prev.is_some_and(|t| {
+                (t.kind == Kind::Ident && !keyword(t.text))
+                    || matches!(t.kind, Kind::Number | Kind::Str)
+                    || matches!(t.text, ")" | "]" | "}" | "'" | ".'")
+            })
+        {
+            header = false;
+            at_start = true;
+        }
+        if kind == Kind::End {
+            header = false;
+            catch_name = false;
+        }
         let list = brackets.last().is_some_and(|&c| c != b'(');
         match text {
             "(" | "[" | "{" => {
@@ -452,8 +476,18 @@ fn lex(src: &str) -> (Vec<Token<'_>>, Option<&'static str>) {
             && before == 0
             && !declarations
             && ((at_start && !keyword(text)) || (head && after_dot && !space));
+        if at_start && kind == Kind::Ident && before == 0 && !after_dot {
+            header |= matches!(
+                text,
+                "if" | "elseif" | "while" | "switch" | "case" | "for" | "parfor"
+            );
+        }
+        // The token after `catch`'s identifier on its line starts a statement.
+        let caught = catch_name && kind == Kind::Ident;
+        catch_name = at_start && kind == Kind::Ident && text == "catch";
         // A statement can follow these on their line: `else hold on`.
         at_start = kind == Kind::End
+            || caught
             || (at_start
                 && kind == Kind::Ident
                 && matches!(
@@ -897,7 +931,10 @@ pub(crate) fn scan(src: &str) -> Scan {
             i += 1;
             continue;
         }
-        let at_start = statement_start;
+        // Statements start where the lexer says; where only this pass would
+        // see one, `function f(x) hold on`, it cannot tell a command.
+        let unseen = statement_start && !t.start;
+        let at_start = statement_start || t.start;
         statement_start = false;
         let after_dot = i > 0 && ts[i - 1].is(".");
         if t.ident() && t.depth == 0 && !after_dot {
@@ -1057,7 +1094,7 @@ pub(crate) fn scan(src: &str) -> Scan {
         };
         // A statement the lexer did not see start, after a header's `)` or
         // an `else` within a line: it cannot tell a command, so nothing binds.
-        if at_start && t.ident() && !keyword(t.text) && !t.start {
+        if unseen && t.ident() && !keyword(t.text) {
             i = skip_statement(&ts, i);
             continue;
         }
@@ -1102,6 +1139,7 @@ pub(crate) fn scan(src: &str) -> Scan {
             let mut end = i + 1;
             while end < ts.len()
                 && ts[end].kind != Kind::End
+                && !ts[end].start
                 && !(ts[end].ident()
                     && ts[end].depth == 0
                     && keyword(ts[end].text)

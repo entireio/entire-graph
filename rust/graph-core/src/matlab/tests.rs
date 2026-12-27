@@ -1412,40 +1412,79 @@ fn an_option_name_is_never_a_call_in_any_expression() {
 }
 
 #[test]
-fn a_quote_after_a_blank_is_a_string_when_it_closes_on_its_line() {
-    let hi = "function hi()\nend\n";
+fn statements_start_where_the_lexer_says_and_commands_are_text() {
+    let on = "function on()\nend\n";
+    let hi = "function r = hi(x)\nr = x;\nend\n";
+    let show = "function show(x)\nend\n";
+    let b = "function r = b()\nr = 1;\nend\n";
+    let c = "function r = c()\nr = 1;\nend\n";
+    let hold = "function hold(x)\nend\n";
     for (case, line, want) in [
+        ("command after a condition", "if (x) hold on, end", &[][..]),
+        (
+            "command after a loop header",
+            "for k = 1:3 hold on, end",
+            &[][..],
+        ),
         (
             "command string after a condition",
             "if (x) disp 'hi', end",
             &[][..],
         ),
+        (
+            "call after a spaced transpose",
+            "y = x '; z = hi(x) ';",
+            &["f CALLS hi"][..],
+        ),
+        (
+            "quoted argument after a transpose",
+            "y = x '; show('hi');",
+            &["f CALLS show"][..],
+        ),
         ("transpose after a blank", "y = x ';", &[][..]),
-        ("transpose of end after a blank", "y = x(end ');", &[][..]),
-        ("transpose with no blank", "y = x';", &[][..]),
+        ("transpose of end after a blank", "v = x(end ');", &[][..]),
         (
-            "two quotes on the line read as a string",
-            "y = a ' + hi ';",
-            &[][..],
+            "binary minus with blanks",
+            "a = b - c;",
+            &["f CALLS b", "f CALLS c"][..],
         ),
         (
-            "call after a transpose",
-            "y = x '; hi();",
-            &["f CALLS hi"][..],
+            "binary minus before an operand",
+            "a = b -c;",
+            &["f CALLS b", "f CALLS c"][..],
         ),
+        ("command", "hold on", &[][..]),
         (
-            "call after a command string",
-            "disp 'x'; hi();",
-            &["f CALLS hi"][..],
-        ),
-        (
-            "string inside a list",
-            "y = [x 'hi']; hi();",
-            &["f CALLS hi"][..],
+            "call after a condition",
+            "if (x) show(1), end",
+            &["f CALLS show"][..],
         ),
     ] {
         let f = format!("function f(x)\n{line}\nend\n");
-        assert_eq!(edges(&[("hi.m", hi), ("f.m", &f)]), want, "{case}");
+        let (inv, failures) = inventory(&[
+            ("on.m", on),
+            ("hi.m", hi),
+            ("show.m", show),
+            ("b.m", b),
+            ("c.m", c),
+            ("hold.m", hold),
+            ("f.m", &f),
+        ]);
+        assert!(failures.is_empty(), "{case}: {failures:?}");
+        let names: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| f.symbols.iter())
+            .map(|s| (s.id.clone(), s.qualified_name.clone()))
+            .collect();
+        let mut got = Vec::new();
+        resolve(&inv, &mut |e| {
+            got.push(format!(
+                "{} {} {}",
+                names[&e.from_id], e.kind, names[&e.to_id]
+            ))
+        });
+        assert_eq!(got, want, "{case}");
     }
 }
 
