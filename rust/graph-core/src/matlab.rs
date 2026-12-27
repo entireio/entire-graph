@@ -1061,6 +1061,7 @@ pub(crate) fn scan(src: &str) -> Scan {
                 let (mut def, _) = function_header(&ts, i, i, &stack, &out);
                 if !def.name.is_empty() {
                     def.bodyless = true;
+                    def.end = statement_end_line(&ts, i);
                     out.defs.push(def);
                 }
             }
@@ -1078,7 +1079,7 @@ pub(crate) fn scan(src: &str) -> Scan {
                         accessor: false,
                         signature: statement_text(&ts, i),
                         start: t.line,
-                        end: t.line,
+                        end: statement_end_line(&ts, i),
                         parent: Some(class),
                         params: Vec::new(),
                         outputs: Vec::new(),
@@ -1179,6 +1180,13 @@ fn skip_statement(ts: &[Token], mut i: usize) -> usize {
         i += 1;
     }
     i
+}
+
+// The line of the last token of the statement at `i`: a declaration whose
+// value or signature spans lines ends there.
+fn statement_end_line(ts: &[Token], i: usize) -> usize {
+    let end = skip_statement(ts, i);
+    ts[i..end].last().map_or(ts[i].line, |t| t.line)
 }
 
 fn statement_text(ts: &[Token], i: usize) -> String {
@@ -2261,8 +2269,8 @@ impl<'a> Project<'a> {
     // A nearer binding the resolution proves takes the name first: a
     // variable, a nested or local function, a private file (a private
     // script runs), or a proven call on the caller's own object. Otherwise
-    // any `.m` file the name reaches on the path or in its package that is
-    // may run as a script counts: a read script, a read file that defines
+    // any `.m` file the name reaches on the path, in its package or in the
+    // private folder counts when it may run as a script: a read script, a read file that defines
     // no function or class, or a file not read as MATLAB, however many
     // files share the name and whatever class defines it as a method.
     fn runs_script(&self, unit: usize, r: &Reference) -> bool {

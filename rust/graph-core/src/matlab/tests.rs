@@ -1715,3 +1715,26 @@ fn which_reached_files_may_run_as_a_script() {
         assert_eq!(calls, 0, "{case}");
     }
 }
+
+#[test]
+fn a_declaration_ends_on_its_last_line() {
+    let src = "classdef Box < handle\n properties\n  A = 1\n  B = [1 2 ...\n   3 4]\n  C = {\n   'x'\n  }\n end\n methods (Abstract)\n  [p, q] = split(obj, ...\n   x)\n  run(obj)\n end\nend\n";
+    let (inv, failures) = inventory(&[("Box.m", src)]);
+    assert!(failures.is_empty(), "{failures:?}");
+    let ranges: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .filter(|s| s.kind != "class")
+        .map(|s| (s.qualified_name.as_str(), s.start_line, s.end_line))
+        .collect();
+    assert_eq!(
+        ranges,
+        [
+            ("Box.A", 3, 3),
+            ("Box.B", 4, 5),
+            ("Box.C", 6, 8),
+            ("Box.split", 11, 12),
+            ("Box.run", 13, 13),
+        ]
+    );
+}
