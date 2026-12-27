@@ -322,8 +322,10 @@ these rules existed misses instead of re-emitting the paths it named.
   implicates was chosen by the repository, not by you, so a committed symlink
   on that path -- at any depth -- is refused rather than followed, and the
   write goes through `os.Root`, which cannot be made to leave the repository
-  root. The writer creates missing directories and stages the replacement
-  in the checked parent directory. Outside every such checkout it follows
+  root. The writer creates missing directories and stages regular files
+  in the checked parent directory. For an existing named pipe or character
+  device, `--output` verifies the open handle against the checked destination
+  before streaming. Outside every such checkout the writer follows
   caller-owned links, including symlinked parent directories such as `/tmp`
   on macOS. The [report overwrite rule](operations.md) still applies there.
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -35,6 +36,153 @@ func writeOutputFileUnderAny(ctx context.Context, roots []string, path string, d
 		return err
 	}
 	return out.publish(ctx, nil)
+}
+
+func TestRecordOutputErrorPaths(t *testing.T) {
+	repo := outputPathRepo(t)
+	for _, stage := range []string{"open", "first write", "publish"} {
+		t.Run(stage, func(t *testing.T) {
+			dir := t.TempDir()
+			name := "records.ndjson"
+			if runtime.GOOS != "windows" {
+				name = `C:\work\records.ndjson`
+				if stage == "open" {
+					name += "\nsecond"
+				}
+			}
+			path := filepath.Join(dir, name)
+			op := "write"
+			if stage == "open" {
+				op = "open"
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+					t.Skip("requires enforcement of Unix owner permission bits")
+				}
+				if stage == "first write" {
+					if err := os.Chmod(dir, 0o555); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+				} else {
+					write(t, dir, name, "keep")
+					if err := os.Chmod(path, 0o022); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			err := Run(t.Context(), Options{Version: "test", Stdout: &bytes.Buffer{}},
+				[]string{"symbols", "--repo", repo, "--no-cache", "--output", path})
+			want := op + ` --output file "` + strings.ReplaceAll(path, "\n", `\x0a`) + `": `
+			if err == nil || !strings.HasPrefix(err.Error(), want) || strings.ContainsAny(err.Error(), "\r\n") {
+				t.Errorf("want error prefix %s, got %v", want, err)
+			}
+			if stage != "open" && !errors.Is(err, fs.ErrPermission) {
+				t.Errorf("lost permission error: %v", err)
+			}
+			if stage == "first write" {
+				if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+					t.Errorf("staging failure left files: %v, %v", entries, err)
+				}
+			}
+			if stage == "publish" {
+				if err := os.Chmod(path, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				assertVictimIntact(t, path, "keep")
+			}
+		})
+	}
+}
+
+func TestRecordOutputSpecialSinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix devices and named pipes")
+	}
+	repo := outputPathRepo(t)
+	run := func(path string) ([]byte, error) {
+		var out bytes.Buffer
+		args := []string{"symbols", "--repo", repo, "--no-cache"}
+		if path != "" {
+			args = append(args, "--output", path)
+		}
+		err := Run(t.Context(), Options{Version: "test", Stdout: &out}, args)
+		return out.Bytes(), err
+	}
+	t.Run("null device", func(t *testing.T) {
+		if out, err := run(os.DevNull); err != nil || len(out) != 0 {
+			t.Fatalf("device write: stdout=%q err=%v", out, err)
+		}
+	})
+	t.Run("named pipe", func(t *testing.T) {
+		want, err := run("")
+		if err != nil || len(want) == 0 {
+			t.Fatalf("missing reference stream: %v", err)
+		}
+		dir := t.TempDir()
+		path := filepath.Join(dir, "records")
+		if err := exec.Command("mkfifo", path).Run(); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Keep the pipe open across both the refusal and the successful stream.
+		hold, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader, err := os.Open(path)
+		if err != nil {
+			hold.Close()
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		for _, force := range []bool{false, true} {
+			if err := writeReportFile(t.Context(), repo, path, "report", force); err == nil {
+				t.Error("a report must never write to a pipe")
+			}
+		}
+		// Drain concurrently so a larger stream cannot fill the pipe. Closing
+		// the last writer gives the reader EOF even when the command fails.
+		done := make(chan struct{})
+		var got []byte
+		go func() {
+			defer close(done)
+			got, err = io.ReadAll(reader)
+		}()
+		out, runErr := run(path)
+		closeErr := hold.Close()
+		<-done
+		if runErr != nil || closeErr != nil || len(out) != 0 {
+			t.Fatalf("pipe write: stdout=%q run=%v close=%v", out, runErr, closeErr)
+		}
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("pipe received %d bytes, want %d: %v", len(got), len(want), err)
+		}
+		after, err := os.Lstat(path)
+		if err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() {
+			t.Fatalf("writer changed the pipe: %v", err)
+		}
+
+		// A replacement after the checked walk must not receive any bytes.
+		sink, err := openOutputFile(t.Context(), repo, path, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sink.discard()
+		if err := os.Rename(path, path+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		write(t, dir, "records", "keep")
+		if n, err := sink.Write([]byte("wrong destination")); err == nil || n != 0 {
+			t.Fatalf("wrote to a replacement: n=%d err=%v", n, err)
+		}
+		assertVictimIntact(t, path, "keep")
+	})
 }
 
 func TestOutputFileReplacementPermissions(t *testing.T) {

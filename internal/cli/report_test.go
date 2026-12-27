@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -286,6 +287,104 @@ func TestIndexReportRefreshesEarlierFormat(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || !bytes.HasPrefix(data, []byte("# Graph report\n")) || bytes.Contains(data, []byte("<em>.go")) {
 		t.Fatalf("earlier report was not refreshed: %s, %v", data, err)
+	}
+}
+
+// A pre-checksum report with a truncated file ranking and one parse failure.
+func earlierRankedReport() string {
+	var b strings.Builder
+	b.WriteString("# Graph report\n\n- Repository: `local/repo`\n" +
+		"- Commit: `067498574a277b2a86bc586b899c0f6f44969b15`\n" +
+		"- Tree: `e99b58f350ea274b6d354ee54145afc91a4323bd`\n" +
+		"- Provider: `entire-graph` dev, schema `1.6`, profile `full`\n" +
+		"- Completeness: **ok** (22 of 22 files parsed, 1 partial failures)\n" +
+		"- Graph: **21 symbols**, **21 relations**\n\n## Languages\n\n" +
+		"| Language | Tier | Files | Symbols |\n| --- | --- | --- | --- |\n| Go | semantic | 22 | 21 |\n" +
+		"\n## Symbol kinds\n\n| Kind | Count |\n| --- | --- |\n| function | 21 |\n" +
+		"\n## Relations\n\n| Relation | Count |\n| --- | --- |\n| DEFINES | 21 |\n" +
+		"\n## Top files by symbol count\n\n| File | Count |\n| --- | --- |\n")
+	for i := 1; i <= 20; i++ {
+		fmt.Fprintf(&b, "| file%02d.go | 1 |\n", i)
+	}
+	b.WriteString("\n1 more not shown.\n\n## Partial failures\n\n| Code | Count |\n| --- | --- |\n| E_PARSE_ERROR | 1 |\n")
+	return b.String()
+}
+
+func TestIndexReportGuardsEarlierTables(t *testing.T) {
+	repo := outputPathRepo(t)
+	earlier := earlierRankedReport()
+	divider, _, _ := strings.Cut(earlier, "| Go |")
+	template := strings.NewReplacer(
+		"067498574a277b2a86bc586b899c0f6f44969b15", strings.Repeat("0", 40),
+		"e99b58f350ea274b6d354ee54145afc91a4323bd", strings.Repeat("0", 40),
+		"21 symbols", "5 symbols", "21 relations", "1 relations",
+	).Replace(divider) + "| My notes on the design | keep | 1 | 2 |\n"
+	for name, edited := range map[string]string{
+		"numeric annotation":   earlier + "| Review notes | 1 |\n",
+		"extra failure":        earlier + "| E_UNPARSEABLE | 1 |\n",
+		"handwritten template": template,
+		"missing rows":         divider,
+		"missing file ranking": strings.Split(earlier, "\n## Top files")[0],
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "notes.md")
+			write(t, dir, "notes.md", edited)
+			before := markOutputTime(t, path)
+			err := runIndexReport(t, repo, path)
+			if err == nil || !strings.Contains(err.Error(), "--force-report") {
+				t.Errorf("expected refusal with override instructions, got %v", err)
+			}
+			assertVictimIntact(t, path, edited)
+			assertOutputUnchanged(t, path, before)
+		})
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.md")
+	write(t, dir, "report.md", earlier)
+	if err := runIndexReport(t, repo, path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(got, []byte("<!-- entire-graph report ")) {
+		t.Fatalf("genuine ranked report was not refreshed: %v", err)
+	}
+}
+
+func TestLegacyReportCounts(t *testing.T) {
+	report := earlierRankedReport()
+	withWarning := strings.Replace(report, "## Partial failures",
+		"## Warnings\n\n| Code | Count |\n| --- | --- |\n| W_REPO_IGNORED_SOURCE | 1 |\n\n## Partial failures", 1)
+	for _, valid := range []string{
+		withWarning,
+		strings.Replace(report, "file01.go", `a\|b.go`, 1),
+		strings.Replace(report, "Go | semantic | 22 | 21", "Go | semantic | 21 | 21 |\n| JSON | inventory-only | 1 | 0", 1),
+	} {
+		if err := requireGraphReport(strings.NewReader(valid)); err != nil {
+			t.Errorf("rejected earlier report: %v\n%s", err, valid)
+		}
+	}
+	for _, edit := range []struct{ old, replacement string }{
+		{"067498574a277b2a86bc586b899c0f6f44969b15", strings.Repeat("0", 40)},
+		{"22 of 22", "23 of 22"},
+		{"21 symbols", strings.Repeat("9", 25) + " symbols"},
+		{"semantic | 22 | 21", "semantic | 21 | 21"},
+		{"semantic | 22 | 21", "semantic | 22 | 20"},
+		{"function | 21", "function | 19"},
+		{"DEFINES | 21", "DEFINES | 22"},
+		{"file02.go", "file01.go"},
+		{"file01.go", "review | notes"},
+		{"1 more not shown.", "2 more not shown."},
+		{"1 more not shown.\n\n", ""},
+		{"W_REPO_IGNORED_SOURCE", "My notes"},
+		{"E_PARSE_ERROR", "Review notes"},
+		{"E_PARSE_ERROR | 1", "E_PARSE_ERROR | 0"},
+		{"\n## Partial failures\n\n| Code | Count |\n| --- | --- |\n| E_PARSE_ERROR | 1 |\n", ""},
+	} {
+		edited := strings.Replace(withWarning, edit.old, edit.replacement, 1)
+		if edited == withWarning || requireGraphReport(strings.NewReader(edited)) == nil {
+			t.Errorf("expected refusal after replacing %q with %q", edit.old, edit.replacement)
+		}
 	}
 }
 

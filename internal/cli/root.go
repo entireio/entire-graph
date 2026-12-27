@@ -689,22 +689,21 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	if err != nil {
 		return err
 	}
-	// Only the records follow --output. Warnings, progress and the SCIP
-	// omission note stay on stderr. The stream may fail after emitting records,
-	// so publish the staged file only when the entire producer returns success.
+	// Only records follow --output. Ordinary files publish after the whole
+	// stream succeeds. Existing pipes and character devices receive it live.
 	if flags.Output == "" {
 		return writeProviderRecords(ctx, opts, repo, mode, flags, stream, opts.Stdout)
 	}
 	file, err := openOutputFile(ctx, repo, flags.Output, 0o644)
 	if err != nil {
-		return fmt.Errorf("open --output file %q: %w", flags.Output, err)
+		return fmt.Errorf(`open --output file "%s": %w`, termsafe.Line(flags.Output), err)
 	}
 	defer file.discard()
-	if err := writeProviderRecords(ctx, opts, repo, mode, flags, stream, file); err != nil {
-		return err
+	if err = writeProviderRecords(ctx, opts, repo, mode, flags, stream, file); err == nil {
+		err = file.publish(ctx, nil)
 	}
-	if err := file.publish(ctx, nil); err != nil {
-		return fmt.Errorf("write --output file %q: %w", flags.Output, err)
+	if err != nil {
+		return fmt.Errorf(`write --output file "%s": %w`, termsafe.Line(flags.Output), err)
 	}
 	return nil
 }

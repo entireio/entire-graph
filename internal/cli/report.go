@@ -22,6 +22,9 @@ func writeReportFile(ctx context.Context, repo, path, report string, force bool)
 		return err
 	}
 	defer out.discard()
+	if out.stream {
+		return errors.New("a graph report requires a regular file")
+	}
 	if _, err := io.WriteString(out, report); err != nil {
 		return err
 	}
@@ -39,15 +42,15 @@ const reportChecksum = "<!-- entire-graph report %x -->"
 // Reports predating Markdown escaping have the same object IDs, provider
 // metadata and numeric summaries. Headings alone also match handwritten
 // templates, which must never authorize replacement.
-const reportObjectID = "`[0-9a-f]{40}([0-9a-f]{24})?`"
+const reportObjectID = "[0-9a-f]{40}([0-9a-f]{24})?"
 
 var reportMetadata = regexp.MustCompile(
 	"^- Repository: `.+`\n" +
-		"- Commit: " + reportObjectID + "\n" +
-		"- Tree: " + reportObjectID + "\n" +
+		"- Commit: `(?P<commit>" + reportObjectID + ")`\n" +
+		"- Tree: `(?P<tree>" + reportObjectID + ")`\n" +
 		"- Provider: `" + regexp.QuoteMeta(sem.ProviderName) + "` .*, schema `[0-9]+[.][0-9]+`, profile `(syntax-only|fast|full)`\n" +
-		`- Completeness: \*\*[^*]+\*\* \([0-9]+ of [0-9]+ files parsed, [0-9]+ partial failures\)` + "\n" +
-		`- Graph: \*\*(?P<symbols>[0-9]+) symbols\*\*, \*\*[0-9]+ relations\*\*$`)
+		`- Completeness: \*\*(ok|degraded|unsafe)\*\* \((?P<parsed>[0-9]+) of (?P<files>[0-9]+) files parsed, (?P<failures>[0-9]+) partial failures\)` + "\n" +
+		`- Graph: \*\*(?P<symbols>[0-9]+) symbols\*\*, \*\*(?P<relations>[0-9]+) relations\*\*$`)
 
 func requireGraphReport(previous io.Reader) error {
 	lines := bufio.NewScanner(previous)
@@ -87,71 +90,163 @@ func requireGraphReport(previous io.Reader) error {
 		!expect("| Language | Tier | Files | Symbols |") || !expect("| --- | --- | --- | --- |") {
 		return refuse()
 	}
-	symbols, err := strconv.Atoi(match[reportMetadata.SubexpIndex("symbols")])
-	if err != nil || !legacyReportTables(lines, symbols) || lines.Err() != nil {
+	if !legacyReportTables(lines, match) || lines.Err() != nil {
 		return refuse()
 	}
 	return nil
 }
 
 var (
-	languageRow = regexp.MustCompile(`^\| [^|]+ \| [^|]+ \| [0-9]+ \| [0-9]+ \|$`)
-	countRow    = regexp.MustCompile(`^\| .+ \| ([0-9]+) \|$`)
-	moreFiles   = regexp.MustCompile(`^[1-9][0-9]* more not shown\.$`)
+	languageRow = regexp.MustCompile(`^\| ([^|]+) \| (semantic|inventory-only|unknown) \| ([1-9][0-9]*) \| ([0-9]+) \|$`)
+	countRow    = regexp.MustCompile(`^\| ((?:[^|\\]|\\[|\\])+) \| ([1-9][0-9]*) \|$`)
+	moreFiles   = regexp.MustCompile(`^([1-9][0-9]*) more not shown\.$`)
+	symbolKind  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	relationKey = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+	warningCode = regexp.MustCompile(`^W_[A-Z0-9_]+$`)
+	failureCode = regexp.MustCompile(`^E_[A-Z0-9_]+$`)
 )
 
-func legacyReportTables(lines *bufio.Scanner, symbols int) bool {
-	sections := []struct{ title, column string }{
-		{"Symbol kinds", "Kind"}, {"Relations", "Relation"}, {"Top files by symbol count", "File"},
-		{"Warnings", "Code"}, {"Partial failures", "Code"},
+// Invalid and overflowing numbers cannot be report counts.
+func legacyCount(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || strconv.Itoa(n) != s {
+		return -1
 	}
+	return n
+}
+
+func legacyReportTables(lines *bufio.Scanner, metadata []string) bool {
+	field := func(name string) string { return metadata[reportMetadata.SubexpIndex(name)] }
+	commit, tree := field("commit"), field("tree")
+	if len(commit) != len(tree) || strings.Trim(commit, "0") == "" || strings.Trim(tree, "0") == "" {
+		return false
+	}
+	files, parsed := legacyCount(field("files")), legacyCount(field("parsed"))
+	symbols, relations := legacyCount(field("symbols")), legacyCount(field("relations"))
+	failures := legacyCount(field("failures"))
+	if parsed < 0 || parsed > files || symbols < 0 || relations < 0 || failures < 0 {
+		return false
+	}
+
+	// Every file and symbol belongs to a language. Subtract so overflow
+	// cannot make an extra row look consistent with the header.
+	leftFiles, leftSymbols := files, symbols
+	seen := make(map[string]bool)
+	last := symbols
 	next := lines.Scan()
-	for next && languageRow.Match(lines.Bytes()) {
-		next = lines.Scan()
-	}
-	for _, section := range sections {
-		if !next {
-			return true
-		}
-		if lines.Text() == "" {
-			if !lines.Scan() {
-				return false
-			}
-		}
-		if lines.Text() != "## "+section.title {
-			continue
-		}
-		for _, want := range []string{"", "| " + section.column + " | Count |", "| --- | --- |"} {
-			if !lines.Scan() || lines.Text() != want {
-				return false
-			}
-		}
-		rows := 0
-		for next = lines.Scan(); next && lines.Text() != ""; next = lines.Scan() {
-			row := countRow.FindStringSubmatch(lines.Text())
-			if row == nil {
-				return false
-			}
-			rows++
-			if section.column == "File" {
-				n, err := strconv.Atoi(row[1])
-				if err != nil || n == 0 || n > symbols || rows > 20 {
-					return false
-				}
-				symbols -= n
-			}
-		}
-		if rows == 0 {
+	for next && lines.Text() != "" {
+		row := languageRow.FindStringSubmatch(lines.Text())
+		if row == nil || seen[row[1]] {
 			return false
 		}
-		if section.column == "File" && rows == 20 && next {
-			next = lines.Scan()
-			if next && moreFiles.Match(lines.Bytes()) {
-				next = lines.Scan()
+		seen[row[1]] = true
+		n, m := legacyCount(row[3]), legacyCount(row[4])
+		if n <= 0 || n > leftFiles || m < 0 || m > leftSymbols || m > last {
+			return false
+		}
+		last = m
+		leftFiles -= n
+		leftSymbols -= m
+		next = lines.Scan()
+	}
+	if leftFiles != 0 || leftSymbols != 0 {
+		return false
+	}
+
+	heading, ok := legacyNextBlock(lines, next)
+	if !ok {
+		return false
+	}
+	sections := []legacyTable{
+		{"Symbol kinds", "Kind", symbols, symbolKind},
+		{"Relations", "Relation", relations, relationKey},
+		{"Top files by symbol count", "File", symbols, nil},
+		{"Warnings", "Code", -1, warningCode}, // No warning total in the header.
+		{"Partial failures", "Code", failures, failureCode},
+	}
+	// Accept the compact format that went straight to the file ranking.
+	// Otherwise each positive total requires its own complete table.
+	if heading == "## Top files by symbol count" {
+		sections = sections[2:]
+	}
+	for _, section := range sections {
+		if heading != "## "+section.title {
+			if section.total > 0 {
+				return false
 			}
+			continue
+		}
+		heading, ok = section.read(lines, files)
+		if !ok {
+			return false
 		}
 	}
-	return !next
+	return heading == ""
+}
+
+// After a table, accept EOF or exactly one blank line and another block.
+func legacyNextBlock(lines *bufio.Scanner, next bool) (string, bool) {
+	if !next {
+		return "", lines.Err() == nil
+	}
+	if lines.Text() != "" || !lines.Scan() || lines.Text() == "" {
+		return "", false
+	}
+	return lines.Text(), true
+}
+
+type legacyTable struct {
+	title, column string
+	total         int
+	key           *regexp.Regexp
+}
+
+func (table legacyTable) read(lines *bufio.Scanner, files int) (string, bool) {
+	for _, want := range []string{"", "| " + table.column + " | Count |", "| --- | --- |"} {
+		if !lines.Scan() || lines.Text() != want {
+			return "", false
+		}
+	}
+	seen := make(map[string]bool)
+	remaining, last := table.total, 0
+	next := lines.Scan()
+	for next && lines.Text() != "" {
+		row := countRow.FindStringSubmatch(lines.Text())
+		if row == nil || seen[row[1]] || table.key != nil && !table.key.MatchString(row[1]) {
+			return "", false
+		}
+		n := legacyCount(row[2])
+		if n <= 0 || last > 0 && n > last {
+			return "", false
+		}
+		if table.total >= 0 {
+			if n > remaining {
+				return "", false
+			}
+			remaining -= n
+		}
+		seen[row[1]] = true
+		last = n
+		next = lines.Scan()
+	}
+	if len(seen) == 0 || table.column == "File" && (len(seen) > 20 || len(seen) > files) {
+		return "", false
+	}
+	block, ok := legacyNextBlock(lines, next)
+	if !ok || remaining <= 0 {
+		return block, ok
+	}
+	// Only a full file ranking may omit rows. Each hidden file accounts
+	// for at least one symbol and at most as many as the last shown file.
+	more := moreFiles.FindStringSubmatch(block)
+	if table.column != "File" || len(seen) != 20 || more == nil {
+		return "", false
+	}
+	n := legacyCount(more[1])
+	if n <= 0 || n > files-20 || n > remaining || (remaining-1)/n >= last {
+		return "", false
+	}
+	return legacyNextBlock(lines, lines.Scan())
 }
 
 // renderGraphReport renders a snapshot as GRAPH_REPORT.md: the thirty-second

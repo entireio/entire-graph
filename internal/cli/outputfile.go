@@ -9,6 +9,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+
+	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
 // outputFile holds the checked parent across the entire write. No operation
@@ -18,6 +20,7 @@ type outputFile struct {
 	created  outputParents
 	name     string
 	previous os.FileInfo
+	stream   bool
 	perm     os.FileMode
 	temp     string
 	file     *os.File
@@ -28,17 +31,19 @@ func newOutputFile(parent *os.Root, name, given string, perm os.FileMode, create
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
+	var stream bool
 	if previous != nil {
 		if previous.Mode()&os.ModeSymlink != 0 {
 			return nil, symlinkedComponentError(name, given)
 		}
-		if !previous.Mode().IsRegular() {
-			return nil, fmt.Errorf("refusing to replace %s: not a regular file", given)
+		stream = previous.Mode()&(os.ModeNamedPipe|os.ModeCharDevice) != 0
+		if !previous.Mode().IsRegular() && !stream {
+			return nil, fmt.Errorf("refusing to replace %s: not a regular file", termsafe.Line(given))
 		}
 		// Rename checks the directory's permissions. A read-only file must
 		// still be protected, even for a process that can override its mode.
 		if previous.Mode().Perm()&0o222 == 0 {
-			return nil, &os.PathError{Op: "open", Path: given, Err: fs.ErrPermission}
+			return nil, &os.PathError{Op: "open", Path: termsafe.Line(given), Err: fs.ErrPermission}
 		}
 		// Keep the staged replacement private until the contents are complete.
 		perm = 0o600
@@ -49,16 +54,44 @@ func newOutputFile(parent *os.Root, name, given string, perm os.FileMode, create
 	}
 	// The walk cleans up on open failure. After a successful open the
 	// writer owns those handles until publication or discard.
-	out := &outputFile{dir: dir, name: name, previous: previous, perm: perm, created: *created}
+	out := &outputFile{dir: dir, name: name, previous: previous, stream: stream, perm: perm, created: *created}
 	*created = nil
 	return out, nil
 }
 
-// Stage on the first record so a worktree scan cannot inventory its own
-// temporary file. An empty successful stream still publishes an empty file.
+// Pipes and character devices must keep their directory entry. Open without
+// creation or truncation and verify the descriptor and name before any write.
+func (o *outputFile) openStream() error {
+	if err := o.checkDestination(); err != nil {
+		return err
+	}
+	file, err := o.dir.OpenFile(o.name, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	info, err := file.Stat()
+	if err == nil && !o.unchanged(info) {
+		err = fmt.Errorf("destination %q changed during output", o.name)
+	}
+	if err == nil {
+		err = o.checkDestination()
+	}
+	if err != nil {
+		file.Close()
+		return err
+	}
+	o.file = file
+	return nil
+}
+
+// Start on the first record so a worktree scan cannot inventory its own
+// temporary file. An empty successful stream still opens its destination.
 func (o *outputFile) start() error {
 	if o.file != nil {
 		return nil
+	}
+	if o.stream {
+		return o.openStream()
 	}
 	name := ".entire-graph-" + rand.Text() + ".tmp"
 	file, err := o.dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, o.perm)
@@ -95,6 +128,11 @@ func (o *outputFile) publish(ctx context.Context, check func(io.Reader) error) e
 		return err
 	}
 	if err := o.start(); err != nil {
+		return err
+	}
+	if o.stream {
+		err := o.file.Close()
+		o.file = nil
 		return err
 	}
 	staged, err := o.file.Stat()
@@ -166,6 +204,9 @@ func (o *outputFile) checkDestination() error {
 func (o *outputFile) unchanged(info os.FileInfo) bool {
 	if info == nil || o.previous == nil {
 		return info == nil && o.previous == nil
+	}
+	if o.stream {
+		return os.SameFile(o.previous, info) && o.previous.Mode() == info.Mode()
 	}
 	return os.SameFile(o.previous, info) && o.previous.Size() == info.Size() &&
 		o.previous.ModTime().Equal(info.ModTime()) && o.previous.Mode() == info.Mode()
