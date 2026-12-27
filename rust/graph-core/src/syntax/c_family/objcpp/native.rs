@@ -7,6 +7,7 @@ use std::ops::Range;
 enum BindingScope {
     Instance,
     Local,
+    StaticLocal,
     // A conflicting block import still hides earlier imports of the name.
     Import(Option<String>),
     Qualifier(String),
@@ -18,6 +19,9 @@ struct Binding {
     name: String,
     ty: Option<String>,
     visible: Range<usize>,
+    // The class or namespace around the declaring block. A local class
+    // inside that block introduces a nearer lookup scope.
+    declared_in: String,
     scope: BindingScope,
 }
 
@@ -209,6 +213,7 @@ impl Names {
                 name: name.into(),
                 ty: None,
                 visible: n.end()..end,
+                declared_in: scope.to_owned(),
                 scope: BindingScope::Qualifier(owner),
             });
         } else {
@@ -280,7 +285,10 @@ impl Names {
             if self.values.iter().rev().any(|v| {
                 v.name == name
                     && v.visible.end == end
-                    && matches!(v.scope, BindingScope::Import(_) | BindingScope::Local)
+                    && matches!(
+                        v.scope,
+                        BindingScope::Import(_) | BindingScope::Local | BindingScope::StaticLocal
+                    )
                     && v.scope != binding
             }) {
                 binding = BindingScope::Import(None);
@@ -289,6 +297,7 @@ impl Names {
                 name: name.into(),
                 ty: None,
                 visible: n.end()..end,
+                declared_in: scope.to_owned(),
                 scope: binding,
             });
         } else {
@@ -366,6 +375,7 @@ impl Names {
                 name: name.into(),
                 ty: None,
                 visible: id.end()..block.end(),
+                declared_in: scope.to_owned(),
                 scope: BindingScope::BlockType(path.clone()),
             });
             path
@@ -991,7 +1001,16 @@ fn bindings(
                     name,
                     ty,
                     visible: visible.clone(),
-                    scope: BindingScope::Local,
+                    declared_in: scope.to_owned(),
+                    scope: if n.ty() == b"declaration"
+                        && n.children().iter().any(|c| {
+                            c.ty() == b"storage_class_specifier"
+                                && matches!(c.text(src), b"static" | b"extern" | b"thread_local")
+                        }) {
+                        BindingScope::StaticLocal
+                    } else {
+                        BindingScope::Local
+                    },
                 });
             }
         });
@@ -1017,6 +1036,7 @@ fn method_bindings(
                     name: name.clone(),
                     ty: ty.clone(),
                     visible: body.start()..body.end(),
+                    declared_in: String::new(),
                     scope: BindingScope::Instance,
                 });
             }
@@ -1044,6 +1064,7 @@ fn method_bindings(
             name: text(*name, src).into(),
             ty: ty.map(|t| embedded.type_name(t, src)),
             visible: body.start()..body.end(),
+            declared_in: String::new(),
             scope: BindingScope::Local,
         });
     }
@@ -1111,19 +1132,24 @@ fn call(
         }
         Some(None)
     };
+    let mut shadowed_at = None;
     let (token, owner) = match callee.ty() {
         b"identifier" => {
             let name = text(callee, src);
-            // A local wins immediately. Both trees can see the same file
-            // declaration, which only hides a target at file scope.
+            // A local in this method wins immediately. An enclosing
+            // callback can hide a free function but not a nearer method.
             let mut imported = None;
             if let Some(value) = visible(name) {
                 match &value.scope {
                     BindingScope::Import(Some(owner)) => imported = Some(owner.clone()),
+                    _ if value.declared_in != scope => {
+                        shadowed_at = Some(value.declared_in.clone());
+                    }
                     _ => return None,
                 }
             }
             if imported.is_none()
+                && shadowed_at.is_none()
                 && facts
                     .objc
                     .binding(name, n.start())
@@ -1149,10 +1175,17 @@ fn call(
                 }
                 b"identifier" => {
                     let name = text(receiver, src);
-                    // The two trees share a lexical scope. A C++ local
-                    // shadows a method parameter, which in turn shadows
-                    // an instance variable or a file-level C++ object.
-                    if let Some(local) = visible(name) {
+                    // Search just the classes between this use and the
+                    // nearest block binding. A field of unknown type still
+                    // hides that binding. An automatic variable cannot be
+                    // used as a receiver from a local class.
+                    let local = visible(name);
+                    if let Some(field) = enclosing_scopes(scope)
+                        .take_while(|&class| local.is_none_or(|v| v.declared_in != class))
+                        .find_map(|class| member(class, name))
+                    {
+                        field?
+                    } else if let Some(local) = local {
                         match &local.scope {
                             BindingScope::Import(Some(owner)) => facts.receiver_type(
                                 name,
@@ -1160,12 +1193,9 @@ fn call(
                                 local.visible.start.checked_sub(1)?,
                                 true,
                             )?,
+                            BindingScope::Local if local.declared_in != scope => return None,
                             _ => local.ty.clone()?,
                         }
-                    } else if let Some(field) =
-                        enclosing_scopes(scope).find_map(|class| member(class, name))
-                    {
-                        field?
                     } else if let Some((class, true)) = facts.objc.binding(name, n.start()) {
                         class?.to_owned()
                     } else {
@@ -1185,6 +1215,7 @@ fn call(
         at: token.start(),
         name: text(token, src).into(),
         owner,
+        shadowed_at,
         initializer_scope: initializer.then(|| scope.to_owned()),
     })
 }
@@ -1214,7 +1245,7 @@ fn lambda_capture(mut n: Node) -> Option<(Node, Option<Node>)> {
     matches!(name.ty(), b"identifier" | b"type_identifier").then_some((name, init))
 }
 
-fn lambda_children(n: Node, src: &[u8], values: &mut Vec<Binding>) -> Vec<Node> {
+fn lambda_children(n: Node, src: &[u8], scope: &str, values: &mut Vec<Binding>) -> Vec<Node> {
     let (Some(captures), Some(body)) = (n.field(b"captures"), n.field(b"body")) else {
         return n.children();
     };
@@ -1239,6 +1270,7 @@ fn lambda_children(n: Node, src: &[u8], values: &mut Vec<Binding>) -> Vec<Node> 
             name: name.into(),
             ty: None,
             visible: body.start()..body.end(),
+            declared_in: scope.to_owned(),
             scope: BindingScope::Local,
         });
     }
@@ -1422,6 +1454,7 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                             name,
                             ty: None,
                             visible: start..end,
+                            declared_in: scope.to_string(),
                             scope: BindingScope::Local,
                         });
                     }
@@ -1445,7 +1478,7 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
             _ => {}
         }
         let children = if n.ty() == b"lambda_expression" {
-            lambda_children(n, src, &mut names.values)
+            lambda_children(n, src, &scope, &mut names.values)
         } else {
             n.children()
         };

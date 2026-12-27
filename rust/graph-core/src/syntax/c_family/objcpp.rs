@@ -83,6 +83,8 @@ pub(crate) struct Call {
     pub at: usize,
     pub name: String,
     pub owner: Option<String>,
+    // A bare call can find a member before reaching an enclosing local.
+    pub shadowed_at: Option<String>,
     // File-level initializers have no caller symbol to supply a lexical scope.
     pub initializer_scope: Option<String>,
 }

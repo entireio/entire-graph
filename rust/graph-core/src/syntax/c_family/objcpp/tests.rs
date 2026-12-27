@@ -3042,6 +3042,49 @@ int deeper() {
 }
 
 #[test]
+fn local_class_members_precede_enclosing_values_but_yield_to_method_locals() {
+    let src = r#"struct A { int get() { return 1; } };
+struct B { int get() { return 2; } };
+int run(){A x;struct L{B x;int read(){return x.get();}};L l;return l.read();}
+int outer(A x, int (*step)()) {
+    struct Base { B x; };
+    struct Child : Base {
+        int inherited() { return x.get(); }
+        int parameter(A x) { return x.get(); }
+        int local() { A x; return x.get(); }
+        int call() { return step(); }
+        int step() { return this->x.get(); }
+    };
+    struct Callback { int (*get)(); };
+    struct Unknown { Callback x; int indirect() { return x.get(); } };
+    return x.get();
+}
+int enclosing() {
+    static A x;
+    struct Saved { int read() { return x.get(); } };
+    struct Nearer { int read() { return x.get(); } B x; };
+    return x.get();
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "Child.call -> Child.step:11",
+            "Child.inherited -> B.get:2",
+            "Child.local -> A.get:1",
+            "Child.parameter -> A.get:1",
+            "Child.step -> B.get:2",
+            "L.read -> B.get:2",
+            "Nearer.read -> B.get:2",
+            "Saved.read -> A.get:1",
+            "enclosing -> A.get:1",
+            "outer -> A.get:1",
+            "run -> L.read:3",
+        ]
+    );
+}
+
+#[test]
 fn local_class_messages_belong_only_to_the_innermost_callable() {
     let inv = inventory(
         r#"@implementation Light

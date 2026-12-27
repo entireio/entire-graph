@@ -45,10 +45,11 @@ impl Calls<'_> {
             site.at,
             site.owner.is_some(),
             |candidate, at| {
-                if facts
-                    .fields
-                    .get(candidate)
-                    .is_some_and(|fields| fields.contains_key(name))
+                if site.shadowed_at.as_deref() == Some(candidate)
+                    || facts
+                        .fields
+                        .get(candidate)
+                        .is_some_and(|fields| fields.contains_key(name))
                     || facts.namespace_value(candidate, name, at).is_some()
                 {
                     return Declaration::Blocked;
