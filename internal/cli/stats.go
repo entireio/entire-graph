@@ -1201,7 +1201,7 @@ type transcriptFile struct {
 }
 
 type statsCollector struct {
-	// Only explicit --transcript requests can have tentative Claude siblings.
+	// Both --transcript and the status line select one session.
 	singleTranscript string
 
 	oversized   int
@@ -1269,10 +1269,21 @@ func (c *statsCollector) run(ctx context.Context, files []transcriptFile, cutoff
 			return
 		}
 		for _, file := range group {
-			if cutoff.IsZero() || !file.modTime.Before(cutoff) {
-				c.mergeTranscripts(ctx, key, group, cutoff)
-				break
+			if !cutoff.IsZero() && file.modTime.Before(cutoff) {
+				continue
 			}
+			// A fresh sibling can keep its expired parent in the window only
+			// if it belongs to that session. Reuse the probe during the merge.
+			var active *windowedTranscript
+			if c.tentativeSibling(file) {
+				item, ok := c.loadTranscript(ctx, file)
+				if !ok {
+					continue
+				}
+				active = &item
+			}
+			c.mergeTranscripts(ctx, key, group, cutoff, active)
+			break
 		}
 	}
 	if ctx.Err() == nil {
@@ -1351,7 +1362,7 @@ func (c *statsCollector) rescan(ctx context.Context, t *windowedTranscript, w *s
 	return ok
 }
 
-func (c *statsCollector) mergeTranscripts(ctx context.Context, key string, files []transcriptFile, cutoff time.Time) {
+func (c *statsCollector) mergeTranscripts(ctx context.Context, key string, files []transcriptFile, cutoff time.Time, active *windowedTranscript) {
 	var pending []windowedTranscript
 	newWindow := func() *statsWindow {
 		return &statsWindow{cutoff: cutoff, calls: map[string]bool{}, usage: map[string]bool{}}
@@ -1363,15 +1374,31 @@ func (c *statsCollector) mergeTranscripts(ctx context.Context, key string, files
 		if ctx.Err() != nil {
 			return
 		}
-		before := c.fromCache
-		summary, ok := c.summarise(ctx, file)
-		if !ok {
-			continue
+		var item windowedTranscript
+		if active != nil && !file.modTime.Before(cutoff) {
+			// Earlier fresh siblings already failed the ownership check.
+			// Older files still supply replay history in the original order.
+			if file.path != active.file.path {
+				continue
+			}
+			item = *active
+			active = nil
+		} else {
+			var ok bool
+			item, ok = c.loadTranscript(ctx, file)
+			if !ok {
+				continue
+			}
 		}
+		summary := item.summary
 		if c.singleTranscript != "" && summary.Cursor {
+			if active != nil {
+				// A late Cursor parent owns no subagents to extend its window.
+				return
+			}
 			files = nil // The selected file is first and owns no subagents.
 		}
-		item := windowedTranscript{file: file, summary: summary, cached: c.fromCache != before}
+		c.countTranscript(item)
 		c.transcripts++
 		c.malformed += summary.Malformed
 		if !cutoff.IsZero() && summary.FirstUnixNano != 0 && summary.FirstUnixNano < cutoff.UnixNano() {
@@ -1434,31 +1461,42 @@ func (file transcriptFile) readPath() string {
 }
 
 func (c *statsCollector) summarise(ctx context.Context, file transcriptFile) (fileSummary, bool) {
+	item, ok := c.loadTranscript(ctx, file)
+	if ok {
+		c.countTranscript(item)
+	}
+	return item.summary, ok
+}
+
+func (c *statsCollector) countTranscript(item windowedTranscript) {
+	if c.tentativeSibling(item.file) {
+		c.considered++
+	}
+	if item.cached {
+		c.fromCache++
+	}
+}
+
+func (c *statsCollector) loadTranscript(ctx context.Context, file transcriptFile) (windowedTranscript, bool) {
 	sibling := c.tentativeSibling(file)
 	if sibling && file.identifyStandaloneSession() {
-		return fileSummary{}, false
+		return windowedTranscript{}, false
 	}
 	summary, cached := c.cache.lookup(file)
 	if !cached {
 		var ok bool
 		summary, ok = c.readSummary(ctx, file)
 		if !ok {
-			return fileSummary{}, false
+			return windowedTranscript{}, false
 		}
 		c.cache.store(file, summary)
 	}
 	// A long preamble can hide the host from the prefix probe. Admit
 	// siblings only after checking the complete (possibly cached) summary.
-	if sibling {
-		if summary.Cursor {
-			return fileSummary{}, false
-		}
-		c.considered++
+	if sibling && summary.Cursor {
+		return windowedTranscript{}, false
 	}
-	if cached {
-		c.fromCache++
-	}
-	return summary, true
+	return windowedTranscript{file: file, summary: summary, cached: cached}, true
 }
 
 func (c *statsCollector) readSummary(ctx context.Context, file transcriptFile) (fileSummary, bool) {

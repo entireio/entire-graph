@@ -36,7 +36,9 @@ func cursorPrefix(prefix []byte) bool {
 // Cursor omits the drive colon and leading separators. Use one directory
 // only, and never follow a link inside the transcript store.
 func cursorTranscriptDir(home, repo string) string {
-	slugs := sessionSlugCandidates(strings.ReplaceAll(repo, ":", ""))
+	// A colon inside a Unix path is part of the checkout's identity.
+	volume := filepath.VolumeName(repo)
+	slugs := sessionSlugCandidates(strings.TrimSuffix(volume, ":") + repo[len(volume):])
 candidate:
 	for _, slug := range slices.Backward(slugs) {
 		slug = strings.TrimLeft(slug, "-")

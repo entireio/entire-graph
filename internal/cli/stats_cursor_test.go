@@ -210,6 +210,39 @@ func TestStatsCursorProjectDiscovery(t *testing.T) {
 	}
 }
 
+func TestStatsCursorProjectIdentity(t *testing.T) {
+	// A colon is part of a Unix filename. Exercise the same distinction
+	// with a dot on Windows, where colons are reserved for drive letters.
+	repo, _, _ := cursorDiscoveryFixture(t)
+	volume := filepath.VolumeName(repo)
+	name, prefix := "demo:app", ""
+	if volume != "" {
+		name, prefix = "demo.app", strings.TrimSuffix(volume, ":")+"-"
+	}
+	repo = filepath.Join(filepath.Dir(repo), name)
+	root := filepath.Join(os.Getenv("HOME"), ".cursor", "projects")
+	store := func(slug string, tokens int) string {
+		dir := filepath.Join(root, prefix+"synthetic-stats-3512-"+slug, "agent-transcripts")
+		writeTranscript(t, dir, "s.jsonl", cursorLatePreamble(), fmt.Sprintf(`{"role":"assistant","message":{"usage":{"input_tokens":%d}}}`, tokens))
+		return dir
+	}
+	store("demoapp", 99)
+	args := []string{"--repo", repo, "--since", "all", "--format", "json", "--cache-dir", t.TempDir()}
+	check := func(dir string, tokens int64) {
+		t.Helper()
+		for hits := range 2 {
+			r := runStatsJSON(t, args...)
+			if r.CursorSessionsDir != dir || r.SessionTokens.Total != tokens || r.CursorSessionsDirMissing != (dir == "") ||
+				(dir != "" && r.TranscriptsFromCache != hits) {
+				t.Errorf("got directory %q, %d tokens and %d cache hits, want %q and %d tokens", r.CursorSessionsDir, r.SessionTokens.Total, r.TranscriptsFromCache, dir, tokens)
+			}
+		}
+	}
+	check("", 0)
+	check(store("demo-app", 22), 22)
+	check(store(name, 11), 11)
+}
+
 func TestStatsCursorFoldedProject(t *testing.T) {
 	repo, _, folded := cursorDiscoveryFixture(t)
 	const line = `{"role":"assistant","message":{"usage":{"input_tokens":23}}}`
@@ -390,6 +423,20 @@ func TestStatsCursorLateHostSingleTranscript(t *testing.T) {
 	if all.Sessions != 2 || all.GraphCalls != 2 || all.GraphReturnedBytes != 18 || len(all.ByHost) != 2 {
 		t.Fatalf("directory lost a session: %+v", all.ByHost)
 	}
+	// A recent Claude file cannot extend a Cursor parent's window, even
+	// when the selected file reveals its host only after the prefix probe.
+	parent := filepath.Join(dir, "one.jsonl")
+	old := time.Now().Add(-60 * 24 * time.Hour)
+	if err := os.Chtimes(parent, old, old); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	for range 2 {
+		r := runStatsJSON(t, "--repo", repo, "--format", "json", "--since", "7d", "--cache-dir", cache, "--transcript", parent)
+		if r.Sessions != 0 || r.Transcripts != 0 || r.TranscriptsFromCache != 0 || r.GraphCalls != 0 {
+			t.Errorf("expired Cursor parent: sessions=%d files=%d cached=%d calls=%d", r.Sessions, r.Transcripts, r.TranscriptsFromCache, r.GraphCalls)
+		}
+	}
 }
 
 func TestStatsClaudeSingleExcludesStandaloneSiblings(t *testing.T) {
@@ -411,6 +458,80 @@ func TestStatsClaudeSingleExcludesStandaloneSiblings(t *testing.T) {
 			t.Fatalf("files=%d considered=%d cached=%d sessions=%d hosts=%+v", r.Transcripts, r.TranscriptsConsidered, r.TranscriptsFromCache, r.Sessions, r.ByHost)
 		}
 	}
+}
+
+func TestStatsTranscriptSiblingWindow(t *testing.T) {
+	t.Parallel()
+	const cursor = `{"role":"assistant","message":{"usage":{"input_tokens":99}}}`
+	for _, tc := range []struct {
+		name, sibling string
+	}{
+		{"codex", codexHeader("other", "/synthetic")},
+		{"cursor", cursor},
+		{"late-cursor", cursorLatePreamble() + cursor},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			parent := filepath.Join(dir, "parent.jsonl")
+			writeTranscript(t, dir, "parent.jsonl", cursorLatePreamble(),
+				toolUseLine(t, "", "Bash", "q", map[string]any{"command": "entire graph query"}),
+				usageLine(t, "", 73, 0, 0, 0))
+			old := time.Now().Add(-60 * 24 * time.Hour)
+			if err := os.Chtimes(parent, old, old); err != nil {
+				t.Fatal(err)
+			}
+			writeTranscript(t, dir, "parent/subagents/a.jsonl", tc.sibling)
+			args := []string{"--repo", t.TempDir(), "--transcript", parent, "--format", "json", "--since", "7d"}
+			cache := t.TempDir()
+			for _, opt := range [][]string{{"--no-cache"}, {"--cache-dir", cache}, {"--cache-dir", cache}} {
+				r := runStatsJSON(t, append(args, opt...)...)
+				if r.Sessions != 0 || r.Transcripts != 0 || r.TranscriptsFromCache != 0 || r.GraphCalls != 0 || r.SessionTokens.Total != 0 {
+					t.Errorf("excluded sibling revived parent: sessions=%d files=%d cached=%d calls=%d tokens=%d", r.Sessions, r.Transcripts, r.TranscriptsFromCache, r.GraphCalls, r.SessionTokens.Total)
+				}
+			}
+			writeTranscript(t, dir, "parent/subagents/b.jsonl",
+				toolUseLine(t, statsTime(0), "Read", "r", map[string]any{"file_path": "demo.go"}))
+			for hits := range 2 {
+				r := runStatsJSON(t, append(args, "--cache-dir", cache)...)
+				if r.Sessions != 1 || r.Transcripts != 2 || r.TranscriptsConsidered != 2 || r.TranscriptsFromCache != hits*2 ||
+					r.GraphCalls != 1 || r.ExplorationCalls != 1 || r.SessionTokens.Total != 73 {
+					t.Errorf("genuine subagent: sessions=%d files=%d cached=%d graph=%d exploration=%d tokens=%d", r.Sessions, r.Transcripts, r.TranscriptsFromCache, r.GraphCalls, r.ExplorationCalls, r.SessionTokens.Total)
+				}
+			}
+		})
+	}
+}
+
+func TestStatuslineTranscriptSiblingScope(t *testing.T) {
+	t.Parallel()
+	dir, cache := t.TempDir(), t.TempDir()
+	parent := filepath.Join(dir, "p.jsonl")
+	writeGrossFile(t, dir, "demo.go", 4000)
+	const row = "1. demo.go:1 func Demo()"
+	writeTranscript(t, dir, "p.jsonl", toolUseLine(t, "", "Grep", "g", map[string]any{"pattern": "demo"}))
+	writeTranscript(t, dir, "p/subagents/agent.jsonl", toolUseLine(t, "", "Read", "r", map[string]any{"file_path": "demo.go"}))
+	writeTranscript(t, dir, "p/subagents/other.jsonl", cursorLatePreamble(),
+		`{"role":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Shell","input":{"command":"entire graph query --query demo"}}]}}`,
+		fmt.Sprintf(`{"role":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","content":%q}]}}`, grossResult(t, 2744, row)))
+	writeTranscript(t, dir, "p/subagents/codex.jsonl", codexHeader("other", dir), codexExec("y", "entire graph impact"))
+	check := func(lookups int) {
+		t.Helper()
+		r := runStatsJSON(t, "--repo", dir, "--transcript", parent, "--format", "json", "--since", "all", "--no-cache")
+		for range 2 {
+			figures, ok := statuslineFiguresFor(t.Context(), parent, dir, "tree", cache, "test")
+			line := renderStatuslineLine(statuslineMainSegments(0, statuslineGraphSize{}, figures), false)
+			if !ok || r.GraphLocateCalls != lookups || r.ExplorationCalls != 2 || figures.Lookups != lookups ||
+				figures.GrossTokens != r.GrossCoveredEstTokens || figures.GrossTokens != int64(lookups)*900 ||
+				strings.Contains(line, "tok gross") != (lookups > 0) || (lookups > 0 && !strings.Contains(line, "~900 tok gross")) {
+				t.Errorf("stats=%d lookups, status=%+v rendered=%q", r.GraphLocateCalls, figures, line)
+			}
+		}
+	}
+	check(0)
+	writeTranscript(t, dir, "p/subagents/real.jsonl",
+		toolUseLine(t, "", "Bash", "q", map[string]any{"command": "entire graph query --query demo"}),
+		toolResultLine(t, "", "q", grossResult(t, 400, row)))
+	check(1)
 }
 
 func TestStatsSingleTranscriptCacheAccounting(t *testing.T) {
