@@ -40,15 +40,23 @@ func TestSearchDirectoryScopeBeforeRanking(t *testing.T) {
 		{"working tree", SearchOptions{Worktree: true, DisableCache: true}},
 		{"deep", SearchOptions{Worktree: true, Deep: true, IndexAllFiles: true}},
 		{"graph", SearchOptions{CacheDir: cache, Ranking: "graph"}},
+		{"warm Git fallback", SearchOptions{CacheDir: cache, IndexAllFiles: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := tc.opts
 			opts.In = "garden"
+			if tc.name == "warm Git fallback" {
+				removeSearchText(t, cache)
+			}
 			got := search(t, opts)
 			if got.Stats.FilesScanned != 2 || !strings.HasPrefix(got.Results[0].FilePath, "garden/") {
 				t.Fatalf("wrong search corpus: %d files, top result %q", got.Stats.FilesScanned, got.Results[0].FilePath)
 			}
-			if tc.name == "warm" && (!got.Stats.IndexCacheHit || got.Stats.PreselectionBackend != "git-tree-grep") {
+			if s := got.Stats; tc.name == "warm" && (!s.IndexCacheHit || s.PreselectionBackend != "index" ||
+				s.IndexTextReads == 0 || s.FilesContentRead+s.QueryFilesRead+s.UsageFilesRead+s.ContextBlockFilesRead != 0) {
+				t.Fatalf("expected only indexed text in the warm scope: %+v", s)
+			}
+			if tc.name == "warm Git fallback" && (!got.Stats.IndexCacheHit || got.Stats.PreselectionBackend != "git-tree-grep") {
 				t.Fatalf("did not exercise the warm Git path: %+v", got.Stats)
 			}
 			// The other local file contributes a literal beyond the single

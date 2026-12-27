@@ -147,7 +147,9 @@ func TestSearchStoreSharedCheckoutIdentity(t *testing.T) {
 	}
 	index(clone, shared, true)
 	describe(source, shared)
-	describe(clone, shared)
+	if got, want := load(describe(clone, shared)), load(fresh); !reflect.DeepEqual(got, want) {
+		t.Fatal("after rebuilding both stores: " + diffSearchStoreCaches(t, got, want))
+	}
 	// Unlike an unreadable projection, a verified tree mismatch must
 	// never be hidden by a successful shared read or ancestor fallback.
 	damageProjection("UPDATE meta SET value = json_set(value, '$.tree', 'wrong') WHERE key = 'envelope'")

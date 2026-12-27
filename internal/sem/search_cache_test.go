@@ -606,8 +606,8 @@ func NeedleTarget() bool { return true }
 	if cached.Stats.SymbolsConsidered != 1 {
 		t.Fatalf("search considered %d symbols, want the one symbol in the selective cached graph", cached.Stats.SymbolsConsidered)
 	}
-	if cached.Stats.QueryFilesRead == 0 || cached.Stats.QueryBytesRead == 0 || cached.Stats.QueryFilesRead >= len(preindexed.Files) {
-		t.Fatalf("query content reads were not bounded to candidate scope: %#v", cached.Stats)
+	if cached.Stats.QueryFilesRead != 0 || cached.Stats.QueryBytesRead != 0 || cached.Stats.IndexTextReads == 0 || cached.Stats.IndexTextReads >= len(preindexed.Files) {
+		t.Fatalf("query content reads escaped the indexed candidate scope: %#v", cached.Stats)
 	}
 	if _, statErr := os.Stat(selectivePath); !os.IsNotExist(statErr) {
 		t.Fatalf("warm search persisted its derived selective view at %s: %v", selectivePath, statErr)
@@ -1006,7 +1006,7 @@ func TestWarmCommittedSearchMatchesExhaustiveResultsWithoutFullContentRescan(t *
 		t.Fatalf("query-aware artifact prior did not rank implementation first: %#v", warm.Results)
 	}
 	if !warm.Stats.IndexCacheHit || warm.Stats.FilesContentRead != 0 {
-		t.Fatalf("warm committed search did not use the canonical cache/tree grep: %#v", warm.Stats)
+		t.Fatalf("warm committed search read source during preselection: %#v", warm.Stats)
 	}
 	if warm.Stats.QueryFilesRead >= exhaustive.Stats.QueryFilesRead || warm.Stats.QueryFilesRead > 4 {
 		t.Fatalf("warm query reads were not bounded: warm=%#v exhaustive=%#v", warm.Stats, exhaustive.Stats)
@@ -1014,9 +1014,11 @@ func TestWarmCommittedSearchMatchesExhaustiveResultsWithoutFullContentRescan(t *
 	if warm.Stats.UsageFilesRead != 0 || warm.Stats.UsageBytesRead != 0 {
 		t.Fatalf("identifier usage cache hits were double-counted as physical reads: %#v", warm.Stats)
 	}
-	if warm.Stats.UsagePreselectionBackend != "git-tree-grep" || warm.Stats.UsagePreselectionPasses != 1 ||
+	// IndexAllFiles makes every indexed file eligible for a usage posting,
+	// even though only four paths entered the initial ranking pool.
+	if warm.Stats.UsagePreselectionBackend != "index" || warm.Stats.UsagePreselectionPasses != 1 ||
 		warm.Stats.UsagePreselectionFilesExamined != warm.Stats.FilesScanned {
-		t.Fatalf("identifier-usage Git scan was not represented honestly: %#v", warm.Stats)
+		t.Fatalf("identifier-usage scan did not use the indexed candidates: %#v", warm.Stats)
 	}
 }
 

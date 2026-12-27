@@ -48,6 +48,7 @@ func TestWarmCommittedSearchGrepsOnlyAdmittedFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			const query = "durable cache refresh policy consumer"
+			removeSearchText(t, options.CacheDir)
 			before, err := SearchRepository(t.Context(), repo, "test-version", query, options)
 			if err != nil {
 				t.Fatal(err)
