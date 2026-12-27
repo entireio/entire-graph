@@ -497,6 +497,7 @@ pub(crate) fn resolve_masked_with_sites(
             .map(move |module| (i, file, module))
     });
     let mut module_sites = None;
+    let mut script_imports = imports::ImportSpecs::default();
     let mut module_bindings: Option<imports::Bindings<'_>> = None;
     let mut template_imports = Vec::new();
     for (index_file, original, module) in files {
@@ -568,6 +569,15 @@ pub(crate) fn resolve_masked_with_sites(
                 let mut bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str())
                 {
                     imports::emit_specs(f, &modules, specs, emit);
+                    bindings
+                } else if scope.is_some() {
+                    // Bind the two scripts separately, but classify each
+                    // file import once. An eager site can be in either one.
+                    let (bindings, specs) = imports::declarations(f, &source, &modules, true);
+                    script_imports.extend(specs);
+                    if !module {
+                        imports::emit_specs(f, &modules, std::mem::take(&mut script_imports), emit);
+                    }
                     bindings
                 } else {
                     imports::scan(f, &source, &modules, emit)
@@ -2109,7 +2119,7 @@ class Base { function hit(){} private Wrong $client; }",
 
     #[test]
     fn dynamic_imports_handle_static_paths_and_ignore_unknowns() {
-        let f = file(
+        let mut f = file(
             "app.ts",
             "TypeScript",
             r#"
@@ -2119,6 +2129,7 @@ import('/' + 'app' + '/');
 import(unbound);
 "#,
         );
+        f.import_sites = crate::parse(&f).import_sites;
         let mut out = Vec::new();
         resolve(
             &Inventory {

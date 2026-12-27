@@ -14,7 +14,7 @@ import (
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
-// The whole-graph lookups (file, path, entry-points) share one
+// The whole-graph lookups (file, path, entry-points, cycles) share one
 // flag set and one load: each reads every relation of some family, so none of
 // them can be served by a focused subgraph, and each answers from the full
 // snapshot a cached lookup already keeps.

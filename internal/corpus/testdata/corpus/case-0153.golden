@@ -44,4 +44,4 @@ READS_FIELD TypeScript:shape.ts:function:area -> TypeScript:shape.ts:field:Shape
 USES_TYPE Python:pkg/a.py:function:use -> Python:pkg/b.py:class:B import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:shape.ts:function:area -> TypeScript:shape.ts:interface:Shape exact 0.85 file/symbol
 USES_TYPE TypeScript:t.ts:function:f -> TypeScript:shape.ts:interface:Shape import_resolved 0.85 module/symbol
-records sha256 6f1e1b0332527c9e0b9c3cf10eddba3e975a4b41572be035a81d95c636ca5f2f
+records sha256 edefe4fd0df294671a4778132e433acd678926c9586c6620164f8818d37bf965

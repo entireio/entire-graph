@@ -13,4 +13,4 @@ DEFINES file:mod.ts -> TypeScript:mod.ts:function:m exact 1 file/symbol
 DEFINES file:tpl.ts -> TypeScript:tpl.ts:function:t exact 1 file/symbol
 IMPORTS file:main.ts -> file:mod.ts import_resolved 0.95 module/file
 IMPORTS file:main.ts -> file:tpl.ts import_resolved 0.95 module/file
-records sha256 7aea621b11c24ceecf087b5bffaf888a5d7d4c11054e50a080a349388d5b5468
+records sha256 9a9ca5d1332b7759e02f552cf411a1df2e27bd855bec42371c0ab015e2041816

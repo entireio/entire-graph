@@ -220,6 +220,7 @@ fn apply_declarations(
     f.solidity = parsed.solidity;
     f.failures.extend(parsed.failures);
     if !syntax_only {
+        f.import_sites = parsed.import_sites;
         f.module_sites = parsed.module_sites;
         f.legacy = parsed.legacy;
         syntax::js_scopes::check_truncation(f);
@@ -290,12 +291,13 @@ fn populate_stream<R>(
             // A failed Scala restore would lose every direct call. Let it
             // use the bounded retry below, keeping its cached symbols.
             if f.cached && (syntax_only || f.language != "Scala") {
-                // Keep cached declarations. Recover only the call-site
-                // information that is absent from private symbol rows.
+                // Import sites are file-local facts. They survive even
+                // when a changed neighbor invalidates resolution replay.
                 if !syntax_only {
                     if scip_sites && syntax::call_sites::needs_validation(&f.language) {
                         let parsed = syntax::parse_for_sites(f);
                         f.call_exclusions = parsed.call_exclusions;
+                        f.import_sites = parsed.import_sites;
                         f.module_sites = parsed.module_sites;
                         f.failures.extend(parsed.failures);
                     } else {
@@ -306,11 +308,15 @@ fn populate_stream<R>(
                             let frame = std::mem::take(&mut f.resolution_frame);
                             f.resolution = incremental::decode(&frame, f.content.len());
                         }
+                        let restored = syntax::import_context::Cached::restore(f);
+                        if !restored && (f.resolution.is_none() || f.language == "Python") {
+                            // A pack at its size limit or a symbols-only
+                            // input may lack the optional file facts.
+                            syntax::call_sites::restore(f, full);
+                        }
                         if let Some(state) = &f.resolution {
                             f.call_exclusions =
                                 syntax::call_sites::Exclusions::Native(state.exclusions.clone());
-                        } else {
-                            syntax::call_sites::restore(f, full);
                         }
                     }
                 }

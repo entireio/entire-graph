@@ -26,6 +26,7 @@ type rustProvider struct {
 	count            int
 	reused           int
 	full             bool
+	captureFacts     bool
 	flowBufferBudget int
 	scip             *scipSiteSink
 }
@@ -105,8 +106,13 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		}
 		header["aliases"] = aliases
 	}
-	if p.extraction != nil && p.full {
+	// Both relation profiles cache parsed import sites, even for a file
+	// without declarations. Only full indexes carry resolution frames.
+	p.captureFacts = p.extraction != nil && spec.name != ProfileSyntaxOnly
+	if p.captureFacts {
 		header["capture_facts"] = true
+	}
+	if p.extraction != nil && p.full {
 		header["capture_resolution"] = true
 		header["compact_relations"] = true
 	}
@@ -447,7 +453,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 			}
 			p.extraction.addResolution(row.Path, row.ResolutionData)
 		case "facts":
-			if p.extraction == nil || !p.full || finished != p.count {
+			if !p.captureFacts || (p.full && finished != p.count) {
 				return rustDiagnostics{}, fmt.Errorf("unexpected Rust file facts")
 			}
 			p.extraction.addFacts(row.Path, row.Facts)

@@ -246,4 +246,4 @@ PARAM_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_sh
 SIMILAR_TO Python:hard/decorated.py:function:deco -> Python:hard/decorated.py:function:retrying pattern 0.83 workspace/symbol
 SIMILAR_TO Python:hard/inheritance.py:method:Base.shared -> Python:hard/inheritance.py:method:Derived.shared pattern 1 workspace/symbol
 USES_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_shadow.py:class:dict name_only 0.75 module/symbol
-records sha256 a5e301a6290479d5df19ad1736afcb52f8bea26f56f98dedf204ddee1cbc8548
+records sha256 15e848ed115cdcf558bc1c50ae35ad84baaab7a93b8fb913e75d2d1584a9041e

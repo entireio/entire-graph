@@ -18,4 +18,4 @@ DEFINES file:x.ts -> TypeScript:x.ts:function:heavy exact 1 file/symbol
 IMPORTS file:lazy.ts -> file:x.ts import_resolved 0.95 module/file
 IMPORTS file:stat.ts -> file:x.ts import_resolved 0.95 module/file
 IMPORTS file:top.ts -> file:x.ts import_resolved 0.95 module/file
-records sha256 abeb27656148e96357d6ba8407776477402c8ee5bfe989ab9930d66645cfdfa2
+records sha256 6efd3f75c013c248d59ceeb7299ab89fb21331b941c9b53353f04a00f4766de0

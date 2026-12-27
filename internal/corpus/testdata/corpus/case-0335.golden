@@ -22,4 +22,4 @@ DEFINES file:other.ts -> TypeScript:other.ts:function:foo exact 1 file/symbol
 DEFINES file:queue.ts -> TypeScript:queue.ts:function:bar exact 1 file/symbol
 IMPORTS file:main.ts -> file:foo.ts import_resolved 0.95 module/file
 IMPORTS file:main.ts -> file:queue.ts import_resolved 0.95 module/file
-records sha256 98674c4636481cecd90a1dc4d91793bd0cb2a20bd6b91c2289184991fc30c81c
+records sha256 a46e3cf1d12ec5f8a0bbd53211d71df5148da36bc127177df4dc8533ca1b58e9
