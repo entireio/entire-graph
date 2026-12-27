@@ -18,8 +18,10 @@ pub(crate) struct Script {
 }
 
 /// The scripts `text` runs by a literal path. A snippet that does not parse,
-/// changes directory, holds code the engine does not follow, or defines a
-/// command of a runner's name gives none: the path would not be certain.
+/// holds code the engine does not follow, or anywhere changes its own
+/// context (moves, sources a file, defines a function or alias, assigns the
+/// search path or working directory) gives none: the path would not be
+/// certain.
 pub(crate) fn scripts(text: &str) -> Vec<Script> {
     let Some((lang, grammar)) = grammar_for("Bash", "run.sh", false, false) else {
         return vec![];
@@ -59,11 +61,6 @@ pub(crate) fn scripts(text: &str) -> Vec<Script> {
         .calls
         .iter()
         .filter(|c| c.script && c.base == Base::Caller)
-        .filter(|c| {
-            !c.runner
-                .as_ref()
-                .is_some_and(|r| effects.defines.contains(r))
-        })
         .filter(|c| !c.name.contains(['*', '?', '[', ']', '{', '}', '~']))
         // A bare name run directly is looked up on the search path.
         .filter(|c| c.runner.is_some() || c.name.contains('/'))
