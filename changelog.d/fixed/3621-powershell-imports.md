@@ -4,7 +4,9 @@ calls resolve to their exported functions. Use `./Rates.psm1` or
 suffixes when Graph looks up a module by name.
 Both `using module` and `Import-Module` honor explicit filenames and
 resolve directory paths such as `./Rates/` to the module inside the
-directory. Quoted paths support literal apostrophes and escaped dollar
+directory. If `Rates/` contains only a README, `Import-Module ./Rates`
+stays unbound even when `Rates.psm1` exists beside the directory.
+Quoted paths support literal apostrophes and escaped dollar
 signs. Missing files and ambiguous module names stay unbound, even when
 one copy is at the repository root. Unbound imports that differ only in
 case share one external ID across files. Full evidence preserves the

@@ -133,12 +133,6 @@ impl<'a> Index<'a> {
             .filter(|f| f.language == "PowerShell" && !f.skip)
         {
             let path = file.path.to_lowercase();
-            // Even an extensionless path without a trailing separator can
-            // name a directory. A sibling module cannot fill an empty one.
-            let mut parent = directory(&path);
-            while !parent.is_empty() && index.directories.insert(parent.to_owned()) {
-                parent = directory(parent);
-            }
             // A .psd1 can also hold settings or translated messages. A
             // sibling .psm1 already registers the shared stem, so a lone
             // data file needs a root declaration to enter the name index.
@@ -175,6 +169,17 @@ impl<'a> Index<'a> {
                 .entry(path)
                 .and_modify(|v| *v = None)
                 .or_insert(Some(file));
+        }
+        if index.paths.is_empty() {
+            return index;
+        }
+        // Every inventory path establishes its parent directories. For example,
+        // Rates/Readme.md blocks ./Rates from falling back to Rates.psm1.
+        for file in &inv.files {
+            let mut parent = directory(&file.path);
+            while !parent.is_empty() && index.directories.insert(parent.to_lowercase()) {
+                parent = directory(parent);
+            }
         }
         index.index_scopes();
         index
@@ -764,6 +769,13 @@ mod tests {
     use super::*;
 
     fn run(sources: &[(&str, &str)]) -> Vec<Relation> {
+        run_with_files(sources, [])
+    }
+
+    fn run_with_files(
+        sources: &[(&str, &str)],
+        extra: impl IntoIterator<Item = File>,
+    ) -> Vec<Relation> {
         let mut inv = Inventory {
             files: sources
                 .iter()
@@ -774,6 +786,7 @@ mod tests {
                     content: source.as_bytes().to_vec(),
                     ..Default::default()
                 })
+                .chain(extra)
                 .collect(),
             ..Default::default()
         };
@@ -1087,6 +1100,38 @@ function Invoke-Test { Get-ItemCount; Get-More; Hidden }"#,
                 ("CALLS", ":PowerShell:Rates.psm1:function:Get-Rate"),
             ]
         );
+    }
+
+    #[test]
+    fn module_directories_include_non_powershell_and_skipped_children() {
+        for (path, language, skip) in [
+            ("Rates/Readme.md", "Markdown", false),
+            ("Rates/other.ts", "TypeScript", false),
+            ("Rates/docs/guide.md", "Markdown", false),
+            ("Rates/Other.psm1", "PowerShell", true),
+        ] {
+            let child = File {
+                id: path.into(),
+                path: path.into(),
+                language: language.into(),
+                skip,
+                ..Default::default()
+            };
+            let edges = run_with_files(
+                &[
+                    (
+                        "run.ps1",
+                        "Import-Module ./Rates\nfunction Show-Rate { Get-Rate }",
+                    ),
+                    ("Rates.psm1", "function Get-Rate { 42 }"),
+                ],
+                [child],
+            );
+            assert_eq!(edges.len(), 1, "{path}: {edges:?}");
+            assert_eq!(edges[0].kind, "IMPORTS");
+            assert_eq!(edges[0].to_id, "external:import:./rates");
+            assert_eq!(edges[0].resolution, "name_only");
+        }
     }
 
     #[test]
