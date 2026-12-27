@@ -147,6 +147,9 @@ def main():
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="fixtures compared at once")
     parser.add_argument("--summary", type=Path, help="also write the Markdown summary to this file")
     args = parser.parse_args()
+    if os.name == "nt":
+        parser.exit(2, "mergebasecompare: the step that writes each corpus fixture to disk cannot create "
+                       "some of its file names on Windows; run the comparison on Linux or macOS (CI runs it on Linux)\n")
 
     remote, _, branch = args.base_ref.partition("/")
     if not args.no_fetch and branch and remote in git("remote").split():

@@ -1,6 +1,7 @@
 """Offline regressions for the local merge-base comparison driver."""
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
+from io import StringIO
 import os
 from pathlib import Path
 import shutil
@@ -24,6 +25,19 @@ class LocalBuilds(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.cache = self.root / "cache"
+
+    def test_windows_refuses_before_fetch_or_build(self):
+        # Keep pathlib on the host platform while simulating a driver without fcntl.
+        with patch.object(compare, "os", wraps=os) as system, patch.dict(sys.modules, fcntl=None), \
+                patch.object(sys, "argv", [str(SCRIPT)]), patch.object(sys, "stderr", new_callable=StringIO) as err, \
+                patch.object(subprocess, "run", side_effect=AssertionError("unexpected subprocess")):
+            system.name = "nt"
+            with self.assertRaises(SystemExit) as exit_status:
+                compare.main()
+        self.assertEqual(exit_status.exception.code, 2)
+        self.assertEqual(err.getvalue(),
+                         "mergebasecompare: the step that writes each corpus fixture to disk cannot create "
+                         "some of its file names on Windows; run the comparison on Linux or macOS (CI runs it on Linux)\n")
 
     @unittest.skipIf(os.name == "nt", "the local comparison requires Linux or macOS")
     def test_older_working_tree_with_cold_and_warm_cache(self):
