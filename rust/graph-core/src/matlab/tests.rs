@@ -594,7 +594,9 @@ fn a_method_a_read_subclass_may_override_binds_nothing() {
 
 #[test]
 fn accessors_have_their_class_as_container() {
-    let acc = "classdef Acc < handle\n properties (Dependent)\n  Balance\n end\n methods\n  function v = get.Balance(obj)\n   v = 1;\n  end\n  function set.Balance(obj, v)\n  end\n end\nend\n";
+    // Methods named `get` and `set` come first: the accessors are still
+    // the class's, not theirs.
+    let acc = "classdef Acc < handle\n properties (Dependent)\n  Balance\n end\n methods\n  function r = get(obj)\n   r = 0;\n  end\n  function set(obj, v)\n  end\n  function v = get.Balance(obj)\n   v = 1;\n  end\n  function set.Balance(obj, v)\n  end\n end\nend\n";
     let (inv, failures) = inventory(&[("Acc.m", acc)]);
     assert!(failures.is_empty(), "{failures:?}");
     let syms = &inv.files[0].symbols;
@@ -1129,4 +1131,39 @@ fn multiline_values_symbolic_functions_and_shell_escapes() {
     let mut found = Vec::new();
     resolve(&inv, &mut |e| found.push(e));
     assert!(found.is_empty());
+}
+
+#[test]
+fn a_blank_before_the_parenthesis_still_dispatches_on_the_object() {
+    // `audit (obj, x)` is a call with `obj` first; inside brackets the
+    // blank parts two elements, so `[audit (obj)]` names no argument.
+    let base = "classdef Base < handle\n methods\n  function audit(obj, x)\n  end\n end\nend\n";
+    let acc = "classdef Acc < Base\n methods\n  function run(obj, x)\n   audit (obj, x);\n  end\n  function v = list(obj)\n   v = [audit (obj)];\n  end\n end\nend\n";
+    let got = edges(&[("Acc.m", acc), ("Base.m", base)]);
+    assert!(
+        got.contains(&"Acc.run CALLS Base.audit".to_owned()),
+        "{got:?}"
+    );
+    assert!(
+        !got.iter().any(|e| e.starts_with("Acc.list CALLS")),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_section_word_called_in_a_method_opens_no_declarations() {
+    // `properties(obj)` in a method body is a call; `hold on` after it is
+    // still a command, so `on` binds nothing.
+    let cls = "classdef Plot\n properties(Access = private)\n  H\n end\n methods\n  function draw(obj)\n   properties(obj);\n   events(obj);\n   hold on\n  end\n end\nend\n";
+    let on = "function on()\nend\n";
+    let got = edges(&[("Plot.m", cls), ("on.m", on)]);
+    assert!(!got.iter().any(|e| e.ends_with("CALLS on")), "{got:?}");
+    assert!(symbols(&[("Plot.m", cls)]).contains(&"property:Plot.H".to_owned()));
+    // A section whose attributes follow on the next line still opens.
+    let cont = cls.replace(
+        "properties(Access = private)",
+        "properties ...\n  (Access = private)",
+    );
+    let got = edges(&[("Plot.m", &cont), ("on.m", on)]);
+    assert!(!got.iter().any(|e| e.ends_with("CALLS on")), "{got:?}");
 }

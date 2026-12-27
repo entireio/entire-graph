@@ -214,8 +214,10 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
     // that starts one.
     let mut at_start = true;
     let mut head = false;
-    // In a class file, and within a block of declarations.
+    // In a class file, the blocks open there, and within a block of
+    // declarations. Sections open only directly inside `classdef`.
     let mut class = false;
+    let mut nest = 0usize;
     let mut declarations = false;
     while i < b.len() {
         let c = b[i];
@@ -357,12 +359,18 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
         });
         // Declaration blocks hold `name type {validators} = value`, never
         // commands: their values may span lines inside brackets.
-        if kind == Kind::Ident && before == 0 && at_start {
+        if kind == Kind::Ident && before == 0 && at_start && !after_dot {
+            let section = class && nest == 1;
             if closer(text) {
                 declarations = false;
+                nest = nest.saturating_sub(1);
             } else if text == "classdef" {
                 class = true;
-            } else if (class && matches!(text, "properties" | "events" | "enumeration"))
+                nest += 1;
+            } else if text == "methods" && section || text == "function" || OPENERS.contains(&text)
+            {
+                nest += 1;
+            } else if (section && matches!(text, "properties" | "events" | "enumeration"))
                 || text == "arguments"
             {
                 let mut j = i;
@@ -370,9 +378,13 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     j += 1;
                 }
                 let paren = b.get(j) == Some(&b'(') && (j > i || text != "arguments");
-                declarations |= paren
+                // Attributes may follow on the next line: `properties ...`.
+                let opens = paren
+                    || b[j..].starts_with(b"...")
                     || b.get(j)
                         .is_none_or(|&c| matches!(c, b'\r' | b'\n' | b';' | b',' | b'%' | b'#'));
+                declarations |= opens;
+                nest += usize::from(opens);
             }
         }
         let named = kind == Kind::Ident
@@ -1311,6 +1323,17 @@ fn expression(ts: &[Token], mut i: usize, end: usize, func: usize, out: &mut Sca
     end
 }
 
+// Whether the innermost bracket around token `i` is `[` or `{`.
+fn in_list(ts: &[Token], i: usize) -> bool {
+    let depth = ts[i].depth;
+    depth > 0
+        && ts[..i]
+            .iter()
+            .rev()
+            .find(|t| t.depth < depth)
+            .is_some_and(|t| t.is("[") || t.is("{"))
+}
+
 // A name in an expression, with its dotted selectors.
 fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     let t = ts[i];
@@ -1342,13 +1365,17 @@ fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
         }
         return k;
     }
-    let first_arg = (ts.get(k).is_some_and(|p| p.is("(") && !p.space_before))
-        .then(|| {
-            let a = ts.get(k + 1)?;
-            let n = ts.get(k + 2)?;
-            (a.ident() && (n.is(",") || n.is(")"))).then(|| a.text.to_owned())
-        })
-        .flatten();
+    // A blank before the parenthesis parts elements only inside `[]` or
+    // `{}`: `audit (obj, x)` is a call, `[audit (obj)]` two elements.
+    let first_arg = (ts
+        .get(k)
+        .is_some_and(|p| p.is("(") && (!p.space_before || !in_list(ts, i))))
+    .then(|| {
+        let a = ts.get(k + 1)?;
+        let n = ts.get(k + 2)?;
+        (a.ident() && (n.is(",") || n.is(")"))).then(|| a.text.to_owned())
+    })
+    .flatten();
     out.references.push(Reference {
         caller: func,
         path,
