@@ -41,10 +41,12 @@ continues to suppress the unstripped route.
 Named handlers follow stable local aliases and known method receivers.
 When a handler lives in another file or package, comes from a parameter,
 or may change before a closure runs, the route stays on the enclosing
-registration site with pattern confidence. This avoids linking it to an
-unrelated function with the same name or a stale handler value.
+registration site with pattern confidence. This also preserves registrations
+through a router type declared in another file, a dereferenced function
+pointer, or a handler received from a channel. An ambiguous method name
+does not give a link to an unrelated handler.
 
-Go identity revision rises from 4 to 7, so cached Go graphs are rebuilt once
+Go identity revision rises from 4 to 8, so cached Go graphs are rebuilt once
 with the corrected routes.
 
 A variable copied from a constant (`p := initial`) is not followed as a

@@ -2445,7 +2445,18 @@ impl<'a> Resolver<'a> {
                 }
             }
             b"func_literal" | b"call_expression" => Handler::Inline,
-            b"index_expression" | b"type_assertion_expression" => Handler::Unknown,
+            b"index_expression"
+            | b"type_assertion_expression"
+            | b"type_instantiation_expression" => Handler::Unknown,
+            // Dereferencing a function pointer or receiving a callable
+            // from a channel does not identify a particular function.
+            b"unary_expression"
+                if expr
+                    .field(b"operator")
+                    .is_some_and(|op| matches!(self.text(op), "*" | "<-")) =>
+            {
+                Handler::Unknown
+            }
             _ => Handler::Invalid,
         }
     }
@@ -5206,13 +5217,10 @@ impl<'a> Resolver<'a> {
                 // A receiver inferred solely from a route-shaped call
                 // still requires a unique method name. A known router
                 // can use the handler's declared receiver to disambiguate.
-                if c.binding.kind == BindingKind::Untracked
+                let ambiguous_method = c.binding.kind == BindingKind::Untracked
                     && !key.0.is_empty()
-                    && method_counts.get(key.1) != Some(&1)
-                {
-                    continue;
-                }
-                if let Some(target) = targets.get(&key) {
+                    && method_counts.get(key.1) != Some(&1);
+                if let Some(target) = targets.get(&key).filter(|_| !ambiguous_method) {
                     let Some(s) = target else { continue };
                     let kind = match c.order {
                         0 => "go_http_handle_func",
@@ -5226,13 +5234,11 @@ impl<'a> Resolver<'a> {
                     continue;
                 }
             }
-            // A function from another file, an imported selector or an
-            // unstable alias still registers this path. Attribute the
-            // registration to its enclosing symbol, never a guessed target.
-            if malformed
-                || matches!(handler, Handler::Invalid)
-                || (c.binding.kind == BindingKind::Untracked && !matches!(handler, Handler::Inline))
-            {
+            // Receiver and path checks already excluded non-router calls
+            // and unknown paths. A router type and its handler can both
+            // live in other files. Keep the registration without guessing
+            // a handler symbol.
+            if malformed || matches!(handler, Handler::Invalid) {
                 continue;
             }
             if let Some(s) = f
@@ -5523,6 +5529,41 @@ mod tests {
     fn route_ids(src: &str) -> Vec<String> {
         let (_, rows) = resolve_source(src.to_owned());
         rows.into_iter().map(|r| r.to_id).collect()
+    }
+
+    #[test]
+    fn unresolved_callables_keep_routes_but_not_non_router_calls() {
+        let src = r#"package site
+import "net/http"
+type Routes interface { Get(string, http.HandlerFunc) }
+type Records struct{}
+func (*Records) Get(string, http.HandlerFunc) {}
+func health(http.ResponseWriter, *http.Request) {}
+
+func bind(routes Routes, db *Records, cb *http.HandlerFunc, path string) {
+    routes.Get("/local", health)
+    routes.Get("/other", list)
+    http.HandleFunc("/pointer", *cb)
+    db.Get("/record", *cb)
+    routes.Get(path, *cb)
+    http.HandleFunc("/nil", nil)
+}
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut owners: Vec<_> = rows
+            .iter()
+            .map(|r| (r.to_id.as_str(), r.from_id.as_str()))
+            .collect();
+        owners.sort_unstable();
+        assert_eq!(
+            owners,
+            [
+                ("external:route:/local", "sym:health"),
+                ("external:route:/other", "sym:bind"),
+                ("external:route:/pointer", "sym:bind"),
+            ]
+        );
     }
 
     #[test]

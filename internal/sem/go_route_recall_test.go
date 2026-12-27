@@ -4889,7 +4889,13 @@ func checkGoRouteOwners(t *testing.T, name, source, peer string, want []string) 
 
 func TestGoRouteCrossFileHandlers(t *testing.T) {
 	const peer = `package site
-import "net/http"
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+type Routes struct { *chi.Mux }
+type Store struct{}
+func (*Store) Show(http.ResponseWriter, *http.Request) {}
 func catalog(http.ResponseWriter, *http.Request) {}
 `
 	const source = `package site
@@ -4909,10 +4915,37 @@ func install(dynamic string, forward http.HandlerFunc) {
 	mux.Get(dynamic, views.Download)
 	http.ListenAndServe(":9001", mux)
 }
+func health(http.ResponseWriter, *http.Request) {}
+func attach(routes *Routes, store *Store, dynamic string, incoming <-chan http.HandlerFunc) {
+	routes.Get("/items", catalog)
+	routes.Get("/image", views.Download)
+	routes.Get("/show", store.Show)
+	routes.Get("/health", health)
+	routes.Get(dynamic, catalog)
+	handler := health
+	ptr := &handler
+	http.HandleFunc("/status", *ptr)
+	routes.Get("/copy", (*ptr))
+	http.HandleFunc("/received", <-incoming)
+}
+type Current struct{}
+type Saved struct{}
+func (Current) Open(http.ResponseWriter, *http.Request) {}
+func (Saved) Open(http.ResponseWriter, *http.Request) {}
+func display[T, K any](http.ResponseWriter, *http.Request) {}
+func archive(routes *Routes, tab Current, table []http.HandlerFunc, value any) {
+    routes.Get("/tab", tab.Open)
+    routes.Get("/typed", display[int, string])
+    routes.Get("/table", table[0])
+    routes.Get("/asserted", value.(http.HandlerFunc))
+}
 `
 	checkGoRouteOwners(t, "cross-file handler registrations", source, peer, []string{
 		"/catalog (inline) install", "/export (inline) install", "/forward (inline) install",
 		"/method (inline) install", "/inline (inline) install",
+		"/items (inline) attach", "/image (inline) attach", "/show (inline) attach", "/health health",
+		"/status (inline) attach", "/copy (inline) attach", "/received (inline) attach",
+		"/tab (inline) archive", "/typed (inline) archive", "/table (inline) archive", "/asserted (inline) archive",
 	})
 }
 
