@@ -24,4 +24,6 @@ can win. Local objects can qualify parents and imported helpers within
 their block. An override keeps its inherited default arguments when an
 unknown mixin hides the base method. Calls such as `Outer.this.go()`
 resolve on the named enclosing template, even when an inner class has
-its own `go`. Scala revision 21 refreshes cached relations.
+its own `go`. A call such as `this.go(1)` can reach a parameterless
+`def go: Int => Int` when no direct overload applies. Scala revision 22
+refreshes cached relations.

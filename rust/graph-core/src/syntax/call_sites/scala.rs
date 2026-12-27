@@ -76,9 +76,18 @@ pub(crate) struct Method {
     pub constrained: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bounds: Vec<TypeBound>,
-    pub params: Vec<Parameter>,
+    // None is a parameterless method. An explicit () is an empty list.
+    pub params: Option<Vec<Parameter>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_inputs: Option<Vec<TypeName>>,
     pub private_to: Option<String>,
     pub abstract_decl: bool,
+}
+
+impl Method {
+    pub(crate) fn parameters(&self) -> &[Parameter] {
+        self.params.as_deref().unwrap_or_default()
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -404,10 +413,59 @@ fn private_to(children: &[Node], src: &[u8]) -> Option<String> {
     )
 }
 
-fn parameters(n: Node, src: &[u8]) -> Option<Vec<Parameter>> {
-    let Some(params) = n.field(b"parameters") else {
-        return Some(Vec::new());
+fn method(n: Node, children: &[Node], src: &[u8]) -> Option<Method> {
+    let (params, result_inputs) = match n.field(b"parameters") {
+        Some(list) => (Some(parameters(list, src)?), None),
+        None => (None, function_inputs(n, src)),
     };
+    let bounds = type_bounds(n, src);
+    Some(Method {
+        params,
+        result_inputs,
+        formals: formals(n, src),
+        constrained: bounds.as_ref().is_none_or(|b| !b.is_empty()),
+        bounds: bounds.unwrap_or_default(),
+        private_to: private_to(children, src),
+        abstract_decl: n.ty() == b"function_declaration",
+    })
+}
+
+// The declared result takes precedence over the body. Without an annotation,
+// only a lambda with a known input list establishes a function value.
+fn function_inputs(n: Node, src: &[u8]) -> Option<Vec<TypeName>> {
+    if let Some(mut ty) = n.field(b"return_type") {
+        while ty.ty() == b"tuple_type" {
+            ty = only_expression(ty)?;
+        }
+        if ty.ty() != b"function_type"
+            || ty.has_error()
+            || ty.all_children().iter().any(|c| c.ty() == b"?=>")
+        {
+            return None;
+        }
+        return Some(
+            expressions(ty.field(b"parameter_types")?)
+                .map(|input| type_name(input, src))
+                .collect(),
+        );
+    }
+    let mut body = unwrap_parens(n.field(b"body")?)?;
+    if body.ty() == b"block" {
+        body = unwrap_parens(only_expression(body)?)?;
+    }
+    if body.ty() != b"lambda_expression" || body.has_error() {
+        return None;
+    }
+    let params = body.field(b"parameters")?;
+    if params.ty() != b"bindings" {
+        return None;
+    }
+    expressions(params)
+        .map(|p| Some(type_name(p.field(b"type")?, src)))
+        .collect()
+}
+
+fn parameters(params: Node, src: &[u8]) -> Option<Vec<Parameter>> {
     params
         .children()
         .into_iter()
@@ -435,13 +493,15 @@ fn expressions(n: Node) -> impl Iterator<Item = Node> {
         .filter(|child| !matches!(child.ty(), b"block_comment" | b"comment"))
 }
 
+fn only_expression(n: Node) -> Option<Node> {
+    let mut children = expressions(n);
+    let first = children.next()?;
+    children.next().is_none().then_some(first)
+}
+
 fn unwrap_parens(mut n: Node) -> Option<Node> {
     while n.ty() == b"parenthesized_expression" {
-        let mut inner = expressions(n);
-        n = inner.next()?;
-        if inner.next().is_some() {
-            return None;
-        }
+        n = only_expression(n)?;
     }
     Some(n)
 }
@@ -781,19 +841,8 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if caller.is_none() {
-                    if let Some(params) = parameters(n, src) {
-                        let bounds = type_bounds(n, src);
-                        declarations.methods.insert(
-                            n.start(),
-                            Method {
-                                params,
-                                formals: formals(n, src),
-                                constrained: bounds.as_ref().is_none_or(|b| !b.is_empty()),
-                                bounds: bounds.unwrap_or_default(),
-                                private_to: private_to(&children, src),
-                                abstract_decl: n.ty() == b"function_declaration",
-                            },
-                        );
+                    if let Some(method) = method(n, &children, src) {
+                        declarations.methods.insert(n.start(), method);
                     }
                 }
                 region = n;

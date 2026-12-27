@@ -106,6 +106,14 @@ blocks. Explicit `this.go()` and calls outside the block keep their
 targets. Missing parents and cycles cannot redirect a call to an unrelated
 method.
 
+For `this.go(1)`, an applicable method such as `def go(n: Int)` takes
+priority. If no method accepts the arguments directly, the resolver
+checks the function returned by a unique parameterless method. For
+example, `def go: Int => Int = x => x` receives a call edge for
+`this.go(1)`. With `def go(): Int => Int`, the caller must first invoke
+the method, as in `this.go()(1)`. An ambiguous overload or an unknown
+result leaves the call unresolved.
+
 An override inherits defaults by parameter position from a matching base
 signature. For example, an override of `Root[A].go(x: A = initial)` in
 a child of `Root[Int]` can rename the parameter to `value: Int`. If an

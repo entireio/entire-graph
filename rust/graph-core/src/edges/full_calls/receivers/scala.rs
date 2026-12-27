@@ -174,6 +174,7 @@ struct Candidate<'a> {
     symbol: &'a Symbol,
     method: &'a Method,
     types: Vec<ParameterType<'a>>,
+    result_inputs: Option<Vec<ParameterType<'a>>>,
     bounds: Vec<TypeBound<ParameterType<'a>>>,
 }
 
@@ -182,19 +183,46 @@ impl<'a> Candidate<'a> {
         self.method.formals.len() == other.method.formals.len()
             && self.method.constrained == other.method.constrained
             && self.bounds == other.bounds
+            && self.method.params.is_some() == other.method.params.is_some()
             && self.types == other.types
-            && self.method.params.iter().map(|p| p.repeated).eq(other
+            && self.method.parameters().iter().map(|p| p.repeated).eq(other
                 .method
-                .params
+                .parameters()
                 .iter()
                 .map(|p| p.repeated))
+    }
+
+    fn apply_result(&self, site: &Application, bases: &Bases<'a>) -> Option<&'a Symbol> {
+        let type_args = site.type_args.as_deref();
+        if let Some(actual) = type_args {
+            if !self.accepts_types(actual, bases)? {
+                return None;
+            }
+        }
+        let inputs = self.result_inputs.as_ref()?;
+        if inputs.len() != site.call.args.len() {
+            return None;
+        }
+        for (position, input) in inputs.iter().enumerate() {
+            let arg = &site.call.args[position];
+            let ty = input.applied(type_args.unwrap_or_default());
+            if arg.name.is_some() || ty.0.contains(&TypePart::Ambiguous) {
+                return None;
+            }
+            if matches!(conversion(site, position, ty)?, Conversion::Uncertain)
+                && arg.literal.is_some()
+            {
+                return None;
+            }
+        }
+        Some(self.symbol)
     }
 
     // A missing parent can hide a body without severing a known override.
     // Beyond that boundary only a proven ancestor of this declaration can
     // supply defaults. A sibling with a matching signature is insufficient.
     fn defaults(&self, later: &[Self], hidden: &[Self], bases: &Bases<'a>) -> Vec<bool> {
-        let mut defaults: Vec<_> = self.method.params.iter().map(|p| p.default).collect();
+        let mut defaults: Vec<_> = self.method.parameters().iter().map(|p| p.default).collect();
         let mut ancestors = None;
         let visible = later.iter().filter(|base| self.same_signature(base));
         let inherited = hidden.iter().filter(|base| {
@@ -205,7 +233,7 @@ impl<'a> Candidate<'a> {
         });
         for base in visible.chain(inherited) {
             // Parameter names may change in the override.
-            for (default, param) in defaults.iter_mut().zip(&base.method.params) {
+            for (default, param) in defaults.iter_mut().zip(base.method.parameters()) {
                 *default |= param.default;
             }
         }
@@ -393,6 +421,29 @@ fn converts(literal: Literal, target: &str) -> bool {
     }
 }
 
+enum Conversion {
+    Exact,
+    Widened(&'static str),
+    Uncertain,
+}
+
+fn conversion(site: &Application, position: usize, ty: &ParameterType) -> Option<Conversion> {
+    let Some(literal) = site.call.args[position].literal else {
+        if let Some(actual) = site.arrays.get(&position) {
+            if ty.concrete_array() && ty != actual {
+                return None;
+            }
+        }
+        return Some(Conversion::Uncertain);
+    };
+    match ty.0.as_slice() {
+        [TypePart::Builtin(name)] if *name == literal.name() => Some(Conversion::Exact),
+        [TypePart::Builtin(name)] if converts(literal, name) => Some(Conversion::Widened(name)),
+        [TypePart::Builtin(_) | TypePart::Declared(_)] => None,
+        _ => Some(Conversion::Uncertain),
+    }
+}
+
 fn applicable<'a>(
     candidate: &'a Candidate,
     defaults: &[bool],
@@ -400,7 +451,7 @@ fn applicable<'a>(
 ) -> Option<Applicability<'a>> {
     let args = &site.call.args;
     let type_args = site.type_args.as_deref();
-    let params = &candidate.method.params;
+    let params = candidate.method.params.as_deref()?;
     let mut used = vec![false; params.len()];
     let mut widened = Vec::new();
     let mut uncertain = Vec::new();
@@ -418,20 +469,10 @@ fn applicable<'a>(
         }
         used[i] = true;
         let ty = candidate.types[i].applied(type_args.unwrap_or_default());
-        let Some(literal) = arg.literal else {
-            if let Some(actual) = site.arrays.get(&position) {
-                if ty.concrete_array() && ty != actual {
-                    return None;
-                }
-            }
-            uncertain.push((position, ty));
-            continue;
-        };
-        match ty.0.as_slice() {
-            [TypePart::Builtin(name)] if *name == literal.name() => {}
-            [TypePart::Builtin(name)] if converts(literal, name) => widened.push((position, *name)),
-            [TypePart::Builtin(_) | TypePart::Declared(_)] => return None,
-            _ => uncertain.push((position, ty)),
+        match conversion(site, position, ty)? {
+            Conversion::Exact => {}
+            Conversion::Widened(name) => widened.push((position, name)),
+            Conversion::Uncertain => uncertain.push((position, ty)),
         }
     }
     let mut omitted = false;
@@ -463,6 +504,7 @@ fn select<'a>(
     let type_args = site.type_args.as_deref();
     let mut best: Option<(&Symbol, Applicability)> = None;
     let mut others = Vec::new();
+    let mut parameterless = Vec::new();
     for (i, current) in methods.iter().enumerate() {
         let method = current.method;
         if type_args.is_some_and(|types| types.len() != method.formals.len()) {
@@ -473,6 +515,10 @@ fn select<'a>(
                 && (other.method.abstract_decl, j) < (method.abstract_decl, i)
                 && other.same_signature(current)
         }) {
+            continue;
+        }
+        if method.params.is_none() {
+            parameterless.push(current);
             continue;
         }
         let defaults = current.defaults(&methods[i + 1..], defaults_only, bases);
@@ -505,7 +551,14 @@ fn select<'a>(
     }
     // A later declaration may beat an earlier tie. Only emit a target
     // when it wins against every other applicable overload.
-    let (symbol, score) = best?;
+    let Some((symbol, score)) = best else {
+        // Only after direct overloads fail can the arguments apply to a
+        // returned function. Its inputs never participate in overriding.
+        let [winner] = parameterless.as_slice() else {
+            return None;
+        };
+        return winner.apply_result(site, bases);
+    };
     others
         .iter()
         .all(|other| score.outranks(other))
@@ -600,7 +653,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
             if position == visible
                 && methods
                     .iter()
-                    .all(|m| m.method.params.len() <= site.call.args.len())
+                    .all(|m| m.method.parameters().len() <= site.call.args.len())
             {
                 break;
             }
@@ -624,8 +677,8 @@ impl<'i, 'a> Lookup<'i, 'a> {
             };
             for &(symbol, method) in owner.methods.get(name).into_iter().flatten() {
                 if hidden
-                    && (method.params.len() <= site.call.args.len()
-                        || !method.params.iter().any(|p| p.default))
+                    && (method.parameters().len() <= site.call.args.len()
+                        || !method.parameters().iter().any(|p| p.default))
                 {
                     continue;
                 }
@@ -643,7 +696,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
                     )
                 };
                 let types = method
-                    .params
+                    .parameters()
                     .iter()
                     .map(|p| resolve(&p.ty))
                     .collect::<Option<_>>();
@@ -664,10 +717,15 @@ impl<'i, 'a> Lookup<'i, 'a> {
                     }
                     return None;
                 };
+                let result_inputs = method
+                    .result_inputs
+                    .as_ref()
+                    .and_then(|inputs| inputs.iter().map(resolve).collect());
                 let candidate = Candidate {
                     symbol,
                     method,
                     types,
+                    result_inputs,
                     bounds,
                 };
                 if !hidden {
@@ -916,7 +974,7 @@ impl<'a> Dispatch<'a> {
                     .filter_map(|(i, arg)| {
                         let name = arg.parameter.as_ref()?;
                         let param = caller?
-                            .params
+                            .parameters()
                             .iter()
                             .find(|p| p.name == *name && !p.repeated)?;
                         let ty = owner.expand_alias(&param.ty, shadowed);
@@ -2116,6 +2174,147 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn scala_parameterless_method_applies_its_returned_function() {
+        check(
+            &[(
+                "Returned.scala",
+                r#"
+                class C {
+                    def go: Int => Int = x => x
+                    def run() = this.go(1)
+                    def qualified() = C.this.go(1)
+                    def bare() = go(1)
+                    def infix() = this go 1
+                    def wrong() = this.go("bad")
+                    def missing() = this.go()
+                    def excess() = this.go(1, 2)
+                    def argument(n: Int) = this.go(n)
+                    def named() = this.go(n = 1)
+                }
+                class Empty {
+                    def go(): Int => Int = x => x
+                    def nested() = this.go()(1)
+                    def excess() = this.go(1)
+                }
+                class Multi {
+                    def go: (Int, String) => Int = (n, s) => n
+                    def run() = this.go(1, "s")
+                    def short() = this.go(1)
+                    def wrong() = this.go(1, 2)
+                }
+                class Zero { def go: () => Int = () => 1; def run() = this.go() }
+                class Typed { def go = (x: Int) => x; def run() = this.go(1) }
+                class Block { def go = { (x: Int) => x }; def run() = this.go(1) }
+                class Grouped { def go: (Int => Int) = x => x; def run() = this.go(1) }
+                class Opaque { def go: Any = (x: Int) => x; def run() = this.go(1) }
+                class Tuple { def go: (Int => Int, Int) = (x => x, 1); def run() = this.go(1) }
+                class Ordinary { def go: Int = 1; def run() = this.go(1) }
+                class Unknown { def go = opaque; def run() = this.go(1) }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Block.run", "Block.go"),
+                        ("C.argument", "C.go"),
+                        ("C.bare", "C.go"),
+                        ("C.infix", "C.go"),
+                        ("C.qualified", "C.go"),
+                        ("C.run", "C.go"),
+                        ("Empty.nested", "Empty.go"),
+                        ("Grouped.run", "Grouped.go"),
+                        ("Multi.run", "Multi.go"),
+                        ("Typed.run", "Typed.go"),
+                        ("Zero.run", "Zero.go"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_direct_overloads_precede_returned_functions() {
+        let result = "def go: Int => Int =";
+        for direct in [
+            "def go(n: Int) =",
+            "def go(n: Long) =",
+            "def go(n: String) =",
+        ] {
+            for (first, second) in [(result, direct), (direct, result)] {
+                let body = |sig| if sig == result { "x => x" } else { "1" };
+                let src = format!(
+                    "class C {{
+                        {first} {}
+                        {second} {}
+                        def run() = this.go(1)
+                    }}",
+                    body(first),
+                    body(second)
+                );
+                let want = if direct == "def go(n: String) =" {
+                    result
+                } else {
+                    direct
+                };
+                check_overloads(&src, &[("C.run", want)]);
+            }
+        }
+        check_overloads(
+            r#"
+            class Tied {
+                def go: Int => Int = x => x
+                def go(n: Long) = 1
+                def go(n: Double) = 2
+                def run() = this.go(1)
+            }
+            class Duplicate {
+                def go: Int => Int = x => x
+                def go: Int => Int = x => x
+                def run() = this.go(1)
+            }
+            "#,
+            &[],
+        );
+    }
+
+    #[test]
+    fn scala_returned_functions_follow_visible_overrides() {
+        dispatch(
+            &[(
+                "Inherited.scala",
+                r#"
+                trait Root { def go: Int => Int = x => x }
+                trait Left extends Root { override def go: Int => Int = x => 0 }
+                trait Right extends Root { override def go: Int => Int = x => 1 }
+                class Both extends Root with Left with Right { def run() = this.go(1) }
+                class Reverse extends Root with Right with Left { def run() = this.go(1) }
+                class Hidden extends Root with Missing { def run() = this.go(1) }
+                class Known extends Root with Missing with Right { def run() = this.go(1) }
+                class Child extends Root { def go(n: Int) = n; def run() = this.go(1) }
+                class Overload extends Root { def go(s: String) = s; def run() = this.go(1) }
+                trait Direct { def go(n: Int) = n }
+                class Derived extends Direct { def go: Int => Int = x => x; def run() = this.go(1) }
+                class Opaque extends Root { override def go = unknown; def run() = this.go(1) }
+                class Shadow extends Root { def run(go: Int => Int) = go(1) }
+                trait Parent[T] { def go: T => T }
+                class Applied extends Parent[Int] { def run() = this.go(1) }
+                class Wrong extends Parent[Int] { def run() = this.go("s") }
+                "#,
+            )],
+            &[
+                ("Both.run", "Right.go"),
+                ("Reverse.run", "Left.go"),
+                ("Known.run", "Right.go"),
+                ("Child.run", "Child.go"),
+                ("Overload.run", "Root.go"),
+                ("Derived.run", "Direct.go"),
+                ("Applied.run", "Parent.go"),
+            ],
+        );
     }
 
     #[test]
