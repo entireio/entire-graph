@@ -994,6 +994,7 @@ type searchQuery struct {
 	terms          []string
 	termSet        map[string]bool
 	weights        map[string]float64
+	inflections    searchInflections
 	// inferredAbbreviations require identifier boundaries even in substring scoring paths.
 	inferredAbbreviations map[string]bool
 	aliasTokens           map[string][]string
@@ -2923,7 +2924,7 @@ func preselectSearchFiles(
 	// Selection still precedes the build, so a query nothing matches builds nothing.
 	coldCompleteFollows := options.coldCompleteEligible && source.commit != "" &&
 		coldCompleteSnapshotFits(repositoryFiles)
-	grepPatterns, grepSafe := searchGitGrepPatterns(q.terms)
+	grepPatterns, grepSafe := searchGitGrepPatterns(q.inflections.patterns(q.terms))
 	if (exactFullPreindex || coldCompleteFollows) && !options.Worktree && !options.Deep && grepSafe {
 		var matches []string
 		var grepErr error
@@ -3125,7 +3126,7 @@ func preselectSearchFiles(
 			return nil
 		}
 		var grepErr error
-		if len(q.inferredAbbreviations) > 0 {
+		if len(q.inferredAbbreviations) > 0 || len(q.inflections.probes) > 0 {
 			gitIndexPasses = 0
 			// Preserve the ordinary-term sample in one scan. Alias evidence
 			// gets independent first-hit scans, so common terms cannot hide it.
@@ -7166,6 +7167,7 @@ func buildSearchQuery(query string) searchQuery {
 		terms:                 terms,
 		termSet:               termSet,
 		weights:               weights,
+		inflections:           searchTextInflections(terms, weights),
 		inferredAbbreviations: inferredAbbreviations,
 		aliasTokens:           searchAliasTokenIndex(terms, inferredAbbreviations),
 		words:                 searchQueryWords(rawLower),
@@ -7511,12 +7513,18 @@ func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 				// folded identifier. Keep only the matching term alive.
 				counts[strings.Clone(token)]++
 			}
+			for _, term := range q.inflections.words[token] {
+				counts[term]++
+			}
 		}
 		// Accent-free spellings and unspaced-script segments are evidence for
 		// a term, not more tokens in the region.
 		for _, token := range searchDerivedTokenVariants(wholeTokens) {
 			if q.termSet[token] && !q.inferredAbbreviations[token] {
 				counts[token]++
+			}
+			for _, term := range q.inflections.words[token] {
+				counts[term]++
 			}
 		}
 		countSearchAliases(counts, q, wholeTokens)
@@ -7551,7 +7559,7 @@ func textMatchesSearchQuery(q searchQuery, text string) bool {
 			continue
 		}
 		for _, view := range views {
-			if strings.Contains(view, term) {
+			if strings.Contains(view, term) || q.inflections.matches(view, term) {
 				return true
 			}
 		}
@@ -7575,7 +7583,7 @@ func searchFocusLine(q searchQuery, lines []string, start, end int) int {
 		lower := strings.ToLower(lines[line-1])
 		matches := 0.0
 		for _, term := range q.terms {
-			if searchQueryTermMatches(q, lines[line-1], lower, term) {
+			if searchQueryTermMatches(q, lines[line-1], lower, term) || q.inflections.matches(lower, term) {
 				matches += q.weights[term]
 			}
 		}

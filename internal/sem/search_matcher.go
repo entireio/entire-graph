@@ -26,7 +26,7 @@ type searchFallbackTerm struct {
 
 // Query aliases carry stricter boundaries than the caller's explicit substrings.
 func newSearchQueryTermMatcher(q searchQuery) searchTermMatcher {
-	matcher := newSearchTermMatcher(q.terms)
+	matcher := newSearchMatcherWithForms(q.terms, q.inflections)
 	matcher.aliasTerms = map[int]string{}
 	matcher.aliasTokens = map[string][]int{}
 	termIndexes := map[string]int{}
@@ -45,16 +45,20 @@ func newSearchQueryTermMatcher(q searchQuery) searchTermMatcher {
 }
 
 func newSearchTermMatcher(terms []string) searchTermMatcher {
+	return newSearchMatcherWithForms(terms, searchInflections{})
+}
+
+func newSearchMatcherWithForms(terms []string, forms searchInflections) searchTermMatcher {
 	matcher := searchTermMatcher{
 		nodes:     []searchMatcherNode{{next: map[byte]int{}}},
 		termCount: len(terms),
 	}
-	for index, term := range terms {
+	add := func(index int, term string) {
 		if term == "" || !asciiString(term) {
 			if term != "" {
 				matcher.fallback = append(matcher.fallback, searchFallbackTerm{index: index, term: term})
 			}
-			continue
+			return
 		}
 		state := 0
 		for offset := 0; offset < len(term); offset++ {
@@ -68,6 +72,12 @@ func newSearchTermMatcher(terms []string) searchTermMatcher {
 			state = next
 		}
 		matcher.nodes[state].outputs = append(matcher.nodes[state].outputs, index)
+	}
+	for index, term := range terms {
+		add(index, term)
+		for _, spelling := range forms.probes[term] {
+			add(index, spelling)
+		}
 	}
 	matcher.buildFailures()
 	return matcher

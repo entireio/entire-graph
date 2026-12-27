@@ -45,6 +45,10 @@ function even when several tests or edges supply it. A name-only guess
 does not qualify. A selective index can omit the target, in which case
 there is no credit to transfer.
 
+Comment and body words use the same singular and plural forms as names.
+For example, `story` matches `stories` in either direction. A longer
+word like `storyboard` does not earn credit for `story`.
+
 Generated files carry the `generated-prior` signal and are placed in the
 `docs-and-fixtures` section rather than the primary ranking, unless the query
 asks for generated code (for example `generated`, `codegen` or `bundle`).

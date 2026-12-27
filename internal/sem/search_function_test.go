@@ -221,3 +221,91 @@ func TestSearchCoveringNameUsesResolvedTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchFunctionInflections(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Fixture")
+	git(t, repo, "config", "user.email", "fixture@local.invalid")
+	write(t, repo, "units.go", `package sampler
+
+// Assemble the crates.
+func Pack() {}
+
+// Identify the category.
+func Label() {}
+
+func Spin() string {return "batches"}
+func Record() string {return "story"}
+func Wrong() string {return "storyboard crateyard batchwork"}
+`)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "word forms")
+	checkFunctionLookup(t, repo, "Pack", "Label", "Spin", "Record", "Wrong")
+	cache := t.TempDir()
+	// Force the Git index path with more files than the index budget. The literal
+	// "stories" and the older stem "storie" occur nowhere in the file.
+	write(t, repo, "noise.go", "package sampler\nfunc Other() {}\n")
+	git(t, repo, "add", "noise.go")
+	indexed, err := SearchRepository(t.Context(), repo, "test", "stories", SearchOptions{
+		Worktree: true, Profile: ProfileFull, MaxIndexedFiles: 1, minGitGrepFilesForTest: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if indexed.Stats.PreselectionBackend != "git-index-grep+go-content" ||
+		len(indexed.Results) == 0 || indexed.Results[0].SymbolName != "Record" {
+		t.Errorf("Git index missed the inflection: %s, %d results", indexed.Stats.PreselectionBackend, len(indexed.Results))
+	}
+	for _, tc := range []struct{ query, name string }{
+		{"crate", "Pack"},
+		{"categories", "Label"},
+		{"batch", "Spin"},
+		{"stories", "Record"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			for _, worktree := range []bool{true, false} {
+				response, err := SearchRepository(t.Context(), repo, "test", tc.query, SearchOptions{
+					Worktree: worktree, Profile: ProfileFull, TopK: 5, CacheDir: cache,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(response.Results) == 0 {
+					t.Errorf("worktree=%t no result for %s", worktree, tc.name)
+					continue
+				}
+				first := response.Results[0]
+				if first.SymbolName != tc.name || !containsString(first.Signals, "body") {
+					t.Errorf("worktree=%t first = %s %v, want %s", worktree, first.SymbolName, first.Signals, tc.name)
+				}
+				for _, r := range response.Results {
+					if r.SymbolName == "Wrong" && containsString(r.Signals, "body") {
+						t.Errorf("substring counted as a word for %s", tc.query)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestSearchTextUsesNameInflections(t *testing.T) {
+	for _, tc := range []struct{ query, text string }{
+		{"crate", "crates"}, {"crates", "crate"},
+		{"batch", "batches"}, {"batches", "batch"},
+		{"story", "stories"}, {"stories", "story"},
+		{"category", "Category"}, {"class", "classes"}, {"berry", "berries"},
+		{"batch", "batchwork"}, {"story", "storyboard"},
+		{"glas", "glass"}, {"car", "scarves"},
+	} {
+		q := buildSearchQuery(tc.query)
+		counts, length := searchTermCounts(tc.text, q)
+		want := 0
+		if searchNameTokenMatchesTerm(searchTokenVariants(tc.text), tc.query) {
+			want = 1
+		}
+		if counts[tc.query] != want || length != 1 {
+			t.Errorf("%q in %q: counts %v, length %d, want %d hit on the query word", tc.query, tc.text, counts, length, want)
+		}
+	}
+}
