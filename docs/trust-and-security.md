@@ -430,6 +430,7 @@ a credential binding protects its string arguments.
 Names such as `token_type`, `password_length`, `secret_rotation_days`,
 `secret_santa_list`, `token_endpoint`, `password_reset_url`, `secret_name`,
 `secret_arn`, `password_file` and `api_key_header` describe metadata.
+`secret_key_env` names the environment variable that holds a secret key.
 A qualifier such as `version` or `path` applies only to the preceding
 credential word. The table also covers compounds such as `암호화`
 (encryption) and `令牌桶` (token bucket). Listed settings stay
