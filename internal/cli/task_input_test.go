@@ -72,6 +72,15 @@ func TestTaskInputParity(t *testing.T) {
 		if got := lookup(strings.NewReader(task), "--task-file", "-", "--allow-ancestor", "1"); !reflect.DeepEqual(got, want) {
 			t.Errorf("stdin got %+v, want %+v", got, want)
 		}
+		for source, got := range map[string]contextResponse{
+			"inline": lookup(unused, "-task", task),
+			"file":   lookup(unused, "-task-file", path),
+			"stdin":  lookup(strings.NewReader(task), "-task-file=-"),
+		} {
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("single-dash %s got %+v, want %+v", source, got, want)
+			}
+		}
 	})
 	t.Run("explain", func(t *testing.T) {
 		log := "ledger.go:5:1: undefined: CalibrateLedger\n" + task + "\n"
@@ -103,6 +112,10 @@ func TestTaskInputValidation(t *testing.T) {
 		{"query", "other", "--query-file", "-"},
 		{"context", "--task-file", "-", "--task", ""},
 		{"context", "--task", "other", "--task-file", "-"},
+		{"context", "-task-file=-", "--task", "other"},
+		{"context", "--task", "other", "-task-file=-"},
+		{"context", "--task-file=-", "-task", "other"},
+		{"context", "-task", "other", "--task-file=-"},
 		{"context", "--task-file", "-", "other"},
 	} {
 		stdin := strings.NewReader("must stay unread")
@@ -135,6 +148,34 @@ func TestTaskInputValidation(t *testing.T) {
 		broken.Stdin = io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(failure))
 		if err := Run(t.Context(), broken, []string{cmd, flag, "-"}); !errors.Is(err, failure) {
 			t.Errorf("%s: expected the pipe error, got %v", cmd, err)
+		}
+	}
+}
+
+func TestContextRejectsDuplicateTaskSourcesBeforeReading(t *testing.T) {
+	repo := t.TempDir()
+	missing := filepath.Join(repo, "missing.txt")
+	for _, prefixes := range [][2]string{{"--", "-"}, {"-", "--"}, {"-", "-"}, {"--", "--"}} {
+		for _, tc := range []struct{ flag, first, second string }{
+			{"task-file", missing, "-"},
+			{"task-file", "-", missing},
+			{"task", "first", "second"},
+			{"task", "", "second"},
+		} {
+			first, second := prefixes[0]+tc.flag, prefixes[1]+tc.flag
+			for _, args := range [][]string{
+				{"context", first, tc.first, second, tc.second},
+				{"context", first, tc.first, second + "=" + tc.second},
+				{"context", first + "=" + tc.first, second, tc.second},
+				{"context", first + "=" + tc.first, second + "=" + tc.second},
+			} {
+				stdin := strings.NewReader("must stay unread")
+				opts := Options{Env: EntireEnv{RepoRoot: repo}, Stdin: stdin}
+				err := Run(t.Context(), opts, args)
+				if err == nil || !strings.Contains(err.Error(), "more than once") || stdin.Len() != int(stdin.Size()) {
+					t.Errorf("%q: expected duplicate error before input, got %v and read %d bytes", args, err, stdin.Size()-int64(stdin.Len()))
+				}
+			}
 		}
 	}
 }
