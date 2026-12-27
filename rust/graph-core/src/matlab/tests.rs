@@ -1574,3 +1574,31 @@ fn a_body_that_runs_a_read_script_binds_nothing() {
         assert_eq!(got, want, "{case}");
     }
 }
+
+#[test]
+fn a_local_or_private_function_named_like_a_script_binds() {
+    let setup = "helper = [1 2];\n";
+    let helper = "function r = helper(x)\nr = x;\nend\n";
+    // A local `setup` comes before the path, so the script never runs.
+    let local = "function caller()\nsetup();\nhelper(1);\nend\nfunction setup()\nend\n";
+    assert_eq!(
+        edges(&[
+            ("scripts/setup.m", setup),
+            ("helper.m", helper),
+            ("caller.m", local)
+        ]),
+        ["caller CALLS setup", "caller CALLS helper"]
+    );
+    // A private function of the same name binds as well.
+    let caller = "function caller()\nsetup();\nhelper(1);\nend\n";
+    let private = "function setup()\nend\n";
+    assert_eq!(
+        edges(&[
+            ("scripts/setup.m", setup),
+            ("helper.m", helper),
+            ("lib/caller.m", caller),
+            ("lib/private/setup.m", private),
+        ]),
+        ["caller CALLS setup", "caller CALLS helper"]
+    );
+}

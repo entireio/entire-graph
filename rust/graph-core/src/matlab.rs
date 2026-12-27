@@ -603,7 +603,7 @@ pub(crate) struct Def {
     pub bodyless: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Reference {
     pub caller: usize,
     // The name as written, with its dotted qualifiers.
@@ -1853,6 +1853,8 @@ fn package_relative(path: &str) -> Option<String> {
 enum Target {
     Function(usize, usize),
     Class(usize, usize),
+    // A script file: calling its name runs it in the caller's workspace.
+    Script,
 }
 
 struct Project<'a> {
@@ -1973,34 +1975,28 @@ impl<'a> Project<'a> {
                 .or_default()
                 .push(owner);
         }
-        // A body that names a script file anywhere runs it in its own
-        // workspace, as a statement or a command.
-        let scripts: HashSet<&str> = units
-            .iter()
-            .filter(|u| {
-                u.scan
-                    .defs
-                    .first()
-                    .is_some_and(|d| d.kind == DefKind::Script)
-            })
-            .filter(|u| u.file.path.ends_with(".m"))
-            .map(|u| stem(&u.file.path))
-            .collect();
-        for (i, u) in units.iter().enumerate() {
+        project.units = units;
+        // A body whose name lookup answers a read script, as a statement or
+        // a command, runs it in its own workspace.
+        let mut callers = HashSet::new();
+        for (i, u) in project.units.iter().enumerate() {
             let s = &u.scan;
-            let named = s
-                .references
-                .iter()
-                .filter(|r| r.path.len() == 1)
-                .map(|r| (r.caller, r.path[0].as_str()))
-                .chain(s.commands.iter().map(|(c, n)| (*c, n.as_str())));
-            for (caller, name) in named {
-                if scripts.contains(name) && !s.is_variable(caller, name) {
-                    project.script_callers.insert((i, s.roots[caller]));
+            let commands = s.commands.iter().map(|(caller, name)| Reference {
+                caller: *caller,
+                path: vec![name.clone()],
+                line: 0,
+                first_arg: None,
+                sole_arg: false,
+            });
+            for r in s.references.iter().cloned().chain(commands) {
+                let mut script = false;
+                project.lookup(i, &r, &mut script);
+                if script {
+                    callers.insert((i, s.roots[r.caller]));
                 }
             }
         }
-        project.units = units;
+        project.script_callers = callers;
         project
     }
 
@@ -2095,6 +2091,13 @@ impl<'a> Project<'a> {
         if let Some(c) = u.class() {
             return (u.scan.defs[c].name == stem(&u.file.path)).then_some(Target::Class(unit, c));
         }
+        if u.scan
+            .defs
+            .first()
+            .is_some_and(|d| d.kind == DefKind::Script)
+        {
+            return u.file.path.ends_with(".m").then_some(Target::Script);
+        }
         u.primary()
             .filter(|&p| u.scan.defs[p].name == stem(&u.file.path))
             .map(|p| Target::Function(unit, p))
@@ -2143,7 +2146,7 @@ impl<'a> Project<'a> {
         };
         match target? {
             Target::Class(u, c) => Some((u, c)),
-            Target::Function(..) => None,
+            Target::Function(..) | Target::Script => None,
         }
     }
 
@@ -2236,12 +2239,21 @@ impl<'a> Project<'a> {
     }
 
     fn resolve_reference(&self, unit: usize, r: &Reference) -> Option<(usize, usize)> {
+        let s = &self.units[unit].scan;
+        if s.uncertain || s.defs[r.caller].kind == DefKind::Script || self.opaque(unit, r.caller) {
+            return None;
+        }
+        self.lookup(unit, r, &mut false)
+    }
+
+    // What a name answers in MATLAB's order: a variable, a nested or local
+    // function, a private file, the caller's own object, then the path.
+    // `script` tells whether the answer is a read script, which binds no
+    // edge.
+    fn lookup(&self, unit: usize, r: &Reference, script: &mut bool) -> Option<(usize, usize)> {
         let u = &self.units[unit];
         let s = &u.scan;
         let caller = r.caller;
-        if s.uncertain || s.defs[caller].kind == DefKind::Script || self.opaque(unit, caller) {
-            return None;
-        }
         let head = r.path[0].as_str();
         let own = s.self_param(caller);
         let own_class = s.class_of(caller).map(|c| (unit, c));
@@ -2261,10 +2273,10 @@ impl<'a> Project<'a> {
                     found.push(m);
                 }
             }
-            if let Some(t) = self.in_package(&r.path) {
-                found.push(match t {
-                    Target::Function(a, b) | Target::Class(a, b) => (a, b),
-                });
+            match self.in_package(&r.path) {
+                Some(Target::Function(a, b) | Target::Class(a, b)) => found.push((a, b)),
+                Some(Target::Script) => *script = true,
+                None => {}
             }
             if let Some(class) = self
                 .class_named(&r.path[..r.path.len() - 1])
@@ -2305,6 +2317,10 @@ impl<'a> Project<'a> {
             return match self.target(p)? {
                 Target::Function(a, b) => Some((a, b)),
                 Target::Class(..) => None,
+                Target::Script => {
+                    *script = true;
+                    None
+                }
             };
         }
         if let (Some(o), Some(class)) = (own, own_class) {
@@ -2325,6 +2341,10 @@ impl<'a> Project<'a> {
         }
         match self.on_path(head)? {
             Target::Function(a, b) | Target::Class(a, b) => Some((a, b)),
+            Target::Script => {
+                *script = true;
+                None
+            }
         }
     }
 }
