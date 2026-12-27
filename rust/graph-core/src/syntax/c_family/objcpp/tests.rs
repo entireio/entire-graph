@@ -1198,6 +1198,86 @@ int outside() { return sensor.read(); }
 }
 
 #[test]
+fn nested_classes_find_enclosing_static_receivers() {
+    let src = r#"struct A { int get() { return 1; } };
+struct B { int get() { return 2; } };
+A x;
+struct O {
+    struct I {
+        int run() { return x.get(); }
+        int local(A &x) { return x.get(); }
+        int outside();
+    };
+    struct Own { A x; int run() { return x.get(); } };
+    static B x;
+};
+B O::x;
+int O::I::outside() { return x.get(); }
+int global() { return x.get(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "I.local -> A.get",
+                "I.run -> B.get",
+                "Own.run -> A.get",
+                "global -> A.get",
+                "outside -> B.get"
+            ]
+        );
+    }
+}
+
+#[test]
+fn enclosing_fields_respect_inheritance_and_hiding() {
+    let src = r#"struct Probe { int read() { return 0; } };
+Probe sensor;
+namespace kit {
+    struct Probe { int read() { return 1; } };
+    struct Base { static Probe sensor; };
+    Probe Base::sensor;
+}
+struct Outer : kit::Base {
+    struct Mid {
+        struct Inner { int poll() { return sensor.read(); } };
+    };
+    struct Hidden {
+        static decltype(::sensor) sensor;
+        struct Nested { int poll() { return sensor.read(); } };
+    };
+};
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["Inner.poll -> Probe.read"]);
+        assert_eq!(target_lines(&inv), [4]);
+    }
+}
+
+#[test]
+fn nested_classes_cannot_borrow_an_enclosing_object() {
+    // In incomplete code, neither a missing object nor an unknown base
+    // licenses a guess. Explicit this-> never searches a lexical parent.
+    let src = r#"struct A { int get(){return 0;} };
+struct B { int get(){return 1;} };
+A x;
+struct O { B x; struct I { int missing(){return x.get();} }; };
+struct P { static B x; struct J { int bad(){return this->x.get();} }; };
+struct Q : Unknown { struct K { int unresolved(){return x.get();} }; };
+int outside(){return x.get();}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["outside -> A.get"]);
+    }
+}
+
+#[test]
 fn union_members_stay_in_their_own_scope() {
     let src = r#"int read();
 int pulse() { return 0; }
@@ -1222,6 +1302,35 @@ int typed(Cell &cell) { return cell.read(); }
                 "typed -> Cell.read"
             ]
         );
+    }
+}
+
+#[test]
+fn unnamed_struct_and_class_methods_keep_distinct_private_scopes() {
+    let src = r#"int read();
+struct { int read() { return 1; } int local() { return read(); } } cell;
+class { public: int read() { return 2; } int inside() { return read(); } } box;
+int run() { return read(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["inside -> read", "local -> read"]);
+        assert_eq!(target_lines(&inv), [2, 3]);
+    }
+}
+
+#[test]
+fn unnamed_members_do_not_compete_with_a_free_definition() {
+    let src = r#"int read() { return 0; }
+struct { int read() { return 1; } int local() { return read(); } } cell;
+int run() { return read(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["local -> read", "run -> read"]);
+        assert_eq!(target_lines(&inv), [1, 2]);
     }
 }
 

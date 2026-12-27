@@ -20,7 +20,7 @@ pub(crate) struct Facts {
     pub scopes: HashMap<usize, String>,
     // Only class definitions have field maps. For a class with a base
     // clause, None means the base cannot be identified unambiguously.
-    pub fields: HashMap<String, HashMap<String, Option<String>>>,
+    pub fields: HashMap<String, HashMap<String, Field>>,
     pub bases: HashMap<String, Option<String>>,
     // Namespace blocks can reopen. Unlike class fields, these values
     // become visible only at their point of declaration.
@@ -30,6 +30,12 @@ pub(crate) struct Facts {
     pub exported: HashSet<usize>,
     // Even an ivar without a named receiver type hides an outer function.
     ivars: HashMap<String, HashMap<String, Option<String>>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Field {
+    ty: Option<String>,
+    is_static: bool,
 }
 
 #[derive(Debug)]

@@ -77,9 +77,11 @@ impl Names {
             .into_iter()
             .filter(|c| c.ty() == b"field_declaration")
         {
+            let is_static = has_static_specifier(field, src);
             for d in declarators(field) {
                 if let Some((name, false)) = binding(d, src, false) {
-                    fields.insert(name, declared_type(field, src).map(str::to_owned));
+                    let ty = declared_type(field, src).map(str::to_owned);
+                    fields.insert(name, Field { ty, is_static });
                 }
             }
         }
@@ -186,15 +188,10 @@ impl Facts {
             .get(name)
             .filter(|value| value.start <= at)
     }
+}
 
-    fn enclosing_value(&self, mut scope: &str, name: &str, at: usize) -> Option<&NamespaceValue> {
-        loop {
-            if let Some(value) = self.namespace_value(scope, name, at) {
-                return Some(value);
-            }
-            scope = scope.rsplit_once("::")?.0;
-        }
-    }
+fn enclosing_scopes(scope: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(scope), |s| s.rsplit_once("::").map(|p| p.0))
 }
 
 // In a namespace the C++ grammar can parse `int (*cb)() = f;` as
@@ -367,14 +364,18 @@ fn call(
                 && (v.scope != BindingScope::Instance || scope.is_empty())
         })
     };
-    // Only a complete search that found no field permits outer lookup.
-    // An untyped field, uncertain base or cycle hides any outer receiver.
-    let member = |name: &str| {
-        let mut owner = scope;
+    // Search one class and its bases. Only a proven miss permits outer
+    // lookup. An unknown type, uncertain base or cycle hides outer values.
+    let member = |class: &str, name: &str| {
+        let mut owner = class;
         for _ in 0..=facts.bases.len() {
             if let Some(field) = facts.fields.get(owner)?.get(name) {
+                // A nested class has no implicit object for its enclosing class.
+                if class != scope && !field.is_static {
+                    return Some(None);
+                }
                 // Resolve relative types where the field was declared.
-                return Some(field.as_deref().map(|ty| names.owner(owner, ty)));
+                return Some(field.ty.as_deref().map(|ty| names.owner(owner, ty)));
             }
             let Some(base) = facts.bases.get(owner)?.as_deref() else {
                 break;
@@ -428,7 +429,7 @@ fn call(
                 b"this" if !scope.is_empty() => scope.to_owned(),
                 b"field_expression" if receiver.field(b"argument")?.ty() == b"this" => {
                     let field = text(receiver.field(b"field")?, src);
-                    member(field)??
+                    member(scope, field)??
                 }
                 b"identifier" => {
                     let name = text(receiver, src);
@@ -439,11 +440,15 @@ fn call(
                     let objc = facts.objc.binding(name, n.start());
                     if let Some(local) = native.filter(|v| v.scope != BindingScope::File) {
                         local.ty.clone()?
-                    } else if let Some(field) = member(name) {
+                    } else if let Some(field) =
+                        enclosing_scopes(scope).find_map(|class| member(class, name))
+                    {
                         field?
                     } else if let Some((class, true)) = objc {
                         class?.to_owned()
-                    } else if let Some(value) = facts.enclosing_value(scope, name, n.start()) {
+                    } else if let Some(value) = enclosing_scopes(scope)
+                        .find_map(|s| facts.namespace_value(s, name, n.start()))
+                    {
                         value.ty.clone()?
                     } else {
                         native
@@ -556,10 +561,10 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 // Namespace objects, like file-level objects, are hidden by
                 // fields. Anonymous namespaces still have internal linkage.
                 global &= n.ty() == b"namespace_definition" && name.is_some();
-                // An unnamed union can define methods. Its position identifies
-                // their private scope without changing emitted symbol names.
-                let unnamed = (n.ty() == b"union_specifier" && name.is_none())
-                    .then(|| format!("<union@{}>", n.start()));
+                // Unnamed classes, structs and unions can define methods.
+                // Their private scopes never enter emitted symbol names.
+                let unnamed = (n.ty() != b"namespace_definition" && name.is_none())
+                    .then(|| format!("<unnamed@{}>", n.start()));
                 if let Some(name) = name.or(unnamed.as_deref()) {
                     scope = if scope.is_empty() {
                         name.into()
@@ -602,7 +607,7 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 }
                 if !scope.is_empty() {
                     facts.scopes.insert(n.start(), scope.to_string());
-                } else if global && !internal_linkage(n, src) {
+                } else if global && !has_static_specifier(n, src) {
                     facts.exported.insert(n.start());
                 }
                 global = false;
@@ -644,7 +649,7 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 if n.ty() == b"declaration"
                     && global
                     && scope.is_empty()
-                    && !internal_linkage(n, src)
+                    && !has_static_specifier(n, src)
                 {
                     for d in declarators(n) {
                         if let Some((name, true)) = binding(d, src, false) {
@@ -703,7 +708,7 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
     facts.calls.sort_by_key(|c| c.at);
 }
 
-fn internal_linkage(n: Node, src: &[u8]) -> bool {
+fn has_static_specifier(n: Node, src: &[u8]) -> bool {
     n.children()
         .iter()
         .any(|c| c.ty() == b"storage_class_specifier" && c.text(src) == b"static")
