@@ -1,12 +1,17 @@
 Go HTTP route extraction in the default Rust engine now tracks lexical
-scope, router rewrites, router fields and router parameters. Function
+scope, router rewrites, router fields and router parameters. Line breaks,
+comments, parentheses and explicit pointer dereferences preserve the
+handler and route placement on a known router. Function
 parameters, closure parameters, range variables, and reassigned package
 variables no longer resolve route paths or prefixes through a package constant
-of the same name; where a value is unknown, no route is emitted. Routes are
+of the same name. Unknown paths and prefixes give no route. Routes are
 suppressed when `http.StripPrefix` applies through router `Use` closures,
-local middleware variables, middleware functions or factories, or same-file
-helper functions (including transitive helpers), and when routers, groups, or
-middleware variables used in `Use` are rewritten or escape inside a closure.
+captured `Use` methods, middleware variables, functions or local factories.
+This includes same-file helpers that wrap a handler or install middleware
+on a caller's router, even through another helper. A closure that replaces a
+router field invalidates its registrations while preserving unrelated fields.
+The same rewrite and escape checks apply to routers, groups and middleware
+variables used in `Use`.
 A middleware variable reassigned after `Use` keeps the router's routes, and a
 named result shadows a package constant of the same name. A sub-router
 mounted inside a `Route` or `Group` closure takes the closure's prefix. A
@@ -46,7 +51,7 @@ through a router type declared in another file, a dereferenced function
 pointer, or a handler received from a channel. An ambiguous method name
 does not give a link to an unrelated handler.
 
-Go identity revision rises from 4 to 8, so cached Go graphs are rebuilt once
+Go identity revision rises from 4 to 9, so cached Go graphs are rebuilt once
 with the corrected routes.
 
 A variable copied from a constant (`p := initial`) is not followed as a

@@ -152,6 +152,13 @@ func goRouteSnapshotSet(t *testing.T, repo string, byOwner bool) []string {
 // goRouteEngineDifferences explains each deliberate difference in route
 // recovery or handler attribution between the two engines.
 var goRouteEngineDifferences = map[string]string{
+	"parenthesized selector":                                                                "Rust recognizes the parsed method even without an adjacent opening parenthesis.",
+	"parenthesized selector with unrelated comment":                                         "A comment does not change the registration.",
+	"comment before arguments":                                                              "A comment between a method and its arguments preserves the registration.",
+	"dereferenced router receivers":                                                         "Rust retains the receiver, handler and placement through an explicit pointer dereference.",
+	"closure replaces router fields and holders":                                            "Rust omits replaced fields and keeps other instances and sibling fields.",
+	"same-file middleware installation":                                                     "Stripping follows the affected parameter back to the caller.",
+	"captured Use methods and local factories":                                              "A method value keeps its receiver and a local factory keeps the returned middleware's effect.",
 	"calls through middleware fields":                                                       "A stripping field must suppress a bare route through a closure or local alias.",
 	"handler aliases and method receivers":                                                  "Resolve actual handler bindings, with no exact handler edge for a shadowed parameter or imported selector.",
 	"stored stripping helpers":                                                              "A helper stored in another field or package variable must still suppress unstripped paths.",
@@ -223,6 +230,24 @@ var goRouteEngineDifferences = map[string]string{
 // goRouteGoEngineWant pins the Go engine's expected routes for the detail
 // runner and for snapshot cases with explicit per-engine controls.
 var goRouteGoEngineWant = map[string][]string{
+	"parenthesized selector":                        nil,
+	"parenthesized selector with unrelated comment": nil,
+	"comment before arguments":                      nil,
+	"dereferenced router receivers":                 {"/plain -> page"},
+	"closure replaces router fields and holders": {
+		"/copied -> page [unplaced]",
+		"/alias -> page [unplaced]", "/holder -> page [unplaced]", "/old -> page [unplaced]",
+		"/other -> page [unplaced]", "/sibling -> page [unplaced]", "/stale -> page [unplaced]",
+	},
+	"same-file middleware installation": {
+		"/front -> page [unplaced]", "/back -> page [unplaced]",
+		"/members -> page [unplaced]", "/news -> page [unplaced]", "/private -> page [unplaced]", "/public -> page [unplaced]",
+	},
+	"captured Use methods and local factories": {
+		"/updated -> page [unplaced]",
+		"/immediate -> page [unplaced]", "/copy -> page [unplaced]",
+		"/captured -> page [unplaced]", "/factory -> page [unplaced]", "/open -> page [unplaced]", "/stable -> page [unplaced]",
+	},
 	"calls through middleware fields": {"/download -> render", "/file -> render [unplaced]", "/index -> render"},
 	"handler aliases and method receivers": {
 		"/alias Detail [unplaced]", "/deferred load [unplaced]", "/detail Detail [unplaced]",
@@ -5001,6 +5026,169 @@ func install(conf *Rules, a, b, c, d *chi.Mux) {
 		content: source,
 		want:    []string{"/health -> ready [unplaced]"},
 	}}, nil)
+}
+
+// Keep the call-only files isolated. A second call must not be needed to
+// recognize a parenthesized method or a comment before the argument list.
+func TestGoRouteParsedRegistrations(t *testing.T) {
+	const base = `package pages
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func page(http.ResponseWriter, *http.Request) {}
+`
+	const parens = base + `func mount(r *chi.Mux) { (r.Get)("/info", page) }`
+	const comment = base + `func mount(r *chi.Mux) { r.Get /* public */ ("/info", page) }`
+	const hint = "\n// Example: Get(\n"
+	info := []string{"/info -> page [unplaced]"}
+	const middleware = base + `
+func trim(h http.Handler) http.Handler { return http.StripPrefix("/pages", h) }
+func keep(h http.Handler) http.Handler { return h }
+`
+	runGoRouteSnapshotCases(t, []goRouteAccuracyCase{
+		{name: "parenthesized selector", content: parens, want: info},
+		{name: "parenthesized selector with unrelated comment", content: parens + hint, want: info},
+		{name: "comment before arguments", content: comment, want: info},
+		{name: "comment before arguments with unrelated comment", content: comment + hint, want: info},
+		{
+			name: "split middleware and registration selectors",
+			content: middleware + `
+func mount(a, b, c *chi.Mux) {
+	a.
+		Use(func(h http.Handler) http.Handler { return http.StripPrefix("/a", h) })
+	a.Get("/a", page)
+	b./* filter */Use(trim)
+	b.Get("/b", page)
+	c.
+		Use(keep)
+	c.
+		Get("/show", page)
+	c./* view */Post("/edit", page)
+}
+`,
+			want: []string{"/show -> page [unplaced]", "/edit -> page [unplaced]"},
+		},
+		{
+			name: "dereferenced router receivers",
+			content: `package pages
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/gofiber/fiber/v3"
+)
+func page(http.ResponseWriter, *http.Request) {}
+func show(fiber.Ctx) error { return nil }
+func mount(c *chi.Mux, f *fiber.App, hidden *chi.Mux) {
+	root := chi.NewRouter()
+	(*root).Get("/local", page)
+	root.Get("/plain", page)
+	http.ListenAndServe(":8080", root)
+	(*c).Get("/read", page)
+	(*f).Get("/app", show)
+	(*hidden).Use(func(h http.Handler) http.Handler { return http.StripPrefix("/v2", h) })
+	(*hidden).Get("/secret", page)
+}
+`,
+			want: []string{"/local -> page", "/plain -> page", "/read -> page [unplaced]", "/app -> show [unplaced]"},
+		},
+		{
+			name: "closure replaces router fields and holders",
+			content: base + `
+type Shelf struct { Root, Sibling *chi.Mux; Files *http.ServeMux }
+func (s *Shelf) mount(other *Shelf) {
+	s.Root.Get("/old", page)
+	alias := s.Root
+	alias.Get("/alias", page)
+	s.Files.HandleFunc("/stale", page)
+	s.Sibling.Get("/sibling", page)
+	other.Root.Get("/other", page)
+	func() {
+		s.Root = chi.NewRouter()
+		s.Files = http.NewServeMux()
+		_ = s.Sibling
+		local := &Shelf{}
+		local.Root = chi.NewRouter()
+	}()
+	http.ListenAndServe(":8080", s.Root)
+	http.ListenAndServe(":8081", s.Files)
+}
+func (s *Shelf) reload() {
+	s.Root.Get("/holder", page)
+	func() { s = &Shelf{Root: chi.NewRouter()} }()
+	http.ListenAndServe(":8082", s.Root)
+}
+func refresh(original *Shelf) {
+	copy := original
+	copy.Root.Get("/copied", page)
+	func() { copy = &Shelf{Root: chi.NewRouter()} }()
+	http.ListenAndServe(":8083", copy.Root)
+}
+`,
+			want: []string{"/sibling -> page [unplaced]", "/other -> page [unplaced]"},
+		},
+		{
+			name: "same-file middleware installation",
+			content: middleware + `
+func install(public, private *chi.Mux) {
+	public.Use(keep)
+	private.Use(func(h http.Handler) http.Handler { return http.StripPrefix("/members", h) })
+}
+func forward(x, y *chi.Mux) { install(y, x) }
+type Book struct { Index *chi.Mux }
+func fields(open, closed *Book) {
+	install(open.Index, closed.Index)
+	open.Index.Get("/front", page)
+	closed.Index.Get("/back", page)
+}
+func mount(a, b, c, d *chi.Mux) {
+	install(a, b)
+	a.Get("/public", page)
+	b.Get("/private", page)
+	forward(c, d)
+	c.Get("/members", page)
+	d.Get("/news", page)
+}
+`,
+			want: []string{"/public -> page [unplaced]", "/news -> page [unplaced]", "/front -> page [unplaced]"},
+		},
+		{
+			name: "captured Use methods and local factories",
+			content: middleware + `
+func mount(a, b, c, d, e, f, g *chi.Mux) {
+	use := a.Use
+	use(func(h http.Handler) http.Handler { return http.StripPrefix("/a", h) })
+	a.Get("/captured", page)
+	use = e.Use
+	copyUse := use
+	use = b.Use
+	copyUse(trim)
+	e.Get("/copy", page)
+	use(keep)
+	b.Get("/stable", page)
+	factory := func() func(http.Handler) http.Handler {
+		return func(h http.Handler) http.Handler { return http.StripPrefix("/c", h) }
+	}
+	makeFilter := factory
+	c.Use(makeFilter())
+	c.Get("/factory", page)
+	pass := func() func(http.Handler) http.Handler {
+		return func(h http.Handler) http.Handler { return h }
+	}
+	d.Use(pass())
+	d.Get("/open", page)
+	f.Use(func() func(http.Handler) http.Handler { return trim }())
+	f.Get("/immediate", page)
+	layer := trim
+	current := func() func(http.Handler) http.Handler { return layer }
+	layer = keep
+	g.Use(current())
+	g.Get("/updated", page)
+}
+`,
+			want: []string{"/stable -> page [unplaced]", "/open -> page [unplaced]", "/updated -> page [unplaced]"},
+		},
+	}, nil)
 }
 
 // The provider emits an unplaced route with a lowered confidence, a pattern
