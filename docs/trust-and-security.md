@@ -400,7 +400,10 @@ property name and the local name both count. For example, in
 `{contraseña: local = …, token_type: kind = …}`, the first default is
 masked and the second stays readable unless its value has a credential shape.
 For a default object or array, the member key or position identifies which
-value is bound. A `password` field does not hide a sibling `region`.
+value is bound. All aliases of a property count, regardless of order.
+If a computed key could select several values, masking covers each
+possible credential binding. A known key still distinguishes siblings.
+An array hole consumes its position before a rest binding starts.
 Parentheses, type assertions and fallback branches preserve these
 bindings. A condition selecting a default stays readable. A credential
 rest binding protects the remaining values after named keys or positions
@@ -422,11 +425,19 @@ count as credentials. Both engines also
 check the [same name cases](../internal/redact/testdata/credential-name-cases.json)
 and [binding cases](../internal/redact/testdata/secret-cases.json).
 
-The Rust engine uses parsed defaults for signatures. When the quoted-source
-scanner encounters a possible JavaScript or TypeScript destructuring
-assignment, it uses the existing grammar to identify the bound values.
-In explicit Go rollback mode the host uses that scanner for displayed
-signatures.
+The Rust engine uses parsed defaults for signatures. Both engines also
+display source snippets and windows that may lack a surrounding syntax
+tree. The Go host checks these separately, and checks displayed signatures
+in explicit Go rollback mode. This display pass cannot change symbol
+identities or relations.
+
+A possible JavaScript or TypeScript destructuring assignment triggers a
+local syntax check in a window of at most 256 KiB. For Vue and Svelte
+components the host uses the script bodies and their language attributes.
+It combines overlapping masks once, keeping offsets in the original text.
+When the window cuts off a binding, the host can mask the rest of that
+initializer conservatively.
+
 For a multiline header with a line comment the scanner needs the original
 line breaks to see the binding. It uses the parsed header range before
 whitespace folding, then applies the masked display after matching. The

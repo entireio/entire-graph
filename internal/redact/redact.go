@@ -210,7 +210,7 @@ type commentSyntax struct {
 	// shell) a backtick string ends at the next backtick.
 	templates bool
 	// A TypeScript binding can have a type between the pattern and '='.
-	typed, tsx bool
+	typed, tsx, component bool
 }
 
 func commentSyntaxFor(path string) commentSyntax {
@@ -232,7 +232,9 @@ func commentSyntaxFor(path string) commentSyntax {
 		return commentSyntax{hash: true, slashes: true, guess: true, inline: true}
 	case "kt", "kts":
 		return commentSyntax{slashes: true, inline: true}
-	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte":
+	case "vue", "svelte":
+		return commentSyntax{slashes: true, inline: true, templates: true, typed: true, component: true}
+	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts":
 		return commentSyntax{slashes: true, inline: true, templates: true,
 			typed: ext == "ts" || ext == "tsx" || ext == "mts" || ext == "cts", tsx: ext == "tsx" || ext == "jsx"}
 	case "go", "java", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
@@ -440,7 +442,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 			// credential name: "a" if enabled else "b", c ? "a" : "b".
 			state.startCarry(len(state.stack))
 		}
-		enclosed := !nameKey && (state.enclosingNamed() || state.carry || labelled || (len(state.bound) > i && state.bound[i]))
+		enclosed := !nameKey && (state.enclosingNamed() || state.carry || labelled || state.js.masked(i))
 		if key && !nameKey {
 			// A key that is no name by its reader's API (settings.fetch)
 			// names its own fallback, but it is a value only under a
@@ -717,7 +719,9 @@ type scanState struct {
 	openers    []bracketOpener
 	stack      []int
 	overflow   int
-	bound      []bool // JS destructured values, computed once on the first candidate
+	// The last closed bracket and the bounded syntax window for JS defaults.
+	closed int
+	js     jsWindow
 	// markers indexes, once per text, the lines that could close a heredoc
 	// (a lone identifier) by that identifier, as ascending line offsets.
 	markers map[string][]int
@@ -739,7 +743,6 @@ func (state *scanState) noteComment(start, end int) {
 		end++
 	}
 	state.commentEnd = end
-
 }
 
 func (state *scanState) beforeTrivia(pos int) int {
@@ -803,6 +806,7 @@ func (state *scanState) track(from, to int) {
 			if state.overflow > 0 {
 				state.overflow--
 			} else if len(state.stack) > 0 {
+				state.closed = state.openers[state.stack[len(state.stack)-1]].pos
 				state.stack = state.stack[:len(state.stack)-1]
 			}
 			if len(state.stack) < state.carryDepth {
@@ -829,7 +833,7 @@ func (state *scanState) track(from, to int) {
 			// password = …, token: … : the rest of this expression is the
 			// value of a credential name (a ternary, a fallback, a
 			// conditional). Comparison and compound operators are no binding.
-			if state.bound == nil && state.syntax.templates && state.syntax.inline {
+			if state.syntax.templates && state.syntax.inline {
 				state.destructuredValues(k)
 			}
 			if state.bindsCredential(k) {

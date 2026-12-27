@@ -462,16 +462,33 @@ fn array_slots(array: Node, src: &[u8]) -> Vec<Option<Node>> {
 
 // A shorthand or defaulted property claims its key even when the local
 // is ordinary. Only the remaining properties belong to an object rest.
-fn pattern_member(n: Node, src: &[u8]) -> Option<(String, Node)> {
+fn pattern_member(n: Node, src: &[u8]) -> Option<(Option<String>, Node)> {
     let (key, local) = match n.ty() {
         b"pair" | b"pair_pattern" => (n.field(b"key")?, n.field(b"value")?),
         b"object_assignment_pattern" => (n.field(b"left")?, n),
         b"shorthand_property_identifier_pattern" => (n, n),
         _ => return None,
     };
-    let key = key.child(b"string").unwrap_or(key);
-    let name =
-        string_run(key, src).unwrap_or_else(|| String::from_utf8_lossy(key.text(src)).into_owned());
+    // A computed expression can select any property. Only a literal
+    // determines a key here. Keep an empty literal distinct from unknown.
+    let key = if key.ty() == b"computed_property_name" {
+        key.children()
+            .into_iter()
+            .find(|n| n.ty() != b"comment")
+            .filter(|n| matches!(n.ty(), b"string" | b"template_string" | b"number"))
+    } else {
+        Some(key)
+    };
+    let name = key.and_then(|k| {
+        let text = k.text(src);
+        if text.contains(&b'\\') || k.child(b"template_substitution").is_some() {
+            None
+        } else if matches!(k.ty(), b"string" | b"template_string") {
+            Some(literal_content(text))
+        } else {
+            Some(String::from_utf8_lossy(text).into_owned())
+        }
+    });
     Some((name, local))
 }
 
@@ -540,14 +557,29 @@ fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<(usize, usi
                 }
             }
             (b"object_pattern", b"object") => {
-                let locals = binding.children();
-                let members: HashMap<_, _> = locals
-                    .iter()
-                    .filter_map(|&n| pattern_member(n, src))
-                    .collect();
-                let rest = locals
-                    .iter()
-                    .any(|&n| n.ty() == b"rest_pattern" && credential_binding(n, src));
+                // Several aliases can read the same property. Keep all
+                // sensitive paths, and retain ordinary keys to exclude them
+                // from a sensitive rest binding.
+                let mut claimed = HashSet::new();
+                let mut whole = HashSet::new();
+                let mut nested = HashMap::<_, Vec<Node>>::new();
+                let mut rest = false;
+                for entry in binding.children() {
+                    if entry.ty() == b"rest_pattern" {
+                        rest = credential_binding(entry, src);
+                    } else if let Some((key, local)) = pattern_member(entry, src) {
+                        claimed.insert(key.clone());
+                        if key.as_deref().is_some_and(secret_name) {
+                            whole.insert(key);
+                        } else if credential_binding(local, src) {
+                            if local.ty() == b"identifier" {
+                                whole.insert(key);
+                            } else {
+                                nested.entry(key).or_default().push(local);
+                            }
+                        }
+                    }
+                }
                 for item in init.children() {
                     if item.ty() == b"spread_element" {
                         if let Some(inner) =
@@ -556,10 +588,27 @@ fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<(usize, usi
                             pending.push((binding, inner, depth + 1));
                         }
                     } else if let Some((key, value)) = pattern_member(item, src) {
-                        if let Some(&local) = members.get(&key) {
-                            pending.push((local, value, depth + 1));
-                        } else if rest {
+                        // An unknown key on either side may select any
+                        // property. Match nested paths separately to avoid
+                        // masking the other fields of a selected object.
+                        if (rest && (key.is_none() || !claimed.contains(&key)))
+                            || whole.contains(&None)
+                            || whole.contains(&key)
+                            || (key.is_none() && !whole.is_empty())
+                        {
                             sensitive.insert((value.start(), value.end()));
+                            continue;
+                        }
+                        let bind = |&alias: &Node| pending.push((alias, value, depth + 1));
+                        if key.is_none() {
+                            nested.values().flatten().for_each(bind);
+                        } else {
+                            nested
+                                .get(&key)
+                                .into_iter()
+                                .chain(nested.get(&None))
+                                .flatten()
+                                .for_each(bind);
                         }
                     }
                 }
@@ -597,7 +646,9 @@ fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<(usize, usi
                         if secret_rest || last_secret.is_some_and(|last| index <= last) {
                             sensitive.insert((item.start(), item.end()));
                         }
-                    } else if let Some(local) = locals.get(index).copied().flatten().or(rest) {
+                    } else if let Some(local) = locals.get(index).copied().unwrap_or(rest) {
+                        // An elision consumes a slot. Only positions past
+                        // the pattern fall through to the rest binding.
                         pending.push((local, item, depth + 1));
                     }
                     if !spread {

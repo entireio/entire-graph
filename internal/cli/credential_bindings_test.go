@@ -1,6 +1,4 @@
-// This test exercises both source decoding and redaction. Keep it outside
-// package redact so the host can mask its output without an import cycle.
-package redact_test
+package cli
 
 import (
 	"encoding/json"
@@ -8,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf16"
 
 	"github.com/entireio/entire-graph/internal/redact"
 	"github.com/entireio/entire-graph/internal/sem"
@@ -21,7 +18,7 @@ import (
 // keyword, key, pair or default, or whose joined text has a credential's
 // shape. Each case must drop the composed secret and keep its keep strings.
 func TestSharedBindingCases(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "secret-cases.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "redact", "testdata", "secret-cases.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,19 +48,23 @@ func TestSharedBindingCases(t *testing.T) {
 	for _, testCase := range cases.Bindings {
 		text := strings.ReplaceAll(strings.ReplaceAll(testCase.Source, "{S}", secret), "{P}", plain)
 		if testCase.Encoding != "" {
-			decoded, err := sem.DecodeSource(encodeCase(text, testCase.Encoding))
+			decoded, err := sem.DecodeSource(encodeRow(text, testCase.Encoding))
 			if err != nil {
 				t.Fatalf("%s: decode: %v", testCase.Name, err)
 			}
 			text = string(decoded)
 		}
 		got, _ := redact.SourceIn(testCase.File, text)
+		quoted, _ := redactQuotedSource(testCase.File, text)
+		if strings.Contains(quoted, secret) || strings.Contains(quoted, plain) {
+			t.Errorf("%s: credential survives CLI rendering", testCase.Name)
+		}
 		if strings.Contains(got, secret) || strings.Contains(got, plain) {
 			t.Errorf("%s: the secret survives in quoted source", testCase.Name)
 		}
 		for _, keep := range testCase.Keep {
-			if !strings.Contains(got, keep) {
-				t.Errorf("%s: lost %q:\n%s", testCase.Name, keep, got)
+			if !strings.Contains(got, keep) || !strings.Contains(quoted, keep) {
+				t.Errorf("%s: lost a readable control", testCase.Name)
 			}
 		}
 	}
@@ -74,28 +75,7 @@ func TestSharedBindingCases(t *testing.T) {
 	}
 	for _, line := range cases.PlainLines {
 		if redact.SecretLine(line) {
-			t.Errorf("redact.SecretLine(%q) = true", line)
+			t.Error("ordinary line classified as a credential")
 		}
 	}
-}
-
-// encodeCase encodes a table case's text as a repository file in that
-// encoding would hold it: UTF-16LE with a byte-order mark, or Windows-1252
-// (the table's non-ASCII letters are all in Latin-1).
-func encodeCase(text, encoding string) []byte {
-	switch encoding {
-	case "utf-16le":
-		out := []byte{0xFF, 0xFE}
-		for _, unit := range utf16.Encode([]rune(text)) {
-			out = append(out, byte(unit), byte(unit>>8))
-		}
-		return out
-	case "windows-1252":
-		var out []byte
-		for _, r := range text {
-			out = append(out, byte(r))
-		}
-		return out
-	}
-	panic("unknown encoding " + encoding)
 }

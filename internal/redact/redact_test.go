@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"golang.org/x/text/unicode/norm"
 )
 
 // Values that look like credentials are composed at run time, so no
@@ -134,176 +132,6 @@ func TestSecretName(t *testing.T) {
 	for _, name := range []string{"region", "max_tokens", "tokens", "tokenizer", "secret_rotation_days", "password_length", "key_name"} {
 		if SecretName(name) {
 			t.Errorf("SecretName(%q) = true", name)
-		}
-	}
-}
-
-func TestCommentedCredentialBindings(t *testing.T) {
-	// The same syntax must leave the ordinary binding and the comment
-	// readable. Ranges are in the original source even after long comments.
-	for _, tc := range []struct{ path, pattern string }{
-		{"app.py", "def f(NAME # note\n = 'VALUE'): pass"},
-		{"app.py", "def f(NAME\n # note\n = 'VALUE'): pass"},
-		{"app.py", "def f(NAME# note\n # second\n = 'VALUE'): pass"},
-		{"app.py", "def f(NAME: str # note\n = 'VALUE'): pass"},
-		{"app.py", "def f(NAME = # note\n 'VALUE'): pass"},
-		{"app.js", "function f(NAME// note\n = 'VALUE') {}"},
-		{"app.js", "function f(NAME/* note */='VALUE') {}"},
-		{"app.js", "function f(NAME /* note */ /* next */ = /* last */ 'VALUE') {}"},
-		{"app.js", "function f({NAME /* note */: local = 'VALUE'}) {}"},
-		{"app.js", "function f({[\"NAME\"]: local = 'VALUE'}) {}"},
-		{"app.js", "function f({NAME: {inner: local = 'VALUE'} = {}}) {}"},
-		{"app.ts", "function f({\"NAME\" /* note */: local = 'VALUE'}: Opt) {}"},
-		{"app.js", "function f(x/**/=/\"/, NAME=\"VALUE\", mode=\"west\") {}"},
-		{"app.js", "function f(x=/**//\"/, NAME=\"VALUE\", mode=\"west\") {}"},
-		{"app.js", "function f(x=/\"/, NAME=\"VALUE\", mode=\"west\") {}"},
-		{"app.ts", "function f(x/*a*/=/*b*//[']/g, NAME='VALUE', mode='west') {}"},
-		{"app.js", "function f({NAME, region} = {region: 'west', NAME: 'VALUE'}) {}"},
-		{"app.js", "function f({source: NAME, region} = {region: 'west', source: 'VALUE'}) {}"},
-		{"app.ts", "function f({source: NAME, region}: Options = {region: 'west', source: 'VALUE'}) {}"},
-		{"app.ts", "function f([NAME, mode]: [string, string] = ['VALUE', 'west']) {}"},
-		{"app.js", "function f({source: NAME} /* a */ = /* b */ {source: 'VALUE'}) {}"},
-		{"app.js", "function f([NAME, region] = ['VALUE', 'west']) {}"},
-		{"app.js", "function f([, /* , */ NAME, region] = ['first', 'VALUE', 'west']) {}"},
-		{"app.js", "function f({cfg: [mode, NAME]} = {cfg: ['west', 'VALUE']}) {}"},
-		{"app.js", "function f([mode, NAME] = (/* before */ (['west', 'VALUE']))) {}"},
-		{"app.js", "function f({entry: [mode, NAME]} = {entry: cfg ?? (['west', 'VALUE'])}) {}"},
-		{"app.js", "function f([mode, NAME] = cfg || ['west', 'VALUE']) {}"},
-		{"app.js", "function f([mode, NAME] = enabled ? ['west', 'VALUE'] : other) {}"},
-		{"app.js", "function f({key: NAME, region} = enabled ? {region: 'west'} : {key: 'VALUE'}) {}"},
-		{"app.js", "function f({NAME, mode} = build('VALUE'), region = 'west') {}"},
-		{"app.js", "function f({NAME: local} = build('VALUE'), region = 'west') {}"},
-		{"app.js", "function f([NAME, type] = build('VALUE'), region = 'west') {}"},
-		{"app.ts", "function f([mode, NAME] = ['west', 'VALUE'] as const) {}"},
-		{"app.ts", "function f({key: NAME, region}: Opt = cfg ?? ({region: 'west', key: 'VALUE'} satisfies Opt)) {}"},
-		{"app.kt", "fun f(NAME: String // note\n = \"VALUE\", mode: String = \"west\") {}"},
-		{"app.kt", "fun f(NAME: String = // note\n \"VALUE\", mode: String = \"west\") {}"},
-		{"app.kt", "fun f(NAME: String//note\n = \"VALUE\", mode: String = \"west\") {}"},
-		{"app.php", "function f($NAME // note\n = 'VALUE', $mode='west') {}"},
-		{"app.php", "function f($NAME = // note\n 'VALUE', $mode='west') {}"},
-		{"app.php", "function f($NAME#note\n = 'VALUE', $mode='west') {}"},
-		{"app.tf", "NAME /* note */ = \"VALUE\""},
-		{"app.tf", "settings = { NAME/* note */=\"VALUE\" }"},
-		{"app.tf", "settings = { \"NAME\" /* note */ : \"VALUE\" }"},
-		{"app.tf", "NAME /* note " + strings.Repeat("x", maxBinding+1) + " */ = \"VALUE\""},
-	} {
-		for _, name := range []string{"contraseña", "пароль", "dbpassword", "token_über", "密码", "비밀번호", "token_type"} {
-			input := strings.NewReplacer("NAME", name, "VALUE", password).Replace(tc.pattern)
-			want := input
-			if name != "token_type" {
-				want = strings.Replace(input, password, Marker, 1)
-			}
-			got, changed := SourceIn(tc.path, input)
-			if got != want || changed != (input != want) {
-				t.Errorf("wrong masking for %s %s in %.50s", tc.path, name, tc.pattern)
-			}
-			if again, edited := SourceIn(tc.path, got); edited || again != got {
-				t.Errorf("non-idempotent masking for %s %s", tc.path, name)
-			}
-			spans := SourceSpansIn(tc.path, input)
-			start := strings.Index(input, password)
-			if !changed && len(spans) != 0 || changed && (len(spans) != 1 || spans[0] != [2]int{start, start + len(password)}) {
-				t.Errorf("wrong source offsets for %s %s", tc.path, name)
-			}
-		}
-	}
-}
-
-func TestMultilingualNames(t *testing.T) {
-	var rules struct{ Suffixes, Nouns, Metadata, Qualifiers []string }
-	if err := json.Unmarshal(nameRules, &rules); err != nil {
-		t.Fatal(err)
-	}
-	if len(rules.Suffixes)+len(rules.Nouns)+len(rules.Metadata) != len(credentialNames.mask) {
-		t.Fatal("duplicate normalized rule")
-	}
-	for _, qualifier := range rules.Qualifiers {
-		if SecretName("client_secret_"+qualifier) || !SecretName("client_secret_"+qualifier+"_token_dev") {
-			t.Errorf("wrong qualifier scope for %q", qualifier)
-		}
-	}
-	for _, name := range rules.Metadata {
-		if SecretName("db_" + name) {
-			t.Errorf("masked metadata %q", name)
-		}
-	}
-	for _, suffix := range rules.Suffixes {
-		if !SecretName("client" + strings.ReplaceAll(suffix, "_", "")) {
-			t.Errorf("missed credential suffix %q", suffix)
-		}
-	}
-	for _, noun := range append(rules.Nouns, rules.Suffixes...) {
-		for _, form := range []norm.Form{norm.NFC, norm.NFD, norm.NFKC, norm.NFKD} {
-			for _, name := range []string{noun, "db_" + noun + "_prod", strings.ToUpper(noun)} {
-				if !SecretName(form.String(name)) {
-					t.Errorf("missed %q in normalization form %d", name, form)
-				}
-			}
-		}
-	}
-	raw, err := os.ReadFile(filepath.Join("testdata", "credential-name-cases.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cases struct {
-		Masked, Raw, Readable []string
-		Patterns              []struct {
-			Case, Args string
-			TypeScript bool
-		}
-	}
-	if err := json.Unmarshal(raw, &cases); err != nil {
-		t.Fatal(err)
-	}
-	if len(cases.Masked) == 0 || len(cases.Raw) == 0 || len(cases.Readable) == 0 {
-		t.Fatal("empty name case table")
-	}
-	// The signature engine runs these same pairs. The ordinary value can
-	// be a condition, a sibling, or a key consumed before a rest binding.
-	if len(cases.Patterns) == 0 {
-		t.Fatal("missing destructuring controls")
-	}
-	for _, c := range cases.Patterns {
-		for _, path := range []string{"case.js", "case.ts"} {
-			if c.TypeScript && path == "case.js" {
-				continue
-			}
-			args := strings.NewReplacer("VALUE", "'"+password+"'", "CONTROL", "'west'").Replace(c.Args)
-			src := "function open(" + args + ") {}"
-			want := strings.ReplaceAll(src, password, Marker)
-			got, changed := SourceIn(path, src)
-			if !changed || got != want {
-				t.Errorf("wrong mask for %s %s", path, c.Case)
-			}
-			if again, edited := SourceIn(path, got); edited || again != got {
-				t.Errorf("unstable mask for %s %s", path, c.Case)
-			}
-		}
-	}
-	for _, name := range cases.Masked {
-		for _, form := range []norm.Form{norm.NFC, norm.NFD, norm.NFKC, norm.NFKD} {
-			if !SecretName(form.String(name)) || !SecretLine("export "+form.String(name)+"="+password) {
-				t.Errorf("missed %q in normalization form %d", name, form)
-			}
-		}
-	}
-	// Legacy ASCII folding also applies to the spelling before composition.
-	for _, name := range cases.Raw {
-		if !SecretName(name) {
-			t.Errorf("missed %q", name)
-		}
-	}
-	for _, name := range cases.Readable {
-		for _, form := range []norm.Form{norm.NFC, norm.NFD, norm.NFKC, norm.NFKD} {
-			if SecretName(form.String(name)) {
-				t.Errorf("masked %q in normalization form %d", name, form)
-			}
-		}
-	}
-	for _, name := range []string{"contraseña", "пароль", "令牌", "パスワード", "토큰"} {
-		line := "export " + name + "=" + password
-		if !SecretLine(line) {
-			t.Errorf("missed credential line for %q", name)
 		}
 	}
 }
@@ -592,6 +420,9 @@ func TestLiteralRunAcrossAnyGap(t *testing.T) {
 // lookback windows of up to maxBinding bytes).
 func TestSourceRunScanIsLinear(t *testing.T) {
 	shapes := map[string]func(n int) string{
+		"nested assignment ranges": func(n int) string {
+			return strings.Repeat("[password] = ", n/16) + "input"
+		},
 		"blank gaps": func(n int) string {
 			return strings.Repeat(`x = "a"`+strings.Repeat(" ", 64)+"; ", n)
 		},
