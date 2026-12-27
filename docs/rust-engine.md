@@ -40,6 +40,59 @@ follows solution-config `references` and reports an unparseable config as
 `E_TSCONFIG_PARSE`. The Go fallback still uses only the repository-root
 config.
 
+The Rust engine uses the importing TypeScript file's project to select
+`customConditions` for workspace package `exports` and private `#` imports.
+An explicit list, even an empty one, replaces the list inherited through
+`extends`. A source outside nested projects uses the root config.
+The nearest `package.json` supplies the private `imports` map and the base
+directory for its relative targets. This package boundary can differ from
+the project boundary. Active conditions follow the order in `package.json`.
+An inactive condition or missing target file lets the next active branch
+of that key resolve. An active `null` target blocks later conditions.
+An existing target ends selection even when it is the importing file.
+The engine omits the self-edge without trying another branch. This also
+applies when a private alias points to a package.
+An exhausted export map never falls through to an unrelated package
+index or subpath. An explicit filename cannot select a directory.
+A top-level `"exports": null` leaves ordinary package lookup available.
+
+When every active target file is absent, a matching TypeScript export
+can still use the ordinary package entry. A self-import at the repository
+root can retain `index.ts` for a missing `dist/index.js`. A nested package
+checks its own root before `src/`. For example, an omitted `dist/main.js`
+can keep that package's `index.ts` or `src/index.ts`. It cannot redirect an
+import to `src/main.ts`. A subpath must match the requested entry. Competing
+source extensions at the selected location leave the entry unresolved.
+
+The exporting package's inherited or explicit `outDir` and `rootDir` can
+rule out a conflicting entry. They never supply a new target. For example,
+setting `rootDir` to `code` cannot turn an absent `generated/index.js` into
+an import of `code/index.ts`.
+
+An explicit TypeScript `paths` match with a local target takes precedence
+over either package map. Scoped and global import maps take precedence
+over both `paths` and workspace packages, even without a matching path.
+If no map or path target exists, package lookup continues. These mappings
+apply once to the original specifier. When a private import such as
+`#via` names a workspace package, its exports use the importing file's
+conditions directly, even if a path alias shadows the package name.
+
+Static imports in `.cts` select `require` and those in `.mts` select
+`import`. In Node16 and NodeNext projects, `.ts` and `.tsx` use the nearest
+`package.json`. Its `"type": "module"` selects `import`, otherwise they
+select `require`. Legacy CommonJS projects keep the `import` branch for
+static `.ts` and `.tsx` imports. Explicit `require` and dynamic `import()` use their own
+conditions. A local namespace loader can shadow a static import without
+changing which implementation callers outside its scope reach. A
+destructured constructor selects its class at the `new` expression.
+The first parameter of a direct `import().then()` fulfillment callback
+receives the imported namespace. Type assertions, `satisfies` and non-null
+assertions preserve the loader's value. A type query alone cannot create
+a binding, and asserting an unawaited promise does not unwrap it.
+When no runtime branch matches, `types` can supply a target. Projects
+without `customConditions` keep the `module` and `browser` fallbacks.
+JavaScript keeps using the root config and root private imports map.
+
 Rust filters call-like text in SQL comments and literals, C
 prototypes and unreachable statements, Clojure quoted and discarded forms,
 and PHP first-class callable references. TypeScript dynamic imports in text
