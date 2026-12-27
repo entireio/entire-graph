@@ -938,9 +938,6 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
         }
         stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
     }
-    if lang == Language::Lua {
-        lua::modules(root, src, &mut out);
-    }
     drop_scope_only(&mut out);
     out
 }
@@ -1007,9 +1004,6 @@ pub(super) fn adjust(
 ) -> Entity {
     let n = row.node;
     let header = |end: usize| normalize(&String::from_utf8_lossy(&src[n.start()..end]));
-    if lang == Language::Lua {
-        e.lua_member = row.flags & lua::MEMBER != 0;
-    }
     match lang {
         Language::Lua if row.kind == Kind::Module => {
             // Keep table contents out of the signature, including data fields.

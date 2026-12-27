@@ -96,7 +96,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     let mut names = HashMap::<&str, usize>::new();
     // File-local Lua tables have their own bindings. A nested function
     // with the same name must neither replace a table nor borrow its members.
-    let mut lua_tables = HashMap::<&str, usize>::new();
+    let mut lua_tables = HashMap::<usize, usize>::new();
     // Pascal folds only lookup keys. Public names, signatures and IDs
     // retain the spelling used at the declaration or implementation.
     let mut pascal_names = HashMap::<String, usize>::new();
@@ -223,11 +223,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 .unwrap_or(&e.name);
             (owner, name)
         } else {
-            let owner = match parent(&e.name) {
-                Some(p) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
-                Some(p) if e.lua_member => lua_tables.get(p).copied(),
-                Some(p) => names.get(p).copied(),
-                None => lexical,
+            let owner = match (e.lua_owner, parent(&e.name)) {
+                (Some(at), _) => lua_tables.get(&at).copied(),
+                (_, Some(p)) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
+                (_, Some(p)) => names.get(p).copied(),
+                (_, None) => lexical,
             };
             let name = e.name.rsplit('.').next().unwrap();
             // An Objective-C method is qualified by its full selector and
@@ -266,7 +266,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         if lang == "Pascal" {
             pascal_names.insert(e.name.to_lowercase(), i);
         } else if lang == "Lua" && e.kind == "module" {
-            lua_tables.insert(&e.name, i);
+            lua_tables.insert(e.source_end_byte, i);
         } else if !dependency {
             names.insert(&e.name, i);
         }

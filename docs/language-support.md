@@ -129,8 +129,16 @@ to list its functions. Plain data tables, computed keys and returns from
 inside a function do not establish module ownership.
 File-level blocks can add members to a visible table. A block-local
 declaration hides the outer table until the block ends. A write to the
-outer name ends that binding. Calls through a literal `require` use the
-first returned table and skip private tables in the same file.
+outer name ends that binding. Even on one line, each declaration keeps
+its own members.
+
+Calls through a literal `require` follow the first return value. The
+resolver matches the complete member path on the returned binding,
+including global tables and objects with explicitly assigned methods.
+A field such as `{ send = deliver }` links the call to the original
+`deliver` function. The built-in `setmetatable` preserves the first
+argument. If file-level returns disagree or the target is unknown, the
+call stays unresolved.
 
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and

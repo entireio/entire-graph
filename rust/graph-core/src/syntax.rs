@@ -889,7 +889,7 @@ fn parse_masked(
         if let ParseMode::Scip { cached } = mode {
             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
             if cached {
-                parsed.module_sites = module_sites::collect(root, src, lang);
+                parsed.module_sites = module_sites::collect(root, src, lang, None);
                 return parsed;
             }
         } else {
@@ -899,7 +899,7 @@ fn parse_masked(
         if mode == ParseMode::Exclusions {
             return parsed;
         }
-        let out = match lang {
+        let mut out = match lang {
             Language::Go | Language::TypeScript | Language::JavaScript => {
                 visit(root, src, lang as u32, inline, LIMIT, &AtomicU32::new(0))
             }
@@ -914,13 +914,19 @@ fn parse_masked(
             | Language::Yaml => secondary::walk(root, src, lang),
             _ => extra::walk(root, src, lang),
         };
-        parsed.module_sites = module_sites::collect(root, src, lang);
+        let (lua_owners, lua_exports) = (lang == Language::Lua)
+            .then(|| extra::lua::modules(root, src, Some(&mut out)))
+            .unzip();
+        parsed.module_sites = module_sites::collect(root, src, lang, lua_exports);
         parsed.entities = out
             .rows
             .iter()
             .enumerate()
             .map(|(i, row)| {
-                let e = metadata(row, &out.names, src);
+                let mut e = metadata(row, &out.names, src);
+                if let Some(owners) = &lua_owners {
+                    e.lua_owner = owners.get(&row.node.end()).copied();
+                }
                 extra::adjust(row, src, lang, e, out.elements.get(&i).copied())
             })
             .collect();

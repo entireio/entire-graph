@@ -286,6 +286,23 @@ return Data, Maybe, Kept
 }
 
 #[test]
+fn lua_same_line_members_keep_their_own_table_binding() {
+    for path in ["tables.lua", "tables.luau"] {
+        let src = "local M = { hidden = function() end }; function M.old() end; local M = {}; function M.run() end; return M";
+        let inv = inventory(&[("Lua", path, src)]);
+        assert!(inv.failures.is_empty(), "{path}: {:?}", failures(&inv));
+        let rows = &inv.files[0].symbols;
+        let tables: Vec<_> = rows.iter().filter(|s| s.kind == "module").collect();
+        assert_eq!(tables.len(), 2);
+        assert_ne!(tables[0].id, tables[1].id);
+        for (member, index) in [("M.hidden", 0), ("M.old", 0), ("M.run", 1)] {
+            let function = rows.iter().find(|s| s.qualified_name == member).unwrap();
+            assert_eq!(function.container_id.as_str(), tables[index].id, "{member}");
+        }
+    }
+}
+
+#[test]
 fn lua_table_does_not_contain_a_sibling_on_its_closing_line() {
     let src = "local M = {\n  x=1\n} local function helper() end\nfunction M.run() end\nreturn M";
     let mut inv = inventory(&[("Lua", "sibling.lua", src)]);

@@ -1,9 +1,7 @@
 //! Promote a file-local table only when a direct function member or
 //! file return identifies the binding. Luau uses the same projected tree.
 use super::*;
-use std::collections::HashMap;
-
-pub(super) const MEMBER: u32 = 1 << 29;
+use std::collections::{BTreeMap, HashMap};
 
 // The grammar flattens `return t.x` and `return t[k]` into siblings.
 // Keep the punctuation that distinguishes them from a bare return.
@@ -45,140 +43,409 @@ fn string_key(n: Node, src: &[u8]) -> Option<&[u8]> {
     .then_some(key)
 }
 
-fn member(out: &mut Declarations, table: usize, key: &[u8], function: Node) {
-    out.rows[table].flags &= !SCOPE_ONLY;
-    out.emit(function, Kind::Function, Some(table), key, MEMBER);
+// Members are keyed by declaration end byte. Unlike start lines and names,
+// these distinguish successive bindings and survive Luau head projection.
+// A reference field exports its target without reparenting that function.
+pub(in crate::syntax) type Owners = HashMap<usize, usize>;
+pub(in crate::syntax) type Exports = BTreeMap<String, usize>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Value {
+    Table(usize),
+    Function(usize),
+    Unknown,
 }
 
-fn fields(expr: Node, src: &[u8], out: &mut Declarations, table: usize) {
-    let Some(list) = expr.child(b"fieldlist") else {
-        return;
-    };
-    for field in list.children().into_iter().filter(|f| f.ty() == b"field") {
-        let key = field
-            .field(b"name")
-            .and_then(|n| identifier(n, src))
-            .or_else(|| field.field(b"key").and_then(|n| string_key(n, src)));
-        if let (Some(key), Some(function)) = (key, field.function_value()) {
-            member(out, table, key, function);
-        }
-    }
-}
-
-// Only file-level locals can become modules. A block-local declaration
-// temporarily hides a binding, whereas writing to an outer variable ends it.
 #[derive(Default)]
-struct Bindings<'a> {
-    tables: HashMap<&'a [u8], usize>,
+struct Table {
+    // Only a file-local literal gets a module declaration.
+    row: Option<usize>,
+    members: Exports,
+}
+
+#[derive(Default)]
+struct Bindings<'a, 'd> {
+    // On cache hits the symbols already exist. Only rebuild export facts.
+    out: Option<&'d mut Declarations>,
+    names: HashMap<&'a [u8], Value>,
+    tables: Vec<Table>,
     scopes: Vec<Scope<'a>>,
+    owners: Owners,
+    returned: Option<Value>,
+    terminal: bool,
 }
 
 #[derive(Default)]
 struct Scope<'a> {
-    shadows: Vec<(&'a [u8], usize)>,
-    writes: HashMap<&'a [u8], usize>,
+    shadows: HashMap<&'a [u8], Option<Value>>,
+    writes: HashMap<&'a [u8], Option<Value>>,
+    conditional: bool,
 }
 
-impl<'a> Bindings<'a> {
-    fn rebind(&mut self, name: &'a [u8], local: bool) {
-        let Some(table) = self.tables.remove(name) else {
-            return;
-        };
+impl<'a> Bindings<'a, '_> {
+    fn bind(&mut self, name: &'a [u8], value: Value, local: bool) {
+        let old = self.names.insert(name, value);
         if let Some(scope) = self.scopes.last_mut() {
             if local {
-                scope.shadows.push((name, table));
-            } else {
-                scope.writes.insert(name, table);
+                scope.shadows.entry(name).or_insert(old);
+            } else if !scope.shadows.contains_key(name) {
+                scope.writes.entry(name).or_insert(old);
             }
         }
     }
 
+    fn restore(&mut self, name: &'a [u8], old: Option<Value>) {
+        if let Some(old) = old {
+            self.names.insert(name, old);
+        } else {
+            self.names.remove(name);
+        }
+    }
+
     // Each alternative starts from the same bindings. At the join, a
-    // possible write in any branch invalidates the outer table.
+    // possible write in any branch invalidates the outer value.
     fn next_branch(&mut self) {
-        if let Some(scope) = self.scopes.last_mut() {
-            self.tables.extend(scope.shadows.drain(..));
-            self.tables.extend(&scope.writes);
+        if let Some(mut scope) = self.scopes.pop() {
+            for (name, old) in scope.shadows.drain() {
+                self.restore(name, old);
+            }
+            for (&name, &old) in &scope.writes {
+                self.restore(name, old);
+            }
+            self.scopes.push(scope);
         }
     }
 
     fn leave(&mut self) {
         if let Some(scope) = self.scopes.pop() {
-            self.tables.extend(scope.shadows);
-            for name in scope.writes.keys() {
-                self.tables.remove(name);
+            for (name, old) in scope.shadows {
+                self.restore(name, old);
             }
-            if let Some(parent) = self.scopes.last_mut() {
-                parent.writes.extend(scope.writes);
+            for (name, old) in scope.writes {
+                self.restore(name, old);
+                self.bind(name, Value::Unknown, false);
             }
         }
     }
-}
 
-fn assignment<'a>(stmt: Node, src: &'a [u8], out: &mut Declarations, bindings: &mut Bindings<'a>) {
-    let children = tokens(stmt);
-    let local = children.first().is_some_and(|c| c.ty() == b"local");
-    let mut sides = children.splitn(2, |c| c.ty() == b"=");
-    let targets = sides.next().unwrap_or_default();
-    let multiple = targets.iter().any(|c| c.ty() == b",");
-    let mut values = sides.next().unwrap_or_default().split(|c| c.ty() == b",");
-    // All left-hand sides select their tables before any write takes
-    // effect, including the second target in T, T.run = nil, function() end.
-    let mut writes = Vec::new();
-    for target in targets.iter().filter(|c| c.ty() == b"variable_declarator") {
-        let value = values.next().and_then(single).filter(|_| !stmt.has_error());
-        let path = tokens(*target);
-        let Some(name) = path.first().and_then(|id| identifier(*id, src)) else {
-            continue;
+    fn table(&mut self, row: Option<usize>) -> usize {
+        let index = self.tables.len();
+        self.tables.push(Table {
+            row,
+            ..Default::default()
+        });
+        index
+    }
+
+    // An otherwise unbound qualified declaration can define a global
+    // module. A shadow or a write to an unknown value cannot revive it.
+    fn receiver(&mut self, name: &'a [u8]) -> Option<usize> {
+        match self.names.get(name) {
+            Some(Value::Table(table)) => Some(*table),
+            None if self.scopes.is_empty() => {
+                let table = self.table(None);
+                self.names.insert(name, Value::Table(table));
+                Some(table)
+            }
+            _ => None,
+        }
+    }
+
+    fn reference(&self, expr: Node, src: &[u8]) -> Option<usize> {
+        match self.names.get(identifier(expr, src)?) {
+            Some(Value::Function(end)) => Some(*end),
+            _ => None,
+        }
+    }
+
+    fn member(&mut self, table: usize, key: &[u8], end: Option<usize>) {
+        let Ok(key) = std::str::from_utf8(key) else {
+            return;
         };
-        if path.len() == 1 {
-            writes.push((name, *target, value));
-        } else if let (Some(&table), Some(function)) = (
-            bindings.tables.get(name),
-            value.filter(|n| n.ty() == b"function"),
-        ) {
-            let key = match path.as_slice() {
-                [_, dot, id] if dot.ty() == b"." => identifier(*id, src),
-                [_, l, key, r] if l.ty() == b"[" && r.ty() == b"]" => string_key(*key, src),
-                _ => None,
-            };
+        if self.returned == Some(Value::Table(table)) {
+            // An earlier path returns before this write.
+            self.returned = Some(Value::Unknown);
+        }
+        let members = &mut self.tables[table].members;
+        // Replacing M.sub also replaces M.sub.f. A range lookup visits
+        // only the affected descendants, even on large module tables.
+        if !members.is_empty() {
+            let prefix = format!("{key}.");
+            while let Some((path, _)) = members.range(prefix.clone()..).next() {
+                if !path.starts_with(&prefix) {
+                    break;
+                }
+                members.remove(&path.clone());
+            }
+        }
+        if let Some(end) = end.filter(|_| !self.scopes.iter().any(|s| s.conditional)) {
+            members.insert(key.to_owned(), end);
+        } else {
+            members.remove(key);
+        }
+    }
+
+    fn promote(&mut self, table: usize, function: Option<Node>) {
+        if let (Some(out), Some(row)) = (&mut self.out, self.tables[table].row) {
+            out.rows[row].flags &= !SCOPE_ONLY;
+            if let Some(function) = function {
+                self.owners.insert(function.end(), out.rows[row].node.end());
+            }
+        }
+    }
+
+    fn field(
+        &mut self,
+        table: usize,
+        name: Option<&[u8]>,
+        key: &[u8],
+        value: Option<Node>,
+        src: &[u8],
+    ) {
+        let end = match value {
+            Some(n) if n.ty() == b"function" => {
+                self.promote(table, Some(n));
+                if let Some(out) = &mut self.out {
+                    if let Some(row) = self.tables[table].row {
+                        out.emit(n, Kind::Function, Some(row), key, 0);
+                    } else if let Some(name) = name {
+                        out.emit(n, Kind::Function, None, &[name, key].join(&b'.'), 0);
+                    }
+                }
+                Some(n.end())
+            }
+            Some(n) => {
+                let target = self.reference(n, src);
+                if target.is_some() {
+                    self.promote(table, None);
+                }
+                target
+            }
+            None => None,
+        };
+        self.member(table, key, end);
+    }
+
+    fn fields(&mut self, expr: Node, src: &[u8], table: usize, name: Option<&[u8]>) {
+        let Some(list) = expr.child(b"fieldlist") else {
+            return;
+        };
+        for field in list.children().into_iter().filter(|f| f.ty() == b"field") {
+            let key = field
+                .field(b"name")
+                .and_then(|n| identifier(n, src))
+                .or_else(|| field.field(b"key").and_then(|n| string_key(n, src)));
             if let Some(key) = key {
-                member(out, table, key, function);
+                let children = tokens(field);
+                let value = children
+                    .splitn(2, |n| n.ty() == b"=")
+                    .nth(1)
+                    .and_then(single);
+                self.field(table, name, key, value, src);
             }
         }
     }
-    for (name, target, value) in writes {
-        bindings.rebind(name, local);
-        let Some(expr) =
-            value.filter(|n| local && bindings.scopes.is_empty() && n.ty() == b"tableconstructor")
-        else {
-            continue;
+
+    fn assignment(&mut self, stmt: Node, src: &'a [u8]) {
+        let children = tokens(stmt);
+        let local = children.first().is_some_and(|c| c.ty() == b"local");
+        let mut sides = children.splitn(2, |c| c.ty() == b"=");
+        let targets = sides.next().unwrap_or_default();
+        let multiple = targets.iter().any(|c| c.ty() == b",");
+        let mut values = sides.next().unwrap_or_default().split(|c| c.ty() == b",");
+        // Both receivers and right-hand sides see the old bindings.
+        let mut writes = Vec::new();
+        for target in targets.iter().filter(|c| c.ty() == b"variable_declarator") {
+            let value = values.next().and_then(single).filter(|_| !stmt.has_error());
+            let path = tokens(*target);
+            let Some(name) = path.first().and_then(|id| identifier(*id, src)) else {
+                continue;
+            };
+            if path.len() == 1 {
+                let value = value
+                    .filter(|_| self.scopes.is_empty())
+                    .map(|n| self.unwrap_table(n, src));
+                let binding = match value {
+                    Some(expr) if expr.ty() == b"tableconstructor" => {
+                        let node = if multiple { *target } else { stmt };
+                        let row = self.out.as_mut().filter(|_| local).map(|out| {
+                            out.emit(node, Kind::Module, None, name, SCOPE_ONLY | LOCAL)
+                        });
+                        let table = self.table(row);
+                        self.fields(expr, src, table, Some(name));
+                        Value::Table(table)
+                    }
+                    Some(expr) if expr.ty() == b"function_call" => Value::Table(self.table(None)),
+                    _ => Value::Unknown,
+                };
+                writes.push((name, binding));
+            } else if let Some(table) = self.receiver(name) {
+                match path.as_slice() {
+                    [_, l, key, r] if l.ty() == b"[" && r.ty() == b"]" => {
+                        if let Some(key) = string_key(*key, src) {
+                            self.field(table, Some(name), key, value, src);
+                        } else if key.ty() != b"string" && key.ty() != b"number" {
+                            // A computed key might replace any known member.
+                            self.tables[table].members.clear();
+                        }
+                    }
+                    [_, dot, id] if dot.ty() == b"." => {
+                        if let Some(key) = identifier(*id, src) {
+                            self.field(table, Some(name), key, value, src);
+                        }
+                    }
+                    _ => {
+                        if let Some(path) = member_path(&path[1..], src) {
+                            // A nested assignment cannot establish direct ownership.
+                            self.member(table, &path, value.and_then(|v| self.reference(v, src)));
+                        }
+                    }
+                }
+            }
+        }
+        for (name, binding) in writes {
+            self.bind(name, binding, local);
+        }
+    }
+
+    fn function(&mut self, stmt: Node, src: &'a [u8]) {
+        let Some(name) = stmt.field(b"name").filter(|n| !n.has_error()) else {
+            return;
         };
-        // Avoid overlapping spans for simultaneous local bindings.
-        let node = if multiple { target } else { stmt };
-        let table = out.emit(node, Kind::Module, None, name, SCOPE_ONLY | LOCAL);
-        bindings.tables.insert(name, table);
-        fields(expr, src, out, table);
+        if let Some(id) = identifier(name, src) {
+            self.bind(
+                id,
+                Value::Function(stmt.end()),
+                stmt.child(b"local").is_some(),
+            );
+            return;
+        }
+        let parts = tokens(name);
+        let Some((base, path)) = parts.split_first() else {
+            return;
+        };
+        let Some(id) = identifier(*base, src) else {
+            return;
+        };
+        let Some(key) = member_path(path, src) else {
+            return;
+        };
+        let Some(table) = self.receiver(id) else {
+            return;
+        };
+        if path.len() == 2 {
+            // The ordinary walk already emitted the declaration.
+            self.promote(table, Some(stmt));
+        }
+        self.member(table, &key, Some(stmt.end()));
+    }
+
+    // The unshadowed builtin returns its first argument. Other calls
+    // can receive members later, but their arguments imply no exports.
+    fn unwrap_table(&self, expr: Node, src: &[u8]) -> Node {
+        if expr.ty() != b"function_call" || self.names.contains_key(b"setmetatable".as_slice()) {
+            return expr;
+        }
+        let call = tokens(expr);
+        let [callee, open, args, close] = call.as_slice() else {
+            return expr;
+        };
+        if identifier(*callee, src) != Some(b"setmetatable")
+            || open.ty() != b"function_call_paren"
+            || close.ty() != b"function_call_paren"
+            || args.ty() != b"function_arguments"
+        {
+            return expr;
+        }
+        let args = tokens(*args);
+        let mut parts = args.split(|c| c.ty() == b",");
+        let first = parts.next().and_then(single);
+        if parts.next().is_some_and(|v| !v.is_empty()) && parts.next().is_none() {
+            first.unwrap_or(expr)
+        } else {
+            expr
+        }
+    }
+
+    fn result(&mut self, expr: Node, src: &[u8]) -> Option<usize> {
+        let expr = self.unwrap_table(expr, src);
+        if expr.ty() == b"tableconstructor" {
+            let table = self.table(None);
+            self.fields(expr, src, table, None);
+            return Some(table);
+        }
+        match self.names.get(identifier(expr, src)?) {
+            Some(Value::Table(table)) => Some(*table),
+            _ => None,
+        }
+    }
+
+    fn returned(&mut self, stmt: Node, src: &[u8]) {
+        let children = tokens(stmt);
+        let mut first = Value::Unknown;
+        if let Some((_, values)) = children.split_first().filter(|_| !stmt.has_error()) {
+            for (index, part) in values.split(|c| c.ty() == b",").enumerate() {
+                if let Some(table) = single(part).and_then(|expr| self.result(expr, src)) {
+                    self.promote(table, None);
+                    if index == 0 {
+                        first = Value::Table(table);
+                    }
+                }
+            }
+        }
+        // A require receives only the first result, and only when
+        // every possible file return identifies the same binding.
+        self.terminal |= !self.scopes.iter().any(|s| s.conditional);
+        self.returned = Some(match self.returned {
+            Some(earlier) if earlier != first => Value::Unknown,
+            _ => first,
+        });
     }
 }
 
-pub(in crate::syntax) fn returned(stmt: Node, src: &[u8]) -> Vec<Option<&[u8]>> {
-    if stmt.has_error() {
-        return vec![];
+fn member_path(parts: &[Node], src: &[u8]) -> Option<Vec<u8>> {
+    if parts.is_empty() || parts.len() % 2 != 0 {
+        return None;
     }
-    let children = tokens(stmt);
-    let Some((_, values)) = children.split_first() else {
-        return vec![];
+    let mut path = Vec::new();
+    for pair in parts.chunks_exact(2) {
+        if !matches!(
+            pair[0].ty(),
+            b"table_dot" | b"table_colon" | b"." | b"self_call_colon"
+        ) {
+            return None;
+        }
+        if !path.is_empty() {
+            path.push(b'.');
+        }
+        path.extend_from_slice(identifier(pair[1], src)?);
+    }
+    Some(path)
+}
+
+pub(in crate::syntax) fn call_path(n: Node, src: &[u8]) -> Option<(String, usize)> {
+    let call = tokens(n);
+    let (base, rest) = call.split_first()?;
+    let end = rest.iter().position(|c| {
+        matches!(
+            c.ty(),
+            b"function_call_paren" | b"string_argument" | b"tableconstructor"
+        )
+    })?;
+    let path = member_path(&rest[..end], src)?;
+    let name = [identifier(*base, src)?, &path].join(&b'.');
+    Some((String::from_utf8(name).ok()?, rest[end - 1].end()))
+}
+
+pub(in crate::syntax) fn modules(
+    root: Node,
+    src: &[u8],
+    out: Option<&mut Declarations>,
+) -> (Owners, Exports) {
+    let mut bindings = Bindings {
+        out,
+        ..Default::default()
     };
-    values
-        .split(|c| c.ty() == b",")
-        .map(|value| single(value).and_then(|id| identifier(id, src)))
-        .collect()
-}
-
-pub(super) fn modules(root: Node, src: &[u8], out: &mut Declarations) {
-    let mut bindings = Bindings::default();
-    let original = out.rows.len();
     let mut stack = vec![root.children().into_iter()];
     while let Some(block) = stack.last_mut() {
         let Some(stmt) = block.next() else {
@@ -190,16 +457,19 @@ pub(super) fn modules(root: Node, src: &[u8], out: &mut Declarations) {
             b"do_statement" | b"if_statement" | b"while_statement" | b"for_statement"
             | b"repeat_statement" => {
                 if stack.len() >= LIMIT as usize {
-                    out.exceeded = true;
-                    break;
+                    if let Some(out) = bindings.out {
+                        out.exceeded = true;
+                        drop_scope_only(out);
+                    }
+                    return Default::default();
                 }
-                bindings.scopes.push(Scope::default());
+                bindings.scopes.push(Scope {
+                    conditional: stmt.ty() != b"do_statement",
+                    ..Default::default()
+                });
                 stack.push(stmt.children().into_iter());
             }
-            b"if_else" | b"if_elseif" => {
-                // Branches are flat siblings in the Lua grammar.
-                bindings.next_branch();
-            }
+            b"if_else" | b"if_elseif" => bindings.next_branch(),
             b"for_numeric" | b"for_generic" => {
                 let names = if stmt.ty() == b"for_numeric" {
                     stmt.child(b"identifier").into_iter().collect()
@@ -209,56 +479,27 @@ pub(super) fn modules(root: Node, src: &[u8], out: &mut Declarations) {
                         .unwrap_or_default()
                 };
                 for name in names.into_iter().filter_map(|id| identifier(id, src)) {
-                    bindings.rebind(name, true);
+                    bindings.bind(name, Value::Unknown, true);
                 }
             }
-            b"variable_declaration" => assignment(stmt, src, out, &mut bindings),
-            b"function_statement" => {
-                let Some(name) = stmt.field(b"name") else {
-                    continue;
-                };
-                if let Some(id) = identifier(name, src) {
-                    bindings.rebind(id, stmt.child(b"local").is_some());
-                    continue;
-                }
-                let parts = tokens(name);
-                let [base, op, key] = parts.as_slice() else {
-                    continue;
-                };
-                if !matches!(op.ty(), b"table_dot" | b"table_colon")
-                    || key.ty() != b"identifier"
-                    || name.has_error()
-                {
-                    continue;
-                }
-                let Some(&table) = identifier(*base, src).and_then(|id| bindings.tables.get(id))
-                else {
-                    continue;
-                };
-                // The ordinary walk already emitted this declaration in source
-                // order. Keep its kind, qualified name and compound ID.
-                if let Ok(i) =
-                    out.rows[..original].binary_search_by_key(&stmt.start(), |row| row.node.start())
-                {
-                    out.rows[table].flags &= !SCOPE_ONLY;
-                    out.rows[i].flags |= MEMBER;
-                }
-            }
-            b"module_return_statement" if bindings.scopes.is_empty() => {
-                for (index, name) in returned(stmt, src).into_iter().enumerate() {
-                    if let Some(&table) = name.and_then(|id| bindings.tables.get(id)) {
-                        out.rows[table].flags &= !SCOPE_ONLY;
-                        // require receives only the first returned value.
-                        if index == 0 {
-                            out.rows[table].flags &= !LOCAL;
-                        }
-                    }
-                }
-            }
+            b"variable_declaration" => bindings.assignment(stmt, src),
+            b"function_statement" => bindings.function(stmt, src),
+            b"module_return_statement" | b"return_statement" => bindings.returned(stmt, src),
             _ => {}
         }
     }
-    if original != out.rows.len() {
+    let exports = if let Some(Value::Table(table)) = bindings.returned.filter(|_| bindings.terminal)
+    {
+        if let (Some(out), Some(row)) = (&mut bindings.out, bindings.tables[table].row) {
+            out.rows[row].flags &= !LOCAL;
+        }
+        std::mem::take(&mut bindings.tables[table].members)
+    } else {
+        Exports::default()
+    };
+    if let Some(out) = bindings.out {
+        drop_scope_only(out);
         out.rows.sort_by_key(|r| r.node.start());
     }
+    (bindings.owners, exports)
 }

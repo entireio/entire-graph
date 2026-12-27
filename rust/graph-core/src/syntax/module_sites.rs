@@ -6,8 +6,8 @@ use std::{collections::HashMap, ops::Range};
 #[derive(Debug, Default)]
 pub(crate) struct Sites {
     pub imports: Vec<Import>,
-    // The first bare result and its return site, for Lua require calls.
-    pub lua_export: Option<(String, usize)>,
+    // Full exported path to the corresponding function declaration end.
+    pub lua_exports: extra::lua::Exports,
     // Dart library directives: re-exported libraries with their show/hide
     // combinators, part files, and the library a part belongs to.
     pub exports: Vec<Import>,
@@ -95,7 +95,7 @@ pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
         ));
         return None;
     };
-    collect(unsafe { ts_tree_root_node(tree.0) }, &f.content, lang)
+    collect(unsafe { ts_tree_root_node(tree.0) }, &f.content, lang, None)
 }
 
 // Declaration names and callable arities must use the same function head.
@@ -132,7 +132,12 @@ fn code_sibling(mut node: Node, next: bool) -> Option<Node> {
     }
 }
 
-pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Sites>> {
+pub(super) fn collect(
+    root: Node,
+    src: &[u8],
+    lang: Language,
+    lua_exports: Option<extra::lua::Exports>,
+) -> Option<Box<Sites>> {
     use Language::*;
     if !supported(lang) {
         return None;
@@ -436,14 +441,6 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     );
                 }
             }
-            (Lua, b"module_return_statement") if parent.ty() == b"program" => {
-                sites.lua_export = extra::lua::returned(n, src.as_bytes())
-                    .into_iter()
-                    .next()
-                    .flatten()
-                    .and_then(|name| std::str::from_utf8(name).ok())
-                    .map(|name| (name.to_owned(), n.start()));
-            }
             (Lua, b"function_statement") if n.child(b"local").is_some() => {
                 if let Some(id) = n.child(b"identifier") {
                     sites
@@ -519,21 +516,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         lua_loaders.push(first.end() - name.len());
                         import(spec, alias);
                     }
-                } else if let Some(member) = next
-                    .and_then(|s| {
-                        if s.ty() == b"self_call_colon" {
-                            code_sibling(s, true)
-                        } else {
-                            Some(s)
-                        }
-                    })
-                    .filter(|s| s.ty() == b"identifier")
-                {
-                    call(
-                        format!("{name}.{}", text(member).trim()),
-                        first.end() - name.len()..member.end(),
-                        false,
-                    );
+                } else if let Some((path, end)) = extra::lua::call_path(n, src.as_bytes()) {
+                    call(path, first.end() - name.len()..end, false);
                 }
             }
             (Bash, b"command") => {
@@ -568,6 +552,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
         }
     }
     if lang == Lua {
+        sites.lua_exports =
+            lua_exports.unwrap_or_else(|| extra::lua::modules(root, src.as_bytes(), None).1);
         if let Some(bindings) = sites.locals.get("require") {
             // Sweep the calls in source order so expired scopes are visited
             // once. Nested initializers can start scopes out of order.

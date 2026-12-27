@@ -123,28 +123,6 @@ impl Modules<'_> {
         out
     }
 
-    // Distinguish successive bindings of the same table. A qualified function
-    // on a global table (function M.ping() ... return M) has no container.
-    fn lua_export(&self, target: usize) -> Option<(&str, &str)> {
-        let file = &self.inv.files[target];
-        let sites = file.module_sites.as_ref()?;
-        let (name, at) = sites.lua_export.as_ref()?;
-        let mut declared = false;
-        for table in &file.symbols {
-            if table.kind == "module" && &table.name == name {
-                declared = true;
-                if !table.local {
-                    return Some((name, table.id.as_str()));
-                }
-            }
-        }
-        let bound = sites
-            .locals
-            .get(name)
-            .is_some_and(|bindings| bindings.iter().any(|local| local.scope.contains(at)));
-        (!declared && !bound).then_some((name, ""))
-    }
-
     pub(in crate::edges) fn module_calls<'s>(
         &self,
         f: &File,
@@ -307,23 +285,26 @@ impl Modules<'_> {
                 "Lua" => {
                     let Some(i) = alias else { continue };
                     if let Some(target) = self.module_file(f, &i.spec) {
-                        if let Some((name, owner)) = *lua_exports
-                            .entry(target)
-                            .or_insert_with(|| self.lua_export(target))
+                        let file = &self.inv.files[target];
+                        if let Some(end) = file
+                            .module_sites
+                            .as_ref()
+                            .and_then(|s| s.lua_exports.get(rest))
                         {
-                            selected.extend(candidates.filter(|s| {
-                                s.file_path == self.path(target)
-                                    && s.container_id.as_str() == owner
-                                    && s.qualified_name.rsplit_once('.') == Some((name, rest))
-                            }));
+                            // Resolve the declaration itself. A field can export a
+                            // local function under a different name.
+                            let functions = lua_exports.entry(target).or_insert_with(|| {
+                                file.symbols
+                                    .iter()
+                                    .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
+                                    .map(|s| (s.source_end_byte, s))
+                                    .collect::<HashMap<_, _>>()
+                            });
+                            selected.extend(functions.get(end).copied());
                         }
                     }
-                    // A known import alias cannot fall back to a private
-                    // or unrelated function with the same short name.
+                    // Never fall back to an unrelated or private short name.
                     excluded = true;
-                    if selected.len() > 1 {
-                        selected.clear();
-                    }
                 }
                 "Bash" | "Dart" => {
                     let expected = if alias.is_some() { rest } else { name };
@@ -907,35 +888,12 @@ void outer() { ping(); }
         }
     }
 
-    #[test]
-    fn lua_require_selects_only_the_returned_table() {
-        let main = "local p = require('./lib')\nfunction use() p.ping() end";
-        let cases = [
-            (
-                "local Hidden = { ping = function() end }\nlocal Public = {}\nreturn Public",
-                None,
-            ),
-            (
-                "local Hidden = { ping = function() end }\nlocal Public = {}\n\
-                 function Public.ping() end\nreturn Public",
-                Some("Public.ping"),
-            ),
-            ("local Public = { ping = function() end }\nreturn (Public)", Some("Public.ping")),
-            ("local Hidden = {}\nHidden.ping = function() end\nreturn {}", None),
-            ("local Hidden = { ping = function() end }\ndo Hidden = nil end\nreturn Hidden", None),
-            ("local Hidden = { ping = function() end }\nlocal Public = {}\nreturn Public, Hidden", None),
-            ("local M = { ping = function() end }\nlocal M = {}\nreturn M", None),
-            ("function M.ping(M) end\nreturn M", Some("M.ping")),
-            ("local M = {}\ndo function M.ping() end end\nreturn M", Some("M.ping")),
-            ("local Hidden = { ping = function() end }", None),
-            ("local Public = { ping = function() end }\nreturn Public.child", None),
-            ("local Public = { ping = function() end }\nreturn choose(Public)", None),
-            ("local Public = {}\nPublic.ping = function() end\nreturn Public", Some("Public.ping")),
-        ];
+    fn assert_lua_require(member: &str, cases: &[(&str, Option<&str>)]) {
+        let main = format!("local p = require('./lib')\nfunction use() p.{member}() end");
         for full in [false, true] {
             for (client, path) in [("main.lua", "lib.lua"), ("main.luau", "lib.luau")] {
-                for (source, expected) in cases {
-                    let (_, rows) = fixture("Lua", full, &[(client, main), (path, source)]);
+                for &(source, expected) in cases {
+                    let (_, rows) = fixture("Lua", full, &[(client, &main), (path, source)]);
                     assert!(
                         rows.iter()
                             .any(|r| r.kind == "IMPORTS" && r.to_id == format!("file:{path}")),
@@ -958,6 +916,187 @@ void outer() { ping(); }
                     assert_eq!(calls, want, "{source}: {rows:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn lua_require_selects_only_the_returned_table() {
+        let cases = [
+            (
+                "local Hidden = { ping = function() end }\nlocal Public = {}\nreturn Public",
+                None,
+            ),
+            (
+                "local Hidden = { ping = function() end }\nlocal Public = {}\n\
+                 function Public.ping() end\nreturn Public",
+                Some("Public.ping"),
+            ),
+            ("local Public = { ping = function() end }\nreturn (Public)", Some("Public.ping")),
+            ("local Hidden = {}\nHidden.ping = function() end\nreturn {}", None),
+            ("local Hidden = { ping = function() end }\ndo Hidden = nil end\nreturn Hidden", None),
+            ("local Hidden = { ping = function() end }\nlocal Public = {}\nreturn Public, Hidden", None),
+            ("local M = { ping = function() end }\nlocal M = {}\nreturn M", None),
+            ("function M.ping(M) end\nreturn M", Some("M.ping")),
+            ("local M = {}\ndo function M.ping() end end\nreturn M", Some("M.ping")),
+            ("local Hidden = { ping = function() end }", None),
+            ("local Public = { ping = function() end }\nreturn Public.child", None),
+            ("local Public = { ping = function() end }\nreturn choose(Public)", None),
+            ("local Public = {}\nPublic.ping = function() end\nreturn Public", Some("Public.ping")),
+            // Direct members follow the binding that receives the write, even
+            // for globals and objects produced by a constructor call.
+            ("M = {}; function M.ping() end; return M", Some("M.ping")),
+            ("M = {}; M.ping = function() end; return M", Some("M.ping")),
+            ("local M = setmetatable({}, mt); function M.ping() end; return M", Some("M.ping")),
+            ("local Point = Object:extend(); function Point.ping() end; return Point", Some("Point.ping")),
+            ("local M = {}; function M.ping() end; return setmetatable(M, mt)", Some("M.ping")),
+            ("local M = { ping = function() end }; local M = {}; return M", None),
+            ("local M = {}; function M.ping() end; local M = {}; return M", None),
+            ("local M = {}; function M.ping() end; M = new(); return M", None),
+            ("local M = {}; function M.ping() end; local setmetatable = wrap; return setmetatable(M, mt)", None),
+            ("local M = {}; function M.ping() end; return setmetatable(M.child, mt)", None),
+            ("local A = {}; local B = {}; if flag then return A end; function B.ping() end; return B", None),
+            ("local A = {}; local B = {}; do return A end; function B.ping() end; return B", None),
+            ("local M = {}; function M.ping() end; if flag then return nil end; return M", None),
+            ("local M = {}; function M.ping() end; if flag then return M end; return M", Some("M.ping")),
+        ];
+        assert_lua_require("ping", &cases);
+    }
+
+    #[test]
+    fn lua_require_follows_explicit_function_references() {
+        let cases = [
+            (
+                "local function ping() end; local M = { ping = ping }; return M",
+                Some("ping"),
+            ),
+            (
+                "local function ping() end; return { ping = ping }",
+                Some("ping"),
+            ),
+            (
+                "local function send() end; return { ping = send }",
+                Some("send"),
+            ),
+            (
+                "local function send() end; local M = { ['ping'] = (send) }; return M",
+                Some("send"),
+            ),
+            (
+                "local function ping() end; local M = {}; M.ping = ping; return M",
+                Some("ping"),
+            ),
+            (
+                "local function ping() end; local M = { ping = other.ping }; return M",
+                None,
+            ),
+            (
+                "local function ping() end; local ping = other; return { ping = ping }",
+                None,
+            ),
+            (
+                "local function ping() end; local M = { ping = ping }; M.ping = nil; return M",
+                None,
+            ),
+            (
+                "local function ping() end; return { ping = ping, ping = false }",
+                None,
+            ),
+            ("local function ping() end; local M = setmetatable({ ping = ping }, mt); return M", Some("ping")),
+            ("local function ping() end; return setmetatable({ ping = ping }, mt)", Some("ping")),
+            ("local function send<T>(v: T): T return v end\nlocal M: any = { ping = send }\nreturn M", Some("send")),
+            ("local function ping() end; local M = { ping = ping }; M[key] = nil; return M", None),
+            ("local function ping() end; local M = { ping = ping }; if flag then M.ping = nil end; return M", None),
+        ];
+        assert_lua_require("ping", &cases);
+    }
+
+    #[test]
+    fn lua_require_matches_the_whole_export_path() {
+        let cases = [
+            ("local M = { sub = {} }; function M.sub.ping() end; function M.ping() end; return M", Some("M.sub.ping")),
+            ("local M = {}; function M.ping() end; return M", None),
+            ("local M = {}; function M.sub.ping() end; local M = {}; return M", None),
+            ("local M = {}; function M.other.ping() end; return M", None),
+            ("local M = { sub = {} }; function M.sub.ping() end; M.sub = {}; return M", None),
+            ("local M = { sub = {} }; function M.sub.ping() end; M.sub.ping = nil; return M", None),
+        ];
+        assert_lua_require("sub.ping", &cases);
+        assert_lua_require(
+            "sub:ping",
+            &[(
+                "local M = { sub = {} }; function M.sub:ping() end; return M",
+                Some("M.sub.ping"),
+            )],
+        );
+    }
+
+    #[test]
+    fn lua_explicit_exports_preserve_file_and_function_imports() {
+        let main = r#"
+local early = require('./first')
+local M = {}
+function M.run()
+    local late = require('./second')
+    early.send()
+    late.send()
+end
+return M
+"#;
+        for full in [false, true] {
+            for ext in ["lua", "luau"] {
+                let first = format!("first.{ext}");
+                let second = format!("second.{ext}");
+                let (_, rows) = fixture(
+                    "Lua",
+                    full,
+                    &[
+                        (&format!("main.{ext}"), main),
+                        (
+                            &first,
+                            "local function start() end; return { send = start }",
+                        ),
+                        (
+                            &second,
+                            "local M = {}; function M.send() end; return setmetatable(M, mt)",
+                        ),
+                    ],
+                );
+                for (path, member) in [(&first, "start"), (&second, "M.send")] {
+                    assert!(rows
+                        .iter()
+                        .any(|r| r.kind == "IMPORTS" && r.to_id == format!("file:{path}")));
+                    assert!(
+                        rows.iter().any(|r| r.kind == "CALLS"
+                            && r.from_id.ends_with(":M.run")
+                            && r.to_id == format!("local/test:Lua:{path}:function:{member}")
+                            && r.resolution == "import_resolved"),
+                        "{rows:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lua_export_references_keep_the_original_declaration() {
+        let lib = "local function send() end; local M = { ping = send }; local function send() end; return M";
+        let client = "local p = require('./lib')\nfunction use() p.ping() end";
+        for full in [false, true] {
+            let (inv, rows) = fixture("Lua", full, &[("main.lua", client), ("lib.lua", lib)]);
+            let functions: Vec<_> = inv
+                .files
+                .iter()
+                .flat_map(|file| &file.symbols)
+                .filter(|s| s.name == "send")
+                .collect();
+            assert_eq!(functions.len(), 2);
+            assert_ne!(functions[0].id, functions[1].id);
+            let calls: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":use"))
+                .map(|r| (&r.to_id, r.resolution.as_str()))
+                .collect();
+            assert_eq!(calls, [(&functions[0].id, "import_resolved")]);
         }
     }
 
