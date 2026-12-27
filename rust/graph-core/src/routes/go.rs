@@ -1845,9 +1845,12 @@ struct Resolver<'a> {
     /// Fields whose writes may give them a stripping middleware
     /// (`collect_strip_fields`).
     strip_fields: HashSet<&'a str>,
-    /// Package-level variables whose writes may give them a stripping
-    /// middleware, classified like field writes.
-    strip_pkg_vars: HashSet<&'a str>,
+    /// Package-level variables with a write that may give them a stripping
+    /// middleware, classified like field writes, with the top-level
+    /// declaration making each such write (None for an initializer).
+    strip_pkg_vars: HashMap<&'a str, Vec<Option<usize>>>,
+    /// Start of the top-level declaration being walked.
+    cur_decl: Option<usize>,
     /// Origins of names this file does not declare, one per name.
     undeclared_origins: HashMap<&'a str, OriginId>,
     /// Current nesting of `eval_may_strip`.
@@ -2198,7 +2201,15 @@ impl<'a> Resolver<'a> {
             }
             b"identifier" => {
                 let name = self.text(expr);
-                if !self.is_local_declared(name) && self.strip_pkg_vars.contains(name) {
+                // A package variable: writes made in other declarations (or
+                // its initializer) count; writes in this function are the
+                // walk's own binding state.
+                if !self.is_local_declared(name)
+                    && self
+                        .strip_pkg_vars
+                        .get(name)
+                        .is_some_and(|ws| ws.iter().any(|&d| d.is_none() || d != self.cur_decl))
+                {
                     true
                 } else if let Some(bid) = self.lookup_id(name) {
                     self.bindings[bid].strip_mw
@@ -2452,18 +2463,20 @@ impl<'a> Resolver<'a> {
         oid
     }
 
-    /// Pre-pass over every write to a field in the file (`s.f = v` or
-    /// `S{f: v}`), reading only the expression written, with no value
-    /// tracking. A write is directly stripping (a stripping literal, or an
-    /// unshadowed top-level stripping function named), directly
-    /// non-stripping (a non-stripping literal that uses no name of its
-    /// enclosing functions, an unshadowed top-level function that does not
-    /// strip, a selector into an imported package, `nil`), or unknown
-    /// (anything else: a local, a parameter, a method, a call result, …). A
-    /// field may strip when any write is directly stripping, or when any
-    /// write is unknown and the file contains stripping code (a
-    /// `StripPrefix` call on an imported package, read from the syntax
-    /// tree). Order and overwrites are not analysed.
+    /// Pre-pass over every write to a field (`s.f = v`, `S{f: v}`) and to a
+    /// package-level variable (its initializer or an unshadowed `v = …`),
+    /// reading only the expression written, with no value tracking. A write
+    /// is directly stripping (a stripping literal, an unshadowed top-level
+    /// stripping function, a `StripPrefix` call on an imported package),
+    /// directly non-stripping (a closed non-stripping literal, an unshadowed
+    /// top-level function that does not strip, a selector into or another
+    /// call into an imported package, `nil`), or unknown (anything else: a
+    /// local, a parameter, a method, a same-file call result, …). A field or
+    /// package variable may strip when a write is directly stripping, or
+    /// unknown in a file that contains stripping code (a `StripPrefix` call
+    /// on an imported package, read from the syntax tree). Order and
+    /// overwrites are not analysed; for a package variable, writes in the
+    /// function using it are left to the walk's binding state.
     fn collect_strip_fields(&mut self, root: Node) -> bool {
         enum Step {
             Node(Node),
@@ -2484,23 +2497,21 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        // One shared scope chain: each open function or literal holds the
-        // names it declared so far; `shadow` counts, per name, the open
-        // scopes declaring it, so a shadow check is constant time.
-        let mut scopes: Vec<Vec<&'a str>> = Vec::new();
-        let mut shadow: HashMap<&'a str, usize> = HashMap::new();
+        // One shared scope chain of open functions and literals, with
+        // constant-time shadow checks, and the start of the outermost
+        // declaration being walked (None at package level).
+        let mut scopes = ScopedNames::default();
+        let mut outer: Vec<usize> = Vec::new();
         let mut writes: Vec<(&'a str, Option<bool>)> = Vec::new();
-        // Writes to package-level variables, classified the same way.
-        let mut var_writes: Vec<(&'a str, Option<bool>)> = Vec::new();
+        // Writes to package-level variables, classified the same way, with
+        // the declaration that makes each (None for an initializer).
+        let mut var_writes: Vec<(&'a str, Option<bool>, Option<usize>)> = Vec::new();
         let mut stack = vec![Step::Node(root)];
         while let Some(step) = stack.pop() {
             let n = match step {
                 Step::Exit => {
-                    for name in scopes.pop().unwrap_or_default() {
-                        if let Some(c) = shadow.get_mut(name) {
-                            *c = c.saturating_sub(1);
-                        }
-                    }
+                    scopes.pop();
+                    outer.pop();
                     continue;
                 }
                 Step::Node(n) => n,
@@ -2508,35 +2519,30 @@ impl<'a> Resolver<'a> {
             if !charge(&mut self.budget, 1) {
                 return false;
             }
-            let mut declare = |scopes: &mut Vec<Vec<&'a str>>, name: &'a str| {
-                if let Some(top) = scopes.last_mut() {
-                    top.push(name);
-                    *shadow.entry(name).or_default() += 1;
-                }
-            };
             match n.ty() {
                 b"function_declaration" | b"method_declaration" | b"func_literal" => {
-                    if scopes.len() >= MAX_FN_NESTING {
+                    if outer.len() >= MAX_FN_NESTING {
                         return false;
                     }
-                    scopes.push(Vec::new());
+                    scopes.push();
+                    outer.push(n.start());
                     stack.push(Step::Exit);
                 }
                 b"parameter_declaration" | b"variadic_parameter_declaration" => {
                     for (name, _) in param_name_nodes(n, self.src) {
-                        declare(&mut scopes, name);
+                        scopes.bind(name);
                     }
                 }
                 b"var_spec" => {
                     for name in spec_names(n, self.src) {
-                        declare(&mut scopes, name);
+                        scopes.bind(name);
                     }
                 }
                 b"short_var_declaration" | b"range_clause" => {
                     for l in n.field(b"left").map(list_items).unwrap_or_default() {
                         let l = unparen(l);
                         if l.ty() == b"identifier" {
-                            declare(&mut scopes, self.text(l));
+                            scopes.bind(self.text(l));
                         }
                     }
                 }
@@ -2562,7 +2568,7 @@ impl<'a> Resolver<'a> {
             let mut field_writes: Vec<(bool, &'a str, Node)> = Vec::new();
             match n.ty() {
                 // A package-level variable's initializer.
-                b"var_spec" if scopes.is_empty() => {
+                b"var_spec" if outer.is_empty() => {
                     let names = spec_names(n, self.src);
                     let vals = n.field(b"value").map(list_items).unwrap_or_default();
                     if names.len() == vals.len() {
@@ -2584,9 +2590,7 @@ impl<'a> Resolver<'a> {
                             } else if l.ty() == b"identifier" {
                                 // An unshadowed write to a package variable.
                                 let name = self.text(l);
-                                if pkg_vars.contains(name)
-                                    && !shadow.get(name).is_some_and(|&c| c > 0)
-                                {
+                                if pkg_vars.contains(name) && !scopes.contains(name) {
                                     field_writes.push((true, name, r));
                                 }
                             }
@@ -2622,7 +2626,7 @@ impl<'a> Resolver<'a> {
             }
             for (is_var, field, val) in field_writes {
                 let v = unparen(val);
-                let shadowed = |name: &str| shadow.get(name).is_some_and(|&c| c > 0);
+                let shadowed = |name: &str| scopes.contains(name);
                 // Some(true|false): directly (non-)stripping; None: unknown.
                 let direct = match v.ty() {
                     b"func_literal" => {
@@ -2640,6 +2644,24 @@ impl<'a> Resolver<'a> {
                     }
                     b"nil" => Some(false),
                     b"identifier" if self.text(v) == "nil" => Some(false),
+                    // A call into an imported package: `StripPrefix` strips,
+                    // any other (`middleware.Timeout(…)`) does not.
+                    b"call_expression"
+                        if v.field(b"function").map(unparen).is_some_and(|f| {
+                            f.ty() == b"selector_expression"
+                                && f.field(b"operand").map(unparen).is_some_and(|o| {
+                                    o.ty() == b"identifier"
+                                        && self.imports.contains_key(self.text(o))
+                                        && !shadowed(self.text(o))
+                                })
+                        }) =>
+                    {
+                        let sel = v
+                            .field(b"function")
+                            .and_then(|f| unparen(f).field(b"field"))
+                            .map_or("", |f| self.text(f));
+                        Some(sel == "StripPrefix")
+                    }
                     // A top-level function, not shadowed where it is written.
                     b"identifier" if funcs.contains(self.text(v)) && !shadowed(self.text(v)) => {
                         let name = self.text(v);
@@ -2662,7 +2684,7 @@ impl<'a> Resolver<'a> {
                     _ => None,
                 };
                 if is_var {
-                    var_writes.push((field, direct));
+                    var_writes.push((field, direct, outer.first().copied()));
                 } else {
                     writes.push((field, direct));
                 }
@@ -2675,9 +2697,9 @@ impl<'a> Resolver<'a> {
                 self.strip_fields.insert(field);
             }
         }
-        for (var, direct) in var_writes {
+        for (var, direct, decl) in var_writes {
             if direct == Some(true) || (direct.is_none() && file_strips) {
-                self.strip_pkg_vars.insert(var);
+                self.strip_pkg_vars.entry(var).or_default().push(decl);
             }
         }
         true
@@ -3738,6 +3760,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn walk_func(&mut self, func: Node, recv_ty: &'a str, fn_name: &'a str) -> bool {
+        self.cur_decl = Some(func.start());
         self.push_scope(true);
         if let Some(recv) = func.field(b"receiver") {
             for p in recv
@@ -4747,7 +4770,8 @@ pub(super) fn go(
         declared_methods: HashSet::new(),
         pkg_var_types: HashMap::new(),
         strip_fields: HashSet::new(),
-        strip_pkg_vars: HashSet::new(),
+        strip_pkg_vars: HashMap::new(),
+        cur_decl: None,
         undeclared_origins: HashMap::new(),
         strip_depth: 0,
         param_args: HashMap::new(),

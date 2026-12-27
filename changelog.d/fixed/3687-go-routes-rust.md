@@ -48,3 +48,9 @@ middleware that does not strip.
 A struct field written from an untracked value (a local, a parameter, a call
 result, or a function literal that uses names it does not declare) in a file
 that contains stripping code gives no route where it is used as middleware.
+
+A package-level middleware variable is classified like a field, from its
+initializer and its writes in other functions; one written from a same-file
+call result in a file that contains stripping code gives no route. A method
+expression call (`S.reg(S{}, mux)`) forwards its router to that method; the
+route is placed, where it was unplaced before.

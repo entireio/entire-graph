@@ -139,7 +139,9 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
-	"method expression call forwards its router argument":                                   "kept as on main: a method expression reaches its type's method; the Go engine drops the route (main emits it unplaced, the branch places a ServeMux parameter as for any call)",
+	"package middleware variable written in init and used elsewhere":                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"package middleware variable written in a later function":                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"method expression call forwards its router argument":                                   "kept as on main, placed: main emits the route unplaced; here it is placed like any ServeMux parameter, right under intent (e); the Go engine drops it",
 	"literal using an outer local beside a nested parameter of the same name":               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"literal using an outer local before a later local of the same name":                    "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"literal using a stripping package variable stored into a field":                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -206,12 +208,13 @@ var goRouteGoEngineWant = map[string][]string{
 // goRouteKnownRecallLosses names the cases where the Go engine keeps a route
 // the Rust engine loses: a known gap, not intended, tracked by a follow-up.
 var goRouteKnownRecallLosses = map[string]string{
-	"StripPrefix called beside an untracked field write":                         "a field written from an untracked value in a file that contains stripping code gives no route",
-	"field written from a non-stripping parameter in a file with stripping code": "a field written from an untracked value in a file that contains stripping code gives no route",
-	"field overwritten with a pass-through before use":                           "a field ever assigned a stripping helper gives no route",
-	"With closure called before the write":                                       "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
-	"Use closure called before the write":                                        "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
-	"With inside a closure called before the reassignment":                       "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
+	"package middleware variable from a same-file call result beside stripping code": "a middleware written from a same-file call result in a file that contains stripping code gives no route",
+	"StripPrefix called beside an untracked field write":                             "a field written from an untracked value in a file that contains stripping code gives no route",
+	"field written from a non-stripping parameter in a file with stripping code":     "a field written from an untracked value in a file that contains stripping code gives no route",
+	"field overwritten with a pass-through before use":                               "a field ever assigned a stripping helper gives no route",
+	"With closure called before the write":                                           "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
+	"Use closure called before the write":                                            "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
+	"With inside a closure called before the reassignment":                           "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
 }
 
 // runGoRouteSnapshotCases runs every case on the selected engine and on the
@@ -4475,6 +4478,142 @@ func main() {
 }
 `,
 			want: []string{"/x -> h"},
+		},
+		{
+			name: "package middleware variable written after its use in the same function",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+var mw = pass
+func reg(r *chi.Mux) {
+	r.Use(mw)
+	mw = stripAPI
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "package middleware variable written in init and used elsewhere",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+var mw = pass
+func init() { mw = stripAPI }
+func reg(r *chi.Mux) {
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "package middleware variable written in a later function",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+var mw = pass
+func reg(r *chi.Mux) {
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+func later() { mw = stripAPI }
+`,
+		},
+		{
+			name: "local shadowing a package middleware variable elsewhere",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+var mw = pass
+func other() {
+	mw := stripAPI
+	_ = mw
+}
+func reg(r *chi.Mux) {
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "package middleware variable from an imported middleware call",
+			content: `package p
+import (
+	"net/http"
+	"time"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+var mw = middleware.Timeout(5 * time.Second)
+func reg(r *chi.Mux) {
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "field from an imported middleware call beside stripping code",
+			content: `package p
+import (
+	"net/http"
+	"time"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) init() { s.strip = middleware.Timeout(5 * time.Second) }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "package middleware variable from a same-file call result beside stripping code",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func newMW() func(http.Handler) http.Handler { return pass }
+var mw = newMW()
+func reg(r *chi.Mux) {
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+`,
 		},
 	}, nil)
 }
