@@ -163,31 +163,129 @@ fn root_framework_for_type(raw_type: &str) -> Option<&'static str> {
     }
 }
 
-fn constructor_framework(raw_rhs: &str) -> Option<&'static str> {
-    let rhs = strip_outer_parens(raw_rhs.trim());
-    let rhs = rhs.strip_prefix('&').map(str::trim).unwrap_or(rhs);
-    if rhs.starts_with("http.NewServeMux(") || rhs.starts_with("http.ServeMux{") {
-        return Some("http");
+fn constructor_framework_node(node: Node, src: &str) -> Option<&'static str> {
+    let mut cur = node;
+    while cur.ty() == b"parenthesized_expression" {
+        cur = cur.children().into_iter().next()?;
     }
-    if rhs.starts_with("chi.NewRouter(") || rhs.starts_with("chi.NewMux(") {
-        return Some("chi");
+    if cur.ty() == b"unary_expression" {
+        let op = src
+            .get(cur.start()..cur.field(b"operand")?.start())
+            .map(str::trim)?;
+        if op == "&" {
+            cur = cur.field(b"operand")?;
+            while cur.ty() == b"parenthesized_expression" {
+                cur = cur.children().into_iter().next()?;
+            }
+        } else {
+            return None;
+        }
     }
-    if rhs.starts_with("gin.New(") || rhs.starts_with("gin.Default(") {
-        return Some("gin");
+    match cur.ty() {
+        b"call_expression" => {
+            let fun = node_text(src, cur.field(b"function")?).trim();
+            match fun {
+                "http.NewServeMux" => Some("http"),
+                "chi.NewRouter" | "chi.NewMux" => Some("chi"),
+                "gin.New" | "gin.Default" => Some("gin"),
+                "echo.New" => Some("echo"),
+                "fiber.New" => Some("fiber"),
+                "mux.NewRouter" => Some("mux"),
+                "httprouter.New" => Some("httprouter"),
+                _ => None,
+            }
+        }
+        b"composite_literal" => {
+            let ty = node_text(src, cur.field(b"type")?).trim();
+            (ty == "http.ServeMux").then_some("http")
+        }
+        _ => None,
     }
-    if rhs.starts_with("echo.New(") {
-        return Some("echo");
+}
+
+/// Check if an AST `call_expression` node is a `.Group(arg)` call, returning `(receiver, arg_node)`.
+fn split_group_call_node(node: Node) -> Option<(Node, Node)> {
+    let mut cur = node;
+    while cur.ty() == b"parenthesized_expression" {
+        cur = cur.children().into_iter().next()?;
     }
-    if rhs.starts_with("fiber.New(") {
-        return Some("fiber");
+    if cur.ty() != b"call_expression" {
+        return None;
     }
-    if rhs.starts_with("mux.NewRouter(") {
-        return Some("mux");
+    let fun = cur.field(b"function")?;
+    if fun.ty() != b"selector_expression" {
+        return None;
     }
-    if rhs.starts_with("httprouter.New(") {
-        return Some("httprouter");
+    let field = fun.field(b"field")?;
+    // `src` check done by caller via node_text on field
+    let _ = field;
+    let recv = fun.field(b"operand")?;
+    let first_arg = call_args(cur).into_iter().next()?;
+    Some((recv, first_arg))
+}
+
+fn is_group_call_node(node: Node, src: &str) -> Option<(Node, Node)> {
+    let (recv, arg) = split_group_call_node(node)?;
+    let mut cur = node;
+    while cur.ty() == b"parenthesized_expression" {
+        cur = cur.children().into_iter().next()?;
     }
-    None
+    let field = cur.field(b"function")?.field(b"field")?;
+    (node_text(src, field) == "Group").then_some((recv, arg))
+}
+
+/// Classify a Go `interface_type` node as clearly non-router when it declares
+/// methods and none look like router registration/grouping methods.
+fn interface_looks_non_router(iface: Node, src: &str) -> bool {
+    let mut saw_method = false;
+    let mut stack = vec![iface];
+    while let Some(n) = stack.pop() {
+        if n.ty() == b"method_elem" {
+            saw_method = true;
+            let text = node_text(src, n);
+            let name = n.field(b"name").map(|m| node_text(src, m)).unwrap_or("");
+            if matches!(
+                name,
+                "Group" | "Route" | "Mount" | "HandleFunc" | "Handle" | "MethodFunc" | "Method"
+            ) {
+                return false;
+            }
+            if matches!(
+                name,
+                "GET"
+                    | "POST"
+                    | "PUT"
+                    | "PATCH"
+                    | "DELETE"
+                    | "HEAD"
+                    | "OPTIONS"
+                    | "CONNECT"
+                    | "TRACE"
+                    | "Get"
+                    | "Post"
+                    | "Put"
+                    | "Patch"
+                    | "Delete"
+                    | "Head"
+                    | "Options"
+                    | "Connect"
+                    | "Trace"
+                    | "Any"
+                    | "All"
+            ) {
+                let is_handler_sig = text.contains("Handler")
+                    || text.contains("func(")
+                    || text.contains("Context")
+                    || text.contains("Ctx");
+                if is_handler_sig {
+                    return false;
+                }
+            }
+            continue;
+        }
+        stack.extend(n.children());
+    }
+    saw_method
 }
 
 fn is_mountable_framework(fw: &str) -> bool {
@@ -240,10 +338,7 @@ fn strip_outer_parens(mut s: &str) -> &str {
 
 fn type_base_name(raw_type: &str) -> Option<&str> {
     let t = raw_type.trim().trim_start_matches('*').trim();
-    if t.is_empty() || t.contains('.') {
-        return None;
-    }
-    if t.chars().all(|c| unicode_ident::is_xid_continue(c)) {
+    if is_bare_ident(t) {
         Some(t)
     } else {
         None
@@ -568,10 +663,10 @@ struct PackageFacts<'a> {
     methods_by_type: HashMap<(&'a str, &'a str), Vec<(usize, &'a Symbol)>>,
     methods_by_name: HashMap<&'a str, Vec<(usize, &'a Symbol)>>,
     other_by_name: HashMap<&'a str, Vec<(usize, &'a Symbol)>>,
-    /// Package-level local type declarations (for recognizing `type Router interface`).
-    local_types: HashSet<&'a str>,
     /// Package-level struct type names (excluded from the local-type router param heuristic).
     local_structs: HashSet<&'a str>,
+    /// Package-level interfaces whose methods do not resemble routers (e.g. HTTP client interfaces).
+    non_router_interfaces: HashSet<&'a str>,
     /// Package-level string constants and unwritten string vars.
     pkg_consts: HashMap<String, String>,
     /// All package-level const names (including non-string consts and dupes).
@@ -590,8 +685,8 @@ struct PackageFacts<'a> {
     pkg_var_types: HashMap<String, String>,
     /// Function/method return struct type names (e.g. `NewServer -> Server`).
     fn_return_types: HashMap<FnKey, String>,
-    /// Package-level `http.StripPrefix` helper functions.
-    strip_helpers: HashSet<FnKey>,
+    /// Package-level `http.StripPrefix` helper functions mapped to their `http.Handler` parameter indices.
+    strip_helpers: HashMap<FnKey, Vec<usize>>,
     /// Function parameter names holding `*http.ServeMux` or mountable root routers.
     served: HashSet<BindingKey>,
     hidden: HashSet<BindingKey>,
@@ -613,6 +708,9 @@ struct FactoryRoute {
     rel_path: String,
     verb: Option<String>,
     handler_expr: String,
+    /// Pre-resolved `(parsed_idx, symbol_idx)` captured while the factory's lexical
+    /// scope and method receiver were live in Pass 3.
+    resolved_handler: Option<(usize, usize)>,
     evidence_kind: &'static str,
     reg_line: usize,
     reg_fn_id: String,
@@ -647,7 +745,7 @@ struct Scope<'a> {
     consts: HashMap<&'a str, Option<String>>,
     locals: HashSet<&'a str>,
     routers: HashMap<&'a str, LocalRouter>,
-    var_types: HashMap<&'a str, &'a str>,
+    var_types: HashMap<&'a str, String>,
     clients: HashSet<&'a str>,
     factory_locals: HashMap<&'a str, (FnKey, usize)>,
     /// Vars declared as `func` values or package-level funcs (not local value vars).
@@ -721,7 +819,7 @@ impl<'a> ScopeStack<'a> {
     fn lookup_type(&self, name: &str, pkg: &PackageFacts<'a>) -> Option<String> {
         for s in self.scopes.iter().rev() {
             if let Some(t) = s.var_types.get(name) {
-                return Some((*t).to_owned());
+                return Some(t.clone());
             }
             if s.locals.contains(name) {
                 return None;
@@ -767,6 +865,26 @@ impl<'a> ScopeStack<'a> {
             }
         }
         pkg.pkg_clients.contains(name)
+    }
+    /// Invalidate an outer binding on `=` reassignment so exiting an inner block
+    /// never resurrects a stale router or factory alias.
+    fn invalidate_outer(&mut self, name: &'a str) -> bool {
+        let len = self.scopes.len();
+        if len <= 1 || self.scopes[len - 1].locals.contains(name) {
+            return false;
+        }
+        for idx in (0..len - 1).rev() {
+            let s = &mut self.scopes[idx];
+            if s.routers.contains_key(name)
+                || s.factory_locals.contains_key(name)
+                || s.locals.contains(name)
+            {
+                s.routers.insert(name, LocalRouter::Unknown);
+                s.factory_locals.remove(name);
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -861,14 +979,21 @@ impl<'a> PackageFacts<'a> {
         None
     }
 
-    fn resolve_handler_in_file(
+    fn resolve_handler_idx(
         &self,
+        parsed: &[ParsedFile<'a>],
         file_idx: usize,
         imports: &HashSet<&str>,
+        scopes: &ScopeStack<'a>,
         h: &str,
-    ) -> Option<&'a Symbol> {
-        let empty = ScopeStack::new();
-        self.resolve_handler(file_idx, imports, &empty, h)
+    ) -> Option<(usize, usize)> {
+        let sym = self.resolve_handler(file_idx, imports, scopes, h)?;
+        for (pidx, pf) in parsed.iter().enumerate() {
+            if let Some(sidx) = pf.file.symbols.iter().position(|s| s.id == sym.id) {
+                return Some((pidx, sidx));
+            }
+        }
+        None
     }
 
     fn resolve_factory_key(
@@ -1006,6 +1131,53 @@ fn enclosing_symbol<'a>(file: &'a File, line: usize) -> Option<&'a Symbol> {
         .min_by_key(|s| s.end_line - s.start_line)
 }
 
+/// Return the parameter indices of a Go function/method whose type is `http.Handler`.
+fn handler_param_indices(decl: Node, src: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let Some(params) = decl.field(b"parameters") else {
+        return out;
+    };
+    let mut slot = 0;
+    for p in params
+        .children()
+        .into_iter()
+        .filter(|n| n.ty() == b"parameter_declaration")
+    {
+        let (names, ty) = param_names_and_type(p, src);
+        if ty.is_some_and(|t| t.trim() == "http.Handler") {
+            for i in 0..names.len().max(1) {
+                out.push(slot + i);
+            }
+        }
+        slot += names.len().max(1);
+    }
+    out
+}
+
+fn fact_is_shadowed(scopes: &[HashSet<&str>], name: &str) -> bool {
+    scopes.iter().rev().any(|s| s.contains(name))
+}
+
+fn is_safe_pkg_router_call(fun_text: &str) -> bool {
+    if matches!(
+        fun_text,
+        "http.ListenAndServe"
+            | "http.ListenAndServeTLS"
+            | "http.Serve"
+            | "httptest.NewServer"
+            | "httptest.NewTLSServer"
+            | "httptest.NewUnstartedServer"
+    ) {
+        return true;
+    }
+    if let Some((_, m)) = fun_text.rsplit_once('.') {
+        if matches!(m, "Run" | "Start" | "Listen" | "ServeHTTP") {
+            return true;
+        }
+    }
+    false
+}
+
 /// Collect package-level declarations, field router rules, package router vars,
 /// placements, strip helpers, and returned-router factory stubs across all
 /// non-malformed files in the package.
@@ -1015,8 +1187,8 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
         methods_by_type: HashMap::new(),
         methods_by_name: HashMap::new(),
         other_by_name: HashMap::new(),
-        local_types: HashSet::new(),
         local_structs: HashSet::new(),
+        non_router_interfaces: HashSet::new(),
         pkg_consts: HashMap::new(),
         pkg_const_names: HashSet::new(),
         router_fields: HashMap::new(),
@@ -1026,7 +1198,7 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
         pkg_clients: HashSet::new(),
         pkg_var_types: HashMap::new(),
         fn_return_types: HashMap::new(),
-        strip_helpers: HashSet::new(),
+        strip_helpers: HashMap::new(),
         served: HashSet::new(),
         hidden: HashSet::new(),
         mounts: HashMap::new(),
@@ -1108,34 +1280,37 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
                             continue;
                         }
                         if let Some(name) = spec.field(b"name").map(|n| node_text(src, n)) {
-                            facts.local_types.insert(name);
-                            if let Some(ty) =
-                                spec.field(b"type").filter(|t| t.ty() == b"struct_type")
-                            {
-                                facts.local_structs.insert(name);
-                                if let Some(flist) = ty
-                                    .children()
-                                    .into_iter()
-                                    .find(|c| c.ty() == b"field_declaration_list")
+                            if let Some(ty) = spec.field(b"type") {
+                                if ty.ty() == b"interface_type"
+                                    && interface_looks_non_router(ty, src)
                                 {
-                                    for fd in flist.children() {
-                                        if fd.ty() != b"field_declaration" {
-                                            continue;
-                                        }
-                                        let Some(ftype) = fd.field(b"type") else {
-                                            continue;
-                                        };
-                                        let fw = root_framework_for_type(node_text(src, ftype));
-                                        for child in fd.children() {
-                                            if child.ty() == b"field_identifier"
-                                                && child.start() < ftype.start()
-                                            {
-                                                let fname = node_text(src, child).to_owned();
-                                                field_candidates.push((
-                                                    Some(name.to_owned()),
-                                                    fname,
-                                                    fw,
-                                                ));
+                                    facts.non_router_interfaces.insert(name);
+                                } else if ty.ty() == b"struct_type" {
+                                    facts.local_structs.insert(name);
+                                    if let Some(flist) = ty
+                                        .children()
+                                        .into_iter()
+                                        .find(|c| c.ty() == b"field_declaration_list")
+                                    {
+                                        for fd in flist.children() {
+                                            if fd.ty() != b"field_declaration" {
+                                                continue;
+                                            }
+                                            let Some(ftype) = fd.field(b"type") else {
+                                                continue;
+                                            };
+                                            let fw = root_framework_for_type(node_text(src, ftype));
+                                            for child in fd.children() {
+                                                if child.ty() == b"field_identifier"
+                                                    && child.start() < ftype.start()
+                                                {
+                                                    let fname = node_text(src, child).to_owned();
+                                                    field_candidates.push((
+                                                        Some(name.to_owned()),
+                                                        fname,
+                                                        fw,
+                                                    ));
+                                                }
                                             }
                                         }
                                     }
@@ -1171,12 +1346,11 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
                             if let Some(t) = declared_type {
                                 if t.trim_start_matches('*').trim() == "http.Client" {
                                     facts.pkg_clients.insert(name.to_owned());
-                                } else if let Some(fw) = root_framework_for_type(t) {
+                                } else if root_framework_for_type(t).is_some() {
                                     if values.get(i).is_none() {
                                         // Uninitialized package router var (e.g. `var r *gin.Engine`)
                                         *pkg_router_seen.entry(name.to_owned()).or_insert(0) += 1;
                                         facts.pkg_routers.insert(name.to_owned(), None);
-                                        let _ = fw;
                                     }
                                 } else if let Some(base) = type_base_name(t) {
                                     facts.pkg_var_types.insert(name.to_owned(), base.to_owned());
@@ -1191,8 +1365,9 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
                                     .unwrap_or(rhs_clean);
                                 if rhs_no_amp.starts_with("http.Client{") {
                                     facts.pkg_clients.insert(name.to_owned());
-                                } else if constructor_framework(rhs).is_some()
-                                    || (rhs.contains(".Group(") || rhs.contains(".PathPrefix("))
+                                } else if constructor_framework_node(*val, src).is_some()
+                                    || is_group_call_node(*val, src).is_some()
+                                    || rhs.contains(".PathPrefix(")
                                 {
                                     *pkg_router_seen.entry(name.to_owned()).or_insert(0) += 1;
                                     pkg_router_raw.push((name.to_owned(), rhs.to_owned()));
@@ -1253,14 +1428,14 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
                             }
                         }
                         if let Some(body) = decl.field(b"body") {
-                            // Detect same-package `http.StripPrefix` helper functions:
-                            // `func strip(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }`
-                            if body_contains_strip_prefix(body, src)
-                                && decl
-                                    .field(b"parameters")
-                                    .is_some_and(|p| node_text(src, p).contains("http.Handler"))
-                            {
-                                facts.strip_helpers.insert(key);
+                            // Detect same-package `http.StripPrefix` helper functions and record
+                            // the exact `http.Handler` parameter indices (supporting multi-arg
+                            // helpers like `func strip(prefix string, h http.Handler)`).
+                            if body_contains_strip_prefix(body, src) {
+                                let handler_indices = handler_param_indices(decl, src);
+                                if !handler_indices.is_empty() {
+                                    facts.strip_helpers.insert(key, handler_indices);
+                                }
                             }
                         }
                     }
@@ -1327,7 +1502,7 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
                 } else {
                     FnKey::method(recv_ty, name)
                 };
-                if facts.strip_helpers.contains(&key) {
+                if facts.strip_helpers.contains_key(&key) {
                     continue;
                 }
                 let Some(body) = decl.field(b"body") else {
@@ -1338,9 +1513,12 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
                     if n.ty() == b"call_expression" {
                         if let Some(fun) = n.field(b"function") {
                             let cname = node_text(src, fun).trim();
-                            if facts.strip_helpers.contains(&FnKey::func(cname)) {
-                                facts.strip_helpers.insert(key.clone());
-                                changed = true;
+                            if facts.strip_helpers.contains_key(&FnKey::func(cname)) {
+                                let handler_indices = handler_param_indices(decl, src);
+                                if !handler_indices.is_empty() {
+                                    facts.strip_helpers.insert(key.clone(), handler_indices);
+                                    changed = true;
+                                }
                                 break;
                             }
                         }
@@ -1403,10 +1581,15 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
             let Some(body) = decl.field(b"body") else {
                 continue;
             };
-            // Collect local shadow names inside this function for accurate package-var write detection.
-            let mut fn_locals: HashSet<&str> = HashSet::new();
+            let pkg_router_names: HashSet<String> = pkg_router_raw
+                .iter()
+                .map(|(n, _)| n.clone())
+                .chain(facts.pkg_routers.keys().cloned())
+                .collect();
+            let mut fact_scopes: Vec<HashSet<&str>> = vec![HashSet::new()];
+            let mut strip_mw_scopes: Vec<HashSet<&str>> = vec![HashSet::new()];
             if let (Some(rname), _) = method_receiver_info(decl, src) {
-                fn_locals.insert(rname);
+                fact_scopes[0].insert(rname);
             }
             if let Some(params) = decl.field(b"parameters") {
                 for p in params
@@ -1415,234 +1598,451 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
                     .filter(|n| n.ty() == b"parameter_declaration")
                 {
                     for pname in param_names_and_type(p, src).0 {
-                        fn_locals.insert(pname);
+                        fact_scopes[0].insert(pname);
                     }
                 }
             }
-            let mut stack = vec![body];
-            while let Some(n) = stack.pop() {
-                match n.ty() {
-                    b"short_var_declaration" => {
-                        if let Some(left) = n.field(b"left") {
-                            for lhs in expr_list_children(left) {
-                                if lhs.ty() == b"identifier" {
-                                    fn_locals.insert(node_text(src, lhs));
-                                }
-                            }
+            enum FactStep {
+                Enter(Node),
+                AfterDecl(Node),
+                ExitScope,
+            }
+            let mut stack = vec![FactStep::Enter(body)];
+            while let Some(step) = stack.pop() {
+                match step {
+                    FactStep::ExitScope => {
+                        if fact_scopes.len() > 1 {
+                            fact_scopes.pop();
+                            strip_mw_scopes.pop();
                         }
                     }
-                    b"var_spec" | b"const_spec" => {
-                        for name in spec_names_and_values(n, src).0 {
-                            fn_locals.insert(name);
-                        }
-                    }
-                    b"assignment_statement" => {
-                        if let Some(left) = n.field(b"left") {
-                            let rhs_nodes = n
-                                .field(b"right")
-                                .map(expr_list_children)
-                                .unwrap_or_default();
-                            for (i, lhs) in expr_list_children(left).into_iter().enumerate() {
-                                if lhs.ty() == b"identifier" {
-                                    let id = node_text(src, lhs);
-                                    if !fn_locals.contains(id) && var_names.contains(id) {
-                                        var_written.insert(id.to_owned());
-                                    }
-                                } else if lhs.ty() == b"selector_expression" {
-                                    if let Some(field) = lhs.field(b"field") {
-                                        let fname = node_text(src, field).to_owned();
-                                        if let Some(rhs) = rhs_nodes.get(i) {
-                                            let rhs_text = node_text(src, *rhs).trim();
-                                            if let Some(fw) = constructor_framework(rhs_text) {
-                                                field_candidates.push((None, fname, Some(fw)));
-                                            } else if rhs_text.contains(".Group(")
-                                                || rhs_text.contains(".Subrouter(")
-                                                || rhs_text.contains(".PathPrefix(")
-                                                || rhs_text.contains(".Route(")
-                                            {
-                                                facts.excluded_fields.insert(fname);
+                    FactStep::AfterDecl(n) => match n.ty() {
+                        b"short_var_declaration" => {
+                            if let Some(left) = n.field(b"left") {
+                                let rhs_nodes = n
+                                    .field(b"right")
+                                    .map(expr_list_children)
+                                    .unwrap_or_default();
+                                for (i, lhs) in expr_list_children(left).into_iter().enumerate() {
+                                    if lhs.ty() == b"identifier" {
+                                        let name = node_text(src, lhs);
+                                        if let Some(cur) = fact_scopes.last_mut() {
+                                            cur.insert(name);
+                                        }
+                                        if let Some(cur_mw) = strip_mw_scopes.last_mut() {
+                                            if rhs_nodes.get(i).is_some_and(|r| {
+                                                r.ty() == b"func_literal"
+                                                    && body_contains_strip_prefix(*r, src)
+                                            }) {
+                                                cur_mw.insert(name);
+                                            } else {
+                                                cur_mw.remove(name);
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    b"inc_dec_statement" => {
-                        for child in n.children() {
-                            if child.ty() == b"identifier" {
-                                let id = node_text(src, child);
-                                if !fn_locals.contains(id) && var_names.contains(id) {
-                                    var_written.insert(id.to_owned());
+                        b"var_spec" | b"const_spec" => {
+                            let (names, values) = spec_names_and_values(n, src);
+                            for (i, name) in names.into_iter().enumerate() {
+                                if let Some(cur) = fact_scopes.last_mut() {
+                                    cur.insert(name);
                                 }
-                            }
-                        }
-                    }
-                    b"unary_expression" => {
-                        let op = n
-                            .field(b"operator")
-                            .map(|o| node_text(src, o))
-                            .unwrap_or("");
-                        if op == "&" {
-                            if let Some(operand) = n.field(b"operand") {
-                                if operand.ty() == b"identifier" {
-                                    let id = node_text(src, operand);
-                                    if !fn_locals.contains(id) && var_names.contains(id) {
-                                        var_written.insert(id.to_owned());
+                                if let Some(cur_mw) = strip_mw_scopes.last_mut() {
+                                    if n.ty() == b"var_spec"
+                                        && values.get(i).is_some_and(|r| {
+                                            r.ty() == b"func_literal"
+                                                && body_contains_strip_prefix(*r, src)
+                                        })
+                                    {
+                                        cur_mw.insert(name);
+                                    } else {
+                                        cur_mw.remove(name);
                                     }
                                 }
                             }
                         }
-                    }
-                    b"range_clause" => {
-                        // `for v = range ...` writes to an existing package var (not `:=`).
-                        let op = src
-                            .get(
-                                n.field(b"left").map_or(n.start(), |l| l.end())
-                                    ..n.field(b"right").map_or(n.end(), |r| r.start()),
-                            )
-                            .unwrap_or("");
-                        if !op.contains(":=") {
+                        b"range_clause" | b"receive_statement" => {
+                            let op = src
+                                .get(
+                                    n.field(b"left").map_or(n.start(), |l| l.end())
+                                        ..n.field(b"right").map_or(n.end(), |r| r.start()),
+                                )
+                                .unwrap_or("");
                             if let Some(left) = n.field(b"left") {
-                                for lhs in expr_list_children(left) {
+                                if op.contains(":=") {
+                                    for lhs in expr_list_children(left) {
+                                        if lhs.ty() == b"identifier" {
+                                            if let Some(cur) = fact_scopes.last_mut() {
+                                                cur.insert(node_text(src, lhs));
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    for lhs in expr_list_children(left) {
+                                        if lhs.ty() == b"identifier" {
+                                            let id = node_text(src, lhs);
+                                            if !fact_is_shadowed(&fact_scopes, id)
+                                                && var_names.contains(id)
+                                            {
+                                                var_written.insert(id.to_owned());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        b"type_switch_statement" => {
+                            if let Some(alias) = n.field(b"alias") {
+                                for lhs in expr_list_children(alias) {
                                     if lhs.ty() == b"identifier" {
-                                        let id = node_text(src, lhs);
-                                        if !fn_locals.contains(id) && var_names.contains(id) {
+                                        if let Some(cur) = fact_scopes.last_mut() {
+                                            cur.insert(node_text(src, lhs));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    },
+                    FactStep::Enter(n) => {
+                        let enters_scope = matches!(
+                            n.ty(),
+                            b"block"
+                                | b"if_statement"
+                                | b"for_statement"
+                                | b"expression_switch_statement"
+                                | b"type_switch_statement"
+                                | b"select_statement"
+                                | b"communication_case"
+                                | b"expression_case"
+                                | b"default_case"
+                                | b"func_literal"
+                        );
+                        if enters_scope {
+                            fact_scopes.push(HashSet::new());
+                            strip_mw_scopes.push(HashSet::new());
+                            stack.push(FactStep::ExitScope);
+                        }
+                        if n.ty() == b"parameter_declaration" {
+                            for pname in param_names_and_type(n, src).0 {
+                                if let Some(cur) = fact_scopes.last_mut() {
+                                    cur.insert(pname);
+                                }
+                            }
+                        }
+                        match n.ty() {
+                            b"assignment_statement" => {
+                                if let Some(left) = n.field(b"left") {
+                                    let rhs_nodes = n
+                                        .field(b"right")
+                                        .map(expr_list_children)
+                                        .unwrap_or_default();
+                                    for (i, lhs) in expr_list_children(left).into_iter().enumerate()
+                                    {
+                                        if lhs.ty() == b"identifier" {
+                                            let id = node_text(src, lhs);
+                                            if !fact_is_shadowed(&fact_scopes, id)
+                                                && var_names.contains(id)
+                                            {
+                                                var_written.insert(id.to_owned());
+                                            }
+                                            // Track reassignment of middleware closures.
+                                            let is_strip = rhs_nodes.get(i).is_some_and(|r| {
+                                                r.ty() == b"func_literal"
+                                                    && body_contains_strip_prefix(*r, src)
+                                            });
+                                            for scope_mw in strip_mw_scopes.iter_mut().rev() {
+                                                if scope_mw.contains(id) {
+                                                    if !is_strip {
+                                                        scope_mw.remove(id);
+                                                    }
+                                                    break;
+                                                }
+                                            }
+                                            if is_strip {
+                                                if let Some(cur_mw) = strip_mw_scopes.last_mut() {
+                                                    cur_mw.insert(id);
+                                                }
+                                            }
+                                        } else if lhs.ty() == b"selector_expression" {
+                                            if let Some(field) = lhs.field(b"field") {
+                                                let fname = node_text(src, field).to_owned();
+                                                if let Some(rhs) = rhs_nodes.get(i) {
+                                                    let rhs_text = node_text(src, *rhs).trim();
+                                                    if let Some(fw) =
+                                                        constructor_framework_node(*rhs, src)
+                                                    {
+                                                        field_candidates.push((
+                                                            None,
+                                                            fname,
+                                                            Some(fw),
+                                                        ));
+                                                    } else if is_group_call_node(*rhs, src)
+                                                        .is_some()
+                                                        || rhs_text.contains(".Subrouter(")
+                                                        || rhs_text.contains(".PathPrefix(")
+                                                        || rhs_text.contains(".Route(")
+                                                    {
+                                                        facts.excluded_fields.insert(fname);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            b"inc_dec_statement" => {
+                                for child in n.children() {
+                                    if child.ty() == b"identifier" {
+                                        let id = node_text(src, child);
+                                        if !fact_is_shadowed(&fact_scopes, id)
+                                            && var_names.contains(id)
+                                        {
                                             var_written.insert(id.to_owned());
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-                    b"call_expression" => {
-                        if let Some(fun) = n.field(b"function") {
-                            let fun_text = node_text(src, fun).trim();
-                            let args = call_args(n);
-                            if fun_text == "http.StripPrefix" {
-                                if let Some(&target) = args.last() {
-                                    mark_hidden_target(target, src, &fkey, &mut facts, &fn_locals);
-                                }
-                            } else if facts.strip_helpers.contains(&FnKey::func(fun_text)) {
-                                if let Some(&target) = args.first() {
-                                    mark_hidden_target(target, src, &fkey, &mut facts, &fn_locals);
-                                }
-                            } else if matches!(
-                                fun_text,
-                                "http.ListenAndServe"
-                                    | "http.ListenAndServeTLS"
-                                    | "http.Serve"
-                                    | "httptest.NewServer"
-                                    | "httptest.NewTLSServer"
-                                    | "httptest.NewUnstartedServer"
-                            ) {
-                                if let Some(&target) = args.last() {
-                                    let ttext = node_text(src, target).trim();
-                                    if is_bare_ident(ttext) {
-                                        facts.served.insert((fkey.clone(), ttext.to_owned()));
-                                        if !fn_locals.contains(ttext) && var_names.contains(ttext) {
-                                            facts.served_pkg_routers.insert(ttext.to_owned());
-                                        }
-                                    }
-                                }
-                            } else if let Some(parent) = fun_text.strip_suffix(".Use") {
-                                if args.iter().any(|a| {
-                                    (a.ty() == b"func_literal"
-                                        && body_contains_strip_prefix(*a, src))
-                                        || (a.ty() == b"identifier"
-                                            && facts
-                                                .strip_helpers
-                                                .contains(&FnKey::func(node_text(src, *a))))
-                                }) {
-                                    if let Some((_, field)) = parent.rsplit_once('.') {
-                                        facts.excluded_fields.insert(field.to_owned());
-                                    } else if is_bare_ident(parent) {
-                                        facts.hidden.insert((fkey.clone(), parent.to_owned()));
-                                        if !fn_locals.contains(parent) && var_names.contains(parent)
-                                        {
-                                            facts.hidden_pkg_routers.insert(parent.to_owned());
-                                        }
-                                    }
-                                }
-                            } else if let Some(parent) =
-                                fun_text.strip_suffix(".Mount").filter(|_| args.len() == 2)
-                            {
-                                let target = args[1];
-                                if target.ty() == b"identifier" {
-                                    let tname = node_text(src, target);
-                                    let key = (fkey.clone(), tname.to_owned());
-                                    if let Some(prefix) = eval_go_string_node(
-                                        args[0],
-                                        src,
-                                        &|id| facts.pkg_consts.get(id).cloned(),
-                                        0,
+                            b"unary_expression" => {
+                                let op = src
+                                    .get(
+                                        n.start()
+                                            ..n.field(b"operand").map_or(n.start(), |o| o.start()),
                                     )
-                                    .filter(|p| p.starts_with('/'))
-                                    {
-                                        let mount = ((fkey.clone(), parent.to_owned()), prefix);
-                                        if facts
-                                            .mounts
-                                            .insert(key.clone(), mount.clone())
-                                            .is_some_and(|prev| prev != mount)
-                                        {
-                                            facts.hidden.insert(key);
-                                        }
-                                    } else {
-                                        facts.hidden.insert(key);
-                                    }
-                                } else if target.ty() == b"selector_expression" {
-                                    // Mounting a struct field (e.g. `r.Mount("/sub", s.sub)`) excludes it.
-                                    if let Some(field) = target.field(b"field") {
-                                        facts
-                                            .excluded_fields
-                                            .insert(node_text(src, field).to_owned());
-                                    }
-                                } else {
-                                    // Hide wrapped/transformed routers (`wrap(api)`, `api.With(auth)`).
-                                    hide_wrapped_target(target, src, &fkey, &mut facts.hidden);
-                                }
-                            } else if let Some((_, m)) = fun_text.rsplit_once('.') {
-                                if matches!(m, "Run" | "Start" | "Listen") {
-                                    if let Some(recv) = fun_text.rsplit_once('.').map(|(r, _)| r) {
-                                        if is_bare_ident(recv) {
-                                            facts.served.insert((fkey.clone(), recv.to_owned()));
-                                            if !fn_locals.contains(recv) && var_names.contains(recv)
+                                    .map(str::trim)
+                                    .unwrap_or("");
+                                if op == "&" {
+                                    if let Some(operand) = n.field(b"operand") {
+                                        if operand.ty() == b"identifier" {
+                                            let id = node_text(src, operand);
+                                            if !fact_is_shadowed(&fact_scopes, id)
+                                                && var_names.contains(id)
                                             {
-                                                facts.served_pkg_routers.insert(recv.to_owned());
+                                                var_written.insert(id.to_owned());
                                             }
                                         }
                                     }
                                 }
                             }
-                            if !parameters.is_empty() {
-                                let callee_key = FnKey::func(fun_text);
-                                for (i, arg) in args.into_iter().enumerate() {
-                                    let Some(param) = parameters.get(&(callee_key.clone(), i))
-                                    else {
-                                        continue;
-                                    };
-                                    let dest = (callee_key.clone(), param.clone());
-                                    let atext = node_text(src, arg).trim();
-                                    if arg.ty() != b"identifier" {
-                                        // Passing a Group/wrapped router to a parameter hides it.
-                                        facts.hidden.insert(dest);
-                                    } else {
-                                        let from = (fkey.clone(), atext.to_owned());
-                                        if param_sources
-                                            .insert(dest.clone(), from.clone())
-                                            .is_some_and(|prev| prev != from)
-                                        {
-                                            facts.hidden.insert(dest.clone());
+                            b"call_expression" => {
+                                if let Some(fun) = n.field(b"function") {
+                                    let fun_text = node_text(src, fun).trim();
+                                    let args = call_args(n);
+                                    if fun_text == "http.StripPrefix" {
+                                        if let Some(&target) = args.last() {
+                                            mark_hidden_target_scoped(
+                                                target,
+                                                src,
+                                                &fkey,
+                                                &mut facts,
+                                                &fact_scopes,
+                                            );
                                         }
-                                        forwarded.entry(from).or_default().push(dest);
+                                    } else if let Some(handler_indices) =
+                                        facts.strip_helpers.get(&FnKey::func(fun_text)).cloned()
+                                    {
+                                        for hidx in handler_indices {
+                                            if let Some(&target) = args.get(hidx) {
+                                                mark_hidden_target_scoped(
+                                                    target,
+                                                    src,
+                                                    &fkey,
+                                                    &mut facts,
+                                                    &fact_scopes,
+                                                );
+                                            }
+                                        }
+                                    } else if matches!(
+                                        fun_text,
+                                        "http.ListenAndServe"
+                                            | "http.ListenAndServeTLS"
+                                            | "http.Serve"
+                                            | "httptest.NewServer"
+                                            | "httptest.NewTLSServer"
+                                            | "httptest.NewUnstartedServer"
+                                    ) {
+                                        if let Some(&target) = args.last() {
+                                            let ttext = node_text(src, target).trim();
+                                            if is_bare_ident(ttext) {
+                                                facts
+                                                    .served
+                                                    .insert((fkey.clone(), ttext.to_owned()));
+                                                if !fact_is_shadowed(&fact_scopes, ttext)
+                                                    && var_names.contains(ttext)
+                                                {
+                                                    facts
+                                                        .served_pkg_routers
+                                                        .insert(ttext.to_owned());
+                                                }
+                                            }
+                                        }
+                                    } else if let Some(parent) = fun_text.strip_suffix(".Use") {
+                                        let is_strip_mw = args.iter().any(|a| {
+                                            (a.ty() == b"func_literal"
+                                                && body_contains_strip_prefix(*a, src))
+                                                || (a.ty() == b"identifier" && {
+                                                    let aname = node_text(src, *a);
+                                                    facts
+                                                        .strip_helpers
+                                                        .contains_key(&FnKey::func(aname))
+                                                        || fact_is_shadowed(&strip_mw_scopes, aname)
+                                                })
+                                        });
+                                        if is_strip_mw {
+                                            if let Some((_, field)) = parent.rsplit_once('.') {
+                                                facts.excluded_fields.insert(field.to_owned());
+                                            } else if is_bare_ident(parent) {
+                                                facts
+                                                    .hidden
+                                                    .insert((fkey.clone(), parent.to_owned()));
+                                                if !fact_is_shadowed(&fact_scopes, parent)
+                                                    && var_names.contains(parent)
+                                                {
+                                                    facts
+                                                        .hidden_pkg_routers
+                                                        .insert(parent.to_owned());
+                                                }
+                                            }
+                                        }
+                                    } else if let Some(parent) =
+                                        fun_text.strip_suffix(".Mount").filter(|_| args.len() == 2)
+                                    {
+                                        let target = args[1];
+                                        if target.ty() == b"identifier" {
+                                            let tname = node_text(src, target);
+                                            let key = (fkey.clone(), tname.to_owned());
+                                            if !fact_is_shadowed(&fact_scopes, tname)
+                                                && pkg_router_names.contains(tname)
+                                            {
+                                                facts.hidden_pkg_routers.insert(tname.to_owned());
+                                            }
+                                            if let Some(prefix) = eval_go_string_node(
+                                                args[0],
+                                                src,
+                                                &|id| facts.pkg_consts.get(id).cloned(),
+                                                0,
+                                            )
+                                            .filter(|p| p.starts_with('/'))
+                                            {
+                                                let mount =
+                                                    ((fkey.clone(), parent.to_owned()), prefix);
+                                                if facts
+                                                    .mounts
+                                                    .insert(key.clone(), mount.clone())
+                                                    .is_some_and(|prev| prev != mount)
+                                                {
+                                                    facts.hidden.insert(key);
+                                                }
+                                            } else {
+                                                facts.hidden.insert(key);
+                                            }
+                                        } else if target.ty() == b"selector_expression" {
+                                            if let Some(field) = target.field(b"field") {
+                                                facts
+                                                    .excluded_fields
+                                                    .insert(node_text(src, field).to_owned());
+                                            }
+                                        } else {
+                                            hide_wrapped_target(
+                                                target,
+                                                src,
+                                                &fkey,
+                                                &mut facts.hidden,
+                                            );
+                                            hide_wrapped_pkg_routers(
+                                                target,
+                                                src,
+                                                &pkg_router_names,
+                                                &fact_scopes,
+                                                &mut facts.hidden_pkg_routers,
+                                            );
+                                        }
+                                    } else if let Some((_, m)) = fun_text.rsplit_once('.') {
+                                        if matches!(m, "Run" | "Start" | "Listen") {
+                                            if let Some(recv) =
+                                                fun_text.rsplit_once('.').map(|(r, _)| r)
+                                            {
+                                                if is_bare_ident(recv) {
+                                                    facts
+                                                        .served
+                                                        .insert((fkey.clone(), recv.to_owned()));
+                                                    if !fact_is_shadowed(&fact_scopes, recv)
+                                                        && var_names.contains(recv)
+                                                    {
+                                                        facts
+                                                            .served_pkg_routers
+                                                            .insert(recv.to_owned());
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // Any package-level router var passed as an argument to a
+                                    // non-serving call escapes (e.g. `wrap(mux)`,
+                                    // `mountUnderSecretPrefix(r)`). Omit its bare paths.
+                                    if !is_safe_pkg_router_call(fun_text)
+                                        && fun_text.strip_suffix(".Use").is_none()
+                                        && fun_text.strip_suffix(".Group").is_none()
+                                    {
+                                        for arg in &args {
+                                            if arg.ty() == b"identifier" {
+                                                let aname = node_text(src, *arg);
+                                                if !fact_is_shadowed(&fact_scopes, aname)
+                                                    && pkg_router_names.contains(aname)
+                                                {
+                                                    facts
+                                                        .hidden_pkg_routers
+                                                        .insert(aname.to_owned());
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if !parameters.is_empty() {
+                                        let callee_key = FnKey::func(fun_text);
+                                        for (i, arg) in args.into_iter().enumerate() {
+                                            let Some(param) =
+                                                parameters.get(&(callee_key.clone(), i))
+                                            else {
+                                                continue;
+                                            };
+                                            let dest = (callee_key.clone(), param.clone());
+                                            let atext = node_text(src, arg).trim();
+                                            if arg.ty() != b"identifier" {
+                                                facts.hidden.insert(dest);
+                                            } else {
+                                                let from = (fkey.clone(), atext.to_owned());
+                                                if param_sources
+                                                    .insert(dest.clone(), from.clone())
+                                                    .is_some_and(|prev| prev != from)
+                                                {
+                                                    facts.hidden.insert(dest.clone());
+                                                }
+                                                forwarded.entry(from).or_default().push(dest);
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            _ => {}
+                        }
+                        if matches!(
+                            n.ty(),
+                            b"short_var_declaration"
+                                | b"var_spec"
+                                | b"const_spec"
+                                | b"range_clause"
+                                | b"receive_statement"
+                                | b"type_switch_statement"
+                        ) {
+                            stack.push(FactStep::AfterDecl(n));
+                        }
+                        for child in n.children().into_iter().rev() {
+                            stack.push(FactStep::Enter(child));
                         }
                     }
-                    _ => {}
                 }
-                stack.extend(n.children());
             }
         }
     }
@@ -1707,12 +2107,16 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
     for name in &router_dupes {
         facts.pkg_routers.insert(name.clone(), None);
     }
+    let mut pkg_router_parents: Vec<(String, String)> = Vec::new();
     for (name, rhs) in &pkg_router_raw {
-        if router_dupes.contains(name) || var_written.contains(name) {
+        if router_dupes.contains(name)
+            || var_written.contains(name)
+            || facts.hidden_pkg_routers.contains(name)
+        {
             facts.pkg_routers.insert(name.clone(), None);
             continue;
         }
-        if let Some(fw) = constructor_framework(rhs) {
+        if let Some(fw) = exact_constructor_framework(rhs) {
             facts.pkg_routers.insert(
                 name.clone(),
                 Some(RouterState {
@@ -1730,12 +2134,19 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
         for (name, rhs) in &pkg_router_raw {
             if router_dupes.contains(name)
                 || var_written.contains(name)
+                || facts.hidden_pkg_routers.contains(name)
                 || facts.pkg_routers.contains_key(name)
             {
                 continue;
             }
             if let Some((recv, arg)) = rhs.strip_suffix(')').and_then(|s| s.split_once(".Group(")) {
                 let recv = recv.trim();
+                if facts.hidden_pkg_routers.contains(recv) {
+                    facts.hidden_pkg_routers.insert(name.clone());
+                    facts.pkg_routers.insert(name.clone(), None);
+                    changed = true;
+                    continue;
+                }
                 let arg = arg.split(',').next().unwrap_or("").trim();
                 if let Some(Some(parent)) = facts.pkg_routers.get(recv) {
                     if let (Some(pp), Some(gp)) = (
@@ -1751,10 +2162,26 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
                                 factory: None,
                             };
                             facts.pkg_routers.insert(name.clone(), Some(st));
+                            pkg_router_parents.push((name.clone(), recv.to_owned()));
                             changed = true;
                         }
                     }
                 }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // Propagate `hidden_pkg_routers` from parent router to derived package groups.
+    for _ in 0..16 {
+        let mut changed = false;
+        for (child, parent) in &pkg_router_parents {
+            if facts.hidden_pkg_routers.contains(parent)
+                && facts.hidden_pkg_routers.insert(child.clone())
+            {
+                facts.pkg_routers.insert(child.clone(), None);
+                changed = true;
             }
         }
         if !changed {
@@ -1803,18 +2230,46 @@ fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts<'a> {
     facts
 }
 
-fn mark_hidden_target(
+fn exact_constructor_framework(raw_rhs: &str) -> Option<&'static str> {
+    let rhs = strip_outer_parens(raw_rhs.trim());
+    let rhs = rhs.strip_prefix('&').map(str::trim).unwrap_or(rhs);
+    if let Some((callee, rest)) = rhs.split_once('(') {
+        if rest.trim_end().ends_with(')')
+            && crate::edges::routes::delimiter(rest, ')') == Some(rest.len() - 1)
+        {
+            return match callee.trim() {
+                "http.NewServeMux" => Some("http"),
+                "chi.NewRouter" | "chi.NewMux" => Some("chi"),
+                "gin.New" | "gin.Default" => Some("gin"),
+                "echo.New" => Some("echo"),
+                "fiber.New" => Some("fiber"),
+                "mux.NewRouter" => Some("mux"),
+                "httprouter.New" => Some("httprouter"),
+                _ => None,
+            };
+        }
+        return None;
+    }
+    if let Some((ty, rest)) = rhs.split_once('{') {
+        if rest.trim_end().ends_with('}') && ty.trim() == "http.ServeMux" {
+            return Some("http");
+        }
+    }
+    None
+}
+
+fn mark_hidden_target_scoped(
     target: Node,
     src: &str,
     fkey: &FnKey,
     facts: &mut PackageFacts<'_>,
-    fn_locals: &HashSet<&str>,
+    fact_scopes: &[HashSet<&str>],
 ) {
     match target.ty() {
         b"identifier" => {
             let name = node_text(src, target);
             facts.hidden.insert((fkey.clone(), name.to_owned()));
-            if !fn_locals.contains(name) {
+            if !fact_is_shadowed(fact_scopes, name) {
                 facts.hidden_pkg_routers.insert(name.to_owned());
             }
         }
@@ -1828,6 +2283,25 @@ fn mark_hidden_target(
         _ => {
             hide_wrapped_target(target, src, fkey, &mut facts.hidden);
         }
+    }
+}
+
+fn hide_wrapped_pkg_routers(
+    target: Node,
+    src: &str,
+    pkg_router_names: &HashSet<String>,
+    fact_scopes: &[HashSet<&str>],
+    hidden_pkg_routers: &mut HashSet<String>,
+) {
+    let mut stack = vec![target];
+    while let Some(n) = stack.pop() {
+        if n.ty() == b"identifier" {
+            let name = node_text(src, n);
+            if !fact_is_shadowed(fact_scopes, name) && pkg_router_names.contains(name) {
+                hidden_pkg_routers.insert(name.to_owned());
+            }
+        }
+        stack.extend(n.children());
     }
 }
 
@@ -1855,9 +2329,12 @@ fn hide_wrapped_target(target: Node, src: &str, fkey: &FnKey, hidden: &mut HashS
     }
 }
 
-/// Detect which local router variable(s) a function directly returns (e.g. `return r`).
-fn returned_router_names<'a>(body: Node, src: &'a str) -> HashSet<&'a str> {
-    let mut returned = HashSet::new();
+/// Detect local router variables returned from a function:
+/// returns `(direct_names, wrapped_names)` where `wrapped_names` are returned
+/// via a wrapper call like `return wrap(r)` and must be tainted/omitted.
+fn returned_router_names<'a>(body: Node, src: &'a str) -> (HashSet<&'a str>, HashSet<&'a str>) {
+    let mut direct = HashSet::new();
+    let mut wrapped = HashSet::new();
     let mut stack = vec![body];
     while let Some(n) = stack.pop() {
         // Don't descend into nested closures — their `return` returns from the closure.
@@ -1873,7 +2350,18 @@ fn returned_router_names<'a>(body: Node, src: &'a str) -> HashSet<&'a str> {
                 };
                 for item in items {
                     if item.ty() == b"identifier" {
-                        returned.insert(node_text(src, item));
+                        direct.insert(node_text(src, item));
+                    } else if item.ty() == b"call_expression" {
+                        if let Some(args) = item.field(b"arguments") {
+                            let mut astack = vec![args];
+                            while let Some(a) = astack.pop() {
+                                if a.ty() == b"identifier" {
+                                    wrapped.insert(node_text(src, a));
+                                } else {
+                                    astack.extend(a.children());
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1881,7 +2369,7 @@ fn returned_router_names<'a>(body: Node, src: &'a str) -> HashSet<&'a str> {
         }
         stack.extend(n.children());
     }
-    returned
+    (direct, wrapped)
 }
 
 enum WalkStep {
@@ -2043,6 +2531,7 @@ pub(super) fn resolve_package(files: &[&File], reg: &mut Registered) -> PackageO
         let mut current_fn = FnKey::func("");
         let mut current_fn_sym_id = String::new();
         let mut returned_names: HashSet<&str> = HashSet::new();
+        let mut wrapped_returned_names: HashSet<&str> = HashSet::new();
         let mut pending_closures: HashMap<usize, RouterState> = HashMap::new();
         let mut in_factory = false;
         let mut stack = vec![WalkStep::Enter(pf.root, 0usize)];
@@ -2052,272 +2541,118 @@ pub(super) fn resolve_package(files: &[&File], reg: &mut Registered) -> PackageO
                 WalkStep::ExitScope => {
                     scopes.pop();
                 }
-                WalkStep::AfterDecl(decl) => {
-                    match decl.ty() {
-                        b"short_var_declaration" | b"assignment_statement" => {
-                            let is_short = decl.ty() == b"short_var_declaration";
-                            if let (Some(left), Some(right)) =
-                                (decl.field(b"left"), decl.field(b"right"))
-                            {
-                                let lhs_nodes = expr_list_children(left);
-                                let rhs_nodes = expr_list_children(right);
-                                for (i, lhs) in lhs_nodes.into_iter().enumerate() {
-                                    if lhs.ty() != b"identifier" {
-                                        continue;
-                                    }
+                WalkStep::AfterDecl(decl) => match decl.ty() {
+                    b"short_var_declaration" | b"assignment_statement" => {
+                        let is_short = decl.ty() == b"short_var_declaration";
+                        if let (Some(left), Some(right)) =
+                            (decl.field(b"left"), decl.field(b"right"))
+                        {
+                            let lhs_nodes = expr_list_children(left);
+                            let rhs_nodes = expr_list_children(right);
+                            for (i, lhs) in lhs_nodes.into_iter().enumerate() {
+                                if lhs.ty() != b"identifier" {
+                                    continue;
+                                }
+                                let name = node_text(src, lhs);
+                                if !is_short && scopes.invalidate_outer(name) {
+                                    continue;
+                                }
+                                bind_local_rhs(
+                                    name,
+                                    rhs_nodes.get(i).copied(),
+                                    None,
+                                    decl.end(),
+                                    pf.root,
+                                    src,
+                                    pidx,
+                                    &current_fn,
+                                    in_factory,
+                                    &returned_names,
+                                    &wrapped_returned_names,
+                                    &mut scopes,
+                                    &mut facts,
+                                );
+                            }
+                        }
+                    }
+                    b"var_spec" => {
+                        let (names, values) = spec_names_and_values(decl, src);
+                        let declared_ty = decl.field(b"type").map(|t| node_text(src, t).trim());
+                        for (i, name) in names.into_iter().enumerate() {
+                            bind_local_rhs(
+                                name,
+                                values.get(i).copied(),
+                                declared_ty,
+                                decl.end(),
+                                pf.root,
+                                src,
+                                pidx,
+                                &current_fn,
+                                in_factory,
+                                &returned_names,
+                                &wrapped_returned_names,
+                                &mut scopes,
+                                &mut facts,
+                            );
+                        }
+                    }
+                    b"const_spec" => {
+                        let (names, values) = spec_names_and_values(decl, src);
+                        for (i, name) in names.into_iter().enumerate() {
+                            let val = values.get(i).and_then(|v| {
+                                eval_go_string_node(
+                                    *v,
+                                    src,
+                                    &|id| scopes.lookup_const(id, &facts.pkg_consts),
+                                    0,
+                                )
+                            });
+                            let cur = scopes.cur();
+                            cur.locals.insert(name);
+                            cur.consts.insert(name, val);
+                        }
+                    }
+                    b"range_clause" | b"receive_statement" => {
+                        let op = src
+                            .get(
+                                decl.field(b"left").map_or(decl.start(), |l| l.end())
+                                    ..decl.field(b"right").map_or(decl.end(), |r| r.start()),
+                            )
+                            .unwrap_or("");
+                        if let Some(left) = decl.field(b"left") {
+                            for lhs in expr_list_children(left) {
+                                if lhs.ty() == b"identifier" {
                                     let name = node_text(src, lhs);
-                                    let cur = scopes.cur();
-                                    cur.locals.insert(name);
-                                    cur.param_or_var_names.insert(name);
-                                    cur.consts.remove(name);
-                                    cur.routers.remove(name);
-                                    cur.clients.remove(name);
-                                    cur.factory_locals.remove(name);
-                                    let Some(rhs_node) = rhs_nodes.get(i) else {
-                                        cur.routers.insert(name, LocalRouter::Unknown);
-                                        continue;
-                                    };
-                                    let rhs = node_text(src, *rhs_node).trim();
-                                    if let Some(fw) = constructor_framework(rhs) {
-                                        let bkey = (current_fn.clone(), name.to_owned());
-                                        let is_returned = returned_names.contains(name);
-                                        let prefix = if is_returned && is_mountable_framework(fw) {
-                                            None
-                                        } else {
-                                            facts.mounted_path(bkey.clone())
-                                        };
-                                        let unplaced = if fw == "http" {
-                                            !facts.served.contains(&bkey)
-                                                && !is_returned
-                                                && decl_mux_escapes(
-                                                    pf.root,
-                                                    src,
-                                                    &current_fn,
-                                                    name,
-                                                    decl.end(),
-                                                )
-                                        } else {
-                                            false
-                                        };
-                                        let _ = is_short;
-                                        scopes.cur().routers.insert(
-                                            name,
-                                            if prefix.is_some() {
-                                                LocalRouter::Known(RouterState {
-                                                    framework: fw.to_owned(),
-                                                    prefix: if is_returned && !in_factory {
-                                                        None
-                                                    } else {
-                                                        prefix
-                                                    },
-                                                    is_http: fw == "http",
-                                                    unplaced,
-                                                    factory: None,
-                                                })
-                                            } else if is_returned && in_factory {
-                                                // Inside a factory function, keep a relative prefix so
-                                                // routes can be captured for cross-file callers.
-                                                LocalRouter::Known(RouterState {
-                                                    framework: fw.to_owned(),
-                                                    prefix: Some(String::new()),
-                                                    is_http: fw == "http",
-                                                    unplaced: false,
-                                                    factory: Some((current_fn.clone(), pidx)),
-                                                })
-                                            } else {
-                                                LocalRouter::Unknown
-                                            },
-                                        );
-                                    } else if let Some((recv, arg)) =
-                                        rhs.strip_suffix(')').and_then(|s| s.split_once(".Group("))
-                                    {
-                                        let arg = arg.split(',').next().unwrap_or("").trim();
-                                        let parent = resolve_receiver(recv, &scopes, &facts);
-                                        let gp = eval_go_string_text(
-                                            arg,
-                                            &|id| scopes.lookup_const(id, &facts.pkg_consts),
-                                            0,
-                                        );
-                                        let state = match (parent, gp) {
-                                            (Some(p), Some(g))
-                                                if g.starts_with('/')
-                                                    && p.prefix.as_deref().is_some_and(|pp| {
-                                                        pp.len() + g.len() <= MAX_PATH_LEN
-                                                    }) =>
-                                            {
-                                                let pp = p.prefix.as_deref().unwrap_or("");
-                                                LocalRouter::Known(RouterState {
-                                                    framework: p.framework,
-                                                    prefix: Some(crate::edges::routes::join(
-                                                        pp, &g,
-                                                    )),
-                                                    is_http: p.is_http,
-                                                    unplaced: p.unplaced,
-                                                    factory: p.factory,
-                                                })
-                                            }
-                                            _ => LocalRouter::Unknown,
-                                        };
-                                        scopes.cur().routers.insert(name, state);
-                                    } else if rhs.contains(".Subrouter(")
-                                        && rhs.contains(".PathPrefix(")
-                                    {
-                                        scopes.cur().routers.insert(name, LocalRouter::Unknown);
-                                    } else if rhs_node.ty() == b"call_expression" {
-                                        if let Some(callee) = rhs_node.field(b"function") {
-                                            if let Some(fkey) =
-                                                facts.resolve_factory_key(callee, src, &scopes)
-                                            {
-                                                let fidx = facts.factories[&fkey].file_idx;
-                                                scopes
-                                                    .cur()
-                                                    .factory_locals
-                                                    .insert(name, (fkey.clone(), fidx));
-                                            }
-                                            // Track return struct type for `s := NewServer()`.
-                                            let cname = node_text(src, callee).trim();
-                                            if let Some(ty) =
-                                                facts.fn_return_types.get(&FnKey::func(cname))
-                                            {
-                                                scopes.cur().var_types.insert(name, ty.as_str());
-                                            }
-                                        }
-                                        scopes.cur().routers.insert(name, LocalRouter::Unknown);
-                                    } else if rhs_node.ty() == b"unary_expression"
-                                        || rhs_node.ty() == b"composite_literal"
-                                    {
-                                        let lit = if rhs_node.ty() == b"unary_expression" {
-                                            rhs_node.field(b"operand")
-                                        } else {
-                                            Some(*rhs_node)
-                                        };
-                                        if let Some(lit) =
-                                            lit.filter(|l| l.ty() == b"composite_literal")
-                                        {
-                                            if let Some(ty) = lit.field(b"type") {
-                                                let tname = node_text(src, ty).trim();
-                                                if tname == "http.Client" {
-                                                    scopes.cur().clients.insert(name);
-                                                } else if let Some(base) = type_base_name(tname) {
-                                                    scopes.cur().var_types.insert(name, base);
-                                                }
-                                            }
-                                        }
-                                        scopes.cur().routers.insert(name, LocalRouter::NotRouter);
-                                    } else if rhs_node.ty() == b"selector_expression" {
-                                        if let Some(state) = resolve_receiver(rhs, &scopes, &facts)
-                                        {
-                                            scopes
-                                                .cur()
-                                                .routers
-                                                .insert(name, LocalRouter::Known(state));
-                                        } else {
-                                            scopes.cur().routers.insert(name, LocalRouter::Unknown);
-                                        }
-                                    } else {
-                                        scopes.cur().routers.insert(name, LocalRouter::Unknown);
-                                    }
-                                }
-                            }
-                        }
-                        b"var_spec" => {
-                            let (names, values) = spec_names_and_values(decl, src);
-                            let declared_ty = decl.field(b"type").map(|t| node_text(src, t).trim());
-                            for (i, name) in names.into_iter().enumerate() {
-                                let cur = scopes.cur();
-                                cur.locals.insert(name);
-                                cur.param_or_var_names.insert(name);
-                                cur.consts.remove(name);
-                                if let Some(t) = declared_ty {
-                                    if t.trim_start_matches('*').trim() == "http.Client" {
-                                        cur.clients.insert(name);
-                                        continue;
-                                    } else if let Some(base) = type_base_name(t) {
-                                        cur.var_types.insert(name, base);
-                                    }
-                                }
-                                if let Some(val) = values.get(i) {
-                                    let rhs = node_text(src, *val).trim();
-                                    if let Some(fw) = constructor_framework(rhs) {
-                                        let bkey = (current_fn.clone(), name.to_owned());
-                                        let is_returned = returned_names.contains(name);
-                                        let prefix = if is_returned && is_mountable_framework(fw) {
-                                            None
-                                        } else {
-                                            facts.mounted_path(bkey.clone())
-                                        };
-                                        let unplaced = fw == "http"
-                                            && !facts.served.contains(&bkey)
-                                            && !is_returned
-                                            && decl_mux_escapes(
-                                                pf.root,
-                                                src,
-                                                &current_fn,
-                                                name,
-                                                decl.end(),
-                                            );
-                                        scopes.cur().routers.insert(
-                                            name,
-                                            if prefix.is_some() {
-                                                LocalRouter::Known(RouterState {
-                                                    framework: fw.to_owned(),
-                                                    prefix,
-                                                    is_http: fw == "http",
-                                                    unplaced,
-                                                    factory: None,
-                                                })
-                                            } else {
-                                                LocalRouter::Unknown
-                                            },
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        b"const_spec" => {
-                            let (names, values) = spec_names_and_values(decl, src);
-                            for (i, name) in names.into_iter().enumerate() {
-                                let val = values.get(i).and_then(|v| {
-                                    eval_go_string_node(
-                                        *v,
-                                        src,
-                                        &|id| scopes.lookup_const(id, &facts.pkg_consts),
-                                        0,
-                                    )
-                                });
-                                let cur = scopes.cur();
-                                cur.locals.insert(name);
-                                cur.consts.insert(name, val);
-                            }
-                        }
-                        b"range_clause" => {
-                            if let Some(left) = decl.field(b"left") {
-                                for lhs in expr_list_children(left) {
-                                    if lhs.ty() == b"identifier" {
-                                        let name = node_text(src, lhs);
+                                    if op.contains(":=") {
                                         let cur = scopes.cur();
                                         cur.locals.insert(name);
                                         cur.param_or_var_names.insert(name);
                                         cur.consts.remove(name);
-                                    }
-                                }
-                            }
-                        }
-                        b"type_switch_statement" => {
-                            if let Some(alias) = decl.field(b"alias") {
-                                for lhs in expr_list_children(alias) {
-                                    if lhs.ty() == b"identifier" {
-                                        let name = node_text(src, lhs);
+                                    } else if !scopes.invalidate_outer(name) {
                                         let cur = scopes.cur();
                                         cur.locals.insert(name);
                                         cur.param_or_var_names.insert(name);
+                                        cur.consts.remove(name);
+                                        cur.routers.insert(name, LocalRouter::Unknown);
                                     }
                                 }
                             }
                         }
-                        _ => {}
                     }
-                }
+                    b"type_switch_statement" => {
+                        if let Some(alias) = decl.field(b"alias") {
+                            for lhs in expr_list_children(alias) {
+                                if lhs.ty() == b"identifier" {
+                                    let name = node_text(src, lhs);
+                                    let cur = scopes.cur();
+                                    cur.locals.insert(name);
+                                    cur.param_or_var_names.insert(name);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                },
                 WalkStep::Enter(n, depth) => {
                     if !charge_budget(
                         &mut budget,
@@ -2392,15 +2727,17 @@ pub(super) fn resolve_package(files: &[&File], reg: &mut Registered) -> PackageO
                                 .map(|s| s.id.clone())
                                 .unwrap_or_default();
                             in_factory = facts.factories.contains_key(&current_fn);
-                            returned_names = n
+                            let (direct, wrapped) = n
                                 .field(b"body")
                                 .map(|b| returned_router_names(b, src))
                                 .unwrap_or_default();
+                            returned_names = direct;
+                            wrapped_returned_names = wrapped;
                             if n.ty() == b"method_declaration" {
                                 if let (Some(rname), Some(rty)) = method_receiver_info(n, src) {
                                     let cur = scopes.cur();
                                     cur.locals.insert(rname);
-                                    cur.var_types.insert(rname, rty);
+                                    cur.var_types.insert(rname, rty.to_owned());
                                     scopes.method_receiver = Some((rname, rty));
                                 }
                             } else {
@@ -2460,11 +2797,14 @@ pub(super) fn resolve_package(files: &[&File], reg: &mut Registered) -> PackageO
                                         );
                                     }
                                 } else if let Some(base) = type_base_name(raw_ty) {
-                                    cur.var_types.insert(pname, base);
+                                    cur.var_types.insert(pname, base.to_owned());
                                     // Local interface/undeclared-type parameter heuristic
                                     // (e.g. `func register(r Router)`), excluding declared
-                                    // local structs (e.g. `func shadow(r *customClient)`).
-                                    if !facts.local_structs.contains(base) {
+                                    // local structs (e.g. `func shadow(r *customClient)`) and
+                                    // non-router interfaces (e.g. `type MyClient interface`).
+                                    if !facts.local_structs.contains(base)
+                                        && !facts.non_router_interfaces.contains(base)
+                                    {
                                         cur.routers.insert(
                                             pname,
                                             LocalRouter::Known(RouterState {
@@ -2493,6 +2833,7 @@ pub(super) fn resolve_package(files: &[&File], reg: &mut Registered) -> PackageO
                             | b"var_spec"
                             | b"const_spec"
                             | b"range_clause"
+                            | b"receive_statement"
                             | b"type_switch_statement"
                     ) {
                         stack.push(WalkStep::AfterDecl(n));
@@ -2595,13 +2936,19 @@ pub(super) fn resolve_package(files: &[&File], reg: &mut Registered) -> PackageO
                                     };
                                     if let Some((factory_key, factory_pidx)) = maybe_factory {
                                         if in_factory {
-                                            if let Some(summary) =
-                                                facts.factories.get_mut(&current_fn)
+                                            // Only attach child mounts made on the factory's own
+                                            // returned router (never an unrelated local router).
+                                            if resolve_receiver(recv, &scopes, &facts)
+                                                .is_some_and(|st| st.factory.is_some())
                                             {
-                                                summary.child_mounts.push(FactoryChildMount {
-                                                    mount_prefix: mp,
-                                                    child_key: factory_key,
-                                                });
+                                                if let Some(summary) =
+                                                    facts.factories.get_mut(&current_fn)
+                                                {
+                                                    summary.child_mounts.push(FactoryChildMount {
+                                                        mount_prefix: mp,
+                                                        child_key: factory_key,
+                                                    });
+                                                }
                                             }
                                         } else if factory_pidx != pidx {
                                             // Only expand cross-file returned routers!
@@ -2744,14 +3091,23 @@ pub(super) fn resolve_package(files: &[&File], reg: &mut Registered) -> PackageO
                         };
 
                         // If inside a returned-router factory and registering on its returned
-                        // router, capture as a relative factory route instead of emitting bare.
+                        // router, resolve the handler now (while lexical scopes and method
+                        // receiver are live) and capture as a relative factory route.
                         if let Some((ref fkey, _)) = recv_state.factory {
                             if !pf.malformed {
+                                let resolved_handler = facts.resolve_handler_idx(
+                                    &parsed,
+                                    pidx,
+                                    &pf.imports,
+                                    &scopes,
+                                    h,
+                                );
                                 if let Some(summary) = facts.factories.get_mut(fkey) {
                                     summary.routes.push(FactoryRoute {
                                         rel_path: path.to_owned(),
                                         verb: verb.map(str::to_owned),
                                         handler_expr: h.to_owned(),
+                                        resolved_handler,
                                         evidence_kind: ev_kind,
                                         reg_line: line,
                                         reg_fn_id: current_fn_sym_id.clone(),
@@ -2834,7 +3190,6 @@ pub(super) fn resolve_package(files: &[&File], reg: &mut Registered) -> PackageO
             }
             let fpidx = summary.file_idx;
             let f_pf = &parsed[fpidx];
-            let f_orig_idx = parsed_to_file[fpidx];
             let f_file = f_pf.file;
             let routes_snapshot = summary.routes.clone();
             let children_snapshot = summary.child_mounts.clone();
@@ -2856,9 +3211,8 @@ pub(super) fn resolve_package(files: &[&File], reg: &mut Registered) -> PackageO
                     .verb
                     .as_deref()
                     .map_or_else(|| full_path.clone(), |v| format!("{v} {full_path}"));
-                if let Some(target_sym) =
-                    facts.resolve_handler_in_file(fpidx, &f_pf.imports, &fr.handler_expr)
-                {
+                if let Some((hpidx, hsidx)) = fr.resolved_handler {
+                    let target_sym = &parsed[hpidx].file.symbols[hsidx];
                     let mut r = edge(target_sym, &full_path, NAMED, mount.parent_unplaced);
                     r.evidence[0] = Evidence::symbol(
                         fr.evidence_kind,
@@ -2880,12 +3234,175 @@ pub(super) fn resolve_package(files: &[&File], reg: &mut Registered) -> PackageO
                     r.evidence[0].detail = detail;
                     output.per_file[mount.caller_file_idx].inline.push(r);
                 }
-                let _ = f_orig_idx;
             }
         }
     }
 
     output
+}
+
+/// Bind a local variable or `var_spec` RHS inside Pass 3 (single source of truth
+/// for `:=`, `=`, and local `var`).
+#[allow(clippy::too_many_arguments)]
+fn bind_local_rhs<'a>(
+    name: &'a str,
+    rhs_node: Option<Node>,
+    declared_ty: Option<&'a str>,
+    decl_end: usize,
+    file_root: Node,
+    src: &'a str,
+    pidx: usize,
+    current_fn: &FnKey,
+    in_factory: bool,
+    returned_names: &HashSet<&'a str>,
+    wrapped_returned_names: &HashSet<&'a str>,
+    scopes: &mut ScopeStack<'a>,
+    facts: &mut PackageFacts<'a>,
+) {
+    let cur = scopes.cur();
+    cur.locals.insert(name);
+    cur.param_or_var_names.insert(name);
+    cur.consts.remove(name);
+    cur.routers.remove(name);
+    cur.clients.remove(name);
+    cur.factory_locals.remove(name);
+    if let Some(t) = declared_ty {
+        if t.trim_start_matches('*').trim() == "http.Client" {
+            cur.clients.insert(name);
+            return;
+        } else if let Some(base) = type_base_name(t) {
+            cur.var_types.insert(name, base.to_owned());
+        }
+    }
+    let Some(rhs_node) = rhs_node else {
+        if declared_ty.is_some() {
+            return;
+        }
+        scopes.cur().routers.insert(name, LocalRouter::Unknown);
+        return;
+    };
+    let rhs = node_text(src, rhs_node).trim();
+    if let Some(fw) = constructor_framework_node(rhs_node, src) {
+        let bkey = (current_fn.clone(), name.to_owned());
+        let is_wrapped = wrapped_returned_names.contains(name);
+        let is_returned = returned_names.contains(name);
+        if is_wrapped || (is_returned && facts.hidden.contains(&bkey)) {
+            if in_factory {
+                if let Some(summary) = facts.factories.get_mut(current_fn) {
+                    summary.tainted = true;
+                }
+            }
+            scopes.cur().routers.insert(name, LocalRouter::Unknown);
+            return;
+        }
+        let prefix = if is_returned && is_mountable_framework(fw) {
+            None
+        } else {
+            facts.mounted_path(bkey.clone())
+        };
+        let unplaced = if fw == "http" {
+            !facts.served.contains(&bkey)
+                && !is_returned
+                && decl_mux_escapes(file_root, src, current_fn, name, decl_end)
+        } else {
+            false
+        };
+        scopes.cur().routers.insert(
+            name,
+            if prefix.is_some() {
+                LocalRouter::Known(RouterState {
+                    framework: fw.to_owned(),
+                    prefix: if is_returned && !in_factory {
+                        None
+                    } else {
+                        prefix
+                    },
+                    is_http: fw == "http",
+                    unplaced,
+                    factory: None,
+                })
+            } else if is_returned && in_factory {
+                // Inside an untainted factory, keep a relative prefix so routes can
+                // be captured for cross-file callers.
+                LocalRouter::Known(RouterState {
+                    framework: fw.to_owned(),
+                    prefix: Some(String::new()),
+                    is_http: fw == "http",
+                    unplaced: false,
+                    factory: Some((current_fn.clone(), pidx)),
+                })
+            } else {
+                LocalRouter::Unknown
+            },
+        );
+    } else if let Some((recv_node, arg_node)) = is_group_call_node(rhs_node, src) {
+        let recv = node_text(src, recv_node);
+        let parent = resolve_receiver(recv, scopes, facts);
+        let gp = eval_go_string_node(
+            arg_node,
+            src,
+            &|id| scopes.lookup_const(id, &facts.pkg_consts),
+            0,
+        );
+        let state = match (parent, gp) {
+            (Some(p), Some(g))
+                if g.starts_with('/')
+                    && p.prefix
+                        .as_deref()
+                        .is_some_and(|pp| pp.len() + g.len() <= MAX_PATH_LEN) =>
+            {
+                let pp = p.prefix.as_deref().unwrap_or("");
+                LocalRouter::Known(RouterState {
+                    framework: p.framework,
+                    prefix: Some(crate::edges::routes::join(pp, &g)),
+                    is_http: p.is_http,
+                    unplaced: p.unplaced,
+                    factory: p.factory,
+                })
+            }
+            _ => LocalRouter::Unknown,
+        };
+        scopes.cur().routers.insert(name, state);
+    } else if rhs.contains(".Subrouter(") && rhs.contains(".PathPrefix(") {
+        scopes.cur().routers.insert(name, LocalRouter::Unknown);
+    } else if rhs_node.ty() == b"call_expression" {
+        if let Some(callee) = rhs_node.field(b"function") {
+            if let Some(fkey) = facts.resolve_factory_key(callee, src, scopes) {
+                let fidx = facts.factories[&fkey].file_idx;
+                scopes.cur().factory_locals.insert(name, (fkey, fidx));
+            }
+            let cname = node_text(src, callee).trim();
+            if let Some(ty) = facts.fn_return_types.get(&FnKey::func(cname)) {
+                scopes.cur().var_types.insert(name, ty.clone());
+            }
+        }
+        scopes.cur().routers.insert(name, LocalRouter::Unknown);
+    } else if rhs_node.ty() == b"unary_expression" || rhs_node.ty() == b"composite_literal" {
+        let lit = if rhs_node.ty() == b"unary_expression" {
+            rhs_node.field(b"operand")
+        } else {
+            Some(rhs_node)
+        };
+        if let Some(lit) = lit.filter(|l| l.ty() == b"composite_literal") {
+            if let Some(ty) = lit.field(b"type") {
+                let tname = node_text(src, ty).trim();
+                if tname == "http.Client" {
+                    scopes.cur().clients.insert(name);
+                } else if let Some(base) = type_base_name(tname) {
+                    scopes.cur().var_types.insert(name, base.to_owned());
+                }
+            }
+        }
+        scopes.cur().routers.insert(name, LocalRouter::NotRouter);
+    } else if rhs_node.ty() == b"selector_expression" {
+        if let Some(state) = resolve_receiver(rhs, scopes, facts) {
+            scopes.cur().routers.insert(name, LocalRouter::Known(state));
+        } else {
+            scopes.cur().routers.insert(name, LocalRouter::Unknown);
+        }
+    } else {
+        scopes.cur().routers.insert(name, LocalRouter::Unknown);
+    }
 }
 
 /// Check if a local `http.ServeMux` escapes its declaration scope (outside selector calls).
@@ -3054,12 +3571,14 @@ func bad(
             ..Default::default()
         };
         incremental::prepare(&inv, Sha256::new()).apply(&mut inv);
-        clear_rederived_packages();
         let mut rows = Vec::new();
         let reg = resolve(&inv, &mut |r| rows.push(r));
         assert_eq!(
-            rederived_packages(),
-            vec![("pkg_a", "pkg_a"), ("pkg_b", "pkg_b")]
+            reg.rederived_packages,
+            vec![
+                ("pkg_a".to_owned(), "pkg_a".to_owned()),
+                ("pkg_b".to_owned(), "pkg_b".to_owned())
+            ]
         );
         assert!(reg.rederived.len() == 4);
 
@@ -3068,10 +3587,9 @@ func bad(
             f.cached = true;
         }
         incremental::prepare(&inv, Sha256::new()).apply(&mut inv);
-        clear_rederived_packages();
         rows.clear();
         let reg = resolve(&inv, &mut |r| rows.push(r));
-        assert!(rederived_packages().is_empty());
+        assert!(reg.rederived_packages.is_empty());
         assert!(reg.rederived.is_empty());
         assert!(rows
             .iter()
@@ -3097,10 +3615,12 @@ func bad(
         inv.files[0].cached = false;
         inv.files[0].resolution = None;
         incremental::prepare(&inv, Sha256::new()).apply(&mut inv);
-        clear_rederived_packages();
         rows.clear();
         let reg = resolve(&inv, &mut |r| rows.push(r));
-        assert_eq!(rederived_packages(), vec![("pkg_a", "pkg_a")]);
+        assert_eq!(
+            reg.rederived_packages,
+            vec![("pkg_a".to_owned(), "pkg_a".to_owned())]
+        );
         assert!(reg.rederived.contains("pkg_a/main.go"));
         assert!(reg.rederived.contains("pkg_a/handlers.go"));
         assert!(!reg.rederived.contains("pkg_b/main.go"));

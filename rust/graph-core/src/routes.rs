@@ -17,36 +17,13 @@ macro_rules! re {
 #[path = "routes/go.rs"]
 mod go_placement;
 
-#[cfg(test)]
-static REDERIVED_GO_PACKAGES: std::sync::Mutex<Vec<(String, String)>> =
-    std::sync::Mutex::new(Vec::new());
-
-#[cfg(test)]
-pub(super) fn clear_rederived_packages() {
-    REDERIVED_GO_PACKAGES.lock().unwrap().clear();
-}
-
-#[cfg(test)]
-pub(super) fn rederived_packages() -> Vec<(&'static str, &'static str)> {
-    // Tests compare against string literals; leak only inside #[cfg(test)].
-    REDERIVED_GO_PACKAGES
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(d, p)| {
-            (
-                Box::leak(d.clone().into_boxed_str()) as &'static str,
-                Box::leak(p.clone().into_boxed_str()) as &'static str,
-            )
-        })
-        .collect()
-}
-
 #[derive(Default)]
 pub(crate) struct Registered {
     pub masks: HashMap<String, Vec<(usize, usize)>>,
     pub handled: HashSet<String>,
     pub rederived: HashSet<String>,
+    #[cfg(test)]
+    pub rederived_packages: Vec<(String, String)>,
     pub failures: Vec<Diagnostic>,
 }
 const NAMED: &str = "Go net/http route registration resolved to local handler";
@@ -239,7 +216,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
             continue;
         }
         #[cfg(test)]
-        REDERIVED_GO_PACKAGES.lock().unwrap().push(pkg_key);
+        reg.rederived_packages.push(pkg_key);
         #[cfg(not(test))]
         let _ = pkg_key;
         for f in &pkg_files {

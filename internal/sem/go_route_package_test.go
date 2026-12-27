@@ -928,3 +928,244 @@ func registerGroup(engine *gin.Engine) {
 		}
 	})
 }
+
+// Regression controls for soundness/precision edge cases found during independent review.
+func TestGoRoutePackageReviewRegressions(t *testing.T) {
+	cases := []struct {
+		name      string
+		files     map[string]string
+		forbidden []string
+	}{
+		{
+			name: "chained_constructor_group_does_not_emit_bare_path",
+			files: map[string]string{
+				"router.go": `package p
+import "github.com/gin-gonic/gin"
+var api = gin.New().Group("/api")
+`,
+				"routes.go": `package p
+import "github.com/gin-gonic/gin"
+func register() {
+	api.GET("/users", listUsers)
+	local := gin.New().Group("/local")
+	local.GET("/items", listUsers)
+}
+func listUsers(c *gin.Context) {}
+`,
+			},
+			forbidden: []string{"/users", "/items"},
+		},
+		{
+			name: "pkg_router_escape_mount_and_strip_prefix_group",
+			files: map[string]string{
+				"router.go": `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/gin-gonic/gin"
+)
+var mux = http.NewServeMux()
+var sub = chi.NewRouter()
+var r = gin.New()
+var g = r.Group("/api")
+`,
+				"routes.go": `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/gin-gonic/gin"
+)
+func h(w http.ResponseWriter, r *http.Request) {}
+func gh(c *gin.Context) {}
+func register(root *chi.Mux) {
+	mux.HandleFunc("/escaped", h)
+	http.Handle("/wrap/", wrap(mux))
+	sub.Get("/mounted", h)
+	root.Mount("/v1", sub)
+	http.Handle("/", http.StripPrefix("/x", r))
+	g.GET("/grouped", gh)
+}
+func wrap(h http.Handler) http.Handler { return h }
+`,
+			},
+			forbidden: []string{"/escaped", "/mounted", "/api/grouped", "/grouped"},
+		},
+		{
+			name: "inner_block_shadow_does_not_mask_outer_pkg_var_mutation",
+			files: map[string]string{
+				"paths.go": `package p
+var apiV1 = "/api/v1"
+`,
+				"mutate.go": `package p
+func init() {
+	apiV1 = "/mutated"
+	if false {
+		apiV1 := "shadow"
+		_ = apiV1
+	}
+}
+`,
+				"routes.go": `package p
+import "github.com/gin-gonic/gin"
+func register(r *gin.Engine) {
+	api := r.Group(apiV1)
+	api.GET("/items", listItems)
+}
+func listItems(c *gin.Context) {}
+`,
+			},
+			forbidden: []string{"/api/v1/items", "/items"},
+		},
+		{
+			name: "tainted_factory_unrelated_mount_and_wrapped_return",
+			files: map[string]string{
+				"sub.go": `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func ping(w http.ResponseWriter, r *http.Request) {}
+func secret(w http.ResponseWriter, r *http.Request) {}
+func child() *chi.Mux {
+	c := chi.NewRouter()
+	c.Get("/secret", secret)
+	return c
+}
+func newStripped() *chi.Mux {
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler { return http.StripPrefix("/inner", next) })
+	r.Get("/stripped", ping)
+	return r
+}
+func newUnrelated() *chi.Mux {
+	other := chi.NewRouter()
+	other.Mount("/other", child())
+	r := chi.NewRouter()
+	r.Get("/ok", ping)
+	return r
+}
+func newWrapped() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/wrapped", ping)
+	return wrapRouter(r)
+}
+func wrapRouter(h *chi.Mux) *chi.Mux { return h }
+`,
+				"main.go": `package p
+import "github.com/go-chi/chi/v5"
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/v1", newStripped())
+	root.Mount("/v2", newUnrelated())
+}
+`,
+			},
+			forbidden: []string{"/v1/stripped", "/stripped", "/v2/other/secret", "/other/secret", "/wrapped"},
+		},
+		{
+			name: "factory_param_shadows_package_handler",
+			files: map[string]string{
+				"sub.go": `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func ping(w http.ResponseWriter, r *http.Request) {}
+func newSub(ping http.HandlerFunc) *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/ping", ping)
+	return r
+}
+`,
+				"main.go": `package p
+import "github.com/go-chi/chi/v5"
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/v1", newSub(nil))
+}
+`,
+			},
+			forbidden: []string{},
+		},
+		{
+			name: "non_router_interface_param_emits_no_route",
+			files: map[string]string{
+				"client.go": `package p
+type MyClient interface {
+	GET(path string, out any) error
+}
+func cb() {}
+func fetch(c MyClient) { c.GET("/remote-endpoint", cb) }
+`,
+			},
+			forbidden: []string{"/remote-endpoint"},
+		},
+		{
+			name: "inner_block_reassignment_invalidates_outer_router",
+			files: map[string]string{
+				"routes.go": `package p
+import "github.com/gin-gonic/gin"
+func h(c *gin.Context) {}
+func other() *gin.Engine { return gin.New() }
+func register() {
+	r := gin.New()
+	if true {
+		r = other()
+	}
+	r.GET("/after-reassign", h)
+}
+`,
+			},
+			forbidden: []string{"/after-reassign"},
+		},
+		{
+			name: "captured_strip_middleware_and_multi_arg_strip_helper",
+			files: map[string]string{
+				"routes.go": `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func ping(w http.ResponseWriter, r *http.Request) {}
+func strip(prefix string, h http.Handler) http.Handler {
+	return http.StripPrefix(prefix, h)
+}
+func register() {
+	r := chi.NewRouter()
+	mw := func(next http.Handler) http.Handler { return http.StripPrefix("/rewrite", next) }
+	r.Use(mw)
+	r.Get("/mw-stripped", ping)
+
+	m := http.NewServeMux()
+	m.HandleFunc("/helper-stripped", ping)
+	http.Handle("/h/", strip("/h", m))
+}
+`,
+			},
+			forbidden: []string{"/mw-stripped", "/helper-stripped"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			for name, body := range tc.files {
+				writeFile(t, repo, name, body)
+			}
+			snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, route := range tc.forbidden {
+				if hasAnyRoute(snapshot, route) {
+					t.Fatalf("forbidden route %s emitted (all: %v)", route, routeRelationKeys(snapshot))
+				}
+			}
+			if tc.name == "factory_param_shadows_package_handler" {
+				if _, ok := findHandlesRoute(snapshot, "ping", "/v1/ping"); ok {
+					t.Fatalf("shadowed factory param resolved to package handler ping: %v", routeRelationKeys(snapshot))
+				}
+			}
+		})
+	}
+}
