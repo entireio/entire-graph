@@ -129,8 +129,17 @@ pub(crate) enum Form {
 }
 
 #[derive(Debug, PartialEq)]
+pub(crate) enum Receiver {
+    Current,
+    Qualified(Range<usize>),
+    Unresolved,
+}
+
+#[derive(Debug, PartialEq)]
 pub(crate) struct ThisCall {
+    // The caller's lexical template may differ from the receiver.
     pub owner: usize,
+    pub receiver: Receiver,
     pub caller: Option<usize>,
     pub method: Range<usize>,
     pub type_args: Option<Vec<TypeName>>,
@@ -521,8 +530,22 @@ fn argument(mut value: Node, src: &[u8]) -> Option<Argument> {
     })
 }
 
-fn is_this(n: Node, src: &[u8]) -> bool {
-    unwrap_parens(n).is_some_and(|v| v.ty() == b"identifier" && v.text(src) == b"this")
+// A qualified self can only name one enclosing template. Keep malformed
+// paths distinct from ordinary infix calls so they cannot fall back by name.
+fn this_receiver(n: Node, src: &[u8]) -> Option<Receiver> {
+    let n = unwrap_parens(n)?;
+    match n.ty() {
+        b"identifier" if n.text(src) == b"this" => Some(Receiver::Current),
+        b"field_expression" if n.field(b"field")?.text(src) == b"this" => {
+            let qualifier = n.field(b"value")?;
+            Some(if !n.has_error() && qualifier.ty() == b"identifier" {
+                Receiver::Qualified(qualifier.start()..qualifier.end())
+            } else {
+                Receiver::Unresolved
+            })
+        }
+        _ => None,
+    }
 }
 
 // In `this save(1).toInt` the selection belongs to the right operand.
@@ -545,22 +568,19 @@ fn right_associative(operator: Node, src: &[u8]) -> bool {
 
 fn this_method(owner: usize, caller: Option<usize>, call: Node, src: &[u8]) -> Option<ThisCall> {
     let mut type_args = None;
-    let (field, args, form) = if call.ty() == b"infix_expression" {
+    let (field, args, form, receiver) = if call.ty() == b"infix_expression" {
         let op = call.field(b"operator")?;
         let left = call.field(b"left")?;
         let right = call.field(b"right")?;
-        let args = if right_associative(op, src) {
-            if !is_this(right, src) {
-                return None;
-            }
-            vec![left]
+        let (receiver, args) = if right_associative(op, src) {
+            (this_receiver(right, src)?, vec![left])
         } else {
-            if !is_this(left, src) {
-                return None;
-            }
-            infix_arguments(right).map_or_else(|| vec![right], |n| expressions(n).collect())
+            let receiver = this_receiver(left, src)?;
+            let args =
+                infix_arguments(right).map_or_else(|| vec![right], |n| expressions(n).collect());
+            (receiver, args)
         };
-        (op, args, Form::Infix)
+        (op, args, Form::Infix, receiver)
     } else {
         let arguments = call.field(b"arguments")?;
         if arguments.ty() != b"arguments" || arguments.has_error() {
@@ -580,20 +600,23 @@ fn this_method(owner: usize, caller: Option<usize>, call: Node, src: &[u8]) -> O
             );
             head = head.field(b"function")?;
         }
-        let (field, form) = match head.ty() {
-            b"field_expression" if !head.has_error() && is_this(head.field(b"value")?, src) => {
-                (head.field(b"field")?, Form::Selected)
-            }
-            b"identifier" => (head, Form::Bare),
+        let (field, form, receiver) = match head.ty() {
+            b"field_expression" if !head.has_error() => (
+                head.field(b"field")?,
+                Form::Selected,
+                this_receiver(head.field(b"value")?, src)?,
+            ),
+            b"identifier" => (head, Form::Bare, Receiver::Current),
             _ => return None,
         };
-        (field, expressions(arguments).collect(), form)
+        (field, expressions(arguments).collect(), form, receiver)
     };
     if !matches!(field.ty(), b"identifier" | b"operator_identifier") {
         return None;
     }
     Some(ThisCall {
         owner,
+        receiver,
         caller,
         method: field.start()..field.end(),
         type_args,

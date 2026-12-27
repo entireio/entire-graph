@@ -70,6 +70,11 @@ call to an inherited `go()`. An infix operator ending in a colon takes
 its receiver on the right. For example, `x :: this` calls `this.::(x)`,
 while `this :: xs` has `xs` as its receiver.
 
+In a nested class, `Outer.this.go()` uses the method order of the nearest
+enclosing class, trait or object named `Outer`. The call still belongs to
+the method that contains it. If no enclosing template matches, the call
+stays unresolved.
+
 Only parsed parent types participate.
 The inheritance edges and method lookup use the same parent declarations.
 For a nested class, each enclosing template supplies its own types first,

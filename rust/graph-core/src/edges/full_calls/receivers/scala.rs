@@ -3,7 +3,8 @@ mod parents;
 use super::*;
 use crate::syntax::call_sites::{
     scala::{
-        BoundKind, Declaration, Form, Imports, Literal, Method, ThisCall, TypeBound, TypeName,
+        BoundKind, Declaration, Form, Imports, Literal, Method, Receiver, ThisCall, TypeBound,
+        TypeName,
     },
     Exclusions,
 };
@@ -24,6 +25,7 @@ struct Selected<'a> {
     spelling: &'a str,
     caller: Option<usize>,
     method: &'a Symbol,
+    inherited: bool,
     local: bool,
 }
 
@@ -563,6 +565,19 @@ impl<'i, 'a> Lookup<'i, 'a> {
         }
     }
 
+    fn receiver(&self, owner: &'a str, receiver: &Receiver, src: &[u8]) -> Option<&'a str> {
+        match receiver {
+            Receiver::Current => Some(owner),
+            Receiver::Unresolved => None,
+            Receiver::Qualified(range) => {
+                let name = std::str::from_utf8(&src[range.clone()]).ok()?;
+                std::iter::successors(Some(owner), |id| self.owners[id].enclosing).find(|id| {
+                    self.owners[id].symbol.name.trim_matches('`') == name.trim_matches('`')
+                })
+            }
+        }
+    }
+
     // The flag identifies a single declaration, for which the ordinary
     // direct-call pass can retain its existing file-level evidence.
     fn method(
@@ -791,10 +806,10 @@ impl<'a> Dispatch<'a> {
             return Self::default();
         }
         let mut lookup = Lookup::new(inv, index, types);
-        let bases = &mut lookup.bases;
         for (from, to) in parents {
-            bases.entry(from).or_default().push(to);
+            lookup.bases.entry(from).or_default().push(to);
         }
+        let mut result = Self::default();
         let mut sites = HashMap::new();
         for (file, facts, calls) in files {
             let mut by_start = HashMap::new();
@@ -817,12 +832,12 @@ impl<'a> Dispatch<'a> {
                 if decl.parents.iter().any(Option::is_none) {
                     // The hierarchy emits only named bases. Restore the
                     // undecidable slots before computing dispatch order.
-                    let mut known = bases.remove(id).into_iter().flatten();
+                    let mut known = lookup.bases.remove(id).into_iter().flatten();
                     let ordered = decl
                         .parents
                         .iter()
                         .map(|parent| parent.as_ref().and_then(|_| known.next().flatten()));
-                    bases.insert(id, ordered.collect());
+                    lookup.bases.insert(id, ordered.collect());
                 }
                 by_start.insert(s.source_start_byte, id);
                 if decl.singleton && !facts.in_block(decl) {
@@ -877,6 +892,16 @@ impl<'a> Dispatch<'a> {
                         .direct
                         .binary_search_by_key(&call.method.start, |d| d.name.start)
                         .is_ok();
+                let Some(receiver) = lookup.receiver(id, &call.receiver, &file.content) else {
+                    if direct {
+                        result
+                            .consumed
+                            .entry(file.path.as_str())
+                            .or_default()
+                            .insert(call.method.start);
+                    }
+                    continue;
+                };
                 let local = match call.form {
                     Form::Local(at) => functions.get(&at).copied().filter(|s| s.name == name),
                     _ => None,
@@ -919,23 +944,27 @@ impl<'a> Dispatch<'a> {
                         .collect::<Option<Vec<_>>>()
                         .unwrap_or_default()
                 });
-                sites.entry(id).or_insert_with(Vec::new).push(Application {
-                    call,
-                    type_args,
-                    arrays,
-                    name,
-                    file: &file.path,
-                    direct,
-                    unique: unique.get(name) == Some(&true),
-                    local,
-                });
+                // Resolve argument types in the caller, but dispatch on the
+                // selected template's linearization.
+                sites.entry(receiver).or_insert_with(Vec::new).push((
+                    id,
+                    Application {
+                        call,
+                        type_args,
+                        arrays,
+                        name,
+                        file: &file.path,
+                        direct,
+                        unique: unique.get(name) == Some(&true),
+                        local,
+                    },
+                ));
             }
         }
-        let mut result = Self::default();
         for (id, calls) in sites {
             let (order, visible, incomplete) = linearize(id, &lookup.bases);
             let bindings = substitutions(&order, &lookup.owners, &lookup.bases, types);
-            for site in calls {
+            for (caller_owner, site) in calls {
                 let Application {
                     call,
                     name,
@@ -986,7 +1015,9 @@ impl<'a> Dispatch<'a> {
                     if target.is_some_and(|(s, single)| {
                         single
                             && !s.local
-                            && ((s.container_id == id && call.form != Form::Bare)
+                            && ((s.container_id == id
+                                && id == caller_owner
+                                && call.form != Form::Bare)
                                 || (unique && call.form == Form::Bare && s.file_path == file))
                     }) {
                         continue;
@@ -998,16 +1029,26 @@ impl<'a> Dispatch<'a> {
                         .insert(call.method.start);
                 }
                 if let Some((method, single)) = target {
-                    result.calls.entry(id).or_default().push(Selected {
-                        at: call.method.start,
-                        spelling: name,
-                        caller: call.caller,
-                        method,
-                        local: lexical
-                            || (single && call.form == Form::Bare && method.container_id == id),
-                    });
+                    result
+                        .calls
+                        .entry(caller_owner)
+                        .or_default()
+                        .push(Selected {
+                            at: call.method.start,
+                            spelling: name,
+                            caller: call.caller,
+                            method,
+                            inherited: method.container_id != id,
+                            local: lexical
+                                || (single && call.form == Form::Bare && method.container_id == id),
+                        });
                 }
             }
+        }
+        // Calls from different receiver groups can interleave in one body.
+        // emit searches each caller's sites by byte offset.
+        for selected in result.calls.values_mut() {
+            selected.sort_unstable_by_key(|site| site.at);
         }
         result
     }
@@ -1054,6 +1095,7 @@ impl<'a> Dispatch<'a> {
             spelling,
             caller,
             method,
+            inherited,
             local,
         } in &sites[first..]
         {
@@ -1103,7 +1145,7 @@ impl<'a> Dispatch<'a> {
                     arg_open: None,
                     resolved: true,
                 };
-                let (confidence, reason) = if from.container_id == method.container_id {
+                let (confidence, reason) = if !inherited {
                     (
                         0.9,
                         "method call on this/self resolved to the enclosing type",
@@ -3558,6 +3600,69 @@ mod tests {
                 ("Outside.run", "Foreign.scala:method:Service.go"),
                 ("Chosen.run", "Foreign.scala:method:Service.go"),
             ],
+        );
+    }
+
+    #[test]
+    fn scala_qualified_this_keeps_the_lexical_caller() {
+        check(
+            &[(
+                "Owners.scala",
+                r#"
+                class C { def go() = 1; def run() = C.this.go() }
+                trait Base { def go() = 0 }
+                trait Left extends Base { override def go() = 1 }
+                trait Right extends Base { override def go() = 2 }
+                class Outer extends Base with Left with Right {
+                    type Pick = String
+                    def step(n: Int) = n
+                    def choose[T](x: T) = x
+                    def grouped() = (Outer /*owner*/ .this).go()
+                    class Inner {
+                        type Pick = Int
+                        def go() = 3
+                        def step(n: Int) = 0
+                        def choose[T](x: T) = 0
+                        def own() = Inner.this.go()
+                        def outer() = Outer.this.go()
+                        def plain() = this.go()
+                        def both() = (Outer.this.go(), this.go())
+                        def quoted() = `Outer`.this.go()
+                        def applied() = Outer.this.choose[Pick](1)
+                        def infix() = Outer.this step(1)
+                        def shadow(go: () => Int) = Outer.this.go()
+                        def other() = C.this.go()
+                        def parent() = Base.this.go()
+                        def invalid() = other.Outer.this step(1)
+                        def absent() = Missing.this step(1)
+                        def path() = another.Outer.this.go()
+                    }
+                }
+                trait Reverse extends Base with Right with Left { def run() = Reverse.this.go() }
+                class Opaque extends Base with Missing { def run() = Opaque.this.go() }
+                object Holder { def go() = 5; def run() = Holder.this.go() }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("C.run", "C.go"),
+                        ("Holder.run", "Holder.go"),
+                        ("Inner.applied", "Outer.choose"),
+                        ("Inner.both", "Inner.go"),
+                        ("Inner.both", "Right.go"),
+                        ("Inner.infix", "Outer.step"),
+                        ("Inner.outer", "Right.go"),
+                        ("Inner.own", "Inner.go"),
+                        ("Inner.plain", "Inner.go"),
+                        ("Inner.quoted", "Right.go"),
+                        ("Inner.shadow", "Right.go"),
+                        ("Outer.grouped", "Right.go"),
+                        ("Reverse.run", "Left.go"),
+                    ]
+                );
+            },
         );
     }
 

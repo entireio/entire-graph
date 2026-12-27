@@ -22,5 +22,6 @@ binding even when another parent is unknown. An integer literal must
 fit the range of a `Byte`, `Short` or `Char` parameter before the method
 can win. Local objects can qualify parents and imported helpers within
 their block. An override keeps its inherited default arguments when an
-unknown mixin hides the base method. Scala revision 20 refreshes cached
-relations.
+unknown mixin hides the base method. Calls such as `Outer.this.go()`
+resolve on the named enclosing template, even when an inner class has
+its own `go`. Scala revision 21 refreshes cached relations.
