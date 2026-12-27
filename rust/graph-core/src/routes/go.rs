@@ -1855,11 +1855,35 @@ impl<'a> Resolver<'a> {
     fn eval_may_strip(&mut self, expr: Node) -> Option<bool> {
         let expr = unparen(expr);
         Some(match expr.ty() {
+            b"selector_expression" => {
+                // A method value `w.Wrap` on a variable or package variable:
+                // a same-file method that strips the handler it is given.
+                let (Some(recv), Some(sel)) = (expr.field(b"operand"), expr.field(b"field")) else {
+                    return Some(false);
+                };
+                let recv = unparen(recv);
+                if recv.ty() != b"identifier" {
+                    return Some(false);
+                }
+                let name = self.text(recv);
+                let ty = match self.lookup_id(name) {
+                    Some(bid) => self.bindings[bid].type_name,
+                    None => self.pkg_var_types.get(name).copied().unwrap_or(""),
+                };
+                !ty.is_empty()
+                    && self
+                        .helpers
+                        .method_mask(ty, self.text(sel))
+                        .is_some_and(|m| m.first() == Some(&true))
+            }
             b"func_literal" => {
                 let mut budget = self.budget;
+                let lookups = std::cell::Cell::new(0usize);
                 let strips = {
                     let this = &*self;
+                    let lookups = &lookups;
                     let captured = |name: &str| -> Option<(&'a str, bool)> {
+                        lookups.set(lookups.get() + 1);
                         if let Some(bid) = this.lookup_id(name) {
                             let b = &this.bindings[bid];
                             // As in the Go implementation, a function value
@@ -1882,6 +1906,10 @@ impl<'a> Resolver<'a> {
                     )
                 };
                 self.budget = budget;
+                // One budget unit per captured-name lookup.
+                if !charge(&mut self.budget, lookups.get()) {
+                    return None;
+                }
                 strips?
             }
             b"call_expression" => {
@@ -2165,7 +2193,11 @@ impl<'a> Resolver<'a> {
             outer_ids: Vec::new(),
         };
         let ok = walk_scoped(lit, self.src, &mut v, &mut self.budget);
-        ok.then_some(v.outer_ids)
+        // One id per captured binding, not per occurrence.
+        let mut ids = v.outer_ids;
+        ids.sort_unstable();
+        ids.dedup();
+        ok.then_some(ids)
     }
 
     /// Port of the Go resolver's `paramValueUse`, decision for decision.
@@ -3264,8 +3296,14 @@ impl<'a> Resolver<'a> {
                                 if self.later_writes_reach(bid) {
                                     self.mw_use_observers.entry(bid).or_default().push(oid);
                                 }
-                                // A stored closure: watch what it captured.
-                                for c in self.bindings[bid].captures.clone() {
+                                // A stored closure: watch what it captured,
+                                // one observer per captured binding.
+                                let n = self.bindings[bid].captures.len();
+                                if !charge(&mut self.budget, n) {
+                                    return false;
+                                }
+                                for k in 0..n {
+                                    let c = self.bindings[bid].captures[k];
                                     self.mw_use_observers.entry(c).or_default().push(oid);
                                 }
                             }
@@ -4078,6 +4116,30 @@ func multi() {
             src.push_str(&format!(
                 "\tf{i} := func(n http.Handler) http.Handler {{ return n }}\n\t_ = f{i}\n"
             ));
+        }
+        src.push_str("\tr.Get(\"/x\", h)\n\thttp.ListenAndServe(\":1\", r)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
+    }
+
+    #[test]
+    fn closure_naming_one_local_many_times_used_many_times() {
+        // A stored closure naming one local 200,000 times, used by 50,000
+        // `Use` lines: one observer per captured binding per use.
+        // Limit: 10 seconds in a release build.
+        let mut src = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc main() {\n\tr := chi.NewRouter()\n\tx := 0\n\tf := func(n http.Handler) http.Handler {\n",
+        );
+        for _ in 0..200_000 {
+            src.push_str("\t\t_ = x\n");
+        }
+        src.push_str("\t\treturn n\n\t}\n");
+        for _ in 0..50_000 {
+            src.push_str("\tr.Use(f)\n");
         }
         src.push_str("\tr.Get(\"/x\", h)\n\thttp.ListenAndServe(\":1\", r)\n}\n");
         let start = std::time::Instant::now();

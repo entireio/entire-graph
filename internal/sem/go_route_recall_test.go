@@ -146,6 +146,11 @@ var goRouteEngineDifferences = map[string]string{
 	"captured middleware written after registering still suppresses":     "intent (b)",
 	"c/closure capturing middleware reassigned after Use":                "intent (b)",
 	"stored closure capturing a stripping middleware":                    "intent (b)",
+	"middleware argument: method value on a value parameter":             "intent (b)",
+	"middleware argument: method value on a pointer parameter":           "intent (b)",
+	"middleware argument: method value on a captured receiver":           "intent (b)",
+	"middleware argument: method value on a package variable":            "intent (b)",
+	"middleware argument: With of a named stripping function":            "intent (b)",
 }
 
 // runGoRouteSnapshotCases runs every case on the selected engine and on the
@@ -2532,6 +2537,264 @@ type W struct{}
 func (W) Wrap(n http.Handler) http.Handler { return n }
 func reg(r *chi.Mux, w W) {
 	r.Use(func(n http.Handler) http.Handler { return w.Wrap(n) })
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "middleware argument: function literal",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux) {
+	r.Use(func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) })
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "middleware argument: named function",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux) {
+	r.Use(stripAPI)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "middleware argument: variable holding a named function",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux) {
+	mw := stripAPI
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "middleware argument: variable holding a function literal",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux) {
+	mw := func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "middleware argument: method value on a value parameter",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux, w W) {
+	r.Use(w.Wrap)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "middleware argument: method value on a pointer parameter",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux, w *W) {
+	r.Use(w.Wrap)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "middleware argument: method value on a captured receiver",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux, w W) {
+	func() { r.Use(w.Wrap) }()
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "middleware argument: method value on a package variable",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux) {
+	r.Use(pw.Wrap)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "middleware argument: method value on a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux, s S) {
+	r.Use(s.w.Wrap)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "middleware argument: call returning a middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux) {
+	r.Use(mk())
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "middleware argument: conversion of a stripping function",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux) {
+	r.Use(middleware(stripAPI))
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "middleware argument: With of a named stripping function",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+type S struct{ w W }
+type middleware func(http.Handler) http.Handler
+func mk() func(http.Handler) http.Handler { return stripAPI }
+var pw W
+func reg(r *chi.Mux) {
+	r.With(stripAPI).Get("/y", xH)
 	r.Get("/x", xH)
 }
 `,
