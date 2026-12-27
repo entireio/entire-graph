@@ -669,6 +669,15 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	if scip && flags.Progress {
 		return errors.New("--format scip cannot be combined with --progress; stderr is reserved for the JSON omission note")
 	}
+	// Opening --output can create directories. Finish validating the flags
+	// before touching the destination.
+	profile, err := parseProfile(flags.Profile)
+	if err != nil {
+		return err
+	}
+	if filterActive && mode == "symbols" {
+		return fmt.Errorf("--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance filter relations; use `edges` (not `symbols`)")
+	}
 	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return err
@@ -677,14 +686,14 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	// omission note stay on stderr. The stream may fail after emitting records,
 	// so publish the staged file only when the entire producer returns success.
 	if flags.Output == "" {
-		return writeProviderRecords(ctx, opts, repo, mode, flags, opts.Stdout)
+		return writeProviderRecords(ctx, opts, repo, mode, flags, profile, opts.Stdout)
 	}
 	file, err := openOutputFile(ctx, repo, flags.Output, 0o644)
 	if err != nil {
 		return fmt.Errorf("open --output file %q: %w", flags.Output, err)
 	}
 	defer file.discard()
-	if err := writeProviderRecords(ctx, opts, repo, mode, flags, file); err != nil {
+	if err := writeProviderRecords(ctx, opts, repo, mode, flags, profile, file); err != nil {
 		return err
 	}
 	if err := file.publish(ctx, nil); err != nil {
@@ -693,14 +702,11 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	return nil
 }
 
-func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, flags providerFlags, recordsOut io.Writer) error {
+func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, flags providerFlags, profile sem.Profile, recordsOut io.Writer) error {
 	filterActive := flags.relationFilterActive()
 	compact := flags.Format == "compact-ndjson"
 	scip := flags.Format == "scip"
-	profile, err := parseProfile(flags.Profile)
-	if err != nil {
-		return err
-	}
+	var err error
 	options := sem.ProviderSnapshotOptions{
 		Workers:      flags.Workers,
 		NoNetwork:    flags.NoNetwork,
@@ -792,9 +798,6 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 		}
 	}
 
-	if filterActive && mode == "symbols" {
-		return fmt.Errorf("--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance filter relations; use `edges` (not `symbols`)")
-	}
 	streamSnapshot := opts.streamSnapshot
 	if streamSnapshot == nil {
 		streamSnapshot = sem.StreamSnapshot

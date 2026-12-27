@@ -1017,15 +1017,10 @@ func openConfinedOutputFileUnder(
 // (TestWriteOutputFileDoesNotWriteOutsideThroughALinkSwappedDuringClassification
 // truncated a file outside the repository through exactly that window).
 //
-// So the destination those checks named is not what is opened. The ROUTE is walked
-// once more, component by component, holding each directory open and verifying it by
-// identity, and the file is opened through the handle at the end of that walk. A
-// committed link on the route is refused wherever it is found rather than followed,
-// and a caller-owned one is followed, which is the same ownership rule the checks
-// apply — asked here of the objects the write actually uses.
-//
-// openUnconfinedOutputFile walks target.traversed the way the kernel does — pinning
-// every directory it enters — and returns the destination open for writing.
+// openUnconfinedOutputFile walks target.traversed component by component,
+// following caller-owned links and refusing repository links. It verifies
+// each directory by identity. The returned writer holds the final directory
+// so it can stage and rename the file without resolving the route again.
 //
 // os.Root is used for the pinning and NOT for confinement: one root is opened per
 // directory component, so it bounds nothing except that single openat, and the walk
@@ -1363,14 +1358,14 @@ func racedOutputPathError(rel, given string) error {
 		given, rel)
 }
 
-// openConfinedOutputFile opens the confined destination for writing, and is where
-// the refusal is ENFORCED rather than merely asked.
+// openConfinedOutputFile pins the checked parent directory for staging and
+// publication. The destination remains untouched until the final rename.
 //
 // Every refusal above this one is a CHECK: it reads the filesystem, decides, and
 // returns — and the write then happens in a separate call. Between the two the
 // repository can change the answer. A directory the check accepted becomes a link
 // to .git, os.Root resolves a link that stays inside the root, and .git/config is
-// truncated by a write whose every check passed. That is not another SPELLING of
+// replaced by a write whose every check passed. That is not another SPELLING of
 // the path — it is the same spelling answered twice, differently — so no smarter
 // check can close it. The window has to stop existing.
 //

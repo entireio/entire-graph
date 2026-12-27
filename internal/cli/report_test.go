@@ -91,7 +91,25 @@ func TestIndexReportProtectsOtherFiles(t *testing.T) {
 	run := func(extra ...string) error {
 		return Run(t.Context(), Options{Version: "test", Stdout: &bytes.Buffer{}}, append(args, extra...))
 	}
-	for _, contents := range []string{"", "private notes\n", "# Graph report\n\n- Repository: `local/repo`\nHandwritten notes\n"} {
+	const template = "# Graph report\n\n- Repository: `TBD`\n- Commit: `TBD`\n- Tree: `TBD`\n" +
+		"- Provider: `entire-graph` TBD\n- Completeness: **TBD**\n- Graph: **TBD**\n\n" +
+		"## Languages\n\n| Language | Tier | Files | Symbols |\n| --- | --- | --- | --- |\n\n" +
+		"Owner notes that must survive.\n"
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	generated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, contents := range []string{
+		"", "private notes\n", "# Graph report\n\n- Repository: `local/repo`\nHandwritten notes\n",
+		template, string(generated) + "\nKeep these handwritten notes.\n",
+		string(generated) + "\n| Owner | Notes |\n| --- | --- |\n| Me | Keep this |\n",
+	} {
 		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 			t.Fatal(err)
 		}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -29,23 +30,53 @@ func writeReportFile(ctx context.Context, repo, path, report string, force bool)
 	return out.publish(ctx, check)
 }
 
-// Recognize the generated preamble, including reports from before Markdown
-// escaping. A heading alone is common in handwritten notes. Scan only these
-// lines, even when the caller accidentally points --report at a large file.
+// Reports predating Markdown escaping have the same object IDs, provider
+// metadata and numeric summaries. Headings alone also match handwritten
+// templates, which must never authorize replacement.
+const reportObjectID = "`[0-9a-f]{40}([0-9a-f]{24})?`"
+
+var reportMetadata = regexp.MustCompile(
+	"^- Repository: `.+`\n" +
+		"- Commit: " + reportObjectID + "\n" +
+		"- Tree: " + reportObjectID + "\n" +
+		"- Provider: `" + regexp.QuoteMeta(sem.ProviderName) + "` .*, schema `[0-9]+[.][0-9]+`, profile `(syntax-only|fast|full)`\n" +
+		`- Completeness: \*\*[^*]+\*\* \([0-9]+ of [0-9]+ files parsed, [0-9]+ partial failures\)` + "\n" +
+		`- Graph: \*\*[0-9]+ symbols\*\*, \*\*[0-9]+ relations\*\*$`)
+
+// Every data row, including a language row, ends with a numeric count.
+var reportTableLine = regexp.MustCompile(
+	`^(\| .+ \| [0-9]+ \||\| (Kind|Relation|File|Code) \| Count \||\| --- \| --- \||` +
+		`## (Symbol kinds|Relations|Top files by symbol count|Warnings|Partial failures)|[0-9]+ more not shown\.)$`)
+
 func requireGraphReport(previous io.Reader) error {
 	lines := bufio.NewScanner(previous)
-	for _, prefix := range []string{
-		"# Graph report", "", "- Repository: `", "- Commit: `", "- Tree: `",
-		"- Provider: `" + sem.ProviderName + "` ", "- Completeness: **", "- Graph: **",
-		"", "## Languages", "", "| Language | Tier | Files | Symbols |", "| --- | --- | --- | --- |",
-	} {
-		if lines.Scan() {
-			line := lines.Text()
-			if line == prefix || strings.HasPrefix(prefix, "- ") && strings.HasPrefix(line, prefix) {
-				continue
-			}
-		}
+	refuse := func() error {
 		return errors.Join(errors.New("file is not a generated graph report. Use --force to replace it"), lines.Err())
+	}
+	expect := func(want string) bool { return lines.Scan() && lines.Text() == want }
+	if !expect("# Graph report") || !expect("") {
+		return refuse()
+	}
+	var metadata [6]string
+	for i := range metadata {
+		if !lines.Scan() {
+			return refuse()
+		}
+		metadata[i] = lines.Text()
+	}
+	if !reportMetadata.MatchString(strings.Join(metadata[:], "\n")) ||
+		!expect("") || !expect("## Languages") || !expect("") ||
+		!expect("| Language | Tier | Files | Symbols |") || !expect("| --- | --- | --- | --- |") {
+		return refuse()
+	}
+	// Preserve notes even when a caller copied a real report's header.
+	for lines.Scan() {
+		if len(lines.Bytes()) != 0 && !reportTableLine.Match(lines.Bytes()) {
+			return refuse()
+		}
+	}
+	if lines.Err() != nil {
+		return refuse()
 	}
 	return nil
 }

@@ -34,6 +34,11 @@ func newOutputFile(parent *os.Root, name, given string, perm os.FileMode) (*outp
 		if !previous.Mode().IsRegular() {
 			return nil, fmt.Errorf("refusing to replace %s: not a regular file", given)
 		}
+		// Rename checks the directory's permissions. A read-only file must
+		// still be protected, even for a process that can override its mode.
+		if previous.Mode().Perm()&0o222 == 0 {
+			return nil, &os.PathError{Op: "open", Path: given, Err: fs.ErrPermission}
+		}
 		// In particular, never widen a private destination to the default 0644.
 		perm = previous.Mode().Perm()
 	}
@@ -152,7 +157,9 @@ func (o *outputFile) unchanged(info os.FileInfo) bool {
 
 // Compare without loading a snapshot into memory or trusting size alone.
 func (o *outputFile) compare(ctx context.Context, size int64, check func(io.Reader) error) (bool, error) {
-	old, err := o.dir.Open(o.name)
+	// Check actual write access (including ACLs) without truncating the old
+	// file. Permission to create the temporary file alone is insufficient.
+	old, err := o.dir.OpenFile(o.name, os.O_RDWR, 0)
 	if err != nil {
 		return false, err
 	}

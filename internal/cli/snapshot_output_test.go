@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,6 +155,37 @@ func TestSnapshotOutputRefusalsLeaveNoFile(t *testing.T) {
 			t.Fatalf("the failure must name the flag that caused it: %v", err)
 		}
 		assertVictimIntact(t, blocked, "keep")
+	})
+
+	t.Run("rejected options do not create parents", func(t *testing.T) {
+		for _, args := range [][]string{{"snapshot", "--profile", "invalid"}, {"symbols", "--to", "validateToken"}} {
+			parent := filepath.Join(t.TempDir(), "missing")
+			path := filepath.Join(parent, "nested", "out.ndjson")
+			err := run(append(args, "--repo", repo, "--format", "ndjson", "--no-cache", "--output", path)...)
+			if err == nil || !strings.Contains(err.Error(), args[1]) {
+				t.Fatalf("expected %v to be refused, got %v", args, err)
+			}
+			if _, err := os.Stat(parent); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%v touched the output directory: %v", args, err)
+			}
+		}
+	})
+
+	t.Run("a writable directory does not authorize replacing a read-only file", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "saved.ndjson")
+		write(t, dir, "saved.ndjson", "keep")
+		before := markOutputTime(t, path)
+		if err := os.Chmod(path, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+		err := run("snapshot", "--repo", repo, "--format", "ndjson", "--no-cache", "--output", path)
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("expected a permission error, got %v", err)
+		}
+		assertVictimIntact(t, path, "keep")
+		assertOutputUnchanged(t, path, before)
 	})
 
 	t.Run("the flag requires a value", func(t *testing.T) {
