@@ -725,7 +725,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         return;
     }
     let language = match inv.m_verdicts.get(path) {
-        Some(v) if v.decided() => v.language,
+        Some(&v) if v.decided() => m_verdict::read_as(v, &data),
         _ => classify_content(path, language, &data),
     };
     if language == "Go Module" && size <= LIMIT {

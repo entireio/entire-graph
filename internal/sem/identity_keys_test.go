@@ -628,7 +628,7 @@ func TestMVerdictKeysChangeOnlyWhereTheVerdictFlips(t *testing.T) {
 	want := map[string]mVerdict{
 		"+pkg/f.m": {"MATLAB", "folder"},
 		"a/g.m":    {"Objective-C", "folder"},
-		// `+pkg` and `a` tie: Objective-C.
+		// No evidence in `b` or above it: Objective-C.
 		"b/h.m": {"Objective-C", "folder"},
 	}
 	if !maps.Equal(vAfter, want) {

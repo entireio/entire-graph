@@ -282,8 +282,18 @@ pub(crate) fn run() -> io::Result<()> {
                 };
                 let language = if unclassified {
                     String::new()
-                } else if src.skip || src.cached.is_some() || src.decided {
+                } else if src.skip || src.cached.is_some() {
                     src.language
+                } else if src.decided {
+                    // A MATLAB verdict yields to a decisive Objective-C
+                    // marker in the file.
+                    if src.language == crate::inventory::m_verdict::MATLAB
+                        && crate::inventory::m_verdict::objc_marked(&content)
+                    {
+                        crate::inventory::m_verdict::OBJECTIVE_C.to_owned()
+                    } else {
+                        src.language
+                    }
                 } else {
                     crate::inventory::classify_content(&src.path, &src.language, &content)
                         .to_owned()

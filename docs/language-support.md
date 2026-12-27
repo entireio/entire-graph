@@ -1235,9 +1235,11 @@ language makes every `.m` file of the repository that language. Without any,
 the `.m` files' content decides when every file that names a language
 agrees, and the repository is Objective-C when none does. With evidence for
 both, each folder goes by its own evidence, then the nearest parent folder
-with one-sided evidence, then the majority of decided folders (a tie is
-Objective-C); only a folder with evidence for both decides each file by its
-content, as below. The verdict and the tier that decided it are part of a
+with one-sided evidence, and is Objective-C where neither decides; only a
+folder with evidence for both decides each file by its content, as below.
+Objective-C is the default: a file read under a MATLAB verdict that has a
+line opening with `@interface`, `@implementation`, `@protocol`, `@import`,
+`#import` or `#include`, or a line `@end`, is read as Objective-C. The verdict and the tier that decided it are part of a
 `.m` file's cache key, so a file whose verdict changes is read again.
 
 Within a folder with evidence for both, a `.m` file is MATLAB when it has MATLAB markers, such as a
