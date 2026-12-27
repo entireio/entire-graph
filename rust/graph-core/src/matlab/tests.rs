@@ -1633,3 +1633,29 @@ fn a_script_any_file_of_the_name_may_be_makes_the_body_opaque() {
         assert!(got.is_empty(), "{case}: {got:?}");
     }
 }
+
+#[test]
+fn a_proven_call_on_the_own_object_is_no_script() {
+    let setup = "helper = [1 2];\n";
+    let helper = "function r = helper()\nr = 1;\nend\n";
+    let with = "classdef Box < handle\n methods\n  function go(obj)\n   setup(obj);\n   helper();\n  end\n  function setup(obj)\n  end\n end\nend\n";
+    assert_eq!(
+        edges(&[
+            ("scripts/setup.m", setup),
+            ("helper.m", helper),
+            ("Box.m", with)
+        ]),
+        ["Box.go CALLS Box.setup", "Box.go CALLS helper"]
+    );
+    // Without the object the name may run the script: nothing binds.
+    let without = with.replace("setup(obj);", "setup;");
+    let got: Vec<_> = edges(&[
+        ("scripts/setup.m", setup),
+        ("helper.m", helper),
+        ("Box.m", &without),
+    ])
+    .into_iter()
+    .filter(|e| e.starts_with("Box.go "))
+    .collect();
+    assert!(got.is_empty(), "{got:?}");
+}

@@ -1981,14 +1981,14 @@ impl<'a> Project<'a> {
         let mut callers = HashSet::new();
         for (i, u) in project.units.iter().enumerate() {
             let s = &u.scan;
-            let named = s.references.iter().map(|r| (r.caller, &r.path[..])).chain(
-                s.commands
-                    .iter()
-                    .map(|(c, n)| (*c, std::slice::from_ref(n))),
-            );
-            for (caller, path) in named {
-                if project.runs_script(i, caller, path) {
-                    callers.insert((i, s.roots[caller]));
+            let commands = s.commands.iter().map(|(caller, name)| Reference {
+                caller: *caller,
+                path: vec![name.clone()],
+                ..Default::default()
+            });
+            for r in s.references.iter().cloned().chain(commands) {
+                if project.runs_script(i, &r) {
+                    callers.insert((i, s.roots[r.caller]));
                 }
             }
         }
@@ -2235,12 +2235,17 @@ impl<'a> Project<'a> {
     }
 
     // Whether a name the caller writes may run a read script, in two steps.
-    // A nearer binding takes the name first: a variable, a nested or local
-    // function, a private file (a private script runs). Otherwise any read
+    // A nearer binding the resolution proves takes the name first: a
+    // variable, a nested or local function, a private file (a private
+    // script runs), or a proven call on the caller's own object. Otherwise any read
     // script the name reaches on the path or in its package counts, however
     // many files share the name and whatever class defines it as a method.
-    fn runs_script(&self, unit: usize, caller: usize, path: &[String]) -> bool {
+    fn runs_script(&self, unit: usize, r: &Reference) -> bool {
         let s = &self.units[unit].scan;
+        let (caller, path) = (r.caller, &r.path[..]);
+        let Some((name, packages)) = path.split_last() else {
+            return false;
+        };
         let head = path[0].as_str();
         if s.is_variable(caller, head) {
             return false;
@@ -2253,6 +2258,10 @@ impl<'a> Project<'a> {
             if let Some(p) = self.private_file(unit, head) {
                 return is_script(p);
             }
+            // A proven call on the caller's own object runs the method.
+            if let Ok(Some(_)) = self.own_dispatch(unit, r) {
+                return false;
+            }
             return self
                 .by_stem
                 .get(head)
@@ -2260,13 +2269,32 @@ impl<'a> Project<'a> {
                 .flatten()
                 .any(|&k| is_script(k));
         }
-        let (name, packages) = path.split_last().unwrap();
         let prefix: String = packages.iter().map(|p| format!("+{p}/")).collect();
         self.packaged
             .get(&format!("{prefix}{name}.m"))
             .into_iter()
             .flatten()
             .any(|&k| is_script(k))
+    }
+
+    // `m(obj, ...)` on the caller's own object: the method it dispatches to;
+    // Ok(None) where the call passes no such object or the class lacks the
+    // method; Err where a class that may extend it, or another class that
+    // may dominate a further argument, may define it.
+    fn own_dispatch(&self, unit: usize, r: &Reference) -> Result<Option<(usize, usize)>, ()> {
+        let s = &self.units[unit].scan;
+        let head = r.path[0].as_str();
+        let (Some(o), Some(class)) = (s.self_param(r.caller), s.class_of(r.caller)) else {
+            return Ok(None);
+        };
+        let class = (unit, class);
+        if r.path.len() != 1
+            || r.first_arg.as_deref() != Some(o)
+            || !(r.sole_arg || self.sole_definer(class, head))
+        {
+            return Ok(None);
+        }
+        self.dispatch(class, head)
     }
 
     // The nested or local function of the caller's file a name calls: the
@@ -2359,18 +2387,10 @@ impl<'a> Project<'a> {
                 Target::Class(..) | Target::Script => None,
             };
         }
-        if let (Some(o), Some(class)) = (own, own_class) {
-            // `m(obj, ...)` dispatches on the object: a method the class
-            // may have, and does not certainly lack, leaves no answer.
-            // With more arguments, another class that defines `m` may be
-            // the dominant one, so only a name no other class defines binds.
-            if r.first_arg.as_deref() == Some(o) && (r.sole_arg || self.sole_definer(class, head)) {
-                match self.dispatch(class, head) {
-                    Ok(Some(m)) => return Some(m),
-                    Ok(None) => {}
-                    Err(()) => return None,
-                }
-            }
+        match self.own_dispatch(unit, r) {
+            Ok(Some(m)) => return Some(m),
+            Ok(None) => {}
+            Err(()) => return None,
         }
         if self.methods.contains(head) {
             return None;
