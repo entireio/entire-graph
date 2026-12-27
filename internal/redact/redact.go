@@ -201,6 +201,8 @@ func HashComments(path string) bool {
 // (#privateField, n // 2) are told apart by shape.
 type commentSyntax struct {
 	hash, slashes, guess bool
+	// Line comments can follow a name without intervening whitespace.
+	inline bool
 	// fstrings says f"…" replacement fields may nest quotes (Python).
 	fstrings bool
 	// templates says a backtick opens a template literal with ${ … }
@@ -217,16 +219,17 @@ func commentSyntaxFor(path string) commentSyntax {
 	switch ext {
 	case "py", "pyi", "rb", "sh", "bash", "zsh", "fish", "yaml", "yml", "toml", "r", "pl", "pm",
 		"ps1", "psm1", "cfg", "conf", "env", "properties", "nim", "cr", "ex", "exs", "jl", "tcl", "mk":
-		return commentSyntax{hash: true, fstrings: ext == "py" || ext == "pyi"}
+		python := ext == "py" || ext == "pyi"
+		return commentSyntax{hash: true, inline: python, fstrings: python}
 	case "tf", "tfvars", "hcl":
-		return commentSyntax{hash: true, slashes: true}
+		return commentSyntax{hash: true, slashes: true, inline: true}
 	case "php":
 		// PHP's # also opens an attribute (#[Attr(...)]), so its # is
 		// told apart by shape and does not count as a comment for the
 		// call-site scanner, as before.
 		return commentSyntax{hash: true, slashes: true, guess: true}
 	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte":
-		return commentSyntax{slashes: true, templates: true}
+		return commentSyntax{slashes: true, inline: true, templates: true}
 	case "go", "java", "kt",
 		"kts", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
 		"groovy", "gradle", "proto", "sol", "zig", "fs", "fsx":
@@ -258,6 +261,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 	var spans [][2]int
 	changed := false
 	start, lineStart := 0, 0
+	checkedThrough := 0
 	state := &scanState{text: text, unclosed: map[string]bool{}, syntax: comments, steps: steps}
 	for i := 0; i < len(text); i++ {
 		*steps++
@@ -292,6 +296,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 					start = lineEnd
 					changed = true
 				}
+				state.noteComment(i, lineEnd)
 				i = lineEnd - 1
 				continue
 			}
@@ -317,9 +322,17 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 				if newline := strings.LastIndexByte(text[body:close], '\n'); newline >= 0 {
 					lineStart = body + newline + 1
 				}
+				state.noteComment(i, close+2)
 				i = close + 1
 				continue
 			}
+		}
+		// An inline comment can split a bare token. Its whole extent was
+		// already checked for value shapes, even across the comment. Track
+		// operators in the tail without rescanning it for each /*...*/.
+		if i < checkedThrough {
+			state.track(i, i+1)
+			continue
 		}
 		// A regular-expression literal holding a quote (pattern = /"/) is
 		// scanned on its own, so its quote does not pair with a later
@@ -354,6 +367,18 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 				i = to - 1
 				continue
 			}
+			// A bare token may include the start of a comment right
+			// after an identifier. Leave that comment to the outer scan.
+			if comments.inline {
+				for j := i + 1; j < end; j++ {
+					*steps++
+					if comments.hash && text[j] == '#' || comments.slashes &&
+						(strings.HasPrefix(text[j:], "/*") || strings.HasPrefix(text[j:], "//") && text[j-1] != ':') {
+						checkedThrough, end = end, j
+						break
+					}
+				}
+			}
 			state.track(i, end)
 			i = end - 1
 			continue
@@ -381,7 +406,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		// bindingPrefix, fallbackName, authPassword, readKey and objectKey
 		// each read back within maxBinding bytes of the literal.
 		*steps += 5 * min(i, maxBinding)
-		before := bindingPrefix(text, i, closes)
+		before := bindingPrefix(text, state.beforeTrivia(i), closes)
 		// A read names its fallback: os.environ.get("DB_PASSWORD", "…"),
 		// process.env.DB_PASSWORD || "…", ?? and or. The key being read is
 		// a name: it is never masked by a name, only by its shape.
@@ -654,6 +679,9 @@ type scanState struct {
 	steps *int
 	// syntax is the file's comment and literal syntax.
 	syntax commentSyntax
+	// A contiguous run of comments and whitespace immediately before
+	// the next token. Keep offsets in the original source for window cuts.
+	commentStart, commentEnd int
 	// unclosed remembers openers that found no closing delimiter: none can
 	// close a later one either, so the scan stays linear.
 	unclosed map[string]bool
@@ -678,6 +706,31 @@ type scanState struct {
 	// markers indexes, once per text, the lines that could close a heredoc
 	// (a lone identifier) by that identifier, as ascending line offsets.
 	markers map[string][]int
+}
+
+// noteComment records only comments identified by the scanner outside
+// strings and regular expressions. Cross any number of consecutive
+// comments without searching their bodies again at each binding.
+func (state *scanState) noteComment(start, end int) {
+	if start != state.commentEnd {
+		for start > 0 && isSpace(state.text[start-1]) {
+			*state.steps++
+			start--
+		}
+		state.commentStart = start
+	}
+	for end < len(state.text) && isSpace(state.text[end]) {
+		*state.steps++
+		end++
+	}
+	state.commentEnd = end
+}
+
+func (state *scanState) beforeTrivia(pos int) int {
+	if pos == state.commentEnd {
+		return state.commentStart
+	}
+	return pos
 }
 
 // markerLine returns the offset of the first line at or after from that
@@ -776,12 +829,13 @@ const maxCarryName = 128
 func (state *scanState) bindsCredential(k int) bool {
 	text := state.text
 	operator := text[k]
+	end := state.beforeTrivia(k)
 	next := byte(0)
 	if k+1 < len(text) {
 		next = text[k+1]
 	}
 	prev := byte(0)
-	if k > 0 {
+	if k > 0 && end == k {
 		prev = text[k-1]
 	}
 	if operator == '=' && (next == '=' || next == '>' || strings.IndexByte("=!<>+-*/%&|^:?", prev) >= 0) {
@@ -790,11 +844,36 @@ func (state *scanState) bindsCredential(k int) bool {
 	if operator == ':' && (next == ':' || next == '=' || prev == ':') {
 		return false
 	}
-	prefix := text[max(0, k-maxCarryName):k]
+	prefix := text[max(0, end-maxCarryName):end]
 	if line := strings.LastIndexByte(prefix, '\n'); line >= 0 {
 		prefix = prefix[line+1:]
 	}
+	if operator == ':' && state.syntax.templates {
+		prefix = propertyPrefix(prefix)
+	}
 	return secretKey(prefix + string(operator) + " ")
+}
+
+// In a JS object binding, {["password"]: local = ...} names the same
+// property as {"password": local = ...}. Leave indexed reads alone.
+func propertyPrefix(prefix string) string {
+	head, ok := strings.CutSuffix(strings.TrimSpace(prefix), "]")
+	if !ok {
+		return prefix
+	}
+	open := strings.LastIndexByte(head, '[')
+	if open < 0 {
+		return prefix
+	}
+	lead := strings.TrimSpace(head[:open])
+	key := strings.TrimSpace(head[open+1:])
+	if lead != "" && !strings.HasSuffix(lead, "{") && !strings.HasSuffix(lead, ",") {
+		return prefix
+	}
+	if len(key) >= 2 && (key[0] == '"' || key[0] == '\'') && key[0] == key[len(key)-1] {
+		return key
+	}
+	return prefix
 }
 
 // objectKey reports whether the literal at i, followed by after, is the key
@@ -1846,7 +1925,7 @@ func maskLiteral(before, content string) (string, bool) {
 // line's parity is counted once per line, so the scan stays linear.
 func (state *scanState) commentBody(syntax commentSyntax, i int) int {
 	text := state.text
-	if i > 0 && text[i-1] != ' ' && text[i-1] != '\t' && text[i-1] != '\n' {
+	if !syntax.inline && i > 0 && text[i-1] != ' ' && text[i-1] != '\t' && text[i-1] != '\n' {
 		return i
 	}
 	switch {

@@ -17,15 +17,16 @@ import (
 var nameRules []byte
 
 type nameSet struct {
-	mask    map[string]bool
-	longest int
+	mask     map[string]bool
+	suffixes []string
+	longest  int
 }
 
 var credentialNames = func() nameSet {
 	var rules struct {
-		Nouns, Metadata []string
+		Suffixes, Nouns, Metadata []string
 	}
-	if err := json.Unmarshal(nameRules, &rules); err != nil || len(rules.Nouns) == 0 {
+	if err := json.Unmarshal(nameRules, &rules); err != nil || len(rules.Nouns) == 0 || len(rules.Suffixes) == 0 {
 		return nameSet{}
 	}
 	names := nameSet{mask: make(map[string]bool)}
@@ -36,12 +37,17 @@ var credentialNames = func() nameSet {
 			names.longest = max(names.longest, len(key))
 		}
 	}
+	add(rules.Suffixes, true)
+	for _, term := range rules.Suffixes {
+		names.suffixes = append(names.suffixes, strings.ReplaceAll(term, "_", ""))
+	}
 	add(rules.Nouns, true)
 	add(rules.Metadata, false)
 	return names
 }()
 
-// SecretName reports whether a whole word or compound names a credential.
+// SecretName keeps the original English suffix rule and also recognizes a
+// credential word or compound anywhere in a name.
 // A phrase such as token_type exempts only that noun. A later credential
 // in the same name still counts. The longest rule bounds each lookahead.
 func SecretName(name string) bool {
@@ -49,7 +55,11 @@ func SecretName(name string) bool {
 		// A broken embedded vocabulary must never expose a credential.
 		return true
 	}
-	words := nameWords(name)
+	normalized := norm.NFKC.String(name)
+	if credentialSuffix(name) || normalized != name && credentialSuffix(normalized) {
+		return true
+	}
+	words := nameWords(normalized)
 	for i := range words {
 		key := ""
 		mask := false
@@ -66,10 +76,32 @@ func SecretName(name string) bool {
 	return false
 }
 
+// Retain the old ASCII folding even when normalization would compose a
+// letter with a combining mark. The suffix list spells out the old optional
+// trailing s (including after creds), and keeps bare tokens out.
+func credentialSuffix(name string) bool {
+	var folded strings.Builder
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			folded.WriteByte(c)
+		}
+	}
+	for _, suffix := range credentialNames.suffixes {
+		if strings.HasSuffix(folded.String(), suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 // Preserve case until camel-case and acronym boundaries have been found.
 // The ASCII transition also retains the original passwordé protection.
 func nameWords(name string) []string {
-	chars := []rune(norm.NFKC.String(name))
+	chars := []rune(name)
 	var words []string
 	start := 0
 	for i, r := range chars {

@@ -366,6 +366,14 @@ middle or end of a name, as in `token_über`, `dbMotDePasseProd` or
 `user_비밀번호`. Matching uses Unicode NFKC normalization, ignores case and
 recognizes separators, camel case and acronyms. This also covers decomposed
 accents and compatibility forms. The matcher normalizes only its copy of the name.
+The English suffix rules still cover names such as `dbpassword` and
+`clientsecret` even without a word boundary.
+
+A comment between a name and its assignment or default does not break
+the binding. In a JavaScript or TypeScript destructuring default, the
+property name and the local name both count. For example, in
+`{contraseña: local = …, token_type: kind = …}`, the first default is
+masked and the second stays readable unless its value has a credential shape.
 
 Names such as `token_type`, `password_length`, `secret_rotation_days` and
 `secret_santa_list` describe other things. Their values stay readable unless

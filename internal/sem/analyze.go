@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/redact"
@@ -66,6 +68,7 @@ type AnalyzeProgressEvent struct {
 // this result waits in the pipeline.
 type changedFileScan struct {
 	delta    *fileDelta
+	headers  rollbackHeaders
 	warnings []ProviderWarning
 	stopped  bool
 	err      error
@@ -211,6 +214,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 	result := Result{Base: base, Head: head, SchemaVersion: SchemaVersion, IdentityRevision: IdentityRevision}
 	result.Warnings = append(result.Warnings, policyWarnings...)
 	var deltas []*fileDelta
+	var headers rollbackHeaders
 	appendBudgetWarnings := func(start int) {
 		for _, skipped := range changed[start:] {
 			result.Warnings = append(result.Warnings, budgetSkippedFileWarning(skipped.Path, start, len(changed), options.MaxDuration))
@@ -674,6 +678,10 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if !entitiesSkipped {
 			alignChangeKeys(beforeEntities, afterEntities)
 			changes, removed, added = compareEntities(beforeEntities, afterEntities, oneSidedSuppressed)
+			if parser.binary == "" {
+				scan.headers.capture(beforeLanguage, oldPath, before, beforeEntities, true)
+				scan.headers.capture(afterLanguage, path, after, afterEntities, false)
+			}
 		}
 		if len(changes) == 0 && len(removed) == 0 && len(added) == 0 {
 			// The file changed but no named symbol did: the edit lives at
@@ -784,6 +792,11 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 				emitProgressEvent("parse", i, len(changed), changed[i].Path, i > 0 && i%100 == 0)
 				result.Warnings = append(result.Warnings, scan.warnings...)
 				if scan.delta != nil {
+					if headers == nil {
+						headers = scan.headers
+					} else {
+						maps.Copy(headers, scan.headers)
+					}
 					deltas = append(deltas, scan.delta)
 				}
 				return nil
@@ -866,8 +879,8 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 				change := &file.Changes[i]
 				oldPath := cmp.Or(change.OldPath, file.OldPath, file.Path)
 				newPath := cmp.Or(change.NewPath, file.Path)
-				change.OldSignature = rollbackSignature(file.Language, oldPath, change.OldSignature)
-				change.NewSignature = rollbackSignature(file.Language, newPath, change.NewSignature)
+				change.OldSignature = headers.display(file.Language, oldPath, change.OldSignature, change.BeforeStartLine, true)
+				change.NewSignature = headers.display(file.Language, newPath, change.NewSignature, change.AfterStartLine, false)
 			}
 		}
 	}
@@ -878,9 +891,72 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 	return result, nil
 }
 
-// The rollback parser returns unmasked signatures. Run the same redactor
-// as quoted source at the output boundary, after IDs and change keys are fixed.
-func rollbackSignature(language, path, signature string) string {
+// The rollback parser normalizes a multiline signature onto one line.
+// A line comment then appears to swallow the assignment on the next line.
+// Save only the masked display of these headers while the parsed byte
+// ranges still refer to the source. Identity, matching and ordering keep
+// using the original signatures, including across file moves.
+type rollbackHeader struct {
+	path, signature string
+	line            int
+	old             bool
+}
+
+type rollbackHeaders map[rollbackHeader]string
+
+func (headers *rollbackHeaders) capture(language, path, source string, entities []Entity, old bool) {
+	var marker string
+	switch language {
+	case "Python":
+		marker = "#"
+	case "JavaScript", "TypeScript", "HCL":
+		marker = "//"
+	default:
+		return
+	}
+	var decoded bool
+	for i := range entities {
+		e := &entities[i]
+		comment := strings.Contains(e.Signature, marker) || language == "HCL" && strings.Contains(e.Signature, "#")
+		if !comment || !strings.Contains(e.Signature, "=") {
+			continue
+		}
+		if !decoded {
+			// Parsed ranges refer to decoded bytes, including in UTF-16 files.
+			source, decoded = decodeSourceText(source), true
+		}
+		if e.sourceStartByte < 0 || e.sourceEndByte <= e.sourceStartByte || e.sourceEndByte > len(source) {
+			continue
+		}
+		raw := source[e.sourceStartByte:e.sourceEndByte]
+		// Undo only the whitespace folding of normalize. Never include a
+		// function body or a different declaration in the signature.
+		rest := raw
+		for word := range strings.FieldsSeq(e.Signature) {
+			var ok bool
+			rest, ok = strings.CutPrefix(strings.TrimLeftFunc(rest, unicode.IsSpace), word)
+			if !ok {
+				rest = raw
+				break
+			}
+		}
+		header := raw[:len(raw)-len(rest)]
+		if !strings.Contains(header, "\n") || normalize(header) != e.Signature {
+			continue
+		}
+		if masked, changed := redact.SourceIn(path, header); changed {
+			if *headers == nil {
+				*headers = make(rollbackHeaders)
+			}
+			(*headers)[rollbackHeader{path, e.Signature, e.StartLine, old}] = normalize(masked)
+		}
+	}
+}
+
+func (headers rollbackHeaders) display(language, path, signature string, line int, old bool) string {
+	if masked, ok := headers[rollbackHeader{path, signature, line, old}]; ok {
+		return masked
+	}
 	switch language {
 	case "Python", "JavaScript", "TypeScript", "Kotlin", "PHP", "HCL":
 		if strings.Contains(signature, "=") {

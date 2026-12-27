@@ -54,9 +54,11 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
-	// Revision 69 invalidates cached signatures that exposed values under
-	// multilingual or non-final credential names. Both engines keep the
-	// original signature for identity and change detection.
+	// Revision 70 invalidates cached signatures that exposed values under
+	// multilingual names, joined English suffixes, commented assignments
+	// or renamed destructuring defaults. The original signatures still
+	// determine identity and changes. Development revision 69 missed
+	// some of these bindings and must not be reused.
 	//
 	// Revision 55: Python, JavaScript, TypeScript, Kotlin and PHP signatures (defaults,
 	// decorator arguments, recovered declarations) show a redaction marker in
@@ -257,7 +259,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "69"
+	IdentityRevision     = "70"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -2057,7 +2059,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 					if core == nil {
 						// Mask only the emitted copy. Rollback resolution still
 						// reads the original declarations in result.symbols.
-						symbol.Signature = rollbackSignature(symbol.Language, symbol.FilePath, symbol.Signature)
+						symbol.Signature = result.headers.display(symbol.Language, symbol.FilePath, symbol.Signature, symbol.StartLine, false)
 					}
 					if err := emit(symbol); err != nil {
 						return err

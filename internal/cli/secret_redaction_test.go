@@ -492,6 +492,7 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 		"パスワード", "トークン", "비밀번호", "토큰",
 		"userContraseñaActual", "token_über", "dbMotDePasseProd", "мойТокенСервера",
 		"old_contrasen\u0303a", "old_ハ\u309aスワート\u3099", "old_비밀번호",
+		"dbpassword", "clientsecret", "dbapikeys", "myauthTokens",
 	}
 	// Twenty readable controls per writing system, in every source language.
 	ordinary := strings.Fields(`
@@ -513,9 +514,9 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 	git(t, repo, "config", "user.email", "redaction@example.invalid")
 	// An edited value exercises both sides of the diff. It must still
 	// count as a signature change even though both sides are masked.
-	write(t, repo, "bindings.py", "def fixturepy000(contraseña=\""+token+"\"):\n    return 0\n")
+	write(t, repo, "binding000.py", "def fixturepy000(contraseña=\""+token+"\"):\n    return 0\n")
+	write(t, repo, "comment.py", "def fixtureCommentPy(пароль\n # note\n = \""+token+"\", token_type = \"visiblePy\"):\n    return 0\n")
 	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-qm", "original binding")
 	// The same metadata name occurs twice. Only the credential-shaped
 	// value should be hidden. All other decisions depend on the name.
 	bindings := append(slices.Clone(names), "token_type")
@@ -525,9 +526,9 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 			t.Errorf("Go name classification disagrees for %s", name)
 		}
 	}
-	var definitions, readable []string
+	var definitions, readable, quotedControls []string
 	for _, ext := range []string{"py", "js", "tf"} {
-		var source strings.Builder
+		var controls strings.Builder
 		for i, name := range bindings {
 			symbol := fmt.Sprintf("fixture%s%03d", ext, i)
 			value := []string{password, token}[i%2]
@@ -538,21 +539,59 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 				value = fmt.Sprintf("visible%s%03d", ext, i)
 				readable = append(readable, value)
 			}
+			var source string
 			switch ext {
 			case "py":
-				fmt.Fprintf(&source, "def %s(%s=%q):\n    return 0\n\n", symbol, name, value)
+				source = fmt.Sprintf("def %s(%s=%q):\n    return 0\n\n", symbol, name, value)
 			case "js":
-				fmt.Fprintf(&source, "function %s(%s = %q) { return 0; }\n", symbol, name, value)
+				source = fmt.Sprintf("function %s(%s = %q) { return 0; }\n", symbol, name, value)
 			case "tf":
 				symbol += "_" + name
-				fmt.Fprintf(&source, "%s = %q\n", symbol, value)
+				source = fmt.Sprintf("%s = %q\n", symbol, value)
 			}
 			if i <= len(names) {
+				// Query limits repeated hits from one file. Keep each
+				// sensitive declaration in its own result region.
+				write(t, repo, fmt.Sprintf("binding%03d.%s", i, ext), source)
 				definitions = append(definitions, symbol)
+			} else {
+				controls.WriteString(source)
 			}
 		}
-		write(t, repo, "bindings."+ext, source.String())
+		write(t, repo, "controls."+ext, controls.String())
 	}
+	// Keep the 300 ordinary bindings in both trees. The staged originals
+	// above exercise edits, and risk can spend its budget on the changed
+	// definitions instead of analyzing hundreds of unchanged controls.
+	git(t, repo, "add", "controls.py", "controls.js", "controls.tf")
+	git(t, repo, "commit", "-qm", "original bindings and controls")
+	// Each regression has a readable sibling. HCL masks a whole object
+	// with a sensitive key, so its controls need their own settings.
+	var controlSettings []string
+	for _, c := range []struct{ file, symbol, control, source string }{
+		{"comment.py", "fixtureCommentPy", "visiblePy", "def NAME(пароль\n # note\n = VALUE, token_type = CONTROL):\n    return 0\n"},
+		{"after.py", "fixtureAfterPy", "visibleAfter", "def NAME(密码 = # note\n VALUE, password_length = CONTROL):\n    return 0\n"},
+		{"comment.js", "fixtureCommentJs", "visibleJs", "function NAME(contraseña /* note */ = VALUE, token_type /* note */ = CONTROL) {}\n"},
+		{"line.js", "fixtureLineJs", "visibleLine", "function NAME(パスワード // note\n = VALUE, mode = CONTROL) {}\n"},
+		{"alias.js", "fixtureAliasJs", "visibleAlias", "function NAME({contraseña: local = VALUE, token_type: kind = CONTROL}) {}\n"},
+		{"quoted.js", "fixtureQuotedJs", "visibleQuoted", "function NAME({\"пароль\" /* note */: local = VALUE, display: label = CONTROL}) {}\n"},
+		{"nested.ts", "fixtureNestedTs", "visibleNested", "function NAME({password: {inner: local = VALUE} = {}, mode: kind = CONTROL}: Options) {}\n"},
+		{"computed.js", "fixtureComputedJs", "visibleComputed", "function NAME({[\"密码\"]: local = VALUE, [\"token_type\"]: kind = CONTROL}) {}\n"},
+		{"attribute.tf", "fixtureTf_contraseña", "visibleAttribute", "NAME /* note */ = VALUE\nSIBLING /* note */ = CONTROL\n"},
+		{"comment.tf", "fixtureCommentTf", "visibleTf", "NAME = { 密码 /* note */ = VALUE }\nSIBLING = { token_type /* note */ = CONTROL }\n"},
+		{"quoted.tf", "fixtureQuotedTf", "visibleKey", "NAME = { \"비밀번호\" /* note */ = VALUE }\nSIBLING = { \"password_length\" /* note */ = CONTROL }\n"},
+	} {
+		sibling := "fixtureControl_" + strings.TrimSuffix(c.file, ".tf")
+		if strings.Contains(c.source, "SIBLING") {
+			controlSettings = append(controlSettings, sibling)
+		}
+		write(t, repo, c.file, strings.NewReplacer("NAME", c.symbol, "SIBLING", sibling,
+			"VALUE", fmt.Sprintf("%q", password), "CONTROL", fmt.Sprintf("%q", c.control)).Replace(c.source))
+		definitions = append(definitions, c.symbol)
+		quotedControls = append(quotedControls, c.control)
+		readable = append(readable, c.control)
+	}
+	targets := append(slices.Clone(definitions), controlSettings...)
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-qm", "multilingual bindings")
 	for _, engine := range []string{"rust", "go"} {
@@ -575,7 +614,7 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 					Stdout:  &out, Stderr: &diagnostics,
 				}, append(args, "--repo", repo))
 				if err != nil {
-					t.Fatalf("%s failed: %v", args[0], err)
+					t.Fatalf("%s failed (%T)", args[0], err)
 				}
 				check(args[0], out.String())
 				check(args[0]+" diagnostics", diagnostics.String())
@@ -585,7 +624,7 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 				t.Helper()
 				for i, item := range want {
 					if !strings.Contains(text, item) {
-						t.Fatalf("%s omitted fixture %d", label, i)
+						t.Fatalf("%s omitted fixture %d of %d", label, i+1, len(want))
 					}
 				}
 			}
@@ -607,13 +646,47 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 			require("snapshot controls", string(snapshot), readable)
 			for _, format := range []string{"text", "json"} {
 				args := []string{"def", "--head", "--format", format, "--cache-dir", cache, "--max-context-bytes", "0"}
-				require("def "+format, run(append(args, definitions...)...), definitions)
-				results := run("query", "--head", "--profile", "full", "--format", format, "--cache-dir", cache,
-					"--query", "fixture", "--top-k", "100", "--max-context-bytes", "0")
-				require("query "+format, results, []string{"bindings.py", "bindings.js", "bindings.tf"})
-				run("risk", "--base", "HEAD^", "--head", "HEAD", "--format", format)
+				defs := run(append(args, targets...)...)
+				require("def "+format, defs, targets)
+				require("def controls "+format, defs, quotedControls)
+				// Text prints only its first two ordinary excerpts. A locator
+				// without source cannot demonstrate that a value was masked.
+				// Query pairs against one warm index to exercise that rendering
+				// path for every binding. JSON returns all snippets in one call.
+				query := func(terms string, k int) string {
+					return run("query", "--head", "--profile", "full", "--format", format, "--cache-dir", cache,
+						"--query", terms, "--top-k", fmt.Sprint(k), "--max-context-bytes", "0")
+				}
+				var excerpts strings.Builder
+				if format == "text" {
+					for start := 0; start < len(targets); start += 2 {
+						pair := targets[start:min(start+2, len(targets))]
+						text := query(strings.Join(pair, " "), len(pair))
+						require("query text "+pair[0], text, pair)
+						if want := min(2, len(definitions)-start); want > 0 && strings.Count(text, redact.Marker) < want {
+							t.Fatalf("query text omitted a masked excerpt at fixture %d", start+1)
+						}
+						excerpts.WriteString(text)
+					}
+				} else {
+					var response sem.SearchResponse
+					if err := json.Unmarshal([]byte(query("fixture", len(targets)*2)), &response); err != nil {
+						t.Fatal("invalid JSON query response")
+					}
+					for _, result := range response.Results {
+						excerpts.WriteString(result.Snippet)
+					}
+				}
+				require("query "+format, excerpts.String(), targets)
+				require("query controls "+format, excerpts.String(), quotedControls)
+				if got := strings.Count(excerpts.String(), redact.Marker); got < len(definitions) {
+					t.Fatalf("query %s showed only %d masks for %d definitions", format, got, len(definitions))
+				}
+				risk := run("risk", "--base", "HEAD^", "--head", "HEAD", "--format", format,
+					"--max-entities", fmt.Sprint(len(targets)))
+				require("risk "+format, risk, targets)
 			}
-			run("diff", "--base", "HEAD^", "--head", "HEAD")
+			require("diff text", run("diff", "--base", "HEAD^", "--head", "HEAD"), definitions)
 			diff := run("diff", "--base", "HEAD^", "--head", "HEAD", "--json")
 			require("diff", diff, definitions)
 			if !strings.Contains(diff, `"signature_changed"`) {

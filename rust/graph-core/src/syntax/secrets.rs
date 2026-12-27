@@ -5,18 +5,21 @@
 use super::*;
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use unicode_normalization::UnicodeNormalization;
 
 /// Shown in place of a value that looks like a credential.
 pub(super) const REDACTED: &str = "<redacted>";
 
 #[derive(serde::Deserialize)]
 struct NameRules {
+    suffixes: Vec<String>,
     nouns: Vec<String>,
     metadata: Vec<String>,
 }
 
 struct CredentialNames {
     mask: HashMap<String, bool>,
+    suffixes: Vec<String>,
     longest: usize,
 }
 
@@ -25,23 +28,51 @@ struct CredentialNames {
 const NAME_RULES: &str = include_str!("../../../../internal/redact/credential-names.json");
 static CREDENTIAL_NAMES: LazyLock<Option<CredentialNames>> = LazyLock::new(|| {
     let rules: NameRules = serde_json::from_str(NAME_RULES).ok()?;
-    if rules.nouns.is_empty() {
+    if rules.nouns.is_empty() || rules.suffixes.is_empty() {
         return None;
     }
     let mut mask = HashMap::new();
+    let suffixes: Vec<_> = rules.suffixes.iter().map(|s| s.replace('_', "")).collect();
+    mask.extend(suffixes.iter().cloned().map(|s| (s, true)));
     for (terms, sensitive) in [(rules.nouns, true), (rules.metadata, false)] {
         for term in terms {
             mask.insert(term.replace('_', ""), sensitive);
         }
     }
     let longest = mask.keys().map(String::len).max().unwrap_or_default();
-    Some(CredentialNames { mask, longest })
+    Some(CredentialNames {
+        mask,
+        suffixes,
+        longest,
+    })
 });
 
 pub(super) fn secret_name(name: &str) -> bool {
     let Some(rules) = &*CREDENTIAL_NAMES else {
         // A broken embedded vocabulary must never expose a credential.
         return true;
+    };
+    let has_suffix = |name: &str| {
+        let folded: String = name
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        rules.suffixes.iter().any(|suffix| folded.ends_with(suffix))
+    };
+    // Keep the old ASCII folding as well as matching compatibility forms.
+    if has_suffix(name) {
+        return true;
+    }
+    let normalized;
+    let name = if name.is_ascii() {
+        name
+    } else {
+        normalized = name.nfkc().collect::<String>();
+        if normalized != name && has_suffix(&normalized) {
+            return true;
+        }
+        normalized.as_str()
     };
     let words = name_words(name);
     let mut key = String::new();
@@ -66,11 +97,11 @@ pub(super) fn secret_name(name: &str) -> bool {
 }
 
 fn name_words(name: &str) -> Vec<String> {
-    use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+    use unicode_normalization::char::is_combining_mark;
 
     // Find camel-case and acronym boundaries before folding. An ASCII
     // transition keeps the original passwordé protection.
-    let chars: Vec<_> = name.nfkc().collect();
+    let chars: Vec<_> = name.chars().collect();
     let mut words = Vec::new();
     let mut word = String::new();
     for (i, &c) in chars.iter().enumerate() {
@@ -257,8 +288,8 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
     }
     let mut signature = e.signature.clone();
     let mut cursor = 0;
-    let mut stack = vec![(node, 0)];
-    while let Some((n, depth)) = stack.pop() {
+    let mut stack = vec![(node, 0, false)];
+    while let Some((n, depth, credential_property)) = stack.pop() {
         if depth >= LIMIT {
             continue;
         }
@@ -268,7 +299,8 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
             // readable (token=os.environ["TOKEN"]); the key a reader reads
             // is a name (secret=get_secret("db-name")); an empty literal
             // stays as written.
-            let named = secret_name(&String::from_utf8_lossy(name.text(src)));
+            let named =
+                credential_property || secret_name(&String::from_utf8_lossy(name.text(src)));
             // A readable default can still hold credentials inside its value:
             // a string run under a credential-named key, keyword or pair
             // (cfg={"secret": "…"}, dict(secret="…"), [("secret", "…")]),
@@ -339,8 +371,29 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
         {
             continue;
         }
-        let children = n.children();
-        stack.extend(children.into_iter().rev().map(|c| (c, depth + 1)));
+        // In {password: local = ...}, the default belongs to both the
+        // property and the local binding. Carry a key only down its value
+        // pattern, never into a sibling or a function inside an initializer.
+        let all_children =
+            credential_property && matches!(n.ty(), b"object_pattern" | b"array_pattern");
+        let binding = match n.ty() {
+            b"pair_pattern"
+                if credential_property
+                    || n.field(b"key").is_some_and(|key| {
+                        secret_name(&String::from_utf8_lossy(key.text(src)))
+                    }) =>
+            {
+                n.field(b"value")
+            }
+            b"assignment_pattern" | b"object_assignment_pattern" if credential_property => {
+                n.field(b"left")
+            }
+            _ => None,
+        };
+        for child in n.children().into_iter().rev() {
+            let named = all_children || binding.is_some_and(|v| child.start() == v.start());
+            stack.push((child, depth + 1, named));
+        }
     }
     if signature != e.signature {
         e.id_signature = Some(std::mem::replace(&mut e.signature, signature).into());
@@ -1381,18 +1434,64 @@ mod tests {
     }
 
     #[test]
+    fn renamed_credential_defaults() {
+        for (path, language) in [("test.js", "JavaScript"), ("test.ts", "TypeScript")] {
+            for property in [
+                "contraseña",
+                "пароль",
+                "password",
+                "dbpassword",
+                "ｄｂｐａｓｓｗｏｒｄ",
+                "dbpasswor\u{301}d",
+                "\"비밀번호\"",
+                "[\"密码\"]",
+            ] {
+                let source = format!(
+                    "function open({{ {property} /* alias */: local = '{p}', other: token = '{t}', \
+                     {property}: {{ field: nested = '{p}' }} = {{}}, token_type: kind = 'basic', \
+                     display: label = 'public' }}) {{}}",
+                    p = pw(),
+                    t = tok(),
+                );
+                let sigs = signatures(path, language, &source);
+                let sig = &sigs.iter().find(|(name, _)| name == "open").unwrap().1;
+                assert!(
+                    !sig.contains(&pw()) && !sig.contains(&tok()),
+                    "{path} {property}"
+                );
+                assert_eq!(sig.matches(REDACTED).count(), 3, "{path} {property}");
+                assert!(
+                    sig.contains("basic") && sig.contains("public"),
+                    "{path} {property}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn multilingual_names() {
-        use unicode_normalization::UnicodeNormalization;
         // Both engines must honor every entry of the shared vocabulary.
         let rules: NameRules = serde_json::from_str(NAME_RULES).unwrap();
         for term in &rules.metadata {
             assert!(!secret_name(&format!("db_{term}")), "{term}");
         }
-        for term in &rules.nouns {
+        for suffix in &rules.suffixes {
+            assert!(
+                secret_name(&format!("client{}", suffix.replace('_', ""))),
+                "{suffix}"
+            );
+        }
+        for term in rules.nouns.iter().chain(&rules.suffixes) {
             assert!(secret_name(&term.to_uppercase()), "{term}");
             assert!(secret_name(&format!("db_{term}_prod")), "{term}");
         }
         let mixed = [
+            "dbpassword",
+            "clientsecret",
+            "myauthTokens",
+            "APPAPIKEYS",
+            "svcpass_word",
+            "dbtoken",
             "token_über",
             "monMotDePasseActuel",
             "jeton",
@@ -1410,7 +1509,13 @@ mod tests {
             "token_type_password",
             "password_santa",
         ];
-        for name in rules.nouns.iter().map(String::as_str).chain(mixed) {
+        for name in rules
+            .nouns
+            .iter()
+            .chain(&rules.suffixes)
+            .map(String::as_str)
+            .chain(mixed)
+        {
             for form in [
                 name.nfc().collect::<String>(),
                 name.nfd().collect(),

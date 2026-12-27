@@ -138,12 +138,55 @@ func TestSecretName(t *testing.T) {
 	}
 }
 
+func TestCommentedCredentialBindings(t *testing.T) {
+	// The same syntax must leave the ordinary binding and the comment
+	// readable. Ranges are in the original source even after long comments.
+	for _, tc := range []struct{ path, pattern string }{
+		{"app.py", "def f(NAME # note\n = 'VALUE'): pass"},
+		{"app.py", "def f(NAME\n # note\n = 'VALUE'): pass"},
+		{"app.py", "def f(NAME# note\n # second\n = 'VALUE'): pass"},
+		{"app.py", "def f(NAME: str # note\n = 'VALUE'): pass"},
+		{"app.py", "def f(NAME = # note\n 'VALUE'): pass"},
+		{"app.js", "function f(NAME// note\n = 'VALUE') {}"},
+		{"app.js", "function f(NAME/* note */='VALUE') {}"},
+		{"app.js", "function f(NAME /* note */ /* next */ = /* last */ 'VALUE') {}"},
+		{"app.js", "function f({NAME /* note */: local = 'VALUE'}) {}"},
+		{"app.js", "function f({[\"NAME\"]: local = 'VALUE'}) {}"},
+		{"app.js", "function f({NAME: {inner: local = 'VALUE'} = {}}) {}"},
+		{"app.ts", "function f({\"NAME\" /* note */: local = 'VALUE'}: Opt) {}"},
+		{"app.tf", "NAME /* note */ = \"VALUE\""},
+		{"app.tf", "settings = { NAME/* note */=\"VALUE\" }"},
+		{"app.tf", "settings = { \"NAME\" /* note */ : \"VALUE\" }"},
+		{"app.tf", "NAME /* note " + strings.Repeat("x", maxBinding+1) + " */ = \"VALUE\""},
+	} {
+		for _, name := range []string{"contraseña", "пароль", "dbpassword", "token_über", "密码", "비밀번호", "token_type"} {
+			input := strings.NewReplacer("NAME", name, "VALUE", password).Replace(tc.pattern)
+			want := input
+			if name != "token_type" {
+				want = strings.Replace(input, password, Marker, 1)
+			}
+			got, changed := SourceIn(tc.path, input)
+			if got != want || changed != (input != want) {
+				t.Errorf("wrong masking for %s %s in %.50s", tc.path, name, tc.pattern)
+			}
+			if again, edited := SourceIn(tc.path, got); edited || again != got {
+				t.Errorf("non-idempotent masking for %s %s", tc.path, name)
+			}
+			spans := SourceSpansIn(tc.path, input)
+			start := strings.Index(input, password)
+			if !changed && len(spans) != 0 || changed && (len(spans) != 1 || spans[0] != [2]int{start, start + len(password)}) {
+				t.Errorf("wrong source offsets for %s %s", tc.path, name)
+			}
+		}
+	}
+}
+
 func TestMultilingualNames(t *testing.T) {
-	var rules struct{ Nouns, Metadata []string }
+	var rules struct{ Suffixes, Nouns, Metadata []string }
 	if err := json.Unmarshal(nameRules, &rules); err != nil {
 		t.Fatal(err)
 	}
-	if len(rules.Nouns)+len(rules.Metadata) != len(credentialNames.mask) {
+	if len(rules.Suffixes)+len(rules.Nouns)+len(rules.Metadata) != len(credentialNames.mask) {
 		t.Fatal("duplicate normalized rule")
 	}
 	for _, name := range rules.Metadata {
@@ -151,7 +194,12 @@ func TestMultilingualNames(t *testing.T) {
 			t.Errorf("masked metadata %q", name)
 		}
 	}
-	for _, noun := range rules.Nouns {
+	for _, suffix := range rules.Suffixes {
+		if !SecretName("client" + strings.ReplaceAll(suffix, "_", "")) {
+			t.Errorf("missed credential suffix %q", suffix)
+		}
+	}
+	for _, noun := range append(rules.Nouns, rules.Suffixes...) {
 		for _, form := range []norm.Form{norm.NFC, norm.NFD, norm.NFKC, norm.NFKD} {
 			for _, name := range []string{noun, "db_" + noun + "_prod", strings.ToUpper(noun)} {
 				if !SecretName(form.String(name)) {
@@ -165,6 +213,7 @@ func TestMultilingualNames(t *testing.T) {
 		"meinKennwortNeu", "minhaSenhaAtual", "mioGettoneNuovo", "новыйПарольСайта",
 		"user密码New", "userパスワードProd", "user비밀번호Old", "ｔｏｋｅｎ", "ﾊﾟｽﾜｰﾄﾞ",
 		"token_type_password", "password_length_token_backup", "password_santa",
+		"dbpassword", "ｄｂｐａｓｓｗｏｒｄ", "dbpasswor\u0301d", "clientsecret", "myauthTokens", "APPAPIKEYS", "svcpass_word", "dbtoken",
 	} {
 		if !SecretName(name) {
 			t.Errorf("missed %q", name)
@@ -476,6 +525,9 @@ func TestSourceRunScanIsLinear(t *testing.T) {
 		},
 		"unclosed comment": func(n int) string {
 			return strings.Repeat(`x = "a" /* `, n)
+		},
+		"adjacent comments": func(n int) string {
+			return strings.Repeat("x/*note*/=", n) + "value"
 		},
 		"line comments": func(n int) string {
 			return strings.Repeat(`x = "a" // note`+"\n", n)

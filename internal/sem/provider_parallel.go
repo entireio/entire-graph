@@ -18,6 +18,7 @@ type providerFileResult struct {
 	file                  *FileRecord
 	language              string
 	symbols               []SymbolRecord
+	headers               rollbackHeaders
 	precomputedImports    []string
 	hasPrecomputedImports bool
 	parsed                bool
@@ -377,6 +378,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	result.file = &file
 	result.parsed = true
 	result.symbols = entitySymbols(sc.key, path, parsedLanguage, entities)
+	result.headers.capture(parsedLanguage, path, content, entities, false)
 	// syntheticBoundarySymbols visits every already-parsed symbol
 	// (route/tool/workflow boundary detection), which grows with a file's
 	// symbol count. stop is polled inside its loop, so
