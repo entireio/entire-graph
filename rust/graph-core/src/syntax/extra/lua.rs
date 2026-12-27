@@ -90,7 +90,10 @@ impl Value {
 struct Table {
     // Only a file-local literal gets a module declaration.
     row: Option<usize>,
-    members: Exports,
+    // A child has its own identity. Replacing a field detaches the old
+    // table, so writes through a saved alias cannot affect its replacement.
+    members: BTreeMap<Vec<u8>, Value>,
+    parent: Option<usize>,
 }
 
 #[derive(Default)]
@@ -100,7 +103,7 @@ struct Bindings<'a, 'd> {
     names: HashMap<&'a [u8], Value>,
     tables: Vec<Table>,
     scopes: Vec<Scope<'a>>,
-    // Each loop accumulates entry receivers from a finite set of file-level
+    // Each loop accumulates entry receivers from a finite set of known
     // tables. Keep inner loops' inputs across visits to their outer loop.
     loop_inputs: HashMap<usize, HashMap<&'a [u8], BTreeSet<usize>>>,
     owners: Owners,
@@ -246,6 +249,10 @@ impl<'a> Bindings<'a, '_> {
         repeat
     }
 
+    fn conditional(&self) -> bool {
+        self.scopes.iter().any(|scope| scope.conditional)
+    }
+
     fn revisiting(&self) -> bool {
         self.scopes.iter().any(|s| s.revisit)
     }
@@ -288,32 +295,121 @@ impl<'a> Bindings<'a, '_> {
         }
     }
 
-    fn member(&mut self, table: usize, key: &[u8], end: Option<usize>) {
-        let Ok(key) = std::str::from_utf8(key) else {
-            return;
-        };
-        if self.returned == Some(Value::Table(table)) && !self.revisiting() {
-            // An earlier path returns before this write. Revisiting a loop
-            // only removes matching exports, so other paths stay valid.
-            self.returned = Some(Value::Unknown);
-        }
-        let members = &mut self.tables[table].members;
-        // Replacing M.sub also replaces M.sub.f. A range lookup visits
-        // only the affected descendants, even on large module tables.
-        if !members.is_empty() {
-            let prefix = format!("{key}.");
-            while let Some((path, _)) = members.range(prefix.clone()..).next() {
-                if !path.starts_with(&prefix) {
-                    break;
+    // Only fresh literals and the prefixes of known dotted declarations
+    // create child tables. Aliases refer to them without copying their fields.
+    fn child_table(&mut self, parent: usize, key: &[u8]) -> usize {
+        let child = self.table(None);
+        self.tables[child].parent = Some(parent);
+        self.tables[parent]
+            .members
+            .insert(key.to_vec(), Value::Table(child));
+        child
+    }
+
+    fn select(&self, mut value: Value, keys: &[Option<&[u8]>]) -> Value {
+        for key in keys {
+            if let (Value::Table(table), Some(key)) = (&value, key) {
+                value = self.tables[*table]
+                    .members
+                    .get(*key)
+                    .cloned()
+                    .unwrap_or(Value::Unknown);
+                continue;
+            }
+            // A computed key or a conditional receiver can invalidate any
+            // matching child, but cannot establish a definite export.
+            let mut children = Vec::new();
+            for &table in value.tables() {
+                let members = &self.tables[table].members;
+                if let Some(key) = key {
+                    if let Some(child) = members.get(*key) {
+                        children.extend_from_slice(child.tables());
+                    }
+                } else {
+                    children.extend(members.values().flat_map(Value::tables));
                 }
-                members.remove(&path.clone());
+            }
+            if children.is_empty() {
+                return Value::Unknown;
+            }
+            value = Value::Possible(children.into());
+        }
+        value
+    }
+
+    fn invalidate(&mut self, table: usize, key: Option<&[u8]>) {
+        if let Some(key) = key {
+            if let Some(Value::Table(child)) = self.tables[table].members.remove(key) {
+                self.tables[child].parent = None;
+            }
+        } else {
+            for field in std::mem::take(&mut self.tables[table].members).into_values() {
+                if let Value::Table(child) = field {
+                    self.tables[child].parent = None;
+                }
             }
         }
-        if let Some(end) = end.filter(|_| !self.scopes.iter().any(|s| s.conditional)) {
-            members.insert(key.to_owned(), end);
-        } else {
-            members.remove(key);
+    }
+
+    fn member(&mut self, mut table: usize, key: &[u8], value: Value) {
+        let known = !matches!(value, Value::Unknown) && !self.conditional();
+        if let Some(Value::Table(earlier)) = self.returned {
+            // A return on an earlier path cannot see this later write.
+            let mut ancestor = Some(table);
+            while let Some(id) = ancestor {
+                if id == earlier && !self.revisiting() {
+                    self.returned = Some(Value::Unknown);
+                    break;
+                }
+                ancestor = self.tables[id].parent;
+            }
         }
+        let mut path = key.split(|&c| c == b'.');
+        let Some(leaf) = path.next_back() else { return };
+        for part in path {
+            table = match self.tables[table].members.get(part) {
+                Some(Value::Table(child)) => *child,
+                _ if known => self.child_table(table, part),
+                _ => return,
+            };
+        }
+        self.invalidate(table, Some(leaf));
+        if known {
+            if let Value::Table(child) = value {
+                self.tables[child].parent = Some(table);
+            }
+            self.tables[table].members.insert(leaf.to_vec(), value);
+        }
+    }
+
+    // The public export map stays flat. Walk only the returned table's
+    // attached children, without recursing through unbounded dotted paths.
+    fn exports(&self, table: usize) -> Exports {
+        let mut exports = Exports::new();
+        let mut path = String::new();
+        let mut stack = vec![(0, self.tables[table].members.iter())];
+        while let Some((len, fields)) = stack.last_mut() {
+            path.truncate(*len);
+            let Some((key, value)) = fields.next() else {
+                stack.pop();
+                continue;
+            };
+            let Ok(key) = std::str::from_utf8(key) else {
+                continue;
+            };
+            path.push_str(key);
+            match value {
+                Value::Function(end) => {
+                    exports.insert(path.clone(), *end);
+                }
+                Value::Table(child) => {
+                    path.push('.');
+                    stack.push((path.len(), self.tables[*child].members.iter()));
+                }
+                _ => {}
+            }
+        }
+        exports
     }
 
     fn promote(
@@ -349,7 +445,7 @@ impl<'a> Bindings<'a, '_> {
     ) {
         // The first visit already emitted declarations and ownership.
         if self.revisiting() {
-            return self.member(table, key, None);
+            return self.member(table, key, Value::Unknown);
         }
         let end = match value {
             Some(n) if n.ty() == b"function" => {
@@ -372,105 +468,110 @@ impl<'a> Bindings<'a, '_> {
             }
             None => None,
         };
-        self.member(table, key, end);
+        self.member(table, key, end.map_or(Value::Unknown, Value::Function));
     }
 
-    fn fields(&mut self, expr: Node, src: &[u8], table: usize, name: Option<&[u8]>) {
-        let Some(list) = expr.child(b"fieldlist") else {
-            return;
-        };
-        let mut has_computed_key = false;
-        for field in list.children().into_iter().filter(|f| f.ty() == b"field") {
-            let children = tokens(field);
-            let Some(eq) = children.iter().position(|n| n.ty() == b"=") else {
-                continue; // Positional fields have integer keys.
+    fn fields(&mut self, expr: Node, src: &[u8], root: usize, name: Option<&[u8]>) {
+        // Record nested literals before their first write: an alias can be
+        // saved before the function it will later overwrite is declared.
+        let mut pending = vec![(expr, root)];
+        while let Some((expr, table)) = pending.pop() {
+            let Some(list) = expr.child(b"fieldlist") else {
+                continue;
             };
-            let key = match &children[..eq] {
-                [id] => identifier(*id, src),
-                [left, expr @ .., right]
-                    if left.ty() == b"field_left_bracket"
-                        && right.ty() == b"field_right_bracket" =>
-                {
-                    match bracket_key(expr, src) {
-                        BracketKey::Member(key) => Some(key),
-                        BracketKey::Computed => {
-                            has_computed_key = true;
-                            None
+            let mut has_computed_key = false;
+            for field in list.children().into_iter().filter(|f| f.ty() == b"field") {
+                let children = tokens(field);
+                let Some(eq) = children.iter().position(|n| n.ty() == b"=") else {
+                    continue; // Positional fields have integer keys.
+                };
+                let key = match &children[..eq] {
+                    [id] => identifier(*id, src),
+                    [left, expr @ .., right]
+                        if left.ty() == b"field_left_bracket"
+                            && right.ty() == b"field_right_bracket" =>
+                    {
+                        match bracket_key(expr, src) {
+                            BracketKey::Member(key) => Some(key),
+                            BracketKey::Computed => {
+                                has_computed_key = true;
+                                None
+                            }
+                            BracketKey::NonMember => None,
                         }
-                        BracketKey::NonMember => None,
+                    }
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    let value = single(&children[eq + 1..]);
+                    if let Some(literal) = value.filter(|n| n.ty() == b"tableconstructor") {
+                        if self.conditional() {
+                            continue;
+                        }
+                        let child = self.table(None);
+                        self.member(table, key, Value::Table(child));
+                        pending.push((literal, child));
+                    } else if table == root {
+                        self.field(table, name, key, value, src);
+                    } else {
+                        let end = value.and_then(|v| self.reference(v, src));
+                        self.member(table, key, end.map_or(Value::Unknown, Value::Function));
                     }
                 }
-                _ => None,
-            };
-            if let Some(key) = key {
-                self.field(table, name, key, single(&children[eq + 1..]), src);
+            }
+            // Constructor assignments have no guaranteed order. Keep declarations
+            // and ownership, but a computed key can replace any named export.
+            if has_computed_key {
+                self.invalidate(table, None);
             }
         }
-        // Constructor assignments have no guaranteed order. Keep declarations
-        // and ownership, but a computed key can replace any named export.
-        if has_computed_key {
-            self.tables[table].members.clear();
-        }
+    }
+
+    fn binding(&self, nodes: &[Node], src: &[u8]) -> Option<Value> {
+        // Parentheses can surround the whole expression or just a receiver.
+        let groups = nodes.iter().take_while(|n| n.ty() == b"left_paren").count();
+        let (base, rest) = nodes[groups..].split_first()?;
+        let value = self.names.get(identifier(*base, src)?)?.clone();
+        let keys = selectors(rest, src, Some(groups))?;
+        Some(self.select(value, &keys))
     }
 
     fn assign_member(
         &mut self,
         table: usize,
         name: &[u8],
-        mut parts: &[Node],
+        parts: &[Node],
         value: Option<Node>,
         src: &[u8],
     ) {
-        // A computed selector can match any single component. Keep the
-        // known components on both sides of it.
-        let mut keys = Vec::new();
-        while !parts.is_empty() {
-            let (key, rest) = match parts {
-                [dot, id, rest @ ..] if dot.ty() == b"." => {
-                    let Some(key) = identifier(*id, src) else {
-                        return;
-                    };
-                    (Some(key), rest)
-                }
-                [open, rest @ ..] if open.ty() == b"[" => {
-                    let Some((expr, rest)) = bracket_contents(rest) else {
-                        return;
-                    };
-                    let key = match bracket_key(expr, src) {
-                        BracketKey::Member(key) => Some(key),
-                        BracketKey::Computed => None,
-                        BracketKey::NonMember => return,
-                    };
-                    (key, rest)
-                }
-                // Only incomplete_index supplies a recovered string argument.
-                [arg, rest @ ..] if arg.ty() == b"string_argument" => (string_key(*arg, src), rest),
-                _ => return,
-            };
-            if keys.is_empty() && rest.is_empty() {
-                if let Some(key) = key {
-                    self.field(table, Some(name), key, value, src);
-                } else {
-                    self.tables[table].members.clear();
-                }
-                return;
-            }
-            keys.push(key);
-            parts = rest;
-        }
+        let Some(keys) = selectors(parts, src, None) else {
+            return;
+        };
+        let Some((last, prefix)) = keys.split_last() else {
+            return;
+        };
         if keys.iter().any(Option::is_none) {
-            self.tables[table].members.retain(|path, _| {
-                let mut components = path.as_bytes().split(|&c| c == b'.');
-                !keys.iter().all(|key| {
-                    components
-                        .next()
-                        .is_some_and(|part| key.is_none_or(|k| k == part))
-                })
-            });
+            // A computed selector matches one component, not the whole path.
+            let parents = self.select(Value::Table(table), prefix);
+            for &parent in parents.tables() {
+                self.invalidate(parent, *last);
+            }
+            return;
+        }
+        let path = keys.into_iter().flatten().collect::<Vec<_>>().join(&b'.');
+        if let Some(literal) = value.filter(|n| n.ty() == b"tableconstructor") {
+            if self.conditional() {
+                return self.member(table, &path, Value::Unknown);
+            }
+            let child = self.table(None);
+            self.member(table, &path, Value::Table(child));
+            self.fields(literal, src, child, None);
+        } else if !path.contains(&b'.') {
+            self.field(table, Some(name), &path, value, src);
         } else {
             // A nested assignment cannot establish direct ownership.
-            let path = keys.into_iter().flatten().collect::<Vec<_>>().join(&b'.');
-            self.member(table, &path, value.and_then(|v| self.reference(v, src)));
+            let end = value.and_then(|v| self.reference(v, src));
+            self.member(table, &path, end.map_or(Value::Unknown, Value::Function));
         }
     }
 
@@ -529,8 +630,13 @@ impl<'a> Bindings<'a, '_> {
         let mut values = sides.next().unwrap_or_default().split(|c| c.ty() == b",");
         // Both receivers and right-hand sides see the old bindings.
         let mut writes = Vec::new();
+        let mut member_writes = Vec::new();
         for target in targets.iter().filter(|c| c.ty() == b"variable_declarator") {
-            let value = values.next().and_then(single).filter(|_| !stmt.has_error());
+            let rhs = values
+                .next()
+                .filter(|_| !stmt.has_error())
+                .unwrap_or_default();
+            let value = single(rhs);
             let path = tokens(*target);
             let Some(name) = path.first().and_then(|id| identifier(*id, src)) else {
                 if let [_, error, suffix @ ..] = path.as_slice() {
@@ -541,8 +647,9 @@ impl<'a> Bindings<'a, '_> {
                 continue;
             };
             if path.len() == 1 {
-                let value = value.map(|n| self.unwrap_table(n, src));
-                let binding = match value.filter(|_| self.scopes.is_empty()) {
+                let first = value.and_then(|n| self.table_argument(n, src));
+                let rhs = first.as_deref().unwrap_or(rhs);
+                let binding = match single(rhs).filter(|_| self.scopes.is_empty()) {
                     Some(expr) if expr.ty() == b"tableconstructor" => {
                         let node = if multiple { *target } else { stmt };
                         let row = self.out.as_mut().filter(|_| local).map(|out| {
@@ -553,21 +660,21 @@ impl<'a> Bindings<'a, '_> {
                         Value::Table(table)
                     }
                     Some(expr) if expr.ty() == b"function_call" => Value::Table(self.table(None)),
-                    // Later writes through either spelling affect the same table.
-                    _ => value
-                        .and_then(|expr| identifier(expr, src))
-                        .and_then(|id| self.names.get(id))
-                        .filter(|v| !v.tables().is_empty())
-                        .cloned()
-                        .unwrap_or(Value::Unknown),
+                    // Copy the value at assignment time, including a function's
+                    // declaration identity or the selected child table.
+                    _ => self.binding(rhs, src).unwrap_or(Value::Unknown),
                 };
                 writes.push((name, binding));
             } else {
                 let receiver = self.receiver(name);
                 let value = value.filter(|_| matches!(receiver, Value::Table(_)));
-                for &table in receiver.tables() {
-                    self.assign_member(table, name, &path[1..], value, src);
-                }
+                member_writes.push((receiver, name, path, value));
+            }
+        }
+        // In M.sub, a = {}, M.sub the alias retains the original child.
+        for (receiver, name, path, value) in member_writes {
+            for &table in receiver.tables() {
+                self.assign_member(table, name, &path[1..], value, src);
             }
         }
         for (name, binding) in writes {
@@ -604,39 +711,47 @@ impl<'a> Bindings<'a, '_> {
                 // The ordinary walk already emitted the declaration.
                 self.promote(table, Some(id), Some(stmt));
             }
-            self.member(table, &key, definite.then_some(stmt.end()));
+            self.member(
+                table,
+                &key,
+                if definite {
+                    Value::Function(stmt.end())
+                } else {
+                    Value::Unknown
+                },
+            );
         }
     }
 
     // The unshadowed builtin returns its first argument. Other calls
     // can receive members later, but their arguments imply no exports.
-    fn unwrap_table(&self, expr: Node, src: &[u8]) -> Node {
+    fn table_argument(&self, expr: Node, src: &[u8]) -> Option<Vec<Node>> {
         if expr.ty() != b"function_call" || self.names.contains_key(b"setmetatable".as_slice()) {
-            return expr;
+            return None;
         }
         let call = tokens(expr);
         let [callee, open, args, close] = call.as_slice() else {
-            return expr;
+            return None;
         };
         if identifier(*callee, src) != Some(b"setmetatable")
             || open.ty() != b"function_call_paren"
             || close.ty() != b"function_call_paren"
             || args.ty() != b"function_arguments"
         {
-            return expr;
+            return None;
         }
         let args = tokens(*args);
         let mut parts = args.split(|c| c.ty() == b",");
-        let first = parts.next().and_then(single);
-        if parts.next().is_some_and(|v| !v.is_empty()) && parts.next().is_none() {
-            first.unwrap_or(expr)
-        } else {
-            expr
-        }
+        let first = parts.next()?;
+        (!first.is_empty() && !parts.next()?.is_empty() && parts.next().is_none())
+            .then(|| first.to_vec())
     }
 
     fn result(&mut self, expr: Node, src: &[u8]) -> Option<usize> {
-        let expr = self.unwrap_table(expr, src);
+        let expr = match self.table_argument(expr, src) {
+            Some(first) => single(&first)?,
+            None => expr,
+        };
         if expr.ty() == b"tableconstructor" {
             let table = self.table(None);
             self.fields(expr, src, table, None);
@@ -669,6 +784,47 @@ impl<'a> Bindings<'a, '_> {
             _ => first,
         });
     }
+}
+
+// Both sides use the same parsed selectors. A read may close groups
+// around a receiver. Only a write can contain a recovered string argument.
+fn selectors<'a>(
+    mut parts: &[Node],
+    src: &'a [u8],
+    groups: Option<usize>,
+) -> Option<Vec<Option<&'a [u8]>>> {
+    let mut parens = groups.unwrap_or_default();
+    let mut keys = Vec::new();
+    while !parts.is_empty() {
+        let (key, rest) = match parts {
+            [close, rest @ ..] if close.ty() == b"right_paren" && parens > 0 => {
+                parens -= 1;
+                parts = rest;
+                continue;
+            }
+            [dot, id, rest @ ..] if dot.ty() == b"." || dot.ty() == b"table_dot" => {
+                let key = identifier(*id, src)?;
+                (Some(key), rest)
+            }
+            [open, rest @ ..] if open.ty() == b"[" => {
+                let (expr, rest) = bracket_contents(rest)?;
+                let key = match bracket_key(expr, src) {
+                    BracketKey::Member(key) => Some(key),
+                    BracketKey::Computed => None,
+                    BracketKey::NonMember => return None,
+                };
+                (key, rest)
+            }
+            // Only incomplete_index supplies a recovered string argument.
+            [arg, rest @ ..] if groups.is_none() && arg.ty() == b"string_argument" => {
+                (string_key(*arg, src), rest)
+            }
+            _ => return None,
+        };
+        keys.push(key);
+        parts = rest;
+    }
+    (parens == 0).then_some(keys)
 }
 
 // The target's children are flat, including brackets in a key like keys[i].
@@ -729,6 +885,11 @@ pub(in crate::syntax) fn modules(
         out,
         ..Default::default()
     };
+    // Share the revisit budget across nested loops. If a fixed point is
+    // still unknown, keep walking declarations but publish no export facts.
+    const MAX_REVISITS: usize = 32;
+    let mut revisits = 0;
+    let mut incomplete = false;
     let mut stack = vec![root.children().into_iter()];
     while let Some(block) = stack.last_mut() {
         let stmt = if let Some(stmt) = block.next() {
@@ -738,6 +899,11 @@ pub(in crate::syntax) fn modules(
             let Some(node) = bindings.leave() else {
                 continue;
             };
+            if revisits == MAX_REVISITS {
+                incomplete = true;
+                continue;
+            }
+            revisits += 1;
             node
         };
         match stmt.ty() {
@@ -781,15 +947,19 @@ pub(in crate::syntax) fn modules(
             _ => {}
         }
     }
-    let exports = if let Some(Value::Table(table)) = bindings.returned.filter(|_| bindings.terminal)
-    {
-        if let (Some(out), Some(row)) = (&mut bindings.out, bindings.tables[table].row) {
-            out.rows[row].flags &= !LOCAL;
-        }
-        std::mem::take(&mut bindings.tables[table].members)
-    } else {
-        Exports::default()
-    };
+    let exports =
+        if let Some(Value::Table(table)) = bindings.returned.take().filter(|_| bindings.terminal) {
+            if let (Some(out), Some(row)) = (&mut bindings.out, bindings.tables[table].row) {
+                out.rows[row].flags &= !LOCAL;
+            }
+            if incomplete {
+                Exports::new()
+            } else {
+                bindings.exports(table)
+            }
+        } else {
+            Exports::default()
+        };
     if let Some(out) = bindings.out {
         drop_scope_only(out);
         out.rows.sort_by_key(|r| r.node.start());

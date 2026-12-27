@@ -608,6 +608,50 @@ fn lua_alias_exports_survive_cache_rebuild() {
 }
 
 #[test]
+fn lua_nested_exports_and_loop_limits_survive_cache_rebuild() {
+    for path in ["lib.lua", "lib.luau"] {
+        // Each independent loop adds one receiver and needs one revisit.
+        // On the first visit x cannot reach M.sub. Skipping the last
+        // revisit without discarding uncertain facts would retain sub.keep.
+        for (count, complete) in [(0, true), (32, true), (33, false)] {
+            let mut loops = "do local x; while c do x = M end end; ".repeat(count.min(32));
+            if count > 32 {
+                loops.push_str("local x = {}; while c do x.keep = nil; x = M.sub end;");
+            }
+            let source = format!(
+                "local function ping() end; local f = ping; local M = {{ sub = {{}} }}; \
+                 M.sub.drop = f; local a = M.sub; a.drop = nil; a.keep = f; \
+                 {loops} M.after = function() end; return M"
+            );
+            let mut inv = inventory(&[("Lua", path, &source)]);
+            assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+            let file = &mut inv.files[0];
+            let rebuilt = syntax::module_sites::rebuild(file);
+            let Some(cold) = file.module_sites.as_ref().map(|sites| &sites.lua_exports) else {
+                panic!("no module sites for {path}");
+            };
+            assert_eq!(Some(cold), rebuilt.as_ref().map(|sites| &sites.lua_exports));
+            if complete {
+                assert_eq!(
+                    cold.keys().map(String::as_str).collect::<Vec<_>>(),
+                    ["after", "sub.keep"]
+                );
+            } else {
+                assert!(
+                    cold.is_empty(),
+                    "{path} retained uncertain exports {cold:?}"
+                );
+            }
+            let owner = file.symbols.iter().find(|s| s.qualified_name == "M");
+            let after = file.symbols.iter().find(|s| s.qualified_name == "M.after");
+            assert!(owner
+                .zip(after)
+                .is_some_and(|(m, f)| f.container_id == m.id));
+        }
+    }
+}
+
+#[test]
 fn luau_module_sites_rebuild_like_a_cold_parse() {
     let code = "local api: any = require('./api')\nexport type Id = number\nlocal function run<T>(v: T): T\n  return api.ping(v) :: T\nend\nreturn run\n";
     let mut inv = inventory(&[("Lua", "main.luau", code)]);

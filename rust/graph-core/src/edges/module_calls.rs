@@ -1167,6 +1167,126 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_function_copies_keep_declaration_identity() {
+        for (body, expected) in [
+            ("local forwarded = ping", Some("ping")),
+            ("local f = (ping); local forwarded = f", Some("ping")),
+            ("local forwarded: any = ping", Some("ping")),
+            ("local forwarded; do forwarded = ping end", Some("ping")),
+            ("local forwarded = ping; ping = nil", Some("ping")),
+            ("local forwarded; ping, forwarded = nil, ping", Some("ping")),
+            (
+                "local forwarded = ping; do local forwarded = nil end",
+                Some("ping"),
+            ),
+            ("local forwarded = ping; forwarded = other", Some("other")),
+            ("local forwarded = ping; forwarded = nil", None),
+            ("local forwarded; if flag then forwarded = ping end", None),
+            (
+                "local forwarded = ping; if flag then forwarded = other end",
+                None,
+            ),
+            ("do local forwarded = ping end", None),
+            ("local forwarded = ping or other", None),
+        ] {
+            let source = format!(
+                "local function ping() end; local function other() end; {body}; return {{ ping = forwarded }}"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "ping",
+            &[(
+                "local function ping() end; local forwarded = ping; local M = {}; \
+             M.ping = forwarded; forwarded = nil; return M",
+                Some("ping"),
+            )],
+        );
+    }
+
+    #[test]
+    fn lua_nested_alias_writes_follow_the_selected_table() {
+        for (body, expected) in [
+            ("local a = M.sub; a.ping = nil", None),
+            ("local a; M.sub, a = {}, M.sub; M.sub.ping = replace; a.ping = nil", Some("replace")),
+            ("local a; a, M.sub = M.sub, {}; M.sub.ping = replace; a.ping = nil", Some("replace")),
+            ("local function setmetatable() return {} end; local a = setmetatable(M.sub, {}); a.ping = nil", Some("send")),
+            ("local a = M.sub; M.sub = {}; a.ping = replace", None),
+            ("local a; a = M.sub; a.ping = nil", None),
+            ("local a; do a = M.sub end; a.ping = nil", None),
+            ("local a = (M).sub; a.ping = nil", None),
+            ("local a = setmetatable(M.sub, {}); a.ping = nil", None),
+            ("local a = M['missing']; a.ping = nil", Some("send")),
+            (
+                "local a = M.sub; if flag then a = M.other end; a.ping = nil",
+                None,
+            ),
+            ("local a = M[key]; a.ping = replace", None),
+            ("local a = M[1]; a.ping = nil", Some("send")),
+            ("local a = M['sub.ping']; a.ping = nil", Some("send")),
+            (
+                "local a = M.sub; if flag then return M end; a.ping = replace",
+                None,
+            ),
+            ("local a = M['sub']; a['ping'] = nil", None),
+            ("local a = (M.sub); local b = a; b.ping = nil", None),
+            ("local a: any = M.sub; a[key] = nil", None),
+            ("local a = M.sub; a.ping = replace", Some("replace")),
+            ("local a = M.sub; a.other = nil", Some("send")),
+            ("local a = M.other; a.ping = nil", Some("send")),
+            ("local a = M.sub; a = {}; a.ping = nil", Some("send")),
+            (
+                "local a = M.sub; do local a = {}; a.ping = nil end",
+                Some("send"),
+            ),
+            (
+                "local a = M.sub; M.sub = {}; M.sub.ping = replace; a.ping = nil",
+                Some("replace"),
+            ),
+            ("local a; if flag then a = M.sub end; a.ping = nil", None),
+            ("local a = M.sub; if flag then a.ping = replace end", None),
+            ("local a = M[key]; a.ping = nil", None),
+            ("local a = M[key]; a.other = nil", Some("send")),
+            ("local a = M.sub; a = M.other; a.ping = nil", Some("send")),
+            ("local x = {}; while c do x.ping = nil; x = M.sub end", None),
+            (
+                "local a = M.sub; a.ping = nil; M.sub.ping = replace",
+                Some("replace"),
+            ),
+        ] {
+            let source = format!(
+                "local function send() end; local function replace() end; \
+                 local M = {{ sub = {{}}, other = {{}} }}; M.sub.ping = send; {body}; return M"
+            );
+            assert_lua_require("sub.ping", &[(&source, expected)]);
+        }
+        for (body, expected) in [
+            ("local a = M.sub; local b = a['inner']; b.ping = nil", None),
+            ("local a = (M.sub)['inner']; a.ping = nil", None),
+            ("local a = M['sub'].inner; a.ping = nil", None),
+            (
+                "local a = M.sub.inner; a.other = nil",
+                Some("M.sub.inner.ping"),
+            ),
+            ("local a = M[key].inner; a.ping = nil", None),
+        ] {
+            let source = format!(
+                "local M = {{ sub = {{ inner = {{}} }} }}; function M.sub.inner.ping() end; \
+                 {body}; return M"
+            );
+            assert_lua_require("sub.inner.ping", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "sub.inner.ping",
+            &[(
+                "local M = { sub = { inner = {} } }; local a = M.sub.inner; \
+             function M.sub.inner.ping() end; a.ping = nil; return M",
+                None,
+            )],
+        );
+    }
+
+    #[test]
     fn lua_require_follows_explicit_function_references() {
         let cases = [
             (
