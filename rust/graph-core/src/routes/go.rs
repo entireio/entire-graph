@@ -1033,7 +1033,8 @@ func bad(
         let (reg, rows) = resolve_files(vec![("factories.go", &factories), ("main.go", main)]);
         assert_eq!(reg.failures.len(), 1, "{:?}", reg.failures);
         assert_eq!(reg.failures[0].code, "E_GO_ROUTE_BUDGET_EXCEEDED");
-        assert_eq!(reg.failures[0].effect_scope, "package");
+        assert_eq!(reg.failures[0].effect_scope, "file");
+        assert_eq!(reg.failures[0].file_path, "main.go");
         assert!(
             !rows
                 .iter()
@@ -1044,8 +1045,8 @@ func bad(
 
     #[test]
     fn multi_mount_factory_budget_emits_single_package_diagnostic() {
-        // Case 1: Multiple mounts across callers hitting MAX_FACTORY_EXPANSIONS emit
-        // exactly one package-scoped E_GO_ROUTE_BUDGET_EXCEEDED diagnostic.
+        // Case 1: Multiple mounts in the same caller file hitting MAX_FACTORY_EXPANSIONS
+        // emit one file-scoped E_GO_ROUTE_BUDGET_EXCEEDED diagnostic on that caller.
         let mut factories = String::from(
             "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc leaf(w http.ResponseWriter, r *http.Request) {}\nfunc f5() *chi.Mux { r := chi.NewRouter(); r.Get(\"/end\", leaf); return r }\n",
         );
@@ -1063,10 +1064,11 @@ func bad(
             resolve_files(vec![("factories.go", &factories), ("main.go", main_exp)]);
         assert_eq!(reg_exp.failures.len(), 1, "{:?}", reg_exp.failures);
         assert_eq!(reg_exp.failures[0].code, "E_GO_ROUTE_BUDGET_EXCEEDED");
-        assert_eq!(reg_exp.failures[0].effect_scope, "package");
+        assert_eq!(reg_exp.failures[0].effect_scope, "file");
+        assert_eq!(reg_exp.failures[0].file_path, "main.go");
 
         // Case 2: Oversized mount exceeding MAX_FACTORY_EDGES does not consume total_emitted
-        // for a smaller sibling mount, and reports one package-scoped diagnostic.
+        // for a smaller sibling mount, and reports the diagnostic on the caller file.
         let mut big = String::from(
             "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc small() *chi.Mux { r := chi.NewRouter(); r.Get(\"/ok\", h); return r }\nfunc big() *chi.Mux {\n\tr := chi.NewRouter()\n",
         );
@@ -1079,7 +1081,8 @@ func bad(
             resolve_files(vec![("factories.go", &big), ("main.go", main_edge)]);
         assert_eq!(reg_edge.failures.len(), 1, "{:?}", reg_edge.failures);
         assert_eq!(reg_edge.failures[0].code, "E_GO_ROUTE_BUDGET_EXCEEDED");
-        assert_eq!(reg_edge.failures[0].effect_scope, "package");
+        assert_eq!(reg_edge.failures[0].effect_scope, "file");
+        assert_eq!(reg_edge.failures[0].file_path, "main.go");
         assert!(rows_edge
             .iter()
             .any(|r| r.kind == "HANDLES_ROUTE" && r.to_id == "external:route:/small/ok"));

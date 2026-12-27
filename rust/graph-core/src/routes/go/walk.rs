@@ -287,6 +287,7 @@ pub(super) fn resolve_package_with_budget(
         let mut wrapped_returned_names: HashSet<&str> = HashSet::new();
         let mut pending_closures: HashMap<usize, RouterState> = HashMap::new();
         let mut in_factory = false;
+        let mut fn_body_depth = 0usize;
         let mut stack = vec![WalkStep::Enter(pf.root, 0usize)];
 
         while let Some(step) = stack.pop() {
@@ -316,7 +317,11 @@ pub(super) fn resolve_package_with_budget(
                                     continue;
                                 }
                                 let name = node_text(src, lhs);
-                                if !is_short && in_factory && returned_names.contains(name) {
+                                if !is_short
+                                    && in_factory
+                                    && returned_names.contains(name)
+                                    && scopes.targets_factory_router(name)
+                                {
                                     if let Some(summary) = facts.factories.get_mut(&current_fn) {
                                         summary.tainted = true;
                                         summary.routes.clear();
@@ -336,7 +341,7 @@ pub(super) fn resolve_package_with_budget(
                                     pidx,
                                     &pf.imports,
                                     &current_fn,
-                                    in_factory,
+                                    in_factory && scopes.scopes.len() <= fn_body_depth,
                                     &returned_names,
                                     &wrapped_returned_names,
                                     &mut scopes,
@@ -359,7 +364,7 @@ pub(super) fn resolve_package_with_budget(
                                 pidx,
                                 &pf.imports,
                                 &current_fn,
-                                in_factory,
+                                in_factory && scopes.scopes.len() <= fn_body_depth,
                                 &returned_names,
                                 &wrapped_returned_names,
                                 &mut scopes,
@@ -369,16 +374,25 @@ pub(super) fn resolve_package_with_budget(
                     }
                     b"const_spec" => {
                         let (names, values) = spec_names_and_values(decl, src);
-                        for (i, name) in names.into_iter().enumerate() {
-                            let val = values.get(i).and_then(|v| {
-                                eval_go_string_node(
-                                    *v,
-                                    src,
-                                    &|id| scopes.lookup_const(id, &facts.pkg_consts),
-                                    0,
-                                )
-                            });
-                            let cur = scopes.cur();
+                        // Evaluate all RHS expressions against the pre-declaration scope
+                        // before installing any of the spec's newly declared names.
+                        let evaluated: Vec<(&str, Option<String>)> = names
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, name)| {
+                                let val = values.get(i).and_then(|v| {
+                                    eval_go_string_node(
+                                        *v,
+                                        src,
+                                        &|id| scopes.lookup_const(id, &facts.pkg_consts),
+                                        0,
+                                    )
+                                });
+                                (name, val)
+                            })
+                            .collect();
+                        let cur = scopes.cur();
+                        for (name, val) in evaluated {
                             cur.locals.insert(name);
                             cur.consts.insert(name, val);
                         }
@@ -486,6 +500,7 @@ pub(super) fn resolve_package_with_budget(
                                 .map(|s| s.id.clone())
                                 .unwrap_or_default();
                             in_factory = facts.factories.contains_key(&current_fn);
+                            fn_body_depth = scopes.scopes.len() + 1;
                             let (direct, wrapped) = n
                                 .field(b"body")
                                 .map(|b| returned_router_names(b, src))
@@ -927,10 +942,9 @@ pub(super) fn resolve_package_with_budget(
     // Pass 4: Expand cross-file mounted returned-router factories (package-wide
     // bounded iterative worklist and emitted-edge budget).
     let mounts = std::mem::take(&mut facts.factory_mounts);
-    let mut factory_budget_reported = false;
+    let mut factory_budget_reported: HashSet<String> = HashSet::new();
     let mut total_expansions = 0usize;
     let mut total_emitted = 0usize;
-    let pkg_report_path = files.first().map(|f| f.path.clone()).unwrap_or_default();
     for mount in mounts {
         let mut work = vec![(mount.mount_prefix, mount.factory_key, 0usize)];
         let mut visited: HashSet<(String, FnKey)> = HashSet::new();
@@ -1022,14 +1036,14 @@ pub(super) fn resolve_package_with_budget(
             }
         }
         if expansion_exceeded || edge_exceeded {
-            if !factory_budget_reported {
-                factory_budget_reported = true;
+            let caller_path = &files[mount.caller_file_idx].path;
+            if factory_budget_reported.insert(caller_path.clone()) {
                 reg.failures.push(Diagnostic {
                     code: "E_GO_ROUTE_BUDGET_EXCEEDED".into(),
                     severity: "warning".into(),
-                    file_path: pkg_report_path.clone(),
-                    effect_on_semantic_completeness: "Go factory route expansion exceeded the package work budget; oversized or remaining mount expansions omitted".into(),
-                    effect_scope: "package".into(),
+                    file_path: caller_path.clone(),
+                    effect_on_semantic_completeness: "Go factory route expansion exceeded the package work budget; expanded routes omitted for this mount".into(),
+                    effect_scope: "file".into(),
                     detail: "Cross-file returned-router factory expansion exceeded the package-wide worklist or emitted-edge limit".into(),
                     ..Default::default()
                 });
@@ -1163,7 +1177,7 @@ fn bind_local_rhs<'a>(
                         };
                         LocalRouter::Known(RouterState {
                             framework: fw.to_owned(),
-                            prefix: if is_returned && !in_factory {
+                            prefix: if is_returned && !in_factory && is_mountable_framework(fw) {
                                 None
                             } else {
                                 Some(prefix)

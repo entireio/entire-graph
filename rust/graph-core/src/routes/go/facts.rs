@@ -208,6 +208,24 @@ impl<'a> ScopeStack<'a> {
         }
         false
     }
+    /// Return true if the innermost lexical binding for `name` is the enclosing
+    /// factory's returned router (not a shadowed local or handler parameter).
+    pub fn targets_factory_router(&self, name: &str) -> bool {
+        for s in self.scopes.iter().rev() {
+            if s.locals.contains(name)
+                || s.routers.contains_key(name)
+                || s.param_or_var_names.contains(name)
+                || s.clients.contains(name)
+                || s.factory_locals.contains_key(name)
+            {
+                return matches!(
+                    s.routers.get(name),
+                    Some(LocalRouter::Known(st)) if st.factory.is_some()
+                );
+            }
+        }
+        false
+    }
 }
 
 impl<'a> PackageFacts<'a> {
@@ -770,7 +788,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                             if let Some(base) = type_base_name(rt) {
                                 facts.fn_return_types.insert(key.clone(), base.to_owned());
                             }
-                            if root_framework_for_type(rt).is_some()
+                            if root_framework_for_type(rt).is_some_and(is_mountable_framework)
                                 || matches!(rt, "chi.Router" | "fiber.Router" | "http.Handler")
                             {
                                 fn_return_router.insert(key.clone(), idx);
@@ -1008,22 +1026,31 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                     FactStep::AfterDecl(n) => {
                         if n.ty() == b"const_spec" {
                             let (names, values) = spec_names_and_values(n, src);
-                            for (i, name) in names.into_iter().enumerate() {
-                                let val = values.get(i).and_then(|v| {
-                                    eval_go_string_node(
-                                        *v,
-                                        src,
-                                        &|id| {
-                                            fact_lookup_const(
-                                                &fact_scopes,
-                                                &fact_consts,
-                                                &facts.pkg_consts,
-                                                id,
-                                            )
-                                        },
-                                        0,
-                                    )
-                                });
+                            // Evaluate all RHS expressions against the pre-declaration scope
+                            // before installing any of the spec's newly declared names.
+                            let evaluated: Vec<(&str, Option<String>)> = names
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, name)| {
+                                    let val = values.get(i).and_then(|v| {
+                                        eval_go_string_node(
+                                            *v,
+                                            src,
+                                            &|id| {
+                                                fact_lookup_const(
+                                                    &fact_scopes,
+                                                    &fact_consts,
+                                                    &facts.pkg_consts,
+                                                    id,
+                                                )
+                                            },
+                                            0,
+                                        )
+                                    });
+                                    (name, val)
+                                })
+                                .collect();
+                            for (name, val) in evaluated {
                                 if let Some(cur) = fact_scopes.last_mut() {
                                     cur.insert(name);
                                 }

@@ -1585,6 +1585,129 @@ func register(r *gin.Engine, value any) {
 		if hasAnyRoute(snapshot, "/pkg") {
 			t.Fatalf("type switch alias leaked package const /pkg (routes: %v)", routeRelationKeys(snapshot))
 		}
+
+		// Positive control: outside the type switch, package const path resolves to /pkg.
+		ctrlRepo := t.TempDir()
+		writeFile(t, ctrlRepo, "consts.go", `package app
+
+const path = "/pkg"
+`)
+		writeFile(t, ctrlRepo, "routes.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func h(c *gin.Context) {}
+
+func register(r *gin.Engine) {
+	r.GET(path, h)
+}
+`)
+		ctrlSnap, err := BuildProviderSnapshot(t.Context(), ctrlRepo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(ctrlSnap, "h", "/pkg"); !ok {
+			t.Fatalf("control missing /pkg (routes: %v)", routeRelationKeys(ctrlSnap))
+		}
+	})
+
+	t.Run("multi_const_spec_uses_pre_decl_scope", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "consts.go", `package app
+
+const path = "/outer"
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func h(c *gin.Context) {}
+
+func register(r *gin.Engine) {
+	const path, child = "/inner", path
+	r.GET(child, h)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "h", "/outer"); !ok {
+			t.Fatalf("expected /outer from pre-declaration const spec (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/inner") {
+			t.Fatalf("incorrectly resolved child against same-spec path: /inner (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("non_mountable_gin_factory_emits_direct_routes", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "router.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func h(c *gin.Context) {}
+
+func newRouter() *gin.Engine {
+	r := gin.New()
+	r.GET("/x", h)
+	return r
+}
+
+func main() {
+	newRouter().Run(":8080")
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "h", "/x"); !ok {
+			t.Fatalf("missing /x from non-mountable gin factory (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("factory_handler_shadowed_r_reassignment_does_not_taint", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func newSub() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/x", func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(context.Background())
+		_ = r
+	})
+	return r
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/api", newSub())
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !hasAnyRoute(snapshot, "/api/x") {
+			t.Fatalf("shadowed handler request param reassignment tainted factory (routes: %v)", routeRelationKeys(snapshot))
+		}
 	})
 
 	t.Run("reassigned_factory_router_drops_stale_routes", func(t *testing.T) {
