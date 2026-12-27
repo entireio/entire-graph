@@ -139,6 +139,8 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
+	"literal using a stripping package variable stored into a field":                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"literal using a stripping package variable of another name stored into a field":        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"local shadowing a harmless function stored into a field":                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"method and function sharing a name stored into a field":                                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"literal capturing a stripping local stored into a field":                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -4196,6 +4198,60 @@ func main() {
 }
 `,
 			want: []string{"/x -> h"},
+		},
+		{
+			name: "literal using a stripping package variable stored into a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+var mw = middleware.StripPrefix("/api")
+func (s *S) init() { s.strip = func(h http.Handler) http.Handler { return mw(h) } }
+`,
+		},
+		{
+			name: "literal using a stripping package variable of another name stored into a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+var apiStrip = middleware.StripPrefix("/api")
+func (s *S) init() { s.strip = func(h http.Handler) http.Handler { return apiStrip(h) } }
+`,
+		},
+		{
+			name: "method with a router parameter called through a package value",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func h(w http.ResponseWriter, r *http.Request) {}
+type S struct{}
+var s S
+func (S) reg(m *chi.Mux) { m.Get("/x", h) }
+func main() {
+	r := chi.NewRouter()
+	s.reg(r)
+	http.ListenAndServe(":1", http.StripPrefix("/api", r))
+}
+`,
 		},
 	}, nil)
 }

@@ -13,6 +13,9 @@ const MAX_MOUNT_DEPTH: usize = 16;
 const MAX_GROUP_CHAIN: usize = 128;
 /// Nesting limit of the strip analysis, as for string evaluation.
 const MAX_STRIP_DEPTH: usize = 32;
+/// Function and literal nesting the field pre-pass follows; deeper input
+/// stops with the budget failure.
+const MAX_FN_NESTING: usize = 10_000;
 
 const DEFAULT_FRAMEWORKS: &[&str] = &[
     "http",
@@ -2373,48 +2376,70 @@ impl<'a> Resolver<'a> {
     /// `StripPrefix` call on an imported package, read from the syntax
     /// tree). Order and overwrites are not analysed.
     fn collect_strip_fields(&mut self, root: Node) -> bool {
+        enum Step {
+            Node(Node),
+            Exit,
+        }
         let mut file_strips = false;
         let mut funcs: HashSet<&'a str> = HashSet::new();
-        // Names each function or literal declares (by start offset).
-        let mut declared: HashMap<usize, HashSet<&'a str>> = HashMap::new();
-        // (field, value, enclosing functions innermost last)
-        let mut writes: Vec<(&'a str, Node, Vec<usize>)> = Vec::new();
-        let mut stack: Vec<(Node, Vec<usize>)> = vec![(root, Vec::new())];
-        while let Some((n, chain)) = stack.pop() {
+        for d in root.children() {
+            if d.ty() == b"function_declaration" {
+                if let Some(name) = d.field(b"name") {
+                    funcs.insert(self.text(name));
+                }
+            }
+        }
+        // One shared scope chain: each open function or literal holds the
+        // names it declared so far; `shadow` counts, per name, the open
+        // scopes declaring it, so a shadow check is constant time.
+        let mut scopes: Vec<Vec<&'a str>> = Vec::new();
+        let mut shadow: HashMap<&'a str, usize> = HashMap::new();
+        let mut writes: Vec<(&'a str, Option<bool>)> = Vec::new();
+        let mut stack = vec![Step::Node(root)];
+        while let Some(step) = stack.pop() {
+            let n = match step {
+                Step::Exit => {
+                    for name in scopes.pop().unwrap_or_default() {
+                        if let Some(c) = shadow.get_mut(name) {
+                            *c = c.saturating_sub(1);
+                        }
+                    }
+                    continue;
+                }
+                Step::Node(n) => n,
+            };
             if !charge(&mut self.budget, 1) {
                 return false;
             }
-            let mut chain = chain;
+            let mut declare = |scopes: &mut Vec<Vec<&'a str>>, name: &'a str| {
+                if let Some(top) = scopes.last_mut() {
+                    top.push(name);
+                    *shadow.entry(name).or_default() += 1;
+                }
+            };
             match n.ty() {
                 b"function_declaration" | b"method_declaration" | b"func_literal" => {
-                    if n.ty() == b"function_declaration" && chain.is_empty() {
-                        if let Some(name) = n.field(b"name") {
-                            funcs.insert(self.text(name));
-                        }
+                    if scopes.len() >= MAX_FN_NESTING {
+                        return false;
                     }
-                    chain.push(n.start());
+                    scopes.push(Vec::new());
+                    stack.push(Step::Exit);
                 }
                 b"parameter_declaration" | b"variadic_parameter_declaration" => {
-                    if let Some(&f) = chain.last() {
-                        for (name, _) in param_name_nodes(n, self.src) {
-                            declared.entry(f).or_default().insert(name);
-                        }
+                    for (name, _) in param_name_nodes(n, self.src) {
+                        declare(&mut scopes, name);
                     }
                 }
                 b"var_spec" => {
-                    if let Some(&f) = chain.last() {
-                        for name in spec_names(n, self.src) {
-                            declared.entry(f).or_default().insert(name);
-                        }
+                    for name in spec_names(n, self.src) {
+                        declare(&mut scopes, name);
                     }
                 }
                 b"short_var_declaration" | b"range_clause" => {
-                    if let Some(&f) = chain.last() {
-                        for l in n.field(b"left").map(list_items).unwrap_or_default() {
-                            let l = unparen(l);
-                            if l.ty() == b"identifier" {
-                                declared.entry(f).or_default().insert(self.text(l));
-                            }
+                    for l in n.field(b"left").map(list_items).unwrap_or_default() {
+                        let l = unparen(l);
+                        if l.ty() == b"identifier" {
+                            declare(&mut scopes, self.text(l));
                         }
                     }
                 }
@@ -2435,6 +2460,10 @@ impl<'a> Resolver<'a> {
                         }
                     }
                 }
+                _ => {}
+            }
+            let mut field_writes: Vec<(&'a str, Node)> = Vec::new();
+            match n.ty() {
                 b"assignment_statement" => {
                     let lhs = n.field(b"left").map(list_items).unwrap_or_default();
                     let rhs = n.field(b"right").map(list_items).unwrap_or_default();
@@ -2443,7 +2472,7 @@ impl<'a> Resolver<'a> {
                             let l = unparen(l);
                             if l.ty() == b"selector_expression" {
                                 if let Some(f) = l.field(b"field") {
-                                    writes.push((self.text(f), r, chain.clone()));
+                                    field_writes.push((self.text(f), r));
                                 }
                             }
                         }
@@ -2470,83 +2499,98 @@ impl<'a> Resolver<'a> {
                             .filter(|_| val.ty() == b"literal_element")
                             .unwrap_or(val);
                         if matches!(key.ty(), b"identifier" | b"field_identifier") {
-                            writes.push((self.text(key), val, chain.clone()));
+                            field_writes.push((self.text(key), val));
                         }
                     }
                 }
                 _ => {}
             }
-            for c in n.children() {
-                stack.push((c, chain.clone()));
-            }
-        }
-        // Named results are parameters of the result list: already declared.
-        let shadowed =
-            |declared: &HashMap<usize, HashSet<&'a str>>, chain: &[usize], name: &str| {
-                chain
-                    .iter()
-                    .any(|f| declared.get(f).is_some_and(|d| d.contains(name)))
-            };
-        for (field, val, chain) in writes {
-            let v = unparen(val);
-            // Some(true|false): directly (non-)stripping; None: unknown.
-            let direct = match v.ty() {
-                b"func_literal" => {
-                    let Some(st) = self.eval_may_strip(v) else {
-                        return false;
-                    };
-                    if st {
-                        Some(true)
-                    } else {
-                        // A literal that uses a name of its enclosing
-                        // functions may call a stripping value: unknown.
-                        let mut uses_outer = false;
-                        let mut inner = vec![v];
-                        while let Some(x) = inner.pop() {
-                            if !charge(&mut self.budget, 1) {
+            for (field, val) in field_writes {
+                let v = unparen(val);
+                let shadowed = |name: &str| shadow.get(name).is_some_and(|&c| c > 0);
+                // Some(true|false): directly (non-)stripping; None: unknown.
+                let direct = match v.ty() {
+                    b"func_literal" => {
+                        let Some(st) = self.eval_may_strip(v) else {
+                            return false;
+                        };
+                        if st {
+                            Some(true)
+                        } else {
+                            let Some(closed) = self.literal_is_closed(v) else {
                                 return false;
-                            }
-                            if x.ty() == b"identifier" && shadowed(&declared, &chain, self.text(x))
-                            {
-                                uses_outer = true;
-                                break;
-                            }
-                            inner.extend(x.children());
+                            };
+                            closed.then_some(false)
                         }
-                        (!uses_outer).then_some(false)
                     }
-                }
-                b"nil" => Some(false),
-                b"identifier" if self.text(v) == "nil" => Some(false),
-                // A top-level function, not shadowed by its writer's scopes.
-                b"identifier"
-                    if funcs.contains(self.text(v))
-                        && !shadowed(&declared, &chain, self.text(v)) =>
-                {
-                    let name = self.text(v);
-                    Some(
-                        self.helpers
-                            .fn_params
-                            .get(name)
-                            .is_some_and(|m| m.iter().any(|&b| b)),
-                    )
-                }
-                b"selector_expression"
-                    if v.field(b"operand").map(unparen).is_some_and(|o| {
-                        o.ty() == b"identifier"
-                            && self.imports.contains_key(self.text(o))
-                            && !shadowed(&declared, &chain, self.text(o))
-                    }) =>
-                {
-                    Some(false)
-                }
-                _ => None,
-            };
+                    b"nil" => Some(false),
+                    b"identifier" if self.text(v) == "nil" => Some(false),
+                    // A top-level function, not shadowed where it is written.
+                    b"identifier" if funcs.contains(self.text(v)) && !shadowed(self.text(v)) => {
+                        let name = self.text(v);
+                        Some(
+                            self.helpers
+                                .fn_params
+                                .get(name)
+                                .is_some_and(|m| m.iter().any(|&b| b)),
+                        )
+                    }
+                    b"selector_expression"
+                        if v.field(b"operand").map(unparen).is_some_and(|o| {
+                            o.ty() == b"identifier"
+                                && self.imports.contains_key(self.text(o))
+                                && !shadowed(self.text(o))
+                        }) =>
+                    {
+                        Some(false)
+                    }
+                    _ => None,
+                };
+                writes.push((field, direct));
+            }
+            // Children in source order, so declarations precede later uses.
+            stack.extend(n.children().into_iter().rev().map(Step::Node));
+        }
+        for (field, direct) in writes {
             if direct == Some(true) || (direct.is_none() && file_strips) {
                 self.strip_fields.insert(field);
             }
         }
         true
+    }
+
+    /// Whether a function literal mentions nothing but its own parameters,
+    /// imported packages and `nil`/`true`/`false`: only then is a
+    /// non-stripping literal directly non-stripping. One unit per node.
+    fn literal_is_closed(&mut self, lit: Node) -> Option<bool> {
+        let mut own: HashSet<&'a str> = HashSet::new();
+        if let Some(params) = lit.field(b"parameters") {
+            for p in params
+                .children()
+                .into_iter()
+                .filter(|c| is_param_decl(c.ty()))
+            {
+                own.extend(param_names(p, self.src));
+            }
+        }
+        let mut stack = lit.field(b"body").into_iter().collect::<Vec<_>>();
+        while let Some(n) = stack.pop() {
+            if !charge(&mut self.budget, 1) {
+                return None;
+            }
+            if n.ty() == b"identifier" {
+                let name = self.text(n);
+                if !own.contains(name)
+                    && !self.imports.contains_key(name)
+                    && !matches!(name, "nil" | "true" | "false" | "_")
+                {
+                    return Some(false);
+                }
+                continue;
+            }
+            stack.extend(n.children());
+        }
+        Some(true)
     }
 
     fn mark_opaque_in(&mut self, root: Node) -> bool {
@@ -3993,8 +4037,12 @@ impl<'a> Resolver<'a> {
                 && !self.is_local_declared(self.text(rn))
                 && framework_of(self.text(rn), &self.imports) == "http"
         });
-        let is_pkg_call = recv_node
-            .is_some_and(|rn| rn.ty() == b"identifier" && !self.is_local_declared(self.text(rn)));
+        // A package call names an import; a package variable is a receiver.
+        let is_pkg_call = recv_node.is_some_and(|rn| {
+            rn.ty() == b"identifier"
+                && !self.is_local_declared(self.text(rn))
+                && self.imports.contains_key(self.text(rn))
+        });
         let mut param_consumed = vec![false; args.len()];
         match fun.ty() {
             b"identifier" if !self.is_local_declared(name) => {
@@ -5045,6 +5093,46 @@ func multi() {
         assert!(reg.failures.is_empty(), "{:?}", reg.failures);
         let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
         assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    fn nested_literals_source(depth: usize) -> String {
+        let mut body = String::from("_ = 0");
+        for _ in 0..depth {
+            body = format!("_ = func() {{ {body} }}");
+        }
+        format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc main() {{\n\t{body}\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}}\n"
+        )
+    }
+
+    fn assert_route_or_budget_stop(depth: usize) {
+        // Either the exact route or the machine-readable budget failure, no
+        // crash. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(nested_literals_source(depth));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        if reg
+            .failures
+            .iter()
+            .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED")
+        {
+            assert!(ids.is_empty(), "{ids:?}");
+        } else {
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            assert_eq!(ids, ["external:route:/y"]);
+        }
+    }
+
+    #[test]
+    fn literals_nested_twenty_thousand_deep() {
+        assert_route_or_budget_stop(20_000);
+    }
+
+    #[test]
+    fn literals_nested_fifty_thousand_deep() {
+        assert_route_or_budget_stop(50_000);
     }
 
     #[test]
