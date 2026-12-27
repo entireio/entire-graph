@@ -209,6 +209,16 @@ impl<'a> ScopeStack<'a> {
         }
         false
     }
+    /// Remove `name` from the innermost scope that declares it if it is a
+    /// factory alias (leaving shadowed outer bindings and non-aliases intact).
+    pub fn invalidate_factory_alias(&mut self, name: &str) {
+        for s in self.scopes.iter_mut().rev() {
+            if s.locals.contains(name) || s.factory_locals.contains_key(name) {
+                s.factory_locals.remove(name);
+                return;
+            }
+        }
+    }
     /// Return true if the innermost lexical binding for `name` is the enclosing
     /// factory's returned router (not a shadowed local or handler parameter).
     pub fn targets_factory_router(&self, name: &str) -> bool {
@@ -1726,7 +1736,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
 }
 
 /// Return the bare identifier name for `ident` or `&ident` (skipping parens).
-fn unwrap_addr_ident<'a>(node: Node, src: &'a str) -> Option<&'a str> {
+pub(super) fn unwrap_addr_ident<'a>(node: Node, src: &'a str) -> Option<&'a str> {
     let cur = unwrap_parens(node);
     if cur.ty() == b"identifier" {
         return Some(node_text(src, cur));

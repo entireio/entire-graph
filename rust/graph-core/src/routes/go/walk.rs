@@ -1,6 +1,8 @@
 //! Iterative lexically-scoped walker (Pass 3) and cross-file factory
 //! expansion (Pass 4) for Go HTTP route resolution.
-use super::facts::{build_package_facts, collect_imports, PackageFacts, ScopeStack};
+use super::facts::{
+    build_package_facts, collect_imports, unwrap_addr_ident, PackageFacts, ScopeStack,
+};
 use super::*;
 
 fn charge_budget(
@@ -32,6 +34,7 @@ fn call_edge(
     to: &Symbol,
     reg_file: &str,
     reg_line: usize,
+    reg_end_line: usize,
     handler_expr: &str,
 ) -> Relation {
     let same = reg_file == to.file_path;
@@ -48,7 +51,7 @@ fn call_edge(
             "go_route_handler_call",
             reg_file,
             reg_line,
-            reg_line,
+            reg_end_line,
             handler_expr,
         )],
         ..Default::default()
@@ -625,6 +628,12 @@ pub(super) fn resolve_package_with_budget(
                         }
                     }
 
+                    if n.ty() == b"unary_expression" {
+                        if let Some(id) = unwrap_addr_ident(n, src) {
+                            scopes.invalidate_factory_alias(id);
+                        }
+                    }
+
                     if is_decl_node(n.ty()) || n.ty() == b"assignment_statement" {
                         stack.push(WalkStep::AfterDecl(n));
                     }
@@ -878,6 +887,10 @@ pub(super) fn resolve_package_with_budget(
                         }
                         let is_name = re!(r"^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?$").is_match(h);
                         let line = unsafe { ts_node_start_point(n).row } as usize + 1;
+                        let end_line = line
+                            + src
+                                .get(n.start()..n.end())
+                                .map_or(0, |s| s.bytes().filter(|&b| b == b'\n').count());
                         let chained = recv.contains(".Group(");
                         let ev_kind = match order {
                             0 => "go_http_handle_func",
@@ -903,6 +916,7 @@ pub(super) fn resolve_package_with_budget(
                                         resolved_handler,
                                         evidence_kind: ev_kind,
                                         reg_line: line,
+                                        reg_end_line: end_line,
                                         reg_fn_id: current_fn_sym_id.clone(),
                                         reg_file_idx: orig_idx,
                                     });
@@ -927,6 +941,7 @@ pub(super) fn resolve_package_with_budget(
                                     target_sym,
                                     &f.path,
                                     line,
+                                    end_line,
                                     h,
                                 ));
                             }
@@ -1043,6 +1058,7 @@ pub(super) fn resolve_package_with_budget(
                                 target_sym,
                                 &f_file.path,
                                 fr.reg_line,
+                                fr.reg_end_line,
                                 &fr.handler_expr,
                             ),
                         ));

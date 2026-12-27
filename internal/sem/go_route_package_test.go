@@ -2230,6 +2230,13 @@ func mountShadowed(NewServer func() *Other) {
 	root.Mount("/api", s.Routes())
 	http.ListenAndServe(":8080", root)
 }
+
+func mountReal() {
+	s := NewServer()
+	root := chi.NewRouter()
+	root.Mount("/real", s.Routes())
+	http.ListenAndServe(":8081", root)
+}
 `)
 		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 		if err != nil {
@@ -2237,6 +2244,129 @@ func mountShadowed(NewServer func() *Other) {
 		}
 		if hasAnyRoute(snapshot, "/api/ping") {
 			t.Fatalf("shadowed constructor leaked Server.Routes -> /api/ping (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findHandlesRoute(snapshot, "ping", "/real/ping"); !ok {
+			t.Fatalf("control missing /real/ping from unshadowed NewServer() (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("factory_alias_address_taken_is_invalidated", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+
+func newSub() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/ping", ping)
+	return r
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func replace(r **chi.Mux) { *r = chi.NewRouter() }
+
+func main() {
+	sub := newSub()
+	replace(&sub)
+	root := chi.NewRouter()
+	root.Mount("/api", sub)
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/api/ping") {
+			t.Fatalf("address-taken factory alias leaked /api/ping (routes: %v)", routeRelationKeys(snapshot))
+		}
+
+		// Positive control: without replace(&sub), /api/ping is emitted.
+		ctrlRepo := t.TempDir()
+		writeFile(t, ctrlRepo, "sub.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+
+func newSub() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/ping", ping)
+	return r
+}
+`)
+		writeFile(t, ctrlRepo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	sub := newSub()
+	root := chi.NewRouter()
+	root.Mount("/api", sub)
+	http.ListenAndServe(":8080", root)
+}
+`)
+		ctrlSnap, err := BuildProviderSnapshot(t.Context(), ctrlRepo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(ctrlSnap, "ping", "/api/ping"); !ok {
+			t.Fatalf("control missing /api/ping (routes: %v)", routeRelationKeys(ctrlSnap))
+		}
+	})
+
+	t.Run("multiline_registration_preserves_full_call_span", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "app.go", `package app
+
+import "net/http"
+
+func handler(w http.ResponseWriter, r *http.Request) {}
+
+func register() {
+	http.HandleFunc(
+		"/multi",
+		handler,
+	)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, ok := findCallsRelation(snapshot, "register", "handler")
+		if !ok {
+			t.Fatalf("missing CALLS register -> handler (calls: %v)", callsRelationKeys(snapshot))
+		}
+		foundSpan := false
+		for _, ev := range rel.Evidence {
+			if ev.Kind == "go_route_handler_call" && ev.StartLine == 8 && ev.EndLine >= 11 {
+				foundSpan = true
+			}
+		}
+		if !foundSpan {
+			t.Fatalf("multiline go_route_handler_call evidence did not span handler line: %#v", rel.Evidence)
 		}
 	})
 

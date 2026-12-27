@@ -718,6 +718,7 @@ struct FactoryRoute {
     resolved_handler: Option<(usize, usize)>,
     evidence_kind: &'static str,
     reg_line: usize,
+    reg_end_line: usize,
     reg_fn_id: String,
     reg_file_idx: usize,
 }
