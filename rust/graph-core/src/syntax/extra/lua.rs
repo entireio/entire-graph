@@ -30,35 +30,83 @@ fn identifier(n: Node, src: &[u8]) -> Option<&[u8]> {
         .filter(|s| !s.is_empty())
 }
 
-// A computed key or a dotted string cannot name a direct dotted member.
-fn string_key(n: Node, src: &[u8]) -> Option<&[u8]> {
+// A slot can hold the same table as a named field, but cannot be a
+// component of a dotted export. Keep the two key spaces disjoint.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum FieldKey {
+    Name(Rc<[u8]>),
+    Number(u64),
+    OtherString(Rc<[u8]>),
+    Literal(Rc<[u8]>),
+}
+
+impl FieldKey {
+    fn named(name: &[u8]) -> Self {
+        Self::Name(Rc::from(name))
+    }
+
+    fn number(value: f64) -> Self {
+        Self::Number(if value == 0.0 { 0 } else { value.to_bits() })
+    }
+
+    fn name(&self) -> Option<&[u8]> {
+        match self {
+            Self::Name(name) => Some(name),
+            _ => None,
+        }
+    }
+}
+
+fn string_key(n: Node, src: &[u8]) -> Option<FieldKey> {
     if !matches!(n.ty(), b"string" | b"string_argument") || n.has_error() {
         return None;
     }
     // The grammar separates the content from both quotes and long brackets.
-    let key = n.field(b"content")?.text(src);
-    (key.first().is_some_and(|c| !c.is_ascii_digit())
-        && key.iter().all(|c| *c == b'_' || c.is_ascii_alphanumeric()))
-    .then_some(key)
-}
-
-enum BracketKey<'a> {
-    Member(&'a [u8]),
-    Computed,
-    NonMember,
-}
-
-fn bracket_key<'a>(expr: &[Node], src: &'a [u8]) -> BracketKey<'a> {
-    match single(expr) {
-        Some(n) if matches!(n.ty(), b"number" | b"boolean") => BracketKey::NonMember,
-        Some(n) if n.ty() == b"string" => match string_key(n, src) {
-            Some(key) => BracketKey::Member(key),
-            // Escapes may spell an identifier. A plain dotted string cannot.
-            None if n.text(src).contains(&b'\\') => BracketKey::Computed,
-            None => BracketKey::NonMember,
-        },
-        _ => BracketKey::Computed,
+    let key = n
+        .field(b"content")
+        .map_or(&b""[..], |content| content.text(src));
+    if key.contains(&b'\\') {
+        return None; // An escape could spell a different identifier.
     }
+    if key.first().is_some_and(|c| !c.is_ascii_digit())
+        && key.iter().all(|c| *c == b'_' || c.is_ascii_alphanumeric())
+    {
+        Some(FieldKey::named(key))
+    } else {
+        Some(FieldKey::OtherString(Rc::from(key)))
+    }
+}
+
+// Compare parsed numeric literals by value, including 1, 1.0 and 0x1.
+// Outside the exact integer range keep the token distinct to avoid rounding.
+fn numeric_key(number: Node, src: &[u8], negative: bool) -> Option<FieldKey> {
+    let raw = std::str::from_utf8(trim(number.text(src))).ok()?;
+    let text = raw.replace('_', "");
+    let value = if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()? as f64
+    } else if let Some(bits) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
+        u64::from_str_radix(bits, 2).ok()? as f64
+    } else {
+        text.parse::<f64>().ok()?
+    };
+    (value.abs() < (1u64 << 53) as f64)
+        .then(|| FieldKey::number(if negative { -value } else { value }))
+}
+
+fn bracket_key(expr: &[Node], src: &[u8]) -> Option<FieldKey> {
+    let n = single(expr)?;
+    let literal = || FieldKey::Literal(Rc::from(n.text(src)));
+    let (number, negative) = match n.ty() {
+        b"string" => return string_key(n, src),
+        b"boolean" => return Some(literal()),
+        b"number" => (n, false),
+        b"unary_operation" => match tokens(n).as_slice() {
+            [op, value] if op.ty() == b"-" && value.ty() == b"number" => (*value, true),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(numeric_key(number, src, negative).unwrap_or_else(literal))
 }
 
 // Members are keyed by declaration end byte. Unlike start lines and names,
@@ -151,10 +199,10 @@ struct Table {
     // Only a file-local literal gets a module declaration.
     row: Option<usize>,
     // A field may refer to a table shared by several other fields.
-    members: BTreeMap<Vec<u8>, Value>,
+    members: BTreeMap<FieldKey, Value>,
     // An uncertain write cannot establish an export. Keep possible aliases
     // separately so a later write through one can still invalidate a target.
-    possible: HashMap<Vec<u8>, Value>,
+    possible: HashMap<FieldKey, Value>,
     computed: Value,
     // Count distinct receivers across definite and possible fields. A
     // computed read must not visit every function or repeated alias.
@@ -171,7 +219,7 @@ impl Table {
         self.oversized_fields += usize::from(matches!(value, Value::TooMany));
     }
 
-    fn take_field(&mut self, key: &[u8]) -> Option<Value> {
+    fn take_field(&mut self, key: &FieldKey) -> Option<Value> {
         // A field belongs to exactly one of these maps. Moving it between
         // them on a computed write leaves its receiver counts unchanged.
         let value = self
@@ -202,7 +250,7 @@ impl Table {
         value
     }
 
-    fn get(&self, key: &[u8]) -> Value {
+    fn get(&self, key: &FieldKey) -> Value {
         if let Some(value) = self.members.get(key) {
             return value.clone();
         }
@@ -211,7 +259,7 @@ impl Table {
         possible
     }
 
-    fn invalidate(&mut self, key: Option<&[u8]>, incoming: &Value) -> bool {
+    fn invalidate(&mut self, key: Option<&FieldKey>, incoming: &Value) -> bool {
         if let Some(key) = key {
             let old = self.take_field(key);
             let mut possible = Value::Unknown;
@@ -219,7 +267,7 @@ impl Table {
             let grew = possible.include(Some(incoming));
             if !matches!(possible, Value::Unknown) {
                 self.index_field(&possible);
-                self.possible.insert(key.to_vec(), possible);
+                self.possible.insert(key.clone(), possible);
             }
             grew
         } else {
@@ -250,7 +298,7 @@ struct Bindings<'a, 'd> {
     conditional_tables: HashMap<usize, usize>,
     // Built only on the first write through an oversized set. Each field
     // is indexed once per definition, never copied into individual aliases.
-    by_member: Option<HashMap<Vec<u8>, Vec<usize>>>,
+    by_member: Option<HashMap<FieldKey, Vec<usize>>>,
     owners: Owners,
     returned: Option<Value>,
     terminal: bool,
@@ -264,7 +312,7 @@ struct Write {
 
 struct MemberTarget<'a> {
     parent: Value,
-    key: Option<&'a [u8]>,
+    key: Option<FieldKey>,
     // Only a direct write can declare a member of the lexical owner.
     direct_name: Option<&'a [u8]>,
 }
@@ -476,24 +524,24 @@ impl<'a> Bindings<'a, '_> {
     // create child tables. Aliases refer to them without copying their fields.
     fn child_table(&mut self, parent: usize, key: &[u8]) -> usize {
         let child = self.table(None);
-        self.member(parent, key, Value::Table(child));
+        self.member(parent, FieldKey::named(key), Value::Table(child));
         child
     }
 
-    fn insert_member(&mut self, parent: usize, key: &[u8], value: Value) {
+    fn insert_member(&mut self, parent: usize, key: FieldKey, value: Value) {
         let table = &mut self.tables[parent];
-        table.take_field(key);
+        table.take_field(&key);
         if matches!(value, Value::Unknown) && matches!(table.computed, Value::Unknown) {
             return;
         }
         if let Some(index) = &mut self.by_member {
-            index.entry(key.to_vec()).or_default().push(parent);
+            index.entry(key.clone()).or_default().push(parent);
         }
         table.index_field(&value);
-        table.members.insert(key.to_vec(), value);
+        table.members.insert(key, value);
     }
 
-    fn select(&self, mut value: Value, keys: &[Option<&[u8]>]) -> Value {
+    fn select(&self, mut value: Value, keys: &[Option<FieldKey>]) -> Value {
         for key in keys {
             if matches!(value, Value::TooMany) {
                 return Value::TooMany;
@@ -521,7 +569,7 @@ impl<'a> Bindings<'a, '_> {
         value
     }
 
-    fn invalidate(&mut self, table: usize, key: Option<&[u8]>, incoming: &Value) {
+    fn invalidate(&mut self, table: usize, key: Option<&FieldKey>, incoming: &Value) {
         if self.tables[table].invalidate(key, incoming) {
             // As with names, the next iteration may use this field before
             // its first write. Only new table identities need another pass.
@@ -531,13 +579,13 @@ impl<'a> Bindings<'a, '_> {
         }
     }
 
-    fn member(&mut self, table: usize, key: &[u8], value: Value) {
+    fn member(&mut self, table: usize, key: FieldKey, value: Value) {
         // A return on an earlier path cannot see this later write.
-        if self.tables[table].returned && !self.revisiting() {
+        if self.tables[table].returned && key.name().is_some() && !self.revisiting() {
             self.returned = Some(Value::Unknown);
         }
         if self.conditional() {
-            self.invalidate(table, Some(key), &value);
+            self.invalidate(table, Some(&key), &value);
         } else {
             self.insert_member(table, key, value);
         }
@@ -553,8 +601,8 @@ impl<'a> Bindings<'a, '_> {
                 continue;
             }
             table.returned = true;
-            for value in table.members.values() {
-                if let Value::Table(child) = value {
+            for (key, value) in &table.members {
+                if let (FieldKey::Name(_), Value::Table(child)) = (key, value) {
                     pending.push(*child);
                 }
             }
@@ -573,7 +621,13 @@ impl<'a> Bindings<'a, '_> {
         let sizes: Vec<_> = self
             .tables
             .iter()
-            .map(|t| t.members.keys().map(|k| k.len() + 1).sum::<usize>().max(1))
+            .map(|t| {
+                t.members
+                    .keys()
+                    .map(|k| k.name().map_or(1, |name| name.len() + 1))
+                    .sum::<usize>()
+                    .max(1)
+            })
             .collect();
         let mut remaining = sizes.iter().sum::<usize>().saturating_mul(MAX_EXPANSION);
         let mut active = vec![false; self.tables.len()];
@@ -586,7 +640,7 @@ impl<'a> Bindings<'a, '_> {
                 stack.pop();
                 continue;
             };
-            let Ok(key) = std::str::from_utf8(key) else {
+            let Some(key) = key.name().and_then(|name| std::str::from_utf8(name).ok()) else {
                 continue;
             };
             path.push_str(key);
@@ -679,7 +733,7 @@ impl<'a> Bindings<'a, '_> {
         src: &'a [u8],
         root: usize,
         name: Option<&[u8]>,
-        writes: &mut Vec<(usize, Option<&'a [u8]>, Value)>,
+        writes: &mut Vec<(usize, Option<FieldKey>, Value)>,
     ) {
         // Record nested literals before their first write: an alias can be
         // saved before the function it will later overwrite is declared.
@@ -689,41 +743,62 @@ impl<'a> Bindings<'a, '_> {
                 continue;
             };
             let mut computed = None;
+            let mut position = 0u32;
+            let mut slots = HashMap::<FieldKey, usize>::new();
             for field in list.children().into_iter().filter(|f| f.ty() == b"field") {
                 let children = tokens(field);
-                let Some(eq) = children.iter().position(|n| n.ty() == b"=") else {
-                    continue; // Positional fields have integer keys.
-                };
-                let key = match &children[..eq] {
-                    [id] => {
-                        let Some(key) = identifier(*id, src) else {
-                            continue;
-                        };
-                        Some(key)
-                    }
-                    [left, expr @ .., right]
-                        if left.ty() == b"field_left_bracket"
-                            && right.ty() == b"field_right_bracket" =>
-                    {
-                        match bracket_key(expr, src) {
-                            BracketKey::Member(key) => Some(key),
-                            BracketKey::Computed => None,
-                            BracketKey::NonMember => continue,
+                let (key, rhs) = if let Some(eq) = children.iter().position(|n| n.ty() == b"=") {
+                    let key = match &children[..eq] {
+                        [id] => {
+                            let Some(key) = identifier(*id, src) else {
+                                continue;
+                            };
+                            Some(FieldKey::named(key))
                         }
-                    }
-                    _ => continue,
+                        [left, expr @ .., right]
+                            if left.ty() == b"field_left_bracket"
+                                && right.ty() == b"field_right_bracket" =>
+                        {
+                            bracket_key(expr, src)
+                        }
+                        _ => continue,
+                    };
+                    (key, &children[eq + 1..])
+                } else {
+                    // Only positional fields advance the one-based index.
+                    position += 1;
+                    (
+                        Some(FieldKey::number(f64::from(position))),
+                        children.as_slice(),
+                    )
                 };
-                let rhs = &children[eq + 1..];
                 let value = if let Some(literal) = self.constructor(rhs, src) {
                     let child = self.literal_table(literal, None);
                     pending.push((literal, child));
                     Value::Table(child)
-                } else if let Some(key) = key.filter(|_| table == root && !self.conditional()) {
+                } else if let Some(key) = key
+                    .as_ref()
+                    .and_then(FieldKey::name)
+                    .filter(|_| table == root && !self.conditional())
+                {
                     self.field(table, name, key, rhs, src)
                 } else {
                     self.binding(rhs, src).unwrap_or(Value::Unknown)
                 };
                 if let Some(key) = key {
+                    // An explicit index can collide with a positional field.
+                    // A later mutation must reach either possible receiver.
+                    if key.name().is_none() {
+                        if let Some(&at) = slots.get(&key) {
+                            let slot = &mut writes[at].2;
+                            let mut possible = Value::Unknown;
+                            possible.include(Some(slot));
+                            possible.include(Some(&value));
+                            *slot = possible;
+                            continue;
+                        }
+                        slots.insert(key.clone(), writes.len());
+                    }
                     writes.push((table, Some(key), value));
                 } else {
                     computed.get_or_insert(Value::Unknown).include(Some(&value));
@@ -737,12 +812,12 @@ impl<'a> Bindings<'a, '_> {
         }
     }
 
-    fn initialize(&mut self, writes: Vec<(usize, Option<&[u8]>, Value)>) {
+    fn initialize(&mut self, writes: Vec<(usize, Option<FieldKey>, Value)>) {
         for (table, key, value) in writes {
             if self.conditional() && !self.revisiting() {
                 // The first initialization cannot affect an earlier read.
                 // An escaping receiver will itself trigger a loop revisit.
-                self.tables[table].invalidate(key, &value);
+                self.tables[table].invalidate(key.as_ref(), &value);
             } else if let Some(key) = key {
                 self.member(table, key, value);
             } else {
@@ -769,19 +844,19 @@ impl<'a> Bindings<'a, '_> {
         parts: &[Node],
         src: &'s [u8],
     ) -> Option<MemberTarget<'s>> {
-        let keys = selectors(parts, src, None)?;
-        let (key, prefix) = keys.split_last()?;
+        let mut keys = selectors(parts, src, None)?;
+        let key = keys.pop()?;
         Some(MemberTarget {
-            parent: self.select(receiver, prefix),
-            key: *key,
-            direct_name: prefix.is_empty().then_some(name),
+            parent: self.select(receiver, &keys),
+            key,
+            direct_name: keys.is_empty().then_some(name),
         })
     }
 
     // The receiver is uncertain, but a literal key still rules out other
     // fields. Drain matching entries so repeated writes cannot rescan all
     // tables. A later definite assignment records a fresh entry.
-    fn invalidate_any_receiver(&mut self, key: Option<&[u8]>) {
+    fn invalidate_any_receiver(&mut self, key: Option<&FieldKey>) {
         let index = self.by_member.get_or_insert_with(|| {
             let mut index = HashMap::<_, Vec<usize>>::new();
             for (id, table) in self.tables.iter().enumerate() {
@@ -806,10 +881,10 @@ impl<'a> Bindings<'a, '_> {
 
     fn invalidate_target(&mut self, target: MemberTarget, value: &Value) {
         if matches!(target.parent, Value::TooMany) {
-            return self.invalidate_any_receiver(target.key);
+            return self.invalidate_any_receiver(target.key.as_ref());
         }
         for &table in target.parent.tables() {
-            self.invalidate(table, target.key, value);
+            self.invalidate(table, target.key.as_ref(), value);
         }
     }
 
@@ -818,16 +893,18 @@ impl<'a> Bindings<'a, '_> {
         target: &MemberTarget,
         rhs: &[Node],
         src: &'a [u8],
-        fields: &mut Vec<(usize, Option<&'a [u8]>, Value)>,
+        fields: &mut Vec<(usize, Option<FieldKey>, Value)>,
     ) -> Value {
         if let Some(literal) = self.constructor(rhs, src) {
             let child = self.literal_table(literal, None);
             self.fields(literal, src, child, None, fields);
             return Value::Table(child);
         }
-        if let (Value::Table(table), Some(key), Some(name)) =
-            (&target.parent, target.key, target.direct_name)
-        {
+        if let (Value::Table(table), Some(key), Some(name)) = (
+            &target.parent,
+            target.key.as_ref().and_then(FieldKey::name),
+            target.direct_name,
+        ) {
             self.field(*table, Some(name), key, rhs, src)
         } else {
             self.binding(rhs, src).unwrap_or(Value::Unknown)
@@ -972,8 +1049,8 @@ impl<'a> Bindings<'a, '_> {
         // In M.sub, M.sub.ping = {}, send the second write belongs to
         // the original child, even after the first one detaches it.
         for (target, value) in member_writes {
-            if let (Value::Table(table), Some(key)) = (&target.parent, target.key) {
-                self.member(*table, key, value);
+            if let (Value::Table(table), Some(key)) = (&target.parent, &target.key) {
+                self.member(*table, key.clone(), value);
             } else {
                 self.invalidate_target(target, &value);
             }
@@ -1015,7 +1092,7 @@ impl<'a> Bindings<'a, '_> {
             return;
         };
         for part in parts {
-            let next = self.select(receiver.clone(), &[Some(part)]);
+            let next = self.select(receiver.clone(), &[Some(FieldKey::named(part))]);
             receiver = match (receiver, next) {
                 // A dotted declaration may be the first evidence of a
                 // subtable. Never invent a child over an uncertain alias.
@@ -1025,6 +1102,7 @@ impl<'a> Bindings<'a, '_> {
                 (_, next) => next,
             };
         }
+        let leaf = FieldKey::named(leaf);
         if let Value::Table(table) = receiver {
             if path.len() == 2 {
                 // The ordinary walk already emitted the declaration.
@@ -1032,10 +1110,10 @@ impl<'a> Bindings<'a, '_> {
             }
             self.member(table, leaf, Value::Function(stmt.end()));
         } else if matches!(receiver, Value::TooMany) {
-            self.invalidate_any_receiver(Some(leaf));
+            self.invalidate_any_receiver(Some(&leaf));
         } else {
             for &table in receiver.tables() {
-                self.invalidate(table, Some(leaf), &Value::Unknown);
+                self.invalidate(table, Some(&leaf), &Value::Unknown);
             }
         }
     }
@@ -1118,11 +1196,11 @@ impl<'a> Bindings<'a, '_> {
 
 // Both sides use the same parsed selectors. A read may close groups
 // around a receiver. Only a write can contain a recovered string argument.
-fn selectors<'a>(
+fn selectors(
     mut parts: &[Node],
-    src: &'a [u8],
+    src: &[u8],
     groups: Option<usize>,
-) -> Option<Vec<Option<&'a [u8]>>> {
+) -> Option<Vec<Option<FieldKey>>> {
     let mut parens = groups.unwrap_or_default();
     let mut keys = Vec::new();
     while !parts.is_empty() {
@@ -1134,16 +1212,11 @@ fn selectors<'a>(
             }
             [dot, id, rest @ ..] if dot.ty() == b"." || dot.ty() == b"table_dot" => {
                 let key = identifier(*id, src)?;
-                (Some(key), rest)
+                (Some(FieldKey::named(key)), rest)
             }
             [open, rest @ ..] if open.ty() == b"[" => {
                 let (expr, rest) = bracket_contents(rest)?;
-                let key = match bracket_key(expr, src) {
-                    BracketKey::Member(key) => Some(key),
-                    BracketKey::Computed => None,
-                    BracketKey::NonMember => return None,
-                };
-                (key, rest)
+                (bracket_key(expr, src), rest)
             }
             // Only incomplete_index supplies a recovered string argument.
             [arg, rest @ ..] if groups.is_none() && arg.ty() == b"string_argument" => {
@@ -1307,8 +1380,16 @@ mod tests {
         let root = bindings.table(None);
         let child = bindings.table(None);
         for i in 0..128 {
-            bindings.insert_member(root, format!("f{i}").as_bytes(), Value::Function(i));
-            bindings.insert_member(root, format!("a{i}").as_bytes(), Value::Table(child));
+            bindings.insert_member(
+                root,
+                FieldKey::named(format!("f{i}").as_bytes()),
+                Value::Function(i),
+            );
+            bindings.insert_member(
+                root,
+                FieldKey::named(format!("a{i}").as_bytes()),
+                Value::Table(child),
+            );
         }
         INCLUSIONS.with(|count| count.set(0));
         for _ in 0..16 {
@@ -1322,7 +1403,11 @@ mod tests {
         bindings.invalidate(root, None, &Value::Unknown);
         for i in 0..128 {
             assert_eq!(bindings.tables[root].children().tables(), &[child]);
-            bindings.insert_member(root, format!("a{i}").as_bytes(), Value::Unknown);
+            bindings.insert_member(
+                root,
+                FieldKey::named(format!("a{i}").as_bytes()),
+                Value::Unknown,
+            );
         }
         assert!(matches!(bindings.tables[root].children(), Value::Unknown));
     }
@@ -1333,13 +1418,21 @@ mod tests {
         let root = bindings.table(None);
         for i in 0..=MAX_RECEIVERS {
             let child = bindings.table(None);
-            bindings.insert_member(root, format!("a{i}").as_bytes(), Value::Table(child));
-            bindings.invalidate(root, Some(b"choice"), &Value::Table(child));
+            bindings.insert_member(
+                root,
+                FieldKey::named(format!("a{i}").as_bytes()),
+                Value::Table(child),
+            );
+            bindings.invalidate(
+                root,
+                Some(&FieldKey::named(b"choice")),
+                &Value::Table(child),
+            );
         }
         assert!(matches!(bindings.tables[root].children(), Value::TooMany));
-        bindings.insert_member(root, b"a0", Value::Unknown);
+        bindings.insert_member(root, FieldKey::named(b"a0"), Value::Unknown);
         assert!(matches!(bindings.tables[root].children(), Value::TooMany));
-        bindings.insert_member(root, b"choice", Value::Function(1));
+        bindings.insert_member(root, FieldKey::named(b"choice"), Value::Function(1));
         assert_eq!(
             bindings.tables[root].children().tables().len(),
             MAX_RECEIVERS

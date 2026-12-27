@@ -712,6 +712,25 @@ fn lua_alias_exports_survive_cache_rebuild() {
 }
 
 #[test]
+fn lua_array_aliases_invalidate_named_exports_on_cold_and_cached_reads() {
+    for (path, ty) in [("lib.lua", ""), ("lib.luau", ": any")] {
+        let source = format!(
+            "local other = {{read = function() end}}; \
+             local M{ty} = {{other, [3] = other, keep = function() end, ping = function() end}}; \
+             local holders{ty} = {{M}}; holders[1].ping = nil; return M"
+        );
+        let mut inv = inventory(&[("Lua", path, &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        let file = &mut inv.files[0];
+        let rebuilt = syntax::module_sites::rebuild(file);
+        let cold = file.module_sites.as_ref().map(|sites| &sites.lua_exports);
+        assert!(cold.is_some_and(|exports| exports.len() == 1 && exports.contains_key("keep")));
+        assert_eq!(cold, rebuilt.as_ref().map(|sites| &sites.lua_exports));
+        assert!(!file.symbols.iter().any(|s| s.qualified_name == "holders"));
+    }
+}
+
+#[test]
 fn lua_conditional_alias_limit_preserves_cache_and_ownership() {
     for path in ["lib.lua", "lib.luau"] {
         for (width, write, expected) in [

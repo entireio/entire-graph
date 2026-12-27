@@ -3108,6 +3108,65 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_array_slots_track_table_mutations_without_exporting_indices() {
+        for ty in ["", ": any"] {
+            for (body, expected) in [
+                ("local h = {M}; h[1].ping = nil", None),
+                ("local h = {M}; local a = h[1]; a.ping = nil", None),
+                ("local h = {[1] = M}; h[1].ping = nil", None),
+                ("local h = {[1] = {}, M}; h[1].ping = nil", None),
+                ("local h = {M, [1] = {}}; h[1].ping = nil", None),
+                (
+                    "local h = {M}; if flag then h[1] = {} end; h[1].ping = nil",
+                    None,
+                ),
+                ("local h = {}; h[1] = M; h[1].ping = nil", None),
+                ("local h = {{}, name = M, M}; h[2].ping = nil", None),
+                ("local h = {M, {}}; h[2].ping = nil", Some("M.ping")),
+                ("local h = {M}; h[1].other = nil", Some("M.ping")),
+                ("local h = {M}; h['1'].ping = nil", Some("M.ping")),
+                ("local h = {['1'] = M}; h[1].ping = nil", Some("M.ping")),
+                ("local h = {['1'] = M}; h['1'].ping = nil", None),
+                ("local h = {['x.y'] = M}; h['x.y'].ping = nil", None),
+                ("local h = {[true] = M}; h[true].ping = nil", None),
+                (
+                    "local h = {[true] = M}; h[false].ping = nil",
+                    Some("M.ping"),
+                ),
+                ("M[9007199254740993] = nil", Some("M.ping")),
+                ("local h = {M}; h[-1].ping = nil", Some("M.ping")),
+                ("local h = {[-1] = M}; h[-1].ping = nil", None),
+                ("local h = {M}; h[1] = {}; h[1].ping = nil", Some("M.ping")),
+                (
+                    "local h = {M}; local a = h[1]; h[1] = {}; a.ping = nil",
+                    None,
+                ),
+                ("local h = {{api = M}}; h[1].api.ping = nil", None),
+                ("local h = {M}; h[k].ping = nil", None),
+                ("local h = {M}; h[1], h[1].ping = {}, nil", None),
+                ("if flag then local h = {M}; h[1].ping = nil end", None),
+                (
+                    "local h = {}; while flag do h[1].ping = nil; h = {M} end",
+                    None,
+                ),
+                ("local h = {M}; h[0x1].ping = nil", None),
+                ("local h = {M}; h[1.0].ping = nil", None),
+                (
+                    "local h = {M}; h[1].ping = replacement",
+                    Some("replacement"),
+                ),
+            ] {
+                let source = format!(
+                    "local function replacement() end; \
+                     local M{ty} = {{ping = function() end, keep = function() end}}; {body}; return M"
+                );
+                assert_lua_require("ping", &[(&source, expected)]);
+                assert_lua_require("keep", &[(&source, Some("M.keep"))]);
+            }
+        }
+    }
+
+    #[test]
     fn lua_conditional_constructors_keep_possible_table_aliases() {
         for ty in ["", ": any"] {
             for (body, changed) in [
