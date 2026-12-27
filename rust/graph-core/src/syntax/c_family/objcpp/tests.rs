@@ -346,6 +346,41 @@ class Other { public: int value() { return 5; } };
 }
 
 #[test]
+fn an_inaccessible_ivar_blocks_an_outer_receiver_in_a_local_class() {
+    let src = r#"struct A { int get() {return 1;} };
+struct B {int get(){return 2;}}; B ivar;
+__attribute__((objc_root_class))
+@interface Host { A ivar; }
+- (int)read;
+@end
+@implementation Host
+- (int)read {
+  struct L { int inner() {return ivar.get();} };
+  L l;
+  return l.inner()+ivar.get();
+}
+@end
+"#;
+    let field = src.replace("struct L {", "struct L { B ivar;");
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["Host.read -> A.get", "Host.read -> L.inner"]);
+
+        let inv = inventory(&field, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "Host.read -> A.get",
+                "Host.read -> L.inner",
+                "L.inner -> B.get"
+            ]
+        );
+    }
+}
+
+#[test]
 fn method_bindings_order_locals_parameters_ivars_and_file_values() {
     let src = r#"struct Field { int read() { return 1; } };
 struct Param { int read() { return 2; } };
@@ -2189,6 +2224,57 @@ struct Derived : Base {
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
         assert_eq!(calls(&inv), ["Derived.run -> Derived.read"]);
         assert_eq!(target_lines(&inv), [4]);
+    }
+}
+
+#[test]
+fn block_prototypes_constrain_only_calls_in_their_scope() {
+    let src = r#"int pulse() { return 1; }
+int measure(double) { return 2; }
+int take(int n) { return n; }
+int hidden() { int pulse(int); return pulse(2); }
+int different() { extern int measure(int); return measure(2); }
+int matching() { int take(int); return take(2); }
+int repeated() { int measure(double); int measure(double n); return measure(2); }
+int before() { int n = pulse(); int pulse(int); return n; }
+int after() { { int pulse(int); } return pulse(); }
+int direct() { int pulse(int); return ::pulse(); }
+int callback(int (*pulse)(int)) { return pulse(2); }
+int nested() { int pulse(); { int pulse(int); return pulse(2); } }
+int later() { int upcoming(int); return upcoming(2); }
+int upcoming(int n) { return n; }
+namespace N {
+    int other() { int pulse(); return pulse(); }
+    int take(double) { return 3; }
+}
+int imported() { using namespace N; int take(int); return take(2); }
+int competing() { int take(int); int take(double); return take(2); }
+int nearer() {
+    int pulse(int);
+    struct Child { int pulse() { return 4; } int go() { return pulse(); } };
+    Child c;
+    return c.go();
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "Child.go -> Child.pulse",
+                "after -> pulse",
+                "before -> pulse",
+                "direct -> pulse",
+                "imported -> take",
+                "later -> upcoming",
+                "matching -> take",
+                "nearer -> Child.go",
+                "repeated -> measure",
+            ]
+        );
+        // Both calls to take must use the global definition, never N::take.
+        assert_eq!(target_lines(&inv), [1, 1, 1, 2, 3, 3, 14, 23, 23]);
     }
 }
 

@@ -8,6 +8,7 @@ enum BindingScope {
     Instance,
     Local,
     StaticLocal,
+    Prototype(usize),
     // A conflicting block import still hides earlier imports of the name.
     Import(Option<String>),
     Qualifier(String),
@@ -313,6 +314,56 @@ impl Names {
         }
     }
 
+    fn declare_function(
+        &mut self,
+        scope: &str,
+        block_end: Option<usize>,
+        name: String,
+        mut decl: Prototype,
+        facts: &mut Facts,
+    ) {
+        let Some(end) = block_end else {
+            decl.external &= scope.is_empty();
+            facts
+                .prototypes
+                .entry(scope.to_owned())
+                .or_default()
+                .entry(name)
+                .and_modify(|old| old.merge(&decl))
+                .or_insert(decl);
+            return;
+        };
+
+        // A block declaration names a free function in the nearest namespace,
+        // even when the containing function is a method.
+        let namespace = enclosing_scopes(scope)
+            .find(|s| self.scopes.contains_key(*s) && !facts.fields.contains_key(*s))
+            .unwrap_or_default();
+        decl.external &= namespace.is_empty();
+
+        // Merge into the new entry only. Earlier calls must keep the set of
+        // declarations that was visible at their own point of use.
+        if let Some(previous) = self
+            .values
+            .iter()
+            .rev()
+            .find(|v| v.name == name && v.visible.end == end && v.declared_in == scope)
+        {
+            match previous.scope {
+                BindingScope::Prototype(i) => decl.merge(&facts.block_prototypes[i].1),
+                _ => decl.parameters = None,
+            }
+        }
+        self.values.push(Binding {
+            name,
+            ty: None,
+            visible: decl.start..end,
+            declared_in: scope.to_owned(),
+            scope: BindingScope::Prototype(facts.block_prototypes.len()),
+        });
+        facts.block_prototypes.push((namespace.to_owned(), decl));
+    }
+
     // Return the private owner, if any, for walking the type's body.
     fn declare_type(
         &mut self,
@@ -526,6 +577,15 @@ impl Base {
     }
 }
 
+impl Prototype {
+    fn merge(&mut self, other: &Self) {
+        self.external &= other.external;
+        if self.parameters != other.parameters {
+            self.parameters = None;
+        }
+    }
+}
+
 /// A conservative equality check for pairing a declaration with a
 /// definition. Parameter names and default values can differ. A complex
 /// declarator we cannot compare does not license a match by spelling.
@@ -674,6 +734,7 @@ pub(crate) enum Declaration {
 #[derive(Clone, Copy)]
 enum LookupKind<'a> {
     Value,
+    Block(&'a str),
     Qualifier(Option<&'a HashSet<String>>),
 }
 
@@ -687,19 +748,43 @@ enum Lookup<'a> {
 }
 
 impl Facts {
-    // Return the declaring scope and the point at which the name was bound.
-    // A using-declaration fixes that point. A directive keeps the use site.
-    pub(crate) fn lookup<'a>(
+    pub(crate) fn lookup_call<'a>(
         &'a self,
-        name: &str,
+        site: &'a Call,
         start: &'a str,
-        at: usize,
-        qualified: bool,
         probe: impl Fn(&'a str, usize) -> Declaration,
-    ) -> Option<(&'a str, usize)> {
-        self.lookup_name(name, start, at, qualified, LookupKind::Value, probe)
+    ) -> Option<(&'a str, Option<&'a Prototype>)> {
+        let kind = site
+            .block
+            .as_ref()
+            .map_or(LookupKind::Value, |block| LookupKind::Block(&block.scope));
+        let (owner, at) = self.lookup_name(
+            &site.name,
+            start,
+            site.at,
+            site.owner.is_some(),
+            kind,
+            probe,
+        )?;
+        if let Some(block) = site
+            .block
+            .as_ref()
+            .filter(|b| b.scope == owner && at == site.at)
+        {
+            // Other local bindings, including callbacks, supply no direct target.
+            let (namespace, prototype) = self.block_prototypes.get(block.prototype?)?;
+            return Some((namespace, Some(prototype)));
+        }
+        let prototype = self
+            .prototypes
+            .get(owner)
+            .and_then(|m| m.get(&site.name))
+            .filter(|p| p.start <= at);
+        Some((owner, prototype))
     }
 
+    // Return the declaring scope and the point at which the name was bound.
+    // A using-declaration fixes that point. A directive keeps the use site.
     fn lookup_name<'a>(
         &'a self,
         name: &str,
@@ -784,13 +869,18 @@ impl Facts {
                 None
             }
         };
-        let (owner, pos) = self.lookup(name, scope, at, qualified, |origin, pos| {
-            match object(origin, pos) {
+        let (owner, pos) = self.lookup_name(
+            name,
+            scope,
+            at,
+            qualified,
+            LookupKind::Value,
+            |origin, pos| match object(origin, pos) {
                 Some(Some(_)) => Declaration::Visible,
                 Some(None) => Declaration::Blocked,
                 None => Declaration::Missing,
-            }
-        })?;
+            },
+        )?;
         object(owner, pos).flatten().map(str::to_owned)
     }
 
@@ -807,6 +897,14 @@ impl Facts {
         let mut deferred = HashMap::<_, Vec<_>>::new();
         let mut nominated = HashSet::new();
         'enclosing: for enclosing in enclosing_scopes(start) {
+            // Intervening classes and their bases are nearer than the block.
+            // At its boundary the block wins before any namespace imports.
+            if !qualified && matches!(kind, LookupKind::Block(scope) if scope == enclosing) {
+                return Lookup::Found {
+                    origin: enclosing,
+                    imported_at: None,
+                };
+            }
             let mut current = enclosing;
             for _ in 0..=self.bases.len() {
                 let mut found = Lookup::Missing;
@@ -947,7 +1045,7 @@ fn callback_declaration(statement: Node) -> Option<(Node, usize)> {
 
 // A structured binding declares every identifier in the list. Only follow
 // the declarator, never identifiers in the initializer or a callback signature.
-fn value_names(d: Node, src: &[u8], mut register: impl FnMut(String)) {
+fn binding_names(d: Node, src: &[u8], mut register: impl FnMut(String, bool)) {
     let decl = if d.ty() == b"init_declarator" {
         d.field(b"declarator").unwrap_or(d)
     } else {
@@ -967,11 +1065,11 @@ fn value_names(d: Node, src: &[u8], mut register: impl FnMut(String)) {
             .into_iter()
             .filter(|c| c.ty() == b"identifier")
         {
-            register(text(id, src).into());
+            register(text(id, src).into(), false);
         }
-    } else if let Some((name, false)) = binding(d, src, false) {
+    } else if let Some((name, callable)) = binding(d, src, false) {
         // The inner declarator distinguishes a callback from a prototype.
-        register(name);
+        register(name, callable);
     }
 }
 
@@ -992,8 +1090,28 @@ fn bindings(
         } else {
             d.field(b"declarator").unwrap_or(d).end()..end
         };
-        value_names(d, src, |name| {
-            let ty = declared_type(n, src).and_then(|ty| names.owner(scope, ty, n.start(), facts));
+        binding_names(d, src, |name, callable| {
+            if callable && n.ty() == b"declaration" {
+                names.declare_function(
+                    scope,
+                    (!global).then_some(end),
+                    name,
+                    Prototype {
+                        start: d.end(),
+                        parameters: parameters(d, src),
+                        external: !has_static_specifier(n, src),
+                    },
+                    facts,
+                );
+                return;
+            }
+            // A function parameter is a callback, never a receiver of its
+            // declared return type.
+            let ty = if callable {
+                None
+            } else {
+                declared_type(n, src).and_then(|ty| names.owner(scope, ty, n.start(), facts))
+            };
             if global && n.ty() == b"declaration" {
                 facts.bind_namespace_value(scope, name, visible.start, ty);
             } else {
@@ -1100,12 +1218,11 @@ fn call(
         return None;
     }
     let visible = |name: &str| {
-        // A nested C++ class has its own member scope.
-        names.values.iter().rev().find(|v| {
-            v.name == name
-                && v.visible.contains(&n.start())
-                && (v.scope != BindingScope::Instance || scope.is_empty())
-        })
+        names
+            .values
+            .iter()
+            .rev()
+            .find(|v| v.name == name && v.visible.contains(&n.start()))
     };
     // Search one class and its bases. Only a proven miss permits outer
     // lookup. An unknown type, uncertain base or cycle hides outer values.
@@ -1132,7 +1249,7 @@ fn call(
         }
         Some(None)
     };
-    let mut shadowed_at = None;
+    let mut block = None;
     let (token, owner) = match callee.ty() {
         b"identifier" => {
             let name = text(callee, src);
@@ -1142,14 +1259,21 @@ fn call(
             if let Some(value) = visible(name) {
                 match &value.scope {
                     BindingScope::Import(Some(owner)) => imported = Some(owner.clone()),
-                    _ if value.declared_in != scope => {
-                        shadowed_at = Some(value.declared_in.clone());
+                    _ => {
+                        let prototype = match value.scope {
+                            BindingScope::Prototype(index) => Some(index),
+                            _ if value.declared_in != scope => None,
+                            _ => return None,
+                        };
+                        block = Some(BlockBinding {
+                            scope: value.declared_in.clone(),
+                            prototype,
+                        });
                     }
-                    _ => return None,
                 }
             }
             if imported.is_none()
-                && shadowed_at.is_none()
+                && block.is_none()
                 && facts
                     .objc
                     .binding(name, n.start())
@@ -1177,8 +1301,8 @@ fn call(
                     let name = text(receiver, src);
                     // Search just the classes between this use and the
                     // nearest block binding. A field of unknown type still
-                    // hides that binding. An automatic variable cannot be
-                    // used as a receiver from a local class.
+                    // hides that binding. An enclosing automatic variable or
+                    // ivar blocks fallback even when it cannot supply an object.
                     let local = visible(name);
                     if let Some(field) = enclosing_scopes(scope)
                         .take_while(|&class| local.is_none_or(|v| v.declared_in != class))
@@ -1193,7 +1317,11 @@ fn call(
                                 local.visible.start.checked_sub(1)?,
                                 true,
                             )?,
-                            BindingScope::Local if local.declared_in != scope => return None,
+                            BindingScope::Local | BindingScope::Instance
+                                if local.declared_in != scope =>
+                            {
+                                return None
+                            }
                             _ => local.ty.clone()?,
                         }
                     } else if let Some((class, true)) = facts.objc.binding(name, n.start()) {
@@ -1215,7 +1343,7 @@ fn call(
         at: token.start(),
         name: text(token, src).into(),
         owner,
-        shadowed_at,
+        block,
         initializer_scope: initializer.then(|| scope.to_owned()),
     })
 }
@@ -1415,30 +1543,6 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 end = n.end()
             }
             b"declaration" | b"parameter_declaration" | b"optional_parameter_declaration" => {
-                if n.ty() == b"declaration" && global {
-                    let external = scope.is_empty() && !has_static_specifier(n, src);
-                    for d in declarators(n) {
-                        if let Some((name, true)) = binding(d, src, false) {
-                            let key = parameters(d, src);
-                            facts
-                                .prototypes
-                                .entry(scope.to_string())
-                                .or_default()
-                                .entry(name)
-                                .and_modify(|old| {
-                                    old.external &= external;
-                                    if old.parameters != key {
-                                        old.parameters = None;
-                                    }
-                                })
-                                .or_insert(Prototype {
-                                    start: d.end(),
-                                    parameters: key,
-                                    external,
-                                });
-                        }
-                    }
-                }
                 bindings(n, end, global, src, &scope, &mut names, facts);
                 // Parameters inside a prototype are local to that declaration.
                 end = n.end();

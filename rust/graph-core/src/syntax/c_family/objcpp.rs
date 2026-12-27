@@ -27,6 +27,8 @@ pub(crate) struct Facts {
     // First declaration of each type by owner, including forward declarations.
     pub types: HashMap<String, HashMap<String, usize>>,
     pub prototypes: HashMap<String, HashMap<String, Prototype>>,
+    // Only a call inside the declaring block can refer to these declarations.
+    block_prototypes: Vec<(String, Prototype)>,
     // A using-declaration introduces the name here, but the definition
     // and any matching prototype still belong to the imported scope.
     pub imports: HashMap<String, Vec<UsingDeclaration>>,
@@ -79,12 +81,18 @@ pub(crate) struct NamespaceValue {
 }
 
 #[derive(Debug)]
+struct BlockBinding {
+    scope: String,
+    prototype: Option<usize>,
+}
+
+#[derive(Debug)]
 pub(crate) struct Call {
     pub at: usize,
     pub name: String,
     pub owner: Option<String>,
     // A bare call can find a member before reaching an enclosing local.
-    pub shadowed_at: Option<String>,
+    block: Option<BlockBinding>,
     // File-level initializers have no caller symbol to supply a lexical scope.
     pub initializer_scope: Option<String>,
 }

@@ -39,44 +39,35 @@ impl Calls<'_> {
             .or_else(|| from.map(scope))
             .or(site.initializer_scope.as_deref())
             .unwrap_or_default();
-        let (owner, at) = facts.lookup(
-            name,
-            start,
-            site.at,
-            site.owner.is_some(),
-            |candidate, at| {
-                if site.shadowed_at.as_deref() == Some(candidate)
-                    || facts
-                        .fields
-                        .get(candidate)
-                        .is_some_and(|fields| fields.contains_key(name))
-                    || facts.namespace_value(candidate, name, at).is_some()
-                {
-                    return Declaration::Blocked;
-                }
-                // A member body sees the complete class. In a namespace
-                // only a visible function can hide a same-scope type.
-                let class = facts.fields.contains_key(candidate);
-                let visible = |pos| pos <= at || class;
-                let first = native
-                    .clone()
-                    .filter(|s| scope(s) == candidate)
-                    .map(|s| s.source_start_byte)
-                    .chain(prototype(candidate).map(|p| p.start))
-                    .min();
-                let ty = facts.types.get(candidate).and_then(|types| types.get(name));
-                match first {
-                    Some(pos) if visible(pos) => Declaration::Visible,
-                    // A class name is also injected into its own scope.
-                    _ if class && candidate.rsplit("::").next() == Some(name) => {
-                        Declaration::Blocked
-                    }
-                    _ if ty.is_some_and(|&pos| visible(pos)) => Declaration::Blocked,
-                    Some(_) => Declaration::Later,
-                    None => Declaration::Missing,
-                }
-            },
-        )?;
+        let (owner, prototype) = facts.lookup_call(site, start, |candidate, at| {
+            if facts
+                .fields
+                .get(candidate)
+                .is_some_and(|fields| fields.contains_key(name))
+                || facts.namespace_value(candidate, name, at).is_some()
+            {
+                return Declaration::Blocked;
+            }
+            // A member body sees the complete class. In a namespace
+            // only a visible function can hide a same-scope type.
+            let class = facts.fields.contains_key(candidate);
+            let visible = |pos| pos <= at || class;
+            let first = native
+                .clone()
+                .filter(|s| scope(s) == candidate)
+                .map(|s| s.source_start_byte)
+                .chain(prototype(candidate).map(|p| p.start))
+                .min();
+            let ty = facts.types.get(candidate).and_then(|types| types.get(name));
+            match first {
+                Some(pos) if visible(pos) => Declaration::Visible,
+                // A class name is also injected into its own scope.
+                _ if class && candidate.rsplit("::").next() == Some(name) => Declaration::Blocked,
+                _ if ty.is_some_and(|&pos| visible(pos)) => Declaration::Blocked,
+                Some(_) => Declaration::Later,
+                None => Declaration::Missing,
+            }
+        })?;
         let local = native.filter(|s| scope(s) == owner);
         // Prefer a sole definition to its declaration. Do not break an
         // overload tie by order, distance, or the first matching spelling.
@@ -91,7 +82,6 @@ impl Calls<'_> {
                 return None;
             }
         }
-        let prototype = prototype(owner).filter(|p| p.start <= at);
         if let Some(target) = definition {
             let signature = |s: &Symbol| facts.parameters.get(&s.source_start_byte);
             if let Some(decl) = declaration {
