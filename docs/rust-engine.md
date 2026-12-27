@@ -53,10 +53,11 @@ An exhausted export map never falls through to an unrelated package
 index or subpath. An explicit filename cannot select a directory.
 A top-level `"exports": null` leaves ordinary package lookup available.
 
-When every active target file is absent, TypeScript workspace imports
-can still use the ordinary package entry for a matching export. The package
-root takes precedence over `src/`. For example, an omitted `dist/main.js`
-can keep the package's `index.ts` or `src/index.ts`. It cannot redirect an
+When every active target file is absent, a matching TypeScript export
+can still use the ordinary package entry. A self-import at the repository
+root can retain `index.ts` for a missing `dist/index.js`. A nested package
+checks its own root before `src/`. For example, an omitted `dist/main.js`
+can keep that package's `index.ts` or `src/index.ts`. It cannot redirect an
 import to `src/main.ts`. A subpath must match the requested entry. Competing
 source extensions at the selected location leave the entry unresolved.
 

@@ -20,9 +20,10 @@ struct Config {
     conditions: Option<Vec<String>>,
     module: Option<String>,
     module_resolution: Option<String>,
-    // Repository-relative build directories from the config that sets them.
-    out_dir: Option<String>,
-    root_dir: Option<String>,
+    // An absent setting can be inherited. Some(None) is an explicit but
+    // unusable setting. A valid empty path names the repository root.
+    out_dir: Option<Option<String>>,
+    root_dir: Option<Option<String>>,
     // A solution-style config owns no sources and defers to these.
     references: Option<Vec<String>>,
     // The sources the config lists through files, include and exclude.
@@ -290,6 +291,15 @@ fn valid_package_path(path: &str) -> bool {
     !path.split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
+// Inventory paths are already relative to the repository root.
+fn strip_directory<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    if dir.is_empty() {
+        Some(path)
+    } else {
+        path.strip_prefix(dir)?.strip_prefix('/')
+    }
+}
+
 // A main output for "." still checks the existing package index.
 // Subpaths must retain the whole entry name and any trailing /index.
 fn matches_entry(subpath: &str, mut output: &str, source: &str) -> bool {
@@ -398,9 +408,9 @@ fn setting(dir: &str, leaf: &str, s: &str) -> String {
     }
 }
 
-// A files, include or exclude entry. The repository root cleans to an empty
-// path, as a path outside the repository does; keep it as a recursive match.
-fn pattern(dir: &str, leaf: &str, s: &str) -> Option<String> {
+// Distinguish the repository root from a path outside it. Both normalize
+// to the empty string, but only a path inside the repository is usable.
+fn project_path(dir: &str, leaf: &str, s: &str) -> Option<String> {
     let path = setting(dir, leaf, s);
     if !path.is_empty() {
         return Some(path);
@@ -410,8 +420,17 @@ fn pattern(dir: &str, leaf: &str, s: &str) -> Option<String> {
         Some(rest) => (leaf, rest.trim_start_matches('/')),
         None => (dir, s),
     };
-    (!s.is_empty() && !rest.starts_with('/') && clean(base, rest).is_empty())
-        .then(|| "**/*".to_owned())
+    (!s.is_empty() && !rest.starts_with('/') && clean(base, rest).is_empty()).then_some(path)
+}
+
+// A files, include or exclude entry at the root matches recursively.
+fn pattern(dir: &str, leaf: &str, s: &str) -> Option<String> {
+    let path = project_path(dir, leaf, s)?;
+    Some(if path.is_empty() {
+        "**/*".to_owned()
+    } else {
+        path
+    })
 }
 
 // Exact aliases win, otherwise use the longest matching prefix.
@@ -523,13 +542,12 @@ impl Loader<'_> {
                 ("outDir", &mut config.out_dir),
             ] {
                 if slot.is_none() {
-                    // An explicit but unusable directory must not enable a
-                    // heuristic. An empty path cannot be inside a workspace.
-                    *slot = opts.get(key).map(|value| match value.as_str() {
-                        Some(s) if s.len() <= MAX_PATTERN_BYTES && !s.trim().starts_with('/') => {
-                            setting(dir, leaf_dir, s)
+                    *slot = opts.get(key).map(|value| {
+                        let s = value.as_str()?;
+                        if s.len() > MAX_PATTERN_BYTES || s.trim().starts_with('/') {
+                            return None;
                         }
-                        _ => String::new(),
+                        project_path(dir, leaf_dir, s)
                     });
                 }
             }
@@ -896,7 +914,7 @@ impl Maps {
         let Some((base, source_ext)) = source.rsplit_once('.') else {
             return false;
         };
-        let Some(relative) = base.strip_prefix(root).and_then(|p| p.strip_prefix('/')) else {
+        let Some(relative) = strip_directory(base, root) else {
             return false;
         };
         let Some((_, name)) = output.split_once('/') else {
@@ -913,23 +931,18 @@ impl Maps {
             if !config.unreadable.is_empty() {
                 return false;
             }
-            // Compare both paths relative to the package. A prefix match
-            // must end at a directory boundary.
-            for (dir, path) in [
-                (config.out_dir.as_deref(), output),
-                (config.root_dir.as_deref(), relative),
-            ] {
-                if let Some(dir) = dir.filter(|&dir| dir != root) {
-                    let Some(prefix) = dir.strip_prefix(root).and_then(|p| p.strip_prefix('/'))
-                    else {
-                        return false;
-                    };
-                    if !path
-                        .strip_prefix(prefix)
-                        .is_some_and(|p| p.starts_with('/'))
-                    {
-                        return false;
-                    }
+            for (dir, path) in [(&config.out_dir, output), (&config.root_dir, relative)] {
+                let dir = match dir {
+                    None => continue,
+                    Some(None) => return false,
+                    Some(Some(dir)) => dir,
+                };
+                if dir != root
+                    && strip_directory(dir, root)
+                        .and_then(|prefix| strip_directory(path, prefix))
+                        .is_none()
+                {
+                    return false;
                 }
             }
         }

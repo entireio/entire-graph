@@ -662,22 +662,20 @@ impl<'a> Modules<'a> {
                         // Only an active export can admit the ordinary package
                         // entry. Keep the same precedence as a package without
                         // exports, after exhausting concrete targets.
-                        if !pkg.root.is_empty() {
-                            let entry = self.javascript_target(pkg, module).filter(different);
-                            let fallback = |target: &str| {
-                                entry.filter(|&i| {
-                                    self.js_maps.allows_package_entry(
-                                        &pkg.root,
-                                        rest,
-                                        target,
-                                        &self.inv.files[i].path,
-                                        |path| self.local.file(path).is_some(),
-                                    )
-                                })
-                            };
-                            if let Some(i) = lookup_export(exports, &key, conditions, fallback)? {
-                                return Ok(Some(pkg.resolution(i, false)));
-                            }
+                        let entry = self.javascript_target(pkg, module).filter(different);
+                        let fallback = |target: &str| {
+                            entry.filter(|&i| {
+                                self.js_maps.allows_package_entry(
+                                    &pkg.root,
+                                    rest,
+                                    target,
+                                    &self.inv.files[i].path,
+                                    |path| self.local.file(path).is_some(),
+                                )
+                            })
+                        };
+                        if let Some(i) = lookup_export(exports, &key, conditions, fallback)? {
+                            return Ok(Some(pkg.resolution(i, false)));
                         }
                         return Err(Blocked::Unavailable);
                     }

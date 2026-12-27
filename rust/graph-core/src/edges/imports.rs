@@ -1786,6 +1786,63 @@ mod tests {
     }
 
     #[test]
+    fn typescript_missing_active_export_keeps_root_self_reference() {
+        for (config, resolved) in [
+            (None, true),
+            (
+                Some(r#"{"compilerOptions":{"outDir":"dist","rootDir":"."}}"#),
+                true,
+            ),
+            (Some(r#"{"compilerOptions":{"outDir":"dis"}}"#), false),
+            (Some(r#"{"compilerOptions":{"rootDir":"src"}}"#), false),
+            (Some(r#"{"compilerOptions":{"rootDir":".."}}"#), false),
+            (Some(r#"{"compilerOptions":{"outDir":"/dist"}}"#), false),
+        ] {
+            let mut files: Vec<(&str, &[u8])> = vec![
+                (
+                    "package.json",
+                    br#"{"name":"app","exports":"./dist/index.js"}"#,
+                ),
+                ("index.ts", b"export function run() {}"),
+                ("src/index.ts", b"export function run() {}"),
+                (
+                    "main.ts",
+                    br#"import { run } from "app"; export function use() { run(); }"#,
+                ),
+            ];
+            if let Some(project) = config {
+                files.push(("tsconfig.json", project.as_bytes()));
+            }
+            let mut inv = crate::inventory::fixture_bytes(&files);
+            crate::populate_with_options(&mut inv, 1, false);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut edges = Vec::new();
+            super::super::resolve(&inv, &mut |r| {
+                if (r.kind == "IMPORTS" || r.kind == "CALLS") && !r.to_id.starts_with("external:") {
+                    assert_eq!(r.resolution, "import_resolved");
+                    edges.push((r.from_id, r.to_id));
+                }
+            });
+            let expected = if resolved {
+                vec![
+                    (
+                        format!("{}:TypeScript:main.ts:function:use", inv.key),
+                        format!("{}:TypeScript:index.ts:function:run", inv.key),
+                    ),
+                    (
+                        format!("{}:file:main.ts", inv.key),
+                        format!("{}:file:index.ts", inv.key),
+                    ),
+                ]
+            } else {
+                vec![]
+            };
+            edges.sort();
+            assert_eq!(edges, expected, "{config:?}");
+        }
+    }
+
+    #[test]
     fn typescript_missing_exports_do_not_bind_conventional_files() {
         let mut inv = crate::inventory::fixture_bytes(&[
             ("app/tsconfig.json", br#"{"compilerOptions":{"moduleResolution":"bundler","customConditions":["source"]}}"#),
