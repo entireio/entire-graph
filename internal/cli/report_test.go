@@ -41,6 +41,17 @@ func TestIndexReportEscapesRepositoryText(t *testing.T) {
 	}
 }
 
+func TestReportMarkdownUsesSharedEscapingWithoutTruncation(t *testing.T) {
+	text := "<tag>&@name **bold** [link](target) __x__ |"
+	if got, want := markdownTableCell(text), mdText(text); got != want {
+		t.Errorf("report %q differs from escaped prose %q", got, want)
+	}
+	long := strings.Repeat("a", riskMarkdownTextRunes+1) + ".go"
+	if got := markdownTableCell(long); got != long {
+		t.Errorf("report path truncated or changed: %q", got)
+	}
+}
+
 func TestIndexReportPublication(t *testing.T) {
 	repo := outputPathRepo(t)
 	report := filepath.Join(repo, "new", "nested", "report.md")
@@ -69,7 +80,7 @@ func TestIndexReportPublication(t *testing.T) {
 	git(t, repo, "add", "next.go")
 	git(t, repo, "commit", "-m", "next")
 	if err := render(); err != nil {
-		t.Fatalf("refresh a previous report without --force: %v", err)
+		t.Fatalf("refresh a previous report without --force-report: %v", err)
 	}
 	old, err := os.ReadFile(original)
 	if err != nil {
@@ -114,13 +125,13 @@ func TestIndexReportProtectsOtherFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := markOutputTime(t, path)
-		if err := run(); err == nil || !strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), path) {
-			t.Fatalf("expected a refusal naming the file and --force, got %v", err)
+		if err := run(); err == nil || !strings.Contains(err.Error(), "--force-report") || !strings.Contains(err.Error(), path) {
+			t.Fatalf("expected a refusal naming the file and --force-report, got %v", err)
 		}
 		assertVictimIntact(t, path, contents)
 		assertOutputUnchanged(t, path, before)
 	}
-	if err := run("--force"); err != nil {
+	if err := run("--force-report"); err != nil {
 		t.Fatalf("explicit overwrite: %v", err)
 	}
 	if data, err := os.ReadFile(path); err != nil || !bytes.HasPrefix(data, []byte("# Graph report\n")) {
@@ -134,6 +145,70 @@ func TestIndexReportProtectsOtherFiles(t *testing.T) {
 	}
 }
 
+func TestIndexReportRejectsNumericAnnotations(t *testing.T) {
+	repo := outputPathRepo(t)
+	path := filepath.Join(t.TempDir(), "report.md")
+	if err := runIndexReport(t, repo, path); err != nil {
+		t.Fatal(err)
+	}
+	generated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, note := range []string{
+		"| Review time | 42 |\n",
+		"\n| File | Count |\n| --- | --- |\n| Notes | 1 |\n",
+		"\n## Warnings\n\n| Code | Count |\n| Review | 1 |\n",
+		"\n## Warnings\n\n| Code | Count |\n| --- | --- |\n| Review | 1 |\n",
+	} {
+		annotated := string(generated) + note
+		if err := os.WriteFile(path, []byte(annotated), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := markOutputTime(t, path)
+		if err := runIndexReport(t, repo, path); err == nil {
+			t.Errorf("overwrote annotated report ending in %q", note)
+		}
+		assertVictimIntact(t, path, annotated)
+		assertOutputUnchanged(t, path, before)
+	}
+	// The shape and totals still match when a user edits an existing row.
+	edited := strings.Replace(string(generated), "auth.go", "mine.go", 1)
+	if edited == string(generated) || requireGraphReport(strings.NewReader(edited)) == nil {
+		t.Fatal("expected an edited file row to block refresh")
+	}
+}
+
+func TestIndexReportOverwriteIndependentOfRebuild(t *testing.T) {
+	repo := outputPathRepo(t)
+	cache, dir := t.TempDir(), t.TempDir()
+	path := filepath.Join(dir, "notes.md")
+	write(t, dir, "notes.md", "notes")
+	var stdout bytes.Buffer
+	run := func(extra ...string) error {
+		stdout.Reset()
+		args := []string{"index", "--repo", repo, "--cache-dir", cache, "--format", "json"}
+		return Run(t.Context(), Options{Version: "test", Stdout: &stdout}, append(args, extra...))
+	}
+	if err := run("--force", "--report", path); err == nil || !strings.Contains(err.Error(), "--force-report") {
+		t.Errorf("cache rebuild should refuse unrelated content and name the override: %v", err)
+	}
+	assertVictimIntact(t, path, "notes")
+	if err := run("--force-report"); err == nil || !strings.Contains(err.Error(), "requires --report") {
+		t.Fatalf("missing report path: %v", err)
+	}
+	if err := run("--force-report", "--report", path); err != nil {
+		t.Fatal(err)
+	}
+	var result indexResponse
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || !result.IndexCacheHit {
+		t.Fatalf("overwriting report should reuse the warm index: hit=%v, err=%v", result.IndexCacheHit, err)
+	}
+	if data, err := os.ReadFile(path); err != nil || !bytes.HasPrefix(data, []byte("# Graph report\n")) {
+		t.Fatalf("report override failed: %q, %v", data, err)
+	}
+}
+
 func TestIndexReportRefreshesEarlierFormat(t *testing.T) {
 	const earlier = "# Graph report\n\n- Repository: `local/repo`\n" +
 		"- Commit: `067498574a277b2a86bc586b899c0f6f44969b15`\n" +
@@ -143,6 +218,11 @@ func TestIndexReportRefreshesEarlierFormat(t *testing.T) {
 		"- Graph: **1 symbols**, **1 relations**\n\n## Languages\n\n" +
 		"| Language | Tier | Files | Symbols |\n| --- | --- | --- | --- |\n| Go | semantic | 1 | 1 |\n\n" +
 		"## Top files by symbol count\n\n| File | Count |\n| --- | --- |\n| <em>.go | 1 |\n"
+	for _, note := range []string{"| Review | 1 |\n", "\n| File | Count |\n| --- | --- |\n| Notes | 1 |\n"} {
+		if err := requireGraphReport(strings.NewReader(earlier + note)); err == nil {
+			t.Errorf("accepted an annotated earlier report ending in %q", note)
+		}
+	}
 	dir := t.TempDir()
 	write(t, dir, "previous.md", earlier)
 	path := filepath.Join(dir, "previous.md")

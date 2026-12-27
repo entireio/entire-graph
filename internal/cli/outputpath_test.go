@@ -37,6 +37,56 @@ func writeOutputFileUnderAny(ctx context.Context, roots []string, path string, d
 	return out.publish(ctx, nil)
 }
 
+func TestOutputFileReplacementPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits and umask")
+	}
+	// A umask is process-wide. Set it only in a child running this test.
+	if os.Getenv("ENTIRE_GRAPH_TEST_UMASK") == "" {
+		cmd := exec.Command("sh", "-c", `umask 0022 && exec "$@"`, "sh", os.Args[0], "-test.run=^TestOutputFileReplacementPermissions$")
+		cmd.Env = append(os.Environ(), "ENTIRE_GRAPH_TEST_UMASK=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("under umask 0022: %v\n%s", err, output)
+		}
+		return
+	}
+	dir := t.TempDir()
+	check := func(path string, want os.FileMode) {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s mode = %04o, want %04o", filepath.Base(path), got, want)
+		}
+	}
+	path := filepath.Join(dir, "records")
+	if err := writeOutputFileUnder(dir, path, []byte("created"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	check(path, 0o644)
+	if err := os.Chmod(path, 0o664); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeOutputFileUnder(dir, path, []byte("updated"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check(path, 0o664)
+	assertVictimIntact(t, path, "updated")
+
+	report := filepath.Join(dir, "report.md")
+	write(t, dir, "report.md", "old")
+	if err := os.Chmod(report, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeReportFile(t.Context(), dir, report, "new", true); err != nil {
+		t.Fatal(err)
+	}
+	check(report, 0o666)
+	assertVictimIntact(t, report, "new")
+}
+
 func TestOutputFilePreservesDestinationOnFailure(t *testing.T) {
 	for _, failure := range []string{"canceled", "closed", "replaced", "appeared"} {
 		t.Run(failure, func(t *testing.T) {
@@ -83,6 +133,33 @@ func TestOutputFilePreservesDestinationOnFailure(t *testing.T) {
 	}
 }
 
+func TestOutputRollbackLeavesReplacementDirectory(t *testing.T) {
+	base := t.TempDir()
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var created outputParents
+	child, err := created.openOutputDirectory(root, "new", []string{"records"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.Close()
+	if err := root.Rename("new", "moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Mkdir("new", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	created.finish(false)
+	for _, name := range []string{"new", "moved"} {
+		if info, err := root.Lstat(name); err != nil || !info.IsDir() {
+			t.Errorf("expected %s to survive: %v", name, err)
+		}
+	}
+}
+
 func TestIndexForceDoesNotFollowRepositoryLinkToCreateParents(t *testing.T) {
 	requireSymlinkSupport(t)
 	repo := outputPathRepo(t)
@@ -92,7 +169,7 @@ func TestIndexForceDoesNotFollowRepositoryLinkToCreateParents(t *testing.T) {
 	}
 	path := filepath.Join(repo, "reports", "nested", "report.md")
 	err := Run(t.Context(), Options{Stdout: &bytes.Buffer{}}, []string{
-		"index", "--repo", repo, "--cache-dir", t.TempDir(), "--force", "--report", path,
+		"index", "--repo", repo, "--cache-dir", t.TempDir(), "--force", "--force-report", "--report", path,
 	})
 	if err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Fatalf("expected refusal of repository link with --force, got %v", err)

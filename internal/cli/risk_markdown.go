@@ -270,10 +270,6 @@ func capRunes(value string, limit int) string {
 // show). A backslash in the value would make that \\|, an escaped backslash
 // followed by a cell boundary, so such a value is written as escaped prose
 // instead, where mdText escapes the backslash and the pipe alike.
-//
-// The report command's markdownTableCell is not reused: it escapes only the
-// table syntax, while text in a pull-request comment must also not inject
-// HTML, emphasis or @mentions.
 func mdCell(value string) string {
 	value = mdValue(value)
 	if strings.Contains(value, "\\") {
@@ -316,10 +312,16 @@ func codeSpan(value string) string {
 // @ is followed by a zero-width space: GitHub resolves mentions in the
 // rendered text, after a backslash escape is gone.
 func mdText(value string) string {
-	value = capRunes(termsafe.Line(value), riskMarkdownTextRunes)
+	return escapeMarkdown(capRunes(termsafe.Line(value), riskMarkdownTextRunes), false)
+}
+
+// escapeMarkdown handles repository text in both reports and review prose.
+// File names in report tables keep readable path separators and extensions.
+// Break URL prefixes there with entities so they cannot become bare links.
+func escapeMarkdown(value string, reportCell bool) string {
 	var b strings.Builder
 	b.Grow(len(value) + len(value)/4)
-	for _, r := range value {
+	for i, r := range value {
 		switch {
 		case r == '<':
 			b.WriteString("&lt;")
@@ -329,6 +331,12 @@ func mdText(value string) string {
 			b.WriteString("&amp;")
 		case r == '@':
 			b.WriteString("@\u200b")
+		case reportCell && r == ':':
+			b.WriteString("&#58;")
+		case reportCell && r == '.' && i >= 3 && strings.EqualFold(value[i-3:i], "www"):
+			b.WriteString("&#46;")
+		case reportCell && strings.ContainsRune("./-=", r):
+			b.WriteRune(r)
 		case r < 0x80 && strings.ContainsRune("!\"#$%'()*+,-./:;=?[\\]^_`{|}~", r):
 			b.WriteByte('\\')
 			b.WriteRune(r)

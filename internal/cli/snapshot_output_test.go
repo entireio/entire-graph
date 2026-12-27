@@ -277,6 +277,41 @@ func TestSnapshotOutputDiscardsPartialStream(t *testing.T) {
 	}
 }
 
+func TestSnapshotOutputFailureCleansCreatedParents(t *testing.T) {
+	repo := truncatedSnapshotRepo(t)
+	failure := errors.New("producer stopped")
+	for _, base := range []string{repo, t.TempDir()} {
+		for _, keep := range []bool{false, true} {
+			parent := filepath.Join(base, "missing")
+			dir := filepath.Join(parent, "nested")
+			path := filepath.Join(dir, "records")
+			err := Run(t.Context(), Options{
+				Stdout: &bytes.Buffer{},
+				streamSnapshot: func(_ context.Context, _, _ string, _ sem.ProviderSnapshotOptions, emit func(any) error) error {
+					if err := emit(sem.SnapshotHeader{}); err != nil {
+						return err
+					}
+					if keep {
+						write(t, dir, "other", "keep")
+					}
+					return failure
+				},
+			}, []string{"snapshot", "--repo", repo, "--format", "ndjson", "--output", path, "--no-cache"})
+			if !errors.Is(err, failure) {
+				t.Fatalf("stream error lost: %v", err)
+			}
+			if keep {
+				assertVictimIntact(t, filepath.Join(dir, "other"), "keep")
+				if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+					t.Fatalf("unexpected files after failure: %v, %v", entries, err)
+				}
+			} else if _, err := os.Stat(parent); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("failed stream left %s: %v", parent, err)
+			}
+		}
+	}
+}
+
 func TestSnapshotWorktreeDoesNotIncludeStagedOutput(t *testing.T) {
 	repo := truncatedSnapshotRepo(t)
 	path := filepath.Join(repo, "results", "graph.ndjson")

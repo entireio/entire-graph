@@ -167,7 +167,7 @@ var commandDocs = []commandDoc{
 		name:    "index",
 		group:   groupSetup,
 		summary: "Build/warm a committed-tree cache variant for matching queries",
-		usage:   []string{"entire graph index --repo . [--head] [--force] [--strict] [--workers n] [--profile syntax-only|fast|full] [--cache-dir path] [--report GRAPH_REPORT.md] [--format text|json|auto]"},
+		usage:   []string{"entire graph index --repo . [--head] [--force] [--strict] [--workers n] [--profile syntax-only|fast|full] [--cache-dir path] [--report GRAPH_REPORT.md [--force-report]] [--format text|json|auto]"},
 		long: "Prebuilds a durable, complete committed-tree snapshot. Later --head searches/neighbors can reuse it when caching is enabled and they resolve the same cache directory, profile, and ordered ignore/include inputs, with unchanged input-file contents and .graphignore. index defaults to full while query defaults to fast, so a default index does not warm a default query --head. Re-running index refreshes that cache variant: an unchanged tree hits, while a changed tree rebuilds. Pass --force to rebuild and overwrite the entry even when the tree is unchanged.\n\n" +
 			"At a terminal it draws a live progress bar on stderr (only when it actually builds — a cache hit returns instantly) and prints a readable summary; piped or with --format json it emits the schema-versioned JSON summary that agents and CI consume. --report writes a human-readable GRAPH_REPORT.md rendered from the snapshot, so the same tree always renders the same bytes. The cache defaults to the platform per-user cache dir (macOS ~/Library/Caches/entire-graph; XDG_CACHE_HOME or ~/.cache elsewhere); --cache-dir and ENTIRE_PLUGIN_DATA_DIR override it.\n\n" +
 			"A repo-root .graphignore (gitignore syntax) is honored by every graph command, on top of .gitignore. It must be UTF-8 text (a UTF-16 or other non-UTF-8 file is an error), and its rules match non-ASCII names in either Unicode normal form. Use it for tracked-but-vendored/generated sources — e.g. tree-sitter parser.c blobs — that otherwise surface as E_FILE_TOO_LARGE/E_PARSE_ERROR partial failures and a \"degraded\" completeness. Oversized/minified skips also no longer count toward \"degraded\" on their own.",
@@ -175,11 +175,12 @@ var commandDocs = []commandDoc{
 			{name: "--repo", arg: "path", desc: "Repository to index (default: current repo)"},
 			{name: "--head", desc: "Accepted for symmetry with the query commands; index is always HEAD-only, so this is a no-op"},
 			workersFlagDoc,
-			{name: "--force", desc: "Rebuild the cache even if the tree is unchanged and allow --report to replace an unrelated file"},
+			{name: "--force", desc: "Rebuild the cache even if the tree is unchanged"},
 			{name: "--strict", desc: "Exit 4 when any file failed to analyze or health is not ok; the partial graph is still cached and reported"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth; full favors call-graph correctness"},
 			{name: "--cache-dir", arg: "path", desc: "Override the committed-tree cache directory"},
 			{name: "--report", arg: "path", desc: "Write a Markdown graph report, creating missing directories and leaving identical content untouched"},
+			{name: "--force-report", desc: "Allow --report to replace an unrelated file or an annotated report"},
 			{name: "--format", arg: "text|json|auto", def: "auto", desc: "Summary format; auto = text at a terminal, json when piped"},
 			{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style rules to exclude paths (repeatable)"},
 			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist, repeatable)"},

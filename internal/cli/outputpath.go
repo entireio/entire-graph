@@ -1053,6 +1053,8 @@ func openUnconfinedOutputFile(
 	}()
 
 	pending := pathComponents(route)
+	var created outputParents
+	defer created.finish(false)
 	hops := 0
 	fullyQualifiedTarget := false
 	for len(pending) > 0 {
@@ -1177,9 +1179,9 @@ func openUnconfinedOutputFile(
 			continue
 		}
 		if len(pending) == 0 {
-			return newOutputFile(directory, component, target.given, perm)
+			return newOutputFile(directory, component, target.given, perm, &created)
 		}
-		next, err := openOutputDirectory(directory, component, pending)
+		next, err := created.openOutputDirectory(directory, component, pending)
 		if err != nil {
 			return nil, err
 		}
@@ -1307,19 +1309,61 @@ func openVolumeRoot(path string) ([]*os.Root, []string, error) {
 	return []*os.Root{root}, []string{volume}, nil
 }
 
+// Keep a handle to each parent in which this walk created a directory.
+// On failure remove only the original, still-empty directories, deepest
+// first. Never follow a changed route or recursively remove other files.
+type outputParents []outputParent
+
+type outputParent struct {
+	parent *os.Root
+	name   string
+	info   os.FileInfo
+}
+
+func (p *outputParents) finish(published bool) {
+	for i := len(*p) - 1; i >= 0; i-- {
+		dir := (*p)[i]
+		if !published {
+			if current, err := dir.parent.Lstat(dir.name); err == nil && os.SameFile(current, dir.info) {
+				dir.parent.Remove(dir.name)
+			}
+		}
+		dir.parent.Close()
+	}
+	*p = nil
+}
+
 // Create just one missing component under the pinned parent. Both walks
 // verify the resulting handle against Lstat before descending through it.
 // A caller-owned link may expand to missing/../file. Keep the same ENOENT
 // as resolveExistingPrefix for that spelling instead of making the link work
 // by creating a directory the route would immediately leave.
-func openOutputDirectory(parent *os.Root, name string, remaining []string) (*os.Root, error) {
+func (p *outputParents) openOutputDirectory(parent *os.Root, name string, remaining []string) (*os.Root, error) {
 	next, err := parent.OpenRoot(name)
 	if !errors.Is(err, fs.ErrNotExist) || slices.Contains(remaining, "..") {
 		return next, err
 	}
-	if err := parent.Mkdir(name, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+	held, err := parent.OpenRoot(".")
+	if err != nil {
 		return nil, err
 	}
+	if err := parent.Mkdir(name, 0o755); err != nil {
+		held.Close()
+		if errors.Is(err, fs.ErrExist) {
+			return parent.OpenRoot(name)
+		}
+		return nil, err
+	}
+	info, err := parent.Lstat(name)
+	if err != nil {
+		held.Close()
+		return nil, err
+	}
+	if !info.IsDir() {
+		held.Close()
+		return nil, fmt.Errorf("output directory %q changed during creation", name)
+	}
+	*p = append(*p, outputParent{held, name, info})
 	return parent.OpenRoot(name)
 }
 
@@ -1395,6 +1439,8 @@ func openConfinedOutputFile(
 		return nil, fmt.Errorf("refusing to write %s: the path names no file", target.given)
 	}
 	directory := root
+	var created outputParents
+	defer created.finish(false)
 	var opened []*os.Root
 	defer func() {
 		for _, held := range opened {
@@ -1407,7 +1453,7 @@ func openConfinedOutputFile(
 			continue
 		}
 		rel = filepath.Join(rel, component)
-		next, err := openOutputDirectory(directory, component, components[i+1:])
+		next, err := created.openOutputDirectory(directory, component, components[i+1:])
 		if err != nil {
 			return nil, err
 		}
@@ -1418,7 +1464,7 @@ func openConfinedOutputFile(
 		directory = next
 	}
 
-	return newOutputFile(directory, components[len(components)-1], target.given, perm)
+	return newOutputFile(directory, components[len(components)-1], target.given, perm, &created)
 }
 
 // refuseUnlessSameEntry reports whether the directory now HELD open is the same

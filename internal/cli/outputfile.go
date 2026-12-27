@@ -15,6 +15,7 @@ import (
 // after the directory walk reopens the caller's path by name.
 type outputFile struct {
 	dir      *os.Root
+	created  outputParents
 	name     string
 	previous os.FileInfo
 	perm     os.FileMode
@@ -22,7 +23,7 @@ type outputFile struct {
 	file     *os.File
 }
 
-func newOutputFile(parent *os.Root, name, given string, perm os.FileMode) (*outputFile, error) {
+func newOutputFile(parent *os.Root, name, given string, perm os.FileMode, created *outputParents) (*outputFile, error) {
 	previous, err := parent.Lstat(name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
@@ -39,14 +40,18 @@ func newOutputFile(parent *os.Root, name, given string, perm os.FileMode) (*outp
 		if previous.Mode().Perm()&0o222 == 0 {
 			return nil, &os.PathError{Op: "open", Path: given, Err: fs.ErrPermission}
 		}
-		// In particular, never widen a private destination to the default 0644.
-		perm = previous.Mode().Perm()
+		// Keep the staged replacement private until the contents are complete.
+		perm = 0o600
 	}
 	dir, err := parent.OpenRoot(".")
 	if err != nil {
 		return nil, err
 	}
-	return &outputFile{dir: dir, name: name, previous: previous, perm: perm}, nil
+	// The walk cleans up on open failure. After a successful open the
+	// writer owns those handles until publication or discard.
+	out := &outputFile{dir: dir, name: name, previous: previous, perm: perm, created: *created}
+	*created = nil
+	return out, nil
 }
 
 // Stage on the first record so a worktree scan cannot inventory its own
@@ -80,6 +85,7 @@ func (o *outputFile) discard() {
 		o.dir.Remove(o.temp)
 	}
 	o.dir.Close()
+	o.created.finish(false)
 }
 
 // publish is called only after a successful producer. Check both directory
@@ -106,6 +112,14 @@ func (o *outputFile) publish(ctx context.Context, check func(io.Reader) error) e
 		if err != nil {
 			return err
 		}
+		// OpenFile applies umask even when replacing a shared destination.
+		// Restore its permissions on the staged descriptor only, after the
+		// write has succeeded. New files keep their masked creation mode.
+		if perm := o.previous.Mode().Perm(); !same && staged.Mode().Perm() != perm {
+			if err := o.file.Chmod(perm); err != nil {
+				return err
+			}
+		}
 	}
 	err = o.file.Close()
 	o.file = nil
@@ -116,6 +130,7 @@ func (o *outputFile) publish(ctx context.Context, check func(io.Reader) error) e
 		return err
 	}
 	if same {
+		o.created.finish(true)
 		return nil
 	}
 	named, err := o.dir.Lstat(o.temp)
@@ -133,6 +148,7 @@ func (o *outputFile) publish(ctx context.Context, check func(io.Reader) error) e
 		return err
 	}
 	o.temp = ""
+	o.created.finish(true)
 	return nil
 }
 

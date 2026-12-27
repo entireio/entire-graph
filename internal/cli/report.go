@@ -3,11 +3,13 @@ package cli
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/sem"
@@ -30,6 +32,10 @@ func writeReportFile(ctx context.Context, repo, path, report string, force bool)
 	return out.publish(ctx, check)
 }
 
+// A checksum lets us preserve even edits that look exactly like count rows.
+// It covers the Markdown body, excluding the fixed title and this comment.
+const reportChecksum = "<!-- entire-graph report %x -->"
+
 // Reports predating Markdown escaping have the same object IDs, provider
 // metadata and numeric summaries. Headings alone also match handwritten
 // templates, which must never authorize replacement.
@@ -41,44 +47,111 @@ var reportMetadata = regexp.MustCompile(
 		"- Tree: " + reportObjectID + "\n" +
 		"- Provider: `" + regexp.QuoteMeta(sem.ProviderName) + "` .*, schema `[0-9]+[.][0-9]+`, profile `(syntax-only|fast|full)`\n" +
 		`- Completeness: \*\*[^*]+\*\* \([0-9]+ of [0-9]+ files parsed, [0-9]+ partial failures\)` + "\n" +
-		`- Graph: \*\*[0-9]+ symbols\*\*, \*\*[0-9]+ relations\*\*$`)
-
-// Every data row, including a language row, ends with a numeric count.
-var reportTableLine = regexp.MustCompile(
-	`^(\| .+ \| [0-9]+ \||\| (Kind|Relation|File|Code) \| Count \||\| --- \| --- \||` +
-		`## (Symbol kinds|Relations|Top files by symbol count|Warnings|Partial failures)|[0-9]+ more not shown\.)$`)
+		`- Graph: \*\*(?P<symbols>[0-9]+) symbols\*\*, \*\*[0-9]+ relations\*\*$`)
 
 func requireGraphReport(previous io.Reader) error {
 	lines := bufio.NewScanner(previous)
 	refuse := func() error {
-		return errors.Join(errors.New("file is not a generated graph report. Use --force to replace it"), lines.Err())
+		return errors.Join(errors.New("file is not an unmodified graph report. Use --force-report to replace it"), lines.Err())
 	}
 	expect := func(want string) bool { return lines.Scan() && lines.Text() == want }
-	if !expect("# Graph report") || !expect("") {
+	if !expect("# Graph report") || !expect("") || !lines.Scan() {
 		return refuse()
 	}
+	if strings.HasPrefix(lines.Text(), "<!--") {
+		stamp := lines.Text()
+		digest := sha256.New()
+		for lines.Scan() {
+			digest.Write(lines.Bytes())
+			digest.Write([]byte{'\n'})
+		}
+		if lines.Err() != nil || stamp != fmt.Sprintf(reportChecksum, digest.Sum(nil)) {
+			return refuse()
+		}
+		return nil
+	}
+
+	// Older reports have no checksum. Require the original section order,
+	// column headings and row shapes, including the top-file count limit.
 	var metadata [6]string
-	for i := range metadata {
+	metadata[0] = lines.Text()
+	for i := 1; i < len(metadata); i++ {
 		if !lines.Scan() {
 			return refuse()
 		}
 		metadata[i] = lines.Text()
 	}
-	if !reportMetadata.MatchString(strings.Join(metadata[:], "\n")) ||
+	match := reportMetadata.FindStringSubmatch(strings.Join(metadata[:], "\n"))
+	if match == nil ||
 		!expect("") || !expect("## Languages") || !expect("") ||
 		!expect("| Language | Tier | Files | Symbols |") || !expect("| --- | --- | --- | --- |") {
 		return refuse()
 	}
-	// Preserve notes even when a caller copied a real report's header.
-	for lines.Scan() {
-		if len(lines.Bytes()) != 0 && !reportTableLine.Match(lines.Bytes()) {
-			return refuse()
-		}
-	}
-	if lines.Err() != nil {
+	symbols, err := strconv.Atoi(match[reportMetadata.SubexpIndex("symbols")])
+	if err != nil || !legacyReportTables(lines, symbols) || lines.Err() != nil {
 		return refuse()
 	}
 	return nil
+}
+
+var (
+	languageRow = regexp.MustCompile(`^\| [^|]+ \| [^|]+ \| [0-9]+ \| [0-9]+ \|$`)
+	countRow    = regexp.MustCompile(`^\| .+ \| ([0-9]+) \|$`)
+	moreFiles   = regexp.MustCompile(`^[1-9][0-9]* more not shown\.$`)
+)
+
+func legacyReportTables(lines *bufio.Scanner, symbols int) bool {
+	sections := []struct{ title, column string }{
+		{"Symbol kinds", "Kind"}, {"Relations", "Relation"}, {"Top files by symbol count", "File"},
+		{"Warnings", "Code"}, {"Partial failures", "Code"},
+	}
+	next := lines.Scan()
+	for next && languageRow.Match(lines.Bytes()) {
+		next = lines.Scan()
+	}
+	for _, section := range sections {
+		if !next {
+			return true
+		}
+		if lines.Text() == "" {
+			if !lines.Scan() {
+				return false
+			}
+		}
+		if lines.Text() != "## "+section.title {
+			continue
+		}
+		for _, want := range []string{"", "| " + section.column + " | Count |", "| --- | --- |"} {
+			if !lines.Scan() || lines.Text() != want {
+				return false
+			}
+		}
+		rows := 0
+		for next = lines.Scan(); next && lines.Text() != ""; next = lines.Scan() {
+			row := countRow.FindStringSubmatch(lines.Text())
+			if row == nil {
+				return false
+			}
+			rows++
+			if section.column == "File" {
+				n, err := strconv.Atoi(row[1])
+				if err != nil || n == 0 || n > symbols || rows > 20 {
+					return false
+				}
+				symbols -= n
+			}
+		}
+		if rows == 0 {
+			return false
+		}
+		if section.column == "File" && rows == 20 && next {
+			next = lines.Scan()
+			if next && moreFiles.Match(lines.Bytes()) {
+				next = lines.Scan()
+			}
+		}
+	}
+	return !next
 }
 
 // renderGraphReport renders a snapshot as GRAPH_REPORT.md: the thirty-second
@@ -89,7 +162,7 @@ func requireGraphReport(previous io.Reader) error {
 func renderGraphReport(header sem.SnapshotHeader, counts sem.IndexSymbolCounts) string {
 	stats := header.Stats
 	var out strings.Builder
-	out.WriteString("# Graph report\n\n")
+	out.WriteByte('\n')
 	code := func(value string) string { return codeSpan(termsafe.Line(value)) }
 	fmt.Fprintf(&out, "- Repository: %s\n- Commit: %s\n- Tree: %s\n",
 		code(header.RepoKey), code(header.Commit), code(header.Tree))
@@ -131,21 +204,12 @@ func renderGraphReport(header sem.SnapshotHeader, counts sem.IndexSymbolCounts) 
 	writeCountTable(&out, "Partial failures", "Code", countBy(len(header.PartialFailures), func(i int) string {
 		return header.PartialFailures[i].Code
 	}), 0)
-	return out.String()
+	body := out.String()
+	return "# Graph report\n\n" + fmt.Sprintf(reportChecksum, sha256.Sum256([]byte(body))) + "\n" + body
 }
 
-// Escape in one pass so a filename cannot supply Markdown syntax or
-// re-escape a replacement. Entities also break up bare URLs and email
-// addresses that a renderer could otherwise turn into links.
-var reportEscapes = strings.NewReplacer(
-	"&", "&amp;", "<", "&lt;", ">", "&gt;",
-	`\`, `\\`, "|", `\|`, "`", "\\`", "*", `\*`, "_", `\_`, "~", `\~`,
-	"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, "!", `\!`,
-	":", "&#58;", "@", "&#64;", "www.", "www&#46;",
-)
-
 func markdownTableCell(value string) string {
-	return reportEscapes.Replace(termsafe.Line(value))
+	return escapeMarkdown(termsafe.Line(value), true)
 }
 
 // countBy tallies one field read from each of n records.

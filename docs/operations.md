@@ -283,17 +283,21 @@ using one as an edit anchor.
 
 `index --report <path>` writes a Markdown summary of the built graph for
 human review. A filename such as `[read](dest).go` appears as literal text.
-The command recognizes a previous report by its generated metadata and
-tables. It preserves handwritten templates and notes added after a report.
+The command checks a hidden checksum before refreshing a generated report.
+For earlier reports it checks the metadata and tables. This protects
+handwritten templates and notes, including added rows of numbers.
 To replace an unrelated file or an annotated report, check the path and
-pass `--force`. This also rebuilds the index.
+pass `--force-report`. This can reuse a warm index. The separate `--force`
+flag rebuilds the index and keeps the report overwrite guard in place.
 
 Both `--report` and the record streams' `--output` create missing parent
 directories and leave an identical file and its modification time untouched.
 They write to a temporary file in the destination directory and rename it
 into place only after the write succeeds. A failed write leaves the previous
-file intact. Read-only files and [the checkout's symlink rules](trust-and-security.md)
-remain protected even with `--force`.
+file intact and removes empty directories created for that write. Replacing
+a file preserves its permission bits. New files respect the process umask.
+Read-only files and [the checkout's symlink rules](trust-and-security.md)
+remain protected even with `--force-report`.
 
 A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
 a snapshot that carries one is never stored, whether built by `index`, a

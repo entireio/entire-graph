@@ -22,10 +22,9 @@ type indexFlags struct {
 	IncludeFiles []string
 	// Report is the optional path for the Markdown report. Only this
 	// mode collects symbol-kind and file counts during indexing.
-	Report string
-	// Force rebuilds the committed-tree snapshot and permits --report to
-	// replace a regular file that is not a previous graph report.
-	Force bool
+	Report      string
+	ForceReport bool // Permit replacing a file other than an unmodified report.
+	Force       bool // Rebuild the committed-tree snapshot.
 	// Strict turns any structural failure into exit status ExitIncomplete,
 	// after the partial graph has been cached and reported as usual.
 	Strict bool
@@ -211,7 +210,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		return strictIndexOutcome(command, flags.Strict, response)
 	}
 	if flags.Report != "" {
-		if err := writeReportFile(ctx, repo, flags.Report, renderGraphReport(header, counts), flags.Force); err != nil {
+		if err := writeReportFile(ctx, repo, flags.Report, renderGraphReport(header, counts), flags.ForceReport); err != nil {
 			return fmt.Errorf("write graph report %q: %w", flags.Report, err)
 		}
 	}
@@ -424,6 +423,8 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 			flags.Format, index = value, next
 		case "--force":
 			flags.Force = true
+		case "--force-report":
+			flags.ForceReport = true
 		case "--strict":
 			flags.Strict = true
 		case "--head", "--no-network":
@@ -433,6 +434,9 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 		default:
 			rest = append(rest, args[index])
 		}
+	}
+	if flags.ForceReport && flags.Report == "" {
+		return flags, nil, errors.New("--force-report requires --report")
 	}
 	return flags, rest, nil
 }

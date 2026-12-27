@@ -636,6 +636,13 @@ func runCapabilities(opts Options, args []string) error {
 	return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(sem.Capabilities())
 }
 
+// Validate the stream settings once, before opening a caller-named file.
+// The encoder uses the same decisions for stdout and staged output.
+type recordStreamOptions struct {
+	profile                     sem.Profile
+	filterActive, compact, scip bool
+}
+
 func runProviderRecords(ctx context.Context, opts Options, args []string, mode string) error {
 	flags, rest, err := parseProviderFlags(args)
 	if err != nil {
@@ -651,31 +658,31 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	if mode != "snapshot" && mode != "symbols" && mode != "edges" {
 		return fmt.Errorf("unknown provider record mode %q", mode)
 	}
-	filterActive := flags.relationFilterActive()
-	compact := flags.Format == "compact-ndjson"
-	scip := flags.Format == "scip"
-	if flags.Format != "ndjson" && !compact && !scip {
+	stream := recordStreamOptions{
+		filterActive: flags.relationFilterActive(),
+		compact:      flags.Format == "compact-ndjson",
+		scip:         flags.Format == "scip",
+	}
+	if flags.Format != "ndjson" && !stream.compact && !stream.scip {
 		if mode == "snapshot" {
 			return fmt.Errorf("%s requires --format ndjson, compact-ndjson, or scip", mode)
 		}
 		return fmt.Errorf("%s requires --format ndjson", mode)
 	}
-	if (compact || scip) && mode != "snapshot" {
+	if (stream.compact || stream.scip) && mode != "snapshot" {
 		return fmt.Errorf("--format %s is only valid for snapshot", flags.Format)
 	}
-	if (compact || scip) && filterActive {
+	if (stream.compact || stream.scip) && stream.filterActive {
 		return fmt.Errorf("--format %s requires a complete snapshot; remove the relation filters (--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance)", flags.Format)
 	}
-	if scip && flags.Progress {
+	if stream.scip && flags.Progress {
 		return errors.New("--format scip cannot be combined with --progress; stderr is reserved for the JSON omission note")
 	}
-	// Opening --output can create directories. Finish validating the flags
-	// before touching the destination.
-	profile, err := parseProfile(flags.Profile)
+	stream.profile, err = parseProfile(flags.Profile)
 	if err != nil {
 		return err
 	}
-	if filterActive && mode == "symbols" {
+	if stream.filterActive && mode == "symbols" {
 		return fmt.Errorf("--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance filter relations; use `edges` (not `symbols`)")
 	}
 	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
@@ -686,14 +693,14 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	// omission note stay on stderr. The stream may fail after emitting records,
 	// so publish the staged file only when the entire producer returns success.
 	if flags.Output == "" {
-		return writeProviderRecords(ctx, opts, repo, mode, flags, profile, opts.Stdout)
+		return writeProviderRecords(ctx, opts, repo, mode, flags, stream, opts.Stdout)
 	}
 	file, err := openOutputFile(ctx, repo, flags.Output, 0o644)
 	if err != nil {
 		return fmt.Errorf("open --output file %q: %w", flags.Output, err)
 	}
 	defer file.discard()
-	if err := writeProviderRecords(ctx, opts, repo, mode, flags, profile, file); err != nil {
+	if err := writeProviderRecords(ctx, opts, repo, mode, flags, stream, file); err != nil {
 		return err
 	}
 	if err := file.publish(ctx, nil); err != nil {
@@ -702,18 +709,15 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	return nil
 }
 
-func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, flags providerFlags, profile sem.Profile, recordsOut io.Writer) error {
-	filterActive := flags.relationFilterActive()
-	compact := flags.Format == "compact-ndjson"
-	scip := flags.Format == "scip"
-	var err error
+func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, flags providerFlags, stream recordStreamOptions, recordsOut io.Writer) error {
+	filterActive, compact, scip := stream.filterActive, stream.compact, stream.scip
 	options := sem.ProviderSnapshotOptions{
 		Workers:      flags.Workers,
 		NoNetwork:    flags.NoNetwork,
 		Worktree:     flags.Worktree,
 		IgnoreFiles:  flags.IgnoreFiles,
 		IncludeFiles: flags.IncludeFiles,
-		Profile:      profile,
+		Profile:      stream.profile,
 	}
 	if flags.Progress {
 		options.Progress = func(event sem.ProgressEvent) {
@@ -842,6 +846,7 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 	}
 	var recordsCache *sem.ProviderRecordsCacheTransaction
 	if useCache {
+		var err error
 		recordsCache, err = sem.BeginProviderRecordsCache(cacheContext, repo, opts.Version, commit, tree, cacheMode, cacheDir, options)
 		if err != nil {
 			// Cache setup is optional. The uncached stream below will surface any
