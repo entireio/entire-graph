@@ -349,8 +349,11 @@ Relation vocabulary:
   outside any declaration nested in the function, it is a call (not a
   callback argument) without a qualifier (`a::f`, `a->f`, `a.f`), the
   function is the only declaration of that name in its file, and no import,
-  parameter or nested scope shadows the name, and the body uses the name
-  only in calls (a local binding such as `f := other`, an assignment or a
+  parameter or nested scope shadows the name, a Python module uses the name
+  nowhere other than as a callee (`f = g` or `f = deco(f)` anywhere in the
+  file leaves the call undecided), a C function is not in a header (a C++
+  overload declared there without a body could take the call), and the
+  body uses the name only in calls (a local binding such as `f := other`, an assignment or a
   value reference leaves the call undecided). The body starts where the
   syntax tree's body node starts, so a one-line body qualifies. Only a
   function of C, Go, Python or Rust qualifies, languages in which no

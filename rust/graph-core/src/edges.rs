@@ -714,6 +714,7 @@ pub(crate) fn resolve_masked_with_sites(
             rust_facts: &rust_facts,
             rust_macros: &rust_macros,
             dart_locals: Default::default(),
+            py_values: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -1323,6 +1324,8 @@ struct Calls<'a> {
     rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
     // Call sites of this Dart source's local functions, collected on first use.
     dart_locals: std::cell::OnceCell<dart::LocalSites>,
+    // Python names the file uses other than as a callee, once per file.
+    py_values: std::cell::OnceCell<HashSet<String>>,
 }
 
 /// Direct recursion: the edge from the caller to itself, when a bare call
@@ -1356,8 +1359,9 @@ pub(super) fn recursion(
     let lang = from.language.as_str();
     if from.kind != "function"
         || !matches!(lang, "C" | "Go" | "Python" | "Rust")
-        // A header read as C can hold a C++ member defined out of line.
-        || lang == "C" && from.qualified_name.contains("::")
+        // A header read as C can hold a C++ member defined out of line, or
+        // a C++ overload declared without a body that the call takes.
+        || lang == "C" && (from.qualified_name.contains("::") || from.file_path.ends_with(".h"))
         || shadowed
         || flows::params(from).contains(from.name.as_str())
         || !matches!(same_file, [only] if only.id == from.id)
@@ -1393,13 +1397,28 @@ pub(super) fn recursion(
         None,
         Some(&mut tokens),
     );
-    let nested = |at: usize| {
-        symbols.iter().any(|s| {
+    // The spans of the declarations nested in the caller, merged and sorted
+    // once, so each call is looked up rather than tested against every symbol.
+    let mut spans: Vec<(usize, usize)> = symbols
+        .iter()
+        .filter(|s| {
             s.id != from.id
                 && from.source_start_byte <= s.source_start_byte
                 && s.source_end_byte <= from.source_end_byte
-                && (s.source_start_byte..s.source_end_byte).contains(&at)
         })
+        .map(|s| (s.source_start_byte, s.source_end_byte))
+        .collect();
+    spans.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
+    for (a, b) in spans {
+        match merged.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    let nested = |at: usize| {
+        let i = merged.partition_point(|&(a, _)| a <= at);
+        i > 0 && at < merged[i - 1].1
     };
     let qualified = |at: usize| {
         let before = text.as_bytes()[..at].trim_ascii_end();
@@ -1408,6 +1427,7 @@ pub(super) fn recursion(
             .any(|q| before.ends_with(q))
     };
     let calls = tokens.offsets(&from.name);
+    let call_set: HashSet<usize> = calls.iter().copied().collect();
     let name = from.name.as_bytes();
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
     // Every whole-word use of the name in the body outside strings and
@@ -1422,7 +1442,7 @@ pub(super) fn recursion(
                 .is_some_and(|&b| at > 0 && word(b))
             && !bytes.get(at + name.len()).is_some_and(|&b| word(b))
     });
-    if uses.any(|at| !calls.contains(&at))
+    if uses.any(|at| !call_set.contains(&at))
         || !calls
             .iter()
             .any(|&at| !tokens.callback(at) && !qualified(at) && !nested(offset + body + at))
@@ -1435,6 +1455,34 @@ pub(super) fn recursion(
 }
 
 impl Calls<'_> {
+    /// The names this Python file uses anywhere other than right before a
+    /// call's `(`: an assignment, a value reference or an attribute
+    /// access. Strings and comments are masked; computed once per file.
+    fn python_values(&self) -> &HashSet<String> {
+        self.py_values.get_or_init(|| {
+            let masked = python::mask(&String::from_utf8_lossy(&self.source.content));
+            let b = masked.as_bytes();
+            let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80;
+            let mut out = HashSet::new();
+            let mut i = 0;
+            while i < b.len() {
+                if !word(b[i]) || b[i].is_ascii_digit() {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < b.len() && word(b[i]) {
+                    i += 1;
+                }
+                let next = b[i..].iter().find(|c| !matches!(c, b' ' | b'\t'));
+                if next != Some(&b'(') {
+                    out.insert(String::from_utf8_lossy(&b[start..i]).into_owned());
+                }
+            }
+            out
+        })
+    }
+
     /// `recursion` for a bare call to `name` in this source file.
     fn recursion(
         &self,
@@ -1452,6 +1500,10 @@ impl Calls<'_> {
                 .py
                 .as_ref()
                 .is_some_and(|py| !py.generic_allowed(Some(from), name))
+            // A Python module can rebind the function anywhere (`f = g`,
+            // `f = deco(f)`); a name the file uses other than as a callee
+            // is never decided.
+            || from.language == "Python" && self.python_values().contains(name)
             // The JavaScript scopes do not record a local `const` that
             // shadows the function, so a JavaScript call is never decided.
             || js(&from.language);
@@ -1962,6 +2014,78 @@ mod tests {
                 }
             }
         }
+    }
+
+    // A Python module that rebinds the function anywhere, and a C header,
+    // where a C++ overload declared without a body can take the call, give
+    // no edge.
+    #[test]
+    fn recursion_refuses_a_rebound_name_and_a_header() {
+        let sources = [
+            (
+                "a.py",
+                "Python",
+                "def f(n):\n    return f(n - 1)\n\ndef g(n):\n    return 0\n\nf = g\n",
+            ),
+            (
+                "b.py",
+                "Python",
+                "def h(n):\n    return h(n - 1)\n\nh = wrap(h)\n",
+            ),
+            (
+                "u.h",
+                "C",
+                "int f(int n);\nstatic inline int f2(double x) { return f2(1); }\n",
+            ),
+        ];
+        let mut inv = Inventory {
+            full: true,
+            files: sources.iter().map(|&(p, l, c)| file(p, l, c)).collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut rows = vec![];
+        resolve_masked(
+            &inv,
+            &mut |r| rows.push(r),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+        assert!(selves.is_empty(), "{selves:?}");
+    }
+
+    // A generated body with many self-calls and nested declarations is
+    // decided in time linear in its size.
+    #[test]
+    fn recursion_scales_with_many_self_calls() {
+        let mut body = String::from("def f(n):\n");
+        for i in 0..20_000 {
+            body.push_str("    f(0)\n");
+            if i % 4 == 0 {
+                body.push_str(&format!("    def g{i}():\n        return f(1)\n"));
+            }
+        }
+        let mut inv = Inventory {
+            full: true,
+            files: vec![file("big.py", "Python", &body)],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let started = std::time::Instant::now();
+        let mut rows = vec![];
+        resolve_masked(
+            &inv,
+            &mut |r| rows.push(r),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        let selves = rows
+            .iter()
+            .filter(|r| r.from_id == r.to_id && r.to_id.ends_with("big.py:function:f"))
+            .count();
+        assert_eq!(selves, 1);
     }
 
     // A comment or a string naming the function is no use of it: the body
