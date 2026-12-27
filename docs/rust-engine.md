@@ -103,15 +103,21 @@ example, `Root[A].go(x: A)` and an override of `go(x: Int)` in a child
 of `Root[Int]` have the same parameter type. A concrete implementation
 wins over an abstract declaration of the same signature. With no such
 implementation, a unique abstract declaration remains a call target.
-Named arguments and literal types can rule out overloads. Given a
-declared class `Item`, the call `this.go(1)` selects `go(x: Any)` over
-`go(x: Item)`. The resolver checks type arguments where they are written
-and respects type parameters and template aliases. When choosing a target
-would require deciding an unknown conversion, it emits no call. Tied
-overloads also stay unresolved. A missing final mixin blocks lookup
-through it, but an external ancestor above a known winner does not hide
-that winner. A cycle prevents inherited lookup.
-An unambiguous local override still wins.
+Named arguments and literal types can rule out overloads. For equivalent
+direct matches, fixed arity wins. Given `go(x: Int)` and `go(xs: Int*)`,
+`this.go(1)` selects the fixed parameter. Zero or two arguments select
+the repeated parameter. Widening different arguments can leave two
+overloads tied. A target must win against every applicable alternative.
+
+Given a declared class `Item`, `this.go(1)` matches `go(x: Any)` directly
+even if an implicit conversion to `Item` exists for `go(x: Item)`.
+The resolver checks type arguments where they are written and respects
+type parameters and template aliases. Ties and calls that would require
+assuming an implicit conversion stay unresolved.
+
+A missing final mixin blocks lookup through it, but an external ancestor
+above a known winner does not hide that winner. A cycle prevents inherited
+lookup. An unambiguous local override still wins.
 
 In the multilang-relations fixture, the Kotlin declaration
 `class Session(val token: String)` does not instantiate `Session`.

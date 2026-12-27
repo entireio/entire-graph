@@ -216,10 +216,32 @@ fn visible_from(qualifier: &str, owner: &str, caller: &str) -> bool {
 }
 
 struct Applicability<'a> {
-    rank: (bool, bool),
+    omitted: bool,
+    repeated: bool,
+    widened: Vec<(usize, &'a str)>,
     // Candidates can be compared only when the unverified conversions
     // are the same at each argument position.
     uncertain: Vec<(usize, &'a ParameterType<'a>)>,
+}
+
+impl Applicability<'_> {
+    fn outranks(&self, other: &Self) -> bool {
+        if self.uncertain != other.uncertain {
+            return false;
+        }
+        if self.omitted != other.omitted {
+            return !self.omitted;
+        }
+        if self.widened.is_empty() != other.widened.is_empty() {
+            return self.widened.is_empty();
+        }
+        // Only equivalent direct matches can be separated by arity.
+        // Widening different arguments does not give either method priority.
+        !self.repeated
+            && other.repeated
+            && self.uncertain.is_empty()
+            && self.widened == other.widened
+    }
 }
 
 fn applicable<'a>(
@@ -229,7 +251,7 @@ fn applicable<'a>(
 ) -> Option<Applicability<'a>> {
     let params = &candidate.method.params;
     let mut used = vec![false; params.len()];
-    let mut widened = false;
+    let mut widened = Vec::new();
     let mut uncertain = Vec::new();
     for (position, arg) in args.iter().enumerate() {
         let i = if let Some(name) = &arg.name {
@@ -258,7 +280,7 @@ fn applicable<'a>(
                 | ("Long", "Float" | "Double")
                 | ("Float", "Double")
                 | ("Char", "Int" | "Long" | "Float" | "Double")
-                | (_, "Any") => widened = true,
+                | (_, "Any") => widened.push((position, ty.name.as_str())),
                 _ => return None,
             },
         }
@@ -273,7 +295,9 @@ fn applicable<'a>(
         }
     }
     Some(Applicability {
-        rank: (omitted, widened),
+        omitted,
+        repeated: params.last().is_some_and(|p| p.repeated),
+        widened,
         uncertain,
     })
 }
@@ -281,8 +305,8 @@ fn applicable<'a>(
 // Concrete methods take priority over abstract declarations of the same
 // signature. A unique abstract declaration is itself a valid call target.
 fn select<'a>(methods: &[Candidate<'a>], args: &[Argument]) -> Option<&'a Symbol> {
-    let mut best: Option<Applicability> = None;
-    let mut winner = None;
+    let mut best: Option<(&Symbol, Applicability)> = None;
+    let mut others = Vec::new();
     for (i, current) in methods.iter().enumerate() {
         let method = current.method;
         if methods.iter().enumerate().any(|(j, other)| {
@@ -304,21 +328,24 @@ fn select<'a>(methods: &[Candidate<'a>], args: &[Argument]) -> Option<&'a Symbol
         let Some(score) = applicable(current, &defaults, args) else {
             continue;
         };
-        if let Some(prior) = &best {
-            if score.uncertain != prior.uncertain {
-                return None;
-            }
-            if score.rank == prior.rank {
-                winner = None;
-            }
-            if score.rank >= prior.rank {
-                continue;
-            }
+        let Some((symbol, prior)) = &mut best else {
+            best = Some((current.symbol, score));
+            continue;
+        };
+        if score.outranks(prior) {
+            *symbol = current.symbol;
+            others.push(std::mem::replace(prior, score));
+        } else {
+            others.push(score);
         }
-        best = Some(score);
-        winner = Some(current.symbol);
     }
-    winner
+    // A later declaration may beat an earlier tie. Only emit a target
+    // when it wins against every other applicable overload.
+    let (symbol, score) = best?;
+    others
+        .iter()
+        .all(|other| score.outranks(other))
+        .then_some(symbol)
 }
 
 struct Application<'a> {
@@ -828,6 +855,13 @@ impl<'a> Dispatch<'a> {
 #[cfg(test)]
 mod tests {
     fn check(files: &[(&str, &str)], verify: impl Fn(&[super::Relation])) {
+        check_with_inventory(files, |_, rows| verify(rows));
+    }
+
+    fn check_with_inventory(
+        files: &[(&str, &str)],
+        verify: impl Fn(&super::Inventory, &[super::Relation]),
+    ) {
         let files: Vec<_> = files
             .iter()
             .map(|&(path, src)| (path.into(), src.into()))
@@ -843,7 +877,7 @@ mod tests {
             assert!(inv.failures.is_empty(), "{:?}", inv.failures);
             let mut rows = Vec::new();
             crate::edges::resolve(&inv, &mut |r| rows.push(r));
-            verify(&rows);
+            verify(&inv, &rows);
         }
     }
 
@@ -1637,6 +1671,143 @@ mod tests {
                 ("Child.run", "Child.pair"),
             ],
         );
+    }
+
+    // Overloads share a qualified name. Compare each call with the ID of
+    // the parsed declaration, including when the declarations are reversed.
+    fn check_overloads(src: &str, want: &[(&str, &str)]) {
+        check_with_inventory(&[("Calls.scala", src)], |inv, rows| {
+            let calls: Vec<_> = rows.iter().filter(|r| r.kind == "CALLS").collect();
+            assert_eq!(calls.len(), want.len(), "{calls:?}");
+            let symbols = &inv.files[0].symbols;
+            for &(caller, signature) in want {
+                let from = symbols.iter().find(|s| s.qualified_name == caller).unwrap();
+                let to = symbols.iter().find(|s| s.signature == signature).unwrap();
+                assert!(
+                    calls.iter().any(|r| r.from_id == from.id
+                        && r.to_id == to.id
+                        && r.resolution == "type_inferred"),
+                    "missing {caller} -> {signature}: {calls:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn scala_overloads_prefer_fixed_arity_in_either_order() {
+        let fixed = "def go(x: Int) =";
+        let repeated = "def go(xs: Int*) =";
+        for (first, second) in [(fixed, repeated), (repeated, fixed)] {
+            let src = format!(
+                "class C {{
+                    {first} 0
+                    {second} 1
+                    def run() = this.go(1)
+                    def bare() = go(1)
+                    def zero() = this.go()
+                    def two() = this.go(1, 2)
+                }}"
+            );
+            check_overloads(
+                &src,
+                &[
+                    ("C.run", fixed),
+                    ("C.bare", fixed),
+                    ("C.zero", repeated),
+                    ("C.two", repeated),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn scala_overloads_compare_repeated_tails_across_owners() {
+        check_overloads(
+            r#"
+            class Base { def go(x: Int) = 0 }
+            trait Extra extends Base { def go(x: Int, rest: Int*) = 1 }
+            class C extends Base with Extra {
+                def one() = this.go(1)
+                def two() = this.go(1, 2)
+            }
+        "#,
+            &[
+                ("C.one", "def go(x: Int) ="),
+                ("C.two", "def go(x: Int, rest: Int*) ="),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_overloads_require_a_unique_best_match() {
+        check_overloads(
+            r#"
+            class Tied {
+                def go(x: Any, y: Int) = 0
+                def go(x: Int, y: Any) = 1
+                def run() = this.go(1, 2)
+            }
+            class Crossed {
+                def go(x: Any, y: Int) = 0
+                def go(x: Int, ys: Any*) = 1
+                def run() = this.go(1, 2)
+            }
+            class Wide {
+                def go(xs: Any*) = 0
+                def go(value: Any) = 1
+                def run() = this.go(1)
+            }
+            class Better {
+                def go(a: Any, b: Int) = 0
+                def go(a: Int, b: Any) = 1
+                def go(x: Int, y: Int) = 2
+                def pick() = this.go(1, 2)
+            }
+            class External {
+                def go(x: Missing) = 0
+                def go(xs: Missing*) = 1
+                def run() = this.go(1)
+            }
+            class Unknown {
+                def go(x: Int) = 0
+                def go(xs: String*) = 1
+                def run(x: Any) = this.go(x)
+                def text() = this.go("s")
+            }
+            class Exact {
+                def go(x: Any) = 0
+                def go(xs: Int*) = 1
+                def run() = this.go(1)
+            }
+        "#,
+            &[
+                ("Wide.run", "def go(value: Any) ="),
+                ("Better.pick", "def go(x: Int, y: Int) ="),
+                ("Unknown.text", "def go(xs: String*) ="),
+                ("Exact.run", "def go(xs: Int*) ="),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_overloads_use_direct_matches_before_conversions() {
+        for conversion in [
+            "class Item",
+            "class Item; object Item { implicit def from(i: Int): Item = new Item }",
+            "class Item; object Item { given from: Conversion[Int, Item] = (i: Int) => new Item }",
+            "implicit class Item(val i: Int) {}",
+        ] {
+            let src = format!(
+                "object Scope {{
+                    {conversion}
+                    class Base {{ def go(x: Any) = 0 }}
+                    trait Extra extends Base {{ def go(x: Item) = 1 }}
+                    class C extends Base with Extra {{ def run() = this.go(1) }}
+                    class Only {{ def go(x: Item) = 1; def run() = this.go(1) }}
+                }}"
+            );
+            check_overloads(&src, &[("C.run", "def go(x: Any) =")]);
+        }
     }
 
     #[test]

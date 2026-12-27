@@ -238,7 +238,8 @@ impl<'a> Parents<'a> {
         ) {
             return TypeKind::Builtin;
         }
-        // Only a bound declaration proves that a literal cannot match.
+        // A declared class is not a direct match for a literal. Resolving
+        // an implicit conversion to that class is outside this lookup.
         let search = Search {
             index: self,
             caller: &decl.path,
