@@ -45,9 +45,9 @@ struct Binding<'a> {
     /// Whether any value this variable held may strip a prefix; never
     /// cleared, it feeds the observers keyed on the variable.
     strip_ever: bool,
-    /// Shared snapshot of the declarations along this state's source chain,
-    /// taken at the first route registered on it; a write starts a new state.
-    chain_snap: Option<std::rc::Rc<[usize]>>,
+    /// This state's node in `Resolver::chain_nodes`: its provenance, made
+    /// once from its source's node when the state is created.
+    chain: Option<usize>,
     local: bool,
     const_val: Option<String>,
     type_name: &'a str,
@@ -180,6 +180,17 @@ enum WalkTask {
     EnterCallback(Node, usize),
 }
 
+/// Provenance of one binding state, carried forward from its source in
+/// constant time: nothing walks a chain of bindings.
+struct ChainNode {
+    decl: usize,
+    /// Smallest declaration offset and function depth along the chain.
+    min_decl: usize,
+    min_fn_depth: usize,
+    /// The source state's node; always an older node.
+    parent: Option<usize>,
+}
+
 struct Scope<'a> {
     vars: HashMap<&'a str, BindingId>,
     /// Start offset of the `for` statement this scope opens, if any.
@@ -242,9 +253,8 @@ struct Candidate<'a> {
     is_pkg_http: bool,
     /// The router's state when the route was registered.
     binding: Binding<'a>,
-    /// Declarations along the router's source chain at registration, shared
-    /// with every other route registered on the same state.
-    chain_decls: std::rc::Rc<[usize]>,
+    /// The router state's provenance node at registration.
+    chain: Option<usize>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1640,6 +1650,8 @@ struct Resolver<'a> {
     next_region: usize,
     /// Writes of `write_state`: the variable and its state before the write.
     write_log: Vec<(BindingId, Binding<'a>)>,
+    /// Provenance nodes of every binding state, oldest first.
+    chain_nodes: Vec<ChainNode>,
     /// Seeds of `Route`/`Group` callbacks waiting for `EnterCallback`.
     pending_callbacks: Vec<Option<(Binding<'a>, Option<BindingId>)>>,
     candidates: Vec<Candidate<'a>>,
@@ -1668,7 +1680,7 @@ impl<'a> Resolver<'a> {
 
     fn new_binding(&mut self, mut b: Binding<'a>) -> BindingId {
         b.strip_ever = b.strip_mw;
-        b.chain_snap = None;
+        self.link_chain(&mut b);
         let id = self.bindings.len();
         self.bindings.push(b);
         id
@@ -1729,21 +1741,34 @@ impl<'a> Resolver<'a> {
     /// from, belongs to an enclosing function or was declared before a loop
     /// that is open here. Otherwise a read takes the value as it stands.
     fn later_writes_reach(&self, bid: BindingId) -> bool {
-        let mut next = Some(bid);
-        while let Some(id) = next {
-            let b = &self.bindings[id];
-            if b.fn_depth < self.fn_depth
-                || self
-                    .scopes
-                    .iter()
-                    .any(|s| s.loop_start.is_some_and(|ls| ls > b.decl_start))
-            {
-                return true;
-            }
-            // Copies always point at an older binding, so the chain ends.
-            next = b.source_binding.filter(|&src| src < id);
-        }
-        false
+        let Some(n) = self.bindings[bid]
+            .chain
+            .and_then(|c| self.chain_nodes.get(c))
+        else {
+            return true;
+        };
+        let last_loop = self.scopes.iter().filter_map(|s| s.loop_start).max();
+        n.min_fn_depth < self.fn_depth || last_loop.is_some_and(|ls| ls > n.min_decl)
+    }
+
+    /// Gives a new binding state its provenance node, from its source's node.
+    fn link_chain(&mut self, b: &mut Binding<'a>) {
+        let parent = b
+            .source_binding
+            .and_then(|s| self.bindings.get(s))
+            .and_then(|p| p.chain);
+        let (min_decl, min_fn_depth) = parent
+            .and_then(|p| self.chain_nodes.get(p))
+            .map_or((b.decl_start, b.fn_depth), |p| {
+                (p.min_decl.min(b.decl_start), p.min_fn_depth.min(b.fn_depth))
+            });
+        b.chain = Some(self.chain_nodes.len());
+        self.chain_nodes.push(ChainNode {
+            decl: b.decl_start,
+            min_decl,
+            min_fn_depth,
+            parent,
+        });
     }
 
     fn is_local_declared(&self, name: &str) -> bool {
@@ -2496,10 +2521,10 @@ impl<'a> Resolver<'a> {
             b.type_name = cur.type_name;
         }
         b.strip_ever = cur.strip_ever || b.strip_mw;
-        b.chain_snap = None;
         if b.source_binding == Some(bid) {
             b.source_binding = cur.source_binding;
         }
+        self.link_chain(&mut b);
         let old = std::mem::replace(&mut self.bindings[bid], b);
         self.write_log.push((bid, old));
     }
@@ -3264,11 +3289,8 @@ impl<'a> Resolver<'a> {
                             ""
                         };
                         let line = unsafe { ts_node_start_point(node).row } as usize + 1;
-                        let Some(chain) = self.chain_snapshot(binding_id) else {
-                            return false;
-                        };
-                        // Past the chain limit the router is unknown: no route.
-                        if let Some(chain_decls) = chain {
+                        let chain = binding_id.and_then(|id| self.bindings[id].chain);
+                        {
                             self.candidates.push(Candidate {
                                 order,
                                 offset: node.start(),
@@ -3279,7 +3301,7 @@ impl<'a> Resolver<'a> {
                                 is_chained,
                                 is_pkg_http,
                                 binding,
-                                chain_decls,
+                                chain,
                             });
                         }
                     }
@@ -3423,43 +3445,8 @@ impl<'a> Resolver<'a> {
         true
     }
 
-    /// The declarations along `bid`'s source chain, shared by every route
-    /// registered on the same state of the variable. `None` when the budget
-    /// runs out; `Some(None)` when the chain is longer than `MAX_GROUP_CHAIN`,
-    /// where the router is unknown and no route is emitted.
-    fn chain_snapshot(&mut self, bid: Option<BindingId>) -> Option<Option<std::rc::Rc<[usize]>>> {
-        let Some(start) = bid else {
-            return Some(Some(std::rc::Rc::from(Vec::new())));
-        };
-        if let Some(snap) = &self.bindings[start].chain_snap {
-            return Some(Some(snap.clone()));
-        }
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        let mut next = Some(start);
-        while let Some(id) = next {
-            if !charge(&mut self.budget, 1) {
-                return None;
-            }
-            if !seen.insert(id) {
-                break;
-            }
-            if seen.len() > MAX_GROUP_CHAIN {
-                return Some(None);
-            }
-            let ds = self.bindings[id].decl_start;
-            if ds != 0 {
-                out.push(ds);
-            }
-            next = self.bindings[id].source_binding;
-        }
-        let snap: std::rc::Rc<[usize]> = std::rc::Rc::from(out);
-        self.bindings[start].chain_snap = Some(snap.clone());
-        Some(Some(snap))
-    }
-
     /// What emission reads, and why each read is safe:
-    /// - `c.binding` (prefix, origin, framework) and `c.chain_decls` are
+    /// - `c.binding` (prefix, origin, framework) and `c.chain` are
     ///   snapshots taken when the route was registered; later writes to the
     ///   router variable never reach them, and emission reads no variable.
     /// - `rewritten_decls` is a watcher: a closure that captured one of the
@@ -3476,11 +3463,18 @@ impl<'a> Resolver<'a> {
         named: &mut Vec<Relation>,
         inline: &mut Vec<Relation>,
     ) {
+        // One pass over the provenance nodes, parents first: a node is
+        // rewritten when its declaration or an ancestor's was closure-written.
+        let mut rewritten = vec![false; self.chain_nodes.len()];
+        for (i, n) in self.chain_nodes.iter().enumerate() {
+            rewritten[i] = (n.decl != 0 && self.rewritten_decls.contains(&n.decl))
+                || n.parent
+                    .is_some_and(|p| rewritten.get(p).copied().unwrap_or(false));
+        }
         let mut inline_candidates = Vec::new();
         for c in std::mem::take(&mut self.candidates) {
-            if c.chain_decls
-                .iter()
-                .any(|d| self.rewritten_decls.contains(d))
+            if c.chain
+                .is_some_and(|i| rewritten.get(i).copied().unwrap_or(false))
             {
                 continue;
             }
@@ -3648,6 +3642,7 @@ pub(super) fn go(
         }],
         next_region: 0,
         write_log: Vec::new(),
+        chain_nodes: Vec::new(),
         pending_callbacks: Vec::new(),
         param_origins: HashMap::new(),
         param_args: HashMap::new(),
@@ -3851,28 +3846,35 @@ func multi() {
     }
 
     #[test]
-    fn alias_chain_past_the_limit_gives_no_route() {
+    fn long_alias_chain_keeps_its_routes() {
         let (_, rows) = resolve_source(alias_chain_source(130, &[(120, "/in"), (130, "/out")]));
-        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
-        assert_eq!(ids, ["external:route:/in"]);
+        let mut ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["external:route:/in", "external:route:/out"]);
     }
 
     #[test]
-    fn long_alias_chain_with_many_routes_stays_bounded() {
-        // 2,000 aliases and 2,000 routes on each of a shallow and a deep
-        // alias: the shallow ones share one chain snapshot, the deep ones are
-        // past the limit. Limit: 10 seconds in a release build.
+    fn two_thousand_routes_on_the_last_of_two_thousand_aliases() {
+        // Provenance is carried per binding state, so neither the aliases nor
+        // the routes walk the chain. Limit: 10 seconds in a release build.
         let paths: Vec<String> = (0..2000).map(|i| format!("/n{i}")).collect();
-        let deep: Vec<String> = (0..2000).map(|i| format!("/f{i}")).collect();
-        let mut routes: Vec<(usize, &str)> = paths.iter().map(|p| (100, p.as_str())).collect();
-        routes.extend(deep.iter().map(|p| (2000, p.as_str())));
+        let routes: Vec<(usize, &str)> = paths.iter().map(|p| (2000, p.as_str())).collect();
         let start = std::time::Instant::now();
-        let (_, rows) = resolve_source(alias_chain_source(2000, &routes));
+        let (reg, rows) = resolve_source(alias_chain_source(2000, &routes));
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
-        assert!(rows
-            .iter()
-            .all(|r| !r.to_id.starts_with("external:route:/f")));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
         assert_eq!(rows.len(), 2000);
+    }
+
+    #[test]
+    fn fifty_thousand_aliases_then_one_route() {
+        // Limit: 10 seconds in a release build.
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(alias_chain_source(50_000, &[(50_000, "/end")]));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/end"]);
     }
 
     #[test]
