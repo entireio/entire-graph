@@ -1168,4 +1168,223 @@ func register() {
 			}
 		})
 	}
+
+	t.Run("concat_const_resolves_cleanly", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "paths.go", `package api
+
+const apiV1 = "/api" + "/v1"
+`)
+		writeFile(t, repo, "routes.go", `package api
+
+import "github.com/gin-gonic/gin"
+
+func register(r *gin.Engine) {
+	g := r.Group(apiV1)
+	g.GET("/items", listItems)
+}
+
+func listItems(c *gin.Context) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "listItems", "/api/v1/items"); !ok {
+			t.Fatalf("missing /api/v1/items from concatenated const (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("external_typed_selector_does_not_match_local_method", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "store.go", `package app
+
+type Store struct{}
+
+func (s *Store) List() {}
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import (
+	"example.invalid/api"
+	"github.com/gin-gonic/gin"
+)
+
+func register(r *gin.Engine, h *api.Handlers) {
+	r.GET("/items", h.List)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "Store.List", "/items"); ok {
+			t.Fatalf("external handler selector matched unrelated local Store.List (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findCallsRelation(snapshot, "register", "Store.List"); ok {
+			t.Fatalf("external handler selector emitted CALLS to Store.List (calls: %v)", callsRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("factory_group_mount_preserves_group_prefix", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+
+func child() *chi.Mux {
+	c := chi.NewRouter()
+	c.Get("/ping", ping)
+	return c
+}
+
+func newParent() *chi.Mux {
+	r := chi.NewRouter()
+	r.Route("/api", func(r chi.Router) {
+		r.Mount("/v1", child())
+	})
+	return r
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/outer", newParent())
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "ping", "/outer/api/v1/ping"); !ok {
+			t.Fatalf("missing /outer/api/v1/ping (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/outer/v1/ping") {
+			t.Fatalf("group prefix dropped: emitted /outer/v1/ping (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("factory_name_shadowed_by_param", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+
+func newSub() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/ping", ping)
+	return r
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import "github.com/go-chi/chi/v5"
+
+func register(root *chi.Mux, newSub func() *chi.Mux) {
+	root.Mount("/v1", newSub())
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/v1/ping") {
+			t.Fatalf("param shadowing factory resolved to package factory (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("local_router_mounted_onto_factory_router_keeps_prefixes", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func listUsers(w http.ResponseWriter, r *http.Request) {}
+
+func newAPI() *chi.Mux {
+	api := chi.NewRouter()
+	api.Get("/users", listUsers)
+	r := chi.NewRouter()
+	r.Mount("/api", api)
+	return r
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/v1", newAPI())
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "listUsers", "/v1/api/users"); !ok {
+			t.Fatalf("missing /v1/api/users (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/api/users") {
+			t.Fatalf("emitted unprefixed /api/users (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("wrapped_return_http_handler_keeps_unplaced_route", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "server.go", `package app
+
+import "net/http"
+
+func health(w http.ResponseWriter, r *http.Request) {}
+
+func NewHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", health)
+	return otelHandler(mux, "svc")
+}
+
+func otelHandler(h http.Handler, name string) http.Handler { return h }
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, ok := findHandlesRoute(snapshot, "health", "/healthz")
+		if !ok {
+			t.Fatalf("missing unplaced /healthz from wrapped-return http.Handler (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if !slices.Contains(rel.WarningCodes, "ROUTE_PREFIX_UNRESOLVED") {
+			t.Fatalf("expected ROUTE_PREFIX_UNRESOLVED on wrapped-return /healthz, got: %#v", rel)
+		}
+	})
 }

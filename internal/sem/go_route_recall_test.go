@@ -261,22 +261,33 @@ func ping() {
 		t.Fatal(err)
 	}
 	found := map[string]RelationRecord{}
+	sawRouteCall := false
 	for _, relation := range snapshot.Relations {
 		if relation.Type == "HANDLES_ROUTE" {
 			found[lastSegment(relation.FromID)+" "+relation.ToID] = relation
 		}
 		if relation.Type == "CALLS" && strings.HasSuffix(relation.ToID, "handleLogin") {
 			isRouteBridge := false
+			isRouteHandlerCall := false
 			for _, evidence := range relation.Evidence {
 				if evidence.Kind == "route_endpoint_match" {
 					isRouteBridge = true
-					break
+				}
+				if evidence.Kind == "go_route_handler_call" {
+					isRouteHandlerCall = true
 				}
 			}
 			if isRouteBridge || lastSegment(relation.FromID) == "ping" {
 				t.Fatalf("client call matched to an unplaced route: %#v", relation)
 			}
+			if lastSegment(relation.FromID) != "Server.routes" || !isRouteHandlerCall {
+				t.Fatalf("unexpected CALLS edge to handleLogin: %#v", relation)
+			}
+			sawRouteCall = true
 		}
+	}
+	if !sawRouteCall {
+		t.Fatalf("missing expected CALLS Server.routes -> Server.handleLogin with go_route_handler_call evidence")
 	}
 	for key, confidence := range map[string]float64{
 		"Server.handleLogin " + externalID("route", "/login"): 0.66,

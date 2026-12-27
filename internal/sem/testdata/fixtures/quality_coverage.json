@@ -48,7 +48,7 @@
   },
   "relation_types": {
     "ASYNC_CALLS": 1,
-    "CALLS": 49,
+    "CALLS": 50,
     "CONFIGURES": 12,
     "CONSTRUCTS": 6,
     "CONTAINS": 104,

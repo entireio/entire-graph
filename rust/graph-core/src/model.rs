@@ -82,7 +82,8 @@ pub struct Entity {
     pub parameter_names: Option<Vec<String>>,
     pub signature_types: Option<Box<(String, String)>>,
 }
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Diagnostic {
     pub code: String,
     pub severity: String,

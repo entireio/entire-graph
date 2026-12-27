@@ -120,6 +120,7 @@ local      internal/cli/navigation_findings_test.go
 local      internal/cli/neighbors_callsite_test.go
 local      internal/cli/neighbors_efficiency_test.go
 local      internal/cli/neighbors_evidence_test.go
+local      internal/cli/neighbors_go_route_test.go
 local      internal/cli/neighbors_vue_test.go
 local      internal/cli/output_budget_help_test.go
 robustness internal/cli/outputpath_hoplimit_test.go
@@ -423,6 +424,7 @@ local      internal/sem/go_route_inline_line_test.go
 local      internal/sem/go_route_lexical_modes_test.go
 local      internal/sem/go_route_mask_budget_test.go
 local      internal/sem/go_route_mount_wrapper_review_test.go
+local      internal/sem/go_route_package_test.go
 local      internal/sem/go_route_param_value_use_test.go
 local      internal/sem/go_route_recall_test.go
 local      internal/sem/go_route_scope_test.go

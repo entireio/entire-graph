@@ -15,7 +15,7 @@ macro_rules! re {
     }};
 }
 #[path = "routes/go.rs"]
-mod go_placement;
+mod go_routes;
 
 #[derive(Default)]
 pub(crate) struct Registered {
@@ -168,6 +168,18 @@ pub(crate) struct GoRoutes {
     inline: Vec<Relation>,
     calls: Vec<Relation>,
     mask: Option<Vec<(usize, usize)>>,
+    #[serde(default)]
+    failures: Vec<Diagnostic>,
+}
+
+impl GoRoutes {
+    fn is_empty(&self) -> bool {
+        self.named.is_empty()
+            && self.inline.is_empty()
+            && self.calls.is_empty()
+            && self.mask.is_none()
+            && self.failures.is_empty()
+    }
 }
 
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Registered {
@@ -179,7 +191,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
         match f.language.as_str() {
             "Go" => {
                 go_packages
-                    .entry(go_placement::package_key(f))
+                    .entry(go_routes::package_key(f))
                     .or_default()
                     .push(idx);
             }
@@ -189,7 +201,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
     }
     for (pkg_key, indices) in go_packages {
         let pkg_files: Vec<&File> = indices.iter().map(|&i| &inv.files[i]).collect();
-        let pkg_fp = go_placement::package_fingerprint(&pkg_files);
+        let pkg_fp = go_routes::package_fingerprint(&pkg_files);
         let cache_hit = pkg_files.iter().all(|f| {
             f.resolution.as_ref().is_some_and(|state| {
                 state
@@ -207,6 +219,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
                         if let Some(mask) = &saved.mask {
                             reg.masks.insert(f.path.clone(), mask.clone());
                         }
+                        reg.failures.extend(saved.failures.iter().cloned());
                         named.extend(saved.named.iter().cloned());
                         inline.extend(saved.inline.iter().cloned());
                         calls.extend(saved.calls.iter().cloned());
@@ -215,28 +228,44 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
             }
             continue;
         }
-        #[cfg(test)]
-        reg.rederived_packages.push(pkg_key);
-        #[cfg(not(test))]
-        let _ = pkg_key;
-        for f in &pkg_files {
-            reg.rederived.insert(f.path.clone());
+        let has_hint = go_routes::package_has_route_hint(&pkg_files);
+        let had_prior_routes = pkg_files.iter().any(|f| {
+            f.resolution.as_ref().is_some_and(|state| {
+                state
+                    .routes
+                    .lock()
+                    .ok()
+                    .is_some_and(|guard| guard.as_ref().is_some_and(|saved| !saved.is_empty()))
+            })
+        });
+        if has_hint || had_prior_routes {
+            #[cfg(test)]
+            reg.rederived_packages.push(pkg_key);
+            #[cfg(not(test))]
+            let _ = pkg_key;
+            for f in &pkg_files {
+                reg.rederived.insert(f.path.clone());
+            }
         }
-        let pkg_out = go_placement::resolve_package(&pkg_files, &mut reg);
+        let failures_before = reg.failures.len();
+        let pkg_out = go_routes::resolve_package(&pkg_files, &mut reg);
+        let new_failures: Vec<Diagnostic> = reg.failures[failures_before..].to_vec();
         for (f, out) in pkg_files.iter().zip(pkg_out.per_file) {
             if let Some(state) = &f.resolution {
                 let mut slot = state.routes.lock().unwrap();
-                if out.failed {
-                    *slot = None;
-                } else {
-                    *slot = Some(GoRoutes {
-                        pkg_fp,
-                        named: out.named.clone(),
-                        inline: out.inline.clone(),
-                        calls: out.calls.clone(),
-                        mask: reg.masks.get(&f.path).cloned(),
-                    });
-                }
+                let file_failures: Vec<Diagnostic> = new_failures
+                    .iter()
+                    .filter(|d| d.file_path == f.path)
+                    .cloned()
+                    .collect();
+                *slot = Some(GoRoutes {
+                    pkg_fp,
+                    named: out.named.clone(),
+                    inline: out.inline.clone(),
+                    calls: out.calls.clone(),
+                    mask: reg.masks.get(&f.path).cloned(),
+                    failures: file_failures,
+                });
             }
             named.extend(out.named);
             inline.extend(out.inline);

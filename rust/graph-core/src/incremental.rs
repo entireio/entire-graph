@@ -649,4 +649,49 @@ mod tests {
         );
         assert!(!reused(&inv.files[0]));
     }
+
+    #[test]
+    fn check_routes_resets_only_dirty_file_when_handled_digest_unchanged() {
+        let mut inv = Inventory::default();
+        for name in ["dirty.go", "sibling.go"] {
+            inv.files.push(File {
+                path: name.into(),
+                language: "Go".into(),
+                content: b"package app\n".to_vec(),
+                ..Default::default()
+            });
+        }
+        prepare(&inv, Sha256::new()).apply(&mut inv);
+        for f in &mut inv.files {
+            f.cached = true;
+            if let Some(state) = &mut f.resolution {
+                state.reused = true;
+                state.passes[0].lock().unwrap().push(Relation::default());
+                *state.dispatch.lock().unwrap() = Some(Default::default());
+            }
+        }
+        let handled = std::collections::HashSet::new();
+        // Prime handled_routes digest on both files first.
+        check_routes(&mut inv, &handled, &std::collections::HashSet::new());
+        for f in &mut inv.files {
+            let state = f.resolution.as_mut().unwrap();
+            state.reused = true;
+            state.passes[0].lock().unwrap().push(Relation::default());
+            *state.dispatch.lock().unwrap() = Some(Default::default());
+        }
+
+        let mut rederived = std::collections::HashSet::new();
+        rederived.insert("dirty.go".to_owned());
+        check_routes(&mut inv, &handled, &rederived);
+
+        let dirty = inv.files[0].resolution.as_ref().unwrap();
+        assert!(!dirty.reused);
+        assert!(dirty.passes[0].lock().unwrap().is_empty());
+        assert!(dirty.dispatch.lock().unwrap().is_none());
+
+        let sibling = inv.files[1].resolution.as_ref().unwrap();
+        assert!(sibling.reused);
+        assert!(!sibling.passes[0].lock().unwrap().is_empty());
+        assert!(sibling.dispatch.lock().unwrap().is_some());
+    }
 }

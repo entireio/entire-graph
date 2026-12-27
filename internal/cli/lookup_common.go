@@ -187,8 +187,9 @@ func relationCallLine(read lineReader, relation sem.RelationRecord) int {
 		return 0
 	}
 	for _, evidence := range relation.Evidence {
-		// call_site, and its variants such as imported_call_site.
-		if evidence.StartLine <= 0 || (evidence.Kind != "call_site" && !strings.HasSuffix(evidence.Kind, "_call_site")) {
+		// call_site, its variants such as imported_call_site, and
+		// go_route_handler_call.
+		if evidence.StartLine <= 0 || (evidence.Kind != "call_site" && !strings.HasSuffix(evidence.Kind, "_call_site") && evidence.Kind != "go_route_handler_call") {
 			continue
 		}
 		if site, found := resolveCallSite(read, evidence.FilePath, callTokenFromDetail(evidence.Detail, ""), evidence.StartLine, evidence.EndLine); found {
