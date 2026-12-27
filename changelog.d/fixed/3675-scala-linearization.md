@@ -18,5 +18,7 @@ equivalent matches. When only the repeated match is exact and the fixed
 method also applies without defaults, the call stays unresolved.
 Array overloads distinguish imported types with the same name. A
 unique method remains callable through an abstract or inherited type
-binding. Local objects can qualify parents and imported helpers within
-their block. Scala revision 18 refreshes cached relations.
+binding even when another parent is unknown. An integer literal must
+fit the range of a `Byte`, `Short` or `Char` parameter before the method
+can win. Local objects can qualify parents and imported helpers within
+their block. Scala revision 19 refreshes cached relations.

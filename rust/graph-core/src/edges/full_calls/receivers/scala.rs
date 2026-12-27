@@ -2,7 +2,9 @@
 mod parents;
 use super::*;
 use crate::syntax::call_sites::{
-    scala::{BoundKind, Declaration, Form, Imports, Method, ThisCall, TypeBound, TypeName},
+    scala::{
+        BoundKind, Declaration, Form, Imports, Literal, Method, ThisCall, TypeBound, TypeName,
+    },
     Exclusions,
 };
 pub(in crate::edges::full_calls) use parents::Parents;
@@ -337,6 +339,23 @@ impl Applicability<'_> {
     }
 }
 
+// Literal narrowing depends on the value, even when another overload
+// would need a default argument. Check it before ranking candidates.
+fn converts(literal: Literal, target: &str) -> bool {
+    use Literal::{Int, Other};
+    match (literal, target) {
+        (Int(n), "Byte") => i8::try_from(n).is_ok(),
+        (Int(n), "Short") => i16::try_from(n).is_ok(),
+        (Int(n), "Char") => u16::try_from(n).is_ok(),
+        (Int(_), "Long" | "Float" | "Double")
+        | (Other("Long"), "Float" | "Double")
+        | (Other("Float"), "Double")
+        | (Other("Char"), "Int" | "Long" | "Float" | "Double")
+        | (_, "Any") => true,
+        _ => false,
+    }
+}
+
 fn applicable<'a>(
     candidate: &'a Candidate,
     defaults: &[bool],
@@ -372,16 +391,9 @@ fn applicable<'a>(
             continue;
         };
         match ty.0.as_slice() {
-            [TypePart::Declared(_)] => return None,
-            [TypePart::Builtin(name)] if *name == literal => {}
-            [TypePart::Builtin(name)] => match (literal, *name) {
-                ("Int", "Long" | "Float" | "Double" | "Byte" | "Short" | "Char")
-                | ("Long", "Float" | "Double")
-                | ("Float", "Double")
-                | ("Char", "Int" | "Long" | "Float" | "Double")
-                | (_, "Any") => widened.push((position, *name)),
-                _ => return None,
-            },
+            [TypePart::Builtin(name)] if *name == literal.name() => {}
+            [TypePart::Builtin(name)] if converts(literal, name) => widened.push((position, *name)),
+            [TypePart::Builtin(_) | TypePart::Declared(_)] => return None,
             _ => uncertain.push((position, ty)),
         }
     }
@@ -2425,6 +2437,196 @@ mod tests {
                         ("C.other", "Extra.go"),
                         ("C.run", "Base.go"),
                         ("Same.run", "Same.go"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_incomplete_ancestry_preserves_unique_type_member_calls() {
+        check(
+            &[(
+                "Bindings.scala",
+                r#"
+                trait Types { type Id = Long }
+                trait Other { type Id = String }
+                trait Fields { class Key }
+                class Repo extends Types with Serializable {
+                  def find(id: Id) = 0
+                  def run(x: Long) = find(x)
+                  def explicit(x: Long) = this.find(x)
+                }
+                class Reverse extends External with Types {
+                  def save(id: Id) = 0
+                  def run(x: Long) = this.save(x)
+                }
+                trait Abstract { type Key }
+                class Store extends Abstract with External {
+                  def keep(key: Key) = 0
+                  def run(x: Key) = this.keep(x)
+                }
+                class Conflict extends Types with Other with External {
+                  def take(id: Id) = 0
+                  def run(x: Long) = this.take(x)
+                }
+                class Incomplete extends Fields with External {
+                  def use(key: Key) = 0
+                  def run(x: Key) = this.use(x)
+                }
+                class Choice extends Types with External {
+                  def read(id: Id) = 0
+                  def read(id: String) = 1
+                  def run(x: Long) = this.read(x)
+                }
+                class Imported {
+                  import TypesOne.Id
+                  import TypesTwo.Id
+                  def apply(id: Id) = 0
+                  def run(x: Long) = this.apply(x)
+                }
+                object TypesOne { class Id }
+                object TypesTwo { class Id }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Repo.explicit", "Repo.find"),
+                        ("Repo.run", "Repo.find"),
+                        ("Reverse.run", "Reverse.save"),
+                        ("Store.run", "Store.keep"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_byte_overloads_require_a_representable_argument() {
+        check(
+            &[(
+                "Bytes.scala",
+                r#"
+                class Base { def go(x: Any, y: Int = 0) = 0 }
+                trait Extra extends Base { def go(x: Byte) = 1 }
+                class C extends Base with Extra {
+                  def low() = this.go(-128)
+                  def high() = go(127)
+                  def under() = this.go(-129)
+                  def over() = this.go(x = (128))
+                  def run() = this.go(1000)
+                  def both() = this.go(1000, 0)
+                  def unknown(n: Int) = this.go(n)
+                  def longArg() = this.go(1L)
+                }
+                class Only {
+                  def put(x: scala.Byte) = 0
+                  def valid() = this.put(0)
+                  def invalid() = this.put(128)
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("C.both", "Base.go"),
+                        ("C.high", "Extra.go"),
+                        ("C.longArg", "Base.go"),
+                        ("C.low", "Extra.go"),
+                        ("C.over", "Base.go"),
+                        ("C.run", "Base.go"),
+                        ("C.under", "Base.go"),
+                        ("Only.valid", "Only.put"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_integer_arguments_keep_parsed_signs_and_radices() {
+        check(
+            &[(
+                "Tokens.scala",
+                r#"
+                class Small { def take(n: Byte) = 0 }
+                class Large extends Small {
+                  def take(n: Any, extra: Int = 0) = 1
+                  def positive() = this.take(+127)
+                  def spaced() = this.take(- 129)
+                  def grouped() = this.take(- /* sign */ (128))
+                  def doubleSign() = this.take(-(-128))
+                  def hexLow() = this.take(0x7F)
+                  def hexHigh() = this.take(0x80)
+                  def hexSigned() = this.take(0xffffffff)
+                  def digits() = this.take(1_000)
+                  def negated(n: Int) = this.take(-n)
+                  def expression(n: Int) = this.take(n + 128)
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Large.digits", "Large.take"),
+                        ("Large.doubleSign", "Large.take"),
+                        ("Large.grouped", "Small.take"),
+                        ("Large.hexHigh", "Large.take"),
+                        ("Large.hexLow", "Small.take"),
+                        ("Large.hexSigned", "Small.take"),
+                        ("Large.positive", "Small.take"),
+                        ("Large.spaced", "Large.take"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_short_and_char_conversions_check_both_bounds() {
+        check(
+            &[(
+                "Narrow.scala",
+                r#"
+                class Fallback {
+                  def short(n: Any, x: Int = 0) = 1
+                  def char(n: Any, x: Int = 0) = 1
+                }
+                class Narrow extends Fallback {
+                  def short(n: Short) = 0
+                  def char(n: Char) = 0
+                  def low() = this.short(-32768)
+                  def high() = this.short(32767)
+                  def below() = this.short(-32769)
+                  def above() = this.short(32768)
+                  def zero() = this.char(0)
+                  def max() = this.char(65535)
+                  def negative() = this.char(-1)
+                  def beyond() = this.char(65536)
+                }
+                class Tie {
+                  def pick(n: Byte) = 1
+                  def pick(n: Short) = 2
+                  def run() = this.pick(100)
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Narrow.above", "Fallback.short"),
+                        ("Narrow.below", "Fallback.short"),
+                        ("Narrow.beyond", "Fallback.char"),
+                        ("Narrow.high", "Narrow.short"),
+                        ("Narrow.low", "Narrow.short"),
+                        ("Narrow.max", "Narrow.char"),
+                        ("Narrow.negative", "Fallback.char"),
+                        ("Narrow.zero", "Narrow.char"),
                     ]
                 );
             },

@@ -115,8 +115,11 @@ was declared. If two traits import different classes named `Item`, their
 `Array[Item]` parameters describe distinct overloads. An unshadowed method
 parameter of type `Array[a.Item]` can identify the matching overload.
 An abstract type member, inherited alias or enclosing type parameter can
-still identify a unique method. Conflicting bindings leave the call
-unresolved. The caller's scope determines explicit type arguments.
+still identify a unique method. For example, if `Types` declares an
+alias `Id`, a class extending `Types` with an unresolved second parent
+can still call its own `find(id: Id)` through `find(x)` or `this.find(x)`.
+Conflicting bindings leave the call unresolved. The caller's scope
+determines explicit type arguments.
 Lookup checks visible declarations and imports before treating a simple
 name as a built-in. If a class named `Int` is in scope, `this.go(1)`
 selects `go(x: Any)` over `go(x: Int)`. Writing `go(x: scala.Int)` gives
@@ -128,6 +131,9 @@ win even with a bound. If competing bounds or an unknown conversion
 prevent a unique choice, the call stays unresolved. Explicit type
 arguments also preserve a unique method on a known JVM parent.
 
+An integer literal can narrow to `Byte`, `Short` or `Char` only if its
+value fits the parameter type. With `go(x: Byte)` and `go(x: Any, y: Int = 0)`,
+`this.go(127)` selects the first method and `this.go(128)` selects the second.
 An applicable method that needs no defaults takes priority over one
 that needs a default. For example, `go(xs: Int*)` wins over
 `go(x: Int, y: Int = 0)` for `this.go(1)`. With two integer arguments

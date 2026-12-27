@@ -95,10 +95,25 @@ pub(crate) enum BoundKind {
     Context,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Literal {
+    Int(i32),
+    Other(&'static str),
+}
+
+impl Literal {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Int(_) => "Int",
+            Self::Other(name) => name,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Argument {
     pub name: Option<String>,
-    pub literal: Option<&'static str>,
+    pub literal: Option<Literal>,
     // A simple argument can use the caller's declared parameter type
     // only when its nearest binding belongs to that method.
     pub parameter: Option<String>,
@@ -422,6 +437,59 @@ fn unwrap_parens(mut n: Node) -> Option<Node> {
     Some(n)
 }
 
+// A sign can belong to the integer token or to a separate prefix node.
+// Only fold unary signs around a parsed literal, never a general expression.
+fn integer_literal(mut value: Node, src: &[u8]) -> Option<Literal> {
+    let mut negative = false;
+    while value.ty() == b"prefix_expression" {
+        let mut children = value
+            .all_children()
+            .into_iter()
+            .filter(|c| !matches!(c.ty(), b"comment" | b"block_comment"));
+        match children.next()?.ty() {
+            b"-" => negative = !negative,
+            b"+" => {}
+            _ => return None,
+        }
+        value = unwrap_parens(children.next()?)?;
+        if children.next().is_some() {
+            return None;
+        }
+    }
+    if value.ty() != b"integer_literal" {
+        return None;
+    }
+    let token = std::str::from_utf8(value.text(src)).ok()?;
+    if token.ends_with(['l', 'L']) {
+        return Some(Literal::Other("Long"));
+    }
+    let digits = if let Some(unsigned) = token.strip_prefix('-') {
+        negative = !negative;
+        unsigned
+    } else {
+        token
+    };
+    let compact;
+    let digits = if digits.contains('_') {
+        compact = digits.replace('_', "");
+        compact.as_str()
+    } else {
+        digits
+    };
+    // A hexadecimal Int denotes a 32-bit pattern. Decimal -2147483648
+    // needs its sign applied before checking the signed range.
+    let value = if let Some(hex) = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
+        i64::from(u32::from_str_radix(hex, 16).ok()? as i32)
+    } else {
+        i64::from(digits.parse::<u32>().ok()?)
+    };
+    let signed = if negative { -value } else { value };
+    Some(Literal::Int(i32::try_from(signed).ok()?))
+}
+
 fn argument(mut value: Node, src: &[u8]) -> Option<Argument> {
     let mut name = None;
     if value.ty() == b"assignment_expression" {
@@ -430,19 +498,17 @@ fn argument(mut value: Node, src: &[u8]) -> Option<Argument> {
     }
     let value = unwrap_parens(value)?;
     let literal = match value.ty() {
-        b"string" => Some("String"),
-        b"boolean_literal" => Some("Boolean"),
-        b"character_literal" => Some("Char"),
-        b"integer_literal" => Some(if matches!(value.text(src).last(), Some(b'L' | b'l')) {
-            "Long"
-        } else {
-            "Int"
-        }),
-        b"floating_point_literal" => Some(if matches!(value.text(src).last(), Some(b'F' | b'f')) {
-            "Float"
-        } else {
-            "Double"
-        }),
+        b"string" => Some(Literal::Other("String")),
+        b"boolean_literal" => Some(Literal::Other("Boolean")),
+        b"character_literal" => Some(Literal::Other("Char")),
+        b"integer_literal" | b"prefix_expression" => integer_literal(value, src),
+        b"floating_point_literal" => Some(Literal::Other(
+            if matches!(value.text(src).last(), Some(b'F' | b'f')) {
+                "Float"
+            } else {
+                "Double"
+            },
+        )),
         _ => None,
     };
     let parameter = (value.ty() == b"identifier")

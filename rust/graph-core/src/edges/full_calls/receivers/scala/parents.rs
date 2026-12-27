@@ -446,9 +446,10 @@ impl<'a> Search<'_, 'a> {
                 }
             }
         }
-        // A missing base can compete with a known inherited member,
-        // but is not itself a declaration hiding an outer binding.
-        found.map(|member| (!incomplete).then_some(member))
+        // A missing base prevents selecting a concrete parent or object.
+        // A type member still names an opaque type. Its binding cannot
+        // prove a conversion, but a unique method can accept it.
+        found.map(|member| (!incomplete || matches!(member, Binding::Member(..))).then_some(member))
     }
 
     // Once a stable qualifier is bound, a missing child must not fall
