@@ -1067,6 +1067,107 @@ int first() { return 4; }
 }
 
 #[test]
+fn later_namespace_callables_only_block_the_header_fallback() {
+    let src = r#"#include "Api.h"
+int visible() { return 1; }
+namespace N {
+    int ambiguous() { return helper(); }
+    int direct() { return ::helper(); }
+    int before() { return visible(); }
+    namespace Inner { int nested() { return pending(); } }
+    int helper() { return 2; }
+    int visible() { return 3; }
+    int local() { return helper(); }
+}
+namespace N { int pending(); }
+namespace Other { int unique() { return helper(); } }
+int helper() { return 4; }
+int pending() { return 5; }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "before -> visible",
+                "direct -> helper",
+                "local -> helper",
+                "unique -> helper"
+            ]
+        );
+        assert_eq!(target_lines(&inv), [2, 8, 14, 14]);
+    }
+}
+
+#[test]
+fn visible_types_hide_outer_functions_until_a_nearer_callable_is_declared() {
+    let src = r#"int Item() { return 1; }
+namespace N {
+    void before() { Item(); }
+    struct Item {};
+    void construct() { Item(); }
+    void direct() { ::Item(); }
+    namespace Inner {
+        void nested() { Item(); }
+        using ::Item;
+        void imported() { Item(); }
+    }
+    int Item() { return 2; }
+    void after() { Item(); }
+}
+namespace M {
+    struct Build {};
+    void create() { Build(); }
+}
+int Build() { return 3; }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "after -> Item",
+                "before -> Item",
+                "direct -> Item",
+                "imported -> Item"
+            ]
+        );
+        assert_eq!(target_lines(&inv), [1, 1, 1, 12]);
+    }
+}
+
+#[test]
+fn type_lookup_respects_class_and_block_boundaries() {
+    let src = r#"int Item() { return 1; }
+struct Item {
+    void construct() { Item(); }
+    int direct() { return ::Item(); }
+};
+struct Holder {
+    void make() { Item(); }
+    struct Item {};
+};
+namespace N {
+    struct Item *ptr;
+    int use() { return Item(); }
+    void local() { struct Item {} value; Item(); }
+    int outside() { { using Item = int; } return Item(); }
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            ["Item.direct -> Item", "outside -> Item", "use -> Item"]
+        );
+        assert_eq!(target_lines(&inv), [1, 1, 1]);
+    }
+}
+
+#[test]
 fn header_declared_method_owners_retain_the_enclosing_namespace() {
     let src = r#"#include "Foo.h"
 int helper() { return 1; }

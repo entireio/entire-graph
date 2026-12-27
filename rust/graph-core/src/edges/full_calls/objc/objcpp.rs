@@ -3,6 +3,13 @@
 use super::*;
 use crate::syntax::c_family::objcpp::{enclosing_scopes, Call, Facts as NativeFacts};
 
+enum Lookup {
+    Missing,
+    Later,
+    Type,
+    Callable,
+}
+
 // Bare calls search the class and its bases before the enclosing
 // namespace. A base's own namespace is not on this path.
 fn native_owner<'a>(
@@ -11,9 +18,10 @@ fn native_owner<'a>(
     start: &'a str,
     at: usize,
     qualified: bool,
-    declares: impl Fn(&str) -> bool,
+    lookup: impl Fn(&str) -> Lookup,
 ) -> Option<&'a str> {
     let name = site.name.as_str();
+    let mut later_competitor = false;
     for enclosing in enclosing_scopes(start) {
         let mut current = enclosing;
         let mut remaining = facts.bases.len();
@@ -34,22 +42,29 @@ fn native_owner<'a>(
                 if facts.namespace_value(candidate, name, at).is_some() {
                     return None;
                 }
-                if declares(candidate) {
-                    if qualified {
-                        return Some(candidate);
-                    }
-                    if found.replace(candidate).is_some() {
-                        return None;
+                match lookup(candidate) {
+                    Lookup::Missing => {}
+                    Lookup::Later => later_competitor |= !candidate.is_empty(),
+                    Lookup::Type => return None,
+                    Lookup::Callable if qualified => return Some(candidate),
+                    Lookup::Callable => {
+                        if found.replace(candidate).is_some() {
+                            return None;
+                        }
                     }
                 }
             }
             if found.is_some() {
                 return found;
             }
-            // A header may have declared a later definition. Only use
-            // that fallback after visible names, at the end of lookup.
-            if qualified || current.is_empty() {
+            if qualified {
                 return Some(current);
+            }
+            // A header could declare either later function. Only infer a
+            // file-scope target after exhausting visible names, with no
+            // competing declaration in a nearer namespace.
+            if current.is_empty() {
+                return (!later_competitor).then_some(current);
             }
             let Some(base) = facts.bases.get(current) else {
                 break;
@@ -87,13 +102,7 @@ impl Calls<'_> {
                 .get(&s.source_start_byte)
                 .map_or("", String::as_str)
         };
-        let prototype = |owner: &str, at: usize| {
-            facts
-                .prototypes
-                .get(owner)?
-                .get(name)
-                .filter(|p| p.start <= at)
-        };
+        let prototype = |owner: &str| facts.prototypes.get(owner)?.get(name);
         // Namespace initializers have no caller to supply a lexical scope.
         let mut start = site
             .owner
@@ -105,25 +114,42 @@ impl Calls<'_> {
         let mut at = site.at;
         let mut qualified = site.owner.is_some();
         let owner = loop {
-            // Class bodies see later members. A namespace needs a visible
-            // declaration before it can hide an outer function.
-            let declares = |candidate: &str| {
-                prototype(candidate, at).is_some()
-                    || native.clone().any(|s| {
-                        scope(s) == candidate
-                            && (s.source_start_byte <= at || facts.fields.contains_key(candidate))
-                    })
+            let lookup = |candidate: &str| {
+                // A member body sees the complete class. In a namespace
+                // only a visible function can hide a same-scope type.
+                let class = facts.fields.contains_key(candidate);
+                let visible = |pos| pos <= at || class;
+                let first = native
+                    .clone()
+                    .filter(|s| scope(s) == candidate)
+                    .map(|s| s.source_start_byte)
+                    .chain(prototype(candidate).map(|p| p.start))
+                    .min();
+                let ty = facts.types.get(candidate).and_then(|types| types.get(name));
+                match first {
+                    Some(pos) if visible(pos) => Lookup::Callable,
+                    // A class name is also injected into its own scope.
+                    _ if class && candidate.rsplit("::").next() == Some(name) => Lookup::Type,
+                    _ if ty.is_some_and(|&pos| visible(pos)) => Lookup::Type,
+                    Some(_) => Lookup::Later,
+                    None => Lookup::Missing,
+                }
             };
             let visible = imports.clone().filter(|i| i.start <= at);
             let owner = native_owner(facts, site, start, at, qualified, |candidate| {
-                declares(candidate) || visible.clone().any(|i| i.scope == candidate)
+                if visible.clone().any(|i| i.scope == candidate) {
+                    Lookup::Callable
+                } else {
+                    lookup(candidate)
+                }
             })?;
             let mut imported = visible.filter(|i| i.scope == owner);
             let Some(first) = imported.next() else {
                 break owner;
             };
             // Do not choose among overloads contributed by different scopes.
-            if declares(owner) || imported.any(|i| i.owner != first.owner) {
+            if matches!(lookup(owner), Lookup::Callable) || imported.any(|i| i.owner != first.owner)
+            {
                 return None;
             }
             // Each hop is qualified and looks back to the point of import.
@@ -145,7 +171,7 @@ impl Calls<'_> {
                 return None;
             }
         }
-        let prototype = prototype(owner, at);
+        let prototype = prototype(owner).filter(|p| p.start <= at);
         if let Some(target) = definition {
             let signature = |s: &Symbol| facts.parameters.get(&s.source_start_byte);
             if let Some(decl) = declaration {

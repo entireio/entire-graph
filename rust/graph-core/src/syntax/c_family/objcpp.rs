@@ -25,6 +25,8 @@ pub(crate) struct Facts {
     // Namespace blocks can reopen. Unlike class fields, these values
     // become visible only at their point of declaration.
     namespace_values: HashMap<String, HashMap<String, NamespaceValue>>,
+    // First declaration of each type by owner, including forward declarations.
+    pub types: HashMap<String, HashMap<String, usize>>,
     pub prototypes: HashMap<String, HashMap<String, Prototype>>,
     // A using-declaration introduces the name here, but the definition
     // and any matching prototype still belong to the imported scope.

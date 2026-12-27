@@ -124,6 +124,50 @@ impl Names {
         }
     }
 
+    fn declare_type(&mut self, n: Node, src: &[u8], scope: &str, global: bool, facts: &mut Facts) {
+        let Some(parent) = n.parent() else { return };
+        let alias = matches!(n.ty(), b"alias_declaration" | b"type_definition");
+        // An elaborated type in e.g. 'struct Item *p' can refer to an
+        // existing tag. Only a definition or standalone declaration
+        // establishes a new tag here.
+        if !alias && n.field(b"body").is_none() && parent.field(b"declarator").is_some() {
+            return;
+        }
+        let id = if n.ty() == b"type_definition" {
+            n.field(b"declarator")
+        } else {
+            n.field(b"name")
+        };
+        let Some(id) = id.filter(|id| matches!(id.ty(), b"type_identifier" | b"identifier")) else {
+            return;
+        };
+        let name = text(id, src);
+        // In 'struct Item {} value;' the declaration ends before the
+        // block which owns the type. Class members see the whole class.
+        let container = match parent.ty() {
+            b"declaration" | b"field_declaration" | b"type_definition" => parent.parent(),
+            _ => Some(parent),
+        };
+        if let Some(block) = container.filter(|b| !global && b.ty() != b"field_declaration_list") {
+            self.values.push(Binding {
+                name: name.into(),
+                ty: None,
+                visible: id.end()..block.end(),
+                scope: BindingScope::Local,
+            });
+        } else {
+            if alias && global && !scope.is_empty() {
+                self.scopes.insert(qualified(scope, name));
+            }
+            facts
+                .types
+                .entry(scope.into())
+                .or_default()
+                .entry(name.into())
+                .or_insert(id.end());
+        }
+    }
+
     fn enter(&mut self, scope: &str, n: Node, src: &[u8], facts: &mut Facts) {
         self.scopes.insert(scope.to_owned());
         // Member function bodies see the whole class, including later
@@ -661,9 +705,12 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
             | b"class_specifier"
             | b"struct_specifier"
             | b"union_specifier" => {
-                end = n.end();
                 let name = n.field(b"name").map(|id| text(id, src));
                 let namespace = n.ty() == b"namespace_definition";
+                if !namespace {
+                    names.declare_type(n, src, &scope, global, facts);
+                }
+                end = n.end();
                 global &= namespace;
                 // Unnamed namespace blocks reopen the same private scope
                 // within one parent. Unnamed classes are always distinct.
@@ -678,20 +725,8 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 scope = child.into();
                 names.enter(&scope, n, src, facts);
             }
-            // A namespace can introduce a type without defining it. Stop
-            // at that name too. Following an alias by spelling alone could
-            // select an unrelated definition in an outer namespace.
-            b"alias_declaration" | b"type_definition" if global && !scope.is_empty() => {
-                let alias = if n.ty() == b"alias_declaration" {
-                    n.field(b"name")
-                } else {
-                    n.field(b"declarator")
-                };
-                if let Some(id) =
-                    alias.filter(|t| matches!(t.ty(), b"type_identifier" | b"identifier"))
-                {
-                    names.scopes.insert(format!("{scope}::{}", text(id, src)));
-                }
+            b"alias_declaration" | b"type_definition" | b"enum_specifier" => {
+                names.declare_type(n, src, &scope, global, facts);
             }
             b"using_declaration" if !n.has_error() => {
                 names.import(n, src, &scope, (!global).then_some(end), facts);
