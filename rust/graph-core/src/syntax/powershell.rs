@@ -209,21 +209,90 @@ fn using_directives(statements: &[Node], src: &[u8], script: &mut Script) -> usi
     statements.len()
 }
 
-fn invocation(node: Node, src: &[u8], exports: &mut Option<Vec<String>>) -> Option<Invocation> {
+// The command name behind `&` or `.`, as written without quotes: a bare
+// name, or a string with no variable, subexpression or escape. A name with
+// a directory separator or a script extension is a path, not a command.
+fn operand_name<'s>(expr: Node, src: &'s [u8]) -> Option<&'s str> {
+    if expr.has_error() {
+        return None;
+    }
+    let [operand] = expr.children()[..] else {
+        return None;
+    };
+    let text = std::str::from_utf8(operand.text(src)).ok()?;
+    let name = match operand.ty() {
+        b"command_name" => text,
+        b"path_command_name"
+            if operand
+                .children()
+                .iter()
+                .all(|n| n.ty() == b"path_command_name_token") =>
+        {
+            text
+        }
+        b"string_literal" => {
+            let [string] = operand.children()[..] else {
+                return None;
+            };
+            match string.ty() {
+                b"verbatim_string_characters" => text.strip_prefix('\'')?.strip_suffix('\''),
+                b"expandable_string_literal"
+                    if string.find(&[b"variable", b"sub_expression"]).is_none() =>
+                {
+                    text.strip_prefix('"')?.strip_suffix('"')
+                }
+                _ => None,
+            }?
+        }
+        _ => return None,
+    };
+    // An escape or a doubled quote spells a name other than its text.
+    // Defensive only: no function name can hold these characters, so the
+    // raw text would bind nothing either.
+    if name.contains(['`', '\'', '"']) {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    (!name.is_empty()
+        && !name.contains(['/', '\\'])
+        && !lower.ends_with(".ps1")
+        && !lower.ends_with(".psm1"))
+    .then_some(name)
+}
+
+// A scope modifier on a called command selects where it is looked up.
+fn call(written: &str) -> (Invocation, Option<Scope>) {
+    match scope_modifier(written.as_bytes()) {
+        Some((scope, bare)) => (
+            Invocation::Call(written[written.len() - bare.len()..].to_lowercase()),
+            Some(scope),
+        ),
+        None => (Invocation::Call(written.to_lowercase()), None),
+    }
+}
+
+fn invocation(
+    node: Node,
+    src: &[u8],
+    exports: &mut Option<Vec<String>>,
+) -> Option<(Invocation, Option<Scope>)> {
     let name = node.field(b"command_name")?;
     let text = std::str::from_utf8(name.text(src)).ok()?;
     if name.ty() == b"command_name_expr" {
-        // Dot-sourcing changes the caller's scope. The call operator does not.
+        // Both operators run a literal command name. For a path or an
+        // expression, dot-sourcing changes the caller's scope and the call
+        // operator does not.
+        if let Some(called) = operand_name(name, src) {
+            return Some(call(called));
+        }
         return node
             .text(src)
             .starts_with(b".")
-            .then(|| Invocation::Source(text.into()));
+            .then(|| (Invocation::Source(text.into()), None));
     }
     let export = text.eq_ignore_ascii_case("Export-ModuleMember");
     if !export && !text.eq_ignore_ascii_case("Import-Module") {
-        let bare = scope_modifier(text.as_bytes())
-            .map_or(text, |(_, bare)| &text[text.len() - bare.len()..]);
-        return Some(Invocation::Call(bare.to_lowercase()));
+        return Some(call(text));
     }
     let args = arguments(node);
     if export {
@@ -240,7 +309,7 @@ fn invocation(node: Node, src: &[u8], exports: &mut Option<Vec<String>>) -> Opti
         return None;
     }
 
-    module_import(args, src).map(|module| Invocation::Module(Box::new(module)))
+    module_import(args, src).map(|module| (Invocation::Module(Box::new(module)), None))
 }
 
 // -Name and the positional module path can both precede binding options.
@@ -440,14 +509,9 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             };
             // A script block may never execute. Retain its static calls
             // without installing imports or exports in the caller.
-            if let Some(kind) = kind.filter(|k| !in_block || matches!(k, Invocation::Call(_))) {
-                let selector = match kind {
-                    Invocation::Call(_) => node
-                        .field(b"command_name")
-                        .and_then(|name| scope_modifier(name.text(src)))
-                        .map(|(scope, _)| scope),
-                    _ => None,
-                };
+            if let Some((kind, selector)) =
+                kind.filter(|(k, _)| !in_block || matches!(k, Invocation::Call(_)))
+            {
                 script.commands.push(Command {
                     scope,
                     owner,

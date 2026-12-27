@@ -1,0 +1,34 @@
+fixture-archive v1
+file "Mod.psm1" 22
+function Write-Log {}
+
+file "deploy.ps1" 379
+function Write-Log {
+    param($m)
+    $m
+}
+function global:Helper { 1 }
+function Helper { 2 }
+function Run {
+    Write-Log "x"
+    & Write-Log "x"
+    & "Write-Log" "x"
+    . Write-Log "x"
+    global:Helper
+    Helper
+}
+function Skip {
+    & $cmd
+    & (Get-Command x)
+    & "$dir\tool.ps1"
+    & Mod\Write-Log
+    & ./lib.ps1
+}
+function Load {
+    . ./lib.ps1
+    Start-Work
+}
+
+file "lib.ps1" 23
+function Start-Work {}
+
