@@ -921,8 +921,10 @@ fn parse_masked(
         // Lua identifier nodes can include preceding whitespace. In Luau
         // that span can cover an erased annotation on the previous line.
         let module_src = if lang == Language::Lua { &*masked } else { src };
-        if lang == Language::Scala && call_sites::needed(lang, src) {
-            parsed.call_exclusions = call_sites::scala_calls(root);
+        if lang == Language::Scala {
+            let (sites, declarations) = call_sites::scala::collect(root, src);
+            parsed.call_exclusions = sites;
+            parsed.scala = Some(declarations);
         } else if let ParseMode::Scip { cached } = mode {
             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
             if cached {

@@ -108,6 +108,7 @@ local      internal/cli/impact_scope_test.go
 local      internal/cli/impact_test.go
 local      internal/cli/impact_text_test.go
 local      internal/cli/impact_through_test.go
+local      internal/cli/import_check_test.go
 local      internal/cli/import_scope_chain_test.go
 cache      internal/cli/index_run_warning_test.go
 cache      internal/cli/index_test.go

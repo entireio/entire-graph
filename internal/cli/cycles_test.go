@@ -179,6 +179,7 @@ func TestCyclesPreservesOverlappingLoopsAndRejectsNonImports(t *testing.T) {
 func TestCyclesInputAndOutputChecks(t *testing.T) {
 	for _, args := range [][]string{
 		{"--format", "ndjson"}, {"--profile", "syntax-only"}, {"--profile", "fast"}, {"--limit", "2"}, {"--bogus"}, {"--repo", "a", "--repo", "b"},
+		{"--from", "ui"}, {"--forbid-import", "storage"}, {"--from", "ui", "--forbid-import", "storage"},
 	} {
 		if err := Run(t.Context(), Options{}, append([]string{"cycles"}, args...)); err == nil {
 			t.Errorf("accepted %v", args)

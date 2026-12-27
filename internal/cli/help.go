@@ -411,6 +411,18 @@ var commandDocs = []commandDoc{
 		examples: []string{"entire graph cycles --repo .", "entire graph cycles --head --condensed --format json"},
 	},
 	{
+		name:    "check-imports",
+		group:   groupInspect,
+		summary: "Reject direct imports across a file or directory boundary",
+		usage:   []string{"entire graph check-imports --from PATH --forbid-import PATH [--repo .] [--head] [--format text|json]"},
+		long:    "Check one rule against recorded direct imports. Paths are repository-relative and case-sensitive. Use / between components or . for the whole repository. The full profile is required. Each violating file pair is reported once. Exit 5 for violations, 4 for incomplete coverage, 2 for an unmatched path in a complete inventory, 1 for errors and 0 for a clean check.",
+		flags: append([]flagDoc{
+			{name: "--from", arg: "PATH", desc: "Importing file or directory (required)"},
+			{name: "--forbid-import", arg: "PATH", desc: "Forbidden target file or directory (required)"},
+		}, graphLookupDocs("full")...),
+		examples: []string{"entire graph check-imports --repo . --from ui --forbid-import storage", "entire graph check-imports --head --from ui --forbid-import storage --json"},
+	},
+	{
 		name:    "def",
 		group:   groupInspect,
 		summary: "What a name IS: declaration, fields, and method surface",
@@ -808,6 +820,9 @@ func findCommandDoc(name string) (commandDoc, bool) {
 			if d.aliasOf != "" {
 				return findCommandDoc(d.aliasOf)
 			}
+			if supportsCheckouts(d.name) {
+				d.flags = checkoutFlagDocs(d.flags)
+			}
 			return d, true
 		}
 	}
@@ -885,11 +900,12 @@ func renderRootHelp(w io.Writer) {
 }
 
 // renderCommandHelp prints the detail view for one command.
-func renderCommandHelp(w io.Writer, name string) {
+func renderCommandHelp(out io.Writer, name string) error {
+	w := &errCapturingWriter{w: out}
 	doc, ok := findCommandDoc(name)
 	if !ok {
 		renderRootHelp(w)
-		return
+		return w.err
 	}
 
 	fmt.Fprintf(w, "%s\n", doc.summary)
@@ -932,6 +948,7 @@ func renderCommandHelp(w io.Writer, name string) {
 			fmt.Fprintf(w, "  %s\n", e)
 		}
 	}
+	return w.err
 }
 
 // maxLabelWidth caps the flag/argument column so one long placeholder does not

@@ -3,6 +3,7 @@
 use super::*;
 use std::ops::Range;
 pub(super) mod ocaml;
+pub(crate) mod scala;
 mod specialists;
 mod types;
 pub(crate) use types::TypeToken;
@@ -12,9 +13,8 @@ pub(crate) use types::TypeToken;
 #[derive(Debug, PartialEq)]
 pub(crate) enum Exclusions {
     Native(Vec<Range<usize>>),
-    // The finished call list needs no spare capacity. A slice also keeps
-    // the enum the size of the native vector on every file.
-    ScalaCalls(Box<[ScalaCall]>),
+    // Keep language-specific facts off the native vector.
+    ScalaCalls(Box<scala::Facts>),
     Measured(Box<Validation>),
 }
 
@@ -322,7 +322,8 @@ pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
     match lang {
         Language::Clojure | Language::Go | Language::OCaml => true,
         Language::Ruby => src.windows(3).any(|s| s == b"def"),
-        Language::Scala => src.contains(&b'('),
+        // Parse parent-only files too. Linearization needs their declarations.
+        Language::Scala => true,
         Language::TypeScript => IMPORT.is_match(src),
         Language::Kotlin => src.windows(2).any(|s| s == b"->"),
         Language::Php => src.windows(3).any(|s| s == b"..."),
@@ -341,17 +342,7 @@ pub(crate) struct ScalaCall {
 fn scala_callee(n: Node, children: &[Node]) -> Option<Node> {
     if n.ty() == b"infix_expression" {
         let op = n.field(b"operator").filter(|op| op.ty() == b"identifier")?;
-        // In `this save(1).toInt` the selection belongs to the right
-        // operand. Follow only its receiver or callee, never its arguments.
-        let mut right = n.field(b"right")?;
-        loop {
-            right = match right.ty() {
-                b"parenthesized_expression" | b"tuple_expression" | b"unit" => return Some(op),
-                b"field_expression" => right.field(b"value")?,
-                b"call_expression" | b"generic_function" => right.field(b"function")?,
-                _ => return None,
-            };
-        }
+        return scala::infix_arguments(n.field(b"right")?).map(|_| op);
     }
     if !matches!(n.ty(), b"instance_expression" | b"call_expression")
         || n.field(b"arguments")?.ty() != b"arguments"
@@ -376,26 +367,6 @@ fn scala_callee(n: Node, children: &[Node]) -> Option<Node> {
         }
         _ => None,
     }
-}
-
-pub(super) fn scala_calls(root: Node) -> Exclusions {
-    let mut calls = Vec::new();
-    let mut todo = vec![root];
-    while let Some(n) = todo.pop() {
-        let children = n.children();
-        if let Some(name) = scala_callee(n, &children) {
-            calls.push(ScalaCall {
-                name: name.start()..name.end(),
-                infix: n.ty() == b"infix_expression",
-            });
-        }
-        // Recovery nodes can still contain complete invocation subtrees.
-        todo.extend(children);
-    }
-    // Infix operators follow their left operand, which can itself be a
-    // call. The resolver searches this list by the callee's byte offset.
-    calls.sort_unstable_by_key(|site| site.name.start);
-    Exclusions::ScalaCalls(calls.into_boxed_slice())
 }
 
 // A syntax quote contains executable islands. Each unquote cancels one

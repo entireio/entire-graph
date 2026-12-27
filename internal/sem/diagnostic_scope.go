@@ -48,12 +48,14 @@ var fileScopedDiagnosticCodes = map[string]bool{
 	QuotedSourceRewrittenCode: true,
 }
 
-// snapshotScopedDiagnosticCodes describe the run rather than one file. Several
-// name a path anyway, only as an example: the repo-ignore shortfalls and
+// Membership here classifies a diagnostic as snapshot-scoped. The value says
+// whether the diagnostic leaves the inventory intact. False means the walk or
+// a budget may have omitted files, so a missing path cannot establish absence.
+// Several name a path only as an example: the repo-ignore shortfalls and
 // W_REPO_IGNORED_SOURCE name the first path of a tree, W_INDEX_POLICY_CHANGED
 // names the policy file whose edit moved other files, and W_MOVE_AMBIGUOUS names
 // one end of a move whose other end is in another file.
-var snapshotScopedDiagnosticCodes = map[string]bool{
+var snapshotDiagnosticPreservesInventory = map[string]bool{
 	AnalysisBudgetExceededCode:            true,
 	CacheEntryRebuiltCode:                 true,
 	"E_NO_GIT_HEAD":                       true,
@@ -63,13 +65,13 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	repoIgnoreTruncatedCode:               true,
 	CochangeHistoryUnavailableCode:        true,
 	"W_DEPENDENTS_PREFILTER_FAILED":       true,
-	"W_FILE_LIMIT":                        true,
+	"W_FILE_LIMIT":                        false,
 	"W_GIT_WORKTREE_FALLBACK":             true,
-	"W_GITDIR_POINTER_READ_BUDGET":        true,
-	"W_GITDIR_POINTER_UNREADABLE":         true,
-	"W_GITDIR_SWEEP_BUDGET":               true,
-	"W_GITDIR_SWEEP_CANCELLED":            true,
-	"W_GITDIR_SWEEP_UNREADABLE_DIRECTORY": true,
+	"W_GITDIR_POINTER_READ_BUDGET":        false,
+	"W_GITDIR_POINTER_UNREADABLE":         false,
+	"W_GITDIR_SWEEP_BUDGET":               false,
+	"W_GITDIR_SWEEP_CANCELLED":            false,
+	"W_GITDIR_SWEEP_UNREADABLE_DIRECTORY": false,
 	"W_INDEX_POLICY_CHANGED":              true,
 	"W_INVENTORY_MENTIONS_UNMODELLED":     true,
 	mLanguageFallbackCode:                 true,
@@ -86,10 +88,17 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	RubySelfClassUnboundCode:              true,
 	TSConfigPatternLimitCode:              true,
 	"W_VALUE_REFERENCES_UNMODELLED":       true,
-	"W_WALK_MOUNT_SKIPPED":                true,
-	"W_WALK_UNREADABLE_DIRECTORY":         true,
-	"W_WALK_UNREADABLE_IGNORE_POLICY":     true,
+	"W_WALK_MOUNT_SKIPPED":                false,
+	"W_WALK_UNREADABLE_DIRECTORY":         false,
+	"W_WALK_UNREADABLE_IGNORE_POLICY":     false,
 	"W_WORKTREE_SNAPSHOT":                 true,
+}
+
+// MayOmitFiles reports whether the warning identifies a gap in the file
+// inventory, even when it names a single path as an example.
+func (w ProviderWarning) MayOmitFiles() bool {
+	preserved, known := snapshotDiagnosticPreservesInventory[w.Code]
+	return known && !preserved
 }
 
 // DiagnosticEffectScope classifies a diagnostic by code and file path. A code

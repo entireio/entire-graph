@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=6 relations=19 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "demo/src/app/api/internal/items/[key]/classify-ads/route.tsx" TypeScript
+file "src/app/api/internal/feed-crawler/tick/route.ts" TypeScript
+symbol TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:prepare 1-1 "function prepare()"
+symbol TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:GET 3-5 "function GET()"
+symbol TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:route:/api/internal/items/{key}/classify-ads 3-5 "route /api/internal/items/{key}/classify-ads" in TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:GET
+symbol TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:prepare 1-1 "function prepare()"
+symbol TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:GET 3-5 "function GET()"
+symbol TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:route:/api/internal/feed-crawler/tick 3-5 "route /api/internal/feed-crawler/tick" in TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:GET
+CALLS TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:GET -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:prepare exact 0.92 file/symbol
+CALLS TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:route:/api/internal/items/{key}/classify-ads -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:GET exact 0.92 file/symbol
+CALLS TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:route:/api/internal/items/{key}/classify-ads -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:prepare exact 0.92 file/symbol
+CALLS TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:GET -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:prepare exact 0.92 file/symbol
+CALLS TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:route:/api/internal/feed-crawler/tick -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:GET exact 0.92 file/symbol
+CALLS TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:route:/api/internal/feed-crawler/tick -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:prepare exact 0.92 file/symbol
+CONTAINS TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:GET -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:route:/api/internal/items/{key}/classify-ads exact 1 file/symbol
+CONTAINS TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:GET -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:route:/api/internal/feed-crawler/tick exact 1 file/symbol
+DATA_FLOWS TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:prepare -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:GET exact 0.75 file/symbol
+DATA_FLOWS TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:prepare -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:route:/api/internal/items/{key}/classify-ads exact 0.75 file/symbol
+DATA_FLOWS TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:prepare -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:GET exact 0.75 file/symbol
+DATA_FLOWS TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:prepare -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:route:/api/internal/feed-crawler/tick exact 0.75 file/symbol
+DEFINES file:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:GET exact 1 file/symbol
+DEFINES file:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:prepare exact 1 file/symbol
+DEFINES file:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:route:/api/internal/items/{key}/classify-ads exact 1 file/symbol
+DEFINES file:src/app/api/internal/feed-crawler/tick/route.ts -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:GET exact 1 file/symbol
+DEFINES file:src/app/api/internal/feed-crawler/tick/route.ts -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:prepare exact 1 file/symbol
+DEFINES file:src/app/api/internal/feed-crawler/tick/route.ts -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:route:/api/internal/feed-crawler/tick exact 1 file/symbol
+SIMILAR_TO TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:GET -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:GET pattern 1 workspace/symbol
+records sha256 008919a6dc1aa2dee54ca1ae382b2b3e957dffebff05365ddf366f12e6c47fcd

@@ -1,0 +1,5 @@
+An internal route keeps its own GET handler without declaring a workflow, whether the path matches in full or only by its last segment.
++ CONTAINS TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:GET -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:route:/api/internal/items/{key}/classify-ads exact
++ TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:route:/api/internal/items/{key}/classify-ads -> TypeScript:demo/src/app/api/internal/items/[key]/classify-ads/route.tsx:function:GET exact
++ CONTAINS TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:GET -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:route:/api/internal/feed-crawler/tick exact
++ TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:route:/api/internal/feed-crawler/tick -> TypeScript:src/app/api/internal/feed-crawler/tick/route.ts:function:GET exact

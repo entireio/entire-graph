@@ -62,6 +62,7 @@ const (
 )
 
 type searchFlags struct {
+	checkoutFlags
 	Ranking string
 	// VerifyExplain is appended to the emitted VERIFY line as `... 2>&1 | <cmd>`.
 	VerifyExplain         string
@@ -232,9 +233,13 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return err
+	}
+	if sem.HasCheckouts(ctx) {
+		// Session echoes are scoped to one tree, without child commit IDs.
+		session = nil
 	}
 	// The producer is computed once so all three scope builders bind the same binary identity.
 	producer := opts.sessionProducer()
@@ -3546,6 +3551,12 @@ func parseSearchFlags(args []string) (searchFlags, []string, error) {
 				return flags, nil, err
 			}
 			flags.IgnoreFiles, i = append(flags.IgnoreFiles, value), next
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, i)
+			if err != nil {
+				return flags, nil, err
+			}
+			i = next
 		case "--include-file":
 			value, next, err := searchFlagValue(args, i)
 			if err != nil {

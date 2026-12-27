@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -18,9 +19,8 @@ import (
 //     get --json translated.
 //
 // Each command's parser stays the authority on WHICH flags exist. The table
-// below only says which of them take a value, which may repeat, and how the
-// command spells JSON; TestCommandArgSpecsMatchParsers keeps it in step with
-// the parsers.
+// below describes which take a value, which may repeat, and the command's
+// output conventions. TestCommandArgSpecsMatchParsers checks the flag sets.
 
 type jsonSpelling int
 
@@ -43,10 +43,13 @@ type commandArgSpec struct {
 	values     []string
 	repeatable []string
 	json       jsonSpelling
+	// Let writers report EPIPE when an incomplete answer needs a distinct exit code.
+	reportBrokenPipe bool
 }
 
 var (
 	policyFlags       = []string{"--ignore-file", "--include-file"}
+	importValueFlags  = []string{"--repo", "--format", "--profile", "--cache-dir", "--ignore-file", "--include-file"}
 	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--workers", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation", "--min-confidence", "--confidence-below", "--resolution", "--provenance"}
 	analyzeArgValues  = []string{"--max-seconds", "--repo", "--base", "--head", "--ignore-file", "--include-file"}
 )
@@ -107,9 +110,15 @@ var commandArgSpecs = map[string]commandArgSpec{
 		json:       jsonViaFormat,
 	},
 	"cycles": {
-		values:     []string{"--repo", "--format", "--profile", "--cache-dir", "--ignore-file", "--include-file"},
+		values:     importValueFlags,
 		repeatable: policyFlags,
 		json:       jsonViaFormat,
+	},
+	"check-imports": {
+		values:           append([]string{"--from", "--forbid-import"}, importValueFlags...),
+		repeatable:       policyFlags,
+		json:             jsonViaFormat,
+		reportBrokenPipe: true,
 	},
 	"relation-diff": {
 		values:     append([]string{"--base", "--head", "--relation", "--file"}, graphLookupValueFlags...),
@@ -167,6 +176,10 @@ func commandArgSpecFor(command string) (commandArgSpec, bool) {
 		command = "version"
 	}
 	spec, ok := commandArgSpecs[command]
+	if supportsCheckouts(command) {
+		spec.values = append(slices.Clone(spec.values), "--nested-repo")
+		spec.repeatable = append(slices.Clone(spec.repeatable), "--nested-repo")
+	}
 	return spec, ok
 }
 

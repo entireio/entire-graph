@@ -135,6 +135,16 @@ func (e *SignalError) Unwrap() error { return e.Err }
 func Execute(version string, args []string) error {
 	// The stamped version decides whether the caches are keyed as a release's.
 	sem.SetBuildVersion(version)
+	// Use the same output policy for both spellings of command help.
+	if len(args) > 0 {
+		command := args[0]
+		if command == "help" && len(args) == 2 {
+			command = args[1]
+		}
+		if spec, _ := commandArgSpecFor(command); spec.reportBrokenPipe {
+			signal.Ignore(syscall.SIGPIPE)
+		}
+	}
 	return runUnderSignals(func(ctx context.Context) error {
 		return Run(ctx, Options{
 			Version:           version,
@@ -356,8 +366,7 @@ func Run(ctx context.Context, opts Options, args []string) error {
 	// help's own detail view rather than the root listing. A bare `--help` has
 	// no command word and is handled above.
 	if doc, ok := findCommandDoc(args[0]); ok && wantsHelp(doc, args[1:]) {
-		renderCommandHelp(opts.Stdout, args[0])
-		return nil
+		return renderCommandHelp(opts.Stdout, args[0])
 	}
 
 	normalized, err := normalizeCommandArgs(args[0], args[1:])
@@ -424,6 +433,8 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		budgeted = runEntryPoints
 	case "cycles":
 		budgeted = runCycles
+	case "check-imports":
+		budgeted = runCheckImports
 	case "relation-diff":
 		budgeted = runRelationDiff
 	case "risk":
@@ -450,8 +461,7 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		return nil
 	case "help", "--help", "-h":
 		if args[0] == "help" && len(args) == 2 {
-			renderCommandHelp(opts.Stdout, args[1])
-			return nil
+			return renderCommandHelp(opts.Stdout, args[1])
 		}
 		printHelp(opts.Stdout)
 		return nil
@@ -690,6 +700,9 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		return fmt.Errorf("--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance filter relations; use `edges` (not `symbols`)")
 	}
 	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	if err == nil {
+		ctx, err = sem.WithCheckouts(ctx, repo, flags.submodules, flags.nested)
+	}
 	if err != nil {
 		return err
 	}
@@ -1165,6 +1178,7 @@ type commonFlags struct {
 }
 
 type providerFlags struct {
+	checkoutFlags
 	Workers      int
 	Repo         string
 	Format       string
@@ -1341,6 +1355,12 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 				return flags, nil, errors.New("--ignore-file requires a value")
 			}
 			flags.IgnoreFiles = append(flags.IgnoreFiles, args[i])
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, i)
+			if err != nil {
+				return flags, nil, err
+			}
+			i = next
 		case "--include-file":
 			i++
 			if i >= len(args) {

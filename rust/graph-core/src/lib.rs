@@ -192,15 +192,24 @@ fn apply_declarations(
     f: &mut File,
     (parsed, view): (Parsed, Option<fallback::components::View>),
 ) -> Vec<Diagnostic> {
+    // Cached Scala sites are transient. Refresh declaration facts only
+    // after a successful parse, retaining the cached ones on timeout.
+    if let Some(scala) = parsed.scala.filter(|_| !syntax_only) {
+        f.facts.get_or_insert_with(Default::default).scala = Some(scala);
+    }
     if f.cached {
-        // Only Scala's positive call list needed parsing. The host owns
-        // the cached declarations and any syntax diagnostics.
+        // The host owns the cached symbols and any syntax diagnostics.
         debug_assert_eq!(f.language, "Scala");
         f.call_exclusions = parsed.call_exclusions;
         for mut failure in parsed.failures {
-            failure.effect_on_semantic_completeness =
+            let has_declarations = f.facts.as_ref().is_some_and(|facts| facts.scala.is_some());
+            let effect = if has_declarations {
                 "cached Scala symbols retained; direct calls and constructions may be missing"
-                    .into();
+            } else {
+                "cached Scala symbols retained; direct calls, constructions, inheritance \
+                 and dependent calls in other files may be missing"
+            };
+            failure.effect_on_semantic_completeness = effect.into();
             f.failures.push(failure);
         }
         return parsed.warnings;

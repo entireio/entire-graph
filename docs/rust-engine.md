@@ -40,6 +40,59 @@ follows solution-config `references` and reports an unparseable config as
 `E_TSCONFIG_PARSE`. The Go fallback still uses only the repository-root
 config.
 
+The Rust engine uses the importing TypeScript file's project to select
+`customConditions` for workspace package `exports` and private `#` imports.
+An explicit list, even an empty one, replaces the list inherited through
+`extends`. A source outside nested projects uses the root config.
+The nearest `package.json` supplies the private `imports` map and the base
+directory for its relative targets. This package boundary can differ from
+the project boundary. Active conditions follow the order in `package.json`.
+An inactive condition or missing target file lets the next active branch
+of that key resolve. An active `null` target blocks later conditions.
+An existing target ends selection even when it is the importing file.
+The engine omits the self-edge without trying another branch. This also
+applies when a private alias points to a package.
+An exhausted export map never falls through to an unrelated package
+index or subpath. An explicit filename cannot select a directory.
+A top-level `"exports": null` leaves ordinary package lookup available.
+
+When every active target file is absent, a matching TypeScript export
+can still use the ordinary package entry. A self-import at the repository
+root can retain `index.ts` for a missing `dist/index.js`. A nested package
+checks its own root before `src/`. For example, an omitted `dist/main.js`
+can keep that package's `index.ts` or `src/index.ts`. It cannot redirect an
+import to `src/main.ts`. A subpath must match the requested entry. Competing
+source extensions at the selected location leave the entry unresolved.
+
+The exporting package's inherited or explicit `outDir` and `rootDir` can
+rule out a conflicting entry. They never supply a new target. For example,
+setting `rootDir` to `code` cannot turn an absent `generated/index.js` into
+an import of `code/index.ts`.
+
+An explicit TypeScript `paths` match with a local target takes precedence
+over either package map. Scoped and global import maps take precedence
+over both `paths` and workspace packages, even without a matching path.
+If no map or path target exists, package lookup continues. These mappings
+apply once to the original specifier. When a private import such as
+`#via` names a workspace package, its exports use the importing file's
+conditions directly, even if a path alias shadows the package name.
+
+Static imports in `.cts` select `require` and those in `.mts` select
+`import`. In Node16 and NodeNext projects, `.ts` and `.tsx` use the nearest
+`package.json`. Its `"type": "module"` selects `import`, otherwise they
+select `require`. Legacy CommonJS projects keep the `import` branch for
+static `.ts` and `.tsx` imports. Explicit `require` and dynamic `import()` use their own
+conditions. A local namespace loader can shadow a static import without
+changing which implementation callers outside its scope reach. A
+destructured constructor selects its class at the `new` expression.
+The first parameter of a direct `import().then()` fulfillment callback
+receives the imported namespace. Type assertions, `satisfies` and non-null
+assertions preserve the loader's value. A type query alone cannot create
+a binding, and asserting an unawaited promise does not unwrap it.
+When no runtime branch matches, `types` can supply a target. Projects
+without `customConditions` keep the `module` and `browser` fallbacks.
+JavaScript keeps using the root config and root private imports map.
+
 Rust filters call-like text in SQL comments and literals, C
 prototypes and unreachable statements, Clojure quoted and discarded forms,
 and PHP first-class callable references. TypeScript dynamic imports in text
@@ -55,8 +108,136 @@ their `CONSTRUCTS` edges. This includes explicit type arguments such as
 `this save(1).toInt` call the infix method `save`. An infix operator
 cannot construct a class of the same name. A recovered subtree can still
 supply calls while the file reports `E_PARSE_ERROR`. Restoring cached Scala
-call sites shares the bounded parse retry. A persistent timeout keeps the
-cached symbols and reports that direct relations may be missing.
+call sites shares the bounded parse retry. The cache keeps parsed parent
+types, method declarations and imports separate from call sites. After a
+persistent timeout, children in other files can still use those declarations.
+If only symbols were cached, the diagnostic also flags missing inheritance
+and dependent calls.
+
+The full profile checks Scala calls on `this` in linearization order.
+In `class Both extends Root with Left with Right`, an override in `Right`
+wins over one in `Left`. If both traits extend `Root` and only `Left`
+overrides `go`, the shared `Root` comes after `Left`. The same order
+applies to `this.go()`, `(this).go()`, `this go ()` and an unshadowed
+call to an inherited `go()`. An infix operator ending in a colon takes
+its receiver on the right. For example, `x :: this` calls `this.::(x)`,
+while `this :: xs` has `xs` as its receiver.
+
+In a nested class, `Outer.this.go()` uses the method order of the nearest
+enclosing class, trait or object named `Outer`. The call still belongs to
+the method that contains it. If no enclosing template matches, the call
+stays unresolved.
+
+Only parsed parent types participate.
+The inheritance edges and method lookup use the same parent declarations.
+For a nested class, each enclosing template supplies its own types first,
+then visible types inherited from its parents. If `P` declares a trait
+`T` and `C extends P`, a class `D extends T` inside `C` inherits the
+methods of `P`'s `T`. Multiple paths to that same declaration agree.
+Distinct inherited candidates or a cycle leave the parent unresolved.
+An unresolved base of the enclosing template alone does not hide a visible
+type. For example, inside `object Main extends App`, both `extends Helper`
+and `extends app.Helper` can still name the trait in package `app`.
+A competing inherited member on an incomplete branch remains uncertain.
+A type declared in the current template takes precedence over an import.
+Inside a block, a local object can qualify both a parent such as `O.T`
+and an imported helper such as `O.help`. Neither the object nor its
+members are visible by that path in a sibling block.
+An explicit import can name a qualifier, and a wildcard respects renamed
+or excluded types. A path starting with `_root_.` starts at the root package,
+including in an import. A Scala 2 early initializer contributes no parent of
+its own. An unreadable parent keeps its position without erasing the other
+inheritance edges. A known JVM base can supply an inherited method.
+
+Parameters, local functions, member values and pattern bindings shadow
+bare calls only where the binding is visible. A bare helper can refer to a
+visible import or enclosing method even when a parent is unknown. If
+`go` is inherited, an inner block that imports a different `go` makes
+a bare `go()` ambiguous. The resolver emits no call for that occurrence.
+This applies to method bodies and initializer blocks, including indented
+blocks. A function declared inside a field initializer can serve a bare
+call in that block. Only declarations in the template body enter the
+member overload set, so `this.go()` and calls outside the block keep
+their targets. Missing parents and cycles cannot redirect a call to an
+unrelated method.
+
+For `this.go(1)`, an applicable method such as `def go(n: Int)` takes
+priority. A literal can be discarded for a built-in `Unit` parameter
+when no ordinary conversion applies. An overload accepting a widened
+integer takes precedence over discarding it.
+
+Scala 2 can adapt several positional arguments to a single tuple parameter.
+For example, `this.go(1, 2)` can call `def go(p: (Int, Int))` if no direct
+overload applies. A tie between direct overloads stays unresolved. An
+unresolved type that might denote another tuple also blocks adaptation.
+If neither form applies, the resolver checks the function returned by a
+unique parameterless method. For
+example, `def go: Int => Int = x => x` receives a call edge for
+`this.go(1)`. With `def go(): Int => Int`, the caller must first invoke
+the method, as in `this.go()(1)`. In Scala 2, a parameterless override
+of `def go()` still handles `this.go()` through the inherited empty clause.
+An ambiguous overload or an unknown callable result leaves the application
+unresolved.
+
+An override inherits defaults by parameter position from a matching base
+signature. For example, an override of `Root[A].go(x: A = initial)` in
+a child of `Root[Int]` can rename the parameter to `value: Int`. If an
+unindexed mixin blocks lookup of `Root.go`, a visible override can still
+inherit the default through a known ancestor path. The hidden method
+stays out of dispatch, and an unrelated sibling cannot supply that default.
+
+A concrete implementation wins over an abstract declaration of the same
+signature. With no such implementation, a unique abstract declaration
+remains a call target.
+Named arguments, literal types and explicit type arguments can rule out
+overloads. For example, `this.go[String](1)` selects `go[A](x: Any)` over
+`go(x: Int)`. Method type parameters match by position, so `go[B](x: B)`
+can override `go[A](x: A)`. This also applies to nested types and
+inherited defaults. Lookup binds each part of a composite type where it
+was declared. If two traits import different classes named `Item`, their
+`Array[Item]` parameters describe distinct overloads. An unshadowed method
+parameter of type `Array[a.Item]` can identify the matching overload.
+An abstract type member, inherited alias or enclosing type parameter can
+still identify a unique method. For example, if `Types` declares an
+alias `Id`, a class extending `Types` with an unresolved second parent
+can still call its own `find(id: Id)` through `find(x)` or `this.find(x)`.
+Conflicting bindings leave the call unresolved. The caller's scope
+determines explicit type arguments.
+Lookup checks visible declarations and imports before treating a simple
+name as a built-in. If a class named `Int` is in scope, `this.go(1)`
+selects `go(x: Any)` over `go(x: Int)`. Writing `go(x: scala.Int)` gives
+the literal an exact match. Conflicting imports leave the choice unresolved.
+A block-local alias uses the imports visible at its definition.
+For upper and lower bounds, lookup checks the parsed type hierarchy.
+Context bounds distinguish signatures. A unique applicable method can
+win even with a bound. If competing bounds or an unknown conversion
+prevent a unique choice, the call stays unresolved. Explicit type
+arguments also preserve a unique method on a known JVM parent.
+
+An integer literal can narrow to `Byte`, `Short` or `Char` only if its
+value fits the parameter type. With `go(x: Byte)` and `go(x: Any, y: Int = 0)`,
+`this.go(127)` selects the first method and `this.go(128)` selects the second.
+An applicable method that needs no defaults takes priority over one
+that needs a default. For example, `go(xs: Int*)` wins over
+`go(x: Int, y: Int = 0)` for `this.go(1)`. With two integer arguments
+the fixed method wins, since both can accept the call without defaults.
+
+For equivalent direct matches, fixed arity wins. Given `go(x: Int)` and
+`go(xs: Int*)`, `this.go(1)` selects the fixed parameter. Zero or two
+arguments select the repeated parameter. If the fixed parameter is
+`x: Any`, only the repeated match is exact for `this.go(1)`. The resolver
+leaves that call unresolved. A target must win against every applicable
+alternative.
+
+Given a declared class `Item`, `this.go(1)` matches `go(x: Any)` directly
+even if an implicit conversion to `Item` exists for `go(x: Item)`.
+The resolver checks type arguments where they are written and respects
+type parameters and template aliases. Ties and calls that would require
+assuming an implicit conversion stay unresolved.
+
+A missing final mixin blocks lookup through it, but an external ancestor
+above a known winner does not hide that winner. A cycle prevents inherited
+lookup. An unambiguous local override still wins.
 
 In the multilang-relations fixture, the Kotlin declaration
 `class Session(val token: String)` does not instantiate `Session`.
@@ -76,6 +257,11 @@ Rust indexes Go package variables, Swift protocol requirements, Kotlin
 constructors and TypeScript mixin classes. The Go fallback retains its
 previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
 records in the Rust stream.
+
+For file-based TypeScript routes, Rust derives a `route` from the path and
+keeps the handler's source span and ID when available. A path alone does
+not declare a `workflow`. Workflow declarations in YAML files are independent
+of route names.
 
 Both engines read the same identity revisions: one per language and one
 core revision in `internal/identity/revisions`, which `build.rs` turns into

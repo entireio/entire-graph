@@ -142,3 +142,41 @@ func TestHeadDriftPathsInASHA256Repository(t *testing.T) {
 		t.Fatalf("HeadDriftPaths = %+v, want [edited.go]", got)
 	}
 }
+
+func TestHeadDriftPathsSharesLimitsAcrossCheckouts(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "")
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	for _, repo := range []string{root, child} {
+		git(t, root, "init", "-q", repo)
+		write(t, repo, "a.go", "package p\n")
+		git(t, repo, "add", "a.go")
+		git(t, repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base")
+		write(t, repo, "a.go", "package q\n")
+	}
+	ctx, err := WithCheckouts(t.Context(), root, false, []string{"child"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := strings.TrimSpace(gitOutput(t, root, "rev-parse", "HEAD^{tree}"))
+	paths := []string{"child/a.go", "a.go", "child/a.go"}
+	got := HeadDriftPaths(ctx, root, tree, paths)
+	if !slices.Equal(got.Changed, []string{"a.go", "child/a.go"}) || got.Unchecked != 0 {
+		t.Fatalf("combined answer: %+v", got)
+	}
+	for _, got := range []HeadDrift{
+		headDriftPaths(ctx, root, tree, paths, 1, maxHeadDriftBytes),
+		headDriftPaths(ctx, root, tree, paths, maxHeadDriftPaths, 15),
+	} {
+		if !slices.Equal(got.Changed, []string{"a.go"}) || got.Unchecked != 1 {
+			t.Fatalf("combined limit: %+v", got)
+		}
+	}
+	if err := os.Rename(filepath.Join(child, ".git"), filepath.Join(child, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	got = HeadDriftPaths(ctx, root, tree, paths)
+	if !slices.Equal(got.Changed, []string{"a.go"}) || got.Unchecked != 1 {
+		t.Fatalf("missing child metadata: %+v", got)
+	}
+}

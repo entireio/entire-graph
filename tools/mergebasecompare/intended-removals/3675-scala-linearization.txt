@@ -1,0 +1,4 @@
+cases/scala-linearization full relation CALLS Scala:Dispatch.scala:method:Both.run -> Scala:Dispatch.scala:method:Root.go # Right overrides go after Left.
+cases/scala-linearization full relation CALLS Scala:Dispatch.scala:method:Diamond.run -> Scala:Dispatch.scala:method:Root.go # Pass shares Root with Left, so the override in Left wins.
+cases/scala-linearization full relation CALLS Scala:Dispatch.scala:method:Reverse.run -> Scala:Dispatch.scala:method:Root.go # Left overrides go after Right.
+cases/scala-linearization full relation CALLS Scala:Dispatch.scala:method:Unknown.run -> Scala:Dispatch.scala:method:Root.go # Missing may override go, so the inherited target is unknown.

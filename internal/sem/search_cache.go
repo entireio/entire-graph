@@ -1714,7 +1714,7 @@ func searchSnapshotKeyForScope(ctx context.Context, cacheVersion, schemaVersion,
 	// extraction pack's namespace is this key without a tree; it must not
 	// carry them, since each file's frames are keyed by their own language.
 	if tree != "" {
-		if err := writeLanguageRevisionsKey(ctx, hash, absRepo, tree, strict); err != nil {
+		if err := writeSnapshotRevisionsKey(ctx, hash, absRepo, tree, strict); err != nil {
 			return "", err
 		}
 	}
@@ -2271,6 +2271,10 @@ func refuseTruncatedSnapshot(cache cachedSearchSnapshot) error {
 	}
 	if partialFailuresRunDependent(cache.Snapshot.Header.PartialFailures) {
 		return ErrRunDependentSnapshotNotCacheable
+	}
+	if cache.Snapshot.Header.hasIndexedCheckout() {
+		// Composite keys include every language revision.
+		return nil
 	}
 	return refuseUncoveredLanguages(cache.Tree, cache.Snapshot.Header.Languages)
 }
