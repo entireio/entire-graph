@@ -1329,15 +1329,18 @@ struct Calls<'a> {
 /// to its own name in its body can bind to nothing else. Each call scan
 /// drops that name because a scanned block also holds the declaration
 /// header; this asks again for the body alone. A call counts only below
-/// the line of the declaration's name token, which the syntax tree
-/// records, so a header never counts and a one-line body gets no edge;
+/// the header, which ends where the syntax tree's body node starts (or,
+/// where the source differs from the normalized signature, at the end of
+/// the name token's line), so a header never counts;
 /// only outside every declaration nested in the caller, whose calls are
 /// its own; and only as a call, never as a callback argument or behind a
 /// qualifier (`a::f`, `a->f`, `$a`, `\\f`). The caller must be the only
 /// declaration of the name in `same_file`, and the scan must not have found
-/// the name `shadowed` by an import, parameter or scope. A bare call in a
-/// method reaches the method only where the language calls an unqualified
-/// name on the receiver. `block` starts at byte `offset` of `content` and
+/// the name `shadowed` by an import, parameter or scope. Only a function
+/// qualifies: a bare call in a method may bind to an overload its class
+/// inherits from another file. Every other use of the name in the body (a
+/// local binding such as `f := other`, an assignment, a value reference)
+/// leaves the call undecided, so it gives no edge. `block` starts at byte `offset` of `content` and
 /// may be masked, keeping its byte positions; `symbols` are the file's.
 pub(super) fn recursion(
     from: &Symbol,
@@ -1349,32 +1352,32 @@ pub(super) fn recursion(
     offset: usize,
 ) -> Option<Relation> {
     let lang = from.language.as_str();
-    let callable = match from.kind.as_str() {
-        "function" => true,
-        "method" => matches!(
-            lang,
-            "Java" | "C#" | "C++" | "Dart" | "Groovy" | "Kotlin" | "Scala" | "Ruby" | "Swift"
-        ),
-        _ => false,
-    };
-    if !callable
+    if from.kind != "function"
         || shadowed
         || flows::params(from).contains(from.name.as_str())
         || !matches!(same_file, [only] if only.id == from.id)
     {
         return None;
     }
-    // The end of the name token's line: as many line breaks after the
-    // declaration's first byte as the name lies below its first line, plus one.
-    let below = from.name_line.checked_sub(from.start_line)? + 1;
-    let header = content
-        .get(from.source_start_byte..from.source_end_byte.min(content.len()))?
-        .iter()
-        .enumerate()
-        .filter(|(_, &b)| b == b'\n')
-        .nth(below - 1)?
-        .0;
-    let body = (from.source_start_byte + header + 1).checked_sub(offset)?;
+    let source = content.get(from.source_start_byte..from.source_end_byte.min(content.len()))?;
+    // The signature is the header up to the body node of the syntax tree;
+    // where the source starts with it verbatim, the body follows it, on the
+    // same line or not. Otherwise the body starts at the end of the name
+    // token's line: as many line breaks after the declaration's first byte
+    // as the name lies below its first line, plus one.
+    let header = if !from.signature.is_empty() && source.starts_with(from.signature.as_bytes()) {
+        from.signature.len()
+    } else {
+        let below = from.name_line.checked_sub(from.start_line)? + 1;
+        source
+            .iter()
+            .enumerate()
+            .filter(|(_, &b)| b == b'\n')
+            .nth(below - 1)?
+            .0
+            + 1
+    };
+    let body = (from.source_start_byte + header).checked_sub(offset)?;
     let text = block.get(body..)?;
     let mut tokens = scip::Tokens::default();
     resolver::scan_names_with_sites(
@@ -1399,10 +1402,23 @@ pub(super) fn recursion(
             .iter()
             .any(|q| before.ends_with(q))
     };
-    if !tokens
-        .offsets(&from.name)
-        .iter()
-        .any(|&at| !tokens.callback(at) && !qualified(at) && !nested(offset + body + at))
+    let calls = tokens.offsets(&from.name);
+    let name = from.name.as_bytes();
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
+    let bytes = text.as_bytes();
+    // Every whole-word use of the name in the body, which the masked block
+    // keeps out of strings and comments.
+    let mut uses = (0..bytes.len().saturating_sub(name.len() - 1)).filter(|&at| {
+        bytes[at..].starts_with(name)
+            && !bytes
+                .get(at.wrapping_sub(1))
+                .is_some_and(|&b| at > 0 && word(b))
+            && !bytes.get(at + name.len()).is_some_and(|&b| word(b))
+    });
+    if uses.any(|at| !calls.contains(&at))
+        || !calls
+            .iter()
+            .any(|&at| !tokens.callback(at) && !qualified(at) && !nested(offset + body + at))
     {
         return None;
     }
@@ -1917,7 +1933,11 @@ mod tests {
             names.sort();
             // C keeps no fast-profile self-edge: its fast scan is not hooked.
             // A component rendering itself carries the same mark.
-            let mut want = vec!["a.go:function:fib", "t.jsx:function:Tree", "a.py:function:fact"];
+            let mut want = vec![
+                "a.go:function:fib",
+                "t.jsx:function:Tree",
+                "a.py:function:fact",
+            ];
             if full {
                 want.insert(0, "b.c:function:fact");
             }

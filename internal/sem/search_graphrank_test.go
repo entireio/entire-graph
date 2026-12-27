@@ -365,7 +365,7 @@ func TestGraphRankIgnoresRecursiveCalls(t *testing.T) {
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v (err %v)", got, want, err)
 	}
-	if !RecursiveCall(edges[1]) || RecursiveCall(edges[0]) || RecursiveCall(RelationRecord{Type: "IMPORTS", FromID: "a", ToID: "a"}) {
+	if !RecursiveCall(edges[1]) || !recursiveMark(edges[1]) || RecursiveCall(edges[0]) || recursiveMark(RelationRecord{Type: "CALLS", FromID: "a", ToID: "a"}) || RecursiveCall(RelationRecord{Type: "IMPORTS", FromID: "a", ToID: "a"}) {
 		t.Fatal("RecursiveCall: wrong verdict")
 	}
 }

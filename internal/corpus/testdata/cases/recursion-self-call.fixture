@@ -167,3 +167,18 @@ function save($o) {
     Repo::save($o);
 }
 
+file "c.go" 148
+package main
+
+func other() int { return 0 }
+
+func rebind() int {
+	rebind := other
+	return rebind()
+}
+
+func onego(n int) int { return onego(n - 1) }
+
+file "c.py" 46
+def one(n): return 1 if n < 1 else one(n - 1)
+

@@ -1,4 +1,4 @@
-stats files=18 parsed=18 symbols=45 relations=78 partial_failures=0 completeness=ok
+stats files=20 parsed=20 symbols=49 relations=84 partial_failures=0 completeness=ok
 languages C++=semantic C=semantic Go=semantic Java=semantic JavaScript=semantic Kotlin=semantic PHP=semantic Python=semantic Ruby=semantic Rust=semantic TypeScript=semantic
 file "A.java" Java
 file "B.java" Java
@@ -12,6 +12,8 @@ file "a.ts" TypeScript
 file "b.c" C
 file "b.kt" Kotlin
 file "b.py" Python
+file "c.go" Go
+file "c.py" Python
 file "q.c" C
 file "q.cpp" C++
 file "q.js" JavaScript
@@ -53,6 +55,10 @@ symbol Python:b.py:method:Tree.walk 2-3 "def walk(self)" qualified "Tree.walk" i
 symbol Python:b.py:function:walk 6-7 "def walk()"
 symbol Python:b.py:function:outer#sig:a01fc34648e2c00e 10-13 "def outer()"
 symbol Python:b.py:function:outer#sig:a01fc34648e2c00e#2 11-12 "def outer()" in Python:b.py:function:outer#sig:a01fc34648e2c00e
+symbol Go:c.go:function:other 3-3 "func other() int"
+symbol Go:c.go:function:rebind 5-8 "func rebind() int"
+symbol Go:c.go:function:onego 10-10 "func onego(n int) int"
+symbol Python:c.py:function:one 1-1 "def one(n)"
 symbol C:q.c:function:write 1-4 "int write(struct s *sys, int fd)"
 symbol C++:q.cpp:function:sort 1-4 "void sort(int* a, int n)"
 symbol C++:q.cpp:function:run 6-9 "void Node::run()"
@@ -63,15 +69,17 @@ symbol JavaScript:q.js:function:inner 9-11 "function inner()" in JavaScript:q.js
 symbol PHP:q.php:function:save 2-5 "function save($o)"
 symbol Ruby:q.rb:function:load 1-3 "def load(p)"
 symbol Rust:q.rs:function:read 1-4 "fn read(p: &str) -> String"
+CALLS C:a.c:function:fact -> C:a.c:function:fact exact 0.92 file/symbol
 CALLS C:b.c:function:fact -> C:b.c:function:fact exact 0.92 file/symbol
 CALLS Go:a.go:function:fib -> Go:a.go:function:fib exact 0.92 file/symbol
-CALLS Java:B.java:method:B.fact -> Java:B.java:method:B.fact exact 0.92 file/symbol
+CALLS Go:c.go:function:onego -> Go:c.go:function:onego exact 0.92 file/symbol
 CALLS JavaScript:q.js:function:inner -> JavaScript:q.js:function:outer exact 0.92 file/symbol
 CALLS Kotlin:b.kt:function:countdown -> Kotlin:b.kt:function:countdown exact 0.92 file/symbol
 CALLS Python:a.py:function:fact -> Python:a.py:function:fact exact 0.92 file/symbol
 CALLS Python:a.py:function:is_even -> Python:a.py:function:is_odd exact 0.92 file/symbol
 CALLS Python:a.py:function:is_odd -> Python:a.py:function:is_even exact 0.92 file/symbol
 CALLS Python:b.py:method:Tree.walk -> Python:b.py:function:walk exact 0.92 file/symbol
+CALLS Python:c.py:function:one -> Python:c.py:function:one exact 0.92 file/symbol
 CALLS Ruby:a.rb:function:fact -> Ruby:a.rb:function:fact exact 0.92 file/symbol
 CALLS Rust:a.rs:function:depth -> Rust:a.rs:function:depth exact 0.92 file/symbol
 CONTAINS Java:A.java:class:A -> Java:A.java:method:A.fact exact 1 file/symbol
@@ -119,6 +127,10 @@ DEFINES file:b.py -> Python:b.py:function:outer#sig:a01fc34648e2c00e exact 1 fil
 DEFINES file:b.py -> Python:b.py:function:outer#sig:a01fc34648e2c00e#2 exact 1 file/symbol
 DEFINES file:b.py -> Python:b.py:function:walk exact 1 file/symbol
 DEFINES file:b.py -> Python:b.py:method:Tree.walk exact 1 file/symbol
+DEFINES file:c.go -> Go:c.go:function:onego exact 1 file/symbol
+DEFINES file:c.go -> Go:c.go:function:other exact 1 file/symbol
+DEFINES file:c.go -> Go:c.go:function:rebind exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:function:one exact 1 file/symbol
 DEFINES file:q.c -> C:q.c:function:write exact 1 file/symbol
 DEFINES file:q.cpp -> C++:q.cpp:function:run exact 1 file/symbol
 DEFINES file:q.cpp -> C++:q.cpp:function:sort exact 1 file/symbol
@@ -141,4 +153,4 @@ SIMILAR_TO C:b.c:function:plain -> Java:A.java:method:A.plain pattern 1 workspac
 SIMILAR_TO C:b.c:function:plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
 SIMILAR_TO Java:A.java:method:A.fact -> Java:B.java:method:B.fact pattern 1 workspace/symbol
 SIMILAR_TO Java:A.java:method:A.plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
-records sha256 2e00d8722ba55fb2bcdaecf64df8179c84c57124ae58dacf69f49af99688e0a8
+records sha256 da6cc86a1d1d903a42557febc153f28fd698832806ad2d9a6dc2a2ac4962bccc

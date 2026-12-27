@@ -340,18 +340,26 @@ Relation vocabulary:
   itself`; the edge is `exact` at confidence 0.92, like any same-file call.
   A component that renders itself (a JSX, Svelte or Astro tag naming the
   enclosing component) carries the same mark first, ahead of its
-  `render_site` evidence. Every consumer decides by that mark on a self-call,
-  never by the endpoints alone.
+  `render_site` evidence. A consumer that reads relations without evidence
+  (the store's `brain_relations_v1` and `brain_reverse_relations_v1` views)
+  identifies the edge by a call type with `from_id = to_id`, which the mark
+  always accompanies.
   The engine emits it only where the call can bind to nothing else: the
   call lies in the body, below the line of the declaration's name and
   outside any declaration nested in the function, it is a call (not a
   callback argument) without a qualifier (`a::f`, `a->f`, `a.f`), the
   function is the only declaration of that name in its file, and no import,
-  parameter or nested scope shadows the name. A method qualifies only in
-  languages where a bare call reaches the receiver (Java, C#, C++, Dart,
-  Groovy, Kotlin, Scala, Ruby, Swift). A one-line body gets no edge, and
-  neither does a JavaScript or TypeScript function, whose local declarations
-  the engine cannot yet tell from the function itself. That
+  parameter or nested scope shadows the name, and the body uses the name
+  only in calls (a local binding such as `f := other`, an assignment or a
+  value reference leaves the call undecided). The body starts where the
+  syntax tree's body node starts, so a one-line body qualifies. Only a
+  function qualifies: a bare call in a method can bind to an overload its
+  class inherits, and `this.f()` or `self.f()` can reach an override, so a
+  method gets no edge. C emits the edge in the full profile only, the only
+  one that scans C calls. JavaScript and TypeScript get none: a function
+  declaration can be reassigned anywhere in its scope. F#, OCaml, Haskell,
+  Erlang, Julia, PHP and Elixir get none: their own resolvers record no
+  local bindings to tell a self-call from a shadowing one. That
   edge never counts as a caller or a dependent. `impact`, `risk` and
   `neighbors` report the same counts as without it, and a recursive function
   with no other caller still reports that it has none. A single-function

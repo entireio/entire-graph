@@ -61,25 +61,31 @@ func WorstEvidenceState(states ...EvidenceState) EvidenceState {
 const RecursiveEvidence = "recursive"
 
 // RecursiveCall reports whether relation is direct recursion: a call from a
-// symbol to itself that carries RecursiveEvidence first. The engine puts that
-// mark on every self-call it emits, from a call scan or from a component that
-// renders itself, and every profile keeps it. The edge is listed with the
-// others, but it never counts as a caller, callee or dependent, and it carries
-// no ranking signal; every consumer that gathers those asks this predicate,
-// or recursiveCallSQL for a store query. Mutual recursion is two ordinary
-// edges and counts as usual.
+// symbol to itself. The engine puts RecursiveEvidence first on every
+// self-call it emits, from a call scan or from a component that renders
+// itself, and every profile keeps that mark; a self-call without it (from the
+// rollback engine, or read through a view that carries no evidence) is
+// recursion all the same, so the endpoints decide and nothing that was ever
+// skipped can count. The edge is listed with the others, but it never counts
+// as a caller, callee or dependent, and it carries no ranking signal; every
+// consumer that gathers those asks this predicate, or recursiveCallSQL for a
+// store query. Mutual recursion is two ordinary edges and counts as usual.
 func RecursiveCall(relation RelationRecord) bool {
 	switch relation.Type {
 	case "CALLS", "CONSTRUCTS", "ASYNC_CALLS":
-		return relation.FromID == relation.ToID && len(relation.Evidence) > 0 &&
-			relation.Evidence[0].Kind == RecursiveEvidence
+		return relation.FromID == relation.ToID
 	}
 	return false
 }
 
-// recursiveCallSQL is RecursiveCall over a row of the store's relations
-// table, whose extra column holds the evidence.
-const recursiveCallSQL = `(type IN ('CALLS', 'CONSTRUCTS', 'ASYNC_CALLS') AND from_id = to_id AND json_extract(extra, '$.evidence[0].kind') IS '` + RecursiveEvidence + `')`
+// recursiveMark reports whether relation is a self-call that carries the
+// engine's recursive mark, the evidence item every profile keeps.
+func recursiveMark(relation RelationRecord) bool {
+	return RecursiveCall(relation) && len(relation.Evidence) > 0 && relation.Evidence[0].Kind == RecursiveEvidence
+}
+
+// recursiveCallSQL is RecursiveCall over a row of the store's relations table.
+const recursiveCallSQL = `(type IN ('CALLS', 'CONSTRUCTS', 'ASYNC_CALLS') AND from_id = to_id)`
 
 // RelationEvidenceState classifies one relation edge. It is a pure re-classification of data
 // the graph already computes — the Resolution vocabulary provider.go already emits, the

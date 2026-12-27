@@ -108,6 +108,8 @@ impl Renders {
                 tag,
             );
             r.evidence.clear();
+            // A component rendering itself is recursion, marked so.
+            super::super::mark_recursive(&mut r, from);
             self.edges.push(r);
             self.edges.len() - 1
         });
