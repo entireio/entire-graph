@@ -3,7 +3,7 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) fn resolve(files: &[&File], emit: &mut dyn FnMut(Relation)) {
+pub(super) fn resolve(inv: &Inventory, files: &[&File], emit: &mut dyn FnMut(Relation)) {
     let workflows = files.iter().filter(|file| workflow(&file.path));
     let mut local: BTreeMap<_, _> = workflows
         .clone()
@@ -27,9 +27,12 @@ pub(super) fn resolve(files: &[&File], emit: &mut dyn FnMut(Relation)) {
             local.insert(dir, runs);
         }
     }
+    let scripts = run_scripts::Files::new(inv);
     for file in workflows {
         let src = String::from_utf8_lossy(&file.content);
         let lines: Vec<_> = src.split('\n').collect();
+        let top = blocks(&lines, 0, lines.len(), 0);
+        let workflow_defaults = run_scripts::defaults(&lines, &top);
         let jobs: BTreeMap<_, _> = file
             .symbols
             .iter()
@@ -39,13 +42,15 @@ pub(super) fn resolve(files: &[&File], emit: &mut dyn FnMut(Relation)) {
         for &job in jobs.values() {
             let mut needs = BTreeSet::new();
             let mut uses = BTreeSet::new();
+            let mut steps = vec![];
             let block = Block {
                 key: "",
                 value: "",
                 start: job.start_line - 1,
                 end: job.end_line,
             };
-            for field in children(&lines, &block) {
+            let fields = children(&lines, &block);
+            for field in &fields {
                 let body = &lines[field.start + 1..field.end];
                 match field.key {
                     "needs" if field.value.is_empty() => {
@@ -72,10 +77,12 @@ pub(super) fn resolve(files: &[&File], emit: &mut dyn FnMut(Relation)) {
                     "uses" => {
                         uses.insert(field.value);
                     }
-                    "steps" => step_actions(body, &mut uses),
+                    "steps" => step_actions(body, field.start + 1, &mut uses, &mut steps),
                     _ => (),
                 }
             }
+            let defaults = run_scripts::defaults(&lines, &fields).or(&workflow_defaults);
+            scripts.resolve(&file.path, job, &steps, &defaults, emit);
             for name in needs {
                 if let Some(target) = jobs.get(name).filter(|t| t.id != job.id) {
                     emit(resources::local(
@@ -117,25 +124,43 @@ pub(super) fn resolve(files: &[&File], emit: &mut dyn FnMut(Relation)) {
 }
 
 // Only read the direct keys of a step, never input values under with: or
-// script text under run: (both may contain YAML-looking examples).
-fn step_actions<'a>(body: &[&'a str], uses: &mut BTreeSet<&'a str>) {
+// script text under run: (both may contain YAML-looking examples). The
+// run: text is kept whole for the scripts it runs. `offset` is the index of
+// the first body line among the file's lines.
+fn step_actions<'a>(
+    body: &[&'a str],
+    offset: usize,
+    uses: &mut BTreeSet<&'a str>,
+    steps: &mut Vec<run_scripts::Step>,
+) {
     let mut level = None;
     let mut key_indent = None;
-    for line in body.iter().filter(|l| !ignored(l)) {
+    for (i, line) in body.iter().enumerate().filter(|(_, l)| !ignored(l)) {
         let n = indent(line);
         let text = if let Some(rest) = line.trim_start().strip_prefix("- ") {
             if n != *level.get_or_insert(n) {
                 continue;
             }
             key_indent = Some(n + 2 + indent(rest));
+            steps.push(run_scripts::Step::default());
             rest
         } else if key_indent == Some(n) {
             line
         } else {
             continue;
         };
-        if let Some(("uses", action)) = pair(text) {
-            uses.insert(action);
+        let key = key_indent.unwrap_or(n);
+        let Some(step) = steps.last_mut() else {
+            continue;
+        };
+        match pair(text) {
+            Some(("uses", action)) => {
+                uses.insert(action);
+            }
+            Some(("run", value)) => step.run = run_scripts::text(body, i, key, value, offset),
+            Some(("working-directory", value)) => step.dir = Some(value.to_owned()),
+            Some(("shell", value)) => step.shell = Some(value.to_owned()),
+            _ => (),
         }
     }
 }

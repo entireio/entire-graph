@@ -52,6 +52,7 @@ pub(crate) mod python_scopes;
 mod recovery;
 pub(crate) mod references;
 pub(crate) mod ruby_scopes;
+pub(crate) mod run_scripts;
 pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
