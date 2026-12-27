@@ -1,7 +1,9 @@
 //! Resolve HDL references only against HDL definitions. Reuse the token view
 //! on both fresh and cached symbols so an overlay sees the same call sites.
 use super::*;
-use crate::syntax::verilog::{identifier, instance_list, interface_declaration, tokens, Token};
+use crate::syntax::verilog::{
+    identifier, instance_list, interface_declaration, tokens, PortScope, Token,
+};
 
 // Members do not introduce lexical scopes. Calls in port defaults,
 // parameter overrides and connections still belong to the design unit.
@@ -45,6 +47,7 @@ struct Scope<'a> {
     imports: HashMap<Import<'a>, Binding<'a>>,
     undo: Vec<(Import<'a>, Option<Binding<'a>>)>,
     blocks: Vec<(Block, usize)>,
+    port_scope: PortScope,
     cases: usize,
     conditionals: usize,
     instances: HashMap<&'a str, &'a str>,
@@ -502,7 +505,12 @@ impl<'a> Index<'a> {
             }
             // .External(internal) is owned at its header position but its
             // interface type is visible only at the body declaration.
-            if !aliases.is_empty() {
+            if !aliases.is_empty()
+                && i >= group_end
+                && scopes
+                    .last_mut()
+                    .is_some_and(|s| s.port_scope.at_module_level(&ts, i))
+            {
                 if let (Some(owner), Some(signals)) = (owners.last(), interface_declaration(&ts, i))
                 {
                     for signal in signals {
@@ -1053,7 +1061,7 @@ mod tests {
             .filter(|s| s.kind == "port")
             .map(|s| s.qualified_name.as_str())
             .collect();
-        assert_eq!(actual, ports);
+        assert_eq!(actual, ports, "{source}");
         let names: HashMap<_, _> = symbols
             .iter()
             .map(|s| (&s.id, s.qualified_name.as_str()))
@@ -1067,7 +1075,7 @@ mod tests {
             }
         });
         links.sort();
-        assert_eq!(links, bound);
+        assert_eq!(links, bound, "{source}");
     }
 
     #[test]
@@ -1121,6 +1129,64 @@ mod tests {
              module E(p); task t; endtask wire w; Bus p; endmodule",
             &["A.p", "B.P", "C.P", "D.p", "E.p"],
             &["A.p", "B.P", "C.P", "D.p", "E.p"],
+        );
+    }
+
+    #[test]
+    fn body_interface_ports_follow_complete_module_items() {
+        for item in [
+            "initial begin end",
+            "initial begin : init end : init",
+            "initial case (0) default: ; endcase",
+            "initial fork ; join",
+            "initial fork : jobs ; join_any : jobs",
+            "initial fork ; join_none",
+            "initial begin wait fork; disable fork; end",
+            "assert property (@(posedge clk) 1);",
+            "generate if (1) begin : g end endgenerate",
+            "module Child; endmodule",
+            "module Child; endmodule : Child",
+            "interface Link; endinterface : Link",
+            "program DefaultTest; endprogram : DefaultTest",
+            "class Record; endclass : Record",
+            "checker Check; endchecker : Check",
+            "clocking cb @(posedge clk); input clk; endclocking : cb",
+            "clocking cb @(posedge clk); endclocking default clocking cb;",
+            "covergroup cg; endgroup : cg",
+            "property prop; 1; endproperty : prop",
+            "sequence seq; 1; endsequence : seq",
+            "specify endspecify",
+        ] {
+            let source = format!(
+                "interface Bus; logic valid; modport sink(input valid); endinterface
+                 module Top(.Ext(x), y); wire clk; {item}
+                   (* keep *) Bus.sink x, y;
+                 endmodule"
+            );
+            check_bus_ports(&source, &["Top.Ext", "Top.y"], &["Top.Ext", "Top.y"]);
+        }
+    }
+
+    #[test]
+    fn local_declarations_do_not_claim_pending_interface_ports() {
+        check_bus_ports(
+            "interface Bus; endinterface
+             module Data(p);
+               initial begin typedef logic Bus; Bus p; end
+               input logic p;
+             endmodule
+             module Nested(.Ext(p));
+               if (1) begin : g
+                 typedef logic Bus;
+                 if (1) begin : leaf end
+                 Bus p;
+               end
+               Bus p;
+             endmodule
+             module Shadow(.Ext(p)); class Bus; endclass Bus p; endmodule
+             module Wire(p); initial begin end wire p; input wire p; endmodule",
+            &["Data.p", "Nested.Ext", "Shadow.Ext", "Wire.p"],
+            &["Nested.Ext"],
         );
     }
 

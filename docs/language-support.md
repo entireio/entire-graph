@@ -741,7 +741,9 @@ Port attributes do not change the binding. A direction keyword marks a
 data port. Type parameters, typedefs and visible classes, including those
 imported through a package wildcard, shadow a same-named interface. An
 explicit import also shadows that name. A non-ANSI port uses the types
-visible at its body declaration, even after a task or function ends.
+visible at its body declaration. A declaration can follow a completed
+block, task, function or nested module, including a closing label.
+Local declarations inside the block leave the outer port pending.
 Missing or ambiguous definitions leave the member visible without a binding.
 
 `IMPORTS` links includes to repository files and package imports to packages.

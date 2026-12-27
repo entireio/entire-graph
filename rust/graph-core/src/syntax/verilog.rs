@@ -165,7 +165,11 @@ fn port_type<'a>(prefix: &[Token<'a>]) -> Option<&'a str> {
 
 // A non-ANSI header can expose a signal under multiple external names.
 // Each entry is either a plain reference or the start of a .name(signal).
-type PendingPorts<'a> = HashMap<&'a str, Vec<Option<usize>>>;
+#[derive(Default)]
+struct PendingPorts<'a> {
+    names: HashMap<&'a str, Vec<Option<usize>>>,
+    scope: PortScope,
+}
 
 // A bit or part select still has one declaration. Concatenations and
 // other expressions cannot inherit a direction from just one operand.
@@ -222,7 +226,7 @@ fn ports<'a>(
         if ts[first].text == "." {
             if in_header && n == first + 1 {
                 if let Some(signal) = port_signal(ts, n + 1, end) {
-                    pending.entry(signal).or_default().push(Some(first));
+                    pending.names.entry(signal).or_default().push(Some(first));
                 }
             }
             continue;
@@ -235,7 +239,7 @@ fn ports<'a>(
                 interface = port_type(&ts[first..n]);
             }
         } else if in_header && prefix.is_empty() {
-            pending.entry(id.text).or_default().push(None);
+            pending.names.entry(id.text).or_default().push(None);
             continue;
         }
         let mut record = |alias: Option<usize>| {
@@ -264,7 +268,7 @@ fn ports<'a>(
         };
         if in_header {
             record(None);
-        } else if let Some(names) = pending.remove(id.text) {
+        } else if let Some(names) = pending.names.remove(id.text) {
             names.into_iter().for_each(record);
         }
     }
@@ -349,18 +353,72 @@ pub(crate) fn instance_list(
     }
 }
 
+// Modules, interfaces, classes and subroutines already have their own
+// owners. Track the other blocks so a local declaration cannot consume a
+// pending port, either here or when resolving an alias from a cached header.
+#[derive(Default)]
+pub(crate) struct PortScope {
+    depth: usize,
+}
+
+fn closes_block(word: &str) -> bool {
+    matches!(
+        word,
+        "end"
+            | "join"
+            | "join_any"
+            | "join_none"
+            | "endcase"
+            | "endgenerate"
+            | "endprogram"
+            | "endchecker"
+            | "endclocking"
+            | "endgroup"
+            | "endproperty"
+            | "endsequence"
+            | "endspecify"
+    )
+}
+
+impl PortScope {
+    // Visit tokens in source order, skipping the contents of paired delimiters.
+    pub(crate) fn at_module_level(&mut self, ts: &[Token<'_>], i: usize) -> bool {
+        let word = |index: usize| ts.get(index).map_or("", |t| t.text);
+        match ts[i].text {
+            "fork" if matches!(word(i.wrapping_sub(1)), "disable" | "wait") => {}
+            // An assertion uses property/sequence followed by a group.
+            "property" | "sequence" if word(i + 1) == "(" => {}
+            // A default clocking reference has no body.
+            "clocking" if word(i + 2) == ";" => {}
+            "begin" | "fork" | "case" | "casex" | "casez" | "randcase" | "generate" | "program"
+            | "checker" | "clocking" | "covergroup" | "property" | "sequence" | "randsequence"
+            | "specify" => self.depth += 1,
+            word if closes_block(word) => self.depth = self.depth.saturating_sub(1),
+            _ => {}
+        }
+        self.depth == 0
+    }
+}
+
+fn follows_module_item(prefix: &[Token<'_>]) -> bool {
+    let (end, labeled) = match prefix {
+        [.., end, colon, label] if colon.text == ":" && identifier(label.text) => (end.text, true),
+        [.., prev] => (prev.text, false),
+        [] => return false,
+    };
+    match end {
+        ";" | "endcase" | "endgenerate" | "endspecify" => !labeled,
+        "endmodule" | "endinterface" | "endclass" | "endfunction" | "endtask" => true,
+        _ => closes_block(end),
+    }
+}
+
 // Non-ANSI interface declarations have no direction keyword. Require a
 // header name in the declarator position, not a reference in an expression
 // or an ordinary net redeclaration that could precede its direction.
 pub(crate) fn interface_declaration<'a>(ts: &[Token<'a>], i: usize) -> Option<Vec<&'a str>> {
-    // A task or function can end with an optional label and no semicolon.
-    match &ts[..i] {
-        [.., prev] if matches!(prev.text, ";" | "endtask" | "endfunction") => {}
-        [.., end, colon, label]
-            if matches!(end.text, "endtask" | "endfunction")
-                && colon.text == ":"
-                && identifier(label.text) => {}
-        _ => return None,
+    if !follows_module_item(&ts[..i]) {
+        return None;
     }
     let i = after_attributes(ts, i, ts.len());
     let ty = ts.get(i)?;
@@ -435,11 +493,12 @@ fn design_item<'a>(
     pending: &mut PendingPorts<'a>,
     entities: &mut Vec<Entity>,
 ) -> Option<usize> {
-    if !pending.is_empty()
+    if !pending.names.is_empty()
+        && (file.language != "SystemVerilog" || pending.scope.at_module_level(ts, i))
         && (direction(ts[i].text, &file.language)
             || file.language == "SystemVerilog"
                 && interface_declaration(ts, i)
-                    .is_some_and(|names| names.iter().any(|name| pending.contains_key(name))))
+                    .is_some_and(|names| names.iter().any(|name| pending.names.contains_key(name))))
     {
         let mut end = i;
         while ts.get(end)?.text != ";" {
@@ -620,7 +679,7 @@ pub(crate) fn parse(file: &File) -> Parsed {
             source_end_byte: tokens[end].start + 1,
             ..Default::default()
         });
-        let mut pending = PendingPorts::new();
+        let mut pending = PendingPorts::default();
         if matches!(kind, "module" | "interface") {
             if let Some(open) = port_list {
                 let close = tokens[open].after - 1;
@@ -653,6 +712,46 @@ pub(crate) fn parse(file: &File) -> Parsed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_port_directions_survive_block_local_names() {
+        let file = File {
+            path: "scope.sv".into(),
+            language: "SystemVerilog".into(),
+            content: br#"module Top(p, .Result(q));
+                initial begin : work
+                  typedef logic Local;
+                  Local p;
+                end : work
+                generate
+                  if (1) begin : outer
+                    typedef logic Local;
+                    if (1) begin : inner end : inner
+                    Local q;
+                  end
+                endgenerate
+                input logic p;
+                output wire q;
+            endmodule"#
+                .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty());
+        let ports: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| e.kind == "port")
+            .map(|e| (e.name.as_str(), e.signature.as_str()))
+            .collect();
+        assert_eq!(
+            ports,
+            [
+                ("Top.Result", "output wire .Result(q)"),
+                ("Top.p", "input logic p")
+            ]
+        );
+    }
 
     #[test]
     fn ports_keep_direction_and_instances_keep_their_own_names() {
