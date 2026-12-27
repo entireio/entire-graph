@@ -1238,9 +1238,9 @@ form only: for Objective-C `#import` or `#include` with `<` or `"`, an
 `@interface`, `@implementation`, `@protocol`, `@end`, `@import`, `@class`,
 `@property` or `@synthesize` line, a line opening with `//` or `/*`, or a C
 function header whose body brace ends the line or stands alone on the next;
-for MATLAB a `function` header, a `classdef` line, a line opening with `%`,
+for MATLAB a line opening with `function` and a blank, a `classdef` line, a line opening with `%`,
 or a block keyword line without braces closed by a later `end` line.
-Anything else is weak and never acts. A file with strong evidence for one
+Anything else never acts. A file with strong evidence for one
 language only keeps it, whatever its repository or folder says.
 Every other file takes its scope: strong listing evidence of the
 repository, else of its folder or nearest parent, else the majority of

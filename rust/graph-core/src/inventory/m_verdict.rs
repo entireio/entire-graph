@@ -61,12 +61,11 @@ pub(crate) fn decided_language(language: &str, data: &[u8]) -> Option<&'static s
 }
 
 /// What a `.m` file's content says. Strong evidence is a short list of
-/// line-start forms only one language writes; anything else is weak and
-/// never acts. A file with strong forms of both languages is `None`.
+/// line-start forms only one language writes; anything else never acts. A
+/// file with strong forms of neither or both languages is `None`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Strength {
     StrongObjc,
-    Weak,
     None,
     StrongMatlab,
 }
@@ -103,12 +102,15 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
     let c_header = rx!(
         r"^(?:__attribute__\s*\(\(.*?\)\)\s*)*(?:[A-Za-z_]\w*[\s*]+)+\**[A-Za-z_]\w*\s*\([^)]*\)\s*(\{.*)?$"
     );
-    let matlab_line = rx!(
-        r"^(?:function\s+(?:(?:\[[^\]]*\]|[A-Za-z_]\w*)\s*=\s*)?[A-Za-z_][\w.]*\s*(?:\(|%|;|,|$)|classdef\s|%)"
-    );
+    let matlab_line = rx!(r"^(?:function\s+[\[A-Za-z_]|classdef\s|%)");
     let block = rx!(r"^(?:if|for|while|switch|try|parfor)\b");
     let end = rx!(r"^end\s*;?\s*(?:%.*)?$");
-    let (mut objc, mut matlab, mut weak) = (false, false, false);
+    let (mut objc, mut matlab) = (false, false);
+    // A `/*` that the line does not close opens a C block.
+    let opens_c = |line: &str| {
+        line.rfind("/*")
+            .is_some_and(|at| !line[at + 2..].contains("*/"))
+    };
     let (mut opened, mut closed) = (false, false);
     let (mut in_c, mut in_m) = (false, false);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
@@ -130,7 +132,7 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
             continue;
         }
         if line.starts_with("/*") {
-            in_c = !line.contains("*/");
+            in_c = opens_c(line);
             objc = true;
             continue;
         }
@@ -142,12 +144,10 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
         } else if let Some(cap) = c_header.and_then(|r| r.captures(line)) {
             if cap.get(1).is_some() || next_brace() {
                 objc = true;
-            } else {
-                weak = true;
             }
-        } else {
-            weak = true;
         }
+        // A block comment opened mid-line only suppresses what follows.
+        in_c = opens_c(line);
         if hit(block, line) && !line.contains('{') {
             opened = true;
         } else if opened && hit(end, line) {
@@ -158,7 +158,6 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
     match (objc, matlab) {
         (true, false) => Strength::StrongObjc,
         (false, true) => Strength::StrongMatlab,
-        (false, false) if weak => Strength::Weak,
         _ => Strength::None,
     }
 }
@@ -350,7 +349,7 @@ impl Plan {
                     language: language(n),
                     tier: Tier::File,
                 },
-                // Weak or no evidence: the verdict of its scope.
+                // No strong evidence: the verdict of its scope.
                 None => scope(p, &folders, repo, &by_dir, repo_majority, votes),
             };
             decided.insert(p.clone(), verdict);
@@ -505,29 +504,29 @@ mod tests {
                 b"function list(folder)\nfiles = dir([folder '/*.m']);\nend\n".as_slice(),
                 StrongMatlab,
             ),
-            (b"url = [scheme '://' host];\n", Weak),
+            (b"url = [scheme '://' host];\n", None),
             // A modulo inside a C function: the header decides.
             (
                 b"int odd(Node *n) {\n  if (n->v % 2)\n    return 1;\n  return 0;\n}\n",
                 StrongObjc,
             ),
-            (b"delete results/*.mat\n", Weak),
-            (b"web https://example.com\n", Weak),
-            (b"# define the grid\n", Weak),
+            (b"delete results/*.mat\n", None),
+            (b"web https://example.com\n", None),
+            (b"# define the grid\n", None),
             (
                 b"function f() % https://example.com\n  y = 1;\nend\n",
                 StrongMatlab,
             ),
-            (b"x = load('d.mat'); % from https://example.org\n", Weak),
-            (FRAG, Weak),
-            (b"    + (extra * 2);\n", Weak),
-            (b"}\n", Weak),
+            (b"x = load('d.mat'); % from https://example.org\n", None),
+            (FRAG, None),
+            (b"    + (extra * 2);\n", None),
+            (b"}\n", None),
             (
                 b"__attribute__((unused)) int helper(void) { return 1; }\n",
                 StrongObjc,
             ),
             (b"int helper(void)\n{\n  return 1;\n}\n", StrongObjc),
-            (b"printf(\"%d\", x); // note\n", Weak),
+            (b"printf(\"%d\", x); // note\n", None),
             (
                 b"void log(int x) {\n  printf(\"%d\", x); // note\n}\n",
                 StrongObjc,
@@ -536,8 +535,23 @@ mod tests {
             (b"if x\n  y = 1;\nend\n", StrongMatlab),
             (b"%{\n#include \"mex.h\"\n%}\nx = 1;\n", StrongMatlab),
             (b"/*\n% inside\n*/\nx = 1;\n", StrongObjc),
-            (b"#define N 3\n", Weak),
-            (b"[self run];\n", Weak),
+            (b"#define N 3\n", None),
+            (b"[self run];\n", None),
+            // A comment opened mid-line suppresses what it holds.
+            (
+                b"int helper(void) { /*\nfunction example()\n*/\n  return 1;\n}\n",
+                StrongObjc,
+            ),
+            // A header whose output list is continued.
+            (
+                b"function [a, ...\n    b] = pair(x)\na = x; b = x;\nend\n",
+                StrongMatlab,
+            ),
+            (b"functionTable[i] = 0;\n", None),
+            // A string holding `/*` suppresses later lines, never earlier.
+            (b"% header\nfunction f()\ns = 'a/*b';\nend\n", StrongMatlab),
+            // A `%{` block holding an import: no Objective-C evidence.
+            (b"%{\n#import <x.h>\n%}\n", StrongMatlab),
             (b"", None),
         ] {
             assert_eq!(strength(text), want, "{:?}", String::from_utf8_lossy(text));
@@ -665,6 +679,11 @@ mod tests {
         assert_eq!(
             run(&[("data.mat", b""), ("odd.m", odd)]),
             [row("odd.m", OBJECTIVE_C, File)]
+        );
+        let commented: &[u8] = b"int helper(void) { /*\nfunction example()\n*/\n  return 1;\n}\n";
+        assert_eq!(
+            run(&[("data.mat", b""), ("h.m", commented)]),
+            [row("h.m", OBJECTIVE_C, File)]
         );
         for weak in [
             b"url = [scheme '://' host];\n".as_slice(),
