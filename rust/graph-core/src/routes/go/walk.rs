@@ -323,29 +323,69 @@ pub(super) fn resolve_package_with_budget(
                         {
                             let lhs_nodes = expr_list_children(left);
                             let rhs_nodes = expr_list_children(right);
+                            // Phase 1: evaluate all RHS expressions and outer checks
+                            // against the pre-declaration scope so multi-bindings like
+                            // `r, old := r.Group("/v2"), r` see the original `r`.
+                            let mut pending = Vec::new();
                             for (i, lhs) in lhs_nodes.into_iter().enumerate() {
                                 if lhs.ty() != b"identifier" {
                                     continue;
                                 }
                                 let name = node_text(src, lhs);
-                                if !is_short
+                                let taints_factory = !is_short
                                     && in_factory
                                     && returned_names.contains(name)
-                                    && scopes.targets_factory_router(name)
-                                {
+                                    && scopes.targets_factory_router(name);
+                                let targets_outer = !is_short && scopes.has_outer_binding(name);
+                                let binding = (!targets_outer).then(|| {
+                                    eval_local_rhs(
+                                        name,
+                                        rhs_nodes.get(i).copied(),
+                                        None,
+                                        decl.end(),
+                                        current_decl,
+                                        src,
+                                        pidx,
+                                        &pf.imports,
+                                        &current_fn,
+                                        in_factory && closure_depth == 0,
+                                        scopes.scopes.len() <= fn_body_depth,
+                                        &returned_names,
+                                        &wrapped_returned_names,
+                                        &scopes,
+                                        &mut facts,
+                                    )
+                                });
+                                pending.push((name, taints_factory, targets_outer, binding));
+                            }
+                            // Phase 2: apply factory taints, outer invalidations, and installs.
+                            for (name, taints_factory, targets_outer, binding) in pending {
+                                if taints_factory {
                                     if let Some(summary) = facts.factories.get_mut(&current_fn) {
                                         summary.tainted = true;
                                         summary.routes.clear();
                                         summary.child_mounts.clear();
                                     }
                                 }
-                                if !is_short && scopes.invalidate_outer(name) {
-                                    continue;
+                                if targets_outer {
+                                    scopes.invalidate_outer(name);
+                                } else if let Some(b) = binding {
+                                    install_local_binding(&mut scopes, b);
                                 }
-                                bind_local_rhs(
+                            }
+                        }
+                    }
+                    b"var_spec" => {
+                        let (names, values) = spec_names_and_values(decl, src);
+                        let declared_ty = decl.field(b"type").map(|t| node_text(src, t).trim());
+                        let pending: Vec<EvaluatedLocalBinding<'_>> = names
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, name)| {
+                                eval_local_rhs(
                                     name,
-                                    rhs_nodes.get(i).copied(),
-                                    None,
+                                    values.get(i).copied(),
+                                    declared_ty,
                                     decl.end(),
                                     current_decl,
                                     src,
@@ -356,33 +396,13 @@ pub(super) fn resolve_package_with_budget(
                                     scopes.scopes.len() <= fn_body_depth,
                                     &returned_names,
                                     &wrapped_returned_names,
-                                    &mut scopes,
+                                    &scopes,
                                     &mut facts,
-                                );
-                            }
-                        }
-                    }
-                    b"var_spec" => {
-                        let (names, values) = spec_names_and_values(decl, src);
-                        let declared_ty = decl.field(b"type").map(|t| node_text(src, t).trim());
-                        for (i, name) in names.into_iter().enumerate() {
-                            bind_local_rhs(
-                                name,
-                                values.get(i).copied(),
-                                declared_ty,
-                                decl.end(),
-                                current_decl,
-                                src,
-                                pidx,
-                                &pf.imports,
-                                &current_fn,
-                                in_factory && closure_depth == 0,
-                                scopes.scopes.len() <= fn_body_depth,
-                                &returned_names,
-                                &wrapped_returned_names,
-                                &mut scopes,
-                                &mut facts,
-                            );
+                                )
+                            })
+                            .collect();
+                        for b in pending {
+                            install_local_binding(&mut scopes, b);
                         }
                     }
                     b"const_spec" => {
@@ -515,6 +535,7 @@ pub(super) fn resolve_package_with_budget(
 
                     if matches!(n.ty(), b"function_declaration" | b"method_declaration") {
                         current_decl = Some(n);
+                        scopes.method_receiver = None;
                         if let Some(body) = n.field(b"body") {
                             skip_body_scopes.insert(body.start());
                         }
@@ -556,8 +577,6 @@ pub(super) fn resolve_package_with_budget(
                                     cur.var_types.insert(rname, rty.to_owned());
                                     scopes.method_receiver = Some((rname, rty));
                                 }
-                            } else {
-                                scopes.method_receiver = None;
                             }
                             bind_fn_signature_params(n, src, &current_fn, &mut scopes, &facts);
                         }
@@ -1071,10 +1090,19 @@ pub(super) fn resolve_package_with_budget(
     output
 }
 
-/// Bind a local variable or `var_spec` RHS inside Pass 3 (single source of truth
-/// for `:=`, `=`, and local `var`).
+struct EvaluatedLocalBinding<'a> {
+    name: &'a str,
+    new_client: bool,
+    new_var_type: Option<String>,
+    new_external_typed: bool,
+    new_factory_local: Option<(FnKey, usize)>,
+    new_router: Option<LocalRouter>,
+}
+
+/// Evaluate a local variable or `var_spec` RHS against the pre-declaration scope
+/// (single source of truth for `:=`, `=`, and local `var`).
 #[allow(clippy::too_many_arguments)]
-fn bind_local_rhs<'a>(
+fn eval_local_rhs<'a>(
     name: &'a str,
     rhs_node: Option<Node>,
     declared_ty: Option<&'a str>,
@@ -1088,9 +1116,9 @@ fn bind_local_rhs<'a>(
     at_fn_body_scope: bool,
     returned_names: &HashSet<&'a str>,
     wrapped_returned_names: &HashSet<&'a str>,
-    scopes: &mut ScopeStack<'a>,
+    scopes: &ScopeStack<'a>,
     facts: &mut PackageFacts<'a>,
-) {
+) -> EvaluatedLocalBinding<'a> {
     // Evaluate RHS against the pre-declaration scope so self-shadowing
     // declarations like `r := r.Group("/api")` still resolve the outer `r`.
     let mut new_client = false;
@@ -1331,29 +1359,40 @@ fn bind_local_rhs<'a>(
         Some(LocalRouter::Unknown)
     };
 
+    EvaluatedLocalBinding {
+        name,
+        new_client,
+        new_var_type,
+        new_external_typed,
+        new_factory_local,
+        new_router,
+    }
+}
+
+fn install_local_binding<'a>(scopes: &mut ScopeStack<'a>, b: EvaluatedLocalBinding<'a>) {
     let cur = scopes.cur();
-    cur.locals.insert(name);
-    cur.param_or_var_names.insert(name);
-    cur.consts.remove(name);
-    cur.routers.remove(name);
-    cur.clients.remove(name);
-    cur.external_typed_vars.remove(name);
-    cur.factory_locals.remove(name);
-    cur.var_types.remove(name);
-    if new_client {
-        cur.clients.insert(name);
+    cur.locals.insert(b.name);
+    cur.param_or_var_names.insert(b.name);
+    cur.consts.remove(b.name);
+    cur.routers.remove(b.name);
+    cur.clients.remove(b.name);
+    cur.external_typed_vars.remove(b.name);
+    cur.factory_locals.remove(b.name);
+    cur.var_types.remove(b.name);
+    if b.new_client {
+        cur.clients.insert(b.name);
     }
-    if let Some(ty) = new_var_type {
-        cur.var_types.insert(name, ty);
+    if let Some(ty) = b.new_var_type {
+        cur.var_types.insert(b.name, ty);
     }
-    if new_external_typed {
-        cur.external_typed_vars.insert(name);
+    if b.new_external_typed {
+        cur.external_typed_vars.insert(b.name);
     }
-    if let Some(fl) = new_factory_local {
-        cur.factory_locals.insert(name, fl);
+    if let Some(fl) = b.new_factory_local {
+        cur.factory_locals.insert(b.name, fl);
     }
-    if let Some(state) = new_router {
-        cur.routers.insert(name, state);
+    if let Some(state) = b.new_router {
+        cur.routers.insert(b.name, state);
     }
 }
 

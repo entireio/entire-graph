@@ -2804,4 +2804,88 @@ var _ = r.GET("/health", health)
 			}
 		}
 	})
+
+	t.Run("unnamed_receiver_method_clears_previous_receiver", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "server.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+type Server struct{}
+type Other struct{}
+
+func (s *Server) touch() {}
+func (o *Other) health(c *gin.Context) {}
+
+func (*Server) register(r *gin.Engine, s *Other) {
+	r.GET("/x", s.health)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "Other.health", "/x"); !ok {
+			t.Fatalf("unnamed receiver method retained stale receiver (routes: %v)", routeRelationKeys(snapshot))
+		}
+		foundCall := false
+		for _, rel := range snapshot.Relations {
+			if rel.Type == "CALLS" && hasEvidenceKind(rel, "go_route_handler_call") &&
+				strings.HasSuffix(lastSegment(rel.ToID), "health") {
+				foundCall = true
+				break
+			}
+		}
+		if !foundCall {
+			t.Fatalf("expected go_route_handler_call edge to Other.health")
+		}
+	})
+
+	t.Run("multi_binding_evaluates_rhs_before_install", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "routes.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func hOld(c *gin.Context) {}
+func hNew(c *gin.Context) {}
+func hVarOld(c *gin.Context) {}
+func hVarNew(c *gin.Context) {}
+
+func register(r *gin.Engine) {
+	{
+		r, old := r.Group("/v2"), r
+		r.GET("/new", hNew)
+		old.GET("/old", hOld)
+	}
+	{
+		var r, old = r.Group("/v3"), r
+		r.GET("/vnew", hVarNew)
+		old.GET("/vold", hVarOld)
+	}
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "hOld", "/old"); !ok {
+			t.Fatalf("multi short-var binding lost /old (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/v2/old") {
+			t.Fatalf("multi short-var binding polluted old with /v2 (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findHandlesRoute(snapshot, "hNew", "/v2/new"); !ok {
+			t.Fatalf("multi short-var binding lost /v2/new (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findHandlesRoute(snapshot, "hVarOld", "/vold"); !ok {
+			t.Fatalf("multi var_spec binding lost /vold (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/v3/vold") {
+			t.Fatalf("multi var_spec binding polluted old with /v3 (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findHandlesRoute(snapshot, "hVarNew", "/v3/vnew"); !ok {
+			t.Fatalf("multi var_spec binding lost /v3/vnew (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
 }

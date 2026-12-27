@@ -191,6 +191,19 @@ impl<'a> ScopeStack<'a> {
     }
     /// Invalidate an outer binding on `=` reassignment so exiting an inner block
     /// never resurrects a stale router or factory alias.
+    pub fn has_outer_binding(&self, name: &str) -> bool {
+        let len = self.scopes.len();
+        if len <= 1 || self.scopes[len - 1].locals.contains(name) {
+            return false;
+        }
+        (0..len - 1).rev().any(|idx| {
+            let s = &self.scopes[idx];
+            s.routers.contains_key(name)
+                || s.factory_locals.contains_key(name)
+                || s.locals.contains(name)
+        })
+    }
+
     pub fn invalidate_outer(&mut self, name: &'a str) -> bool {
         let len = self.scopes.len();
         if len <= 1 || self.scopes[len - 1].locals.contains(name) {
