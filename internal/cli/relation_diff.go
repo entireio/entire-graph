@@ -104,7 +104,7 @@ func parseRelationDiffFlags(args []string) (relationDiffFlags, error) {
 		if arg == "--worktree" {
 			return flags, errors.New("relation-diff compares the working tree when --head is not given; --worktree is not needed")
 		}
-		next, ok, err := flags.parseShared(args, index)
+		next, ok, err := flags.parseShared("relation-diff", args, index)
 		if err != nil {
 			return flags, err
 		}
@@ -160,7 +160,7 @@ func runRelationDiff(ctx context.Context, opts Options, args []string) error {
 func loadRevisionSnapshot(ctx context.Context, opts Options, repo string, flags graphLookupFlags, revision string) (sem.ProviderSnapshot, error) {
 	if revision == "" {
 		flags.Worktree = true
-		snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, withRepo(flags, repo))
+		snapshot, _, err := loadRepoLookupSnapshot(ctx, opts, repo, flags)
 		return snapshot, err
 	}
 	commit, err := gitutil.RevParse(ctx, repo, revision+"^{commit}")
@@ -169,7 +169,7 @@ func loadRevisionSnapshot(ctx context.Context, opts Options, repo string, flags 
 	}
 	if head, _, headErr := gitutil.HeadCommitAndTree(ctx, repo); headErr == nil && head == commit {
 		flags.Worktree = false
-		snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, withRepo(flags, repo))
+		snapshot, _, err := loadRepoLookupSnapshot(ctx, opts, repo, flags)
 		return snapshot, err
 	}
 	profile, err := parseProfile(flags.Profile)
@@ -182,11 +182,6 @@ func loadRevisionSnapshot(ctx context.Context, opts Options, repo string, flags 
 		IncludeFiles: flags.IncludeFile,
 		Profile:      profile,
 	})
-}
-
-func withRepo(flags graphLookupFlags, repo string) graphLookupFlags {
-	flags.Repo = repo
-	return flags
 }
 
 type relationDiffKey struct {

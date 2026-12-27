@@ -545,6 +545,86 @@ default is UTF-16LE. `snapshot-query` refuses such a file by name.
 Stream and record formats are specified in
 [snapshot format](snapshot-format.md).
 
+### Include local checkouts
+
+In a Git repository, Graph skips submodules and nested clones by default. Run
+`entire graph health --repo . --json` to see the paths and reasons. Both
+committed and worktree snapshots list disabled submodules in the header.
+A committed snapshot uses the parent tree for this list. A worktree snapshot
+uses the Git index, so staging a gitlink adds it to the list and staging its
+removal takes it off.
+
+Use either selection independently, or combine them. Repeat `--nested-repo`
+for each nested clone you want to include.
+
+```sh
+entire graph snapshot --repo . --submodules
+entire graph index --repo . --head --submodules --nested-repo components/lib
+entire graph impact --repo . --head --symbol load --submodules --nested-repo components/lib
+```
+
+- `--submodules` reads each initialized submodule at the exact commit recorded
+  by the parent's HEAD. A missing checkout or unavailable pin is reported in
+  [`checkouts`](snapshot-format.md#streaming-ndjson) and skipped. Graph never
+  initializes, updates or fetches a submodule. Linked worktrees can use
+  initialized modules in their private or shared Git directory.
+- `--nested-repo <path>` reads a named local checkout at its own committed
+  HEAD. Use a clean slash-separated path relative to the parent repository
+  root. Missing names, symlink traversal and overlaps with tracked paths,
+  submodules or other selected roots are errors. Worktree views also check
+  the parent index. Staging a file under a named root or staging the root
+  as a gitlink blocks that selection until the overlap is removed.
+
+In a plain directory with sibling clones, use a worktree view and name
+each clone you want to include.
+
+```sh
+entire graph snapshot --repo . --worktree --nested-repo consumer --nested-repo library
+```
+
+Graph reads ordinary workspace files and the named commits. The snapshot
+header lists unselected sibling clones as `nested_repository` entries with
+`"skipped": "disabled"` and no commit. Ignored clone roots stay out of the
+header even when a deeper directory contains its own `.graphignore`.
+The parent commit and tree stay empty. Without a selection, the filesystem
+walk still reads live files in these directories. A plain workspace has no
+parent Git configuration or submodule pins.
+
+Child reads always use those commits, including when the parent uses
+`--worktree`. For a `--head` answer, `W_HEAD_WORKTREE_DIFFERS` compares each
+child file with its selected commit. A clean submodule checked out at a
+different commit can still differ from the pin.
+
+The selection is one level deep. Child paths are prefixed with
+the checkout path, so references can resolve across the combined file list.
+The parent's ignore policy and the child's committed `.graphignore` apply.
+In a plain workspace, a rule in `parts/.graphignore` that excludes `first/`
+also excludes the files and commit of `--nested-repo parts/first`. An
+explicit `--include-file` entry for `parts/first/lib.ts` reopens only that
+file. The commit appears in the header only if a reopened file exists and
+the child's committed policy allows it.
+
+To make the selection local to this repository, run either or both commands
+at its root.
+
+```sh
+git config --local graph.submodules true
+git config --local --add graph.nestedRepo components/lib
+```
+
+Flags add to the local selection. Duplicate names count once. Git interprets
+`graph.submodules` as a boolean. An invalid value stops the command. To stop
+following submodules, set `graph.submodules` to `false`. To clear the named
+list, run `git config --local --unset-all graph.nestedRepo`. Global config,
+included config files and checked-in manifests cannot opt you in.
+
+Use the same selection for `index`, `health`, `snapshot`, `symbols`, `edges`,
+`query`, `def`, `neighbors`, `impact`, `explain`, `file`, `path`, `entry-points`,
+`cycles`, `store` and `context`. Cache entries distinguish the paths and
+commits used.
+Ancestor context requires matching child selections and commits. Revision
+comparisons ignore local checkout settings on both sides.
+
 ## Diagnostics
 
 | Command | What it does |

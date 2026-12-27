@@ -84,7 +84,7 @@ func parsePathFlags(args []string) (pathFlags, error) {
 			// A path is one chain; there is no list to limit.
 			return flags, errors.New("path does not take --limit; bound the search with --max-depth")
 		}
-		next, ok, err := flags.parseShared(args, index)
+		next, ok, err := flags.parseShared("path", args, index)
 		if err != nil {
 			return flags, err
 		}
@@ -140,7 +140,12 @@ func runPath(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
+	// The line reader below must use the same child commits as the graph.
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
+	if err != nil {
+		return err
+	}
+	snapshot, _, err := loadRepoLookupSnapshot(ctx, opts, repo, flags.graphLookupFlags)
 	if err != nil {
 		return err
 	}

@@ -19,6 +19,7 @@ import (
 // its latency is bounded by indexed reads, and a missing store is a clean
 // machine-readable degradation signal rather than a multi-second surprise.
 type contextFlags struct {
+	checkoutFlags
 	IgnoreFiles    storeStringList
 	IncludeFiles   storeStringList
 	Repo           string
@@ -36,6 +37,7 @@ func parseContextFlags(args []string) (contextFlags, error) {
 	flags := contextFlags{}
 	set := flag.NewFlagSet("context", flag.ContinueOnError)
 	set.SetOutput(io.Discard)
+	flags.register(set)
 	set.Var(&flags.IgnoreFiles, "ignore-file", "extra ignore file")
 	set.Var(&flags.IncludeFiles, "include-file", "extra include file")
 	set.StringVar(&flags.Repo, "repo", "", "repository path (default: current repo)")
@@ -106,7 +108,7 @@ func runContext(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return err
 	}
