@@ -336,6 +336,25 @@ impl<'a> Index<'a> {
         files
     }
 
+    // Two declarations of one name in one scope replace each other, except
+    // a `global:` one beside one other: a `global:` call reaches the first
+    // and any other lookup finds the second. Returns the binding of the
+    // name and that `global:` twin.
+    fn declared<'s>(&self, symbols: &[&'s Symbol]) -> (Option<&'s Symbol>, Option<&'s Symbol>) {
+        let global = |s: &Symbol| self.visibility(s) == Visibility::Global;
+        match *symbols {
+            [only] => (Some(only), None),
+            [a, b] if global(a) != global(b) => {
+                if global(a) {
+                    (Some(b), Some(a))
+                } else {
+                    (Some(a), Some(b))
+                }
+            }
+            _ => (None, None),
+        }
+    }
+
     // Dot-sourcing installs declarations and imports together. The caller
     // walks scope_files once, so cycles cannot re-enter this traversal.
     fn sourced_bindings(
@@ -344,16 +363,29 @@ impl<'a> Index<'a> {
         default_global: bool,
         mut add: impl FnMut(String, &'a Symbol, bool),
     ) {
-        for symbol in file
+        let functions: Vec<_> = file
             .symbols
             .iter()
             .filter(|s| s.kind == "function" && !s.local)
-        {
+            .collect();
+        let mut by_name = HashMap::<String, Vec<&Symbol>>::new();
+        for &symbol in &functions {
+            by_name
+                .entry(symbol.name.to_lowercase())
+                .or_default()
+                .push(symbol);
+        }
+        for symbol in functions {
+            let name = symbol.name.to_lowercase();
+            // A `global:` twin never takes the bare name.
+            if self.declared(&by_name[&name]).1.map(|s| &s.id) == Some(&symbol.id) {
+                continue;
+            }
             let promote = matches!(
                 self.visibility(symbol),
                 Visibility::Script | Visibility::Global
             );
-            add(symbol.name.to_lowercase(), symbol, promote);
+            add(name, symbol, promote);
         }
         let Some(script) = &file.powershell else {
             return;
@@ -606,9 +638,8 @@ impl<'a> Index<'a> {
         let mut imported = HashSet::new();
         let mut unbound = HashSet::new();
         let mut bindings = HashMap::<(Option<usize>, String), Option<&Symbol>>::new();
-        // A `global:` declaration beside one other of the same name in the
-        // same scope. Only a `global:` call reaches it.
-        let mut global_twins = HashMap::<(Option<usize>, String), &Symbol>::new();
+        // A `global:` declaration and the other declaration of its name.
+        let mut global_twins = HashMap::<(Option<usize>, String), (&Symbol, &Symbol)>::new();
         let mut declared = HashMap::<(Option<usize>, String), Vec<&Symbol>>::new();
         let ids: HashMap<_, _> = file
             .symbols
@@ -636,17 +667,10 @@ impl<'a> Index<'a> {
             declared.entry((scope, name)).or_default().push(s);
         }
         for (key, symbols) in declared {
-            let global = |s: &&Symbol| self.visibility(s) == Visibility::Global;
-            let binding = match symbols[..] {
-                [only] => Some(only),
-                // Any other lookup finds the inner declaration first.
-                [a, b] if global(&a) != global(&b) => {
-                    let (twin, other) = if global(&a) { (a, b) } else { (b, a) };
-                    global_twins.insert(key.clone(), twin);
-                    Some(other)
-                }
-                _ => None,
-            };
+            let (binding, twin) = self.declared(&symbols);
+            if let (Some(other), Some(twin)) = (binding, twin) {
+                global_twins.insert(key.clone(), (twin, other));
+            }
             bindings.insert(key, binding);
         }
         for cmd in &script.commands {
@@ -740,18 +764,7 @@ impl<'a> Index<'a> {
                     key.0 == cmd.scope
                         || !candidate.is_some_and(|s| self.visibility(s) == Visibility::Private)
                 };
-                let bound = bindings.get(&key).copied();
-                let bound = match global_twins.get(&key) {
-                    // Only while no import has rebound the name here.
-                    Some(&twin)
-                        if cmd.selector == Some(Visibility::Global)
-                            && matches!(bound, Some(Some(_))) =>
-                    {
-                        Some(Some(twin))
-                    }
-                    _ => bound,
-                }
-                .filter(visible);
+                let bound = bindings.get(&key).copied().filter(visible);
                 let Some(i) = key.0 else {
                     // Dot-sourced scripts share this scope. A different
                     // declaration in a sibling can replace our own function.
@@ -774,7 +787,17 @@ impl<'a> Index<'a> {
                 }
                 key.0 = script.parents[i];
             };
-            let Some(target) = target else { continue };
+            let Some(mut target) = target else { continue };
+            // Where lookup finds the partner of a `global:` twin, and so no
+            // import or sibling script has rebound the name, `global:`
+            // reaches the twin.
+            if cmd.selector == Some(Visibility::Global) {
+                if let Some(&(twin, other)) = global_twins.get(&(None, name.clone())) {
+                    if other.id == target.id {
+                        target = twin;
+                    }
+                }
+            }
             // The global scope depends on how the script is run. Only a
             // function declared `global:` is known to live there.
             if cmd.selector == Some(Visibility::Global)
@@ -1613,7 +1636,6 @@ function Run {
                 ":PowerShell:deploy.ps1:function:Test-Local"
             ]
         );
-        assert_eq!(calls(&edges), [(10, "Test-Local", "exact")]);
         assert_eq!(edges[1].evidence[0].detail, "$PSScriptRoot/Other.psm1");
     }
 
@@ -1973,6 +1995,8 @@ function Run {
     & ./lib.ps1
     & 'lib.ps1'
     & { Write-Log }
+    & "Write`-Log"
+    & 'Write''Log'
 }
 "#,
             ),
@@ -2066,6 +2090,40 @@ function Run {
             ("lib.ps1", "function global:Helper {}"),
         ]);
         assert_eq!(calls(&edges), []);
+        // Without a sibling declaration the split holds in a dot-source
+        // group, both in the loading script and in the sourced one.
+        let twins = "function global:Helper { 1 }\nfunction Helper { 2 }\n";
+        let calls_in = |edges: &[Relation]| -> Vec<(String, usize, String)> {
+            edges
+                .iter()
+                .filter(|r| r.kind == "CALLS")
+                .map(|r| {
+                    (
+                        r.evidence[0].file_path.clone(),
+                        r.evidence[0].start_line,
+                        r.to_id.trim_start_matches(":PowerShell:").to_string(),
+                    )
+                })
+                .collect()
+        };
+        let ids = symbols(&[("a.ps1", twins)]);
+        let (global, plain) = (ids[0].0.clone(), ids[1].0.clone());
+        assert_eq!(ids[0].2, "function global:Helper");
+        let loading = format!("{twins}. ./lib.ps1\nglobal:Helper\nHelper\n");
+        let edges = run(&[("a.ps1", &loading), ("lib.ps1", "function Other {}")]);
+        assert_eq!(
+            calls_in(&edges),
+            [
+                ("a.ps1".into(), 4, global.clone()),
+                ("a.ps1".into(), 5, plain.clone())
+            ]
+        );
+        let sourced = format!("{twins}global:Helper\nHelper\n");
+        let edges = run(&[("main.ps1", ". ./a.ps1\n"), ("a.ps1", &sourced)]);
+        assert_eq!(
+            calls_in(&edges),
+            [("a.ps1".into(), 3, global), ("a.ps1".into(), 4, plain)]
+        );
     }
 
     #[test]

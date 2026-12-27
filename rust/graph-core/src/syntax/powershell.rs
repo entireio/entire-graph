@@ -210,8 +210,8 @@ fn using_directives(statements: &[Node], src: &[u8], script: &mut Script) -> usi
 }
 
 // The command name behind `&` or `.`, as written without quotes: a bare
-// name, or a string with no variable and no subexpression. A name with a
-// directory separator or a script extension is a path, not a command.
+// name, or a string with no variable, subexpression or escape. A name with
+// a directory separator or a script extension is a path, not a command.
 fn operand_name<'s>(expr: Node, src: &'s [u8]) -> Option<&'s str> {
     if expr.has_error() {
         return None;
@@ -246,6 +246,10 @@ fn operand_name<'s>(expr: Node, src: &'s [u8]) -> Option<&'s str> {
         }
         _ => return None,
     };
+    // An escape or a doubled quote spells a name other than its text.
+    if name.contains(['`', '\'', '"']) {
+        return None;
+    }
     let lower = name.to_ascii_lowercase();
     (!name.is_empty()
         && !name.contains(['/', '\\'])
