@@ -71,6 +71,12 @@ pub(in crate::syntax) type Exports = BTreeMap<String, usize>;
 // set stays ambiguous through copies and cannot be used as a call target.
 const MAX_RECEIVERS: usize = 64;
 
+// Count joins in one test thread to check computed reads without timing them.
+#[cfg(test)]
+thread_local! {
+    static INCLUSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 enum Value {
     Table(usize),
@@ -91,6 +97,8 @@ impl Value {
     // shared set when no identities change, including a copy into a fresh
     // binding. Even one possible receiver is not a definite assignment.
     fn include(&mut self, value: Option<&Self>) -> bool {
+        #[cfg(test)]
+        INCLUSIONS.with(|count| count.set(count.get() + 1));
         let Some(value) = value else { return false };
         if matches!(self, Self::TooMany) {
             return false;
@@ -148,10 +156,52 @@ struct Table {
     // separately so a later write through one can still invalidate a target.
     possible: HashMap<Vec<u8>, Value>,
     computed: Value,
+    // Count distinct receivers across definite and possible fields. A
+    // computed read must not visit every function or repeated alias.
+    child_refs: BTreeMap<usize, usize>,
+    oversized_fields: usize,
     returned: bool,
 }
 
 impl Table {
+    fn index_field(&mut self, value: &Value) {
+        for &id in value.tables() {
+            *self.child_refs.entry(id).or_default() += 1;
+        }
+        self.oversized_fields += usize::from(matches!(value, Value::TooMany));
+    }
+
+    fn take_field(&mut self, key: &[u8]) -> Option<Value> {
+        // A field belongs to exactly one of these maps. Moving it between
+        // them on a computed write leaves its receiver counts unchanged.
+        let value = self
+            .members
+            .remove(key)
+            .or_else(|| self.possible.remove(key))?;
+        for id in value.tables() {
+            if let Some(count) = self.child_refs.get_mut(id) {
+                *count -= 1;
+                if *count == 0 {
+                    self.child_refs.remove(id);
+                }
+            }
+        }
+        self.oversized_fields -= usize::from(matches!(value, Value::TooMany));
+        Some(value)
+    }
+
+    fn children(&self) -> Value {
+        if self.oversized_fields != 0 || self.child_refs.len() > MAX_RECEIVERS {
+            return Value::TooMany;
+        }
+        if self.child_refs.is_empty() {
+            return self.computed.clone();
+        }
+        let mut value = Value::Possible(self.child_refs.keys().copied().collect());
+        value.include(Some(&self.computed));
+        value
+    }
+
     fn get(&self, key: &[u8]) -> Value {
         if let Some(value) = self.members.get(key) {
             return value.clone();
@@ -163,11 +213,12 @@ impl Table {
 
     fn invalidate(&mut self, key: Option<&[u8]>, incoming: &Value) -> bool {
         if let Some(key) = key {
-            let old = self.members.remove(key);
-            let mut possible = self.possible.remove(key).unwrap_or_default();
+            let old = self.take_field(key);
+            let mut possible = Value::Unknown;
             possible.include(old.as_ref());
             let grew = possible.include(Some(incoming));
             if !matches!(possible, Value::Unknown) {
+                self.index_field(&possible);
                 self.possible.insert(key.to_vec(), possible);
             }
             grew
@@ -194,6 +245,9 @@ struct Bindings<'a, 'd> {
     // Each loop accumulates entry receivers from a finite set of known
     // tables. Keep inner loops' inputs across visits to their outer loop.
     loop_inputs: HashMap<usize, HashMap<&'a [u8], Value>>,
+    // Revisit a conditional constructor with the same identity. A new
+    // identity per iteration would prevent the receiver sets converging.
+    conditional_tables: HashMap<usize, usize>,
     // Built only on the first write through an oversized set. Each field
     // is indexed once per definition, never copied into individual aliases.
     by_member: Option<HashMap<Vec<u8>, Vec<usize>>>,
@@ -384,6 +438,18 @@ impl<'a> Bindings<'a, '_> {
         index
     }
 
+    fn literal_table(&mut self, expr: Node, row: Option<usize>) -> usize {
+        if !self.conditional() {
+            return self.table(row);
+        }
+        if let Some(&id) = self.conditional_tables.get(&expr.start()) {
+            return id;
+        }
+        let id = self.table(None);
+        self.conditional_tables.insert(expr.start(), id);
+        id
+    }
+
     // An otherwise unbound qualified declaration can define a global
     // module. A shadow or a write to an unknown value cannot revive it.
     fn receiver(&mut self, name: &'a [u8]) -> Value {
@@ -416,14 +482,14 @@ impl<'a> Bindings<'a, '_> {
 
     fn insert_member(&mut self, parent: usize, key: &[u8], value: Value) {
         let table = &mut self.tables[parent];
-        table.possible.remove(key);
+        table.take_field(key);
         if matches!(value, Value::Unknown) && matches!(table.computed, Value::Unknown) {
-            table.members.remove(key);
             return;
         }
         if let Some(index) = &mut self.by_member {
             index.entry(key.to_vec()).or_default().push(parent);
         }
+        table.index_field(&value);
         table.members.insert(key.to_vec(), value);
     }
 
@@ -444,13 +510,10 @@ impl<'a> Bindings<'a, '_> {
                 if let Some(key) = key {
                     children.include(Some(&table.get(key)));
                 } else {
-                    children.include(Some(&table.computed));
-                    for child in table.members.values().chain(table.possible.values()) {
-                        children.include(Some(child));
-                        if matches!(children, Value::TooMany) {
-                            return Value::TooMany;
-                        }
-                    }
+                    children.include(Some(&table.children()));
+                }
+                if matches!(children, Value::TooMany) {
+                    return Value::TooMany;
                 }
             }
             value = children;
@@ -632,40 +695,38 @@ impl<'a> Bindings<'a, '_> {
                     continue; // Positional fields have integer keys.
                 };
                 let key = match &children[..eq] {
-                    [id] => identifier(*id, src),
+                    [id] => {
+                        let Some(key) = identifier(*id, src) else {
+                            continue;
+                        };
+                        Some(key)
+                    }
                     [left, expr @ .., right]
                         if left.ty() == b"field_left_bracket"
                             && right.ty() == b"field_right_bracket" =>
                     {
                         match bracket_key(expr, src) {
                             BracketKey::Member(key) => Some(key),
-                            BracketKey::Computed => {
-                                let rhs = self.binding(&children[eq + 1..], src);
-                                computed.get_or_insert(Value::Unknown).include(rhs.as_ref());
-                                None
-                            }
-                            BracketKey::NonMember => None,
+                            BracketKey::Computed => None,
+                            BracketKey::NonMember => continue,
                         }
                     }
-                    _ => None,
+                    _ => continue,
+                };
+                let rhs = &children[eq + 1..];
+                let value = if let Some(literal) = self.constructor(rhs, src) {
+                    let child = self.literal_table(literal, None);
+                    pending.push((literal, child));
+                    Value::Table(child)
+                } else if let Some(key) = key.filter(|_| table == root && !self.conditional()) {
+                    self.field(table, name, key, rhs, src)
+                } else {
+                    self.binding(rhs, src).unwrap_or(Value::Unknown)
                 };
                 if let Some(key) = key {
-                    let rhs = &children[eq + 1..];
-                    let value = if let Some(literal) =
-                        single(rhs).filter(|n| n.ty() == b"tableconstructor")
-                    {
-                        if self.conditional() {
-                            continue;
-                        }
-                        let child = self.table(None);
-                        pending.push((literal, child));
-                        Value::Table(child)
-                    } else if table == root {
-                        self.field(table, name, key, rhs, src)
-                    } else {
-                        self.binding(rhs, src).unwrap_or(Value::Unknown)
-                    };
                     writes.push((table, Some(key), value));
+                } else {
+                    computed.get_or_insert(Value::Unknown).include(Some(&value));
                 }
             }
             // Constructor assignments have no guaranteed order. Keep declarations
@@ -678,7 +739,11 @@ impl<'a> Bindings<'a, '_> {
 
     fn initialize(&mut self, writes: Vec<(usize, Option<&[u8]>, Value)>) {
         for (table, key, value) in writes {
-            if let Some(key) = key {
+            if self.conditional() && !self.revisiting() {
+                // The first initialization cannot affect an earlier read.
+                // An escaping receiver will itself trigger a loop revisit.
+                self.tables[table].invalidate(key, &value);
+            } else if let Some(key) = key {
                 self.member(table, key, value);
             } else {
                 self.invalidate(table, None, &value);
@@ -755,17 +820,14 @@ impl<'a> Bindings<'a, '_> {
         src: &'a [u8],
         fields: &mut Vec<(usize, Option<&'a [u8]>, Value)>,
     ) -> Value {
-        let (Value::Table(table), Some(key)) = (&target.parent, target.key) else {
-            return self.binding(rhs, src).unwrap_or(Value::Unknown);
-        };
-        if let Some(literal) = single(rhs).filter(|n| n.ty() == b"tableconstructor") {
-            if self.conditional() {
-                return Value::Unknown;
-            }
-            let child = self.table(None);
+        if let Some(literal) = self.constructor(rhs, src) {
+            let child = self.literal_table(literal, None);
             self.fields(literal, src, child, None, fields);
-            Value::Table(child)
-        } else if let Some(name) = target.direct_name {
+            return Value::Table(child);
+        }
+        if let (Value::Table(table), Some(key), Some(name)) =
+            (&target.parent, target.key, target.direct_name)
+        {
             self.field(*table, Some(name), key, rhs, src)
         } else {
             self.binding(rhs, src).unwrap_or(Value::Unknown)
@@ -869,7 +931,7 @@ impl<'a> Bindings<'a, '_> {
                     writes.push((name, binding));
                     continue;
                 }
-                let binding = match single(rhs).filter(|_| !self.conditional()) {
+                let binding = match single(rhs) {
                     Some(expr) if expr.ty() == b"tableconstructor" => {
                         let row = if file_local {
                             self.out.as_mut().map(|out| {
@@ -878,11 +940,17 @@ impl<'a> Bindings<'a, '_> {
                         } else {
                             pending
                         };
-                        let table = self.table(row);
+                        let table = self.literal_table(expr, row);
                         self.fields(expr, src, table, Some(name), &mut fields);
-                        Value::Table(table)
+                        if self.conditional() {
+                            Value::Possible(Rc::from([table]))
+                        } else {
+                            Value::Table(table)
+                        }
                     }
-                    Some(expr) if expr.ty() == b"function_call" => Value::Table(self.table(None)),
+                    Some(expr) if expr.ty() == b"function_call" && !self.conditional() => {
+                        Value::Table(self.table(None))
+                    }
                     // Copy the value at assignment time, including a function's
                     // declaration identity or the selected child table.
                     _ => match self.binding(rhs, src) {
@@ -970,6 +1038,14 @@ impl<'a> Bindings<'a, '_> {
                 self.invalidate(table, Some(leaf), &Value::Unknown);
             }
         }
+    }
+
+    fn constructor(&self, rhs: &[Node], src: &[u8]) -> Option<Node> {
+        let expr = single(rhs)?;
+        if expr.ty() == b"tableconstructor" {
+            return Some(expr);
+        }
+        single(&self.table_argument(expr, src)?).filter(|n| n.ty() == b"tableconstructor")
     }
 
     // The unshadowed builtin returns its first argument. Other calls
@@ -1224,6 +1300,53 @@ pub(in crate::syntax) fn modules(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lua_computed_reads_only_join_distinct_table_receivers() {
+        let mut bindings = Bindings::default();
+        let root = bindings.table(None);
+        let child = bindings.table(None);
+        for i in 0..128 {
+            bindings.insert_member(root, format!("f{i}").as_bytes(), Value::Function(i));
+            bindings.insert_member(root, format!("a{i}").as_bytes(), Value::Table(child));
+        }
+        INCLUSIONS.with(|count| count.set(0));
+        for _ in 0..16 {
+            let value = bindings.select(Value::Table(root), &[None]);
+            assert!(matches!(value, Value::Possible(_)));
+            assert_eq!(value.tables(), &[child]);
+        }
+        let visits = INCLUSIONS.with(|count| count.get());
+        assert!(visits <= 32, "{visits} joins for 16 computed reads");
+        assert_eq!(bindings.tables[root].child_refs.len(), 1);
+        bindings.invalidate(root, None, &Value::Unknown);
+        for i in 0..128 {
+            assert_eq!(bindings.tables[root].children().tables(), &[child]);
+            bindings.insert_member(root, format!("a{i}").as_bytes(), Value::Unknown);
+        }
+        assert!(matches!(bindings.tables[root].children(), Value::Unknown));
+    }
+
+    #[test]
+    fn lua_computed_receivers_recover_after_oversized_fields_are_replaced() {
+        let mut bindings = Bindings::default();
+        let root = bindings.table(None);
+        for i in 0..=MAX_RECEIVERS {
+            let child = bindings.table(None);
+            bindings.insert_member(root, format!("a{i}").as_bytes(), Value::Table(child));
+            bindings.invalidate(root, Some(b"choice"), &Value::Table(child));
+        }
+        assert!(matches!(bindings.tables[root].children(), Value::TooMany));
+        bindings.insert_member(root, b"a0", Value::Unknown);
+        assert!(matches!(bindings.tables[root].children(), Value::TooMany));
+        bindings.insert_member(root, b"choice", Value::Function(1));
+        assert_eq!(
+            bindings.tables[root].children().tables().len(),
+            MAX_RECEIVERS
+        );
+        bindings.invalidate(root, None, &Value::Table(1));
+        assert!(matches!(bindings.tables[root].children(), Value::TooMany));
+    }
 
     #[test]
     fn lua_alias_joins_share_unchanged_sets_and_bound_growth() {

@@ -257,6 +257,46 @@ fn lua_alias_declarations_keep_the_table_owner_and_member_spelling() {
 }
 
 #[test]
+fn lua_alias_members_can_sort_before_their_table() {
+    for (path, ty) in [("lib.lua", ""), ("lib.luau", ": any")] {
+        let source = format!(
+            "local z{ty} = {{}}; local a{ty} = z; function a.ping() end; \
+             local function helper() end; a['read'] = function() end; return z"
+        );
+        let mut inv = inventory(&[("Lua", path, &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        assert_eq!(
+            symbols(&inv, path),
+            [
+                "function a.ping",
+                "function a.read",
+                "function helper",
+                "module z"
+            ]
+        );
+        let rows = &inv.files[0].symbols;
+        assert!(rows[2].container_id.is_empty());
+        let mut contains = Vec::new();
+        crate::symbols::structural(&mut inv, &mut |r| {
+            if r.kind == "CONTAINS" {
+                contains.push((r.from_id, r.to_id));
+            }
+        });
+        let rows = &inv.files[0].symbols;
+        for member in &rows[..2] {
+            assert_eq!(member.container_id, rows[3].id, "{source}");
+        }
+        assert_eq!(
+            contains,
+            [
+                (rows[3].id.clone(), rows[0].id.clone()),
+                (rows[3].id.clone(), rows[1].id.clone())
+            ]
+        );
+    }
+}
+
+#[test]
 fn lua_returned_alias_promotes_only_the_original_table() {
     for (path, alias) in [
         ("lib.lua", "local exported = M"),

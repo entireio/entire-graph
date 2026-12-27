@@ -3108,6 +3108,84 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_conditional_constructors_keep_possible_table_aliases() {
+        for ty in ["", ": any"] {
+            for (body, changed) in [
+                (
+                    "if flag then local h = {api = M}; h.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "if flag then local h = {api = M}; h.api.other = nil end",
+                    false,
+                ),
+                (
+                    "if flag then local h = {api = {}}; h.api.ping = nil end",
+                    false,
+                ),
+                (
+                    "if flag then local h = {slot = {api = M}}; h.slot.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "if flag then local h = {['api'] = M}; h[key].ping = nil end",
+                    true,
+                ),
+                (
+                    "if flag then local h = {[key] = M}; h.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "if flag then local h = {[key] = {api = M}}; h.slot.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "local h = {}; if flag then h[key] = {api = M} end; h.slot.api.ping = nil",
+                    true,
+                ),
+                (
+                    "local h = {}; if flag then h.slot = setmetatable({api=M}, mt) end; h.slot.api.ping = nil",
+                    true,
+                ),
+                (
+                    "if flag then local h = {slot=setmetatable({api=M}, mt)}; h.slot.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "local setmetatable = unknown; if flag then local h = {slot=setmetatable({api=M}, mt)}; h.slot.api.ping = nil end",
+                    false,
+                ),
+                (
+                    "local h = {}; if flag then h = {api = M} end; h.api.ping = nil",
+                    true,
+                ),
+                (
+                    "local h = {}; if flag then h.slot = {api = M} end; h.slot.api.ping = nil",
+                    true,
+                ),
+                (
+                    "while flag do local h = {api = M}; h.api.ping = nil end",
+                    true,
+                ),
+                (
+                    "local h = {}; while flag do h.api.ping = nil; h = {api = M} end",
+                    true,
+                ),
+                (
+                    "if flag then local M = {}; local h = {api = M}; h.api.ping = nil end",
+                    false,
+                ),
+            ] {
+                let source = format!(
+                    "local M{ty} = {{ping = function() end, keep = function() end}}; {body}; return M"
+                );
+                assert_lua_require("ping", &[(&source, (!changed).then_some("M.ping"))]);
+                assert_lua_require("keep", &[(&source, Some("M.keep"))]);
+            }
+        }
+    }
+
+    #[test]
     fn lua_shared_table_fields_bound_expansion_and_keep_unrelated_calls() {
         for ty in ["", ": any"] {
             let mut source = format!("local M{ty} = {{}}; function M.ping() end; M.self = M; ");

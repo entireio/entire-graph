@@ -245,7 +245,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             (owner, name)
         } else {
             let owner = match (e.lua_owner, parent(&e.name)) {
-                (Some(at), _) => lua_tables.get(&at).copied(),
+                // A same-line alias can sort before its table. Wait until
+                // every table has an ID before resolving explicit owners.
+                (Some(_), _) => None,
                 (_, Some(p)) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
                 // A MATLAB property accessor `Class.get.Name` is a method of
                 // `Class`, also beside a method named `get`.
@@ -337,7 +339,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         });
     }
     if file.language == "Lua" {
-        lua_function_containers(&mut out, &mut containers);
+        lua_function_containers(&entities, &mut out, &lua_tables, &mut containers);
     }
     if file.language == "OCaml" {
         // Keep local lets in the signature counts and ordinals above so
@@ -350,7 +352,12 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
 
 // Walk just the function spans in source order. Preserve symbol order,
 // duplicate ordinals and explicit table ownership.
-fn lua_function_containers(symbols: &mut [Symbol], containers: &mut HashMap<usize, SharedText>) {
+fn lua_function_containers(
+    entities: &[Entity],
+    symbols: &mut [Symbol],
+    tables: &HashMap<usize, usize>,
+    containers: &mut HashMap<usize, SharedText>,
+) {
     let mut functions: Vec<_> = (0..symbols.len())
         .filter(|&i| symbols[i].kind == "function")
         .collect();
@@ -363,13 +370,20 @@ fn lua_function_containers(symbols: &mut [Symbol], containers: &mut HashMap<usiz
         }) {
             open.pop();
         }
-        if let Some(&j) = open.last() {
-            if parent(&symbols[i].qualified_name).is_none() && symbols[i].container_id.is_empty() {
-                symbols[i].container_id = containers
-                    .entry(j)
-                    .or_insert_with(|| symbols[j].id.as_str().into())
-                    .clone();
+        let owner = match entities[i].lua_owner {
+            Some(at) => tables.get(&at),
+            None if parent(&symbols[i].qualified_name).is_none()
+                && symbols[i].container_id.is_empty() =>
+            {
+                open.last()
             }
+            None => None,
+        };
+        if let Some(&j) = owner {
+            symbols[i].container_id = containers
+                .entry(j)
+                .or_insert_with(|| symbols[j].id.as_str().into())
+                .clone();
         }
         open.push(i);
     }
