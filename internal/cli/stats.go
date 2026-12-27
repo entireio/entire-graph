@@ -26,8 +26,7 @@ import (
 
 // stats answers the question users actually ask about a code graph: "did this save me
 // anything?". It is a local, read-only report over the coding-agent session transcripts that
-// already exist on disk (Claude Code writes one JSONL file per session under
-// ~/.claude/projects/<path-slug>/, or $CLAUDE_CONFIG_DIR/projects/ when that is set). Nothing is
+// already exist on disk for Claude Code, Codex and Cursor. Nothing is
 // uploaded; the only thing written is a per-file memo under the cache directory, which --no-cache
 // turns off.
 //
@@ -174,6 +173,30 @@ func maxStatsTokens(a, b statsTokens) statsTokens {
 	}
 }
 
+func (t *statsTokens) add(other statsTokens) {
+	t.Input += other.Input
+	t.CacheWrite += other.CacheWrite
+	t.CacheRead += other.CacheRead
+	t.Output += other.Output
+	t.Total += other.Total
+}
+
+const (
+	hostClaude = "claude"
+	hostCodex  = "codex"
+	hostCursor = "cursor"
+)
+
+// Host counts use the same filtered, de-duplicated sessions as the report.
+type statsHostCounts struct {
+	Sessions                 int         `json:"sessions"`
+	GraphCalls               int         `json:"graph_calls"`
+	ExplorationCalls         int         `json:"exploration_calls"`
+	GraphReturnedBytes       int64       `json:"graph_returned_bytes"`
+	ExplorationReturnedBytes int64       `json:"exploration_returned_bytes"`
+	SessionTokens            statsTokens `json:"session_tokens"`
+}
+
 // statsResponse is a machine contract: fields are only ever ADDED, never removed or renamed.
 // The status line reads modeled_balance_est_tokens, gross_covered_est_tokens and comparison
 // availability.
@@ -183,6 +206,7 @@ type statsResponse struct {
 	RepoRoot                  string       `json:"repo_root"`
 	SessionsDir               string       `json:"sessions_dir"`
 	CodexSessionsDir          string       `json:"codex_sessions_dir,omitempty"`
+	CursorSessionsDir         string       `json:"cursor_sessions_dir,omitempty"`
 	OversizedCodexTranscripts int          `json:"oversized_codex_transcripts_skipped"`
 	UnconfirmedBatches        int          `json:"unconfirmed_batches"`
 	IncompleteCalls           int          `json:"incomplete_calls"`
@@ -296,6 +320,8 @@ type statsResponse struct {
 	// result. It is a gross figure: it assumes nothing about what the agent would have read.
 	GrossCoveredBytes     int64 `json:"gross_covered_bytes"`
 	GrossCoveredEstTokens int64 `json:"gross_covered_est_tokens"` // bytes / 4
+
+	ByHost map[string]*statsHostCounts `json:"by_host"`
 }
 
 func runStats(ctx context.Context, opts Options, args []string) error {
@@ -363,6 +389,7 @@ func runStats(ctx context.Context, opts Options, args []string) error {
 		// non-nil so JSON never emits null for the tables
 		GraphByVerb:       []statsCount{},
 		ExplorationByKind: []statsCount{},
+		ByHost:            map[string]*statsHostCounts{},
 	}
 
 	// ONE clock reading drives both halves of the window, so the mtime prune and the
@@ -520,8 +547,13 @@ func sessionSlugCandidates(repo string) []string {
 // --- transcript model -------------------------------------------------------------------
 
 type transcriptRecord struct {
-	Type      string `json:"type"`
-	Timestamp string `json:"timestamp"`
+	Type        string          `json:"type"`
+	Role        string          `json:"role"`
+	Subtype     string          `json:"subtype"`
+	CallID      string          `json:"call_id"`
+	ToolCall    json.RawMessage `json:"tool_call"`
+	TimestampMS int64           `json:"timestamp_ms"`
+	Timestamp   string          `json:"timestamp"`
 	// Cwd is the directory the agent ran the record's tool calls in.
 	Cwd     string `json:"cwd"`
 	Message struct {
@@ -597,6 +629,7 @@ type summaryUsage struct {
 // 215 tool_use ids and 168 usage-bearing message ids across 3,316 real transcripts. Aggregating
 // per file and summing would bill every one of those twice.
 type fileSummary struct {
+	Cursor bool `json:"cursor,omitempty"`
 	// Unconfirmed maps conditional-only batch IDs to delivered bytes.
 	Unconfirmed map[string]int64 `json:"unconfirmed,omitempty"`
 	// Exact delivery IDs let a matched copy resolve the same orphan in an excerpt.
@@ -646,8 +679,27 @@ func newFileScanner() *fileScanner {
 }
 
 func (s *fileScanner) consume(record transcriptRecord) {
+	cursor := record.cursorMessage()
+	stream := record.cursorStream()
+	if cursor || stream {
+		s.Summary.Cursor = true
+		if record.Timestamp == "" && record.TimestampMS > 0 {
+			record.Timestamp = time.UnixMilli(record.TimestampMS).UTC().Format(time.RFC3339Nano)
+		}
+	}
+	if cursor && record.Role == "user" {
+		// A user message may deliver a result, never issue a call or bill usage.
+		record.Message.Usage = nil
+	}
 	if ts, err := time.Parse(time.RFC3339, record.Timestamp); err == nil {
 		if s.window != nil && ts.Before(s.window.cutoff) {
+			if stream {
+				s.window.calls[record.CallID] = true
+				return
+			}
+			if cursor && record.Role == "user" {
+				return
+			}
 			// Forks can replay these same IDs with newer timestamps.
 			if record.Message.Usage != nil && record.Message.ID != "" {
 				s.window.usage[record.Message.ID] = true
@@ -661,6 +713,10 @@ func (s *fileScanner) consume(record transcriptRecord) {
 		}
 		s.observeTimestamp(ts)
 	}
+	if stream {
+		s.consumeCursorCall(record)
+		return
+	}
 	if usage := record.Message.Usage; usage != nil && (s.window == nil || !s.window.usage[record.Message.ID]) {
 		s.consumeUsage(record.Message.ID, statsTokens{
 			Input:      usage.InputTokens,
@@ -670,6 +726,12 @@ func (s *fileScanner) consume(record transcriptRecord) {
 		})
 	}
 	for _, block := range decodeContentBlocks(record.Message.Content) {
+		if cursor {
+			if (block.Type == "tool_use" && record.Role != "assistant") || (block.Type == "tool_result" && record.Role != "user") {
+				continue
+			}
+			normalizeCursorTool(&block)
+		}
 		switch block.Type {
 		case "tool_use":
 			s.consumeToolUse(block, record.Cwd)
@@ -875,7 +937,7 @@ func (s *fileScanner) consumeLine(line []byte) {
 // --- session assembly -------------------------------------------------------------------
 
 type sessionAcc struct {
-	codex               bool
+	host                string
 	codexUsage          statsTokens
 	unconfirmed         map[string]int64
 	deliveries          map[string]codexDelivery
@@ -898,6 +960,7 @@ type sessionAcc struct {
 
 func newSessionAcc() *sessionAcc {
 	return &sessionAcc{
+		host:         hostClaude,
 		verbCalls:    map[string]int{},
 		verbResults:  map[string]int{},
 		verbBytes:    map[string]int64{},
@@ -914,7 +977,11 @@ func newSessionAcc() *sessionAcc {
 // while later copies can supply missing results or more complete usage. Claude files merge in path
 // order. Codex prefers longer timelines, using path order to break ties.
 func (a *sessionAcc) merge(summary fileSummary) {
-	a.codex = a.codex || summary.CodexEvents > 0
+	if summary.CodexEvents > 0 {
+		a.host = hostCodex
+	} else if summary.Cursor {
+		a.host = hostCursor
+	}
 	a.codexUsage = maxStatsTokens(a.codexUsage, summary.CodexUsage)
 	if len(summary.Deliveries) > 0 && a.deliveries == nil {
 		a.deliveries = map[string]codexDelivery{}
@@ -941,7 +1008,7 @@ func (a *sessionAcc) merge(summary fileSummary) {
 			if previous, seen := a.seenCalls[call.ID]; seen {
 				// Diverging rollouts may add unrelated events. Prefer a complete
 				// result, then an unsplit delivery, then the longest partial copy.
-				if a.codex && !previous.HasResult && !call.HasResult {
+				if a.host == hostCodex && !previous.HasResult && !call.HasResult {
 					previous.Ambiguous = previous.Ambiguous || call.Ambiguous
 					previous.Unattributed = max(previous.Unattributed, call.Unattributed)
 					previous.Partial = max(previous.Partial, call.Partial)
@@ -1021,7 +1088,7 @@ func (a *sessionAcc) countCovered(call summaryCall) {
 // order-independent, so a map walk is deterministic here.
 func (a *sessionAcc) tokens() statsTokens {
 	total := a.unkeyed
-	if a.codex {
+	if a.host == hostCodex {
 		total = a.codexUsage
 	}
 	for _, usage := range a.usageByID {
@@ -1262,7 +1329,10 @@ func (c *statsCollector) rescan(ctx context.Context, t *windowedTranscript, w *s
 
 func (c *statsCollector) mergeTranscripts(ctx context.Context, key string, files []transcriptFile, cutoff time.Time) {
 	var pending []windowedTranscript
-	window := &statsWindow{cutoff: cutoff, calls: map[string]bool{}, usage: map[string]bool{}}
+	newWindow := func() *statsWindow {
+		return &statsWindow{cutoff: cutoff, calls: map[string]bool{}, usage: map[string]bool{}}
+	}
+	window := newWindow()
 	for _, file := range files {
 		if ctx.Err() != nil {
 			return
@@ -1274,19 +1344,29 @@ func (c *statsCollector) mergeTranscripts(ctx context.Context, key string, files
 		}
 		c.transcripts++
 		c.malformed += summary.Malformed
+		item := windowedTranscript{file: file, summary: summary, cached: c.fromCache != before}
+		if !cutoff.IsZero() && summary.FirstUnixNano != 0 && summary.FirstUnixNano < cutoff.UnixNano() {
+			// A Cursor file in the same directory as a Claude session
+			// has independent replay IDs, even with identical call IDs.
+			fileWindow := window
+			if summary.Cursor {
+				fileWindow = newWindow()
+			}
+			if summary.LastUnixNano < cutoff.UnixNano() {
+				fileWindow.exclude(summary)
+				continue
+			}
+			if !c.rescan(ctx, &item, fileWindow) {
+				continue
+			}
+		}
+		if summary.Cursor {
+			c.session("cursor\x00" + file.readPath()).merge(item.summary)
+			continue
+		}
 		if cutoff.IsZero() && !file.codex {
 			c.session(key).merge(summary)
 			continue
-		}
-		item := windowedTranscript{file: file, summary: summary, cached: c.fromCache != before}
-		if !cutoff.IsZero() && summary.FirstUnixNano != 0 && summary.FirstUnixNano < cutoff.UnixNano() {
-			if summary.LastUnixNano < cutoff.UnixNano() {
-				window.exclude(summary)
-				continue
-			}
-			if !c.rescan(ctx, &item, window) {
-				continue
-			}
 		}
 		pending = append(pending, item)
 	}
@@ -1306,7 +1386,7 @@ func (c *statsCollector) mergeTranscripts(ctx context.Context, key string, files
 	}
 	// A Codex excerpt can repeat the final snapshot without its baseline.
 	// Subtract the greatest known pre-window counters once for the session.
-	if acc := c.sessions[key]; acc != nil && acc.codex {
+	if acc := c.sessions[key]; acc != nil && acc.host == hostCodex {
 		u, before := &acc.codexUsage, window.codexBefore
 		u.Input = max(0, u.Input-before.Input)
 		u.CacheRead = max(0, u.CacheRead-before.CacheRead)
@@ -2580,6 +2660,9 @@ func splitShellSegments(command string) []string {
 // --- aggregation and rendering ----------------------------------------------------------
 
 func (c *statsCollector) finish(report *statsResponse, cutoff time.Time) {
+	if report.ByHost == nil {
+		report.ByHost = map[string]*statsHostCounts{}
+	}
 	report.OversizedCodexTranscripts = c.oversized
 	report.Transcripts = c.transcripts
 	report.TranscriptsConsidered = c.considered
@@ -2625,7 +2708,7 @@ func (c *statsCollector) finish(report *statsResponse, cutoff time.Time) {
 		if acc.lastNano > windowEnd {
 			windowEnd = acc.lastNano
 		}
-		if acc.codex {
+		if acc.host == hostCodex {
 			report.OrphanResults += orphanResults
 			report.UnattributedReturnedBytes += orphanBytes
 			report.UnconfirmedBatches += len(acc.unconfirmed)
@@ -2648,6 +2731,17 @@ func (c *statsCollector) finish(report *statsResponse, cutoff time.Time) {
 		}
 		report.GraphCalls += graphCalls
 		report.ExplorationCalls += exploreCalls
+		host := report.ByHost[acc.host]
+		if host == nil {
+			host = &statsHostCounts{}
+			report.ByHost[acc.host] = host
+		}
+		host.Sessions++
+		host.GraphCalls += graphCalls
+		host.ExplorationCalls += exploreCalls
+		host.GraphReturnedBytes += sumBytes(acc.verbBytes)
+		host.ExplorationReturnedBytes += sumBytes(acc.kindBytes)
+		host.SessionTokens.add(tokens)
 		switch acc.firstLocate {
 		case "graph":
 			report.SessionsWithLocate++
@@ -2659,10 +2753,7 @@ func (c *statsCollector) finish(report *statsResponse, cutoff time.Time) {
 		addBytes(verbBytes, acc.verbBytes)
 		addCounts(kindCalls, acc.kindCalls)
 		addBytes(kindBytes, acc.kindBytes)
-		report.SessionTokens.Input += tokens.Input
-		report.SessionTokens.CacheWrite += tokens.CacheWrite
-		report.SessionTokens.CacheRead += tokens.CacheRead
-		report.SessionTokens.Output += tokens.Output
+		report.SessionTokens.add(tokens)
 
 		locateCalls, locateResults, locateBytes := acc.locateTotals()
 		report.GraphLocateCalls += locateCalls
@@ -2698,9 +2789,6 @@ func (c *statsCollector) finish(report *statsResponse, cutoff time.Time) {
 			report.GrossCoveredBytes += max(0, sizer.size(call)-call.Bytes)
 		}
 	}
-
-	report.SessionTokens.Total = report.SessionTokens.Input + report.SessionTokens.CacheWrite +
-		report.SessionTokens.CacheRead + report.SessionTokens.Output
 
 	report.GraphByVerb = sortedCounts(verbCalls, verbBytes, nil)
 	report.ExplorationByKind = sortedCounts(kindCalls, kindBytes, explorationKindOrder)
@@ -3010,6 +3098,9 @@ func writeStatsText(out io.Writer, report statsResponse) {
 	if report.CodexSessionsDir != "" && report.CodexSessionsDir != report.SessionsDir {
 		fmt.Fprintf(out, "  Codex sessions in %s\n", report.CodexSessionsDir)
 	}
+	if report.CursorSessionsDir != "" && report.CursorSessionsDir != report.SessionsDir {
+		fmt.Fprintf(out, "  Cursor sessions in %s\n", report.CursorSessionsDir)
+	}
 	fmt.Fprintf(out, "  window:   --since %s · %d session(s), %d of %d transcript file(s) parsed%s\n",
 		report.Since, report.Sessions, report.Transcripts, report.TranscriptsConsidered, oversizedSummary(report))
 	if report.WindowStart != "" {
@@ -3025,6 +3116,12 @@ func writeStatsText(out io.Writer, report statsResponse) {
 	fmt.Fprintf(out, "graph calls: %s · exploration calls: %s%s\n",
 		humanInt(int64(report.GraphCalls)),
 		humanInt(int64(report.ExplorationCalls)), deliverySummary(report))
+	for _, name := range []string{hostClaude, hostCodex, hostCursor} {
+		if host := report.ByHost[name]; host != nil {
+			fmt.Fprintf(out, "  %s: sessions %d · graph calls %d · exploration calls %d\n",
+				name, host.Sessions, host.GraphCalls, host.ExplorationCalls)
+		}
+	}
 	fmt.Fprintln(out)
 
 	if len(report.GraphByVerb) > 0 {

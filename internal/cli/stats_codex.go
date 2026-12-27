@@ -31,14 +31,32 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 		}
 	}
 	if explicit {
+		selected := files[:0]
 		for i := range files {
 			// Group Codex rollouts by the ID in the header, not the filename.
-			identifyCodex(&files[i])
-			if flags.Transcript != "" && files[i].path == flags.Transcript && files[i].codex {
-				return files[i : i+1], nil, nil, nil // Codex subagents have their own session IDs.
+			prefix := files[i].prefix()
+			_, codex := identifyCodex(&files[i], prefix)
+			cursor := !codex && cursorPrefix(prefix)
+			if cursor {
+				files[i].session = "cursor\x00" + files[i].readPath()
 			}
+			// Only Claude folds a same-named subagent directory into one session.
+			if flags.Transcript != "" && (codex || cursor) {
+				if files[i].path == flags.Transcript {
+					return files[i : i+1], nil, nil, nil
+				}
+				continue
+			}
+			selected = append(selected, files[i])
 		}
-		return files, nil, nil, nil
+		return selected, nil, nil, nil
+	}
+	if dir, cursors := cursorTranscripts(report.RepoRoot); len(cursors) > 0 {
+		files = append(files, cursors...)
+		report.CursorSessionsDir = dir
+		if !report.SessionsDirFound {
+			report.SessionsDir, report.SessionsDirFound = dir, true
+		}
 	}
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
@@ -84,7 +102,7 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 			pruned = append(pruned, file)
 			return nil
 		}
-		cwd, ok := identifyCodex(&file)
+		cwd, ok := identifyCodex(&file, file.prefix())
 		if !ok || !(codexCheckout(repo, cwd) || (repo != canonical && codexCheckout(canonical, cwd))) {
 			return nil
 		}
@@ -113,7 +131,7 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 				kept = append(kept, file)
 				continue
 			}
-			cwd, ok := identifyCodex(&file)
+			cwd, ok := identifyCodex(&file, file.prefix())
 			if ok && active[file.session] && (codexCheckout(repo, cwd) || (repo != canonical && codexCheckout(canonical, cwd))) {
 				files = append(files, file)
 			} else {
@@ -177,21 +195,25 @@ func (file transcriptFile) open() (*os.File, error) {
 // Let the shared parser decide the format. Only read a bounded prefix while
 // walking a global sessions directory. A session_meta line can itself exceed
 // 64KiB when it contains the agent instructions.
-func identifyCodex(file *transcriptFile) (string, bool) {
+func (file transcriptFile) prefix() []byte {
 	f, err := file.open()
 	if err != nil {
-		return "", false
+		return nil
 	}
 	defer f.Close()
 	reader := bufio.NewReaderSize(f, 64<<10)
 	prefix, err := readTranscriptLine(reader)
 	if err != nil && err != io.EOF {
-		return "", false
+		return nil
 	}
 	if n := reader.Buffered(); n > 0 {
 		tail, _ := reader.Peek(n)
 		prefix = append(prefix, tail...)
 	}
+	return prefix
+}
+
+func identifyCodex(file *transcriptFile, prefix []byte) (string, bool) {
 	id, cwd, ok := transcript.CodexRolloutMetadata(prefix)
 	if ok {
 		if id == "" {
