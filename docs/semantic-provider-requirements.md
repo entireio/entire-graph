@@ -552,6 +552,10 @@ Relation vocabulary:
   Dynamic iterators shadow resource names inside `labels` and `content`,
   leaving `for_each` in the outer scope. Both block and attribute links
   follow these expression scopes and ignore comments and literal text.
+  A syntax error in a block body leaves intact resource and data source
+  headers available for lookup and duplicate detection. Complete arguments
+  still contribute dependencies. Damaged expressions and incomplete
+  selectors do not. The file retains its parse diagnostic.
   Full-profile `terraform_attribute` evidence locates the read.
   Plain `.hcl` files add no Terraform attribute dependencies.
   In `build.gradle` and `build.gradle.kts`, literal project dependencies link

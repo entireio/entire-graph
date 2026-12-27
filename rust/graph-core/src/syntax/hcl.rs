@@ -161,6 +161,36 @@ pub(crate) enum TraversalTarget {
     SelfObject,
 }
 
+// A body error does not invalidate the address or remove a competing
+// declaration. Require an intact header up to and including the opening brace.
+fn intact_header(block: Node) -> bool {
+    if !block.has_error() {
+        return true;
+    }
+    for part in block.children() {
+        if part.has_error() {
+            return false;
+        }
+        if part.ty() == b"block_start" {
+            return true;
+        }
+    }
+    false
+}
+
+// Recovery can put an unfinished selector (e.g. the '[' in node.api[)
+// beside the attribute or just outside its body. Do not treat the clean
+// prefix as a whole-object reference.
+fn intact_attribute(attr: Node) -> bool {
+    if attr.has_error() {
+        return false;
+    }
+    let next = attr.sibling(true).or_else(|| attr.parent()?.sibling(true));
+    !next.is_some_and(|n| {
+        n.ty() == b"ERROR" && unsafe { ts_node_start_point(n).row == ts_node_end_point(attr).row }
+    })
+}
+
 // The host can restore declarations without a tree. Re-read only Terraform
 // files here, pairing each top-level block with its exact declaration span.
 pub(crate) fn terraform(file: &File) -> Terraform<'_> {
@@ -183,7 +213,7 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
     for block in body
         .children()
         .into_iter()
-        .filter(|n| n.ty() == b"block" && !n.has_error())
+        .filter(|n| n.ty() == b"block" && intact_header(*n))
     {
         let Some(&from) = blocks.get(&(block.start(), block.end())) else {
             continue;
@@ -214,9 +244,10 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
             Lifecycle,
             Provisioner,
             Instance,
-            Dynamic,
+            Dynamic { known_iterator: bool },
             Other,
         }
+        let recovering = block.has_error();
         let mut stack = vec![(body, 0, Scope::Top)];
         let mut bound = Vec::<(&[u8], std::ops::Range<usize>)>::new();
         while let Some((node, depth, mut scope)) = stack.pop() {
@@ -225,6 +256,9 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
             }
             bound.retain(|(_, scope)| node.start() < scope.end);
             match node.ty() {
+                b"ERROR" => continue,
+                b"attribute" if recovering && !intact_attribute(node) => continue,
+                b"block" if !intact_header(node) => continue,
                 b"for_tuple_expr" | b"for_object_expr" | b"template_for" => {
                     // The collection is evaluated before the loop binds its names.
                     if let Some(intro) = node
@@ -256,17 +290,28 @@ pub(crate) fn terraform(file: &File) -> Terraform<'_> {
                         {
                             Scope::Instance
                         }
-                        (_, Some(b"dynamic")) => {
-                            dynamic_scope(node, src, &mut bound);
-                            Scope::Dynamic
-                        }
+                        (
+                            Scope::Dynamic {
+                                known_iterator: false,
+                            },
+                            Some(b"content"),
+                        ) => continue,
+                        (_, Some(b"dynamic")) => Scope::Dynamic {
+                            known_iterator: dynamic_scope(node, src, &mut bound),
+                        },
                         _ => Scope::Other,
                     };
                 }
                 // Relative paths and iterator declarations do not read resources.
                 b"attribute" => match (scope, identifier(node, src)) {
                     (Scope::Lifecycle, Some(b"ignore_changes"))
-                    | (Scope::Dynamic, Some(b"iterator")) => continue,
+                    | (Scope::Dynamic { .. }, Some(b"iterator"))
+                    | (
+                        Scope::Dynamic {
+                            known_iterator: false,
+                        },
+                        Some(b"labels"),
+                    ) => continue,
                     _ => {}
                 },
                 b"variable_expr" => {
@@ -326,15 +371,16 @@ fn dynamic_scope<'a>(
     block: Node,
     src: &'a [u8],
     bound: &mut Vec<(&'a [u8], std::ops::Range<usize>)>,
-) {
+) -> bool {
     let Some(body) = block.child(b"body") else {
-        return;
+        return false;
     };
     let items = body.children();
     let iterator = items
         .iter()
         .find(|n| n.ty() == b"attribute" && identifier(**n, src) == Some(b"iterator"));
     let name = match iterator {
+        Some(item) if !intact_attribute(*item) => None,
         Some(item) => item
             .child(b"expression")
             .and_then(|e| iterator_name(e, src)),
@@ -349,13 +395,15 @@ fn dynamic_scope<'a>(
             })
             .map(|n| n.text(src)),
     };
-    if let Some(name) = name {
-        for item in items {
-            if matches!(identifier(item, src), Some(b"labels" | b"content")) {
-                bound.push((name, item.start()..item.end()));
-            }
+    let Some(name) = name else {
+        return false;
+    };
+    for item in items {
+        if matches!(identifier(item, src), Some(b"labels" | b"content")) {
+            bound.push((name, item.start()..item.end()));
         }
     }
+    true
 }
 
 // Only named traversal steps identify the resource and its attribute.

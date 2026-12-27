@@ -631,6 +631,141 @@ mod tests {
     }
 
     #[test]
+    fn terraform_partial_bodies_keep_incoming_and_outgoing_dependencies() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                r#"variable "region" {}
+module "child" { source = "./module" }
+data "image" "base" { broken = (2 + ) }
+resource "node" "api" {
+  region = var.region
+  broken = (2 + )
+  image = data.image.base.id
+  label = module.child.name
+}
+output "read" { value = resource.node.api.id }
+"#,
+            ),
+            fixture("module/main.tf", "output \"name\" { value = \"ok\" }\n"),
+        ]);
+        let owner = "main.tf:resource.node.api";
+        let reader = "main.tf:output.read";
+        assert_eq!(
+            got,
+            own(&[
+                (
+                    owner,
+                    "external:config:terraform:attribute:.:data.image.base.id"
+                ),
+                (reader, "external:config:terraform:attribute:.:node.api.id"),
+                (owner, "main.tf:variable.region"),
+                (owner, "main.tf:data.image.base"),
+                (owner, "main.tf:module.child"),
+                (owner, "module/main.tf:output.name"),
+                (reader, owner),
+            ])
+        );
+    }
+
+    #[test]
+    fn terraform_partial_declarations_still_make_addresses_ambiguous() {
+        let got = pairs(vec![
+            fixture(
+                "main.tf",
+                r#"resource "node" "api" {}
+resource "node" "ok" {}
+output "ambiguous" { value = node.api.id }
+output "known" { value = node.ok.id }
+"#,
+            ),
+            fixture(
+                "duplicate.tf",
+                r#"resource "node" "api" {
+  field = node.ok.name
+  broken = (2 + )
+}
+"#,
+            ),
+        ]);
+        let duplicate = "duplicate.tf:resource.node.api";
+        let known = "main.tf:output.known";
+        assert_eq!(
+            got,
+            own(&[
+                (
+                    duplicate,
+                    "external:config:terraform:attribute:.:node.ok.name"
+                ),
+                (known, "external:config:terraform:attribute:.:node.ok.id"),
+                (duplicate, "main.tf:resource.node.ok"),
+                (known, "main.tf:resource.node.ok"),
+            ])
+        );
+    }
+
+    #[test]
+    fn terraform_recovery_requires_intact_headers_and_complete_reads() {
+        let got = pairs(vec![fixture(
+            "main.tf",
+            r#"variable "region" {}
+resource "node" @ "bad" { value = var.region }
+output "invalid" { value = node.bad.id }
+resource "node" "api" {}
+resource "node" "other" {}
+resource "thing" "use" {
+  before = var.region
+  missing = node.other[]
+  broken = (node.other.id + )
+  after = node.api.host
+  partial = node.other[
+}
+"#,
+        )]);
+        let owner = "main.tf:resource.thing.use";
+        assert_eq!(
+            got,
+            own(&[
+                (owner, "external:config:terraform:attribute:.:node.api.host"),
+                (owner, "main.tf:variable.region"),
+                (owner, "main.tf:resource.node.api"),
+            ])
+        );
+    }
+
+    #[test]
+    fn terraform_incomplete_iterator_only_keeps_outer_reads() {
+        let got = pairs(vec![fixture(
+            "main.tf",
+            r#"resource "node" "api" {}
+resource "item" "real" {}
+resource "thing" "use" {
+  dynamic "tag" {
+    for_each = item.real.items
+    iterator = (node + )
+    labels = [node.api.label]
+    content { value = node.api.shadow }
+  }
+  other = item.real.id
+}
+"#,
+        )]);
+        let owner = "main.tf:resource.thing.use";
+        assert_eq!(
+            got,
+            own(&[
+                (
+                    owner,
+                    "external:config:terraform:attribute:.:item.real.items"
+                ),
+                (owner, "external:config:terraform:attribute:.:item.real.id"),
+                (owner, "main.tf:resource.item.real"),
+                ("main.tf:dynamic.tag", "main.tf:resource.item.real"),
+            ])
+        );
+    }
+
+    #[test]
     fn terraform_requires_top_level_resource_labels_and_a_resource_root() {
         let reads = attribute_reads(vec![fixture(
             "main.tf",
