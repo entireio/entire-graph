@@ -14454,6 +14454,7 @@ type sourceOptions struct {
 // the oversize registry that explains refused reads, a closer, and any
 // listing-level warnings.
 type openedSource struct {
+	workspace  workspaceCheckoutPolicies
 	checkouts  []Checkout
 	paths      []string
 	emptyFiles map[string]bool // only paths the listing proved empty
@@ -14777,6 +14778,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// report exists to close.
 		confined := openManuallyConfinedWorktreeSource(repo, paths, ignores, warnings, maxReadBytes)
 		confined.emptyFiles = emptyFiles
+		confined.workspace = info.workspace
 		confined.skipped = skipped
 		confined.repoIgnored = worktreeLedger.report()
 		return refuseWorktreeMountReads(confined, mounts), nil
@@ -14848,6 +14850,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		closeSource = func() error { return errors.Join(closeFiles(), root.Close()) }
 	}
 	return refuseWorktreeMountReads(openedSource{
+		workspace:  info.workspace,
 		paths:      paths,
 		emptyFiles: emptyFiles,
 		read:       read,
@@ -21128,9 +21131,10 @@ func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher
 }
 
 type worktreeListingInfo struct {
-	empty    map[string]bool
-	gitlinks []string
-	skipped  []SkippedPath
+	workspace workspaceCheckoutPolicies
+	empty     map[string]bool
+	gitlinks  []string
+	skipped   []SkippedPath
 }
 
 // worktreeSourceListing is worktreeSourceFiles plus the mount points the listing
@@ -21178,10 +21182,13 @@ func worktreeSourceListingWithLister(
 			dirTracked := func(string) bool { return false }
 			prune := nestedRepoPruning{enabled: true}
 			if info != nil {
+				info.workspace = make(workspaceCheckoutPolicies, len(view.roots))
+				for _, c := range view.roots {
+					info.workspace[c.Path] = nil
+				}
+				prune.workspace = info.workspace
 				prune.report = func(path string) {
-					if !view.selected(path) {
-						info.skipped = append(info.skipped, SkippedPath{Path: path, Reason: SkipNestedRepository, Detail: "nested repository not selected"})
-					}
+					info.skipped = append(info.skipped, SkippedPath{Path: path, Reason: SkipNestedRepository, Detail: "nested repository not selected"})
 				}
 			}
 			return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, prune, empty)
@@ -21612,8 +21619,9 @@ func walkWorktreeFiles(ctx context.Context, repo string, ignores ignoreMatcher, 
 }
 
 type nestedRepoPruning struct {
-	enabled bool
-	report  func(string)
+	workspace workspaceCheckoutPolicies
+	enabled   bool
+	report    func(string)
 }
 
 // Prune nested repositories when the parent index establishes ownership
@@ -21779,6 +21787,14 @@ func visitWalkWorktreeFilesWithRawLimit(
 			// subtree unread leaked `.dep-git/config` from `vendorgit/dep/.git`
 			// on this path exactly as it did on the git-listing path.
 			if rel != "" && gitDirs.excluded(rel) {
+				gitDirs.observePrunedSubtree(rel)
+				frames = frames[:len(frames)-1]
+				continue
+			}
+			// Capture only the parent policy. The selected commit supplies
+			// the child's own ignore files, even in a worktree snapshot.
+			if _, selected := prune.workspace[rel]; selected {
+				prune.workspace[rel] = stack.checkoutPolicy(rel)
 				gitDirs.observePrunedSubtree(rel)
 				frames = frames[:len(frames)-1]
 				continue
@@ -21993,6 +22009,11 @@ func visitWalkWorktreeFilesWithRawLimit(
 	gitDirs.promoteUnverifiedGitDirs()
 	// A later gitfile can also identify a pruned directory as metadata.
 	// Report only checkout roots visible after the complete pointer sweep.
+	for rel := range prune.workspace {
+		if gitDirs.excluded(rel) {
+			delete(prune.workspace, rel)
+		}
+	}
 	for _, rel := range pruned {
 		if !gitDirs.excluded(rel) {
 			prune.report(rel)

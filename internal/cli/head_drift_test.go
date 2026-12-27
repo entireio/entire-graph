@@ -347,20 +347,30 @@ func TestCheckoutHeadDriftUsesSelectedCommits(t *testing.T) {
 					t.Errorf("%s drift paths %v, want %s", args[0], got, part.file)
 				}
 			}
-			// A clean but advanced submodule HEAD still differs from the pin.
-			checkDef := func(want bool) {
+			checkDef := func(want ...string) {
 				t.Helper()
 				got := headDriftJSONPaths(t, runHeadDriftCLI(t, repo, "", append([]string{"def", part.name}, flags...)...))
-				if (len(got) != 0) != want {
-					t.Errorf("drift paths %v, want drift %v", got, want)
+				if !slices.Equal(got, want) {
+					t.Errorf("drift paths %v, want %v", got, want)
 				}
 			}
 			if part.name == "pinned" {
-				write(t, repo, part.file, "export function drifted() {}\n")
-				checkDef(true)
+				// A clean but advanced submodule HEAD still differs from the pin.
+				child := filepath.Join(repo, dir)
+				if head := strings.TrimSpace(gitOutput(t, child, "rev-parse", "HEAD")); head == pin || head == "" {
+					t.Fatalf("expected a committed child HEAD beyond pin %s, got %s", pin, head)
+				}
+				git(t, child, "checkout", "HEAD", "--", "lib.ts", ".graphignore")
+				if err := os.Remove(filepath.Join(child, "untracked.ts")); err != nil {
+					t.Fatal(err)
+				}
+				if status := gitOutput(t, child, "status", "--porcelain"); status != "" {
+					t.Fatalf("advanced submodule is dirty: %s", status)
+				}
+				checkDef(part.file)
 			}
 			write(t, repo, part.file, gitOutput(t, filepath.Join(repo, dir), "show", part.commit+":lib.ts"))
-			checkDef(false)
+			checkDef()
 		})
 	}
 }

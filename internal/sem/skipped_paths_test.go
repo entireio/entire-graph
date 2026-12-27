@@ -238,13 +238,61 @@ func TestCheckoutChildListingWarnings(t *testing.T) {
 	limit := ProviderWarning{Code: "W_FILE_LIMIT", Detail: "child"}
 	combined := openedSource{warnings: []ProviderWarning{parent}}
 	child := openedSource{warnings: []ProviderWarning{file, limit}}
-	combined.addCheckoutListing("parts/one/", child)
+	if !combined.addCheckoutListing("parts/one", child, combined.ignores) {
+		t.Fatal("visible checkout lost its provenance")
+	}
 	if child.warnings[0] != file {
 		t.Fatal("merge changed the original child diagnostic")
 	}
 	file.FilePath = "parts/one/src/lib.ts"
 	if len(combined.warnings) != 3 || combined.warnings[0] != parent || combined.warnings[1] != file || combined.warnings[2] != limit {
 		t.Fatalf("merged warnings: %+v", combined.warnings)
+	}
+}
+
+func TestCheckoutListingKeepsAncestorPolicy(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "parts/.graphignore", "one/hidden.ts\none/dependency/\n")
+	writeFile(t, root, "parts/.gitignore", "one/ignored.ts\n")
+	writeFile(t, root, "other/.graphignore", "one/visible.ts\n")
+	stack := newNestedIgnoreStack(root, ignoreMatcher{})
+	defer stack.close()
+	if err := stack.enter("parts"); err != nil {
+		t.Fatal(err)
+	}
+	policy := stack.checkoutPolicy("parts/one")
+	remaining := stack.budget.remaining
+	// The listing is joined after the walk has moved on to other scopes.
+	if err := stack.enter("other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := stack.enter(""); err != nil {
+		t.Fatal(err)
+	}
+	if stack.budget.remaining != remaining {
+		t.Fatal("departed scope released rules still used by a selected checkout")
+	}
+
+	child := openedSource{
+		paths:      []string{"visible.ts", "hidden.ts", "ignored.ts"},
+		emptyFiles: map[string]bool{"visible.ts": true, "hidden.ts": true},
+		warnings:   []ProviderWarning{{FilePath: "visible.ts"}, {FilePath: "hidden.ts"}},
+		skipped:    []SkippedPath{{Path: "dependency", Reason: SkipSubmodule}, {Path: "link.ts", Reason: SkipSymlink}},
+		aliases:    map[string]string{"link.ts": "visible.ts", "hidden.ts": "visible.ts", "other.ts": "hidden.ts"},
+	}
+	combined := openedSource{emptyFiles: map[string]bool{}}
+	if !combined.addCheckoutListing("parts/one", child, policy) {
+		t.Fatal("visible file lost its checkout")
+	}
+	const visible = "parts/one/visible.ts"
+	const link = "parts/one/link.ts"
+	if len(combined.paths) != 1 || combined.paths[0] != visible || len(combined.emptyFiles) != 1 || !combined.emptyFiles[visible] {
+		t.Fatalf("paths %v, empty files %v", combined.paths, combined.emptyFiles)
+	}
+	if len(combined.warnings) != 1 || combined.warnings[0].FilePath != visible ||
+		len(combined.skipped) != 1 || combined.skipped[0].Path != link ||
+		len(combined.aliases) != 1 || combined.aliases[link] != visible {
+		t.Fatalf("warnings %v, skipped %v, aliases %v", combined.warnings, combined.skipped, combined.aliases)
 	}
 }
 

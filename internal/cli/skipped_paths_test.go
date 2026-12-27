@@ -1162,6 +1162,68 @@ func TestCheckoutNamedWorkspace(t *testing.T) {
 	}
 }
 
+func TestCheckoutWorkspaceAncestorPolicy(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "")
+	root := t.TempDir()
+	const name = "parts/first"
+	dir := filepath.Join(root, name)
+	git(t, root, "init", "-q", dir)
+	write(t, root, "parent.ts", "export function parentControl() {}\n")
+	write(t, dir, "lib.ts", "export function allowed() {}\n")
+	write(t, dir, "other.ts", "export function sibling() {}\n")
+	write(t, dir, "private.ts", "export function hidden() {}\n")
+	git(t, dir, "add", "lib.ts", "other.ts", "private.ts")
+	commit := commitCheckoutFile(t, dir, ".graphignore", "private.ts\n")
+	// The parent walk must stop at the boundary. Only the committed child
+	// policy decides which files the child contributes.
+	write(t, dir, ".graphignore", "lib.ts\n")
+	selected := []sem.Checkout{{Path: name, Kind: "nested_repository", Commit: commit}}
+	for _, tc := range []struct {
+		name, rule, include string
+		lib, other          bool
+	}{
+		{"visible", "", "", true, true},
+		{"excluded", "first/\n", "", false, false},
+		{"negation", "first/\n!first/lib.ts\n", "", false, false},
+		{"one-file", "first/other.ts\n", "", true, false},
+		{"other-file", "first/lib.ts\n", "", false, true},
+		{"reopen", "first/\n", "parts/first/lib.ts\n", true, false},
+		{"no-match", "first/\n", "parts/first/missing.ts\n", false, false},
+		{"child-excluded", "first/\n", "parts/first/private.ts\n", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write(t, root, "parts/.graphignore", tc.rule)
+			args := []string{"snapshot", "--worktree", "--nested-repo", name}
+			if tc.include != "" {
+				write(t, root, "include", tc.include)
+				args = append(args, "--include-file", "include")
+			}
+			data := runGraph(t, root, args...)
+			var h sem.SnapshotHeader
+			if err := json.NewDecoder(strings.NewReader(data)).Decode(&h); err != nil {
+				t.Fatal(err)
+			}
+			var want []sem.Checkout
+			if tc.lib || tc.other {
+				want = selected
+			}
+			if !slices.Equal(h.Checkouts, want) {
+				t.Errorf("checkouts %v, want %v", h.Checkouts, want)
+			}
+			for file, present := range map[string]bool{
+				"parent.ts":          true,
+				name + "/lib.ts":     tc.lib,
+				name + "/other.ts":   tc.other,
+				name + "/private.ts": false,
+			} {
+				if strings.Contains(data, "\"path\":\""+file+"\"") != present {
+					t.Errorf("want %s present=%t", file, present)
+				}
+			}
+		})
+	}
+}
+
 func TestCheckoutWorkspaceBoundaries(t *testing.T) {
 	t.Setenv("GIT_ALLOW_PROTOCOL", "")
 	root := t.TempDir()

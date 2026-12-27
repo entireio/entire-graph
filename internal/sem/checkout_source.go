@@ -10,6 +10,32 @@ import (
 	"github.com/entireio/entire-graph/internal/gitutil"
 )
 
+// Git listings keep a flat matcher. A plain workspace uses the rules active
+// at the checkout boundary in the filesystem walk.
+type checkoutIgnorePolicy interface {
+	Ignored(rel string, isDir bool) bool
+	MayIncludeDescendant(rel string) bool
+}
+
+// A nil entry means the walk never reached the requested root, for example
+// because an ancestor's policy was unreadable. Never substitute root rules.
+type workspaceCheckoutPolicies map[string]checkoutIgnorePolicy
+
+// Keep only the active ancestor rules, without retaining the walk's file
+// handles or its mutable stack. The last visited sibling may still be on
+// the stack because we stop before entering the checkout itself.
+func (s *nestedIgnoreStack) checkoutPolicy(dir string) *nestedIgnoreStack {
+	policy := &nestedIgnoreStack{base: s.base, gitBase: s.gitBase}
+	for i := range s.levels {
+		level := &s.levels[i]
+		if _, under := pathUnder(level.dir, dir); under {
+			level.retained = true
+			policy.levels = append(policy.levels, *level)
+		}
+	}
+	return policy
+}
+
 // openCheckoutSource uses the same bounded blob readers, symlink handling,
 // parser limits and built-in exclusions as a committed parent. Even the
 // child's .graphignore comes from the selected object, never the checkout.
@@ -49,14 +75,18 @@ func addCheckouts(ctx context.Context, parent openedSource, view *checkoutView, 
 		return dir != "" || view.selected(p)
 	})
 	for _, c := range view.roots {
-		// An explicit include can reopen a file below an excluded
-		// directory. Let the parent's per-path verdict decide below.
-		if parent.ignores.Ignored(c.Path, true) && !parent.ignores.MayIncludeDescendant(c.Path) {
+		var policy checkoutIgnorePolicy = parent.ignores
+		if parent.workspace != nil {
+			policy = parent.workspace[c.Path]
+			if policy == nil {
+				continue
+			}
+		}
+		if policy.Ignored(c.Path, true) && (c.Skipped != "" || !policy.MayIncludeDescendant(c.Path)) {
 			continue
 		}
-		combined.checkouts = append(combined.checkouts, c)
-		prefix := c.Path + "/"
 		if c.Skipped != "" {
+			combined.checkouts = append(combined.checkouts, c)
 			combined.skipped = append(combined.skipped, SkippedPath{Path: c.Path, Reason: c.Kind, Detail: c.Skipped})
 			continue
 		}
@@ -65,8 +95,14 @@ func addCheckouts(ctx context.Context, parent openedSource, view *checkoutView, 
 		if err != nil {
 			return openedSource{}, errors.Join(fmt.Errorf("open checkout %q: %w", c.Path, err), combined.close())
 		}
+		if !combined.addCheckoutListing(c.Path, child, policy) {
+			if err := child.close(); err != nil {
+				return openedSource{}, errors.Join(err, combined.close())
+			}
+			continue
+		}
 		parts[c.Path] = child
-		combined.addCheckoutListing(prefix, child)
+		combined.checkouts = append(combined.checkouts, c)
 	}
 	slices.Sort(combined.paths)
 	paths, warnings := capSourceFiles(combined.paths, maxFiles)
@@ -113,20 +149,14 @@ func addCheckouts(ctx context.Context, parent openedSource, view *checkoutView, 
 }
 
 // addCheckoutListing moves child records into the parent namespace before
-// the combined file limit is applied. Pathless warnings keep snapshot scope.
-func (combined *openedSource) addCheckoutListing(prefix string, child openedSource) {
-	for _, warning := range child.warnings {
-		if warning.FilePath != "" {
-			warning.FilePath = prefix + warning.FilePath
-			if combined.ignores.Ignored(warning.FilePath, false) {
-				continue
-			}
-		}
-		combined.warnings = append(combined.warnings, warning)
-	}
+// the combined file limit is applied. It reports whether the checkout
+// contributes provenance. A traversal hint alone cannot reveal its commit.
+func (combined *openedSource) addCheckoutListing(dir string, child openedSource, policy checkoutIgnorePolicy) bool {
+	prefix := dir + "/"
+	start := len(combined.paths)
 	for _, p := range child.paths {
 		path := prefix + p
-		if combined.ignores.Ignored(path, false) {
+		if policy.Ignored(path, false) {
 			continue
 		}
 		combined.paths = append(combined.paths, path)
@@ -134,14 +164,26 @@ func (combined *openedSource) addCheckoutListing(prefix string, child openedSour
 			combined.emptyFiles[path] = true
 		}
 	}
+	if len(combined.paths) == start && policy.Ignored(dir, true) {
+		return false
+	}
+	for _, warning := range child.warnings {
+		if warning.FilePath != "" {
+			warning.FilePath = prefix + warning.FilePath
+			if policy.Ignored(warning.FilePath, false) {
+				continue
+			}
+		}
+		combined.warnings = append(combined.warnings, warning)
+	}
 	for _, skip := range child.skipped {
 		skip.Path = prefix + skip.Path
-		if !combined.ignores.Ignored(skip.Path, skip.Reason == SkipSubmodule) {
+		if !policy.Ignored(skip.Path, skip.Reason == SkipSubmodule) {
 			combined.skipped = append(combined.skipped, skip)
 		}
 	}
 	for alias, target := range child.aliases {
-		if combined.ignores.Ignored(prefix+alias, false) || combined.ignores.Ignored(prefix+target, false) {
+		if policy.Ignored(prefix+alias, false) || policy.Ignored(prefix+target, false) {
 			continue
 		}
 		if combined.aliases == nil {
@@ -149,4 +191,5 @@ func (combined *openedSource) addCheckoutListing(prefix string, child openedSour
 		}
 		combined.aliases[prefix+alias] = prefix + target
 	}
+	return true
 }

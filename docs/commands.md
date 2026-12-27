@@ -560,8 +560,11 @@ different commit can still differ from the pin.
 The selection is one level deep. Child paths are prefixed with
 the checkout path, so references can resolve across the combined file list.
 The parent's ignore policy and the child's committed `.graphignore` apply.
-An explicit `--include-file` can reopen a child file beneath a directory
-excluded by the parent.
+In a plain workspace, a rule in `parts/.graphignore` that excludes `first/`
+also excludes the files and commit of `--nested-repo parts/first`. An
+explicit `--include-file` entry for `parts/first/lib.ts` reopens only that
+file. The commit appears in the header only if a reopened file exists and
+the child's committed policy allows it.
 
 To make the selection local to this repository, run either or both commands
 at its root.
