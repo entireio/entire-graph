@@ -98,26 +98,33 @@ func (w *searchTextWriter) add(sc sourceContext, result providerFileResult) {
 		return
 	}
 	decoded := decodeSourceText(raw)
-	row.Filter = searchTextFilter(decoded)
-	// Do not persist binary data or a value the source redactor would
-	// withhold. A possible match uses the original bounded reader.
-	if strings.IndexByte(decoded, 0) < 0 {
-		if _, changed := redact.SourceIn(result.path, decoded); !changed {
-			w.buf.Reset()
-			if w.zip == nil {
-				w.zip, _ = gzip.NewWriterLevel(&w.buf, gzip.BestSpeed)
-			} else {
-				w.zip.Reset(&w.buf)
-			}
-			if _, w.err = io.WriteString(w.zip, raw); w.err == nil {
-				w.err = w.zip.Close()
-			}
-			if w.err == nil {
-				_, w.err = w.dst.Write(w.buf.Bytes())
-			}
-			w.end += int64(w.buf.Len())
-			row.End, row.Size = w.end, len(raw)
+	// A missing member makes a possible match fall back to Git, even if
+	// the file will never be returned. Keep the whole-file redaction for
+	// ranking and literal lookup, including its original line breaks.
+	// The filter must not encode trigrams from a withheld value either.
+	isBinary := strings.IndexByte(decoded, 0) >= 0
+	if !isBinary {
+		if masked, spans := redact.SearchSourceIn(result.path, decoded); len(spans) != 0 {
+			raw, decoded = masked, masked
 		}
+	}
+	row.Filter = searchTextFilter(decoded)
+	// Decoding a marked or legacy encoding can expand the stored text.
+	if !isBinary && len(raw) <= defaultMaxParseBytes {
+		w.buf.Reset()
+		if w.zip == nil {
+			w.zip, _ = gzip.NewWriterLevel(&w.buf, gzip.BestSpeed)
+		} else {
+			w.zip.Reset(&w.buf)
+		}
+		if _, w.err = io.WriteString(w.zip, raw); w.err == nil {
+			w.err = w.zip.Close()
+		}
+		if w.err == nil {
+			_, w.err = w.dst.Write(w.buf.Bytes())
+		}
+		w.end += int64(w.buf.Len())
+		row.End, row.Size = w.end, len(raw)
 	}
 	w.rows = append(w.rows, row)
 }

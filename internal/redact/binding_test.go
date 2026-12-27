@@ -1,11 +1,12 @@
 // Keep the integration with the semantic decoder outside package redact.
-// The committed text index uses redact to reject sensitive bodies.
+// The committed text index uses redact to mask sensitive values.
 package redact_test
 
 import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -61,9 +62,16 @@ func TestSharedBindingCases(t *testing.T) {
 		if strings.Contains(got, secret) || strings.Contains(got, plain) {
 			t.Errorf("%s: the secret survives in quoted source", testCase.Name)
 		}
+		indexed, spans := redact.SearchSourceIn(testCase.File, text)
+		if strings.Contains(indexed, secret) || strings.Contains(indexed, plain) {
+			t.Errorf("%s: the secret survives in indexed text", testCase.Name)
+		}
+		if !slices.Equal(spans, redact.SourceSpansIn(testCase.File, text)) || strings.Count(indexed, "\n") != strings.Count(text, "\n") {
+			t.Errorf("%s: indexed text changed the mask boundaries or line count", testCase.Name)
+		}
 		for _, keep := range testCase.Keep {
-			if !strings.Contains(got, keep) {
-				t.Errorf("%s: lost %q:\n%s", testCase.Name, keep, got)
+			if !strings.Contains(got, keep) || !strings.Contains(indexed, keep) {
+				t.Errorf("%s: lost %q from displayed or indexed text", testCase.Name, keep)
 			}
 		}
 	}

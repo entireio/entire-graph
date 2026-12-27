@@ -169,10 +169,10 @@ func redactSourceLinesChanged(path string, lines []string) ([]string, bool) {
 // inside a multi-line literal whose binding (password = """…) and opening
 // delimiter are above it; masking the window by itself would show values the
 // symbol records redact. For each file a window quotes, the raw lines are read
-// once and redacted whole, and every window line that still equals its raw
-// line takes the redacted one. Lines that do not match (an elision marker, a
-// shifted window) are left to redactSearchResponse. read must return the
-// file as stored, unrewritten.
+// once and redacted whole. A window can contain raw lines or their indexed
+// masks. Both get the display marker and lose the complete-source certificate.
+// Unmatched lines, such as elision markers and shifted windows, are left to
+// redactSearchResponse. read must return the file as stored, unrewritten.
 func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.SearchResponse {
 	if read == nil {
 		return response
@@ -180,8 +180,8 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 	// spans are, per line, the line-relative byte ranges the file's redaction
 	// rewrites, for a window line cut to a byte budget.
 	type file struct {
-		raw, redacted []string
-		spans         [][][2]int
+		raw, redacted, indexed []string
+		spans                  [][][2]int
 	}
 	files := map[string]*file{}
 	load := func(path string) *file {
@@ -191,7 +191,11 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 			if raw, ok := read(path); ok && path != "" {
 				f.raw = raw
 				f.redacted = redactSourceLines(path, raw)
-				f.spans = lineSpans(raw, redact.SourceSpansIn(path, strings.Join(raw, "\n")))
+				indexed, spans := redact.SearchSourceIn(path, strings.Join(raw, "\n"))
+				if len(spans) != 0 {
+					f.indexed = strings.Split(indexed, "\n")
+				}
+				f.spans = lineSpans(raw, spans)
 			}
 			files[path] = f
 		}
@@ -212,10 +216,12 @@ func redactSearchWindows(response sem.SearchResponse, read lineReader) sem.Searc
 			if number > len(f.raw) {
 				break
 			}
-			if line == f.raw[number-1] && f.redacted[number-1] != line {
-				lines[index] = f.redacted[number-1]
+			raw, safe := f.raw[number-1], f.redacted[number-1]
+			fromIndex := number <= len(f.indexed) && line == f.indexed[number-1]
+			if raw != safe && (line == raw || fromIndex) {
+				lines[index] = safe
 				changed = true
-			} else if masked, ok := maskFragment(line, f.raw[number-1], f.spans[number-1]); ok {
+			} else if masked, ok := maskFragment(line, raw, f.spans[number-1]); ok {
 				// A line the search cut to its byte budget ("... middle ...")
 				// is a fragment of the file's line: the parts of it that fall
 				// in a rewritten range are masked, closing quote or not.

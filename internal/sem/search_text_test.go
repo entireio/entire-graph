@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/redact"
 )
 
 // removeSearchText leaves the complete graph in place. Tests for the Git
@@ -40,6 +41,10 @@ func TestWarmQueryUsesIndexWithoutSourceBlobs(t *testing.T) {
 		"other.go":      "package p\n\nfunc OtherQuartz() int { return 11 }\n",
 		"spare.go":      "package p\n\nfunc Unrelated() int { return 1 }\n",
 		"notes.unknown": "Copperwind and CaféMistral are comment-only search targets.\n",
+		// Neither file is returned by the one-result query. The first has
+		// no ASCII filter and the second passes the filter but loses on rank.
+		"unicode.go": "package p\n// Forêt\nconst password = \"synthetic-placeholder-only\"\nfunc FernGrove() {}\n",
+		"runner.go":  "package p\n// See FindQuartzSpindle.\nconst token = \"synthetic-placeholder-only\"\nfunc RiverBend() {}\n",
 	}
 	repo := aliasGrepFixture(t, files)
 	dir := t.TempDir()
@@ -61,12 +66,20 @@ func TestWarmQueryUsesIndexWithoutSourceBlobs(t *testing.T) {
 		return got
 	}
 	want := map[string]SearchResponse{}
-	for _, term := range []string{"FindQuartzSpindle", "quartz", "Copperwind", "CaféMistral", "absentmonorail"} {
+	for _, term := range []string{"FindQuartzSpindle", "quartz", "Copperwind", "CaféMistral", "FernGrove", "RiverBend", "absentmonorail", "redacted"} {
 		got := search(term)
-		if (len(got.Results) == 0) != (term == "absentmonorail") {
+		if (len(got.Results) == 0) != (term == "absentmonorail" || term == "redacted") {
 			t.Fatalf("unexpected results for %q: %+v", term, got.Results)
 		}
 		want[term] = got
+	}
+	if r := want["FindQuartzSpindle"].Results; len(r) != 1 || r[0].FilePath != "focus.go" {
+		t.Fatal("expected only the definition to win the one-result query")
+	}
+	for _, name := range []string{"unicode.go", "runner.go"} {
+		if _, changed := redact.SourceIn(name, files[name]); !changed {
+			t.Fatalf("%s no longer triggers redaction", name)
+		}
 	}
 	if want["quartz"].Stats.FilesIndexed <= opts.TopK || want["FindQuartzSpindle"].Stats.UsagePreselectionBackend != "index" {
 		t.Fatal("fixture no longer ranks more files than it returns")
@@ -116,8 +129,11 @@ func TestSearchTextFallbackAndScope(t *testing.T) {
 	if _, ok := idx.rows["skip.go"]; ok {
 		t.Error("ignored file in text index")
 	}
-	if _, ok := idx.read("private.go"); ok {
-		t.Error("stored a body that needs source redaction")
+	// Both the member and its filter must be derived from the safe text.
+	// Otherwise the filter can retain information about the withheld value.
+	const safe = "package sample\nconst password = \"**********\"\n"
+	if body, ok := idx.read("private.go"); !ok || body != safe || !bytes.Equal(idx.rows["private.go"].Filter, searchTextFilter(safe)) {
+		t.Error("expected only the redacted search text and its filter")
 	}
 	if _, ok := idx.read("found.go"); !ok {
 		t.Error("missing ordinary source")

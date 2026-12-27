@@ -1622,9 +1622,8 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	queryReads := &searchContentReadTracker{read: read}
 	read = cachedContentReader(decodedContentReader(options.searchText.reader(queryReads.Read)))
-	// The repository-wide literal lookup two blocks share. It reuses the per-term posting lists
-	// preselection already built, so it adds no corpus pass; see search_needle.go for the three
-	// sources and why it answers nothing when none of them is exact.
+	// The literal lookup shared by two blocks reuses preselection postings
+	// when available. See search_needle.go for how it verifies coverage.
 	needleIndex := &searchNeedleIndex{read: read, corpus: selection.allFiles, inferredAbbreviations: q.inferredAbbreviations}
 	needleIndex.termFiles, needleIndex.termFileTotals = selection.termPostings.snapshot()
 	if index := options.searchText; index != nil {
@@ -2953,10 +2952,10 @@ func preselectSearchFiles(
 		var grepErr error
 		// A UTF-16 or UTF-32 source spells no term in its bytes, so its
 		// byte-order mark lists it for the scorer, which reads it decoded.
-		// The snapshot of this tree recorded those files when it was built;
-		// only a cold query, whose snapshot does not exist yet, scans for the
-		// marks. They are not UTF-8, which a case-folding grep refuses in a
-		// UTF-8 locale, so they get their own exact scan beside the term scan.
+		// Indexed text has already been checked decoded. For a partial text
+		// index, scan only the unchecked paths for marks. Without a text
+		// index, reuse recorded marks where available and scan the rest.
+		// The marks are not UTF-8, so they need a separate exact scan.
 		type markedScan struct {
 			paths []string
 			err   error

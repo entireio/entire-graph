@@ -20,6 +20,14 @@ func dbURL(secret string) string {
 	return "postgres" + "://" + "app:" + secret + "@" + "db.example.invalid/app"
 }
 
+func TestSearchSourceInKeepsOnlySourceMarkers(t *testing.T) {
+	const source = "const label = \"<redacted>\"\n// password = \"synthetic-placeholder-only\"\n"
+	indexed, spans := SearchSourceIn("marks.go", source)
+	if len(spans) == 0 || strings.Count(indexed, Marker) != 1 || !strings.HasPrefix(indexed, "const label = \"<redacted>\"") || strings.Contains(indexed, "synthetic-placeholder-only") {
+		t.Error("mask the value without introducing or removing a literal marker")
+	}
+}
+
 func TestSourceRedactsCredentialValues(t *testing.T) {
 	for _, testCase := range []struct {
 		name string
@@ -438,7 +446,7 @@ func TestSourceRunScanIsLinear(t *testing.T) {
 	}
 	steps := func(text string) int {
 		var n int
-		scan(text, commentSyntaxFor("a.js"), &n)
+		scan(text, commentSyntaxFor("a.js"), &n, mask)
 		return n
 	}
 	for name, shape := range shapes {

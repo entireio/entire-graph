@@ -95,7 +95,10 @@ import (
 // one global identity revision.
 // v61 records provider stream order and builds the lexical index beside
 // each complete search entry. Per-file extraction frames have not changed.
-func searchSnapshotCacheVersion() string { return "search-snapshot-v61-" + identity.Core() }
+// v62 replaces missing redaction-sensitive members and their unmasked
+// filters with searchable, redacted text. Older entries can still read
+// unreturned Git blobs on a hit.
+func searchSnapshotCacheVersion() string { return "search-snapshot-v62-" + identity.Core() }
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`

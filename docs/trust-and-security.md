@@ -233,9 +233,12 @@ these rules existed misses instead of re-emitting the paths it named.
   file. It contains path names, substring filters and independently
   compressed copies of eligible committed text. This includes lexical
   inputs without a semantic parser. The file is created with mode `0600`.
-  Graph omits bodies larger than 4 MiB, binary bodies and bodies that
-  trigger source redaction. Such candidates can require the original
-  reader. The same ignore rules, cache key and pruning policy apply.
+  Graph masks credential values before storing a text body or its
+  substring filter. The index uses asterisks so neither a hidden value
+  nor the word `redacted` in a display marker adds search matches.
+  The rest of the file remains searchable. Graph omits binary
+  bodies and bodies larger than 4 MiB. Such candidates can require the
+  original reader. The same ignore rules, cache key and pruning policy apply.
   Treat the cache as sensitive as the checkout. The redactor is heuristic.
   Deleting this file leaves a usable graph and restores source scanning.
 

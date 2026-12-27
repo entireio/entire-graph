@@ -162,10 +162,12 @@ miss, rather than a reported hit with silently removed history relations.
 On a complete index hit, `query --head` can select and rank files from a
 private [text index](trust-and-security.md#what-it-writes). Per-file
 filters rule out impossible matches. The matcher checks the remaining
-text, including comments and literals, before counting a hit. The same
-index supplies identifier uses and context blocks. A missing or damaged
-index falls back to the regular source readers. The text index works
-with the SQLite store enabled or disabled.
+text, including comments and literals, before counting a hit. Files
+that need source redaction use their masked text for both filtering and
+ranking, so a possible match can be checked without reopening the blob.
+The same index supplies identifier uses and context blocks. A missing
+or damaged index falls back to the regular source readers. The text
+index works with the SQLite store enabled or disabled.
 
 On a complete SQLite store hit, `query --head` reads the file inventory and
 selects candidate files before loading their symbols. Narrow selections use
@@ -174,7 +176,7 @@ decode evidence only for retained edges. This keeps memory use sensitive to
 how much of the repository matches. With `--index-all-files`, a compatible
 store loads symbols in batches and follows relations on demand. Older stores,
 checkout identity rewrites and failed batch reads can require the full
-snapshot. The search cache format is now v61. The first build creates
+snapshot. The search cache format is now v62. The first build creates
 a new entry and store. Unchanged per-file extraction packs remain usable.
 
 A cold `query --head --index-all-files` can also use this batched path
