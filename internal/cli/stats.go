@@ -26,7 +26,7 @@ import (
 
 // stats answers the question users actually ask about a code graph: "did this save me
 // anything?". It is a local, read-only report over the coding-agent session transcripts that
-// already exist on disk for Claude Code, Codex and Cursor. Nothing is
+// already exist on disk for Claude Code, Codex, Cursor and Devin. Nothing is
 // uploaded; the only thing written is a per-file memo under the cache directory, which --no-cache
 // turns off.
 //
@@ -185,6 +185,7 @@ const (
 	hostClaude = "claude"
 	hostCodex  = "codex"
 	hostCursor = "cursor"
+	hostDevin  = "devin"
 )
 
 // Host counts use the same filtered, de-duplicated sessions as the report.
@@ -208,6 +209,8 @@ type statsResponse struct {
 	CodexSessionsDir          string       `json:"codex_sessions_dir,omitempty"`
 	CursorSessionsDir         string       `json:"cursor_sessions_dir,omitempty"`
 	CursorSessionsDirMissing  bool         `json:"cursor_sessions_dir_missing,omitempty"`
+	DevinSessionsDir          string       `json:"devin_sessions_dir,omitempty"`
+	DevinStoresUnreadable     []string     `json:"devin_stores_unreadable,omitempty"`
 	OversizedCodexTranscripts int          `json:"oversized_codex_transcripts_skipped"`
 	UnconfirmedBatches        int          `json:"unconfirmed_batches"`
 	IncompleteCalls           int          `json:"incomplete_calls"`
@@ -406,12 +409,20 @@ func runStats(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
+	var devin []devinSession
+	if flags.SessionsDir == "" && flags.Transcript == "" {
+		devin = devinSessions(ctx, repo, cutoff, &report)
+		if len(devin) > 0 && !report.SessionsDirFound {
+			report.SessionsDir, report.SessionsDirFound = report.DevinSessionsDir, true
+		}
+	}
 	if report.SessionsDirFound {
 		collector := newStatsCollector()
 		collector.singleTranscript = flags.Transcript
 		collector.cache = openStatsCache(statsCacheDir(flags, opts.Env), sessionsDir, opts.Version, files)
 		collector.pruned = pruned
 		collector.run(ctx, files, cutoff)
+		collector.addDevin(ctx, devin, cutoff, &report)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -3182,6 +3193,9 @@ func writeStatsText(out io.Writer, report statsResponse) {
 	if report.CursorSessionsDirMissing {
 		fmt.Fprintln(out, "  Cursor: no matching transcript directory for this checkout")
 	}
+	for _, store := range report.DevinStoresUnreadable {
+		fmt.Fprintf(out, "  Devin: cannot read %s\n", store)
+	}
 	if !report.SessionsDirFound {
 		fmt.Fprintf(out, "  sessions: not found (looked in %s)\n", report.SessionsDir)
 		fmt.Fprintln(out)
@@ -3195,6 +3209,9 @@ func writeStatsText(out io.Writer, report statsResponse) {
 	}
 	if report.CursorSessionsDir != "" && report.CursorSessionsDir != report.SessionsDir {
 		fmt.Fprintf(out, "  Cursor sessions in %s\n", report.CursorSessionsDir)
+	}
+	if report.DevinSessionsDir != "" && report.DevinSessionsDir != report.SessionsDir {
+		fmt.Fprintf(out, "  Devin sessions in %s\n", report.DevinSessionsDir)
 	}
 	fmt.Fprintf(out, "  window:   --since %s · %d session(s), %d of %d transcript file(s) parsed%s\n",
 		report.Since, report.Sessions, report.Transcripts, report.TranscriptsConsidered, oversizedSummary(report))
@@ -3211,7 +3228,7 @@ func writeStatsText(out io.Writer, report statsResponse) {
 	fmt.Fprintf(out, "graph calls: %s · exploration calls: %s%s\n",
 		humanInt(int64(report.GraphCalls)),
 		humanInt(int64(report.ExplorationCalls)), deliverySummary(report))
-	for _, name := range []string{hostClaude, hostCodex, hostCursor} {
+	for _, name := range []string{hostClaude, hostCodex, hostCursor, hostDevin} {
 		if host := report.ByHost[name]; host != nil {
 			fmt.Fprintf(out, "  %s: sessions %d · graph calls %d · exploration calls %d\n",
 				name, host.Sessions, host.GraphCalls, host.ExplorationCalls)

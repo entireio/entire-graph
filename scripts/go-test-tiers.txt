@@ -247,6 +247,7 @@ cache      internal/cli/stats_cache_test.go
 local      internal/cli/stats_codex_test.go
 local      internal/cli/stats_cursor_test.go
 local      internal/cli/stats_descriptor_review_test.go
+local      internal/cli/stats_devin_test.go
 local      internal/cli/stats_displacement_rows_test.go
 local      internal/cli/stats_displacement_test.go
 local      internal/cli/stats_gross_test.go

@@ -707,9 +707,9 @@ comparisons ignore local checkout settings on both sides.
 | `statusline` | Renders index status, session token estimates, and context window usage when available. Claude Code runs it when you [opt in](agents.md). |
 | `stats` | Reports Graph and exploration usage in local coding-agent transcripts for humans. It can cache summaries locally unless you pass `--no-cache`. |
 
-`stats --verbose` shows session and call counts for Claude Code, Codex and Cursor.
+`stats --verbose` shows session and call counts for Claude Code, Codex, Cursor and Devin.
 With `--format json`, `by_host` maps each contributing host (`claude`, `codex`,
-`cursor`) to its session count, graph and exploration calls, returned bytes and
+`cursor`, `devin`) to its session count, graph and exploration calls, returned bytes and
 reported token usage. The top-level totals cover the same sessions.
 See [transcript discovery](operations.md#transcript-discovery) for input formats.
 

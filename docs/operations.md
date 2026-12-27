@@ -457,6 +457,20 @@ Only structured commands and tool inputs count. A message that just quotes a
 command contributes no call. Transcripts without usage data contribute no
 reported tokens.
 
+Stats also reads the session database of Devin CLI,
+`~/.local/share/devin/cli/sessions.db` (under `$XDG_DATA_HOME` or
+`$DEVIN_SESSIONS_DIR` when set, `%APPDATA%\devin` on Windows), and
+`cli-next/sessions.db` next to it, which Devin Desktop is reported to use. It
+never changes them, though SQLite can leave empty `-wal` and `-shm` files next
+to a database that Devin isn't using. Sessions started in the checkout or a
+subdirectory count. Messages that Devin later removed from the conversation still
+count, and a resumed session counts each message once. Subagent calls share the
+session's follow-up window. Stats reads these sessions again on every run.
+Devin sessions in the cloud leave nothing to read on this machine.
+`--sessions-dir` and `--transcript` don't cover Devin. A database that stats
+cannot read is named by `--verbose` and in `devin_stores_unreadable`. The
+format was observed with Devin CLI 3000.18.13 and can change.
+
 Use `--verbose` for counts by host or read `by_host` in the JSON report.
 Each entry reports `sessions`, `graph_calls`, `exploration_calls`,
 `graph_returned_bytes`, `exploration_returned_bytes` and `session_tokens`
