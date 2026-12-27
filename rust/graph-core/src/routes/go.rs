@@ -11,6 +11,8 @@ type FnKey<'a> = (&'a str, &'a str); // (receiver type name or "", function/meth
 const MAX_PREFIX_BYTES: usize = 2048;
 const MAX_MOUNT_DEPTH: usize = 16;
 const MAX_GROUP_CHAIN: usize = 128;
+/// Nesting limit of the strip analysis, as for string evaluation.
+const MAX_STRIP_DEPTH: usize = 32;
 
 const DEFAULT_FRAMEWORKS: &[&str] = &[
     "http",
@@ -1758,6 +1760,8 @@ struct Resolver<'a> {
     strip_fields: HashSet<&'a str>,
     /// Origins of names this file does not declare, one per name.
     undeclared_origins: HashMap<&'a str, OriginId>,
+    /// Current nesting of `eval_may_strip`.
+    strip_depth: usize,
     param_args: HashMap<(&'a str, &'a str, usize), Vec<Binding<'a>>>,
     method_param_targets: HashMap<&'a str, Vec<(&'a str, usize)>>,
     rewritten_decls: HashSet<usize>,
@@ -1936,7 +1940,19 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether `expr` may be a stripping middleware. Nested at most
+    /// `MAX_STRIP_DEPTH` deep; past that the answer is "may strip" (strict).
     fn eval_may_strip(&mut self, expr: Node) -> Option<bool> {
+        if self.strip_depth >= MAX_STRIP_DEPTH {
+            return charge(&mut self.budget, 1).then_some(true);
+        }
+        self.strip_depth += 1;
+        let out = self.eval_may_strip_at(expr);
+        self.strip_depth -= 1;
+        out
+    }
+
+    fn eval_may_strip_at(&mut self, expr: Node) -> Option<bool> {
         let expr = unparen(expr);
         Some(match expr.ty() {
             // `r.Use(mws...)`: the spread slice.
@@ -1952,11 +1968,11 @@ impl<'a> Resolver<'a> {
                 let mut any = false;
                 if let Some(body) = expr.field(b"body") {
                     for el in body.children() {
-                        let v = if el.ty() == b"literal_element" {
+                        let v = unparen(if el.ty() == b"literal_element" {
                             el.children().into_iter().next().unwrap_or(el)
                         } else {
                             el
-                        };
+                        });
                         if !charge(&mut self.budget, 1) {
                             return None;
                         }
@@ -2346,12 +2362,20 @@ impl<'a> Resolver<'a> {
     /// file, by assignment (`s.strip = …`) or composite literal
     /// (`S{strip: …}`). Order and overwrites are not analysed.
     fn collect_strip_fields(&mut self, root: Node) -> bool {
-        let mut stack = vec![root];
-        let mut found: Vec<(&'a str, Node)> = Vec::new();
-        while let Some(n) = stack.pop() {
+        let mut stack = vec![(root, None::<Node>)];
+        let mut found: Vec<(&'a str, Node, Option<Node>)> = Vec::new();
+        while let Some((n, func)) = stack.pop() {
             if !charge(&mut self.budget, 1) {
                 return false;
             }
+            let func = if matches!(
+                n.ty(),
+                b"function_declaration" | b"method_declaration" | b"func_literal"
+            ) {
+                Some(n)
+            } else {
+                func
+            };
             match n.ty() {
                 b"assignment_statement" => {
                     let lhs = n.field(b"left").map(list_items).unwrap_or_default();
@@ -2361,7 +2385,7 @@ impl<'a> Resolver<'a> {
                             let l = unparen(l);
                             if l.ty() == b"selector_expression" {
                                 if let Some(f) = l.field(b"field") {
-                                    found.push((self.text(f), r));
+                                    found.push((self.text(f), r, func));
                                 }
                             }
                         }
@@ -2388,15 +2412,25 @@ impl<'a> Resolver<'a> {
                             .filter(|_| val.ty() == b"literal_element")
                             .unwrap_or(val);
                         if matches!(key.ty(), b"identifier" | b"field_identifier") {
-                            found.push((self.text(key), val));
+                            found.push((self.text(key), val, func));
                         }
                     }
                 }
                 _ => {}
             }
-            stack.extend(n.children());
+            stack.extend(n.children().into_iter().map(|c| (c, func)));
         }
-        for (name, val) in found {
+        for (name, val, func) in found {
+            // A local of the assigning function: its own value.
+            let val = match (unparen(val), func) {
+                (v, Some(f)) if v.ty() == b"identifier" => {
+                    let Some(local) = self.local_value(f, self.text(v)) else {
+                        return false;
+                    };
+                    local.unwrap_or(v)
+                }
+                (v, _) => v,
+            };
             let Some(strips) = self.eval_may_strip(val) else {
                 return false;
             };
@@ -2407,30 +2441,95 @@ impl<'a> Resolver<'a> {
         true
     }
 
+    /// The value a function assigns to its local `name` (`name := v` or
+    /// `name = v`), the first found; `Some(None)` when there is none.
+    fn local_value(&mut self, func: Node, name: &str) -> Option<Option<Node>> {
+        let mut stack = vec![func];
+        while let Some(n) = stack.pop() {
+            if !charge(&mut self.budget, 1) {
+                return None;
+            }
+            if matches!(n.ty(), b"short_var_declaration" | b"assignment_statement") {
+                let lhs = n.field(b"left").map(list_items).unwrap_or_default();
+                let rhs = n.field(b"right").map(list_items).unwrap_or_default();
+                if lhs.len() == rhs.len() {
+                    for (l, r) in lhs.into_iter().zip(rhs) {
+                        let l = unparen(l);
+                        if l.ty() == b"identifier" && self.text(l) == name {
+                            return Some(Some(r));
+                        }
+                    }
+                }
+            }
+            stack.extend(n.children().into_iter().rev());
+        }
+        Some(None)
+    }
+
     fn mark_opaque_in(&mut self, root: Node) -> bool {
-        let mut stack = vec![root];
-        while let Some(node) = stack.pop() {
+        // Names inside `root` that refer to routers outside it, with the
+        // literals' own parameters and locals as shadows; selectors that may
+        // be router fields.
+        struct Refs<'a> {
+            src: &'a str,
+            inner: Vec<HashSet<&'a str>>,
+            names: Vec<&'a str>,
+            selectors: Vec<Node>,
+        }
+        impl<'a> ScopeVisitor<'a> for Refs<'a> {
+            fn push_scope(&mut self) {
+                self.inner.push(HashSet::new());
+            }
+            fn pop_scope(&mut self) {
+                self.inner.pop();
+            }
+            fn bind(&mut self, name: &'a str, _: Option<Node>, _: &'a str) {
+                if let Some(top) = self.inner.last_mut() {
+                    top.insert(name);
+                }
+            }
+            fn visit(&mut self, n: Node, _: &mut usize) -> bool {
+                match n.ty() {
+                    b"identifier" => {
+                        let name = &self.src[n.start()..n.end()];
+                        if !self.inner.iter().any(|s| s.contains(name)) {
+                            self.names.push(name);
+                        }
+                    }
+                    b"selector_expression" => self.selectors.push(n),
+                    _ => {}
+                }
+                true
+            }
+        }
+        let mut v = Refs {
+            src: self.src,
+            inner: Vec::new(),
+            names: Vec::new(),
+            selectors: Vec::new(),
+        };
+        if !walk_scoped(root, self.src, &mut v, &mut self.budget) {
+            return false;
+        }
+        for sel in v.selectors {
+            if let Some((_, oid)) = self.field_router(sel) {
+                self.origins[oid].opaque = true;
+            }
+        }
+        for name in v.names {
             if !charge(&mut self.budget, 1) {
                 return false;
             }
-            // A function literal inside the wrapped handler may serve a
-            // router too (`api.ServeHTTP(w, r)`): it is inside the wrap.
-            if let Some((_, oid)) = self.field_router(node) {
-                self.origins[oid].opaque = true;
-                continue;
-            }
-            if node.ty() == b"identifier" {
-                let name = self.text(node);
-                if let Some(bid) = self.lookup_id(name) {
-                    if let Some(oid) = self.bindings[bid].origin {
-                        self.origins[oid].opaque = true;
-                    }
-                } else if let Some(&oid) = self.undeclared_origins.get(name) {
+            if let Some(bid) = self.lookup_id(name) {
+                if let Some(oid) = self.bindings[bid].origin {
                     self.origins[oid].opaque = true;
                 }
-                continue;
+            } else if !self.imports.contains_key(name) {
+                // A router declared in another file: created on first
+                // sight, so the order of functions does not matter.
+                let oid = self.undeclared_origin(name);
+                self.origins[oid].opaque = true;
             }
-            stack.extend(node.children().into_iter().rev());
         }
         true
     }
@@ -4313,6 +4412,7 @@ pub(super) fn go(
         pkg_var_types: HashMap::new(),
         strip_fields: HashSet::new(),
         undeclared_origins: HashMap::new(),
+        strip_depth: 0,
         param_args: HashMap::new(),
         method_param_targets: HashMap::new(),
         rewritten_decls: HashSet::new(),
@@ -4748,6 +4848,46 @@ func multi() {
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
         let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
         assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    fn nested_middleware_source(inner: &str) -> String {
+        format!(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc pass(n http.Handler) http.Handler {{ return n }}\nfunc main() {{\n\tr := chi.NewRouter()\n\tmws := {inner}\n\tr.Use(mws...)\n\tr.Get(\"/x\", h)\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", r)\n\thttp.ListenAndServe(\":2\", m)\n}}\n"
+        )
+    }
+
+    #[test]
+    fn append_nested_fifty_thousand_deep_is_capped() {
+        // Past the strip analysis' depth cap the answer is "may strip": the
+        // chi route goes, the separate mux route stays. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = String::from("[]func(http.Handler) http.Handler{}");
+        for _ in 0..50_000 {
+            inner = format!("append({inner}, pass)");
+        }
+        let start = std::time::Instant::now();
+        let (_, rows) = resolve_source(nested_middleware_source(&inner));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    #[test]
+    fn parenthesised_literals_nested_fifty_thousand_deep() {
+        // A slice literal whose element is a literal in 50,000 parentheses:
+        // unwrapped, then skipped as a nested literal. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut el = String::from("pass");
+        for _ in 0..50_000 {
+            el = format!("({el})");
+        }
+        let inner = format!("[]func(http.Handler) http.Handler{{{el}}}");
+        let start = std::time::Instant::now();
+        let (_, rows) = resolve_source(nested_middleware_source(&inner));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let mut ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["external:route:/x", "external:route:/y"]);
     }
 
     #[test]

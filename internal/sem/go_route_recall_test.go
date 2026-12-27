@@ -139,6 +139,8 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
+	"local stripping closure stored into a field in a later function":                       "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"literal parameter shadowing a mux inside StripPrefix":                                  "kept as on main: a function literal's own parameter is not the outer mux; the Go engine drops the route",
 	"stripping field assigned in a function walked after its use":                           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"field assigned a stripping helper after its use":                                       "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"field given a stripping helper in a composite literal":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -3751,6 +3753,92 @@ func routes() {
 	http.ListenAndServe(":1", root)
 }
 `,
+		},
+		{
+			name: "undeclared receiver wrapped by StripPrefix in an earlier function",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func serve() { http.ListenAndServe(":1", http.StripPrefix("/api", api)) }
+func routes() { api.HandleFunc("/x", xH) }
+`,
+		},
+		{
+			name: "undeclared receiver passed to a stripping helper in an earlier function",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func wrap(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+func serve() { http.ListenAndServe(":1", wrap(api)) }
+func routes() { api.HandleFunc("/x", xH) }
+`,
+		},
+		{
+			name: "local stripping closure stored into a field in a later function",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func (s *S) init() {
+	strip := func(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+	s.strip = strip
+}
+`,
+		},
+		{
+			name: "local non-stripping closure stored into a field in a later function",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func (s *S) init() {
+	strip := func(h http.Handler) http.Handler { return h }
+	s.strip = strip
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "literal parameter shadowing a mux inside StripPrefix",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	m := http.NewServeMux()
+	m.HandleFunc("/keep", xH)
+	http.Handle("/api/", http.StripPrefix("/api", http.HandlerFunc(func(w http.ResponseWriter, m *http.Request) {})))
+	http.ListenAndServe(":1", m)
+}
+`,
+			want: []string{"/api/ (inline)", "/keep -> xH"},
+		},
+		{
+			name: "literal using the outer mux inside StripPrefix",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	m := http.NewServeMux()
+	m.HandleFunc("/keep", xH)
+	http.Handle("/api/", http.StripPrefix("/api", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { m.ServeHTTP(w, r) })))
+	http.ListenAndServe(":1", m)
+}
+`,
+			want: []string{"/api/ (inline)"},
 		},
 	}, nil)
 }
