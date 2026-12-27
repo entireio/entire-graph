@@ -201,8 +201,11 @@ fn invokes(f: &File) -> Vec<(String, usize)> {
             if spec.all_children().iter().any(|c| c.ty() == b"type") {
                 continue;
             }
-            if spec.field(b"name").map(|n| n.text(src)) == Some(b"invoke") {
-                let local = spec.field(b"alias").or(spec.field(b"name")).unwrap();
+            let Some(name) = spec.field(b"name") else {
+                continue;
+            };
+            if name.text(src) == b"invoke" {
+                let local = spec.field(b"alias").unwrap_or(name);
                 locals.push(local.text(src).to_vec());
                 specifiers.push(local.start());
             }
