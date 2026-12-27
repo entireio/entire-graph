@@ -1230,7 +1230,7 @@ fn a_long_chain_of_parents_neither_recurses_without_bound_nor_binds() {
 #[test]
 fn a_wrong_closer_ends_its_group_at_once() {
     // `(` closed by `]`: the group ends there, not at the statement end.
-    let (ts, _, _) = lex("x = a(1] + b\n");
+    let (ts, _) = lex("x = a(1] + b\n");
     let open = ts.iter().position(|t| t.is("(")).unwrap();
     assert!(ts[open + 2].is("]"));
     assert_eq!(postfix_end(&ts, open), open + 3);
@@ -1316,5 +1316,47 @@ fn a_parent_listed_many_times_is_read_once() {
         1,
         "{:?}",
         &got[..got.len().min(8)]
+    );
+}
+
+#[test]
+fn any_lexical_or_structural_doubt_leaves_the_file_unbound() {
+    // Each row puts one malformed piece into a function that otherwise
+    // calls `helper`, a real function file: the declarations stay, no
+    // edge binds, and the file reports one parse failure.
+    for (case, body) in [
+        ("single-quoted string that does not close", "s = 'oops\n"),
+        ("double-quoted string that does not close", "s = \"oops\n"),
+        ("string in command text that does not close", "disp 'oops\n"),
+        ("block comment that does not close", "%{\nhelper(2);\n"),
+        ("closer without its opener", "x = 1);\n"),
+        ("closer of another kind", "x = helper(1];\n"),
+        ("opener without its closer", "x = [1, 2;\n"),
+        ("continuation at the end of the file", "x = 1 ..."),
+        ("character no rule reads", "x = 1 $ 2;\n"),
+        ("backtick", "x = `ls`;\n"),
+        (
+            "dialects end a string apart",
+            "s = \"path\\\" helper(1) \";\n",
+        ),
+        ("shell escape", "!ls\n"),
+        ("end without a block", "end\nend\n"),
+    ] {
+        let a = format!("function a()\nhelper(1);\n{body}\nend\n");
+        let (inv, failures) = inventory(&[("helper.m", HELPER), ("a.m", &a)]);
+        assert_eq!(failures.len(), 1, "{case}: {failures:?}");
+        assert!(
+            inv.files[1].symbols.iter().any(|s| s.name == "a"),
+            "{case}: declarations lost"
+        );
+        let mut found = Vec::new();
+        resolve(&inv, &mut |e| found.push(e.kind.clone()));
+        assert!(found.is_empty(), "{case}: {found:?}");
+    }
+    // The control binds.
+    let a = "function a()\nhelper(1);\nend\n";
+    assert_eq!(
+        edges(&[("helper.m", HELPER), ("a.m", a)]),
+        ["a CALLS helper"]
     );
 }

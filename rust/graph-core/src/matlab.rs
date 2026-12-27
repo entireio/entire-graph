@@ -199,9 +199,9 @@ fn command_follows(src: &str, i: usize) -> Option<bool> {
 }
 
 // Where a string that opens at `start` ends: after its closing quote, or at
-// the end of the line. A doubled quote stands for one quote; with `escapes`,
-// a backslash also escapes the next character.
-fn string_end(b: &[u8], start: usize, quote: u8, escapes: bool) -> usize {
+// the end of the line; and whether it closed. A doubled quote stands for one
+// quote; with `escapes`, a backslash also escapes the next character.
+fn string_end(b: &[u8], start: usize, quote: u8, escapes: bool) -> (usize, bool) {
     let mut j = start + 1;
     while j < b.len() && b[j] != b'\n' {
         if escapes && b[j] == b'\\' && b.get(j + 1).is_some_and(|&n| n != b'\n') {
@@ -213,21 +213,21 @@ fn string_end(b: &[u8], start: usize, quote: u8, escapes: bool) -> usize {
                 j += 2;
                 continue;
             }
-            return j + 1;
+            return (j + 1, true);
         }
         j += 1;
     }
-    j.min(b.len())
+    (j.min(b.len()), false)
 }
 
-// The tokens, and whether a double-quoted string ends at a different place
-// when a backslash escapes the quote after it, as one dialect reads it. The
-// reader then cannot tell code from text on that line.
-// The third value tells whether the brackets balance.
-fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
+// The tokens, and the first doubt about how the file reads, if any: a string
+// or block comment that does not close, a double-quoted string two dialects
+// end apart, a shell escape, brackets that do not pair, a continuation at
+// the end of the file or after a statement's first name, or a character no
+// rule reads. One doubt leaves the whole file unbound.
+fn lex(src: &str) -> (Vec<Token<'_>>, Option<&'static str>) {
     let b = src.as_bytes();
-    let mut doubt = false;
-    let mut balanced = true;
+    let mut doubt: Option<&'static str> = None;
     let mut out: Vec<Token> = Vec::new();
     let (mut i, mut line, mut depth) = (0usize, 1usize, 0usize);
     let mut space = true;
@@ -286,6 +286,9 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     nest -= 1;
                 }
                 if nest == 0 || end >= b.len() {
+                    if nest != 0 {
+                        doubt.get_or_insert("block comment does not close");
+                    }
                     i = end;
                     break;
                 }
@@ -298,7 +301,7 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
         // `!` opening a statement is a shell escape in one dialect and a
         // negation in the other: the reader cannot tell code from text.
         if at_start && c == b'!' && b.get(i + 1) != Some(&b'=') {
-            doubt = true;
+            doubt.get_or_insert("shell escape or negation cannot be told apart");
         }
         if c == b'%' || c == b'#' {
             i = src[i..].find('\n').map_or(b.len(), |k| i + k);
@@ -306,7 +309,12 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
         }
         // `...` continues the statement on the next line; the rest is a comment.
         if src[i..].starts_with("...") {
-            i = src[i..].find('\n').map_or(b.len(), |k| i + k + 1);
+            let Some(k) = src[i..].find('\n') else {
+                doubt.get_or_insert("continuation ends the file");
+                i = b.len();
+                continue;
+            };
+            i += k + 1;
             if b.get(i - 1) == Some(&b'\n') {
                 line += 1;
             }
@@ -326,9 +334,15 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
             });
         let kind;
         if c == b'"' || (c == b'\'' && !transpose) {
-            i = string_end(b, i, c, false);
-            if c == b'"' && string_end(b, start, c, true) != i {
-                doubt = true;
+            let closed;
+            (i, closed) = string_end(b, i, c, false);
+            if !closed {
+                doubt.get_or_insert("string does not close on its line");
+            }
+            if c == b'"' && string_end(b, start, c, true).0 != i {
+                doubt.get_or_insert(
+                    "double-quoted string ends at different places as dialects read it",
+                );
                 i = src[start..].find('\n').map_or(b.len(), |k| start + k);
             }
             kind = Kind::Str;
@@ -350,6 +364,9 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
             }
             kind = Kind::Number;
         } else {
+            if !b"()[]{};,=+-*/\\^'.:<>~!&|@?".contains(&c) {
+                doubt.get_or_insert("character no rule reads");
+            }
             i += if src
                 .get(i..i + 2)
                 .is_some_and(|two| OPERATORS.contains(&two))
@@ -380,7 +397,9 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     "]" => b'[',
                     _ => b'{',
                 };
-                balanced &= brackets.pop() == Some(opener);
+                if brackets.pop() != Some(opener) {
+                    doubt.get_or_insert("closing bracket does not match an opening one");
+                }
                 depth = depth.saturating_sub(1);
             }
             _ => {}
@@ -449,7 +468,11 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
         } else {
             Some(false)
         };
-        doubt |= command.is_none();
+        if command.is_none() {
+            doubt.get_or_insert(
+                "continuation after a statement's first name hides whether it is a command",
+            );
+        }
         if command == Some(true) {
             head = false;
             // The words up to the end of the statement: blanks part them,
@@ -479,8 +502,9 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     }
                     let open = i;
                     let unsure = if c == b'\'' || c == b'"' {
-                        i = string_end(b, open, c, false);
-                        c == b'"' && string_end(b, open, c, true) != i
+                        let closed;
+                        (i, closed) = string_end(b, open, c, false);
+                        !closed || (c == b'"' && string_end(b, open, c, true).0 != i)
                     } else {
                         i += 1;
                         b[open..].starts_with(b"...")
@@ -488,7 +512,7 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     // A quote two dialects end apart, or a continuation in
                     // command text: the reader cannot tell where it ends.
                     if unsure {
-                        doubt = true;
+                        doubt.get_or_insert("string or continuation in command text ends where the reader cannot tell");
                         i = src[open..].find('\n').map_or(b.len(), |k| open + k);
                     }
                 }
@@ -504,7 +528,10 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
             }
         }
     }
-    (out, doubt, balanced && depth == 0)
+    if !brackets.is_empty() {
+        doubt.get_or_insert("opening bracket does not close");
+    }
+    (out, doubt)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -751,16 +778,14 @@ const DEFINERS: usize = 256;
 
 pub(crate) fn scan(src: &str) -> Scan {
     let src = src.trim_start_matches('\u{feff}');
-    let (ts, doubt, balanced) = lex(src);
-    let error = if !balanced {
-        Some("MATLAB brackets do not balance")
-    } else if doubt {
-        Some("a MATLAB string or command ends at different places as dialects read it; no call in the file is bound")
-    } else {
-        None
-    };
+    let (ts, doubt) = lex(src);
     let mut out = Scan {
-        error: error.map(|e| ("E_PARSE_ERROR", e.to_owned())),
+        error: doubt.map(|why| {
+            (
+                "E_PARSE_ERROR",
+                format!("MATLAB reader is unsure how the file reads: {why}; no call in the file is bound"),
+            )
+        }),
         ..Default::default()
     };
     let last_line = ts
