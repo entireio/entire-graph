@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/entireio/entire-graph/internal/agentsetup"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
@@ -346,8 +347,11 @@ func runStats(ctx context.Context, opts Options, args []string) error {
 		return err
 	}
 
+	// --transcript and --sessions-dir need no repository, so a failure to
+	// discover one is tolerated with them; a chosen path that names no
+	// directory is not.
 	repo, repoErr := resolveRepo(ctx, opts.Env, flags.Repo)
-	if repoErr != nil && flags.SessionsDir == "" && flags.Transcript == "" {
+	if repoErr != nil && (errors.Is(repoErr, agentsetup.ErrNoSuchDirectory) || flags.SessionsDir == "" && flags.Transcript == "") {
 		return repoErr
 	}
 	if repo != "" {

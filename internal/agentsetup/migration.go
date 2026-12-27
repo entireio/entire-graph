@@ -1,11 +1,14 @@
 package agentsetup
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 // Existing names remain redirects for clients with explicit legacy imports.
@@ -165,14 +168,31 @@ func statRoot(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(abs)
-	if err != nil {
+	if err := RequireDirectory(p); err != nil {
 		return "", err
 	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("project root is not a directory: %s", abs)
-	}
 	return abs, nil
+}
+
+// ErrNoSuchDirectory marks a chosen repository path that does not name a
+// directory.
+var ErrNoSuchDirectory = errors.New("no such directory")
+
+// RequireDirectory checks a repository path the caller chose, by --repo or
+// ENTIRE_REPO_ROOT: it must exist and be a directory, and need not be a Git
+// checkout. A missing path and a path that names a file both fail as
+// "<path>: no such directory", wrapping ErrNoSuchDirectory, in every command.
+// Any other failure to stat the path (a permission denial, say) is returned as
+// it is, since the path may well exist.
+func RequireDirectory(p string) error {
+	info, err := os.Stat(p)
+	if err == nil && info.IsDir() {
+		return nil
+	}
+	if err == nil || errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return fmt.Errorf("%s: %w", p, ErrNoSuchDirectory)
+	}
+	return err
 }
 
 // isHomeFolder reports whether dir is the user's home folder, compared as files so a home reached

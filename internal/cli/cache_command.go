@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/entireio/entire-graph/internal/agentsetup"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
@@ -53,7 +54,10 @@ func runCachePrune(ctx context.Context, opts Options, args []string) error {
 		}
 		age = parsed
 	}
-	cacheDir := cacheDirForMaintenance(ctx, opts, repo, cacheFlag)
+	cacheDir, err := cacheDirForMaintenance(ctx, opts, repo, cacheFlag)
+	if err != nil {
+		return err
+	}
 	if cacheDir == "" {
 		return errors.New("cache prune: no cache directory (pass --cache-dir)")
 	}
@@ -79,17 +83,24 @@ func runCachePrune(ctx context.Context, opts Options, args []string) error {
 // read, by the same precedence and placement as the repository commands but
 // with no side effect: a relative path is placed at the checkout top level of
 // the repository (explicit, else the one the command runs in), and against
-// the working directory outside any checkout.
-func cacheDirForMaintenance(ctx context.Context, opts Options, explicitRepo, flagValue string) string {
+// the working directory outside any checkout. A chosen repository path that
+// names no directory is returned as the error, alongside the unplaced root;
+// a failure to discover a repository is not an error here.
+func cacheDirForMaintenance(ctx context.Context, opts Options, explicitRepo, flagValue string) (string, error) {
+	repo, repoErr := resolveRepo(ctx, opts.Env, explicitRepo)
+	var err error
+	if errors.Is(repoErr, agentsetup.ErrNoSuchDirectory) {
+		err = repoErr
+	}
 	dir := resolveCacheDir(flagValue, opts.Env.PluginDataDir)
 	if dir == "" {
-		return ""
+		return "", err
 	}
-	if repo, err := resolveRepo(ctx, opts.Env, explicitRepo); err == nil {
+	if repoErr == nil {
 		dir, _, _ = placeRepoCacheDir(repo, dir)
 	}
-	if abs, err := filepath.Abs(dir); err == nil {
+	if abs, absErr := filepath.Abs(dir); absErr == nil {
 		dir = abs
 	}
-	return dir
+	return dir, err
 }

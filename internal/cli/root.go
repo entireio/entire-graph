@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/entireio/entire-graph/internal/agentsetup"
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/membudget"
 	"github.com/entireio/entire-graph/internal/sem"
@@ -584,7 +586,10 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 
 	// Where the cache lives and how big it is: a cache is derivative state, and
 	// one entry can be many times the size of the source it was built from.
-	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, repoFlag, cacheFlag))
+	// A --repo that names no directory is reported below as repo_error and a
+	// problem; the cache is still measured where it would be without placement.
+	cacheDir, _ := cacheDirForMaintenance(ctx, opts, repoFlag, cacheFlag)
+	cache := sem.MeasureCache(cacheDir)
 	report["cache"] = cache
 	if !asJSON {
 		fmt.Fprintf(opts.Stdout, "cache_dir=%s\n", termsafe.Line(valueOrUnset(cache.Dir)))
@@ -618,7 +623,15 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			fmt.Fprintf(opts.Stdout, "repo_root=%s\n", valueOrUnset(""))
 			fmt.Fprintf(opts.Stdout, "repo_error=%s\n", err)
 		}
-		if repoFlag != "" {
+		switch {
+		case errors.Is(err, agentsetup.ErrNoSuchDirectory):
+			// The message already names the path; say where it came from.
+			source := "--repo "
+			if repoFlag == "" {
+				source = "ENTIRE_REPO_ROOT "
+			}
+			checks.problem(source + err.Error())
+		case repoFlag != "":
 			checks.problem("--repo " + repoFlag + ": " + err.Error())
 		}
 		return checks.finish()
@@ -1877,11 +1890,11 @@ func requireRangeRepoRoot(ctx context.Context, repo, command string) error {
 }
 
 func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, error) {
-	if explicit != "" {
-		return explicit, nil
-	}
-	if env.RepoRoot != "" {
-		return env.RepoRoot, nil
+	if chosen := cmp.Or(explicit, env.RepoRoot); chosen != "" {
+		if err := agentsetup.RequireDirectory(chosen); err != nil {
+			return "", err
+		}
+		return chosen, nil
 	}
 	if os.Getenv("GIT_CEILING_DIRECTORIES") != "" {
 		// Git canonicalizes ceiling entries before discovery. A caller-controlled

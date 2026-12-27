@@ -146,6 +146,7 @@ local      internal/cli/relation_agent_timing_test.go
 local      internal/cli/relation_filter_test.go
 repo       internal/cli/repo_key_colon_test.go
 repo       internal/cli/repo_line_endings_test.go
+repo       internal/cli/repo_path_test.go
 cache      internal/cli/report_test.go
 diff-risk  internal/cli/risk_gate_test.go
 diff-risk  internal/cli/risk_markdown_test.go
