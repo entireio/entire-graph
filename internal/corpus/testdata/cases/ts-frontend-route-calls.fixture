@@ -130,3 +130,28 @@ file "web/module_level.ts" 41
 const id = 7;
 fetch(`/api/users/${id}`);
 
+file "server/orders.ts" 150
+import express from "express";
+
+const app = express();
+
+function updateOrder(req, res) {
+  res.json({});
+}
+
+app.post("/api/orders/:id", updateOrder);
+
+file "web/post_spread.ts" 126
+import axios from "axios";
+
+export function viaPostSpread(id, ...rest) {
+  return axios.post(`/api/orders/${id}`, ...rest);
+}
+
+file "web/post_order.ts" 118
+import axios from "axios";
+
+export function postOrder(id, order) {
+  return axios.post(`/api/orders/${id}`, order);
+}
+

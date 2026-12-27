@@ -1,8 +1,9 @@
-stats files=18 parsed=18 symbols=30 relations=75 partial_failures=0 completeness=ok
+stats files=21 parsed=21 symbols=33 relations=86 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "server/app.ts" TypeScript
 file "server/exported.ts" TypeScript
 file "server/mounted.ts" TypeScript
+file "server/orders.ts" TypeScript
 file "web/cart.ts" TypeScript
 file "web/client.ts" TypeScript
 file "web/config.ts" TypeScript
@@ -13,6 +14,8 @@ file "web/local_axios.ts" TypeScript
 file "web/module_level.ts" TypeScript
 file "web/opts.ts" TypeScript
 file "web/post_body.ts" TypeScript
+file "web/post_order.ts" TypeScript
+file "web/post_spread.ts" TypeScript
 file "web/quoted_config.ts" TypeScript
 file "web/shadow.ts" TypeScript
 file "web/spread_args.ts" TypeScript
@@ -23,6 +26,7 @@ external external:import:axios import "axios"
 external external:import:express import "express"
 external external:route:/api/items/:id route "/api/items/:id"
 external external:route:/api/items/latest route "/api/items/latest"
+external external:route:/api/orders/:id route "/api/orders/:id"
 external external:route:/api/users route "/api/users"
 external external:route:/api/users/ route "/api/users/"
 external external:route:/api/users/:id route "/api/users/:id"
@@ -39,6 +43,7 @@ symbol TypeScript:server/app.ts:function:latestItem 7-7 "function latestItem(req
 symbol TypeScript:server/exported.ts:variable:shop 3-3 "shop = express()"
 symbol TypeScript:server/exported.ts:function:getCart 5-7 "function getCart(req, res)"
 symbol TypeScript:server/mounted.ts:function:getOrder 6-8 "function getOrder(req, res)"
+symbol TypeScript:server/orders.ts:function:updateOrder 5-7 "function updateOrder(req, res)"
 symbol TypeScript:web/cart.ts:function:loadCart 1-3 "function loadCart(id)"
 symbol TypeScript:web/client.ts:function:loadUsers 4-4 "async function loadUsers()"
 symbol TypeScript:web/client.ts:function:addUser 5-5 "async function addUser(u)"
@@ -56,6 +61,8 @@ symbol TypeScript:web/imported_config.ts:function:viaImported 4-6 "function viaI
 symbol TypeScript:web/local_axios.ts:function:viaLocal 3-5 "function viaLocal(id)"
 symbol TypeScript:web/opts.ts:variable:opts 1-1 "opts = { baseURL: \"/v2\" }"
 symbol TypeScript:web/post_body.ts:function:saveUser 3-5 "function saveUser(user)"
+symbol TypeScript:web/post_order.ts:function:postOrder 3-5 "function postOrder(id, order)"
+symbol TypeScript:web/post_spread.ts:function:viaPostSpread 3-5 "function viaPostSpread(id, ...rest)"
 symbol TypeScript:web/quoted_config.ts:function:viaQuoted 3-5 "function viaQuoted(id)"
 symbol TypeScript:web/shadow.ts:function:preview 1-3 "function preview(fetch, id)"
 symbol TypeScript:web/spread_args.ts:function:viaSpread 3-5 "function viaSpread(id, ...rest)"
@@ -72,6 +79,9 @@ CALLS TypeScript:web/imported_config.ts:function:viaImported -> external:symbol:
 CALLS TypeScript:web/post_body.ts:function:saveUser -> external:symbol:axios.post import_external 0.78 external/external
 CALLS TypeScript:web/post_body.ts:function:saveUser -> TypeScript:server/app.ts:function:createUser pattern 0.7 workspace/symbol
 CALLS TypeScript:web/post_body.ts:function:saveUser -> TypeScript:server/app.ts:function:listUsers pattern 0.7 workspace/symbol
+CALLS TypeScript:web/post_order.ts:function:postOrder -> external:symbol:axios.post import_external 0.78 external/external
+CALLS TypeScript:web/post_order.ts:function:postOrder -> TypeScript:server/orders.ts:function:updateOrder pattern 0.72 workspace/symbol
+CALLS TypeScript:web/post_spread.ts:function:viaPostSpread -> external:symbol:axios.post import_external 0.78 external/external
 CALLS TypeScript:web/quoted_config.ts:function:viaQuoted -> external:symbol:axios.get import_external 0.78 external/external
 CALLS TypeScript:web/spread_args.ts:function:viaSpread -> external:symbol:axios.get import_external 0.78 external/external
 CALLS file:web/module_level.ts -> TypeScript:server/app.ts:function:getUser pattern 0.72 workspace/symbol
@@ -84,6 +94,7 @@ DEFINES file:server/app.ts -> TypeScript:server/app.ts:function:listUsers exact 
 DEFINES file:server/exported.ts -> TypeScript:server/exported.ts:function:getCart exact 1 file/symbol
 DEFINES file:server/exported.ts -> TypeScript:server/exported.ts:variable:shop exact 1 file/symbol
 DEFINES file:server/mounted.ts -> TypeScript:server/mounted.ts:function:getOrder exact 1 file/symbol
+DEFINES file:server/orders.ts -> TypeScript:server/orders.ts:function:updateOrder exact 1 file/symbol
 DEFINES file:web/cart.ts -> TypeScript:web/cart.ts:function:loadCart exact 1 file/symbol
 DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:addUser exact 1 file/symbol
 DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:billingUsers exact 1 file/symbol
@@ -101,6 +112,8 @@ DEFINES file:web/imported_config.ts -> TypeScript:web/imported_config.ts:functio
 DEFINES file:web/local_axios.ts -> TypeScript:web/local_axios.ts:function:viaLocal exact 1 file/symbol
 DEFINES file:web/opts.ts -> TypeScript:web/opts.ts:variable:opts exact 1 file/symbol
 DEFINES file:web/post_body.ts -> TypeScript:web/post_body.ts:function:saveUser exact 1 file/symbol
+DEFINES file:web/post_order.ts -> TypeScript:web/post_order.ts:function:postOrder exact 1 file/symbol
+DEFINES file:web/post_spread.ts -> TypeScript:web/post_spread.ts:function:viaPostSpread exact 1 file/symbol
 DEFINES file:web/quoted_config.ts -> TypeScript:web/quoted_config.ts:function:viaQuoted exact 1 file/symbol
 DEFINES file:web/shadow.ts -> TypeScript:web/shadow.ts:function:preview exact 1 file/symbol
 DEFINES file:web/spread_args.ts -> TypeScript:web/spread_args.ts:function:viaSpread exact 1 file/symbol
@@ -112,6 +125,7 @@ HANDLES_ROUTE TypeScript:server/app.ts:function:getUser -> external:route:/api/u
 HANDLES_ROUTE TypeScript:server/app.ts:function:latestItem -> external:route:/api/items/latest exact 0.82 external/route
 HANDLES_ROUTE TypeScript:server/app.ts:function:listUsers -> external:route:/api/users exact 0.82 external/route
 HANDLES_ROUTE TypeScript:server/mounted.ts:function:getOrder -> external:route:/v1/orders/:id exact 0.82 external/route
+HANDLES_ROUTE TypeScript:server/orders.ts:function:updateOrder -> external:route:/api/orders/:id exact 0.82 external/route
 HTTP_CALLS TypeScript:web/client.ts:function:latest -> external:route:/api/items/latest pattern 0.7 external/route
 HTTP_CALLS TypeScript:web/client.ts:function:loadUserByAxios -> external:route:/api/users/ pattern 0.7 external/route
 HTTP_CALLS TypeScript:web/client.ts:function:loadUsers -> external:route:/api/users pattern 0.7 external/route
@@ -120,6 +134,7 @@ HTTP_CALLS TypeScript:web/quoted_config.ts:function:viaQuoted -> external:route:
 IMPORTS file:server/app.ts -> external:import:express name_only 0.8 external/external
 IMPORTS file:server/exported.ts -> external:import:express name_only 0.8 external/external
 IMPORTS file:server/mounted.ts -> external:import:express name_only 0.8 external/external
+IMPORTS file:server/orders.ts -> external:import:express name_only 0.8 external/external
 IMPORTS file:web/client.ts -> external:import:axios name_only 0.8 external/external
 IMPORTS file:web/client.ts -> file:web/config.ts import_resolved 0.95 module/file
 IMPORTS file:web/configured_axios.ts -> external:import:axios name_only 0.8 external/external
@@ -127,6 +142,8 @@ IMPORTS file:web/imported_config.ts -> external:import:axios name_only 0.8 exter
 IMPORTS file:web/imported_config.ts -> file:web/opts.ts import_resolved 0.95 module/file
 IMPORTS file:web/local_axios.ts -> external:import:./http name_only 0.8 external/external
 IMPORTS file:web/post_body.ts -> external:import:axios name_only 0.8 external/external
+IMPORTS file:web/post_order.ts -> external:import:axios name_only 0.8 external/external
+IMPORTS file:web/post_spread.ts -> external:import:axios name_only 0.8 external/external
 IMPORTS file:web/quoted_config.ts -> external:import:axios name_only 0.8 external/external
 IMPORTS file:web/spread_args.ts -> external:import:axios name_only 0.8 external/external
 READS_FIELD TypeScript:web/client.ts:function:addUser -> TypeScript:web/config.ts:variable:API import_resolved 0.85 module/symbol
@@ -136,4 +153,5 @@ READS_FIELD file:server/exported.ts -> TypeScript:server/exported.ts:variable:sh
 SIMILAR_TO TypeScript:server/app.ts:function:createUser -> TypeScript:server/app.ts:function:getItem pattern 0.83 workspace/symbol
 SIMILAR_TO TypeScript:server/app.ts:function:createUser -> TypeScript:server/app.ts:function:getUser pattern 0.83 workspace/symbol
 SIMILAR_TO TypeScript:server/app.ts:function:getUser -> TypeScript:server/app.ts:function:latestItem pattern 0.83 workspace/symbol
-records sha256 8acc8db0978f04e65adf3c87b3f7b838bac71a06575876865fd31199fc8819c4
+SIMILAR_TO TypeScript:server/app.ts:function:getUser -> TypeScript:server/orders.ts:function:updateOrder pattern 0.83 workspace/symbol
+records sha256 f86af9996bbd6376c649607dca241a1824390605cfe25509287ac17d09740e64
