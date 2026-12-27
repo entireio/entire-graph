@@ -186,10 +186,12 @@ entire graph version [--json]       # provider name + plugin version
 entire graph stats --repo . [--since 30d|7d|all] [--format text|json] [--sessions-dir path|--transcript path]
 ```
 
-Local report over the coding-agent session transcripts already on disk
-(`~/.claude/projects/<path-slug>/*.jsonl` and Codex rollouts for this checkout
-under `$CODEX_HOME/sessions/`, default `~/.codex/sessions/`). `--sessions-dir`
-overrides the lookup. Reports graph
+Local report over Claude Code transcripts in `~/.claude/projects/<path-slug>/`,
+Codex rollouts for this checkout under `$CODEX_HOME/sessions/` (default
+`~/.codex/sessions/`) and Cursor JSONL in
+`~/.cursor/projects/<path-slug>/agent-transcripts/`. `--sessions-dir`
+overrides discovery. Use `--verbose` for counts by host or `by_host` in JSON.
+The report includes graph
 calls per verb vs. exploration calls (`Read` whole-file / `Read` line-range / `Grep` / `Glob` /
 shell `grep|find|cat|head|tail|sed|awk`), observed result bytes, session tokens reported by transcript
 `usage`, and **observed follow-up** rates with a signed modeled balance, explicitly not measured savings.

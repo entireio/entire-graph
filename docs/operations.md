@@ -432,7 +432,7 @@ A read shared by multiple results is a follow-up for all of them, with its span
 attributed to one result. All classes reconcile to the observed-result denominator.
 An absent follow-up is not proof of an avoided call.
 
-### Claude Code and Codex discovery
+### Transcript discovery
 
 Stats reads Claude Code's project directory and checks rollout headers under
 `$CODEX_HOME/sessions/` (default `~/.codex/sessions/`). It includes Codex sessions
@@ -442,6 +442,26 @@ files without a recognizable header or absolute working directory. Use
 `--sessions-dir <path>` to scan a directory tree explicitly, including other
 checkouts, or `--transcript <path>` for a single rollout. Codex subagents have
 separate session IDs. A Claude transcript still includes its subagent files.
+
+Stats also reads Cursor JSONL under the checkout's
+`~/.cursor/projects/<path-slug>/agent-transcripts/` directory. It tries the
+checkout's spelling first, then a spelling with punctuation replaced by
+hyphens. If neither directory exists, it tries the resolved checkout path.
+Only the first matching directory is used. When automatic discovery finds
+no matching directory, `--verbose` says so and JSON includes
+`cursor_sessions_dir_missing: true`. Each file is a separate session.
+The reader recognizes structured tool uses and results in
+role messages, plus `tool_call` streams with `started` and `completed` events.
+Matching call IDs keep a repeated start or completion from counting twice.
+Only structured commands and tool inputs count. A message that just quotes a
+command contributes no call. Transcripts without usage data contribute no
+reported tokens.
+
+Use `--verbose` for counts by host or read `by_host` in the JSON report.
+Each entry reports `sessions`, `graph_calls`, `exploration_calls`,
+`graph_returned_bytes`, `exploration_returned_bytes` and `session_tokens`
+after applying the same time window and session grouping as the totals.
+An empty report has an empty `by_host` object.
 
 Automatic Codex discovery opens headers of files modified within the
 `--since` window. When one of them matches, it also opens the headers of older

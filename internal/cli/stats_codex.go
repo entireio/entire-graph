@@ -17,8 +17,8 @@ import (
 
 // Only the stats command probes Codex metadata. The Claude status line never
 // walks a Codex home or opens unrelated transcripts.
-// statsTranscripts also returns the Codex rollouts skipped only because their
-// mtime precedes the cutoff and no session in the window shares them. Their
+// statsTranscripts also returns the Cursor files and Codex rollouts skipped
+// because their mtime precedes the cutoff and no active session shares them. Their
 // memo entries must survive a narrow window for a later wider one.
 func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time) ([]transcriptFile, []transcriptFile, *os.Root, error) {
 	var files, pruned []transcriptFile
@@ -32,36 +32,48 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 	}
 	if explicit {
 		for i := range files {
-			// Group Codex rollouts by the ID in the header, not the filename.
-			identifyCodex(&files[i])
-			if flags.Transcript != "" && files[i].path == flags.Transcript && files[i].codex {
-				return files[i : i+1], nil, nil, nil // Codex subagents have their own session IDs.
+			// Defer opening possible subagents until the full parent summary
+			// confirms they belong in scope.
+			if flags.Transcript != "" && files[i].path != flags.Transcript {
+				continue
+			}
+			if files[i].identifyStandaloneSession() && flags.Transcript != "" {
+				return files[i : i+1], nil, nil, nil
 			}
 		}
 		return files, nil, nil, nil
+	}
+	cursorDir, cursors, cursorPruned := cursorTranscripts(report.RepoRoot, cutoff)
+	report.CursorSessionsDirMissing = cursorDir == ""
+	if len(cursors)+len(cursorPruned) > 0 {
+		files = append(files, cursors...)
+		report.CursorSessionsDir = cursorDir
+		if !report.SessionsDirFound {
+			report.SessionsDir, report.SessionsDirFound = cursorDir, true
+		}
 	}
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
 		user, err := os.UserHomeDir()
 		if err != nil {
-			return files, nil, nil, nil
+			return files, cursorPruned, nil, nil
 		}
 		home = filepath.Join(user, ".codex")
 	}
 	if remoteVolume(home) || report.RepoRoot == "" || remoteVolume(report.RepoRoot) {
-		return files, nil, nil, nil
+		return files, cursorPruned, nil, nil
 	}
 	dir, err := filepath.Abs(filepath.Join(home, "sessions"))
 	if err != nil || remoteVolume(dir) {
-		return files, nil, nil, nil
+		return files, cursorPruned, nil, nil
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeIrregular != 0 {
-		return files, nil, nil, nil
+		return files, cursorPruned, nil, nil
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return files, nil, nil, nil
+		return files, cursorPruned, nil, nil
 	}
 	repo := filepath.Clean(report.RepoRoot)
 	canonical, err := filepath.EvalSymlinks(repo)
@@ -84,7 +96,7 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 			pruned = append(pruned, file)
 			return nil
 		}
-		cwd, ok := identifyCodex(&file)
+		cwd, ok := identifyCodex(&file, file.prefix())
 		if !ok || !(codexCheckout(repo, cwd) || (repo != canonical && codexCheckout(canonical, cwd))) {
 			return nil
 		}
@@ -113,7 +125,7 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 				kept = append(kept, file)
 				continue
 			}
-			cwd, ok := identifyCodex(&file)
+			cwd, ok := identifyCodex(&file, file.prefix())
 			if ok && active[file.session] && (codexCheckout(repo, cwd) || (repo != canonical && codexCheckout(canonical, cwd))) {
 				files = append(files, file)
 			} else {
@@ -122,7 +134,7 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 		}
 		pruned = kept
 	}
-	return files, pruned, root, nil
+	return files, append(pruned, cursorPruned...), root, nil
 }
 
 // codexNamesActiveSession reports a rollout file name that ends with the ID
@@ -177,21 +189,39 @@ func (file transcriptFile) open() (*os.File, error) {
 // Let the shared parser decide the format. Only read a bounded prefix while
 // walking a global sessions directory. A session_meta line can itself exceed
 // 64KiB when it contains the agent instructions.
-func identifyCodex(file *transcriptFile) (string, bool) {
+func (file transcriptFile) prefix() []byte {
 	f, err := file.open()
 	if err != nil {
-		return "", false
+		return nil
 	}
 	defer f.Close()
 	reader := bufio.NewReaderSize(f, 64<<10)
 	prefix, err := readTranscriptLine(reader)
 	if err != nil && err != io.EOF {
-		return "", false
+		return nil
 	}
 	if n := reader.Buffered(); n > 0 {
 		tail, _ := reader.Peek(n)
 		prefix = append(prefix, tail...)
 	}
+	return prefix
+}
+
+// A positive probe identifies an independent session. A negative probe
+// leaves the decision to the scanner because the preamble can be long.
+func (file *transcriptFile) identifyStandaloneSession() bool {
+	prefix := file.prefix()
+	if _, ok := identifyCodex(file, prefix); ok {
+		return true
+	}
+	if cursorPrefix(prefix) {
+		file.session = "cursor\x00" + file.readPath()
+		return true
+	}
+	return false
+}
+
+func identifyCodex(file *transcriptFile, prefix []byte) (string, bool) {
 	id, cwd, ok := transcript.CodexRolloutMetadata(prefix)
 	if ok {
 		if id == "" {
