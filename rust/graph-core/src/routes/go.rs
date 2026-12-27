@@ -2076,12 +2076,12 @@ impl<'a> Resolver<'a> {
                     if self.later_writes_reach(bid) {
                         self.mw_use_observers.entry(bid).or_default().push(oid);
                     }
-                    // A stored closure: watch what it captured.
+                    // A stored closure: watch what it captures, transitively.
                     if let Some(set) = self.bindings[bid].captures.clone() {
-                        if !charge(&mut self.budget, set.len()) {
+                        let Some(ids) = self.watched_bindings(&set) else {
                             return false;
-                        }
-                        for &c in set.iter() {
+                        };
+                        for c in ids {
                             self.mw_use_observers.entry(c).or_default().push(oid);
                         }
                     }
@@ -2227,7 +2227,10 @@ impl<'a> Resolver<'a> {
     }
 
     fn observe_closure_mw(&mut self, lit: Node, target_oid: OriginId) -> bool {
-        let Some(ids) = self.closure_captures(lit) else {
+        let Some(direct) = self.closure_captures(lit) else {
+            return false;
+        };
+        let Some(ids) = self.watched_bindings(&direct) else {
             return false;
         };
         for bid in ids {
@@ -2286,27 +2289,43 @@ impl<'a> Resolver<'a> {
         if !ok {
             return None;
         }
-        // One id per captured binding, not per occurrence, followed through
-        // the closures it captures; one budget unit per binding visited.
+        // The direct captures only, one id per captured binding.
         let mut ids = v.outer_ids;
         ids.sort_unstable();
         ids.dedup();
-        let mut seen: HashSet<BindingId> = ids.iter().copied().collect();
-        let mut i = 0;
-        while i < ids.len() {
+        Some(ids)
+    }
+
+    /// The bindings a middleware reaching `Use`/`With` depends on: `roots`
+    /// and, through the closures they hold, everything those capture. One
+    /// worklist walk with a visited set over direct-capture edges, one budget
+    /// unit per edge examined; `None` when the budget runs out.
+    fn watched_bindings(&mut self, roots: &[BindingId]) -> Option<Vec<BindingId>> {
+        let mut seen: HashSet<BindingId> = HashSet::new();
+        let mut out = Vec::new();
+        let mut work: Vec<BindingId> = Vec::new();
+        for &r in roots {
             if !charge(&mut self.budget, 1) {
                 return None;
             }
-            if let Some(set) = self.bindings[ids[i]].captures.clone() {
+            if seen.insert(r) {
+                work.push(r);
+            }
+        }
+        while let Some(id) = work.pop() {
+            out.push(id);
+            if let Some(set) = self.bindings[id].captures.clone() {
                 for &c in set.iter() {
+                    if !charge(&mut self.budget, 1) {
+                        return None;
+                    }
                     if seen.insert(c) {
-                        ids.push(c);
+                        work.push(c);
                     }
                 }
             }
-            i += 1;
         }
-        Some(ids)
+        Some(out)
     }
 
     /// Port of the Go resolver's `paramValueUse`, decision for decision.
@@ -4305,6 +4324,60 @@ func multi() {
         assert!(reg.failures.is_empty(), "{:?}", reg.failures);
         let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
         assert_eq!(ids, ["external:route:/x"]);
+    }
+
+    fn closure_chain_source(n: usize, use_each: bool) -> String {
+        let mut src = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc main() {\n\tr := chi.NewRouter()\n\tf0 := func(n http.Handler) http.Handler { return n }\n",
+        );
+        for i in 1..=n {
+            src.push_str(&format!(
+                "\tf{i} := func(n http.Handler) http.Handler {{ return f{}(n) }}\n",
+                i - 1
+            ));
+            if use_each {
+                src.push_str(&format!("\tr.Use(f{i})\n"));
+            }
+        }
+        if !use_each {
+            src.push_str(&format!("\tr.Use(f{n})\n"));
+        }
+        src.push_str("\tr.Get(\"/x\", h)\n\thttp.ListenAndServe(\":1\", r)\n}\n");
+        src
+    }
+
+    #[test]
+    fn chain_of_twenty_thousand_closures_used_once() {
+        // Each closure stores its one direct capture; the one `Use` walks
+        // the chain once, one budget unit per edge. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(closure_chain_source(20_000, false));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
+    }
+
+    #[test]
+    fn five_thousand_chained_closures_each_used() {
+        // Each `Use` walks its chain: quadratic edges in total, every one
+        // charged, so the file either finishes or stops on the budget with
+        // the machine-readable failure. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(closure_chain_source(5_000, true));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let budget_stop = reg
+            .failures
+            .iter()
+            .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED");
+        if budget_stop {
+            assert!(rows.is_empty(), "{rows:?}");
+        } else {
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            assert_eq!(rows.len(), 1, "{rows:?}");
+        }
     }
 
     #[test]
