@@ -108,6 +108,7 @@ pub struct Parsed {
     pub legacy: Option<Box<crate::legacy::References>>,
     pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
     pub call_exclusions: crate::syntax::call_sites::Exclusions,
+    pub(crate) scala: Option<Box<crate::syntax::call_sites::scala::Declarations>>,
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
@@ -121,6 +122,8 @@ pub struct Parsed {
 pub(crate) struct LocalFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imports: Option<Box<crate::syntax::import_context::Cached>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scala: Option<Box<crate::syntax::call_sites::scala::Declarations>>,
     #[serde(with = "lazy_facts")]
     pub values: std::sync::OnceLock<Vec<crate::syntax::go_values::Site>>,
     #[serde(with = "lazy_facts")]

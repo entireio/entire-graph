@@ -6,6 +6,7 @@ mod declared;
 #[cfg(test)]
 mod js_property_tests;
 mod positions;
+pub(super) mod scala;
 pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
@@ -737,6 +738,10 @@ impl<'a> Calls<'a> {
         offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
+        if from.language == "Scala" && !is_type(from) {
+            // Infix and bare applications do not require a dot.
+            idx.scala.emit(self, from, block, offset, emit);
+        }
         if is_type(from)
             || (!matches!(from.language.as_str(), "Ruby" | "Kotlin")
                 && !block.contains('.')
@@ -1010,6 +1015,11 @@ impl<'a> Calls<'a> {
         };
         for c in pattern.captures_iter(&stripped) {
             let raw = c.get(1).unwrap();
+            // Only parsed Scala selections may bind this, including when
+            // the parent order was undecidable and emitted no relation.
+            if from.language == "Scala" && raw.as_str() == "this" {
+                continue;
+            }
             if javascript || from.language == "TypeScript" {
                 let scan = self.js.get(from.file_path.as_str());
                 if let Some(ty) = scan.and_then(|s| {
