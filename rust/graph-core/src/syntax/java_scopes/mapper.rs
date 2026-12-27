@@ -352,6 +352,53 @@ interface Items {
     }
 
     #[test]
+    fn mapper_scope_timeout_reports_once_and_keeps_duplicates_ambiguous() {
+        // Extra tokens force a deadline check on the duplicate without
+        // changing the declarations or making the Java source invalid.
+        let duplicate = format!(
+            "package p; interface M {{ int other(); }}{}",
+            "\n/* more */".repeat(512)
+        );
+        let mut inv = Inventory {
+            files: vec![
+                file(
+                    "m.xml",
+                    "<mapper namespace='p.M'><select id='get'/></mapper>",
+                ),
+                file("M.java", "package p; interface M { int get(); }"),
+                file("Other.java", &duplicate),
+            ],
+            scope_timeout: Some((1, "1µs".into())),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+
+        let mut failures = Vec::new();
+        for _ in 0..2 {
+            resolve(&inv, &mut |_| panic!("unproven binding"), &mut failures);
+            assert_eq!(failures.len(), 1, "{failures:?}");
+            inv.files.reverse();
+        }
+        let failure = &failures[0];
+        assert_eq!(failure.file_path, "Other.java");
+        assert_eq!(failure.code, "E_PARSE_TIMEOUT");
+        assert_eq!(
+            failure.effect_on_semantic_completeness,
+            "Java interface scope unavailable; XML statement bindings may be missing"
+        );
+
+        // The same budget must allow the unique interface to resolve alone.
+        inv.files.retain(|file| file.path != "Other.java");
+        failures.clear();
+        let mut edges = Vec::new();
+        resolve(&inv, &mut |edge| edges.push(edge), &mut failures);
+        assert!(failures.is_empty(), "{failures:?}");
+        assert_eq!(edges.len(), 1);
+        assert!(edges[0].to_id.ends_with(":M.java:method:M.get"));
+    }
+
+    #[test]
     fn mapper_damaged_candidate_cannot_make_another_declaration_unique() {
         let mut inv = Inventory {
             files: vec![
