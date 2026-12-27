@@ -979,7 +979,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
         let src = pf.src;
         // Collect both function/method declarations and top-level var initializer
         // closures so writes/escapes inside `var _ = func() { ... }()` are seen.
-        let mut bodies: Vec<(FnKey, Option<&str>, Option<Node>, Node)> = Vec::new();
+        let mut bodies: Vec<(FnKey, Option<&str>, Option<Node>, Option<Node>, Node)> = Vec::new();
         for decl in pf.root.children() {
             if matches!(decl.ty(), b"function_declaration" | b"method_declaration") {
                 let Some((recv_ty, fname)) = fn_key(decl, src) else {
@@ -996,7 +996,13 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                     continue;
                 };
                 let rname = method_receiver_info(decl, src).0;
-                bodies.push((fkey, rname, decl.field(b"parameters"), body));
+                bodies.push((
+                    fkey,
+                    rname,
+                    decl.field(b"parameters"),
+                    decl.field(b"result"),
+                    body,
+                ));
             } else if decl.ty() == b"var_declaration" {
                 let mut scan = vec![decl];
                 while let Some(cur) = scan.pop() {
@@ -1005,6 +1011,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                             var_init_fn_key(pidx, cur.start()),
                             None,
                             cur.field(b"parameters"),
+                            cur.field(b"result"),
                             cur,
                         ));
                     } else {
@@ -1020,19 +1027,20 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                 }
             }
         }
-        for (fkey, rname, params_opt, body) in bodies {
+        for (fkey, rname, params_opt, result_opt, body) in bodies {
             let mut fact_scopes: Vec<HashSet<&str>> = vec![HashSet::new()];
             let mut fact_consts: Vec<HashMap<&str, Option<String>>> = vec![HashMap::new()];
             let mut strip_mw_scopes: Vec<HashSet<&str>> = vec![HashSet::new()];
             if let Some(rname) = rname {
                 fact_scopes[0].insert(rname);
             }
-            if let Some(params) = params_opt {
-                for p in params
-                    .children()
-                    .into_iter()
-                    .filter(|n| n.ty() == b"parameter_declaration")
-                {
+            for list in [params_opt, result_opt].into_iter().flatten() {
+                for p in list.children().into_iter().filter(|n| {
+                    matches!(
+                        n.ty(),
+                        b"parameter_declaration" | b"variadic_parameter_declaration"
+                    )
+                }) {
                     for pname in param_names_and_type(p, src).0 {
                         fact_scopes[0].insert(pname);
                     }
@@ -1149,7 +1157,10 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                 }
                             }
                         }
-                        if n.ty() == b"parameter_declaration" {
+                        if matches!(
+                            n.ty(),
+                            b"parameter_declaration" | b"variadic_parameter_declaration"
+                        ) {
                             for pname in param_names_and_type(n, src).0 {
                                 if let Some(cur) = fact_scopes.last_mut() {
                                     cur.insert(pname);

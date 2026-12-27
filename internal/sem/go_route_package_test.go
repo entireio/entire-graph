@@ -2615,4 +2615,39 @@ func init() {
 			t.Fatalf("expected placed /served without ROUTE_PREFIX_UNRESOLVED, got: %#v", servedRel)
 		}
 	})
+
+	t.Run("named_result_assignment_does_not_taint_package_prefix_var", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "vars.go", `package app
+
+var prefix = "/api"
+
+func dynamic() string { return "/dyn" }
+
+func other() (prefix string) {
+	prefix = dynamic()
+	return
+}
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func ping(c *gin.Context) {}
+
+func main() {
+	r := gin.New()
+	api := r.Group(prefix)
+	api.GET("/ping", ping)
+	r.Run(":8080")
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "ping", "/api/ping"); !ok {
+			t.Fatalf("named result assignment tainted package prefix var (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
 }
