@@ -12,6 +12,7 @@ local      cmd/grammar-refresh/patch_test.go
 local      cmd/grammar-refresh/refresh_test.go
 robustness cmd/graph-bench/main_test.go
 robustness cmd/graph-bench/offline_git_test.go
+local      cmd/graph-check/main_test.go
 local      internal/agentsetup/activation_test.go
 local      internal/agentsetup/adapter_test.go
 local      internal/agentsetup/agents_reparse_test.go

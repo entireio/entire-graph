@@ -246,6 +246,37 @@ an extreme cap. `query --format text` and `explain` report no cache state.
 `explain` alone skips the per-user fallback cache directory. See the
 [operations cache guide](operations.md#cache).
 
+### Check an import boundary
+
+The standalone `graph-check` command enforces one rule per invocation. For
+example, UI files may use the public storage interface but must never import
+the storage implementation directly. Build the command alongside the Rust
+companion from the repository root and try the included fixture.
+
+```sh
+mise run build:rust
+go build -o graph-check ./cmd/graph-check
+./graph-check --repo cmd/graph-check/testdata/layers --from ui --forbid-import storage
+```
+
+This prints `"ui/panel.ts" -> "storage/db.ts"` and exits 5. Change
+`--from ui` to `--from ui/safe.ts` and it exits 0 with no output. That file
+imports `storage_public/label.ts`, which imports `storage/db.ts` in turn.
+
+`--repo` defaults to the current directory. Both rule paths are required.
+Use a repository-relative file or directory with forward slashes, or `.`
+for the whole repository. Matching is case-sensitive and respects directory
+boundaries. The check reads the working tree locally with the full profile.
+It follows direct `IMPORTS` records between indexed files, including imports
+attached to symbols. External or unresolved targets and indirect paths do
+not count. A pass covers only imports the graph records.
+
+Each violating file pair appears once on stdout in sorted order, with both
+paths quoted. Diagnostics go to stderr. A recorded violation exits 5 even
+if coverage is incomplete. With no violation, a file limit or a partial
+failure affecting either side of the rule exits 4. Invalid arguments, paths
+matching no indexed file, and analysis or output errors exit 1.
+
 ### Package dependencies
 
 Each dependency declared in `package.json`, `Cargo.toml`, `pyproject.toml`,
