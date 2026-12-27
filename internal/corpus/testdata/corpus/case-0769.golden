@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=10 relations=24 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=25 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "expr/nodes.go" Go
 file "go.mod" Go Module
@@ -35,6 +35,7 @@ IMPLEMENTS Go:plugincontext/p.go:type:Provider -> Go:expr/nodes.go:type:pluginCo
 IMPLEMENTS Go:plugincontext/p.go:type:Second -> Go:expr/nodes.go:type:pluginContextProvider type_inferred 0.85 module/symbol
 READS_FIELD Go:expr/nodes.go:method:DSNode.Execute -> Go:expr/nodes.go:field:DSNode.provider type_inferred 0.9 file/symbol
 USES_TYPE Go:expr/nodes.go:method:DSNode.Execute -> Go:expr/nodes.go:type:DSNode exact 0.85 file/symbol
+USES_TYPE Go:expr/nodes.go:type:DSNode -> Go:expr/nodes.go:type:pluginContextProvider exact 0.85 file/symbol
 USES_TYPE Go:plugincontext/p.go:method:Provider.GetWithDataSource -> Go:plugincontext/p.go:type:Provider exact 0.85 file/symbol
 USES_TYPE Go:plugincontext/p.go:method:Second.GetWithDataSource -> Go:plugincontext/p.go:type:Second exact 0.85 file/symbol
-records sha256 151d7c78fc87946aa1d10cbb04ce25428a1d8ff7fd8d24f8bc8eee32a721c574
+records sha256 2fad2317cbce3af67c4097c662614d2a6b49b8f3b2855461a6f2309cf14a7b06

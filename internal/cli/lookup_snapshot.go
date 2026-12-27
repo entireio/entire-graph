@@ -5,10 +5,20 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/sem"
 )
+
+type impactBatchKey struct{}
+
+// A full working-tree snapshot can answer every symbol in the batch. A
+// focused read only covers its own symbol and must never be reused here.
+type impactBatch struct {
+	full     *sem.ProviderSnapshot
+	cacheHit bool
+}
 
 // lookupFocus is what one lookup verb reads from the graph: the subgraph to
 // load (docs/perf/focus-read-sets.md lists each verb's) and the verb's own
@@ -41,10 +51,17 @@ type lookupFocus struct {
 // load that served the verb, focused or full (traceLookupLoad).
 func loadLookupSnapshot(ctx context.Context, repo, version string, options sem.ProviderSnapshotOptions,
 	cacheDir string, disableCache bool, lookup lookupFocus, traceLoad bool, stderr io.Writer) (sem.ProviderSnapshot, bool, error) {
+	batch, _ := ctx.Value(impactBatchKey{}).(*impactBatch)
+	if options.Worktree && batch != nil && batch.full != nil {
+		return *batch.full, batch.cacheHit, nil
+	}
 	// One hash of the gz entry serves the focused attempt and the fallback.
 	ctx = sem.WithLookupDigestMemo(ctx)
 	lookup.focus.Accept = lookup.resolvesExactly
 	snapshot, focused, cacheHit, err := sem.LoadFocusedProviderSnapshot(ctx, repo, version, options, cacheDir, disableCache, lookup.focus)
+	if err == nil && options.Worktree && batch != nil && !focused {
+		batch.full, batch.cacheHit = &snapshot, cacheHit
+	}
 	if err == nil && traceLoad {
 		traceLookupLoad(stderr, focused)
 	}
@@ -89,10 +106,10 @@ func symbolResolvesExactly(snapshot sem.ProviderSnapshot, symbol, file string, l
 
 // impactCallTypes and impactTouchTypes are the relation families impact
 // reads: the call family (impactCallRelation), and the type family
-// (impactTypeRelation) with DATA_FLOWS.
+// (impactTypeRelation) with DATA_FLOWS and the READS_FIELD of its readers.
 var (
 	impactCallTypes  = []string{"CALLS", "CONSTRUCTS", "ASYNC_CALLS"}
-	impactTouchTypes = []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS"}
+	impactTouchTypes = []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS", "READS_FIELD"}
 	// testScopeHop reads the outgoing TESTS edges of the symbols the previous
 	// hop reached, so a caller that is test code only by scope (a Rust
 	// #[cfg(test)] module) is classified as a test. See markTestScopedEndpoints.
@@ -105,8 +122,8 @@ var (
 // own incoming and outgoing edges, so it needs no second hop.
 // repo is the repository the verb loads.
 func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
-	types := []string{flags.Relation}
-	if flags.Relation == "CALLS" {
+	types := flags.relations()
+	if slices.Contains(types, "CALLS") && !slices.Contains(types, "CONSTRUCTS") {
 		types = append(types, "CONSTRUCTS")
 	}
 	file, kind := focusSelectors(repo, flags.File, flags.Kind)
@@ -118,13 +135,15 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 			Kind:  kind,
 		},
 		resolvesExactly: func(snapshot sem.ProviderSnapshot) bool {
-			return symbolResolvesExactly(snapshot, flags.Symbol, flags.File, flags.Line, flags.Kind)
+			// An exact hit outside --in must still fall back to the full
+			// inventory for fuzzy matches inside the directory.
+			return symbolResolvesExactly(flags.scopedSnapshot(snapshot), flags.Symbol, flags.File, flags.Line, flags.Kind)
 		},
 	}
 }
 
 // impactLookupFocus reads the call, type and data-flow edges touching the
-// focus, then one more hop of incoming calls per extra level of --depth, plus
+// focus and the imports of it, then one more hop of incoming calls per extra level of --depth, plus
 // the focus's container, siblings and members. The caller hops also start from
 // the methods the focus overrides and from its members. Only callers are walked further:
 // the callee and type hops are terminal, so a focus that calls a function with
@@ -141,6 +160,8 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	hops := []sem.FocusHop{
 		{Types: impactTouchTypes, In: true, Out: true, Terminal: true},
 		{Types: impactCallTypes, Out: true, Terminal: true},
+		// What imports the focus: the importers of a dependency record.
+		{Types: []string{"IMPORTS"}, In: true, Terminal: true},
 	}
 	// Callers through an overridden method or a member count as callers of
 	// the focus (impact_through.go), so the caller hops start from those too.

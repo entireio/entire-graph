@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=10 relations=28 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=29 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "ItemModel.swift" Swift
 file "RemoteStore.swift" Swift
@@ -35,10 +35,11 @@ DEFINES file:Store.swift -> Swift:Store.swift:struct:Item exact 1 file/symbol
 IMPLEMENTS Swift:RemoteStore.swift:struct:RemoteStore -> Swift:Store.swift:protocol:Store name_only 0.85 module/symbol
 OVERRIDES Swift:RemoteStore.swift:method:RemoteStore.fetch -> Swift:Store.swift:method:Store.fetch exact 0.85 module/symbol
 PARAM_TYPE Swift:ItemModel.swift:method:ItemModel.init -> Swift:Store.swift:protocol:Store name_only 0.75 module/symbol
+USES_TYPE Swift:ItemModel.swift:class:ItemModel -> Swift:Store.swift:protocol:Store name_only 0.75 module/symbol
 USES_TYPE Swift:ItemModel.swift:method:ItemModel.init -> Swift:Store.swift:protocol:Store name_only 0.75 module/symbol
 USES_TYPE Swift:ItemModel.swift:method:ItemModel.load -> Swift:Store.swift:struct:Item name_only 0.75 module/symbol
 USES_TYPE Swift:RemoteStore.swift:method:RemoteStore.decode -> Swift:Store.swift:struct:Item name_only 0.75 module/symbol
 USES_TYPE Swift:RemoteStore.swift:method:RemoteStore.fetch -> Swift:Store.swift:struct:Item name_only 0.75 module/symbol
 USES_TYPE Swift:Store.swift:method:Store.fetch -> Swift:Store.swift:struct:Item exact 0.85 file/symbol
 WRITES_FIELD Swift:ItemModel.swift:method:ItemModel.init -> Swift:ItemModel.swift:field:ItemModel.store type_inferred 0.9 file/symbol
-records sha256 5c6c62de07d1f4ce13633a4a9b44e59032fd7e776c8702c56cc9c8d3f7c098cd
+records sha256 a3a3e4a052894ebe994a4c3ba88250e588c57897ea9266faaec194bf62ef8632

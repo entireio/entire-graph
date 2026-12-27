@@ -1,0 +1,160 @@
+fixture-archive v1
+file "src-tauri/src/files.rs" 40
+#[tauri::command]
+pub fn duplicate() {}
+
+file "src-tauri/src/main.rs" 269
+mod files;
+
+#[tauri::command]
+fn greet(name: String) -> String {
+    format!("Hello, {name}")
+}
+
+#[tauri::command(rename = "save_file")]
+fn write_file(path: String) {
+    let _ = path;
+}
+
+#[tauri::command]
+fn duplicate() {}
+
+fn helper() {}
+
+fn main() {
+    helper();
+}
+
+file "src/app.ts" 487
+import { invoke } from "@tauri-apps/api/core";
+
+export function greetUser(name: string) {
+  return invoke("greet", { name });
+}
+
+export function saveFile(path: string) {
+  return invoke("save_file", { path });
+}
+
+export function byOriginalName() {
+  return invoke("write_file");
+}
+
+export function computedName(command: string) {
+  return invoke(command);
+}
+
+export function ambiguousName() {
+  return invoke("duplicate");
+}
+
+export function notACommand() {
+  return invoke("helper");
+}
+
+file "src/ipc.ts" 56
+export function invoke(name: string) {
+  return name;
+}
+
+file "src/local.ts" 93
+import { invoke } from "./ipc";
+
+export function localInvoke() {
+  return invoke("greet");
+}
+
+file "plugins/store/Cargo.toml" 43
+[package]
+name = "store"
+version = "0.1.0"
+
+file "plugins/store/src/lib.rs" 141
+use tauri::command;
+
+#[command]
+fn read_store() -> String {
+    String::new()
+}
+
+pub fn init() {
+    tauri::plugin::Builder::new("store");
+}
+
+file "src/store.ts" 148
+import { invoke } from "@tauri-apps/api/core";
+
+export function readStore() {
+  return invoke("read_store");
+}
+
+invoke("greet", { name: "start" });
+
+file "app/Cargo.toml" 41
+[package]
+name = "app"
+version = "0.1.0"
+
+file "app/src/main.rs" 117
+// The plugin crate uses tauri::plugin::Builder; this one does not.
+use tauri::command;
+
+#[command]
+fn open_app() {}
+
+file "src/oneline.ts" 142
+import { invoke } from "@tauri-apps/api/core";
+
+export function first() { return 1; } export function second() { return invoke("open_app"); }
+
+file "grouped/Cargo.toml" 45
+[package]
+name = "grouped"
+version = "0.1.0"
+
+file "grouped/src/lib.rs" 106
+use tauri::{plugin::{Builder, TauriPlugin}, Manager};
+use tauri::command;
+
+#[command]
+fn grouped_cmd() {}
+
+file "renamed/Cargo.toml" 45
+[package]
+name = "renamed"
+version = "0.1.0"
+
+file "renamed/src/lib.rs" 97
+use tauri::plugin::Builder as PluginBuilder;
+use tauri::command;
+
+#[command]
+fn renamed_cmd() {}
+
+file "glob/Cargo.toml" 42
+[package]
+name = "glob"
+version = "0.1.0"
+
+file "glob/src/lib.rs" 71
+use tauri::plugin::*;
+use tauri::command;
+
+#[command]
+fn glob_cmd() {}
+
+file "src/plugins.ts" 239
+import { invoke } from "@tauri-apps/api/core";
+
+export function viaGrouped() {
+  return invoke("grouped_cmd");
+}
+
+export function viaRenamed() {
+  return invoke("renamed_cmd");
+}
+
+export function viaGlob() {
+  return invoke("glob_cmd");
+}
+

@@ -87,6 +87,8 @@ fn specialization_head<'a>(name: &str, signature: &'a str) -> Option<&'a str> {
 }
 
 pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
+    let namespace_file = matches!(file.language.as_str(), "PHP" | "C++")
+        && entities.iter().any(|e| e.kind == "namespace");
     let mut counts = HashMap::<(&str, &str), [usize; 2]>::new();
     for e in &entities {
         counts.entry((&e.kind, &e.name)).or_default()[usize::from(e.bodyless)] += 1;
@@ -132,21 +134,34 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             id.shrink_to_fit();
         }
-        // HDL escaped identifiers can contain dots. Only declaration byte
-        // spans distinguish an opaque name from a nested declaration, even
-        // when the parent and child occupy a single line.
+        // Byte spans distinguish same-line sections, nested declarations
+        // and HDL escaped identifiers that contain literal dots.
         let hdl = matches!(lang.as_str(), "Verilog" | "SystemVerilog");
         let mut lexical = None;
-        if hdl {
-            while open
-                .last()
-                .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
-            {
+        // A manifest's dependency records sit beside its generic section
+        // and setting records. Neither contains the other.
+        let dependency = e.kind == crate::manifests::KIND;
+        if (hdl || namespace_file) && !dependency && e.source_end_byte > 0 {
+            while open.last().is_some_and(|&j| {
+                let prev = &entities[j];
+                // Multiple declarators share the statement's span. Only
+                // compact C++ namespace segments nest at identical bounds.
+                prev.source_end_byte < e.source_end_byte
+                    || namespace_file
+                        && prev.source_start_byte == e.source_start_byte
+                        && prev.source_end_byte == e.source_end_byte
+                        && !(prev.kind == "namespace" && e.kind == "namespace")
+            }) {
                 open.pop();
             }
             lexical = open.last().copied();
             open.push(i);
-        } else if e.start_line > 0 && e.end_line >= e.start_line {
+        } else if !dependency
+            && !namespace_file
+            && e.start_line > 0
+            && e.end_line >= e.start_line
+            && !(lang == "OCaml" && e.local)
+        {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
                     || entities[j].end_line < e.end_line
@@ -182,11 +197,27 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             // including literal dots preceding the compound extension.
             let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
             (lexical, view)
-        } else if matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
+        } else if (e.kind == "task" && (crate::gradle::build(path) || lang == "Ruby"))
+            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig"))
+            || matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
             || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
+            || dependency
         {
             // Dots in these names are literal. Preserve lexical nesting.
             (lexical, e.name.as_str())
+        } else if namespace_file {
+            // A PHP namespace path names one section. C++ can also open
+            // a nested namespace, including the compact A::B form. An
+            // earlier, closed block with the same prefix is never its owner.
+            // A method inside an anonymous class can have no named
+            // class prefix. Its enclosing function still owns it.
+            let owner = lexical.filter(|&j| {
+                e.kind != "namespace"
+                    || lang == "C++"
+                        && entities[j].kind == "namespace"
+                        && parent(&e.name) == Some(entities[j].name.as_str())
+            });
+            (owner, e.name.rsplit('.').next().unwrap_or(&e.name))
         } else if hdl {
             let owner = match parent(&e.name) {
                 // SystemVerilog permits definitions outside their class.
@@ -209,10 +240,34 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         } else {
             let owner = match parent(&e.name) {
                 Some(p) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
+                // A MATLAB property accessor `Class.get.Name` is a method of
+                // `Class`, also beside a method named `get`.
+                Some(p)
+                    if lang == "MATLAB"
+                        && e.kind == "method"
+                        && names.get(p).is_none_or(|&j| entities[j].kind != "class") =>
+                {
+                    p.strip_suffix(".get")
+                        .or_else(|| p.strip_suffix(".set"))
+                        .and_then(|class| names.get(class).copied())
+                        .filter(|&j| entities[j].kind == "class")
+                }
                 Some(p) => names.get(p).copied(),
                 None => lexical,
             };
-            (owner, e.name.rsplit('.').next().unwrap())
+            let name = e.name.rsplit('.').next().unwrap();
+            // An Objective-C method is qualified by its full selector and
+            // named by its first part, so `moveLayout` finds every selector
+            // that starts with it.
+            let name = if lang == "Objective-C" && e.kind == "method" {
+                name.split(':')
+                    .next()
+                    .filter(|first| !first.is_empty())
+                    .unwrap_or(name)
+            } else {
+                name
+            };
+            (owner, name)
         };
         let container_id = owner
             .map(|j| {
@@ -236,7 +291,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         };
         if lang == "Pascal" {
             pascal_names.insert(e.name.to_lowercase(), i);
-        } else {
+        } else if !dependency {
             names.insert(&e.name, i);
         }
         out.push(Symbol {
@@ -269,7 +324,13 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             js_object_owner: e.js_object_owner,
             parameter_names: e.parameter_names.clone().map(Vec::into_boxed_slice),
             signature_types: e.signature_types.clone(),
+            test_marker: e.test_marker,
         });
+    }
+    if file.language == "OCaml" {
+        // Keep local lets in the signature counts and ordinals above so
+        // surviving symbols retain their compound IDs. Never index them.
+        out.retain(|symbol| !symbol.local);
     }
     crate::boundaries::append(key, file, &mut out);
     out

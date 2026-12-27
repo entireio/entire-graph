@@ -1,0 +1,37 @@
+fixture-archive v1
+file "calc.py" 95
+def add(a, b):
+    return a + b
+
+
+def mul(a, b):
+    return a * b
+
+
+def unused():
+    return 0
+
+file "tests/test_calc.py" 339
+from calc import add, mul, unused
+
+
+def test_add():
+    assert add(1, 2) == 3
+
+
+def test_sum_of_two():
+    assert add(2, 3) == 5
+
+
+def check(a, b):
+    return mul(a, b)
+
+
+def test_product():
+    assert check(2, 3) == 6
+
+
+def test_mentions_only():
+    # unused() is imported but only named here and in a string.
+    assert "unused()" != ""
+

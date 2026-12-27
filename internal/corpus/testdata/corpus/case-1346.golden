@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=12 relations=21 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=12 relations=22 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "src/InJs.js" JavaScript
 file "src/Legacy.jsx" JavaScript
@@ -41,4 +41,5 @@ IMPORTS file:src/InJs.js -> file:src/PricingButton.tsx import_resolved 0.95 modu
 IMPORTS file:src/Legacy.jsx -> file:src/PricingButton.tsx import_resolved 0.95 module/file
 IMPORTS file:src/Page.tsx -> external:import:framer-motion name_only 0.8 external/external
 IMPORTS file:src/Page.tsx -> file:src/PricingButton.tsx import_resolved 0.95 module/file
-records sha256 4447cd065cbbd8dd7de2b39c8668ed848d3cd8df1827f4d2e2ca76d72fe3de7b
+READS_FIELD TypeScript:src/Page.tsx:function:Page -> TypeScript:src/PricingButton.tsx:variable:Tabs import_resolved 0.85 module/symbol
+records sha256 f2ba722660f66f7fbc19afbdae8e4ed013c354c3318702c5142eb526b41bfbc0

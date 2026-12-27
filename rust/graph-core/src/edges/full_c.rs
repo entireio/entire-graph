@@ -1,8 +1,10 @@
 //! Full-profile C and C++ call and construction resolution. Preserve declaration
 //! order in overload sets, and do not allocate a Vec for every global name.
 use super::full_calls::variables::{Shadow, Shadows};
-use super::{is_type, resolved_call, resolver};
+use super::type_imports::{cpp, Choice};
+use super::{is_type, resolved_call, resolver, scip};
 use crate::model::*;
+use crate::syntax::namespaces;
 use std::collections::{HashMap, HashSet};
 
 enum Bucket<'a> {
@@ -25,8 +27,17 @@ impl<'a> Bucket<'a> {
 }
 
 pub(crate) struct Index<'a> {
+    cpp: &'a cpp::Files<'a>,
     members: HashMap<&'a str, &'a [Symbol]>,
     by_name: HashMap<&'a str, Bucket<'a>>,
+}
+
+// Borrow the resolved bases for this file only. The call index can
+// release per-file state between scans without copying the hierarchy.
+#[derive(Clone, Copy)]
+pub(super) struct Resolver<'a> {
+    index: &'a Index<'a>,
+    supers: &'a HashMap<&'a str, Vec<&'a str>>,
 }
 
 pub(crate) fn compatible(lang: &str, to: &Symbol) -> bool {
@@ -65,6 +76,10 @@ fn owner_matches(owner: &str, qualified: &str, name: &str) -> bool {
     if depth != 0 {
         return false;
     }
+    path_matches(owner, &head)
+}
+
+pub(super) fn path_matches(owner: &str, head: &str) -> bool {
     let parts = head.split("::").map(str::trim).collect::<Vec<_>>();
     // Dynamic programming handles repeated inline segments without expanding
     // an exponential number of possible qualified names.
@@ -101,7 +116,7 @@ pub(super) fn definition<'a>(decl: &Symbol, candidates: &[&'a Symbol]) -> Option
 }
 
 impl<'a> Index<'a> {
-    pub(crate) fn new(inv: &'a Inventory) -> Self {
+    pub(super) fn new(inv: &'a Inventory, cpp: &'a cpp::Files<'a>) -> Self {
         let mut by_name = HashMap::<_, Bucket<'a>>::new();
         let mut members = HashMap::new();
         for f in &inv.files {
@@ -125,7 +140,77 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        Self { by_name, members }
+        Self {
+            by_name,
+            members,
+            cpp,
+        }
+    }
+
+    pub(super) fn resolver<'s>(&'s self, calls: &'s super::full_calls::Index<'_>) -> Resolver<'s> {
+        Resolver {
+            index: self,
+            supers: &calls.supers,
+        }
+    }
+
+    // An out-of-line definition is a function symbol. Recover its class
+    // from the matching declaration, never from a short class name.
+    fn class_owner<'s>(&'s self, from: &'s Symbol) -> Option<&'s str> {
+        if from.kind == "method" {
+            return Some(&from.container_id);
+        }
+        if from.cpp.as_ref()?.definition_name.is_empty() {
+            return None;
+        }
+        let mut owners = self
+            .by_name
+            .get(from.name.as_str())?
+            .all()
+            .iter()
+            .filter(|s| s.kind == "method" && definition(s, &[from]).is_some())
+            .map(|s| s.container_id.as_str());
+        let owner = owners.next()?;
+        owners.all(|other| other == owner).then_some(owner)
+    }
+}
+
+impl<'a> Resolver<'a> {
+    // Stop on the first declaring class on each inheritance path. Two
+    // different declaring bases hide the namespace name but are ambiguous.
+    fn member(
+        &self,
+        from: &Symbol,
+        candidates: impl Iterator<Item = &'a Symbol> + Clone,
+    ) -> Option<Choice<'a>> {
+        let owner = self.index.class_owner(from)?;
+        let methods = candidates.clone().filter(|s| s.kind == "method");
+        methods.clone().next()?;
+        let declared = |id: &str| {
+            let method = methods.clone().find(|s| s.container_id == id)?;
+            // A constructor does not hide its class name.
+            (!candidates.clone().any(|s| is_type(s) && s.id == id)).then_some(method)
+        };
+        if let Some(local) = declared(owner) {
+            return Some(Choice::Bound(local));
+        }
+        let mut pending = self.supers.get(owner)?.clone();
+        let mut seen = HashSet::new();
+        let mut found = None;
+        while let Some(base) = pending.pop() {
+            if !seen.insert(base) {
+                continue;
+            }
+            if let Some(method) = declared(base) {
+                if found.is_some() {
+                    return Some(Choice::Blocked);
+                }
+                found = Some(Choice::Bound(method));
+            } else if let Some(parents) = self.supers.get(base) {
+                pending.extend(parents);
+            }
+        }
+        found
     }
 
     fn resolve(
@@ -133,9 +218,10 @@ impl<'a> Index<'a> {
         from: &Symbol,
         name: &str,
         allow_methods: bool,
-        emit: &mut dyn FnMut(Relation),
+        calls: &[&namespaces::Call],
+        emit: &mut dyn FnMut(Relation, Option<usize>),
     ) {
-        let Some(bucket) = self.by_name.get(name) else {
+        let Some(bucket) = self.index.by_name.get(name) else {
             return;
         };
         let all = bucket.all();
@@ -148,7 +234,12 @@ impl<'a> Index<'a> {
                         && to.start_line <= from.end_line)
                 && compatible(&from.language, to)
         });
-        let mut send = |to: &Symbol, confidence, reason: &str, scope: &str, resolution: &str| {
+        let mut send = |to: &Symbol,
+                        confidence,
+                        reason: &str,
+                        scope: &str,
+                        resolution: &str,
+                        at: Option<usize>| {
             let mapped = definition(to, all);
             let target = mapped.unwrap_or(to);
             let mut r = resolved_call(from, target, confidence, reason, scope, resolution);
@@ -167,8 +258,191 @@ impl<'a> Index<'a> {
             if is_type(target) {
                 r.kind = "CONSTRUCTS".into();
             }
-            emit(r);
+            emit(r, at);
         };
+        // A cached declaration can outlive a failed site reparse. Retain
+        // ordinary call resolution and the recorded timeout in that case.
+        if let Some((file, sites)) = self
+            .index
+            .cpp
+            .get(&from.file_path)
+            .and_then(|file| Some((file, namespaces::sites(file)?)))
+        {
+            let free = candidates.clone().filter(|s| s.kind != "method");
+            let qualified_free = free.clone().any(|s| s.qualified_name.contains('.'));
+            // Class lookup takes precedence over a namespace candidate. In a
+            // plain translation unit keep the same-file lookup below, including
+            // its ambiguity evidence and out-of-line declaration mapping.
+            let namespace_lookup = qualified_free || self.index.cpp.has_namespace_lookup(file);
+            let mut constrained = false;
+            for call in calls {
+                if name == from.name && !call.path.contains('.') {
+                    continue;
+                }
+                // A direct static call on a global class, including its
+                // out-of-line definition, keeps the existing resolution.
+                if sites.using.is_empty()
+                    && self.index.cpp.imports(file).is_empty()
+                    && call.path.matches('.').count() == 1
+                    && candidates
+                        .clone()
+                        .any(|s| s.kind == "method" && s.qualified_name == call.path)
+                    && candidates.clone().all(|s| {
+                        s.kind == "method" && s.qualified_name == call.path
+                            || s.cpp
+                                .as_ref()
+                                .is_some_and(|m| m.definition_name.replace("::", ".") == call.path)
+                    })
+                {
+                    continue;
+                }
+                let qualified = call.path.contains('.');
+                let member = if namespace_lookup
+                    && !qualified
+                    && !call.construction
+                    && !sites.using.iter().any(|u| {
+                        matches!(u.kind, namespaces::UsingKind::Declaration)
+                            && u.block_start.is_some()
+                            && u.span.contains(&call.at)
+                            && u.path.rsplit('.').next() == Some(name)
+                    }) {
+                    self.member(from, candidates.clone())
+                } else {
+                    None
+                };
+                if member.is_none() && !qualified && free.clone().next().is_none() {
+                    continue;
+                }
+                // One representative per overload set lets lookup decide
+                // the owner first. Only that owner's overloads are emitted.
+                let mut groups = HashSet::new();
+                let options = candidates.clone().filter(move |s| {
+                    (!call.construction || is_type(s))
+                        && (qualified || s.kind != "method")
+                        && (!matches!(s.kind.as_str(), "function" | "method")
+                            || groups.insert((
+                                &s.file_path,
+                                &s.qualified_name,
+                                &s.kind,
+                                s.bodyless,
+                            )))
+                });
+                let choice = member.or_else(|| {
+                    cpp::ordinary_lookup(
+                        self.index.cpp,
+                        file,
+                        Some(from),
+                        call.at,
+                        &call.path,
+                        options,
+                    )
+                });
+                match choice {
+                    None => {
+                        // ADL proves one visible declaration. Do not expand it
+                        // into an overload set that can include later members.
+                        if let Some(to) = cpp::argument_dependent_lookup(
+                            self.index.cpp,
+                            file,
+                            from,
+                            call,
+                            self.index.class_owner(from),
+                            self.supers,
+                            |key| self.index.by_name.get(key).map(Bucket::all),
+                        ) {
+                            send(
+                                to,
+                                0.86,
+                                "C++ call resolved through argument-dependent lookup",
+                                "module",
+                                "type_inferred",
+                                Some(call.at),
+                            );
+                        }
+                        constrained = true;
+                    }
+                    Some(Choice::Bound(to)) => {
+                        if matches!(to.kind.as_str(), "method" | "function") {
+                            let group = candidates.clone().filter(|s| {
+                                if !qualified && to.kind == "method" {
+                                    return s.kind == "method" && s.container_id == to.container_id;
+                                }
+                                s.bodyless == to.bodyless
+                                    && s.kind == to.kind
+                                    && s.qualified_name == to.qualified_name
+                                    && s.file_path == to.file_path
+                            });
+                            if group.clone().nth(1).is_some() {
+                                for member in group {
+                                    send(
+                                        member,
+                                        0.62,
+                                        if !qualified && to.kind == "method" {
+                                            "C++ call matched an overload set in the selected class"
+                                        } else {
+                                            "C++ call matched an overload set in the selected namespace"
+                                        },
+                                        "module",
+                                        "name_only",
+                                        Some(call.at),
+                                    );
+                                }
+                                constrained = true;
+                                continue;
+                            }
+                        }
+                        // A unique declared constructor remains a CALLS
+                        // target alongside the CONSTRUCTS edge to its type.
+                        if is_type(to) {
+                            let mut constructors = candidates
+                                .clone()
+                                .filter(|s| s.kind == "method" && s.container_id == to.id);
+                            if let (Some(ctor), None) = (constructors.next(), constructors.next()) {
+                                send(
+                                    ctor,
+                                    0.86,
+                                    "C++ constructor resolved through namespace",
+                                    "module",
+                                    "import_resolved",
+                                    Some(call.at),
+                                );
+                            }
+                        }
+                        if !qualified && to.kind == "method" {
+                            send(
+                                to,
+                                0.9,
+                                "C++ call resolved through the enclosing class or its bases",
+                                if to.file_path == from.file_path {
+                                    "file"
+                                } else {
+                                    "module"
+                                },
+                                "type_inferred",
+                                Some(call.at),
+                            );
+                        } else {
+                            send(
+                                to,
+                                0.86,
+                                "C++ call resolved through namespace",
+                                "module",
+                                "import_resolved",
+                                Some(call.at),
+                            );
+                        }
+                        constrained = true;
+                    }
+                    Some(Choice::Blocked) => constrained = true,
+                    Some(Choice::Unconstrained) => {}
+                }
+            }
+            // A prototype has no parsed invocation. Never invent a call
+            // to a namespace member from the declaration's spelling.
+            if name == from.name || constrained || from.bodyless && sites.named || qualified_free {
+                return;
+            }
+        }
         let mut best: Option<&Symbol> = None;
         let mut n = 0;
         for to in candidates.clone().filter(|s| s.file_path == from.file_path) {
@@ -187,9 +461,10 @@ impl<'a> Index<'a> {
                     "direct call expression resolved to same-file symbol",
                     "file",
                     "exact",
+                    None,
                 );
             } else {
-                send(to,0.62,&format!("ambiguous same-file call: nearest candidate among {n} same-name declarations"),"file","name_only");
+                send(to,0.62,&format!("ambiguous same-file call: nearest candidate among {n} same-name declarations"),"file","name_only",None);
             }
             return;
         }
@@ -211,6 +486,7 @@ impl<'a> Index<'a> {
                 "direct call expression matched globally unique symbol name",
                 "workspace",
                 "name_only",
+                None,
             );
         } else {
             for to in candidates {
@@ -220,14 +496,37 @@ impl<'a> Index<'a> {
                     "direct call expression matched C/C++ overload set in one file",
                     "workspace",
                     "name_only",
+                    None,
                 );
             }
         }
     }
 
-    pub(crate) fn targets(&self, from: &Symbol, name: &str) -> Vec<Relation> {
+    pub(crate) fn targets(
+        &self,
+        from: &Symbol,
+        name: &str,
+        base: usize,
+        offsets: &[usize],
+    ) -> Vec<Relation> {
         let mut out = vec![];
-        self.resolve(from, name, true, &mut |r| out.push(r));
+        let mut calls = Vec::new();
+        if let Some(sites) = self
+            .index
+            .cpp
+            .get(from.file_path.as_str())
+            .and_then(|file| namespaces::sites(file))
+        {
+            for at in offsets.iter().map(|pos| base + pos) {
+                calls.extend(
+                    sites
+                        .calls_in(at..at + 1)
+                        .iter()
+                        .filter(|call| call.name() == name),
+                );
+            }
+        }
+        self.resolve(from, name, true, &calls, &mut |r, _| out.push(r));
         out
     }
 
@@ -238,6 +537,8 @@ impl<'a> Index<'a> {
         block: &str,
         children: &HashSet<(&str, &str)>,
         emit: &mut dyn FnMut(Relation),
+        offset: usize,
+        sites: Option<&scip::Sites<'_>>,
     ) {
         let top = from.is_none();
         let file_symbol;
@@ -255,7 +556,7 @@ impl<'a> Index<'a> {
         };
         let fields = from.language == "C"
             && matches!(from.kind.as_str(), "function" | "method")
-            && !self.members.is_empty()
+            && !self.index.members.is_empty()
             && (block.contains('.') || block.contains("->"))
             && (!from.container_id.is_empty()
                 || block.as_bytes().iter().any(u8::is_ascii_uppercase)
@@ -266,42 +567,120 @@ impl<'a> Index<'a> {
         // fallback cannot emit a second, unrelated method for p->run().
         let cpp =
             (from.language == "C++" && block.contains("->")).then(|| block.replace("->", " ."));
-        for name in resolver::scan_names(
-            stripped.as_deref().or(cpp.as_deref()).unwrap_or(block),
-            false,
-            false,
-            fields,
-        )
-        .into_keys()
-        {
-            // A nested #define is a child even though it is not callable.
-            // Neither its declaration nor its uses name a workspace function.
-            if name == from.name || !top && children.contains(&(from.id.as_str(), name)) {
-                continue;
-            }
-            self.resolve(from, name, false, &mut |mut r| {
-                if top {
-                    r.confidence = r.confidence.min(0.8);
-                    r.reason = "top-level call expression resolved to symbol".into();
-                    r.evidence
-                        .push(Evidence::new("top_level_call_site", &file.path, 0, 0, name));
-                } else {
-                    r.evidence.push(Evidence::symbol("call_site", from, name));
+        // The grammar also sees `new T` and `new T{}`, and qualified calls
+        // that share the caller's short name. Retain the position of each
+        // invocation for lookup, reference ranges and flow evidence.
+        let mut parsed = HashMap::<&str, Vec<_>>::new();
+        if file.language == "C++" {
+            if let Some(facts) = namespaces::sites(file) {
+                for call in facts.calls_in(offset..offset + block.len()) {
+                    // The file scan masks declaration spans in place. A
+                    // masked invocation has already been handled by its owner.
+                    if block.as_bytes()[call.at - offset].is_ascii_whitespace() {
+                        continue;
+                    }
+                    parsed.entry(call.name()).or_default().push(call);
                 }
-                emit(r);
-            });
+            }
         }
+        let calls = |name: &str| parsed.get(name).map_or(&[][..], Vec::as_slice);
+        let direct = |emit: &mut dyn FnMut(Relation)| {
+            let mut tokens = sites.map(|_| scip::Tokens::default());
+            let mut names = resolver::scan_names_with_sites(
+                stripped.as_deref().or(cpp.as_deref()).unwrap_or(block),
+                false,
+                false,
+                fields,
+                None,
+                tokens.as_mut(),
+            );
+            for (&name, invocations) in &parsed {
+                // Supplement the ordinary scanner only for namespace
+                // lookup. Other bare calls keep their existing exclusions.
+                if invocations.iter().any(|call| call.path.contains('.'))
+                    || self.index.by_name.get(name).is_some_and(|bucket| {
+                        bucket
+                            .all()
+                            .iter()
+                            .any(|s| s.kind != "method" && s.qualified_name.contains('.'))
+                    })
+                {
+                    names.insert(name, false);
+                }
+            }
+            for name in names.into_keys() {
+                // A nested #define is a child even though it is not callable.
+                // Neither its declaration nor its uses name a workspace function.
+                if name == from.name && !calls(name).iter().any(|c| c.path.contains('.'))
+                    || !top && children.contains(&(from.id.as_str(), name))
+                {
+                    if name == from.name && !top {
+                        let same_file: Vec<_> = self
+                            .index
+                            .by_name
+                            .get(name)
+                            .map_or(&[][..], |bucket| bucket.all())
+                            .iter()
+                            .copied()
+                            .filter(|s| s.file_path == file.path)
+                            .collect();
+                        let scanned = stripped.as_deref().or(cpp.as_deref()).unwrap_or(block);
+                        let shadowed = children.contains(&(from.id.as_str(), name));
+                        if let Some(r) = super::recursion(
+                            from,
+                            &same_file,
+                            shadowed,
+                            &file.content,
+                            &file.symbols,
+                            scanned,
+                            offset,
+                        ) {
+                            emit(r);
+                        }
+                    }
+                    continue;
+                }
+                self.resolve(from, name, false, calls(name), &mut |mut r, at| {
+                    if top {
+                        r.confidence = r.confidence.min(0.8);
+                        r.reason = "top-level call expression resolved to symbol".into();
+                        r.evidence.push(Evidence::new(
+                            "top_level_call_site",
+                            &file.path,
+                            0,
+                            0,
+                            name,
+                        ));
+                    } else {
+                        r.evidence.push(Evidence::symbol("call_site", from, name));
+                    }
+                    if let (Some(sites), Some(tokens)) = (sites, &tokens) {
+                        if let Some(at) = at {
+                            sites.record_offsets(&r, name, 0, [at]);
+                        } else {
+                            sites.record(&r, name, offset, tokens);
+                        }
+                    }
+                    emit(r);
+                });
+            }
+        };
         if !top && matches!(from.kind.as_str(), "function" | "method") {
-            super::full_calls::async_calls(
+            super::full_calls::scan_with_async(
                 from,
                 block,
+                offset,
+                sites,
+                direct,
                 |name, _| {
                     let mut out = Vec::new();
-                    self.resolve(from, name, false, &mut |r| out.push(r));
+                    self.resolve(from, name, false, calls(name), &mut |r, _| out.push(r));
                     out
                 },
                 emit,
             );
+        } else {
+            direct(emit);
         }
         if let Some(stripped) = stripped {
             let (types, _) = super::full_calls::variables::field_types(from, &stripped);
@@ -311,7 +690,8 @@ impl<'a> Index<'a> {
                     &stripped,
                     &types,
                     |ty| {
-                        self.by_name
+                        self.index
+                            .by_name
                             .get(ty)?
                             .all()
                             .iter()
@@ -320,13 +700,15 @@ impl<'a> Index<'a> {
                             .min_by_key(|s| super::full_calls::rank(&s.file_path, &from.file_path))
                     },
                     |id, name| {
-                        self.members
+                        self.index
+                            .members
                             .get(id)?
                             .iter()
                             .rev()
                             .find(|f| f.kind == "field" && f.container_id == id && f.name == name)
                     },
                     emit,
+                    sites.map(|output| (output, offset)),
                 );
             }
         }
@@ -424,6 +806,7 @@ pub(super) fn scoped_locals(
                         ty.split_whitespace().collect()
                     },
                     source: Source::Local,
+                    rust: None,
                 });
             }
             continue;
@@ -465,6 +848,7 @@ pub(super) fn scoped_locals(
                 range: pos..block.len(),
                 ty: ty.split_whitespace().collect(),
                 source: Source::Local,
+                rust: None,
             });
             continue;
         }

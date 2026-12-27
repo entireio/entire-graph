@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=18 relations=38 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=18 relations=41 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 symbol C#:A.cs:class:_Pair 1-4 "public class _Pair"
@@ -55,6 +55,9 @@ DEFINES file:A.cs -> C#:A.cs:method:_Pair.Swap exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:pair.Flip exact 1 file/symbol
 PARAM_TYPE C#:A.cs:method:U.P -> C#:A.cs:class:_Pair exact 0.85 file/symbol
 PARAM_TYPE C#:A.cs:method:U.P -> C#:A.cs:class:pair exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:Pair exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:_Pair exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:pair exact 0.85 file/symbol
 USES_TYPE C#:A.cs:method:U.P -> C#:A.cs:class:_Pair exact 0.85 file/symbol
 USES_TYPE C#:A.cs:method:U.P -> C#:A.cs:class:pair exact 0.85 file/symbol
-records sha256 6557a196759c084ca456ce1e7220c57d531c7b0cfc804e0b954418cc50470722
+records sha256 0e4d40fa864cb814589042f1da24aa94ac30b5a5fc6cc7d976a1341c920223ca

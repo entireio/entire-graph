@@ -1,0 +1,5 @@
+C keeps calls after a complete conditional compilation block
++ C:f.c:function:f -> C:f.c:function:after
++ C:f.c:function:f -> C:f.c:function:a
++ C:f.c:function:f -> C:f.c:function:b
++ C:f.c:function:f -> C:f.c:function:c

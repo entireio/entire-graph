@@ -5,43 +5,121 @@ Day to day, Entire Graph is driven by a coding agent following the guide that
 for manual inspection, debugging a result the agent acted on, or scripting.
 `entire graph help` lists every public command for your installed version, and
 `entire graph <command> --help` is authoritative for flags; this page groups
-the commands by task and records the defaults that matter most.
+the commands by task and records the defaults that matter most. Every command
+`help` lists has one row in a table below; `TestCommandReferenceMatchesHelp`
+in `internal/cli` fails when the two differ. Warning and failure codes are
+listed in [diagnostic codes](diagnostics.md).
 
-Pass `--repo .` (or a path) when running outside an Entire session.
+Pass `--repo .` (or a path) when running outside an Entire session. Range
+commands (`diff`, `analyze`, `commit`, `checkpoint`, `relation-diff`, and `risk`)
+require `--repo` to name the checkout root: subdirectories are rejected with
+exit 1 before any snapshot is built. Run from inside a subdirectory with no
+`--repo` to analyze the whole checkout with root-relative paths.
 
 Flags accept `--flag value` or `--flag=value` and may come in any order with
 positional arguments. A flag that takes one value may be given once; only
 flags documented as repeatable, such as `--ignore-file`, may repeat.
 Every command that reads a repository's graph (`query`, `neighbors`, `impact`,
-`def`, `explain`, `symbols`, `edges`, `snapshot`, `index`, `context`, `store`,
-`health`, `diff`, `commit`, `checkpoint` and `risk`) takes the same repeatable
+`def`, `explain`, `file`, `path`, `entry-points`, `cycles`, `symbols`,
+`edges`, `snapshot`, `index`, `context`, `store`, `health`, `diff`, `commit`,
+`checkpoint`, `relation-diff` and `risk`) takes the same repeatable
 `--ignore-file` and `--include-file` inputs, so a command reads the index that
 was built with the same policy.
 `--format json` selects JSON output on every command that has it, and
 `--json` is accepted as the same thing.
 
+## Read text from a file or stdin
+
+Use a file to keep quotes, backticks and `$()` out of the shell's argument
+parsing. Each of these flags also accepts `-` to read standard input. Paths
+are relative to the working directory where you run the command.
+
+```sh
+entire graph query --repo . --query-file task.txt
+entire graph context --repo . --task-file - < task.txt
+entire graph explain --repo . --input-file build.log --no-echo
+```
+
+For `query`, supply exactly one of `--query-file`, `--query` or a positional
+query. For `context`, use either `--task-file` or `--task`. Both commands
+read the entire file or pipe as one task, including embedded newlines.
+They reject blank input and tasks over 1 MiB before or after decoding.
+An interrupt cancels a task even while its stdin pipe is still open.
+
+All three commands accept UTF-8 and byte-order-marked UTF-16. They decode
+marked input for task ranking and diagnostic lookup.
+
+`explain` still reads stdin by default. It echoes the original bytes,
+including the byte order mark, before the declarations. If a nonempty
+log lacks a final line feed, `explain` appends one in the log's encoding,
+preserving UTF-16 byte order. Use `--no-echo` for declarations alone.
+The task size limit does not apply to logs.
+
 ## Exit status
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command succeeded and found what it was asked for. |
-| 1 | Error: bad arguments, no repository, no commits, a failed build. |
-| 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. |
+| 0 | The command succeeded. This includes `cycles` finding no cycles. |
+| 1 | Error: bad arguments (an unknown `--relation` type among them), no repository, no commits, a failed build. |
+| 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, and `entry-points` no entry point. |
 | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
 | 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. |
+| 5 | Threshold exceeded: `risk --fail-on` or `risk --max-dependents` judged the change above the gate. The whole report is still written. |
 | 130 | Interrupted (128 plus the signal number for other signals). |
 
-Codes 2 to 4 are reported after the full answer, in every format, with a
+Codes 2 to 5 are reported after the full answer, in every format, with a
 one-line reason on stderr.
+
+### How a name is matched
+
+`def`, `neighbors`, `impact` and `explain` match a name against each
+definition's name and qualified name, in either Unicode normal form and
+regardless of case. When several definitions match, the closest spelling
+wins: a name typed in exact case selects that definition over one that
+differs only in case (`Parser` is the class, `parser` the function), and
+only when no definition is spelled exactly do case variants all match. A
+name typed without accents also matches a definition whose Latin letters
+carry them (`impot` finds `impôt`), but only when nothing matches by case
+alone; a typed accent is kept (`cafè` is not `café`). A Markdown heading
+named like a code definition yields to it, so `render_page` is the function
+rather than the README section; a name only headings carry still finds
+them. A dotted module path that names no definition, such as
+`pkg.util.strings`, lists the top-level definitions of the file it names
+(`pkg/util/strings.py`), and `pkg.util.strings.slugify` the definition in
+that file; both are fuzzy answers and exit 2.
+
+PHP and C++ declarations keep their short name and carry a dotted
+namespace path in `qualified_name`. For example, two `Invoice` classes
+under different namespaces are separate matches. `def Invoice` reports
+the ambiguity (exit 3). Select one with its dotted path or a native
+spelling such as `def 'Shop\Billing\Invoice'` or `def 'billing::Invoice'`.
+A leading backslash selects the PHP global scope. A leading `::`
+does the same for C++. Each namespace declaration lists its own direct
+members. If a namespace reopens in the same file or in another file,
+`def` lists the separate declarations and exits 3. Use `--file` or
+`--line` to select a block.
+
+`query` reads words in any script. A run of Chinese, Japanese or Korean
+letters is also split into overlapping two-letter segments, so a sentence
+finds a function whose name it contains. Text is matched without its
+accents, so `impot` finds `impôt`. A one-letter query (`f`) is accepted. A
+query that names a file (`billing.py`) or a module by dotted path ranks that
+file's regions first. A name typed in exact case, as the whole query or in
+identifier shape, ranks above definitions that differ from it in case alone;
+a prose word decides nothing by case, and a field is not raised over a
+function by its spelling. An exact name also stays above a neighbouring
+definition that matches no query term. `context --task` reads the task and
+applies these rules through the same code as `query`, and ranks a code symbol
+above a Markdown heading of the same name.
 
 ## Set up
 
 | Command | What it does |
 | --- | --- |
-| `setup` | Writes `.entire/agent-guide.md` and managed blocks in `AGENTS.md`/`CLAUDE.md`. Registers a Claude Code `SubagentStart` hook by default and offers an optional status line. See [agent activation](agents.md). |
+| `setup` | Standard setup writes the shared guide and managed blocks in `AGENTS.md` and `CLAUDE.md`, registers a Claude Code `SubagentStart` hook by default and offers an optional status line. `setup detect` checks for Codex on `PATH`. [`setup install codex` and `setup uninstall codex`](agents.md#codex) manage only `AGENTS.md` and `.entire/agent-guide.md`. Preview either action with `--dry-run`. |
 | `agent-guide` | Prints the operating guide `setup` installs, for inspection or piping elsewhere. |
 | `index` | Prewarms one committed-tree cache variant before a batch of `--head` queries. Defaults to `--profile full`; see the [operations cache guide](operations.md#cache). `--strict` exits 4 on any structural failure, after caching the partial graph. |
-| `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON. Feature-detect with this before relying on a relation family. |
+| `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON, plus `identity_revisions`: the core identity revision and each language's own, from which `identity_revision` is derived. Feature-detect with this before relying on a relation family. |
 
 ## Inspect
 
@@ -54,7 +132,81 @@ default**; `--head` switches to the committed tree.
 | `def` | Declarations, fields, and methods for one or more names. Defaults to text. |
 | `explain` | Resolves symbols named by a failing build or test into definitions and context. |
 | `neighbors` | Direct relations of one symbol (`--relation`, `--direction`, `--depth 1\|2`). Ambiguous names return a definition list; disambiguate with `--file`. |
-| `impact` | By default, two hops of callers plus callees, types, data flows, co-change and siblings. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). |
+| `impact` | By default, two hops of callers plus callees, types, readers of a constant, data flows, co-change and siblings, and the files that import the symbol when any do. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). |
+
+Use `--in <dir>` with `query` or `neighbors` to search one directory and its
+descendants. The directory is relative to `--repo`. Paths in the answer
+remain relative to that same root. For example, `--in api` includes
+`api/worker/nest.py` and excludes `api-old/legacy.py`.
+
+```sh
+entire graph query --repo . --in internal/cli --top-k 3 "parse arguments"
+entire graph neighbors --repo . --in internal/cli --symbol parseNeighborFlags --direction in
+```
+
+`query` limits the search corpus before selecting files and ranking results.
+`neighbors` limits both the matching definitions and the endpoints of
+recorded relations before disambiguation, limits and two-hop paths. Keep
+`--file` relative to the repository root. Omit `--in` to follow relations
+across the directory boundary. The JSON response keeps repository-wide
+diagnostics. `completeness_scope` still classifies them by the language of
+the matching definitions.
+
+Both commands check the selected view after ignore rules. A directory
+with no indexed files, including a missing directory or a file passed as
+a directory, gives an error (exit 1). A valid directory with no matching
+result or definition gives the usual miss (exit 2). Use `--in .` for the
+whole repository. Absolute paths and paths that escape the root are invalid.
+
+`neighbors` and `impact` accept `--symbol` more than once. Each name is
+answered as its own lookup, in order: JSON as one object per line, text under
+a `== name ==` header. `--max-context-bytes` is shared evenly, and the exit
+status is the first miss, else the first ambiguous name. JSON answers from
+`def`, `neighbors`, `impact` and the lookups below carry `next_steps`:
+follow-up commands derived from the answer, each with its argument vector
+(`args`), a POSIX shell spelling (`command`, omitted where no safe one exists)
+and the reason.
+
+### Whole-graph lookups
+
+These read the full graph of the working tree by default, or the committed
+tree with `--head`, through the same cache as `neighbors`. Each takes
+`--format text|json` (default text), `--profile`, `--cache-dir`, `--no-cache`
+and the policy files. `file` and `entry-points` accept `--limit`, and `path`
+accepts `--max-depth`. `cycles` needs the full profile for import evidence.
+
+| Command | What it does |
+| --- | --- |
+| `file <path>...` | What a file defines (with nesting), what it imports (internal targets first, with resolution and confidence), and which files import it. A unique path suffix names a file. Exit 2 when no indexed file matches. |
+| `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`. `--undirected` crosses relations either way and breaks ties in favor of a path entirely inside the repository. If every shortest path crosses an external symbol, text labels the external symbol and JSON sets `via_external` to `true`. Exit 2 when no path is recorded within `--max-depth` (default 8). |
+| `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`, and file-based routes such as Next.js `src/app/**/route.ts`) with their handlers, tools (`HANDLES_TOOL` and tool symbols), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
+| `cycles` | File import cycles, grouped by strongly connected component. `--condensed` shows every component and highlights pairs joined by a single edge. |
+
+Run `entire graph cycles --repo .` to see which files can reach one another
+through recorded `IMPORTS`. A group lists every internal file edge, so loops
+that share a file appear together. A single file qualifies only if it imports
+itself. External targets are excluded. With no cycles the command prints
+`No import cycles recorded.` and exits 0. JSON returns an empty `cycles` array.
+
+A `breakable` label identifies a possible place to split a cycle. The engine
+recognizes function-local imports in Python, JavaScript and TypeScript
+(including scripts in Vue, Svelte and Astro), PHP includes, Lua loaders
+and Bash source commands. JavaScript default arguments run when the
+function is called. Python defaults run when it is defined. The positive
+branch of a Python `TYPE_CHECKING` guard also qualifies when the name or
+module resolves to `typing` or `typing_extensions`, including through an alias.
+
+The full snapshot appends `breakable_import` evidence with the reason and
+source line to a resolved import. An eager import between the same files
+keeps the edge unmarked. Missing scope evidence also leaves an edge
+unmarked. The report reflects recorded imports and can be incomplete.
+
+Run `entire graph cycles --repo . --condensed --json` to see `components`
+and directed `links` between them. The two views use the same component
+numbers, so cycle numbers can have gaps. Each indexed file appears in one component,
+including isolated files. Each link's `edge_count` counts distinct importing
+and imported file pairs. When it is one, `single_edge` identifies the exact
+import to inspect. In text this link carries the label `[single edge]`.
 
 For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
 including every card and body. A positive budget smaller than the number of names
@@ -62,7 +214,22 @@ is rejected before indexing or writing output. Zero remains unbounded. JSON
 requests also fail when their complete structural envelope cannot fit.
 
 The default `neighbors --relation CALLS` includes both `CALLS` and `CONSTRUCTS`.
+Every command that takes `--relation` (`neighbors`, `path`, `edges`,
+`relation-diff`, `snapshot-query`, and `snapshot` and `symbols`, which share the
+`edges` flags) reads it as one or more relation types, comma-separated or
+repeated, in any case, and keeps the union. An unknown type is an error that
+lists the valid ones (`capabilities --json` lists them as
+`supported_relation_types`); it is never answered as an empty result. So is a
+value that names no type, such as `--relation ""`. `snapshot-query` also
+accepts any type the loaded snapshot carries, since a newer-minor snapshot can
+hold types this build does not emit. The `neighbors` JSON `relation` field
+reports the list it followed, upper-case and comma-joined, for example
+`"relation":"CALLS,IMPORTS"`; with a list, agent and text output tag each edge
+outside `CALLS` with its type.
 The caller and callee lists in `impact` also include `ASYNC_CALLS`.
+`impact` on a constant lists the code that reads it (`READS_FIELD`) under
+`Readers`; JSON carries a `readers` section only when there is one. `risk`
+weighs callers, callees and type consumers only; it does not count readers.
 `impact` on a method also lists the callers of every method it overrides or
 implements, following `OVERRIDES` up to eight levels, marked
 `[via Base.run, through base]`. Such a call may dispatch to another override,
@@ -80,6 +247,15 @@ For a Go function or method, `neighbors` (direction `in` or `both`) and
 uses such as assigning the function to a variable, passing it as an argument,
 or storing it in a struct field or map. Confirm each hit refers to the same
 declaration before counting it as a dependent.
+
+For OCaml, the Rust engine excludes local `let ... in` bindings from
+`def`. If one file defines a top-level `helper` and another defines only
+a local `helper`, `def helper` returns the top-level function. Its callers
+in `neighbors` and `impact` exclude calls to the local binding.
+
+For Ruby, `neighbors --direction in` on `Invoice.initialize` excludes a
+module that only declares the nested class. Use `--profile full` to include
+a module that calls `Invoice.new`.
 
 For Vue single-file components, a resolved component tag also creates a
 `CALLS` edge. A child’s callers include the enclosing component, even inside
@@ -107,6 +283,47 @@ to `I:hit`/`I:miss` under a tight byte budget and potentially omitting it under
 an extreme cap. `query --format text` and `explain` report no cache state.
 `explain` alone skips the per-user fallback cache directory. See the
 [operations cache guide](operations.md#cache).
+
+### Package dependencies
+
+Each dependency declared in `package.json`, `Cargo.toml`, `pyproject.toml`,
+`pom.xml` and `go.mod` is a symbol of kind `dependency`. It sits on the
+manifest line that declares it, and its signature holds the section and the
+version constraint as written, for example `devDependencies: jest 29`,
+`dependencies: json (package serde_json) 1` or
+`require: golang.org/x/sync v0.7.0 (indirect)`. `impact` on such a record
+lists its importers, the files that import the package:
+
+```sh
+entire graph impact --repo . --symbol react --kind dependency
+```
+
+`--kind dependency` is often needed: the generic key record of a JSON or TOML
+manifest has the same name on the same line. An import is linked to the
+nearest manifest that declares the package. npm looks in every enclosing
+`package.json`. A Maven module also looks in the parent POM its `<parent>`
+names (`<relativePath>`, by default `../pom.xml`; none with `<relativePath/>`). A crate, a Python
+project and a Go module use only their own manifest. Cargo matches the
+dependency key, so renamed and `workspace = true` dependencies resolve. Python
+names are compared after PEP 503 normalization. An import that resolves to a module of the
+repository links only to a path dependency (Poetry `path` or a
+`[tool.uv.sources]` `path`) whose directory contains that module. Go takes the longest required
+module path that prefixes the import. Maven needs a `groupId` that prefixes the
+imported package and narrows to one artifact. An import of a class in another module of
+the repository links to the dependency that names that module's own `groupId`
+and `artifactId`, with `${project.groupId}` read as the declaring module's own. When no rule decides, there is no
+link: `import yaml` is not linked to `PyYAML`. A dependency record with no
+importers is not proof that nothing uses the package. A dependency declared with a local
+path (Cargo or Poetry `path`, a `[tool.uv.sources]` `path`, npm `file:` or
+`link:`, a go.mod `replace` by a local directory) links only when that
+directory holds the ecosystem's manifest and, for an import resolved to a file
+of the repository, contains that file. A path outside the repository links nothing; an npm
+tarball (`file:pkg-1.0.0.tgz`) is linked by name. A versioned `replace` applies
+only to that version. Maven `${...}` references in a
+dependency are read from the module's coordinates and the `<properties>` of the
+module and its parents; one that cannot be read matches nothing. A manifest its parser
+rejects is reported as an `E_PARSE_ERROR` partial failure and has no
+dependency records. Registries and lockfiles are not read.
 
 ### Dependency paths and tests
 
@@ -184,7 +401,8 @@ same profile, cache directory, and ignore/include policy. See the
 | `commit <ref>` | Entity-level change list for a commit vs its first parent, with heuristic dependent counts. |
 | `diff --base A --head B` | The same between two refs. `analyze` is an alias of `diff`. By default it compares the two tips, so work that reached `A` after `B` branched off is listed as `B`'s change, often as removals. `diff A...B` or `--merge-base` compares `B` with the merge base of `A` and `B`, like `git diff A...B`, and notes it as `W_MERGE_BASE_COMPARISON`; `A..B` is the tip-to-tip form. When `B` was merged into `A` that range is empty, so `B` is compared with its merge base with the first parent of the merge that brought it in, which lists all of `B`'s own commits and none of `A`'s even when `B`'s tip merged `A`, and `W_MERGED_BRANCH_FALLBACK` says so. A `B` on `A`'s first-parent history (no commits of its own, or fast-forwarded into `A`) leaves no record of its range, so nothing is compared and the note says why. In a shallow clone whose history stops before the merge base, the error says so and suggests fetching more history. Changed files the diff does not analyze (lockfiles and other files outside the graph index, inventory-only languages, files with no parser) are listed under "Changed, not analysed" and carried in JSON as `W_CHANGED_NOT_ANALYZED` or the warning that skipped them; past 200 files one record counts the rest. Comments and the whitespace between tokens never count as a change, except comments that tools read (a shebang; a comment that opens with a symbol, or whose first word joins two parts with a colon or is a known tool key or pragma, such as `//go:build`, `// +build`, `//  @ts-check`, `{$IFDEF}`, `# type: ignore` or `// synopsys translate_off`; Rust inner doc comments; SQL executable comments and optimizer hints such as `/*!80000 ... */`, `/*+ ... */` and `--+`; linter, formatter and coverage suppressions such as `noqa`, `nolint`, `eslint-disable`, `prettier-ignore` and `istanbul ignore`; and Go's cgo preamble; prose labels such as `SAFETY:` or `Note:` are ordinary comments). Which edits count as real follows the fail-safe rule in [What diff counts as a change](#what-diff-counts-as-a-change). An edit inside a method reports the method, not its class. Renaming or reordering members also changes the class, since a member's kind and name mark its place in the class's key. In languages parsed with a bundled grammar, a changed attribute, decorator, annotation or doc comment is reported as `decoration_changed`. A file with a generated-code marker (`Code generated ... DO NOT EDIT.`, `@generated`, `<auto-generated>`) gets an info warning `W_GENERATED_FILE` in JSON and a `generated` label beside its path in text, and its `risk` entries are labelled `generated`. |
 | `checkpoint <id>` | Analyzes the commit behind an Entire-Checkpoint trailer. |
-| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B`, a `A..B` range, a merge-base `A...B` range (or `--merge-base`, as for `diff`) or `--checkpoint <id>` to select the change. Changed files the diff does not analyze are listed under `CHANGED, NOT ANALYSED`. Tests that call a changed entity are listed separately and do not raise its level. A change with nothing to judge, such as an empty range or one only in inventory-only languages, reports `NOT ASSESSED` with the reason instead of a level. Files the graph could not fully read are listed once per report under `PARTIAL FAILURES` (JSON `partial_failures`, at most ten, with `partial_failures_omitted` counting the rest). An entity carries an "evidence may be incomplete" limitation only when such a file shares its language family or a relation links it to the entity's file; otherwise the failures are marked repository-wide (`partial_failure_scope`). |
+| `relation-diff` | Relation-level change list: relations added, removed, or changed (same type and ends, different confidence or resolution), keyed by type and the stable IDs of both ends. `--base` defaults to `HEAD` and `--head` to the working tree; any other commit is built from its tree without a cache. `DEFINES`, `CONTAINS` and `FILE_CHANGES_WITH` are compared only when `--relation` names them. `--file` keeps relations with an end in the file. `--repo` must name the checkout root; subdirectories are rejected with exit 1 before building a snapshot. |
+| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B`, a `A..B` range, a merge-base `A...B` range (or `--merge-base`, as for `diff`) or `--checkpoint <id>` to select the change. `--repo` must name the checkout root; subdirectories are rejected with exit 1 before building a snapshot. Changed files the diff does not analyze are listed under `CHANGED, NOT ANALYSED`. Tests that call a changed entity are listed separately and do not raise its level. A change with nothing to judge, such as an empty range or one only in inventory-only languages, reports `NOT ASSESSED` with the reason instead of a level. Files the graph could not fully read are listed once per report under `PARTIAL FAILURES` (JSON `partial_failures`, at most ten, with `partial_failures_omitted` counting the rest). An entity carries an "evidence may be incomplete" limitation only when such a file shares its language family or a relation links it to the entity's file; otherwise the failures are marked repository-wide (`partial_failure_scope`). `--fail-on low|medium|high` and `--max-dependents N` turn the report into a gate: after writing it, the command exits 5 when the overall level is at or above `--fail-on`, or when an analyzed entity has more than `N` graph dependents: its production direct callers plus the distinct production symbols that use it as a type (`incoming_type_consumers`; types the entity itself uses do not count), not the diff's short-name dependent count. A `NOT ASSESSED` change never meets `--fail-on`, an entity the graph did not resolve (JSON `graph_resolved: false`) has no count for `--max-dependents`, and entities beyond `--max-entities` are not judged; each case is a note in the gate (JSON `gate`, with `failed`, `reasons` and `notes`). `--format markdown` writes the report as a pull-request comment or job summary, escaping repository text and staying under 60,000 bytes. The [GitHub Action](risk-gate-action.md) runs this on pull requests and keeps one comment up to date. |
 
 ### What diff counts as a change
 
@@ -321,7 +539,7 @@ default is UTF-16LE. `snapshot-query` refuses such a file by name.
 | --- | --- |
 | `snapshot` | The whole graph: header, files, externals, symbols, relations, summary. Also supports `--format compact-ndjson` and the experimental `--format scip`. |
 | `symbols` | Symbol records only. There is no name filter; grep the stream, or use `query`/`def` for a targeted lookup. |
-| `edges` | Relation records, filterable server-side with `--to`, `--from`, `--relation`. |
+| `edges` | Relation records, filterable server-side with `--to`, `--from`, `--relation`, `--min-confidence F`, `--confidence-below F`, `--resolution R[,R...]` and `--provenance EXTRACTED\|INFERRED\|AMBIGUOUS`. Every filter given must hold. |
 | `snapshot-query` | Queries a saved compact snapshot without rebuilding the graph. |
 
 Stream and record formats are specified in
@@ -332,19 +550,25 @@ Stream and record formats are specified in
 | Command | What it does |
 | --- | --- |
 | `health` | Reports source indexing coverage and diagnostics for committed HEAD. Reuses a matching index or builds one. `--refresh` rebuilds and invalidates derived query caches. `--strict` exits 4 on any structural failure. |
-| `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). `--assert "<command line>"` validates flags without running the command. |
+| `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). Fails when the Rust engine is missing, does not start, or does not complete a provider exchange of this wrapper's protocol version, and warns about a second `entire` on PATH. `--repo DIR` also fails when that repository's guide or Claude Code hook is missing, stale or unresolvable, including from a linked worktree. `--assert "<command line>"` validates flags without running the command. |
 | `cache prune` | Removes cache artifacts unwritten for `--older-than` (default `30d`), staging files left by killed runs, and older idle version directories. `--dry-run` reports without removing. |
 | `version` | Prints the installed version. `--json` also reports the provider and parser identity revision. |
-| `help` | Lists public commands. Use `<command> --help` for command-specific flags. |
+| `help` | Lists public commands. Use `help setup` or `setup --help` to see setup actions and flags. |
 
 ## Report
 
-`statusline` renders index status, session token estimates, and context window
-usage when available. Claude Code runs it when you [opt in](agents.md).
+| Command | What it does |
+| --- | --- |
+| `statusline` | Renders index status, session token estimates, and context window usage when available. Claude Code runs it when you [opt in](agents.md). |
+| `stats` | Reports Graph and exploration usage in local coding-agent transcripts for humans. It can cache summaries locally unless you pass `--no-cache`. |
 
-`stats` reports Graph and exploration usage in local coding-agent transcripts
-for humans. It can cache summaries locally unless you pass `--no-cache`.
-The headline shows observed follow-up rates and a signed modeled balance with
+`stats --verbose` shows session and call counts for Claude Code, Codex and Cursor.
+With `--format json`, `by_host` maps each contributing host (`claude`, `codex`,
+`cursor`) to its session count, graph and exploration calls, returned bytes and
+reported token usage. The top-level totals cover the same sessions.
+See [transcript discovery](operations.md#transcript-discovery) for input formats.
+
+The `stats` headline shows observed follow-up rates and a signed modeled balance with
 its assumption and comparison population. An absent follow-up does not prove
 an avoided call or measured savings. `--verbose` also retains the legacy
 unvalidated 1:1 context model. See [trust and security](trust-and-security.md)

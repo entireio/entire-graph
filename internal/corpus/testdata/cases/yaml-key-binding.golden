@@ -1,17 +1,19 @@
-stats files=2 parsed=2 symbols=3 relations=6 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=3 relations=7 partial_failures=0 completeness=ok
 languages Python=semantic YAML=semantic
 file "cli/app.py" Python
 file "server/docker-compose.yaml" YAML
 external external:config:compose/image/example/api config "compose/image/example/api"
 external external:config:compose/service/api config "compose/service/api"
 external external:import:typer import "typer"
+external external:symbol:typer.Typer symbol "typer.Typer"
 symbol Python:cli/app.py:function:add 4-6 "def add(text: str) -> None"
 symbol YAML:server/docker-compose.yaml:section:services 1-5 "section services"
 symbol YAML:server/docker-compose.yaml:resource:compose.service.api 2-5 "docker compose service api" qualified "compose.service.api"
+CALLS file:cli/app.py -> external:symbol:typer.Typer import_external 0.78 external/external
 CONFIGURES YAML:server/docker-compose.yaml:resource:compose.service.api -> external:config:compose/image/example/api pattern 0.82 external/config
 CONFIGURES YAML:server/docker-compose.yaml:resource:compose.service.api -> external:config:compose/service/api pattern 0.9 external/config
 DEFINES file:cli/app.py -> Python:cli/app.py:function:add exact 1 file/symbol
 DEFINES file:server/docker-compose.yaml -> YAML:server/docker-compose.yaml:resource:compose.service.api exact 1 file/symbol
 DEFINES file:server/docker-compose.yaml -> YAML:server/docker-compose.yaml:section:services exact 1 file/symbol
 IMPORTS file:cli/app.py -> external:import:typer name_only 0.8 external/external
-records sha256 8a2b63baee032fd786a676b7a4e3a28f7df41ec8406710f4d74f29bdd9f2fc0d
+records sha256 31e3518150af01fb51d8b966aeca10021d739c91d52194b9176b1f18e61fd446

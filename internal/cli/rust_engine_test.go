@@ -79,6 +79,7 @@ func TestRustEngineRequiresCompanion(t *testing.T) {
 func TestRustEngineCLIDialects(t *testing.T) {
 	repo := t.TempDir()
 	write(t, repo, "typed.luau", "function keep() end\nlocal x: number = 42\n")
+	write(t, repo, "broken.luau", "function keep() end\nlocal x: = 42\n")
 	write(t, repo, "lib.metal", "void target() {}\nvoid caller() { target(); }\n")
 	write(t, repo, "chip.v", "module chip(input a); endmodule\n")
 	out, stderr, err := runEngineCommand(t, repo, "", []string{"snapshot", "--worktree", "--no-cache", "--profile", "full"})
@@ -102,7 +103,9 @@ func TestRustEngineCLIDialects(t *testing.T) {
 	if !kept || !verilog || !call {
 		t.Fatalf("missing recovered Luau function, Verilog classification or Metal call in %s", out)
 	}
-	if f := summary.PartialFailures; len(f) != 1 || f[0].FilePath != "typed.luau" || f[0].Code != "E_PARSE_ERROR" {
+	// Valid Luau is read through its projection onto Lua; invalid Luau
+	// still reports its syntax error.
+	if f := summary.PartialFailures; len(f) != 1 || f[0].FilePath != "broken.luau" || f[0].Code != "E_PARSE_ERROR" {
 		t.Fatalf("unexpected dialect failures: %+v", f)
 	}
 }

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=16 partial_failures=0 completeness=ok
 languages C#=semantic
 file "a.cs" C#
 external external:import:System.Collections.Generic import "System.Collections.Generic"
@@ -22,5 +22,7 @@ DEFINES file:a.cs -> C#:a.cs:method:Holder.Use exact 1 file/symbol
 DEFINES file:a.cs -> C#:a.cs:type:Handler exact 1 file/symbol
 IMPORTS file:a.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
 PARAM_TYPE C#:a.cs:method:Holder.Use -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Holder.Use -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
-records sha256 61e4d704e88dca1b1350c112b2ee3758ea4ffd63c341a2d8679994f856eda542
+records sha256 2f3c71002bb0c8f893d5a93e3fd6f858135166154417727c205808b84573dd0e

@@ -1,11 +1,16 @@
 //! Go declaration and receiver facts. Only compact paths leave the syntax tree.
 use super::*;
+pub(crate) mod literals;
+pub(crate) mod sites;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Dispatch {
-    pub dot_imports: HashMap<String, HashSet<String>>,
+    pub imports: HashMap<String, literals::Imports>,
+    pub aliases: HashMap<String, Vec<literals::Alias>>,
+    pub literals: HashMap<String, Vec<literals::Site>>,
     pub package_types: HashSet<String>,
+    #[serde(with = "globals")]
     pub globals: HashMap<(String, String, String), Option<(String, Receiver)>>,
     pub embedded: HashMap<String, Vec<String>>,
     // Keep generic embedding separate from dispatch, which cannot
@@ -20,14 +25,21 @@ pub(crate) struct Dispatch {
     pub packages: HashMap<String, String>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Plan {
-    incomplete: bool,
     pub flat: HashSet<String>,
-    pub sites: Vec<(Receiver, String, String, bool)>,
+    pub sites: Vec<(Receiver, String, String, Selector)>,
 }
 
-#[derive(Clone, Default)]
+// Fits the padding previously occupied by the flat flag. A field token
+// follows its operand and dot, so byte zero cannot be a selector offset.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Selector {
+    pub flat: bool,
+    pub offset: Option<std::num::NonZeroU32>,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Receiver {
     pub root: String,
     pub factory: bool,
@@ -113,7 +125,11 @@ fn dispatch_type(mut node: Node, src: &str) -> String {
 impl Dispatch {
     pub(crate) fn merge(&mut self, part: Self) {
         self.packages.extend(part.packages);
-        self.dot_imports.extend(part.dot_imports);
+        self.imports.extend(part.imports);
+        for (name, aliases) in part.aliases {
+            self.aliases.entry(name).or_default().extend(aliases);
+        }
+        self.literals.extend(part.literals);
         self.package_types.extend(part.package_types);
         self.pointers.extend(part.pointers);
         self.fields.extend(part.fields);
@@ -131,9 +147,19 @@ impl Dispatch {
         }
     }
 
-    pub(crate) fn scan(&mut self, f: &File, masks: &[(usize, usize)]) {
+    pub(crate) fn scan(&mut self, f: &File, masks: &[(usize, usize)], full: bool) {
         let Ok(src) = std::str::from_utf8(&f.content) else {
             return;
+        };
+        // Go inserts a semicolon at EOF. The grammar can instead report
+        // a missing newline after the last alias, losing every binding in
+        // the file. Supply that terminator without moving any token.
+        let terminated;
+        let src = if src.ends_with('\n') {
+            src
+        } else {
+            terminated = format!("{src}\n");
+            &terminated
         };
         let mut parser = Parser::new(unsafe { tree_sitter_go() });
         let Some(mut tree) = parser.parse(src.as_bytes()) else {
@@ -142,16 +168,15 @@ impl Dispatch {
         // The pinned grammar assumes new takes a type, even when shadowed.
         // Reuse the value scanner's retry so new(expr) cannot hide other calls.
         if unsafe { ts_tree_root_node(tree.0) }.has_error() {
-            let Some(retry) = go_gap::retry_new_expression(src.as_bytes()) else {
-                return;
-            };
-            tree = retry;
+            if let Some(retry) = go_gap::retry_new_expression(src.as_bytes()) {
+                tree = retry;
+            }
         }
         let root = unsafe { ts_tree_root_node(tree.0) };
-        if !root
-            .children()
+        let declarations = root.children();
+        if !declarations
             .iter()
-            .any(|node| node.ty() == b"package_clause")
+            .any(|node| node.ty() == b"package_clause" && !node.has_error())
         {
             return;
         }
@@ -161,10 +186,23 @@ impl Dispatch {
             .filter(|s| matches!(s.kind.as_str(), "type" | "function" | "method"))
             .map(|s| (s.source_start_byte, &s.id))
             .collect();
+        // Fast emits no site evidence. Keep only one occurrence for each
+        // owner and bound name, including the offset of a shadowing local.
+        let mut seen = HashSet::new();
+        let mut sites: HashMap<&String, Vec<literals::Site>> = HashMap::new();
+        let mut record = |owner: usize, site: literals::Site| {
+            let id = by_offset.get(&owner).copied().unwrap_or(&f.id);
+            if full || seen.insert((id, site.target.clone())) {
+                sites.entry(id).or_default().push(site);
+            }
+        };
         let text = |n: Node| &src[n.start()..n.end()];
-        for decl in root.children() {
+        // An unrelated syntax error must not erase intact file bindings.
+        // Keep body plans and literal sites restricted to a clean tree.
+        let incomplete = root.has_error();
+        for decl in declarations {
             match decl.ty() {
-                b"package_clause" => {
+                b"package_clause" if !decl.has_error() => {
                     if let Some(name) = children(decl).first() {
                         self.packages.insert(f.path.clone(), text(*name).to_owned());
                     }
@@ -176,18 +214,34 @@ impl Dispatch {
                             specs.extend(spec.children());
                             continue;
                         }
-                        if spec.ty() == b"import_spec"
-                            && spec.field(b"name").is_some_and(|n| text(n) == ".")
-                        {
-                            if let Some(path) = spec.field(b"path") {
-                                self.dot_imports.entry(f.path.clone()).or_default().insert(
-                                    text(path).trim_matches(['"', char::from(96)]).to_owned(),
-                                );
-                            }
+                        if spec.ty() != b"import_spec" || spec.has_error() {
+                            continue;
+                        }
+                        let Some(path) = spec.field(b"path") else {
+                            continue;
+                        };
+                        let Some(path) = literals::unquote(text(path)) else {
+                            continue;
+                        };
+                        self.imports
+                            .entry(f.path.clone())
+                            .or_default()
+                            .add(spec.field(b"name").map(text), path);
+                    }
+                }
+                b"type_declaration" if incomplete => {
+                    for spec in decl.children() {
+                        if spec.ty() == b"type_alias" && !spec.has_error() {
+                            self.type_alias(spec, &f.path, src);
                         }
                     }
                 }
-                b"var_declaration" => {
+                _ if incomplete => continue,
+                b"var_declaration" | b"const_declaration" => {
+                    plan(decl, decl, src, None, false, &by_offset, &mut record);
+                    if !full || decl.ty() != b"var_declaration" {
+                        continue;
+                    }
                     let Some(pkg) = self.packages.get(&f.path) else {
                         continue;
                     };
@@ -218,11 +272,15 @@ impl Dispatch {
                         if !matches!(spec.ty(), b"type_spec" | b"type_alias") {
                             continue;
                         }
-                        if let Some(id) = by_offset.get(&spec.start()) {
-                            self.package_types.insert((*id).clone());
+                        if let Some(&id) = by_offset.get(&spec.start()) {
+                            self.package_types.insert(id.clone());
+                            literals::header_literals(spec, src, &by_offset, &mut record);
+                        } else if spec.ty() == b"type_alias" {
+                            self.type_alias(spec, &f.path, src);
+                            literals::header_literals(spec, src, &by_offset, &mut record);
                         }
                         let generic = spec.field(b"type_parameters").is_some();
-                        if spec.ty() != b"type_spec" {
+                        if !full || spec.ty() != b"type_spec" {
                             continue;
                         }
                         let (Some(&id), Some(ty)) =
@@ -314,6 +372,25 @@ impl Dispatch {
                     let Some(&id) = by_offset.get(&decl.start()) else {
                         continue;
                     };
+                    literals::header_literals(decl, src, &by_offset, &mut record);
+                    if let Some(body) = decl.field(b"body") {
+                        let selectors = full && text(body).contains('.');
+                        let p = plan(
+                            decl,
+                            body,
+                            src,
+                            selectors.then_some(masks),
+                            f.call_exclusions.validation().is_some(),
+                            &by_offset,
+                            &mut record,
+                        );
+                        if let Some(p) = p {
+                            self.plans.insert(id.clone(), p);
+                        }
+                    }
+                    if !full {
+                        continue;
+                    }
                     if decl
                         .field(b"receiver")
                         .and_then(|r| r.children().into_iter().find_map(|p| p.field(b"type")))
@@ -324,42 +401,106 @@ impl Dispatch {
                     if let Some(t) = single_result(decl) {
                         self.results.insert(id.clone(), dispatch_type(t, src));
                     }
-                    if let Some(body) = decl.field(b"body").filter(|n| text(*n).contains('.')) {
-                        let p = plan(decl, body, src, masks);
-                        if !p.incomplete {
-                            self.plans.insert(id.clone(), p);
-                        }
-                    }
                 }
                 _ => {}
             }
         }
+        self.literals
+            .extend(sites.into_iter().map(|(id, sites)| (id.clone(), sites)));
     }
 }
 
 #[derive(Default)]
-struct Scope<'a> {
-    parent: Option<&'a Scope<'a>>,
+struct Frame {
     values: HashMap<String, Receiver>,
-    shadow: HashSet<String>,
+    // A local type or alias binds here. Opaque names still hide outer types.
+    shadow: HashMap<String, Option<literals::Name>>,
 }
 
-impl Scope<'_> {
+#[derive(Default)]
+struct Scope {
+    local: Frame,
+    outer: Vec<Frame>,
+    max_depth: usize,
+}
+
+impl Scope {
+    fn enter(&mut self) {
+        self.outer.push(std::mem::take(&mut self.local));
+        self.max_depth = self.max_depth.max(self.outer.len());
+    }
+    fn frames(&self) -> impl Iterator<Item = &Frame> {
+        std::iter::once(&self.local).chain(self.outer.iter().rev())
+    }
+
+    fn bind_type_parameters(&mut self, decl: Node, src: &str) {
+        if let Some(recv) = decl.field(b"receiver") {
+            let mut stack = vec![recv];
+            while let Some(n) = stack.pop() {
+                if n.ty() == b"type_arguments" {
+                    for arg in children(n) {
+                        self.local
+                            .shadow
+                            .insert(src[arg.start()..arg.end()].into(), None);
+                    }
+                } else {
+                    stack.extend(n.children());
+                }
+            }
+        }
+        if let Some(params) = decl.field(b"type_parameters") {
+            for p in params.children().into_iter().flat_map(Node::children) {
+                if p.ty() == b"identifier" {
+                    self.local
+                        .shadow
+                        .insert(src[p.start()..p.end()].into(), None);
+                }
+            }
+        }
+    }
+
+    fn bind_parameters(&mut self, decl: Node, src: &str) {
+        self.bind_type_parameters(decl, src);
+        for list in [
+            decl.field(b"parameters"),
+            decl.field(b"receiver"),
+            decl.field(b"result"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for p in list.children() {
+                for n in p.children().into_iter().filter(|c| c.ty() == b"identifier") {
+                    let root = p
+                        .field(b"type")
+                        .map(|t| dispatch_type(t, src))
+                        .unwrap_or_default();
+                    self.bind(
+                        &src[n.start()..n.end()],
+                        Receiver {
+                            root,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+    }
     fn get(&self, name: &str) -> Option<&Receiver> {
-        self.values.get(name).or_else(|| self.parent?.get(name))
+        self.frames().find_map(|frame| frame.values.get(name))
     }
     fn shadows(&self, name: &str) -> bool {
-        self.shadow.contains(name) || self.parent.is_some_and(|scope| scope.shadows(name))
+        self.frames().any(|frame| frame.shadow.contains_key(name))
     }
     fn bind(&mut self, name: &str, mut p: Receiver) {
-        if self.values.contains_key(name)
+        if self.local.values.contains_key(name)
             || p.steps.len() >= 16
             || (p.stored_at == 0 && self.shadows(p.root.trim_start_matches("*")))
         {
             p = Receiver::default()
         }
         p.stored_at |= 1 << p.steps.len();
-        self.values.insert(name.into(), p);
+        self.local.values.insert(name.into(), p);
     }
 }
 
@@ -403,75 +544,131 @@ fn variables(n: Node, src: &str, bindings: &Scope) -> Vec<(Node, Receiver)> {
         .collect()
 }
 
-fn plan(decl: Node, body: Node, src: &str, masks: &[(usize, usize)]) -> Plan {
+fn plan(
+    decl: Node,
+    body: Node,
+    src: &str,
+    selector_masks: Option<&[(usize, usize)]>,
+    measured: bool,
+    by_offset: &HashMap<usize, &String>,
+    record: &mut impl FnMut(usize, literals::Site),
+) -> Option<Plan> {
     let mut plan = Plan::default();
-    scan_scope(decl, body, src, masks, None, &mut plan, 0);
-    plan
+    let depth = scan_scope(
+        decl,
+        body,
+        src,
+        Some(by_offset),
+        &mut |callee, bindings, kind| {
+            if let Occurrence::Literal(owner) = kind {
+                if let Some(site) = literals::site(callee, src, bindings) {
+                    record(owner, site);
+                }
+            } else if callee.ty() == b"selector_expression" {
+                if let Some(masks) = selector_masks {
+                    record_selector(callee, src, masks, bindings, &mut plan, measured);
+                }
+            }
+        },
+    );
+    // Keep the existing receiver fallback at 64 nested scopes. Literal
+    // targets and source positions do not depend on the receiver plan.
+    (selector_masks.is_some() && depth < 64).then_some(plan)
 }
 
+// Keep only facts needed to verify tokens selected by the resolver.
+// A parameter, local value or local type can shadow a package function for
+// part of a body. Its initializer still sees the preceding binding.
+pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sites::Validation) {
+    let ranges = &mut facts.excluded;
+    let Ok(src) = std::str::from_utf8(src) else {
+        return;
+    };
+    let go = facts.go.get_or_insert_with(Default::default);
+    for decl in root.children() {
+        go.declaration(decl);
+        let body = match decl.ty() {
+            b"function_declaration" | b"method_declaration" => {
+                if let Some(name) = decl.field(b"name") {
+                    ranges.push(name.start()..name.end());
+                }
+                let Some(body) = decl.field(b"body") else {
+                    continue;
+                };
+                body
+            }
+            b"var_declaration" => decl,
+            _ => continue,
+        };
+        scan_scope(decl, body, src, None, &mut |callee, bindings, kind| {
+            if matches!(kind, Occurrence::Field) {
+                go.field(callee, bindings, src);
+            } else if callee.ty() == b"selector_expression" {
+                if let (Some(base), Some(member)) =
+                    (callee.field(b"operand"), callee.field(b"field"))
+                {
+                    let name = &src[base.start()..base.end()];
+                    if base.ty() == b"identifier"
+                        && bindings.get(name).is_none()
+                        && !bindings.shadows(name)
+                    {
+                        go.qualifiers.push(member.start() as u32);
+                    }
+                }
+            } else if callee.ty() == b"identifier" {
+                let name = &src[callee.start()..callee.end()];
+                if bindings.get(name).is_some() || bindings.shadows(name) {
+                    facts.bindings.insert(callee.start(), None);
+                }
+            }
+        });
+    }
+    // The receiver pass uses binary search for unshadowed package names.
+    go.qualifiers.sort_unstable();
+}
+
+enum Occurrence {
+    Call,
+    Field,
+    Literal(usize),
+}
+
+// The parser already bounds tree depth. Keep the binding stack on the heap
+// so nested blocks cannot silently drop literals or exclude the whole body
+// from source positions at a smaller call-stack limit.
 fn scan_scope(
     decl: Node,
     body: Node,
     src: &str,
-    masks: &[(usize, usize)],
-    parent: Option<&Scope>,
-    plan: &mut Plan,
-    depth: usize,
-) {
-    if depth >= 64 {
-        plan.incomplete = true;
-        return;
+    owners: Option<&HashMap<usize, &String>>,
+    visit: &mut impl FnMut(Node, &Scope, Occurrence),
+) -> usize {
+    enum Step {
+        Visit(Node),
+        Bind(Node),
+        RestoreOwner(usize),
+        Leave,
     }
     let text = |n: Node| &src[n.start()..n.end()];
-    let mut bindings = Scope {
-        parent,
-        ..Default::default()
-    };
-    if let Some(recv) = decl.field(b"receiver") {
-        let mut stack = vec![recv];
-        while let Some(n) = stack.pop() {
-            if n.ty() == b"type_arguments" {
-                bindings
-                    .shadow
-                    .extend(children(n).into_iter().map(|arg| text(arg).to_string()));
-            } else {
-                stack.extend(n.children());
-            }
-        }
-    }
-    for list in [
-        decl.field(b"type_parameters"),
-        decl.field(b"parameters"),
-        decl.field(b"receiver"),
-        decl.field(b"result"),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        for p in list.children() {
-            for n in p.children().into_iter().filter(|c| c.ty() == b"identifier") {
-                if list.ty() == b"type_parameter_list" {
-                    bindings.shadow.insert(text(n).into());
-                    continue;
-                }
-                let root = p
-                    .field(b"type")
-                    .map(|t| dispatch_type(t, src))
-                    .unwrap_or_default();
-                bindings.bind(
-                    text(n),
-                    Receiver {
-                        root,
-                        ..Default::default()
-                    },
-                );
-            }
-        }
-    }
+    let mut bindings = Scope::default();
+    let mut owner = decl.start();
+    bindings.bind_parameters(decl, src);
     // Process initializers in the enclosing environment and install
     // their names on exit. Nested blocks inherit only visible bindings.
-    let mut todo = vec![(body, false)];
-    while let Some((n, exiting)) = todo.pop() {
+    let mut todo = vec![Step::Visit(body)];
+    while let Some(step) = todo.pop() {
+        let (n, exiting) = match step {
+            Step::Visit(n) => (n, false),
+            Step::Bind(n) => (n, true),
+            Step::RestoreOwner(previous) => {
+                owner = previous;
+                continue;
+            }
+            Step::Leave => {
+                bindings.local = bindings.outer.pop().unwrap_or_default();
+                continue;
+            }
+        };
         if !exiting
             && matches!(
                 n.ty(),
@@ -482,41 +679,83 @@ fn scan_scope(
                     | b"receive_statement"
             )
         {
-            todo.push((n, true));
-            todo.extend(n.children().into_iter().rev().map(|c| (c, false)));
+            todo.push(Step::Bind(n));
+            todo.extend(n.children().into_iter().rev().map(Step::Visit));
             continue;
         }
+        if !exiting
+            && matches!(
+                n.ty(),
+                b"block"
+                    | b"if_statement"
+                    | b"for_statement"
+                    | b"expression_switch_statement"
+                    | b"type_switch_statement"
+                    | b"expression_case"
+                    | b"type_case"
+                    | b"default_case"
+                    | b"communication_case"
+            )
+            && (n.start() != body.start() || n.end() != body.end())
+        {
+            bindings.enter();
+            todo.push(Step::Leave);
+        }
+        // Declaration ownership ends with the header. The declared name
+        // stays in lexical scope for subsequent uses in the same block.
+        if owners.is_some_and(|offsets| literals::owns_header(n, offsets)) {
+            todo.push(Step::RestoreOwner(owner));
+            owner = n.start();
+        }
         match n.ty() {
-            b"block"
-            | b"if_statement"
-            | b"for_statement"
-            | b"expression_switch_statement"
-            | b"type_switch_statement"
-            | b"expression_case"
-            | b"type_case"
-            | b"default_case"
-            | b"communication_case"
-                if n.start() != body.start() || n.end() != body.end() =>
-            {
-                scan_scope(n, n, src, masks, Some(&bindings), plan, depth + 1);
-                continue;
-            }
             b"func_literal" => {
+                // A function literal's parameter names only bind in its body.
+                if let Some(offsets) = owners {
+                    for (node, from) in literals::header(n, owner, offsets) {
+                        visit(node, &bindings, Occurrence::Literal(from));
+                    }
+                }
                 if let Some(body) = n.field(b"body") {
-                    scan_scope(n, body, src, masks, Some(&bindings), plan, depth + 1);
+                    bindings.enter();
+                    bindings.bind_parameters(n, src);
+                    todo.push(Step::Leave);
+                    todo.extend(body.children().into_iter().rev().map(Step::Visit));
                 }
                 continue;
             }
             b"type_spec" | b"type_alias" => {
                 if let Some(name) = n.field(b"name") {
-                    bindings.shadow.insert(text(name).into());
+                    let name = text(name);
+                    let target = if owners.is_none() {
+                        None
+                    } else if n.ty() == b"type_spec" {
+                        Some(literals::Name::local(name, n.start()))
+                    } else {
+                        bindings.local.shadow.insert(name.into(), None);
+                        literals::alias_target(n, src, &bindings)
+                    };
+                    bindings.local.shadow.insert(name.into(), target);
                 }
+            }
+            b"type_switch_statement" if !exiting => {
+                // Visit the initializer and guard before the switch variable
+                // comes into scope in the clauses.
+                let children = n.children();
+                let first_case = children
+                    .iter()
+                    .position(|c| matches!(c.ty(), b"type_case" | b"default_case"))
+                    .unwrap_or(children.len());
+                let (guard, cases) = children.split_at(first_case);
+                todo.extend(cases.iter().rev().copied().map(Step::Visit));
+                todo.push(Step::Bind(n));
+                todo.extend(guard.iter().rev().copied().map(Step::Visit));
+                continue;
             }
             b"var_spec" | b"const_spec" | b"short_var_declaration" => {
                 for (id, p) in variables(n, src, &bindings) {
                     if text(id) != "_"
                         && (n.ty() != b"short_var_declaration"
-                            || !bindings.values.contains_key(text(id)))
+                            || !bindings.local.values.contains_key(text(id)))
                     {
                         bindings.bind(text(id), p)
                     }
@@ -531,20 +770,22 @@ fn scan_scope(
                     }
                 }
             }
+            b"selector_expression" if owners.is_none() => visit(n, &bindings, Occurrence::Field),
+            b"composite_literal" if owners.is_some() => {
+                visit(n, &bindings, Occurrence::Literal(owner))
+            }
             b"call_expression" => {
-                if let Some(sel) = n
-                    .field(b"function")
-                    .filter(|s| s.ty() == b"selector_expression")
-                {
-                    record_selector(sel, src, masks, &bindings, plan);
+                if let Some(callee) = n.field(b"function") {
+                    visit(callee, &bindings, Occurrence::Call);
                 }
             }
             _ => {}
         }
         if !exiting {
-            todo.extend(n.children().into_iter().rev().map(|c| (c, false)));
+            todo.extend(n.children().into_iter().rev().map(Step::Visit));
         }
     }
+    bindings.max_depth
 }
 
 fn record_selector(
@@ -553,6 +794,7 @@ fn record_selector(
     masks: &[(usize, usize)],
     bindings: &Scope,
     plan: &mut Plan,
+    measured: bool,
 ) {
     let text = |n: Node| &src[n.start()..n.end()];
     let (Some(base), Some(method)) = (sel.field(b"operand"), sel.field(b"field")) else {
@@ -565,6 +807,11 @@ fn record_selector(
         return;
     }
     let (p, detail) = expr(base, src, bindings, 0);
+    let offset = if measured {
+        std::num::NonZeroU32::new(method.start() as u32)
+    } else {
+        None
+    };
     let method = text(method);
     let known = !p.root.is_empty()
         && (p.stored_at != 0 || !bindings.shadows(p.root.trim_start_matches('*')));
@@ -572,8 +819,12 @@ fn record_selector(
     let flat = base.ty() == b"identifier" && bindings.get(text(base)).is_none_or(|b| b.first_multi);
     // Even an unresolved first result participates in per-site flat lookup.
     if known || (flat && p.first_multi) {
-        plan.sites
-            .push((p, method.into(), format!("{detail}.{method}"), flat));
+        plan.sites.push((
+            p,
+            method.into(),
+            format!("{detail}.{method}"),
+            Selector { flat, offset },
+        ));
     } else if flat {
         plan.flat.insert(format!("{}.{method}", text(base)));
     }
@@ -674,4 +925,23 @@ fn expr(mut n: Node, src: &str, bindings: &Scope, depth: usize) -> (Receiver, St
         _ => {}
     }
     Default::default()
+}
+
+// JSON objects cannot use the tuple (directory, package, name) as a key.
+mod globals {
+    use super::*;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    type Key = (String, String, String);
+    type Value = Option<(String, Receiver)>;
+    pub(super) fn serialize<S: Serializer>(
+        m: &HashMap<Key, Value>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        m.iter().collect::<Vec<_>>().serialize(s)
+    }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<HashMap<Key, Value>, D::Error> {
+        Ok(Vec::<(Key, Value)>::deserialize(d)?.into_iter().collect())
+    }
 }

@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=1 relations=3 partial_failures=0 completeness=ok
+languages Zsh=semantic
+file "lib.zsh" Zsh
+file "main" Zsh
+symbol Zsh:lib.zsh:function:helper 1-1 "helper()"
+CALLS file:main -> Zsh:lib.zsh:function:helper import_resolved 0.9 module/symbol
+DEFINES file:lib.zsh -> Zsh:lib.zsh:function:helper exact 1 file/symbol
+IMPORTS file:main -> file:lib.zsh import_resolved 0.9 module/file
+records sha256 7da06337e0815b7dcbadbbfd57908d8d84e17355344cc9415f41a766d745714d

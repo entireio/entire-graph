@@ -1,5 +1,6 @@
 //! Shell commands have no parentheses. Track command position separately
 //! from the generic expression scanner, including substitutions and heredocs.
+use super::scip;
 use std::collections::BTreeMap;
 
 fn quote_end(bytes: &[u8], start: usize) -> usize {
@@ -79,7 +80,13 @@ struct State {
     word: Vec<u8>,
 }
 impl State {
-    fn flush<'a>(&mut self, source: &'a str, i: usize, out: &mut BTreeMap<&'a str, bool>) {
+    fn flush<'a>(
+        &mut self,
+        source: &'a str,
+        i: usize,
+        out: &mut BTreeMap<&'a str, bool>,
+        tokens: Option<&mut scip::Tokens>,
+    ) {
         let Some(start) = self.start.take() else {
             return;
         };
@@ -126,7 +133,16 @@ impl State {
             return;
         }
         self.command = false;
-        if clean
+        // A standalone quoted argument can leave the legacy name scanner
+        // tainted until the next word. Preserve its name set, but retain a
+        // separate, literal command word for an already resolved edge.
+        let measured_word = tokens.is_some()
+            && source.as_bytes().get(start..i) == Some(self.word.as_slice())
+            && matches!(
+                start.checked_sub(1).map(|p| source.as_bytes()[p]),
+                None | Some(b' ' | b'\t' | b'\r' | b'\n' | b';' | b'|' | b'&' | b'(' | b'`')
+            );
+        if (clean || measured_word)
             && !matches!(
                 word,
                 "return"
@@ -186,12 +202,21 @@ impl State {
             )
             && re!(r"^[A-Za-z_][A-Za-z0-9_.:+-]*$").is_match(word)
         {
-            out.insert(&source[start..i], false);
+            if clean {
+                out.insert(&source[start..i], false);
+            }
+            if let Some(tokens) = tokens {
+                tokens.push(&source[start..i], start);
+            }
         }
     }
 }
 
-pub fn scan<'a>(source: &'a str, out: &mut BTreeMap<&'a str, bool>) {
+pub fn scan<'a>(
+    source: &'a str,
+    out: &mut BTreeMap<&'a str, bool>,
+    mut tokens: Option<&mut scip::Tokens>,
+) {
     let mut state = State {
         command: true,
         ..Default::default()
@@ -202,9 +227,9 @@ pub fn scan<'a>(source: &'a str, out: &mut BTreeMap<&'a str, bool>) {
         let c = bytes[i];
         let next = bytes.get(i + 1);
         match c {
-            b' ' | b'\t' => state.flush(source, i, out),
+            b' ' | b'\t' => state.flush(source, i, out, tokens.as_deref_mut()),
             b'\n' | b'\r' => {
-                state.flush(source, i, out);
+                state.flush(source, i, out, tokens.as_deref_mut());
                 state.command = true;
                 state.skip = false;
             }
@@ -220,7 +245,7 @@ pub fn scan<'a>(source: &'a str, out: &mut BTreeMap<&'a str, bool>) {
                 continue;
             }
             b'$' if next == Some(&b'(') => {
-                state.flush(source, i, out);
+                state.flush(source, i, out, tokens.as_deref_mut());
                 state.command = true;
                 i += 2;
                 continue;
@@ -233,11 +258,11 @@ pub fn scan<'a>(source: &'a str, out: &mut BTreeMap<&'a str, bool>) {
                 }
             }
             b';' | b'|' | b'&' | b'(' | b'\x60' => {
-                state.flush(source, i, out);
+                state.flush(source, i, out, tokens.as_deref_mut());
                 state.command = true;
             }
             b')' | b'>' | b'<' => {
-                state.flush(source, i, out);
+                state.flush(source, i, out, tokens.as_deref_mut());
                 state.command = false;
                 if c == b'<' && next == Some(&b'<') {
                     i = heredoc(bytes, i + 2);
@@ -276,5 +301,23 @@ pub fn scan<'a>(source: &'a str, out: &mut BTreeMap<&'a str, bool>) {
         }
         i += 1;
     }
-    state.flush(source, source.len(), out);
+    state.flush(source, source.len(), out, tokens);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sites_only_include_shell_command_words() {
+        let source = "echo '🐍 run'; run run; run # run\r\n";
+        let mut tokens = scip::Tokens::default();
+        let mut measured = BTreeMap::new();
+        scan(source, &mut measured, Some(&mut tokens));
+        let mut native = BTreeMap::new();
+        scan(source, &mut native, None);
+        assert_eq!(measured, native);
+        let starts: Vec<_> = source.match_indices("run").map(|(i, _)| i).collect();
+        assert_eq!(tokens.offsets("run"), &[starts[1], starts[3]]);
+    }
 }

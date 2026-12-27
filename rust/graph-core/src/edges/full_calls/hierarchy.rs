@@ -9,7 +9,7 @@ pub(super) struct Base<'a> {
     confidence: f64,
 }
 
-pub(super) fn strip_generics(text: &str) -> String {
+pub(in crate::edges) fn strip_generics(text: &str) -> String {
     let mut depth = 0usize;
     text.chars()
         .filter(|ch| match ch {
@@ -39,10 +39,10 @@ pub(in crate::edges) fn has_bases(file: &File) -> bool {
         && file
             .symbols
             .iter()
-            .any(|s| is_type(s) && !bases(s).is_empty())
+            .any(|s| is_type(s) && !bases(s, &file.content).is_empty())
 }
 
-fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
+fn bases(symbol: &Symbol, content: &[u8]) -> Vec<(String, Option<bool>)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();
     let mut add = |part: &str, extends: bool| {
@@ -64,7 +64,20 @@ fn bases(symbol: &Symbol) -> Vec<(String, Option<bool>)> {
         }
     };
     match lang {
-        "Java" | "Groovy" | "TypeScript" | "JavaScript" | "Vue" | "PHP" => {
+        // Java headers come from the shared reader, which ends each clause
+        // at `permits` and skips annotations, over the header as written.
+        "Java" => {
+            let header = java_header::java_header_source(content, symbol);
+            if let Some(class) = java_header::java_class_header(header)
+                .classes
+                .into_iter()
+                .next()
+            {
+                add(&class.extends.join(","), true);
+                add(&class.implements.join(","), false);
+            }
+        }
+        "Groovy" | "TypeScript" | "JavaScript" | "Vue" | "PHP" => {
             let signature = strip_generics(&symbol.signature);
             if let Some(c) = re!(r"(?is)\bextends\b(.*?)(?:\bimplements\b|$)").captures(&signature)
             {
@@ -174,8 +187,8 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
     out
 }
 impl<'a> Index<'a> {
-    // Namespace transitions use source offsets because C++ free-function
-    // symbols have unqualified names, including in reopened namespaces.
+    // Extern variables can be outside any recorded declaration. Use their
+    // source offsets to distinguish reopened C++ namespace blocks.
     pub(super) fn cpp_namespace(&self, path: &str, offset: usize) -> &str {
         let Some(scopes) = self.cpp_namespaces.get(path) else {
             return "";
@@ -304,12 +317,25 @@ impl<'a> Index<'a> {
         vue: &vue::Vue<'a>,
         modules: &modules::Modules<'a>,
         failures: &mut Vec<Diagnostic>,
+        scope_failures: &std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+        facts: &js_calls::FactsCache,
         bindings: impl Fn(&str) -> Option<&'b imports::Bindings<'b>>,
     ) -> Self {
         let type_imports = &modules.type_imports;
         let mut index = Self::default();
         index.cpp_externs(inv);
         let mut ambiguous = HashSet::new();
+        let without_const = std::cell::RefCell::new(HashSet::new());
+        let mut aliases = js_calls::BaseFacts {
+            aliases: js_calls::Aliases {
+                modules,
+                budget: inv.scope_timeout.as_ref(),
+                reported: scope_failures,
+                cache: facts,
+                without_const: &without_const,
+            },
+            bindings: HashMap::new(),
+        };
         let mut types: ByName<'a> = HashMap::new();
         let files = inv
             .files
@@ -321,16 +347,15 @@ impl<'a> Index<'a> {
                     .declared
                     .collect(file, type_imports, inv.scope_timeout.as_ref(), failures);
             }
+            if file.language == "Ruby" && !file.skip {
+                index
+                    .ruby
+                    .collect(file, inv.scope_timeout.as_ref(), failures);
+            }
             if file.language == "Swift" && !file.skip {
                 let (props, cases) = receivers::swift_annotations(file);
                 index.properties.insert(&file.path, props);
                 index.swift_cases.insert(&file.path, cases);
-            }
-            if file.language == "TypeScript" && !file.skip {
-                let properties = variables::properties(file);
-                if !properties.is_empty() {
-                    index.properties.insert(&file.path, properties);
-                }
             }
             for s in modules.workspace_symbols(file) {
                 if s.language == "Swift" && s.kind == "field" {
@@ -355,7 +380,9 @@ impl<'a> Index<'a> {
                             .extend(returns);
                     }
                 }
-                if s.container_id.is_empty() {
+                // A Dart local function in a method has the class as its
+                // container, yet no receiver reaches it.
+                if s.container_id.is_empty() || s.local && s.language == "Dart" {
                     continue;
                 }
                 if s.kind == "method" {
@@ -387,6 +414,8 @@ impl<'a> Index<'a> {
                 }
             }
         }
+        let ruby_files = inv.files.iter().filter(|f| f.language == "Ruby");
+        index.ruby.finish(ruby_files, failures);
         vue.merge(&mut index.methods);
         for file in files {
             if file.language == "Vue" {
@@ -440,7 +469,7 @@ impl<'a> Index<'a> {
                 }
                 let confidence = if from.language == "C#" { 0.7 } else { 0.9 };
                 edges.extend(
-                    bases(from)
+                    bases(from, &file.content)
                         .into_iter()
                         .map(|(name, extends)| (from, name, extends, confidence)),
                 );
@@ -519,6 +548,11 @@ impl<'a> Index<'a> {
                             s.file_path == from.file_path && s.relation_start() == line
                         })
                 });
+                // A JavaScript or TypeScript class's `extends` value that
+                // leads to a class through an import or a const alias. A
+                // class it decides wins over the type-import choice below,
+                // even a blocked one.
+                let aliased = aliases.base(file, from, &spelling, extends == Some(true), binding);
                 let choice = if let Some((module, member)) = &imported {
                     type_imports.python_type(
                         modules,
@@ -533,13 +567,14 @@ impl<'a> Index<'a> {
                 };
                 if matches!(choice, type_imports::Choice::Blocked)
                     && candidates.clone().next().is_some()
+                    && aliased.is_none()
                 {
                     continue;
                 }
                 let visible = kotlin
                     .then(|| type_imports.kotlin_type(file, from, &spelling, candidates.clone()))
                     .flatten();
-                let mut to = match visible {
+                let mut to = match aliased.map(Some).or(visible) {
                     Some(to) => to,
                     None => choice.or_else(|| {
                         candidates
@@ -595,6 +630,7 @@ impl<'a> Index<'a> {
                 });
             }
         }
+        index.objc = super::objc::Methods::new(inv, &index.parent);
         index
     }
 
@@ -720,6 +756,9 @@ impl<'a> Index<'a> {
                     target_kind: kind.into(),
                     ..Default::default()
                 };
+                if let Some(sites) = calls.sites {
+                    sites.base(&r, from, &base.name);
+                }
                 evidence(&mut r, from, "type_declaration", &base.name);
                 emit(r)
             }

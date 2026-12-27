@@ -13,6 +13,7 @@ import (
 )
 
 type indexFlags struct {
+	Workers      int
 	Repo         string
 	Profile      string
 	CacheDir     string
@@ -21,16 +22,16 @@ type indexFlags struct {
 	IncludeFiles []string
 	// Report is the optional path for the Markdown report. Only this
 	// mode collects symbol-kind and file counts during indexing.
-	Report string
-	// Force rebuilds the committed-tree snapshot from scratch and overwrites the
-	// cache entry even when a valid one already exists for this tree.
-	Force bool
+	Report      string
+	ForceReport bool // Permit replacing a file other than an unmodified report.
+	Force       bool // Rebuild the committed-tree snapshot.
 	// Strict turns any structural failure into exit status ExitIncomplete,
 	// after the partial graph has been cached and reported as usual.
 	Strict bool
 }
 
 type indexResponse struct {
+	sem.IndexResolutionStats
 	Store           sem.IndexStoreStats    `json:"store_publication"`
 	FilesNotReused  []sem.IndexMiss        `json:"files_not_reused"`
 	PhaseTimings    sem.IndexTimings       `json:"phase_timings_ms"`
@@ -60,7 +61,11 @@ func runIndex(ctx context.Context, opts Options, args []string) error {
 // Health uses exactly the index transaction, including cache matching,
 // persistence checks and force-refresh invalidation of derived query entries.
 func runIndexCommand(ctx context.Context, opts Options, args []string, health bool) error {
-	flags, rest, err := parseIndexFlags(args)
+	flags, rest, err := parseIndexCommandArgs(args)
+	if err != nil {
+		return err
+	}
+	flags.Workers, err = opts.Env.resolveWorkers(flags.Workers)
 	if err != nil {
 		return err
 	}
@@ -102,9 +107,12 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	}
 	var reused int
 	var misses []sem.IndexMiss
+	var resolution sem.IndexResolutionStats
 	var timings sem.IndexTimings
 	var store sem.IndexStoreStats
 	snapOptions := sem.ProviderSnapshotOptions{
+		Workers:          flags.Workers,
+		IndexResolution:  &resolution,
 		IndexFilesReused: &reused,
 		IndexMisses:      &misses,
 		IndexTimings:     &timings,
@@ -160,23 +168,24 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		partialFailures = []sem.PartialFailure{}
 	}
 	response := indexResponse{
-		FormatVersion:   1,
-		Provider:        sem.ProviderName,
-		ProviderVersion: opts.Version,
-		RepoRoot:        header.RepoRoot,
-		Commit:          header.Commit,
-		Tree:            header.Tree,
-		Profile:         header.Profile,
-		FilesReused:     reused,
-		FilesNotReused:  misses,
-		PhaseTimings:    timings,
-		Store:           store,
-		IndexCacheHit:   cacheHit,
-		IndexLatencyMS:  time.Since(started).Milliseconds(),
-		Counts:          header.Stats,
-		Warnings:        warnings,
-		PartialFailures: partialFailures,
-		Completeness:    header.Completeness,
+		FormatVersion:        1,
+		Provider:             sem.ProviderName,
+		ProviderVersion:      opts.Version,
+		RepoRoot:             header.RepoRoot,
+		Commit:               header.Commit,
+		Tree:                 header.Tree,
+		Profile:              header.Profile,
+		IndexResolutionStats: resolution,
+		FilesReused:          reused,
+		FilesNotReused:       misses,
+		PhaseTimings:         timings,
+		Store:                store,
+		IndexCacheHit:        cacheHit,
+		IndexLatencyMS:       time.Since(started).Milliseconds(),
+		Counts:               header.Stats,
+		Warnings:             warnings,
+		PartialFailures:      partialFailures,
+		Completeness:         header.Completeness,
 	}
 	// The skip report is an account of the index, not part of it: a failure
 	// to list it is a warning, so the index result still reaches the caller.
@@ -201,13 +210,8 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		return strictIndexOutcome(command, flags.Strict, response)
 	}
 	if flags.Report != "" {
-		// writeOutputFile, not os.WriteFile: --report names a path anywhere on the
-		// machine, but the in-repo spelling this verb prints puts the destination
-		// under the control of the scanned repository, which may have committed a
-		// symlink there. ctx is passed because the boundary is the checkout's git
-		// top level, which --repo does not have to name. See outputpath.go.
-		if err := writeOutputFile(ctx, repo, flags.Report, []byte(renderGraphReport(header, counts)), 0o644); err != nil {
-			return fmt.Errorf("write graph report %q: %w", flags.Report, err)
+		if err := writeReportFile(ctx, repo, flags.Report, renderGraphReport(header, counts), flags.ForceReport); err != nil {
+			return fmt.Errorf(`write graph report "%s": %w`, termsafe.Line(flags.Report), err)
 		}
 	}
 	if outputText {
@@ -280,6 +284,7 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 
 	t := r.PhaseTimings
 	fmt.Fprintf(w, "  extraction %.2f ms · resolution %.2f ms · serialization %.2f ms · store publication %.2f ms\n", t.Extraction, t.Resolution, t.Serialization, t.StorePublication)
+	fmt.Fprintf(w, "  %s files resolved (full resolution fallback: %t)\n", humanInt(int64(r.FilesResolved)), r.ResolutionFallback)
 	fmt.Fprintf(w, "  %s files reused\n", humanInt(int64(r.FilesReused)))
 	if s := r.Store; s.Mode != "" {
 		fmt.Fprintf(w, "  store %s · %d records written · %d kept · %d deleted\n", s.Mode, s.Written, s.Kept, s.Deleted)
@@ -363,11 +368,30 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 	return nil
 }
 
+// Execution and preflight enforce the report dependency together.
+// At the flag level --force-report is a boolean switch that takes no value.
+func parseIndexCommandArgs(args []string) (indexFlags, []string, error) {
+	flags, rest, err := parseIndexFlags(args)
+	if err != nil {
+		return flags, nil, err
+	}
+	if flags.ForceReport && flags.Report == "" {
+		return flags, nil, errors.New("--force-report requires --report")
+	}
+	return flags, rest, nil
+}
+
 func parseIndexFlags(args []string) (indexFlags, []string, error) {
 	flags := indexFlags{Profile: "full"}
 	var rest []string
 	for index := 0; index < len(args); index++ {
 		switch args[index] {
+		case "--workers":
+			var err error
+			flags.Workers, index, err = workerFlagValue(args, index)
+			if err != nil {
+				return flags, nil, err
+			}
 		case "--repo":
 			value, next, err := searchFlagValue(args, index)
 			if err != nil {
@@ -412,6 +436,8 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 			flags.Format, index = value, next
 		case "--force":
 			flags.Force = true
+		case "--force-report":
+			flags.ForceReport = true
 		case "--strict":
 			flags.Strict = true
 		case "--head", "--no-network":

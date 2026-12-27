@@ -10,6 +10,7 @@ external external:config:toml/edition config "toml/edition"
 external external:config:toml/name config "toml/name"
 external external:config:toml/package config "toml/package"
 external external:config:toml/version config "toml/version"
+external external:import:crate::lexical import "crate::lexical"
 external external:import:std::collections::HashMap import "std::collections::HashMap"
 symbol TOML:Cargo.toml:section:package 1-1 "section package"
 symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
@@ -38,9 +39,9 @@ DEFINES file:tests/integ.rs -> Rust:tests/integ.rs:function:t exact 1 file/symbo
 IMPORTS file:src/lexical.rs -> external:import:std::collections::HashMap name_only 0.8 external/external
 IMPORTS file:src/lexical.rs -> file:src/a/b.rs import_resolved 0.88 module/file
 IMPORTS file:src/lexical.rs -> file:src/lib.rs import_resolved 0.88 module/file
-IMPORTS file:tests/integ.rs -> file:src/lexical.rs import_resolved 0.88 module/file
+IMPORTS file:tests/integ.rs -> external:import:crate::lexical name_only 0.8 external/external
 RETURNS_TYPE Rust:src/a/b.rs:function:make -> Rust:src/a/b.rs:struct:C exact 0.85 file/symbol
 RETURNS_TYPE Rust:src/lexical.rs:function:lex -> Rust:src/a/b.rs:struct:C import_resolved 0.85 module/symbol
 USES_TYPE Rust:src/a/b.rs:function:make -> Rust:src/a/b.rs:struct:C exact 0.85 file/symbol
 USES_TYPE Rust:src/lexical.rs:function:lex -> Rust:src/a/b.rs:struct:C import_resolved 0.85 module/symbol
-records sha256 cfef88f25624f5107aa401ee24d218ddc8f3b53eff1e35f80020e6411cffe331
+records sha256 eef8ff5cc64de3163ecc7e42b2ccda214e2439c737ed350bd465667f0fa76bb9

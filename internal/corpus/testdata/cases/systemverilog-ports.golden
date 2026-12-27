@@ -1,0 +1,35 @@
+stats files=3 parsed=3 symbols=10 relations=19 partial_failures=0 completeness=ok
+languages SystemVerilog=semantic
+file "adder.sv" SystemVerilog
+file "bus.sv" SystemVerilog
+file "top.sv" SystemVerilog
+symbol SystemVerilog:adder.sv:module:adder32 1-3 "module adder32(input logic [31:0] a, b, output logic [31:0] sum)"
+symbol SystemVerilog:adder.sv:port:adder32.a 1-1 "input logic [31:0] a" qualified "adder32.a" in SystemVerilog:adder.sv:module:adder32
+symbol SystemVerilog:adder.sv:port:adder32.b 1-1 "input logic [31:0] b" qualified "adder32.b" in SystemVerilog:adder.sv:module:adder32
+symbol SystemVerilog:adder.sv:port:adder32.sum 1-1 "output logic [31:0] sum" qualified "adder32.sum" in SystemVerilog:adder.sv:module:adder32
+symbol SystemVerilog:bus.sv:interface:data_bus 1-4 "interface data_bus"
+symbol SystemVerilog:top.sv:module:top 1-3 "module top(data_bus.sink source, input logic [31:0] y, output logic [31:0] result)"
+symbol SystemVerilog:top.sv:port:top.source 1-1 "data_bus.sink source" qualified "top.source" in SystemVerilog:top.sv:module:top
+symbol SystemVerilog:top.sv:port:top.y 1-1 "input logic [31:0] y" qualified "top.y" in SystemVerilog:top.sv:module:top
+symbol SystemVerilog:top.sv:port:top.result 1-1 "output logic [31:0] result" qualified "top.result" in SystemVerilog:top.sv:module:top
+symbol SystemVerilog:top.sv:instance:top.u_add 2-2 "adder32 u_add (.a(source.payload), .b(y), .sum(result))" qualified "top.u_add" in SystemVerilog:top.sv:module:top
+CONSTRUCTS SystemVerilog:top.sv:module:top -> SystemVerilog:adder.sv:module:adder32 exact 1 module/symbol
+CONTAINS SystemVerilog:adder.sv:module:adder32 -> SystemVerilog:adder.sv:port:adder32.a exact 1 file/symbol
+CONTAINS SystemVerilog:adder.sv:module:adder32 -> SystemVerilog:adder.sv:port:adder32.b exact 1 file/symbol
+CONTAINS SystemVerilog:adder.sv:module:adder32 -> SystemVerilog:adder.sv:port:adder32.sum exact 1 file/symbol
+CONTAINS SystemVerilog:top.sv:module:top -> SystemVerilog:top.sv:instance:top.u_add exact 1 file/symbol
+CONTAINS SystemVerilog:top.sv:module:top -> SystemVerilog:top.sv:port:top.result exact 1 file/symbol
+CONTAINS SystemVerilog:top.sv:module:top -> SystemVerilog:top.sv:port:top.source exact 1 file/symbol
+CONTAINS SystemVerilog:top.sv:module:top -> SystemVerilog:top.sv:port:top.y exact 1 file/symbol
+DEFINES file:adder.sv -> SystemVerilog:adder.sv:module:adder32 exact 1 file/symbol
+DEFINES file:adder.sv -> SystemVerilog:adder.sv:port:adder32.a exact 1 file/symbol
+DEFINES file:adder.sv -> SystemVerilog:adder.sv:port:adder32.b exact 1 file/symbol
+DEFINES file:adder.sv -> SystemVerilog:adder.sv:port:adder32.sum exact 1 file/symbol
+DEFINES file:bus.sv -> SystemVerilog:bus.sv:interface:data_bus exact 1 file/symbol
+DEFINES file:top.sv -> SystemVerilog:top.sv:instance:top.u_add exact 1 file/symbol
+DEFINES file:top.sv -> SystemVerilog:top.sv:module:top exact 1 file/symbol
+DEFINES file:top.sv -> SystemVerilog:top.sv:port:top.result exact 1 file/symbol
+DEFINES file:top.sv -> SystemVerilog:top.sv:port:top.source exact 1 file/symbol
+DEFINES file:top.sv -> SystemVerilog:top.sv:port:top.y exact 1 file/symbol
+USES_TYPE SystemVerilog:top.sv:port:top.source -> SystemVerilog:bus.sv:interface:data_bus exact 1 module/symbol
+records sha256 31007e875b302a76248b8a3d59fbabc62bdd219dd3a4819ef1a045e160b4cbbc

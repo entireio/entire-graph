@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=8 relations=19 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=8 relations=20 partial_failures=0 completeness=ok
 languages C#=semantic
 file "IReport.cs" C#
 file "Report.cs" C#
@@ -30,4 +30,5 @@ DEFINES file:User.cs -> C#:User.cs:field:User._r exact 1 file/symbol
 DEFINES file:User.cs -> C#:User.cs:method:User.Go exact 1 file/symbol
 IMPLEMENTS C#:Report.cs:class:Report -> C#:IReport.cs:interface:IReport name_only 0.7 module/symbol
 OVERRIDES C#:Report.cs:method:Report.Build -> C#:IReport.cs:method:IReport.Build exact 0.85 module/symbol
-records sha256 b8e2c27b32a111b4165d7b30bf28660f8c0520d938bb33465e2c256b4800f918
+USES_TYPE C#:User.cs:class:User -> C#:IReport.cs:interface:IReport name_only 0.75 module/symbol
+records sha256 d883b2b1bbf1bf17ea4ac056270ade5f519951627b58b4b165159ce273073510

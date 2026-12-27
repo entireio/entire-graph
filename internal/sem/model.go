@@ -36,8 +36,9 @@ type Entity struct {
 	// the frozen schema is unchanged.
 	bodyless bool
 	// cPlusPlusOwners are the declaration's legal lexical C++ owner spellings,
-	// including bounded aliases produced by omitting inline namespaces. Graph
-	// QualifiedName remains based on the immediate container for stable IDs.
+	// including bounded aliases produced by omitting inline namespaces. The
+	// rollback parser keeps immediate-container qualification. The Rust
+	// parser includes named namespaces in QualifiedName.
 	cPlusPlusOwners         []string
 	cPlusPlusDefinitionName string
 	// cLinkage marks a declaration that sits inside an `extern "C" { ... }`

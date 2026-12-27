@@ -1,0 +1,3 @@
+Java this retains the outer method across an anonymous class
+- Java:App.java:method:App.make -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6
+- Java:App.java:method:App.use -> Java:App.java:method:App.greet#sig:c04a231f9399d4c6

@@ -6,13 +6,20 @@ use std::collections::BTreeMap;
 mod direct;
 mod hierarchy;
 mod scope_chain;
-pub(super) use hierarchy::has_bases;
+pub(super) use hierarchy::{has_bases, strip_generics};
+#[cfg(test)]
+pub(in crate::edges) use scope_chain::parse_counter;
+pub(in crate::edges) use scope_chain::CsharpTrees;
 mod nominal;
+mod objc;
 mod python_calls;
 mod receivers;
+mod self_class;
+#[cfg(test)]
+mod sites_tests;
 pub(super) mod sql;
 pub(in crate::edges) use direct::{FromImports, PythonStars};
-pub(in crate::edges) use receivers::{php_mask, rank};
+pub(in crate::edges) use receivers::{php_mask, rank, ZigSites};
 pub(super) mod variables;
 
 #[derive(Default)]
@@ -25,9 +32,10 @@ pub(super) struct Index<'a> {
     fields: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     parent: HashMap<&'a str, &'a str>,
     python_multiple_bases: HashSet<&'a str>,
+    ruby: self_class::Classes<'a>,
     children: HashMap<&'a str, Vec<&'a str>>,
     // Every resolved supertype, interfaces included, in declaration order.
-    supers: HashMap<&'a str, Vec<&'a str>>,
+    pub(super) supers: HashMap<&'a str, Vec<&'a str>>,
     // Types whose methods dispatch to implementations: declared interfaces
     // and Python protocols or abstract base classes.
     interfaces: HashSet<&'a str>,
@@ -37,6 +45,31 @@ pub(super) struct Index<'a> {
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
+    objc: objc::Methods<'a>,
+    // Kotlin class members and function-body bindings read from each file's
+    // syntax tree, parsed once and only for files that are asked about.
+    kotlin_facts:
+        std::sync::Mutex<HashMap<String, std::sync::Arc<crate::syntax::kotlin_members::Facts>>>,
+}
+
+impl Index<'_> {
+    // A file that fails to parse is not cached, so it is never read as one
+    // without members.
+    fn kotlin_facts(
+        &self,
+        file: &File,
+    ) -> Option<std::sync::Arc<crate::syntax::kotlin_members::Facts>> {
+        let mut cache = self.kotlin_facts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(facts) = cache.get(&file.path) {
+            return Some(facts.clone());
+        }
+        let facts = std::sync::Arc::new(crate::syntax::kotlin_members::read(
+            &file.path,
+            &file.content,
+        )?);
+        cache.insert(file.path.clone(), facts.clone());
+        Some(facts)
+    }
 }
 
 fn evidence(r: &mut Relation, from: &Symbol, kind: &str, detail: &str) {
@@ -97,8 +130,16 @@ pub(super) fn php_bare_call(text: &str, site: usize) -> bool {
             .is_some_and(|word| word.eq_ignore_ascii_case("new"))
 }
 
-fn compatible(source: &str, target: &str) -> bool {
-    let jvm = |s: &str| matches!(s, "Kotlin" | "Java" | "Groovy" | "Scala" | "Clojure");
+fn jvm(language: &str) -> bool {
+    matches!(language, "Kotlin" | "Java" | "Groovy" | "Scala" | "Clojure")
+}
+
+fn native(language: &str) -> bool {
+    matches!(language, "C" | "C++" | "Objective-C" | "Objective-C++")
+}
+
+// Same-family languages: a candidate of one of them is preferred.
+pub(super) fn compatible(source: &str, target: &str) -> bool {
     source == target
         || (js(source) && js(target))
         || (jvm(source) && jvm(target))
@@ -110,6 +151,20 @@ fn compatible(source: &str, target: &str) -> bool {
                 | ("Swift", "Objective-C" | "C" | "C++")
                 | ("Objective-C", "Swift" | "C")
         )
+}
+
+// Whether a file of the target language can be the module an import names,
+// asked of a unique path match; both are classified file languages. Beyond
+// its own family, a listed importer loads only the languages its arm names,
+// so a same-named file in any other language is a different module. An
+// importer not listed keeps every path match.
+pub(super) fn importable(source: &str, target: &str) -> bool {
+    compatible(source, target)
+        || match source {
+            // Native extension modules, cgo and Clang modules.
+            "Python" | "Go" | "Swift" => native(target),
+            _ => !js(source) && !jvm(source),
+        }
 }
 
 impl Calls<'_> {
@@ -128,31 +183,77 @@ impl Calls<'_> {
             self.java_qualified_constructors(owner, block, offset, index.is_some(), emit);
         }
         let Some(index) = index else {
-            return self.scan(from, block, emit);
+            return self.scan(from, block, offset, emit);
         };
         let lang = self.source.language.as_str();
         if from.is_none() && js(lang) {
             self.commonjs_top_level(index, block, emit);
         }
         if matches!(lang, "C" | "C++" | "Go") {
-            return self.scan(from, block, emit);
+            return self.scan(from, block, offset, emit);
         }
-        if lang == "Python" {
-            self.python_calls(index, from, block, offset, emit);
-        } else {
-            self.direct(from, block, offset, emit);
-        }
-        if let Some(from) = from {
-            async_calls(
-                from,
-                block,
-                |name, offsets| {
-                    let sites = self.scoped_use(Some(from), name).map(|s| s.at(offsets));
-                    self.targets_at(Some(from), name, false, sites.as_ref())
-                },
-                emit,
-            );
-        }
+        let direct = |emit: &mut dyn FnMut(Relation)| {
+            if lang == "Python" {
+                self.python_calls(index, from, block, offset, emit);
+            } else {
+                self.direct(index, from, block, offset, emit);
+            }
+        };
+        let Some(from) = from else {
+            return direct(emit);
+        };
+        scan_with_async(
+            from,
+            block,
+            offset,
+            self.sites,
+            direct,
+            |name, offsets| {
+                let sites = self.scoped_use(Some(from), name).map(|s| s.at(offsets));
+                self.targets_at(Some(from), name, false, sites.as_ref())
+            },
+            emit,
+        );
+    }
+
+    /// Receiver calls outside every declaration, credited to the file. `top`
+    /// is the file's source with every declaration blanked in place, so its
+    /// offsets are file offsets. The scan runs as a caller with an empty id,
+    /// the key syntax scopes give the top level, and its edges leave from
+    /// the file like every other top-level call. `seen` holds the kinds and
+    /// targets the file already calls, which are not repeated.
+    pub(super) fn top_level_receivers(
+        &self,
+        index: &Index<'_>,
+        top: &str,
+        at: usize,
+        seen: &HashSet<(String, String)>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        // `at` places the caller in the file, for the namespace and `use`
+        // scope a PHP section is resolved in.
+        let file = Symbol {
+            file_path: self.source.path.as_str().into(),
+            language: self.source.language.as_str().into(),
+            source_start_byte: at,
+            ..Default::default()
+        };
+        self.receivers(index, &file, top, 0, &mut |mut r| {
+            if !r.from_id.is_empty() {
+                return emit(r);
+            }
+            // Only calls: field and member accesses need a declaration.
+            if !matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
+                || seen.contains(&(r.kind.clone(), r.to_id.clone()))
+            {
+                return;
+            }
+            r.from_id = self.source.id.clone();
+            let detail = r.evidence.first().map(|e| e.detail.clone());
+            r.evidence.clear();
+            self.call_site(&mut r, None, detail.as_deref().unwrap_or_default());
+            emit(r)
+        });
     }
 
     pub(super) fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
@@ -179,6 +280,7 @@ impl Calls<'_> {
         block: &'b str,
         full: bool,
         emit: &mut dyn FnMut(Relation),
+        mut tokens: Option<&mut scip::Tokens>,
     ) -> BTreeMap<&'b str, bool> {
         let masked = receivers::php_mask(block);
         let (functions, mut constructors) = resolver::scan_php_names(block, &masked);
@@ -217,18 +319,27 @@ impl Calls<'_> {
                     .type_imports
                     .php_function_import(&self.source.path, at, name)
                 else {
+                    if let Some(tokens) = &mut tokens {
+                        if php_bare_call(&masked, site) {
+                            tokens.push(name, site);
+                        }
+                    }
                     names.insert(name, false);
                     continue;
                 };
                 // Do not send a qualified use back to direct name resolution:
                 // it would see the same import without the site's qualifier.
-                if !php_bare_call(&masked, site)
-                    || !imported.insert((name, spec))
-                    || self.skip_name(from, name, block)
-                {
+                if !php_bare_call(&masked, site) {
+                    continue;
+                }
+                let first = imported.insert((name, spec));
+                if (!first && self.sites.is_none()) || self.skip_name(from, name, block) {
                     continue;
                 }
                 let Some(to) = self.modules.php_function(spec) else {
+                    if !first {
+                        continue;
+                    }
                     if let (Some(from), Some(path)) =
                         (from.filter(|_| full), imports::php_function_path(spec))
                     {
@@ -242,13 +353,25 @@ impl Calls<'_> {
                 };
                 to
             };
-            if !seen.insert((name, &to.id))
-                || self.skip_name(from, name, block)
-                || from.is_some_and(|s| s.id == to.id)
-            {
+            if self.skip_name(from, name, block) || from.is_some_and(|s| s.id == to.id) {
+                continue;
+            }
+            let first = seen.insert((name, &to.id));
+            if !first && self.sites.is_none() {
                 continue;
             }
             let mut relation = self.php_target(from, name, to, kind);
+            if let Some(sites) = self.sites {
+                let terminal = name.rsplit('\\').next().unwrap();
+                sites.token(
+                    &relation,
+                    terminal,
+                    from.map_or(0, |s| s.source_start_byte) + site + name.len() - terminal.len(),
+                );
+            }
+            if !first {
+                continue;
+            }
             if full {
                 if let Some(from) = from {
                     evidence(&mut relation, from, "call_site", name);
@@ -350,6 +473,7 @@ impl Calls<'_> {
 
     fn direct(
         &self,
+        index: &Index<'_>,
         from: Option<&Symbol>,
         block: &str,
         offset: usize,
@@ -361,19 +485,136 @@ impl Calls<'_> {
             .then(|| modules::mask_codegen(block))
             .flatten();
         let ruby = (lang == "Ruby").then(|| ruby::mask(block));
-        let block = ruby.as_deref().or(template.as_deref()).unwrap_or(block);
+        let zig_mask = (lang == "Zig")
+            .then(|| self.zig_mask(block, offset))
+            .flatten();
+        let block = ruby
+            .as_deref()
+            .or(template.as_deref())
+            .or(zig_mask.as_deref())
+            .unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
+        let mut tokens = self.sites.map(|_| scip::Tokens::default());
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
-            self.php_names(from, block, true, emit)
+            self.php_names(from, block, true, emit, tokens.as_mut())
+        } else if lang == "Scala" {
+            self.scala_names(block, offset, tokens.as_mut())
         } else {
-            resolver::scan_names_with_sites(block, js(lang), lang == "Dart", false, sites.as_mut())
+            // These grammars have their own call syntax. Their dedicated
+            // passes distinguish commands and forms from declarations.
+            let bare = match lang {
+                "Clojure" | "ClojureScript" | "SQL" | "Bash" | "Zsh" => None,
+                _ => tokens.as_mut(),
+            };
+            resolver::scan_names_with_sites(
+                block,
+                js(lang),
+                lang == "Dart",
+                false,
+                sites.as_mut(),
+                bare,
+            )
         };
-        call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
+        // A Zig call through a namespace path binds only to what the path
+        // names, never to a bare name of its last segment. Its edge comes
+        // first: the first edge to a target is the one kept. Nor is a method
+        // call on a value whose type the tree decides a bare name: the
+        // receiver pass binds it.
+        let mut zig = vec![];
+        call_forms::extend(
+            lang,
+            julia_mask.as_deref().unwrap_or(block),
+            &mut names,
+            tokens.as_mut(),
+            &mut |at| match (lang == "Zig")
+                .then(|| self.zig_call(offset + at))
+                .flatten()
+            {
+                Some(zig_paths::Named::Unknown) if self.zig_typed_site(from, offset + at) => false,
+                None | Some(zig_paths::Named::Unknown) => true,
+                Some(zig_paths::Named::To(to)) => {
+                    zig.push((to, at));
+                    false
+                }
+                Some(_) => false,
+            },
+        );
+        for (to, offsets) in zig_paths::targets(from, zig) {
+            let mut r = self.zig_relation(from, to);
+            self.call_site(&mut r, from, &to.name);
+            if let Some(output) = self.sites {
+                output.record_offsets(&r, &to.name, offset, offsets);
+            }
+            emit(r);
+        }
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
+            // Inside the scope of a Kotlin parameter or local named like a
+            // type, such as one of function type, `Name()` invokes that value
+            // and constructs nothing. A name is dropped only when every call
+            // site lies in such a scope.
+            if lang == "Kotlin" && !names.is_empty() {
+                let params =
+                    signature::kotlin_parameters(signature::parameter_list(&from.signature));
+                let facts = index.kotlin_facts(self.source);
+                let visible = facts
+                    .as_deref()
+                    .map(|f| receivers::kotlin::visible(f, offset, block.len()))
+                    .unwrap_or_default();
+                let bound: Vec<&str> = names
+                    .keys()
+                    .copied()
+                    .filter(|name| {
+                        (params.iter().any(|p| p.1 == *name)
+                            || visible.iter().any(|b| {
+                                b.name == *name
+                                    && b.kind != crate::syntax::kotlin_members::Kind::LocalFunction
+                            }))
+                            && self
+                                .global
+                                .get(*name)
+                                .is_some_and(|s| s.iter().any(|s| is_type(s)))
+                    })
+                    .collect();
+                if !bound.is_empty() {
+                    let masked = resolver::masked(block);
+                    // Only the scopes matter here, not the types.
+                    let shadows = receivers::kotlin::shadows(
+                        from,
+                        &masked,
+                        offset,
+                        &visible,
+                        // Only whether a site is shadowed matters here.
+                        None,
+                        &Default::default(),
+                        &Default::default(),
+                        |name| bound.contains(&name),
+                        &|_, _| String::new(),
+                        &|_, _| String::new(),
+                        &|ty, _| ty.to_owned(),
+                    );
+                    for name in bound {
+                        // `Name(` or `Name<Args>(`.
+                        let sites = regex::Regex::new(&format!(
+                            r"\b{}\s*(?:<[^<>()\n]*(?:<[^<>()\n]*>[^<>()\n]*)*>\s*)?\(",
+                            regex::escape(name)
+                        ))
+                        .unwrap();
+                        let shadowed = |at: usize| {
+                            shadows
+                                .get(name)
+                                .is_some_and(|s| s.iter().any(|s| s.range.contains(&at)))
+                        };
+                        let mut found = sites.find_iter(&masked).peekable();
+                        if found.peek().is_some() && found.all(|m| shadowed(m.start())) {
+                            names.remove(name);
+                        }
+                    }
+                }
+            }
         }
         let scope = julia_mask
             .as_deref()
@@ -382,14 +623,19 @@ impl Calls<'_> {
         if ruby.is_some() {
             ruby::suffixes(block, &mut names);
         }
-        if from.is_some() && matches!(lang, "Bash" | "Zsh") {
-            shell::scan(block, &mut names);
+        // Shell commands at the top level of a script are calls too.
+        if matches!(lang, "Bash" | "Zsh") {
+            shell::scan(block, &mut names, tokens.as_mut());
         }
         let rust;
         if lang == "Rust" && block.contains("::") {
             rust = resolver::masked(block);
             for c in re!(r"\b([a-z_]\w*)\s*::\s*<[^()\n]+>\s*\(").captures_iter(&rust) {
-                names.insert(c.get(1).unwrap().as_str(), false);
+                let name = c.get(1).unwrap();
+                if let Some(tokens) = &mut tokens {
+                    tokens.push(name.as_str(), name.start());
+                }
+                names.insert(name.as_str(), false);
             }
             // Emit path calls before bare names: the first edge to a target
             // is the one kept, and a path names its module.
@@ -409,12 +655,31 @@ impl Calls<'_> {
         for (name, callback_only) in names {
             if js(lang) && name.contains('.') {
                 self.namespace_call(from, name, &mut |mut r| {
+                    if let Some(output) = self.sites {
+                        if let Some(offsets) = self
+                            .js
+                            .get(self.source.path.as_str())
+                            .and_then(|scan| scan.call_sites.as_ref())
+                            .and_then(|owners| owners.get(id))
+                            .and_then(|names| names.get(name))
+                        {
+                            output.record_offsets(
+                                &r,
+                                name.rsplit('.').next().unwrap(),
+                                0,
+                                offsets.iter().copied(),
+                            );
+                        }
+                    }
                     self.call_site(&mut r, from, name);
                     emit(r)
                 });
                 continue;
             }
             if self.skip_name(from, name, block) {
+                if let Some(r) = self.recursion(from, name, block, offset) {
+                    emit(r);
+                }
                 continue;
             }
             if let (Some(scope), Some(from)) = (&scope, from) {
@@ -434,6 +699,16 @@ impl Calls<'_> {
                             "exact",
                         );
                         evidence(&mut r, from, "call_site", name);
+                        if let Some(output) = self.sites {
+                            julia::record(
+                                self.source,
+                                output,
+                                std::slice::from_ref(&r),
+                                name,
+                                offset,
+                                block,
+                            );
+                        }
                         emit(r);
                         continue;
                     }
@@ -447,9 +722,89 @@ impl Calls<'_> {
                 self.targets(from, name, false)
             };
             if targets.is_empty() && !shadowed {
-                if let (Some(from), Some(binding)) = (from, self.bindings.get(name)) {
+                // A Java static import of a workspace class that gave no edge
+                // left the call to the name-only path: no external edge.
+                let workspace_java =
+                    |b: &&imports::Binding<'_>| lang == "Java" && !b.resolved.is_empty();
+                if let (Some(from), Some(binding)) =
+                    (from, self.bindings.get(name).filter(|b| !workspace_java(b)))
+                {
                     for module in &binding.raw {
-                        external(from, module, name, name, emit)
+                        external(from, module, name, name, &mut |edge| {
+                            if let (Some(output), Some(tokens)) = (self.sites, &tokens) {
+                                // A merged import cannot identify which module a
+                                // particular argument or call belongs to.
+                                if binding.raw.len() == 1 {
+                                    if js(lang) {
+                                        output.javascript(&edge, name, offset, tokens, None);
+                                    } else {
+                                        output.record(&edge, name, offset, tokens);
+                                    }
+                                }
+                            }
+                            emit(edge)
+                        })
+                    }
+                }
+            }
+            if let (Some(output), Some(tokens)) = (self.sites, &tokens) {
+                if let Some(scope) = self.scoped_use(from, name) {
+                    let mut groups = HashMap::<_, Vec<usize>>::new();
+                    let mut omitted = 0;
+                    for &pos in tokens.offsets(name) {
+                        if let Some(binding) = scope.binding_at(pos) {
+                            groups.entry(binding).or_default().push(pos);
+                        } else if !output.excluded(offset + pos) {
+                            omitted += 1;
+                        }
+                    }
+                    // Resolve once per distinct binding, not once per
+                    // candidate/occurrence pair. Never create a new edge.
+                    let known: HashMap<_, _> = targets.iter().map(|r| (&r.to_id, r)).collect();
+                    for offsets in groups.into_values() {
+                        let selected = scope.at(&offsets[..1]);
+                        let mut found = false;
+                        for candidate in self.targets_at(from, name, false, Some(&selected)) {
+                            if let Some(target) = known.get(&candidate.to_id) {
+                                if callback_only && target.kind == "CONSTRUCTS" {
+                                    continue;
+                                }
+                                output.record_offsets(
+                                    target,
+                                    name,
+                                    offset,
+                                    offsets.iter().copied().filter(|&pos| {
+                                        target.kind != "CONSTRUCTS" || !tokens.callback(pos)
+                                    }),
+                                );
+                                found = true;
+                            }
+                        }
+                        if !found {
+                            omitted += offsets.len();
+                        }
+                    }
+                    if let Some(first) = targets
+                        .iter()
+                        .find(|target| !callback_only || target.kind != "CONSTRUCTS")
+                    {
+                        output.omit(first, omitted);
+                    }
+                } else if lang == "Julia" {
+                    julia::record(self.source, output, &targets, name, offset, block);
+                } else {
+                    for r in &targets {
+                        if callback_only && r.kind == "CONSTRUCTS" {
+                            continue;
+                        }
+                        if matches!(lang, "JavaScript" | "TypeScript") {
+                            let target = self.file.get(name).and_then(|items| {
+                                items.iter().copied().find(|sym| sym.id == r.to_id)
+                            });
+                            output.javascript(r, name, offset, tokens, target);
+                        } else {
+                            output.record(r, name, offset, tokens);
+                        }
                     }
                 }
             }
@@ -469,6 +824,42 @@ impl Calls<'_> {
             }
         }
     }
+}
+
+// Measured exports identify candidate async calls first so the direct
+// resolver can validate them before truncation. Keep the native relation
+// order and leave unmeasured scans on their original streaming path.
+pub(super) fn scan_with_async(
+    from: &Symbol,
+    block: &str,
+    offset: usize,
+    output: Option<&scip::Sites<'_>>,
+    direct: impl FnOnce(&mut dyn FnMut(Relation)),
+    mut targets: impl FnMut(&str, &[usize]) -> Vec<Relation>,
+    emit: &mut dyn FnMut(Relation),
+) {
+    let Some(output) = output else {
+        direct(emit);
+        return async_calls(from, block, targets, emit);
+    };
+    let mut delayed = Vec::new();
+    async_calls(
+        from,
+        block,
+        |name, offsets| {
+            let resolved = targets(name, offsets);
+            for target in &resolved {
+                output.expect_async(target, name, offset, offsets);
+            }
+            resolved
+        },
+        &mut |edge| delayed.push(edge),
+    );
+    if delayed.is_empty() {
+        return direct(emit);
+    }
+    output.validate_async(|| direct(emit));
+    delayed.into_iter().for_each(emit);
 }
 
 pub(super) fn async_calls(
@@ -516,7 +907,7 @@ pub(super) fn async_calls(
         }
     }
     for (name, offsets) in names {
-        if name == from.name {
+        if name == from.name && !matches!(from.kind.as_str(), "test" | "task") {
             continue;
         }
         for mut r in targets(name, &offsets) {
@@ -535,7 +926,7 @@ pub(super) fn async_calls(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn snapshot(files: &[(&str, &str)], full: bool) -> Vec<Relation> {
+    fn inventory(files: &[(&str, &str)], full: bool) -> Inventory {
         let mut inv = Inventory {
             full,
             key: "local/unit".into(),
@@ -576,15 +967,21 @@ mod tests {
             };
             let parsed = if full && f.language == "C" {
                 crate::syntax::c_family::classify(&mut f);
-                crate::syntax::c_family::parse(&f)
+                crate::syntax::c_family::parse_refined(&mut f)
             } else {
                 crate::parse(&f)
             };
-            // Keep syntax call exclusions, as populate does.
+            // Match the parsed inputs that populate passes to the resolver.
             f.call_exclusions = parsed.call_exclusions;
+            f.import_sites = parsed.import_sites;
             f.symbols = crate::symbols::records(&inv.key, &f, parsed.entities);
             inv.files.push(f)
         }
+        inv
+    }
+
+    fn snapshot(files: &[(&str, &str)], full: bool) -> Vec<Relation> {
+        let inv = inventory(files, full);
         let mut rows = Vec::new();
         resolve(&inv, &mut |r| rows.push(r));
         rows
@@ -597,6 +994,36 @@ mod tests {
                 && r.to_id.ends_with(to)
                 && r.target_kind != "external"
         })
+    }
+
+    #[test]
+    fn ruby_singleton_receiver_is_evaluated() {
+        let source = "def build()\nend\ndef install\n  def (build()).render()\n  end\nend";
+        for full in [false, true] {
+            let rows = snapshot(&[("billing.rb", source)], full);
+            assert!(
+                has_edge(&rows, "CALLS", ":install", ":build"),
+                "full={full}"
+            );
+            assert!(!rows
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.to_id.ends_with("render")));
+        }
+    }
+
+    #[test]
+    fn nested_ruby_constructor_call_uses_new() {
+        let source = "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\n  Invoice.new\nend";
+        let rows = snapshot(&[("billing.rb", source)], true);
+        assert!(has_edge(
+            &rows,
+            "CALLS",
+            "module:Billing",
+            "method:Invoice.initialize"
+        ));
+        let calls: Vec<_> = rows.iter().filter(|r| r.kind == "CALLS").collect();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].reason.contains("Class.new"));
     }
 
     #[test]
@@ -847,7 +1274,7 @@ async function shadow(work){ work() }"#,
                     &rows,
                     "CALLS",
                     "App.php:function:app",
-                    "User.php:method:User.speak"
+                    "User.php:method:Lib.User.speak"
                 ),
                 "{modifier}: {rows:?}"
             );
@@ -855,7 +1282,7 @@ async function shadow(work){ work() }"#,
                 &rows,
                 "CALLS",
                 "App.php:function:app",
-                "Other.php:method:User.speak"
+                "Other.php:method:Other.User.speak"
             ));
         }
     }
@@ -880,7 +1307,12 @@ async function shadow(work){ work() }"#,
             true,
         );
         assert!(
-            !has_edge(&rows, "CALLS", ":function:app", "Foo.php:method:Foo.bar"),
+            !has_edge(
+                &rows,
+                "CALLS",
+                ":function:app",
+                "Foo.php:method:Lib.Foo.bar"
+            ),
             "{rows:?}"
         );
     }
@@ -1597,6 +2029,468 @@ func Ctl() int { return Helper() }
     }
 
     #[test]
+    fn python_module_reexports_external_origins() {
+        let rows = snapshot(
+            &[
+                ("pkg/mid.py", "from requests import get as fetch, Session"),
+                ("pkg/via.py", "from .mid import fetch as download, Session"),
+                (
+                    "leaf.py",
+                    r#"from pkg.via import download as load, Session as Client
+import pkg.mid as m
+def direct(): load()
+def dotted(): m.fetch()
+def construct(): Client()
+def method(): Client.open()
+"#,
+                ),
+            ],
+            true,
+        );
+        for (caller, target) in [
+            ("direct", "requests.get"),
+            ("dotted", "requests.get"),
+            ("construct", "requests.Session"),
+            ("method", "requests.Session.open"),
+        ] {
+            let calls = rows
+                .iter()
+                .filter(|r| r.from_id.ends_with(&format!(":{caller}")) && r.kind == "CALLS")
+                .map(|r| r.to_id.as_str())
+                .collect::<HashSet<_>>();
+            assert_eq!(
+                calls,
+                HashSet::from([format!("external:symbol:{target}").as_str()]),
+                "{caller}"
+            );
+        }
+    }
+
+    #[test]
+    fn python_module_reexports_star_precedence() {
+        for (mid, target) in [
+            ("from pkg.a import f\nfrom pkg.b import *", Some("b")),
+            ("from pkg.b import *\nfrom pkg.a import f", Some("a")),
+            ("def f(): pass\nfrom pkg.b import *", Some("b")),
+            ("from pkg.b import *\ndef f(): pass", Some("mid")),
+            ("from pkg.a import f\nfrom pkg.empty import *", Some("a")),
+            ("from pkg.left import *\nfrom pkg.right import *", Some("a")),
+            ("from pkg.left import *\nfrom pkg.b import *", None),
+            (
+                "try:\n    from .missing import *\nexcept ImportError:\n    from .b import *",
+                Some("b"),
+            ),
+        ] {
+            let rows = snapshot(
+                &[
+                    ("pkg/a.py", "def f(): pass"),
+                    ("pkg/b.py", "__all__ = ['f']\ndef f(): pass"),
+                    ("pkg/empty.py", "__all__ = []\ndef f(): pass"),
+                    ("pkg/left.py", "from .a import f"),
+                    ("pkg/right.py", "from .a import *"),
+                    ("pkg/mid.py", mid),
+                    ("leaf.py", "from pkg.mid import f\ndef use(): f()"),
+                ],
+                true,
+            );
+            let calls = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":use"))
+                .map(|r| r.to_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                calls.len(),
+                usize::from(target.is_some()),
+                "{mid} {calls:?}"
+            );
+            if let Some(target) = target {
+                assert!(
+                    calls[0].ends_with(&format!("pkg/{target}.py:function:f")),
+                    "{mid} {calls:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn python_module_reexports_missing_star_branch() {
+        let mut inv = inventory(
+            &[
+                ("pkg/a.py", "def f(): pass"),
+                ("pkg/skipped.py", "def f(): pass"),
+                ("pkg/mid.py", "from .a import *\nfrom .skipped import *"),
+            ],
+            true,
+        );
+        inv.files[1].skip = true;
+        let modules = modules::Modules::new(&inv);
+        assert_eq!(
+            modules.python_origin("leaf.py", "pkg.mid", "f"),
+            Some(("pkg/a.py", "f"))
+        );
+    }
+
+    #[test]
+    fn python_constant_initializer_keeps_module_calls() {
+        for full in [true, false] {
+            let calls = |lhs: &str| {
+                let rows = snapshot(
+                    &[
+                        ("util.py", "def build(): pass"),
+                        (
+                            "app.py",
+                            &format!("from util import build as assemble\n{lhs} = [assemble()]"),
+                        ),
+                    ],
+                    full,
+                );
+                has_edge(&rows, "CALLS", "file:app.py", "util.py:function:build")
+            };
+            let ordinary = calls("handlers");
+            assert_eq!(calls("HANDLERS"), ordinary, "full={full}");
+            if full {
+                assert!(ordinary);
+            }
+        }
+    }
+
+    #[test]
+    fn python_constant_wildcard_aliases() {
+        let inv = inventory(
+            &[
+                ("pkg/base.py", "VALUE = 1"),
+                ("pkg/mid.py", "from .base import VALUE as LIMIT, VALUE as HIDDEN\n__all__ = ['LIMIT']"),
+                ("pkg/bridge.py", "from .mid import *"),
+                ("pkg/use.py", "from .bridge import *\ndef read(): return LIMIT\ndef excluded(): return HIDDEN"),
+            ],
+            true,
+        );
+        let mut rows = Vec::new();
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        rows.retain(|r| r.kind == "READS_FIELD");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(has_edge(
+            &rows,
+            "READS_FIELD",
+            ":read",
+            "pkg/base.py:variable:VALUE"
+        ));
+    }
+
+    #[test]
+    fn python_constant_rebound_module_receiver() {
+        let inv = inventory(
+            &[
+                ("pkg/base.py", "VALUE = 1"),
+                (
+                    "before.py",
+                    "m = replacement\nimport pkg.base as m\ndef live(): return m.VALUE",
+                ),
+                (
+                    "after.py",
+                    "import pkg.base as m\nm = replacement\ndef replaced(): return m.VALUE",
+                ),
+                (
+                    "child.py",
+                    "from pkg import base as m\nm = replacement\ndef child(): return m.VALUE",
+                ),
+            ],
+            true,
+        );
+        let mut rows = Vec::new();
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        rows.retain(|r| r.kind == "READS_FIELD");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(has_edge(
+            &rows,
+            "READS_FIELD",
+            ":live",
+            "pkg/base.py:variable:VALUE"
+        ));
+    }
+
+    #[test]
+    fn python_constant_final_module_binding() {
+        let inv = inventory(
+            &[
+                ("pkg/base.py", "VALUE = 1"),
+                (
+                    "first.py",
+                    "VALUE = 2\nfrom pkg.base import VALUE\ndef imported(): return VALUE",
+                ),
+                (
+                    "last.py",
+                    "from pkg.base import VALUE\nVALUE = 3\ndef local(): return VALUE",
+                ),
+                (
+                    "external.py",
+                    "VALUE = 4\nfrom thirdparty import VALUE\ndef remote(): return VALUE",
+                ),
+            ],
+            true,
+        );
+        let mut rows = Vec::new();
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        rows.retain(|r| r.kind == "READS_FIELD");
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(has_edge(
+            &rows,
+            "READS_FIELD",
+            ":imported",
+            "pkg/base.py:variable:VALUE"
+        ));
+        assert!(has_edge(
+            &rows,
+            "READS_FIELD",
+            ":local",
+            "last.py:variable:VALUE"
+        ));
+    }
+
+    #[test]
+    fn python_constant_scope_declarations_and_dotted_imports() {
+        let inv = inventory(
+            &[
+                ("pkg/__init__.py", "VALUE = 1"),
+                ("pkg/base.py", "VALUE = 2"),
+                (
+                    "use.py",
+                    r#"import pkg.base
+import pkg.base as sub
+VALUE = 3
+def package(): return pkg.VALUE
+def child(): return sub.VALUE
+def reset():
+    global VALUE
+    VALUE = 0
+def read():
+    global VALUE
+    return VALUE
+"#,
+                ),
+            ],
+            true,
+        );
+        let mut rows = Vec::new();
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        rows.retain(|r| r.kind == "READS_FIELD");
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        for (from, file) in [
+            (":package", "pkg/__init__.py"),
+            (":child", "pkg/base.py"),
+            (":read", "use.py"),
+        ] {
+            assert!(
+                has_edge(
+                    &rows,
+                    "READS_FIELD",
+                    from,
+                    &format!("{file}:variable:VALUE")
+                ),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn python_constant_comprehensions_and_dict_keys() {
+        let inv = inventory(
+            &[(
+                "mod.py",
+                r#"VALUE = 42
+OTHER = 7
+def keys(): return {VALUE: 1, OTHER: 2}
+def nested(xs): return [VALUE for VALUE in xs]
+def iterable(): return {VALUE for VALUE in VALUE}
+def pair(xs): return {VALUE: OTHER for VALUE, OTHER in xs}
+def generator(xs): return sum(VALUE for VALUE in xs)
+def after(xs): return [VALUE for VALUE in xs], VALUE
+"#,
+            )],
+            true,
+        );
+        let mut rows = Vec::new();
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        for name in ["keys", "iterable", "after"] {
+            assert!(
+                has_edge(&rows, "READS_FIELD", &format!(":{name}"), ":VALUE"),
+                "{name}"
+            );
+        }
+        assert!(has_edge(&rows, "READS_FIELD", ":keys", ":OTHER"));
+        for name in ["nested", "pair", "generator"] {
+            assert!(
+                !rows
+                    .iter()
+                    .any(|r| r.from_id.ends_with(&format!(":{name}")) && r.kind == "READS_FIELD"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn python_module_reexports() {
+        let base = "def f(): pass\n";
+        for (mid, leaf) in [
+            (
+                "from pkg.base import f",
+                "from pkg.mid import f\ndef uses(): f()",
+            ),
+            (
+                "from .base import f",
+                "from .mid import f as g\ndef uses(): g()",
+            ),
+            (
+                "from pkg.base import f as g",
+                "from pkg.mid import g as h\ndef uses(): h()",
+            ),
+            (
+                "from pkg.base import *",
+                "from pkg.mid import f\ndef uses(): f()",
+            ),
+            (
+                "from pkg.base import f",
+                "import pkg.mid as m\ndef uses(): m.f()",
+            ),
+        ] {
+            for full in [false, true] {
+                let rows = snapshot(
+                    &[
+                        ("pkg/base.py", base),
+                        ("pkg/mid.py", mid),
+                        ("pkg/leaf.py", leaf),
+                    ],
+                    full,
+                );
+                assert!(
+                    rows.iter().any(|r| r.from_id.ends_with(":uses")
+                        && r.to_id.ends_with("pkg/base.py:function:f")
+                        && r.kind == "CALLS"
+                        && r.resolution == "import_resolved"),
+                    "{mid} {leaf} full={full} {rows:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn python_module_reexports_class_and_constant() {
+        let leaf = r#"from pkg.mid import C, VALUE
+from .mid import Public as Widget, LIMIT as limit
+import pkg.mid as m
+
+def uses():
+    obj = C()
+    obj.run()
+    return VALUE
+
+def renamed():
+    obj = Widget()
+    obj.run()
+    return limit
+
+def qualified():
+    obj = m.Public()
+    obj.run()
+    return m.LIMIT
+
+def shadow(limit):
+    return limit
+"#;
+        let inv = inventory(
+            &[
+                (
+                    "pkg/base.py",
+                    "class C:\n    def run(self): pass\nVALUE = 42",
+                ),
+                (
+                    "pkg/mid.py",
+                    "from .base import C, VALUE, C as Public, VALUE as LIMIT",
+                ),
+                ("pkg/leaf.py", leaf),
+            ],
+            true,
+        );
+        let mut rows = Vec::new();
+        resolve(&inv, &mut |r| rows.push(r));
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        for from in [":uses", ":renamed", ":qualified"] {
+            for (kind, target) in [
+                ("CONSTRUCTS", "pkg/base.py:class:C"),
+                ("CALLS", "pkg/base.py:method:C.run"),
+                ("READS_FIELD", "pkg/base.py:variable:VALUE"),
+            ] {
+                assert!(
+                    has_edge(&rows, kind, from, target),
+                    "{from} {kind} {rows:?}"
+                );
+            }
+        }
+        assert!(!has_edge(
+            &rows,
+            "READS_FIELD",
+            ":shadow",
+            "pkg/base.py:variable:VALUE"
+        ));
+    }
+
+    #[test]
+    fn python_module_reexports_stop_at_cycles_and_missing_names() {
+        for mid in [
+            "from pkg.loop import f",
+            "from pkg.base import other",
+            "from pkg.base import *",
+        ] {
+            let rows = snapshot(
+                &[
+                    (
+                        "pkg/base.py",
+                        "__all__ = ['other']\ndef f(): pass\ndef other(): pass",
+                    ),
+                    ("pkg/mid.py", mid),
+                    ("pkg/loop.py", "from pkg.mid import f"),
+                    (
+                        "pkg/leaf.py",
+                        "from pkg.mid import f\nimport pkg.mid as m\ndef uses(): f(); m.f()",
+                    ),
+                ],
+                true,
+            );
+            assert!(
+                !rows
+                    .iter()
+                    .any(|r| r.from_id.ends_with(":uses") && r.kind == "CALLS"),
+                "{mid} {rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn python_module_reexports_have_no_hop_limit() {
+        let mut files = vec![("pkg/base.py".to_string(), "def f(): pass".to_string())];
+        let mut prev = "base".to_string();
+        for i in 0..12 {
+            let name = format!("mid{i}");
+            files.push((format!("pkg/{name}.py"), format!("from .{prev} import f")));
+            prev = name;
+        }
+        files.push((
+            "pkg/leaf.py".into(),
+            format!("from .{prev} import f\ndef uses(): f()"),
+        ));
+        let files: Vec<_> = files
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.as_str()))
+            .collect();
+        assert!(has_edge(
+            &snapshot(&files, true),
+            "CALLS",
+            ":uses",
+            "pkg/base.py:function:f"
+        ));
+    }
+
+    #[test]
     fn a_star_imported_module_is_parsed_once_per_snapshot() {
         let mut owned = vec![(
             "shared.py".to_owned(),
@@ -1886,8 +2780,8 @@ func Ctl() int { return Helper() }
         ],true);
         for (from, to) in [
             ("main.rs:function:main", "worker.rs:function:real"),
-            ("App.php:function:app", "Functions.php:function:greet"),
-            ("App.php:function:app", "User.php:method:User.speak"),
+            ("App.php:function:app", "Functions.php:function:Lib.greet"),
+            ("App.php:function:app", "User.php:method:Lib.User.speak"),
         ] {
             assert!(has_edge(&rows, "CALLS", from, to), "{rows:?}");
         }
@@ -2276,11 +3170,236 @@ sub read_config {
     }
 
     #[test]
-    fn ocaml_reference_filter_only_applies_in_full_profile() {
+    fn ocaml_local_bindings_do_not_add_definition_candidates() {
+        let files = [
+            ("inside.ml", "let wrap () = let inner x = x in inner 1\n"),
+            ("outside.ml", "let inner x = x\n"),
+        ];
+        for full in [false, true] {
+            let inv = inventory(&files, full);
+            let candidates: Vec<_> = inv
+                .files
+                .iter()
+                .flat_map(|f| &f.symbols)
+                .filter(|s| s.name == "inner")
+                .map(|s| s.id.as_str())
+                .collect();
+            assert_eq!(candidates, ["local/unit:OCaml:outside.ml:function:inner"]);
+            assert!(!snapshot(&files, full).iter().any(|r| r.kind == "CALLS"));
+        }
+    }
+
+    #[test]
+    fn ocaml_only_unshadowed_calls_reach_the_file_binding() {
+        let control = "let helper x = x\nlet top () = helper 1\n";
+        let source = r#"let helper x = x
+let top () = helper 1
+let via_let () = let helper y = y + 1 in helper 2
+let via_match v = match v with | Some helper -> helper 3 | None -> 0
+let via_guard v = match v with | Some helper when helper 1 -> 1 | _ -> 0
+let via_fun () = List.iter (fun helper -> helper ()) []
+let via_param helper = helper 1
+let via_pair pair = let (helper, _) = pair in helper 1
+let via_for () = for helper = 0 to 1 do helper 1 done
+"#;
+        for full in [false, true] {
+            // Preserve the published ID even where a local used to collide.
+            for (text, id) in [
+                (control, "local/unit:OCaml:code.ml:function:helper"),
+                (
+                    source,
+                    "local/unit:OCaml:code.ml:function:helper#sig:3b4f3d86334b22d1",
+                ),
+            ] {
+                let inv = inventory(&[("code.ml", text)], full);
+                let helpers: Vec<_> = inv.files[0]
+                    .symbols
+                    .iter()
+                    .filter(|s| s.name == "helper")
+                    .map(|s| s.id.as_str())
+                    .collect();
+                assert_eq!(helpers, [id]);
+                let mut calls = Vec::new();
+                resolve(&inv, &mut |r| {
+                    if r.kind == "CALLS" {
+                        calls.push((r.from_id, r.to_id));
+                    }
+                });
+                assert_eq!(
+                    calls,
+                    [(
+                        "local/unit:OCaml:code.ml:function:top".to_owned(),
+                        id.to_owned()
+                    )],
+                    "full={full}"
+                );
+            }
+        }
+    }
+
+    fn assert_ocaml_calls_by_line(source: &str, expected: &[(usize, usize)]) {
+        for full in [false, true] {
+            let inv = inventory(&[("code.ml", source)], full);
+            let symbols = &inv.files[0].symbols;
+            let line = |id: &str| symbols.iter().find(|s| s.id == id).unwrap().start_line;
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((line(&r.from_id), line(&r.to_id)));
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(calls, expected, "full={full}");
+        }
+    }
+
+    #[test]
+    fn ocaml_nonrecursive_rebinding_uses_the_previous_definition() {
+        let source = r#"let solo x = x
+let solo x = solo x
+let later x = solo x
+let rec solo x = solo x
+let latest x = solo x
+let local () = let rec solo x = solo x in solo 1
+"#;
+        // The recursive definition hides its predecessors even in its own body.
+        assert_ocaml_calls_by_line(source, &[(2, 1), (3, 2), (5, 4)]);
+    }
+
+    #[test]
+    fn ocaml_method_can_call_its_enclosing_recursive_binding() {
+        let source = r#"let build n = n
+let rec build n =
+  object
+    method again = build (n + 1)
+  end
+"#;
+        assert_ocaml_calls_by_line(source, &[(4, 2)]);
+    }
+
+    #[test]
+    fn ocaml_method_cannot_call_its_enclosing_nonrecursive_binding() {
+        let source = r#"let build n =
+  object
+    method again = build (n + 1)
+  end
+"#;
+        assert_ocaml_calls_by_line(&format!("let build n = n\n{source}"), &[(4, 1)]);
+        assert_ocaml_calls_by_line(source, &[]);
+    }
+
+    #[test]
+    fn ocaml_same_line_method_and_enclosing_binding_own_distinct_calls() {
+        let source = r#"let build n = n
+let step n = n + 1
+let build n = let x = step n in object method again = build x end
+"#;
+        for full in [false, true] {
+            let inv = inventory(&[("code.ml", source)], full);
+            let endpoint = |id: &str| {
+                let s = inv.files[0].symbols.iter().find(|s| s.id == id).unwrap();
+                (s.name.as_str(), s.start_line)
+            };
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((endpoint(&r.from_id), endpoint(&r.to_id)));
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(
+                calls,
+                [(("again", 3), ("build", 1)), (("build", 3), ("step", 2))],
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn ocaml_recursive_module_member_hides_the_outer_binding() {
+        assert_ocaml_calls_by_line(
+            "let build n = n\nmodule M = struct let rec build n = build (n - 1) end\n",
+            &[],
+        );
+    }
+
+    #[test]
+    fn ocaml_recursive_group_hides_earlier_bindings() {
+        let source = r#"let odd n = false
+let before n = odd n
+let rec even n = n = 0 || odd (n - 1)
+and odd n = n <> 0 && even (n - 1)
+let after n = even n
+"#;
+        // The group has a single symbol. Neither call targets the earlier odd.
+        assert_ocaml_calls_by_line(source, &[(2, 1), (5, 3)]);
+    }
+
+    #[test]
+    fn ocaml_bare_calls_ignore_module_members_and_respect_label_bindings() {
+        let source = r#"let helper x = x
+module M = struct
+  let helper x = x + 1
+end
+let top () = helper 1
+let label ~helper = helper 1
+let opt ?helper () = helper 1
+let alias ~helper:f = helper 1
+"#;
+        assert_ocaml_calls_by_line(source, &[(5, 1), (8, 1)]);
+    }
+
+    #[test]
+    fn ocaml_pattern_bindings_shadow_names_but_field_labels_do_not() {
+        let source = r#"let helper x = x
+let pun {helper} = helper 1
+let renamed {helper = other} = helper other
+let nested v = match v with | Some (_ as helper) -> helper 2 | None -> 0
+"#;
+        for full in [false, true] {
+            let files = [("code.ml", source)];
+            let inv = inventory(&files, full);
+            let mut names: Vec<_> = inv.files[0]
+                .symbols
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect();
+            names.sort_unstable();
+            assert_eq!(names, ["helper", "nested", "pun", "renamed"]);
+            let rows = snapshot(&files, full);
+            assert!(has_edge(&rows, "CALLS", ":renamed", ":helper"));
+            assert_eq!(rows.iter().filter(|r| r.kind == "CALLS").count(), 1);
+        }
+    }
+
+    #[test]
+    fn ocaml_shadowed_argument_does_not_hide_the_callee() {
+        let source = r#"let helper x = x
+let apply f = f 1
+let run helper = apply helper
+"#;
+        for full in [false, true] {
+            let rows = snapshot(&[("code.ml", source)], full);
+            assert!(has_edge(&rows, "CALLS", ":run", ":apply"));
+            assert_eq!(rows.iter().filter(|r| r.kind == "CALLS").count(), 1);
+        }
+    }
+
+    #[test]
+    fn ocaml_local_values_are_not_reference_targets() {
         let files = [(
             "code.ml",
             "let run x =\n  let value = 1 in\n  consume x value\n",
         )];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            assert!(!rows.iter().any(|r| r.kind == "CALLS"), "full={full}");
+        }
+    }
+
+    #[test]
+    fn ocaml_reference_filter_only_applies_in_full_profile() {
+        let files = [("code.ml", "let value = 1\nlet run x = consume x value\n")];
         for full in [false, true] {
             let rows = snapshot(&files, full);
             assert_eq!(

@@ -79,9 +79,68 @@ pub(super) enum Resolution<'a> {
     Method(&'a Symbol),
 }
 
+// The file-level pass blanks declarations. Intersect the original syntax
+// positions with the same masked block the resolver actually scanned.
+pub(super) fn record(
+    file: &File,
+    output: &scip::Sites,
+    targets: &[Relation],
+    name: &str,
+    base: usize,
+    block: &str,
+) {
+    let Some(edge) = targets.iter().find(|r| r.kind == "CALLS") else {
+        return;
+    };
+    let Some(facts) = file.call_exclusions.validation() else {
+        return;
+    };
+    let offsets = facts.specialists.offsets(name, base..base + block.len());
+    let offsets = offsets.iter().copied().filter(|&i| {
+        let start = i - base;
+        block.get(start..start + name.len()) == Some(name)
+    });
+    // The native resolver picks the nearest same-file overload as a
+    // name-only hint. Unlike a globally unique workspace match, that
+    // single edge cannot identify which overload each call uses.
+    if targets.len() > 1 || (edge.relation_scope == "file" && edge.resolution == "name_only") {
+        output.omit(edge, offsets.count());
+    } else {
+        output.record_offsets(edge, name, 0, offsets);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn multiple_targets_omit_each_measured_head_once() {
+        // Exercise the multi-target join independently of which overloads
+        // the native resolver currently collapses to a single hint.
+        let source = "run(x) = target(x) + target(x,x) # target(x)";
+        let mut file = File {
+            path: "main.jl".into(),
+            language: "Julia".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        file.call_exclusions = crate::syntax::parse_for_sites(&file).call_exclusions;
+        let output = scip::Sites::new(&file, source, &[0]);
+        let targets = ["first", "second"].map(|to| Relation {
+            kind: "CALLS".into(),
+            from_id: "run".into(),
+            to_id: to.into(),
+            ..Default::default()
+        });
+        record(&file, &output, &targets, "target", 0, source);
+        let omitted = std::cell::Cell::new(0);
+        output.flush(&|frame| {
+            assert!(frame.sites.is_empty());
+            omitted.set(omitted.get() + frame.sites_omitted);
+        });
+        assert_eq!(omitted.get(), 2);
+    }
+
     #[test]
     fn module_methods_respect_local_bindings_and_ambiguous_overloads() {
         let method = |id: &str| Symbol {

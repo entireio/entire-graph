@@ -209,3 +209,18 @@ func compactGrepPaths(paths []string, selected map[string]bool, tree []string) [
 	}
 	return out
 }
+
+// GrepPatternPathsInFiles returns which of files in treeish (the tracked
+// working tree when treeish is empty) hold a line matching one of the
+// case-sensitive POSIX extended expressions, binary files included, with the
+// batching and the empty-inventory contract of GrepTreePathsInFiles.
+func GrepPatternPathsInFiles(ctx context.Context, repo, treeish string, patterns, files []string) ([]string, error) {
+	return grepTreePathsInFilesMatching(ctx, repo, treeish, patterns, files, false, true, grepPathBatchBytes(), "-E")
+}
+
+// GrepTextPathsCaseSensitiveInFiles is
+// GrepTreePathsCaseSensitiveIncludingBinaryInFiles without the files Git
+// classifies as binary (-I); an empty treeish greps the tracked working tree.
+func GrepTextPathsCaseSensitiveInFiles(ctx context.Context, repo, treeish string, patterns, files []string) ([]string, error) {
+	return grepTreePathsInFilesMatching(ctx, repo, treeish, patterns, files, true, true, grepPathBatchBytes())
+}

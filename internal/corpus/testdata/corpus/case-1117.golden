@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=11 relations=28 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=11 relations=29 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Store.swift" Swift
 symbol Swift:Store.swift:struct:Item 1-1 "struct Item"
@@ -34,10 +34,11 @@ IMPLEMENTS Swift:Store.swift:struct:RemoteStore -> Swift:Store.swift:protocol:St
 OVERRIDES Swift:Store.swift:method:RemoteStore.fetch -> Swift:Store.swift:method:Store.fetch exact 0.85 module/symbol
 PARAM_TYPE Swift:Store.swift:method:ItemModel.init -> Swift:Store.swift:protocol:Store exact 0.85 file/symbol
 SIMILAR_TO Swift:Store.swift:method:RemoteStore.fetch -> Swift:Store.swift:method:Unrelated.fetch pattern 1 workspace/symbol
+USES_TYPE Swift:Store.swift:class:ItemModel -> Swift:Store.swift:protocol:Store exact 0.85 file/symbol
 USES_TYPE Swift:Store.swift:method:ItemModel.init -> Swift:Store.swift:protocol:Store exact 0.85 file/symbol
 USES_TYPE Swift:Store.swift:method:ItemModel.load -> Swift:Store.swift:struct:Item exact 0.85 file/symbol
 USES_TYPE Swift:Store.swift:method:RemoteStore.fetch -> Swift:Store.swift:struct:Item exact 0.85 file/symbol
 USES_TYPE Swift:Store.swift:method:Store.fetch -> Swift:Store.swift:struct:Item exact 0.85 file/symbol
 USES_TYPE Swift:Store.swift:method:Unrelated.fetch -> Swift:Store.swift:struct:Item exact 0.85 file/symbol
 WRITES_FIELD Swift:Store.swift:method:ItemModel.init -> Swift:Store.swift:field:ItemModel.store type_inferred 0.9 file/symbol
-records sha256 fe8f65748e28fcd52cbf79d6e332961937cf05e5ed78bdbae50c32edcf1648e4
+records sha256 faa3569c7f3158da4b88909fc899997de32cd188d37dfb3b7da16ce17dcc9339

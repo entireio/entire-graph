@@ -7,10 +7,14 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,8 +47,8 @@ const maxSectionLines = 500
 // corpusShards is how many top-level tests the corpus is split into, so CI's
 // native shard planner can spread it across runners (it places top-level
 // tests, never subtests). TestCorpus00 to TestCorpus15 in shards_test.go each
-// replay every corpusShards-th fixture. In one process (`go test`, and so
-// `mise run check`) they run in parallel and share fixtureSlots.
+// replay every corpusShards-th fixture. In a single go test process they
+// run in parallel and share fixtureSlots.
 const corpusShards = 16
 
 var (
@@ -66,10 +70,8 @@ func runCorpusShard(t *testing.T, shard int) {
 	// Runs once every fixture subtest of this shard has finished.
 	t.Cleanup(func() { requireShardReplayed(t, replayed.Load(), assigned.Load()) })
 	fixtures := listFixtures(t)
-	for i, name := range fixtures {
-		if i%corpusShards != shard {
-			continue
-		}
+	calls := readCallCases(t, fixtures)
+	for _, name := range shardFixtures(fixtures, shard) {
 		assigned.Add(1)
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -80,18 +82,29 @@ func runCorpusShard(t *testing.T, shard int) {
 					replayed.Add(1)
 				}
 			}()
-			runFixture(t, name)
+			runFixture(t, name, calls[name])
 		})
 	}
 }
 
+// shardFixtures returns the fixtures shard replays: every corpusShards-th
+// of the sorted list, starting at the shard's own index.
+func shardFixtures(fixtures []string, shard int) []string {
+	var out []string
+	for i, name := range fixtures {
+		if i%corpusShards == shard {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // skipCorpusReplay skips a corpus replay under -race, where it takes several
 // times longer and checks output rather than concurrency, and when
-// ENTIRE_GRAPH_SKIP_CORPUS=1, for a run that leaves the corpus to another
-// (mise run check replays it once, in the plain suite, task test). In CI
-// (CI=true) a skip must also name the job that replays the corpus instead,
-// in ENTIRE_GRAPH_CORPUS_REPLAYED_BY, or the test fails: a job that gains
-// -race or inherits the skip variable must not drop the corpus silently.
+// ENTIRE_GRAPH_SKIP_CORPUS=1 leaves the corpus to another run. The local
+// gate replays it via test:local and the full gate via test. In CI (CI=true)
+// a skip must name the job that replays the corpus instead in
+// ENTIRE_GRAPH_CORPUS_REPLAYED_BY or the test fails.
 func skipCorpusReplay(t *testing.T) {
 	t.Helper()
 	reason, fail := corpusSkip(raceEnabled, os.Getenv)
@@ -109,7 +122,7 @@ func skipCorpusReplay(t *testing.T) {
 func corpusSkip(race bool, getenv func(string) string) (reason string, fail bool) {
 	switch {
 	case race:
-		reason = "the corpus replays output, not concurrency, so it skips under -race (mise run check replays it in the plain suite, task test)"
+		reason = "corpus replay skips under -race (check runs it via test:local and check:full via test)"
 	case getenv("ENTIRE_GRAPH_SKIP_CORPUS") == "1":
 		reason = "ENTIRE_GRAPH_SKIP_CORPUS=1"
 	default:
@@ -190,27 +203,188 @@ func probeEngine(dir string) error {
 	return nil
 }
 
-// TestCorpusInventory checks the corpus as delivered is complete: every name
-// is either stored or an alias of a stored fixture, and no golden or gap file
-// is orphaned (listFixtures).
+// TestCorpusInventory checks the corpus as delivered is complete. Every
+// check is derived from the directory itself, so no stored total has to be
+// rewritten by each change that adds a fixture (two such changes would both
+// write the same total and merge into a wrong one): every fixture has its
+// golden, and listFixtures fails on a golden, gap or calls file without its
+// fixture; every name in aliases.txt is an alias of a stored fixture; and the
+// shards that shards_test.go declares together replay every stored fixture,
+// each exactly once, so none is silently left out of the replay.
 func TestCorpusInventory(t *testing.T) {
 	fixtures := listFixtures(t)
-	aliases := readAliases(t)
+	if len(fixtures) == 0 {
+		t.Fatal("non-vacuity: no fixtures under testdata")
+	}
+	src, err := os.ReadFile("shards_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shards, err := parseShards(src)
+	if err != nil {
+		t.Fatalf("shards_test.go: %v", err)
+	}
+	hasGolden := func(name string) bool {
+		_, err := os.Stat(filepath.Join("testdata", filepath.FromSlash(name)+".golden"))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return err == nil
+	}
+	// -update writes the goldens of new fixtures while this runs.
+	if *update {
+		hasGolden = nil
+	}
+	for _, problem := range inventoryProblems(fixtures, readAliases(t), hasGolden, shards) {
+		t.Error(problem)
+	}
+}
+
+// TestCorpusInventoryNamesEachProblem feeds the inventory checks a broken
+// corpus, one fault at a time, and requires each to be reported by name.
+func TestCorpusInventoryNamesEachProblem(t *testing.T) {
+	fixtures := []string{"cases/a", "cases/b", "cases/c"}
+	all := func(string) bool { return true }
+	shards := make([]int, corpusShards)
+	for i := range shards {
+		shards[i] = i
+	}
+	if got := inventoryProblems(fixtures, map[string]string{"cases/d": "cases/a"}, all, shards); len(got) != 0 {
+		t.Fatalf("a whole corpus reported %q", got)
+	}
+	for _, tc := range []struct {
+		name      string
+		aliases   map[string]string
+		hasGolden func(string) bool
+		shards    []int
+		want      string
+	}{
+		{"fixture without a golden", nil, func(n string) bool { return n != "cases/b" }, shards,
+			"testdata/cases/b.fixture has no golden testdata/cases/b.golden"},
+		{"alias naming a missing fixture", map[string]string{"cases/d": "cases/gone"}, all, shards,
+			"alias cases/d names cases/gone, which is not a stored fixture"},
+		{"alias that is stored too", map[string]string{"cases/a": "cases/b"}, all, shards,
+			"alias cases/a is also stored as a fixture"},
+		{"fixture in no shard", nil, all, shards[:2],
+			"testdata/cases/c.fixture is replayed by 0 of the shards"},
+		{"fixture in two shards", nil, all, append([]int{0}, shards...),
+			"testdata/cases/a.fixture is replayed by 2 of the shards"},
+	} {
+		got := strings.Join(inventoryProblems(fixtures, tc.aliases, tc.hasGolden, tc.shards), "\n")
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s: reported %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	dir := t.TempDir()
+	for _, name := range []string{"cases/a.fixture", "cases/a.golden", "cases/b.golden", "cases/c.gap", "cases/d.calls", "aliases.txt"} {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, orphans, err := listFixturesIn(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"testdata/cases/b.golden has no fixture testdata/cases/b.fixture",
+		"testdata/cases/c.gap has no fixture testdata/cases/c.fixture",
+		"testdata/cases/d.calls has no fixture testdata/cases/d.fixture",
+	}
+	if !slices.Equal(listed, []string{"cases/a"}) || !slices.Equal(orphans, want) {
+		t.Errorf("listed %q with orphans %q, want [cases/a] with %q", listed, orphans, want)
+	}
+
+	src := []byte("package corpus_test\n\nimport \"testing\"\n\nfunc TestCorpus00(t *testing.T) { runCorpusShard(t, 0) }\nfunc TestCorpus01(t *testing.T) { runCorpusShard(t, 1) }\nfunc helper(t *testing.T) { runCorpusShard(t, 7) }\n")
+	if got, err := parseShards(src); err != nil || !slices.Equal(got, []int{0, 1}) {
+		t.Errorf("parseShards read %v, %v; want [0 1] (helper is not a corpus shard test)", got, err)
+	}
+}
+
+// inventoryProblems lists what keeps the fixtures from being a whole corpus:
+// an alias that is stored too or names no stored fixture, a fixture without
+// a golden (when hasGolden is not nil), and a fixture the shards do not
+// replay exactly once. Each names its fixture.
+func inventoryProblems(fixtures []string, aliases map[string]string, hasGolden func(string) bool, shards []int) []string {
+	var problems []string
 	stored := map[string]bool{}
 	for _, name := range fixtures {
 		stored[name] = true
 	}
-	for alias, target := range aliases {
+	names := make([]string, 0, len(aliases))
+	for alias := range aliases {
+		names = append(names, alias)
+	}
+	sort.Strings(names)
+	for _, alias := range names {
 		if stored[alias] {
-			t.Errorf("alias %s is also stored as a fixture", alias)
+			problems = append(problems, fmt.Sprintf("alias %s is also stored as a fixture", alias))
 		}
-		if !stored[target] {
-			t.Errorf("alias %s names %s, which is not a stored fixture", alias, target)
+		if target := aliases[alias]; !stored[target] {
+			problems = append(problems, fmt.Sprintf("alias %s names %s, which is not a stored fixture", alias, target))
 		}
 	}
-	if total := len(fixtures) + len(aliases); total != 1806 {
-		t.Fatalf("%d stored fixtures and %d aliases name %d fixtures, want the whole corpus of 1806", len(fixtures), len(aliases), total)
+	replays := map[string]int{}
+	for _, shard := range shards {
+		for _, name := range shardFixtures(fixtures, shard) {
+			replays[name]++
+		}
 	}
+	for _, name := range fixtures {
+		if hasGolden != nil && !hasGolden(name) {
+			problems = append(problems, fmt.Sprintf("testdata/%s.fixture has no golden testdata/%s.golden; record it with -update", name, name))
+		}
+		if n := replays[name]; n != 1 {
+			problems = append(problems, fmt.Sprintf("testdata/%s.fixture is replayed by %d of the shards %v declared in shards_test.go, want exactly one", name, n, shards))
+		}
+	}
+	return problems
+}
+
+// parseShards returns the shard of each top-level TestCorpusNN function in
+// the source of shards_test.go, read from its syntax tree: the constant
+// argument of the runCorpusShard call in its body.
+func parseShards(src []byte) ([]int, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), "shards_test.go", src, 0)
+	if err != nil {
+		return nil, err
+	}
+	var shards []int
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "TestCorpus") {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || err != nil {
+				return err == nil
+			}
+			if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "runCorpusShard" || len(call.Args) != 2 {
+				return true
+			}
+			lit, ok := call.Args[1].(*ast.BasicLit)
+			if !ok || lit.Kind != token.INT {
+				err = fmt.Errorf("%s passes runCorpusShard a shard that is not a constant", fn.Name.Name)
+				return false
+			}
+			shard, convErr := strconv.Atoi(lit.Value)
+			if convErr != nil {
+				err = fmt.Errorf("%s: %w", fn.Name.Name, convErr)
+				return false
+			}
+			shards = append(shards, shard)
+			return true
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return shards, nil
 }
 
 // TestStoredFixturesAreDistinct keeps one archive per distinct content: an
@@ -257,16 +431,29 @@ func readAliases(t *testing.T) map[string]string {
 }
 
 // listFixtures returns every fixture under testdata by its slash-separated
-// name without extension, and fails on a golden or gap file without one.
+// name without extension, and fails on a golden, gap or calls file without
+// one.
 func listFixtures(t *testing.T) []string {
 	t.Helper()
-	var fixtures []string
+	fixtures, orphans, err := listFixturesIn("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, orphan := range orphans {
+		t.Error(orphan)
+	}
+	return fixtures
+}
+
+// listFixturesIn returns the sorted fixtures under dir, and a problem for
+// each golden, gap or calls file whose fixture is missing.
+func listFixturesIn(dir string) (fixtures, orphans []string, err error) {
 	others := map[string]string{}
-	err := filepath.WalkDir("testdata", func(path string, d os.DirEntry, err error) error {
+	err = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		rel, err := filepath.Rel("testdata", path)
+		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
 		}
@@ -276,7 +463,7 @@ func listFixtures(t *testing.T) []string {
 		switch ext {
 		case ".fixture":
 			fixtures = append(fixtures, name)
-		case ".golden", ".gap":
+		case ".golden", ".gap", ".calls":
 			others[rel] = name
 		default:
 			if rel != "README.md" && rel != "aliases.txt" {
@@ -286,7 +473,7 @@ func listFixtures(t *testing.T) []string {
 		return nil
 	})
 	if err != nil {
-		t.Fatal(err)
+		return nil, nil, err
 	}
 	known := map[string]bool{}
 	for _, name := range fixtures {
@@ -294,14 +481,15 @@ func listFixtures(t *testing.T) []string {
 	}
 	for rel, name := range others {
 		if !known[name] {
-			t.Errorf("testdata/%s has no fixture testdata/%s.fixture", rel, name)
+			orphans = append(orphans, fmt.Sprintf("testdata/%s has no fixture testdata/%s.fixture", rel, name))
 		}
 	}
 	sort.Strings(fixtures)
-	return fixtures
+	sort.Strings(orphans)
+	return fixtures, orphans, nil
 }
 
-func runFixture(t *testing.T, name string) {
+func runFixture(t *testing.T, name string, calls callCase) {
 	data, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)+".fixture"))
 	if err != nil {
 		t.Fatal(err)
@@ -313,7 +501,7 @@ func runFixture(t *testing.T, name string) {
 	if runtime.GOOS == "windows" && !allWindowsSafe(files) {
 		t.Skip("Windows cannot create one of the fixture's file names")
 	}
-	got := buildFixture(t, files, plainPath(files))
+	got := buildFixtureWithCalls(t, files, plainPath(files), name, calls)
 
 	goldenPath := filepath.Join("testdata", filepath.FromSlash(name)+".golden")
 	if *update {
@@ -329,7 +517,7 @@ func runFixture(t *testing.T, name string) {
 	if got != string(want) && plainPath(files) && buildFixture(t, files, false) == string(want) {
 		t.Fatalf("testdata/%s.fixture: the plain-directory replay differs from the golden but the Git path matches it.\n"+
 			"This is the harness, not the graph: the provider's working-tree walk now treats this fixture differently\n"+
-			"from a commit (see plainPath and untrackedSkippedDirs).\n%s", name, lineDiff(string(want), got))
+			"from a commit (see plainPath and corpus.PlainEligible).\n%s", name, lineDiff(string(want), got))
 	}
 	if got != string(want) {
 		gap := ""
@@ -360,7 +548,7 @@ var fullGitPath = os.Getenv("ENTIRE_GRAPH_CORPUS_GIT_PATH") == "1"
 // walk skips when it is not tracked (isAmbiguousVendoredDirName and
 // isInstalledDependencyDirName in internal/sem/provider.go).
 func plainPath(files []corpus.File) bool {
-	return !fullGitPath && !*update && !tempInsideRepository() && plainEligible(files)
+	return !fullGitPath && !*update && !tempInsideRepository() && corpus.PlainEligible(files)
 }
 
 var (
@@ -395,41 +583,14 @@ func tempInsideRepository() bool {
 	return tempInRepo
 }
 
-// plainEligible reports whether the plain-directory path gives this fixture
-// its Git-path output; see plainPath.
-func plainEligible(files []corpus.File) bool {
-	if needsGit(files) {
-		return false
-	}
-	for _, file := range files {
-		parts := strings.Split(file.Path, "/")
-		// Entire's own state under .entire is skipped by path.
-		if parts[0] == ".entire" {
-			return false
-		}
-		for _, part := range parts[:len(parts)-1] {
-			if untrackedSkippedDirs[part] {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// untrackedSkippedDirs mirrors the directory names the provider's worktree
-// walk skips when Git does not track them.
-var untrackedSkippedDirs = map[string]bool{
-	"build": true, "dist": true, "external": true, "deps": true,
-	".venv": true, "venv": true, "site-packages": true, "__pycache__": true, ".pytest_cache": true,
-	".mypy_cache": true, ".ruff_cache": true, ".tox": true, ".nox": true, ".eggs": true,
-	".gradle": true, ".terraform": true, ".yarn": true, ".pnpm-store": true, "bower_components": true,
-	".stack-work": true, ".dart_tool": true, ".svelte-kit": true, ".nuxt": true, ".parcel-cache": true,
-	".turbo": true, ".idea": true, ".vs": true, "DerivedData": true, "node_modules": true, "vendor": true,
-}
-
 // buildFixture writes the fixture's files into a fresh directory, builds its
 // snapshot through the chosen path and renders it.
 func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
+	t.Helper()
+	return buildFixtureWithCalls(t, files, plain, "", callCase{})
+}
+
+func buildFixtureWithCalls(t *testing.T, files []corpus.File, plain bool, name string, calls callCase) string {
 	t.Helper()
 	// The directory name becomes the repository key; keep it fixed so output
 	// does not depend on the temporary directory.
@@ -447,7 +608,7 @@ func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
 	// provider refuses as a whole.
 	snapshot, err := sem.BuildProviderSnapshotWithOptions(t.Context(), dir, "0.0.0-test", sem.ProviderSnapshotOptions{Worktree: plain})
 	if err != nil {
-		if !fixtureRefusal(err) {
+		if calls.want != nil || !fixtureRefusal(err) {
 			t.Fatalf("build failed for a reason that is not the fixture's own input, so there is no output to compare: %v", err)
 		}
 		return "error " + newCleaner(dir).quote(err.Error()) + "\n"
@@ -463,6 +624,7 @@ func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
 		}
 		snapshot.Header.Warnings = kept
 	}
+	calls.check(t, name, snapshot)
 	return render(snapshot, newCleaner(dir))
 }
 
@@ -477,8 +639,8 @@ func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
 func commitFixture(t *testing.T, dir string, files []corpus.File) {
 	t.Helper()
 	switch {
-	case !needsGit(files):
-	case !hasFile(files, ".gitattributes"):
+	case !corpus.NeedsGit(files):
+	case !corpus.HasFile(files, ".gitattributes"):
 		if err := initRepo(filepath.Join(dir, ".git")); err != nil {
 			t.Fatal(err)
 		}

@@ -106,7 +106,12 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             Err(problem) => undecoded = Some(crate::encoding::diagnostic(&path, problem)),
         }
         let lower = path.to_ascii_lowercase();
-        let language = if let Some(refined) =
+        // `=Language`: the host decided a `.m` file's language for its
+        // repository or folder; only the Objective-C guard applies.
+        let language = if let Some(decided) = language.strip_prefix('=') {
+            crate::inventory::m_verdict::decided_language(decided, &content)
+                .map_or_else(|| decided.to_owned(), str::to_owned)
+        } else if let Some(refined) =
             crate::inventory::shared_extension_language(&path, &language, &content)
         {
             refined.to_owned()
@@ -117,7 +122,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         } else {
             language
         };
-        let file = File {
+        let mut file = File {
             path,
             language,
             content,
@@ -136,7 +141,9 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 failures: undecodable.take().into_iter().collect(),
                 ..Default::default()
             },
-            "C" | "C++" => crate::syntax::c_family::parse(&file),
+            // The host sends a sniffed header language; the grammar can still
+            // find Objective-C in a header it sent as C.
+            "C" | "C++" => crate::syntax::c_family::parse_refined(&mut file),
             _ => crate::parse_keeping(&file, Some(&mut tree)),
         };
         if !unclassified {

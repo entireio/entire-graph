@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=17 relations=31 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=17 relations=39 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "A.kt" Kotlin
 symbol Kotlin:A.kt:class:Tag 3-3 "annotation class Tag(val v: String)"
@@ -49,4 +49,12 @@ DEFINES file:A.kt -> Kotlin:A.kt:method:OneBare.go2 exact 1 file/symbol
 DEFINES file:A.kt -> Kotlin:A.kt:method:Plain.go5 exact 1 file/symbol
 DEFINES file:A.kt -> Kotlin:A.kt:method:Swapped.go3 exact 1 file/symbol
 DEFINES file:A.kt -> Kotlin:A.kt:method:Tag.constructor exact 1 file/symbol
-records sha256 c69cdc5a4b9350263828208ded3ef489e16f0ff61c01c258f648c9df37696c22
+USES_TYPE Kotlin:A.kt:class:Both -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Both -> Kotlin:A.kt:class:Tag exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Multiline -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Multiline -> Kotlin:A.kt:class:Tag exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:OneArg -> Kotlin:A.kt:class:Tag exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:OneBare -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Swapped -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Swapped -> Kotlin:A.kt:class:Tag exact 0.85 file/symbol
+records sha256 83facd6c8cdff0a00a3b3662b9aa948bf2201bd619f3844d9265256e20a8e079

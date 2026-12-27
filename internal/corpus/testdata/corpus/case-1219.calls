@@ -1,0 +1,2 @@
+TypeScript follows a star re-export across a line comment
++ TypeScript:main.ts:function:run -> TypeScript:lib/z.ts:function:x

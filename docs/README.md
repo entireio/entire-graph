@@ -14,6 +14,7 @@ authoritative in `entire graph capabilities --json`.
 | [Agent activation](agents.md) | `setup` file effects, rerun and marker behavior, client notes, verification, and recovery |
 | [Command reference](commands.md) | Task-grouped manual and automation surface, with the defaults that matter |
 | [Search results and ranking](search.md) | What `query` returns and how to read it |
+| [Risk gate](risk-gate-action.md) | Fail a pull request on change impact with `risk --fail-on`/`--max-dependents`, and the GitHub Action that comments the summary |
 | [Operations](operations.md) | Installation channels, cache locations and keys, prewarming, reports, and release archives |
 | [Trust and security](trust-and-security.md) | What the tool reads, writes, executes, and sends over the network |
 | [Language support](language-support.md) | Current semantic and inventory-only language matrix |
@@ -24,9 +25,10 @@ authoritative in `entire graph capabilities --json`.
 | Document | Purpose |
 | --- | --- |
 | [Contributing](../CONTRIBUTING.md) | Build prerequisites, the checks CI runs, and what a change to dependencies or benchmark numbers additionally requires |
-| [Changelog](../CHANGELOG.md) | User-visible changes per release; a tagged release publishes its section as the release notes |
+| [Changelog](../CHANGELOG.md) | User-visible changes per release; a tagged release publishes its section as the release notes. Unreleased entries are files under [`changelog.d/`](../changelog.d/README.md) |
 | [Semantic provider requirements](semantic-provider-requirements.md) | Provider responsibilities, ownership boundary with Entire Brain, profiles, relations, warnings, and limits |
 | [Store contract](store-contract.md) | Read-only SQLite access, retention, and ancestor fallback for task context |
+| [Diagnostic codes](diagnostics.md) | Every warning and partial-failure code, with its effect scope and meaning |
 | [Snapshot format](snapshot-format.md) | Streaming NDJSON contract, compact artifact, and schema compatibility rules |
 | [Entire Brain and Entire Graph boundaries](brain-and-graph-boundaries.md) | Ownership decisions and explicit non-goals |
 | [Benchmarks](benchmarks.md) | Quantitative methodology, results, corrections, and caveats; `bench/README.md` documents the harness layout and flags |
@@ -35,6 +37,7 @@ authoritative in `entire graph capabilities --json`.
 | [ADR 0003](adr/0003-working-tree-search-snapshot-cache.md) | Superseded clean-tree search-snapshot reuse decision |
 | [ADR 0004](adr/0004-working-tree-cache-security-boundary.md) | Working-tree cache security boundary |
 | [ADR 0005](adr/0005-verified-working-tree-reuse.md) | Verified reuse of committed search snapshots |
+| [RFD 0006](adr/0006-reference-positions.md) | Proposed phased rollout of measured SCIP reference positions and performance gates for agent use |
 
 Completed plans, superseded references, branch diaries, and point-in-time proof
 logs are listed in the [archive](archive/README.md). Archived documents are kept

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=22 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=12 relations=24 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "cls.php" PHP
 file "e.php" PHP
@@ -37,4 +37,6 @@ DEFINES file:scalar.php -> PHP:scalar.php:enum:Bar exact 1 file/symbol
 DEFINES file:scalar.php -> PHP:scalar.php:field:Bar.A exact 1 file/symbol
 DEFINES file:scalar.php -> PHP:scalar.php:method:Bar.f exact 1 file/symbol
 DEFINES file:scalar.php -> PHP:scalar.php:variable:Bar.LABEL exact 1 file/symbol
-records sha256 8ab783ca03194971d7e52d98f4290aa8f964ce39532d4c8226766517bdc8dfab
+READS_FIELD PHP:e.php:method:Foo.nameFor -> PHP:e.php:variable:Foo.MAP exact 0.85 file/symbol
+READS_FIELD PHP:scalar.php:method:Bar.f -> PHP:scalar.php:variable:Bar.LABEL exact 0.85 file/symbol
+records sha256 07e742a09c83ff3db375ca82d5dc590a94f113715b35e213ab7b4d43a8ef8d0b

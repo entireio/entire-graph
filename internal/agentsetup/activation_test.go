@@ -49,18 +49,21 @@ func TestActivationMetadataAuthoritative(t *testing.T) {
 }
 
 func TestActivationRejectsInvalidStateBeforeWrites(t *testing.T) {
-	for _, value := range []string{
-		"unknown guide",
-		activationPrefix + `{"schema_version":2,"enabled":["graph"]}` + activationSuffix,
-		activationPrefix + `{"schema_version":1,"enabled":["unknown"]}` + activationSuffix,
-		activationPrefix + `{"schema_version":1,"enabled":["graph","graph"]}` + activationSuffix,
-		activationPrefix + `{"schema_version":1,"enabled":[]}` + activationSuffix,
-		activationPrefix + `{"schema_version":1,"enabled":["graph"],"extra":true}` + activationSuffix,
-		activationPrefix + "{" + activationSuffix,
-		activationPrefix + `{"schema_version":1,"enabled":["graph"]}`,
-		renderActivation(map[string]bool{"graph": true}, ModeNormal) + renderActivation(map[string]bool{"brain": true}, ModeNormal),
+	// Using the entire rendered guide as a name exceeds test2json's line
+	// buffer. Keep each rejection visible as a separately selectable case.
+	for _, tc := range []struct{ name, value string }{
+		{"unknown guide", "unknown guide"},
+		{"unsupported schema", activationPrefix + `{"schema_version":2,"enabled":["graph"]}` + activationSuffix},
+		{"unknown provider", activationPrefix + `{"schema_version":1,"enabled":["unknown"]}` + activationSuffix},
+		{"duplicate provider", activationPrefix + `{"schema_version":1,"enabled":["graph","graph"]}` + activationSuffix},
+		{"empty provider list", activationPrefix + `{"schema_version":1,"enabled":[]}` + activationSuffix},
+		{"unexpected field", activationPrefix + `{"schema_version":1,"enabled":["graph"],"extra":true}` + activationSuffix},
+		{"malformed JSON", activationPrefix + "{" + activationSuffix},
+		{"unterminated marker", activationPrefix + `{"schema_version":1,"enabled":["graph"]}`},
+		{"two activation records", renderActivation(map[string]bool{"graph": true}, ModeNormal) + renderActivation(map[string]bool{"brain": true}, ModeNormal)},
 	} {
-		t.Run(value, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			value := tc.value
 			repo := t.TempDir()
 			mkdirAllForTest(t, filepath.Join(repo, ".entire"))
 			writeFileForTest(t, filepath.Join(repo, Path), value)

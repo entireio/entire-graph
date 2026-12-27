@@ -1,0 +1,6 @@
+Rust binds a method call on a struct literal, through Self, parentheses and references
++ Rust:src/lib.rs:function:lit -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:function:paren -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:function:refp -> Rust:src/lib.rs:method:Baz.bar type_inferred
++ Rust:src/lib.rs:method:Foo.me -> Rust:src/lib.rs:method:Foo.bar type_inferred
+- Rust:src/lib.rs:function:refp -> Rust:src/lib.rs:method:Foo.bar

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=7 relations=13 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=15 partial_failures=0 completeness=ok
 languages C#=semantic
 file "a.cs" C#
 symbol C#:a.cs:class:ApiTestingWebApplication 2-2 "public class ApiTestingWebApplication"
@@ -20,5 +20,7 @@ DEFINES file:a.cs -> C#:a.cs:interface:IClassFixture exact 1 file/symbol
 DEFINES file:a.cs -> C#:a.cs:method:MyTests.M exact 1 file/symbol
 IMPLEMENTS C#:a.cs:class:MyTests -> C#:a.cs:interface:IClassFixture exact 0.7 file/symbol
 PARAM_TYPE C#:a.cs:method:MyTests.M -> C#:a.cs:class:Other import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:MyTests -> C#:a.cs:class:ApiTestingWebApplication import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:MyTests -> C#:a.cs:class:Other import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:MyTests.M -> C#:a.cs:class:Other import_resolved 0.85 module/symbol
-records sha256 fb894df7355f2876ba26a6dc392e7c768a113f1291993341ad59f095b1a187e5
+records sha256 0b00252ba2be89461fbb397b04e257cf41a2155869a1b654f8df1275506bb30e

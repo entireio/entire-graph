@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=6 relations=11 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Status.php" PHP
 symbol PHP:Status.php:enum:Status 2-6 "enum Status: string"
@@ -18,4 +18,5 @@ DEFINES file:Status.php -> PHP:Status.php:field:Status.Off exact 1 file/symbol
 DEFINES file:Status.php -> PHP:Status.php:function:helper152 exact 1 file/symbol
 DEFINES file:Status.php -> PHP:Status.php:function:topLevel exact 1 file/symbol
 DEFINES file:Status.php -> PHP:Status.php:method:Status.nameFor exact 1 file/symbol
-records sha256 eb242b5546341e0617ea1447f0530da6cffa9c8f048e2e1575904b7d9298fe13
+USES_TYPE PHP:Status.php:function:topLevel -> PHP:Status.php:enum:Status import_resolved 0.85 module/symbol
+records sha256 b761457898ece2b6f4cc309c7644ef512dcc5b87d2a41cf6b542eabf525f5b06

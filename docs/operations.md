@@ -210,13 +210,30 @@ queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
 
 On a new tree, the native indexer can reuse declarations from the previous
-index across commits and branches. A local pack under `extraction/v1-<identity revision>`
-matches each path, language and SHA-256 of the source bytes within the same
+index across commits and branches. A local pack under `extraction/v3-<core identity revision>`
+matches each path, language, that language's identity revision and SHA-256 of the source bytes within the same
 repository, engine and index settings. It also retains type parameter scopes and Go
-value references before target lookup. Graph resolves relations against the current sources
-and refreshes commit history. Files with diagnostics, registration aliases
-or unsupported private metadata may need a fresh parse. Spooling builds
-skip this optimization. The pack has a 64 MiB payload budget.
+value references before target lookup. Files with diagnostics, registration aliases
+or unsupported private metadata may need a fresh parse. Spooling builds skip
+this optimization. Each repository and engine/settings variant keeps one
+uncompressed pack with up to 192 MiB of payload plus framing. Allow room
+for a second copy during atomic replacement. The previous 64 MiB pack
+used gzip, so disk usage can grow by more than three times. Cache pruning
+removes old variants.
+
+For a full native index, the pack also stores outgoing relations in file and
+pass order. Go and Rust edits can reuse unchanged files when their declaration
+and lookup digests match. The lookup digest includes names with no candidates.
+Shared inputs such as method sets and module metadata can invalidate multiple
+files. An unchanged Python or Markdown file can replay its file passes while
+the other languages stay unchanged. Editing a language outside Go and Rust
+requires full resolution. Global passes, the ordered reducer and commit
+history still use the current inventory.
+
+`files_resolved` counts parsed files whose file passes ran. It includes files
+outside the replay set. `resolution_fallback` reports full resolution when
+the pack is missing, incompatible or bypassed, including on a cold or forced
+build. A complete snapshot hit reports zero files resolved and no fallback.
 
 The text summary and JSON `files_reused` count reused files.
 `files_not_reused` lists the remaining paths and reasons, including files
@@ -230,8 +247,8 @@ of the snapshot and extraction pack including verification, and SQLite
 store publication or repair. Setup, inventory and finalization are outside
 these intervals. Run `python3 scripts/benchmark-commit-index.py` after
 `mise run build` to compare a one-line commit and a branch switch against
-forced builds in a disposable clone. The edit must take at most two thirds
-of the cold index time. Its store publication must take less than one fifth
+forced builds in a disposable clone. Both cases must take less than a quarter
+of the cold index time. Store publication after the edit must take less than one fifth
 of the corresponding forced publication.
 
 The index summary reports SQLite publication in `store_publication`. A
@@ -264,8 +281,36 @@ is printed after the text or agent answer and never counts toward coverage;
 the quoted lines are then not the file's own bytes, so read the file before
 using one as an edit anchor.
 
-`index --report <path>` additionally writes a Markdown summary of the built
-graph for human review.
+`index --report <path>` writes a Markdown summary of the built graph for
+human review. A filename such as `[read](dest).go` appears as literal text.
+The command checks a hidden checksum before refreshing a generated report.
+For earlier reports without a checksum, it checks the metadata, table order,
+row formats and totals. Incomplete tables and inconsistent counts block the
+write. Edits that still form a valid earlier report can be indistinguishable
+from generated text.
+
+To replace an unrelated file or an annotated report, check the path and
+pass `--force-report`. This can reuse a warm index. The separate `--force`
+flag rebuilds the index and keeps the report overwrite guard in place.
+
+Both `--report` and the record streams' `--output` create missing parent
+directories and leave an identical readable file and its modification time
+untouched. For a write-only destination, `--output` and `--force-report`
+replace the file without comparing contents unless both files are empty.
+Without `--force-report`, the previous report must be readable for validation.
+
+For regular files, both options write to a temporary file in the destination
+directory and rename it into place only after the write succeeds. A failed
+write leaves the previous file intact and removes empty directories created
+for that write. Replacing a file preserves its permission bits. New files
+respect the process umask.
+Read-only files and [the checkout's symlink rules](trust-and-security.md)
+remain protected even with `--force-report`.
+
+`--report` requires a regular file even with `--force-report`. For an existing
+named pipe or character device such as `/dev/null`, `--output` sends records
+directly to the checked destination. The writer never renames or removes
+the sink. A failed stream can leave the reader with a partial result.
 
 A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
 a snapshot that carries one is never stored, whether built by `index`, a
@@ -387,6 +432,160 @@ A read shared by multiple results is a follow-up for all of them, with its span
 attributed to one result. All classes reconcile to the observed-result denominator.
 An absent follow-up is not proof of an avoided call.
 
+### Transcript discovery
+
+Stats reads Claude Code's project directory and checks rollout headers under
+`$CODEX_HOME/sessions/` (default `~/.codex/sessions/`). It includes Codex sessions
+whose recorded working directory is the requested checkout or an existing
+subdirectory within it. Automatic discovery skips links, nested checkouts and
+files without a recognizable header or absolute working directory. Use
+`--sessions-dir <path>` to scan a directory tree explicitly, including other
+checkouts, or `--transcript <path>` for a single rollout. Codex subagents have
+separate session IDs. A Claude transcript still includes its subagent files.
+
+Stats also reads Cursor JSONL under the checkout's
+`~/.cursor/projects/<path-slug>/agent-transcripts/` directory. It tries the
+checkout's spelling first, then a spelling with punctuation replaced by
+hyphens. If neither directory exists, it tries the resolved checkout path.
+Only the first matching directory is used. When automatic discovery finds
+no matching directory, `--verbose` says so and JSON includes
+`cursor_sessions_dir_missing: true`. Each file is a separate session.
+The reader recognizes structured tool uses and results in
+role messages, plus `tool_call` streams with `started` and `completed` events.
+Matching call IDs keep a repeated start or completion from counting twice.
+Only structured commands and tool inputs count. A message that just quotes a
+command contributes no call. Transcripts without usage data contribute no
+reported tokens.
+
+Use `--verbose` for counts by host or read `by_host` in the JSON report.
+Each entry reports `sessions`, `graph_calls`, `exploration_calls`,
+`graph_returned_bytes`, `exploration_returned_bytes` and `session_tokens`
+after applying the same time window and session grouping as the totals.
+An empty report has an empty `by_host` object.
+
+Automatic Codex discovery opens headers of files modified within the
+`--since` window. When one of them matches, it also opens the headers of older
+rollouts and reads those of a matching session, for the usage baseline and the
+original calls of a replay; records before the cutoff do not count. The shared
+reader needs a complete
+rollout in memory, so directory reports skip Codex files larger than 256 MiB
+and show their count in text and `oversized_codex_transcripts_skipped`.
+An explicit `--transcript` over this limit returns an error. This size limit
+applies only to Codex rollouts.
+
+The shared Entire CLI transcript reader supplies Codex calls, deliveries and
+usage. Cached input is separate from uncached input. Output already includes
+reasoning tokens. When one rollout is a prefix of another for the same session,
+stats prefers the longer timeline so that a later completion or read survives.
+For overlapping copies, stats takes the highest cumulative value of each usage
+counter for the session. With `--since`, it subtracts the highest known values
+before the cutoff once, even if only one copy contains the earlier snapshots.
+Calls belong to the window in which they were issued.
+
+### Command and output attribution
+
+Stats inspects literal shell commands, including direct `exec_command` calls and
+literal commands in JavaScript wrappers. It never executes transcript text.
+It does not model what the shell does. Attribution is an allow-list of shapes,
+decided from the parsed command: a graph lookup or exploration command is
+counted, and its output priced, only when it is a simple command of literal
+words and simple variables such as `$X` or `${X}`, with its own environment
+assignments and redirects, optionally piped into `head` or `tail` with a count
+or `grep` with options that only select lines and one pattern. It must be
+reached at the top level of the script through nothing but statements
+separated by `;` or newlines and `&&` or `||` lists. Every other member of such a list must be one
+of `cd` with one unquoted literal target, `pushd`, `popd`, `echo` or `printf`
+with a redirect and no `printf` option, `true` or `:`, and the members before
+the command must be joined by `&&`. Every statement before it must be one of
+those, `export NAME=literal` for a name other than `CDPATH` or `GREP_OPTIONS`, or itself a
+counted command in an allowed shape.
+
+Everything else leaves the command unconfirmed, without a list of its own.
+That includes:
+
+- a function definition, a branch, loop, `case`, group or subshell, `set`,
+  `trap`, `exec`, `eval`, `source` or `.`, `exit`, `return`, `alias`, `shopt`
+  or a coprocess anywhere in the script;
+- a background job, negation, command or process substitution around the
+  command;
+- any other command before it, and a script that does not parse, including
+  a stray `;;` or a reserved word such as `fi` or `}` out of place, or that
+  holds a carriage return or another control character;
+- an expansion other than a literal or a simple variable, such as `${X:?}`, an
+  ANSI-C string or an unquoted backslash, and a command that spans lines;
+- a quote in the words that select a graph lookup, an unquoted brace in a
+  graph lookup's words, and an unquoted glob character or a leading `=` in
+  them, which can stop zsh before it runs;
+- a word after a redirect, a variable, brace, glob or leading `=` in a redirect
+  target,
+  a duplicate of a descriptor other than 1 or 2 or a closed one, an input
+  duplicate, an input redirect of a descriptor other than 0, a here-string, a command joined inside or words after a here-document start,
+  and an expansion in the body of a here-document with an unquoted delimiter;
+- a glob or brace word in a filter or a `cd` target, an assignment on a
+  filter, and a pipe into any other filter;
+- a wrapper such as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the
+  command, a quoted command name, a relative path, or a path ending in `/` or
+  with `..`, a quote or an expansion in it; a literal absolute path such as
+  `/usr/bin/rg` names the command by its last component;
+- a nested shell started with options other than `-c` or `-lc`, or whose
+  script the outer shell expands;
+- in a JavaScript wrapper, any top-level statement other than a comment, an
+  expression or a `const`, `let` or `var` declaration of new plain names,
+  such as a function or class declaration, a pattern, a repeated name, a
+  declaration without a value or of a name the wrapper calls through such as
+  `tools` or `text`, a `throw`, a `return` or a branch; and a call that ends
+  after a top-level initialiser other than a literal (a string, number,
+  boolean, `null`, a template without substitutions, or an array or object of
+  such values), or after code in a top-level expression other than a direct
+  call of `exec_command`, `text`, `notify` or `Promise.all` of one array,
+  under `await` or parentheses at most, with literals, such calls or their
+  `.output` as arguments and a literal `cmd` for each command, such as an
+  assignment, another call or a computed option of the call itself.
+
+So `die() { exit 1; }; entire graph query` and `set -e; entire graph query`
+count no call, while `cd sub && entire graph query` and
+`entire graph query --query Q | head` do. When no command of a batch is
+confirmed, stats records an `unconfirmed_batches` entry and adds the output to
+`unattributed_returned_bytes` without counting the possible call.
+A command given as an argument list rather than a string is read as one simple
+command of those literal words, under the same rule; a list that starts a shell
+with `-c` or `-lc` is read as that shell's script.
+
+Redirects are read from the parsed command, so a here-document body is data
+and never read as commands. A command whose standard output goes to a file is
+counted, also through `>&2` when standard error goes to a file, but the
+delivered output is unattributed because none of it is that command's result. If any other command could print, including `echo`,
+`printf`, `pushd`, `popd` or a `cd` that is not neutral, the delivered output
+is unattributed too.
+A batch occupies one follow-up slot. The window starts after the final
+delivery, excluding already-issued calls, waits and polls. When a Codex item
+has only a completion record, its first observable call is at completion.
+
+A literal `cd sub; entire graph query --repo .` prices files under `sub`, as
+does a literal `workdir` on a wrapped `exec_command`. A dynamic directory such
+as `cd "$TARGET"` leaves later lookups unconfirmed. A literal `cd` joined by
+`&&` moves the later members of its list, so `cd sub && entire graph query`
+prices files under `sub`. After the list, and after `pushd` or `popd`, the
+root of later lookups is unknown, as does a variable in a lookup's words or `~` in `--repo`, so their results contribute
+no gross covered bytes.
+`pushd` and `popd` print the directory stack, so their batch output is
+unattributed.
+
+Complete attributable results include all their delivered chunks. For Codex,
+JSON reports `incomplete_calls` and `partial_returned_bytes` for commands
+awaiting completion. If a cumulative command snapshot does not extend an
+earlier one, the call stays incomplete. `conflicting_snapshots` counts these
+calls, and only the known partial bytes count. `orphan_results` counts deliveries
+without a matching call. Their bytes are unattributed. A matching copy of
+the same delivery in another transcript of that session resolves the orphan.
+For combined output with unclear boundaries, `ambiguous_calls` counts affected
+commands and `unattributed_returned_bytes` counts the output once. This includes
+shell substitutions, a heredoc mixed with a lookup and wrappers that print
+additional text. Only complete, attributable results contribute to follow-up
+rates and the model. Text reports flag these gaps too. Stats runs in the Go host with either engine selected.
+
+### Interpreting the model
+
 The signed modeled balance assumes each no-follow-up result replaced one average
 exploration result of its session, subtracts all locate-result bytes and converts
 bytes/4 to estimated tokens. It retains losses and states its credited population.
@@ -440,8 +639,10 @@ script uses `git describe --tags --always --dirty`.
 Each archive carries `entire-graph`, `standalone-graph`, `README.md`,
 `LICENSE`, `NOTICES`, `NOTICES-RUST` and `entire-plugin.yml`. The binaries
 have an `.exe` suffix on Windows. For single-file plugin installations,
-the release CLI carries a copy of the same worker and materializes it
-on demand as described in the [engine guide](rust-engine.md). Run `scripts/gen-notices.sh --check` to
+the release CLI carries a Zstandard-compressed copy of the matching
+companion. It verifies the uncompressed size and SHA-256 digest before
+installing it locally. A matching sibling works without extraction.
+See the [engine guide](rust-engine.md). Run `scripts/gen-notices.sh --check` to
 verify attribution for the grammars and Go dependencies. The release build
 generates `NOTICES-RUST` from the locked Cargo dependency licenses.
 
@@ -462,9 +663,42 @@ precedence and the script writes only the `.sig` file.
 The script does not publish artifacts. The GitHub `release` workflow builds and
 verifies five platform archives. A manual workflow run on a branch only validates
 them; pushing a `v*` tag also publishes the GitHub release and `checksums.txt`.
+
 Release notes come from the tag's `CHANGELOG.md` section when one exists, and
 fall back to auto-generated commit notes otherwise, which is the path nightly
-prereleases take.
+prereleases take. Before tagging, run `mise run changelog:release <version>`
+in the release pull request: it moves the fragments under `changelog.d/` into
+a new `CHANGELOG.md` section and deletes them (see
+[`changelog.d/README.md`](../changelog.d/README.md)).
+
+Linux archives need glibc 2.28 or later on amd64 and arm64. That covers
+RHEL 8 and 9 and their rebuilds, Debian 12 and Ubuntu 22.04. The workflow
+builds them in a Rocky Linux 8 container. `scripts/release-glibc.sh`
+fails the build when either binary has a strong reference to a newer glibc
+symbol. Optional newer symbols, which load only when present, are allowed.
+
+The workflow checks every archive before it publishes. A fresh runner per
+platform, without the build toolchain, unpacks the archive and runs
+`scripts/release-smoke.sh`. That script answers one query through the
+companion, both as unpacked and as a host-only installation. It also requires
+a query to fail when the companion cannot load. `scripts/release-distro-smoke.sh`
+repeats the check for each Linux archive in Rocky Linux 8 and 9,
+Debian 12 and Ubuntu 22.04 containers. Run either script locally on a
+downloaded archive. The container check needs Docker.
+
+The publish job attests build provenance for each archive with GitHub
+artifact attestations, and verifies the attestations before upload.
+Every action in the release workflow is pinned to a commit SHA, and its
+build container to an image digest. `scripts/check-action-pins.py` parses the
+workflow as YAML and fails it on any `uses:` that is not a commit SHA with a
+version comment, and on any `docker://`, container or service image without
+an `@sha256:` digest. Check a
+download with the GitHub CLI:
+
+```sh
+gh attestation verify entire-graph_<version>_linux_amd64.tar.gz --repo entireio/entire-graph
+```
+
 ## Graph health
 
 `entire graph health` always reports indexing health, including `ok`. The default
@@ -489,7 +723,7 @@ rendered, so a cached index has one too.
 The percentage is `100 × unique flagged source files / eligible source files`.
 The inclusive degradation threshold is 5%; status comparisons use integer counts
 without rounding. A file with several diagnostic categories or failures in both
-parser phases contributes once. `E_MINIFIED` and `E_FILE_TOO_LARGE` are intentional
+parser phases contributes once. `E_MINIFIED`, `E_FILE_TOO_LARGE` and `E_TEMPLATE` are intentional
 skips, excluded from the numerator and reported separately. Eligible skipped
 files remain in the denominator. Unsupported recognized source and source read
 failures count even when no file record could be emitted.
@@ -530,8 +764,10 @@ leaves out, with `total`, counts in `by_reason`, and a `paths` list of `path`,
 `nested_repository` (an untracked clone inside the checkout),
 `builtin_directory_rule` (`vendor`, `node_modules`, `third_party` and the other
 built-in dependency directories), `unrecognized_extension` (also a shared
-suffix such as `.cl` whose content is not the registered language), `size` and
-`minified`. Each path is counted once. Apart from size and minified skips, which
+suffix such as `.cl` whose content is not the registered language), `size`,
+`minified` and `template` (a YAML template, such as a Helm chart template, that
+is not YAML until rendered). Each path is counted once. Apart from size, minified
+and template skips, which
 keep a file record, and paths the ignore rules exclude (credential stores among
 them, which are never named), every committed tree entry is either a file
 record or a skipped path. `paths` holds at most 1000 entries, with
@@ -540,6 +776,14 @@ every path. Health text names the first 50. A committed symlink to a regular
 file inside the repository is still reported, and with the Rust engine imports
 through it resolve to that file. A failure to list the report is a
 `W_SKIP_REPORT_UNAVAILABLE` warning rather than a failed command.
+
+When the listing identifies an empty file with an unrecognised name,
+indexing and skip reporting can rule out a script without opening the
+file or requesting its Git blob. The path still counts towards the file
+limit and the skip totals. Recognised empty sources keep their file records
+and unsupported source extensions keep their diagnostics. A nonempty file
+with an unfamiliar suffix can still be a script, so Graph checks its
+interpreter line even when the executable bit is clear.
 
 The built-in directory rule yields to a rule that names the directory with a
 literal name: an `--include-file` rule such as `vendor/`, or a directory

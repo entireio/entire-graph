@@ -1,0 +1,3 @@
+namespace ext {
+struct Customer {};
+}

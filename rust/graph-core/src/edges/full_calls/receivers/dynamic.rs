@@ -150,16 +150,27 @@ impl Calls<'_> {
             // which has no file of its own. `crate::` and an external crate
             // resolve as anywhere; `super::` from a module directly in the
             // file names the file's module; anything else stays unresolved.
-            let depth = self.rust_module_depth(&from.file_path, inside);
+            // Every fact this decision combines comes from one source, the
+            // file's lexical scopes: the depth, the file's own modules and
+            // the `use super::*` of each enclosing inline module. Without a
+            // syntax tree the scope check above has already withheld the call.
+            let Some(scopes) = self.lexical(&from.file_path) else {
+                continue;
+            };
+            let depth = scopes.enclosing(inside).filter(|c| c.module).count();
+            let file_module = scopes.top_module(head);
             let mut segments = segments;
             if depth > 0 {
                 match head {
                     "crate" => {}
                     "super" if depth == 1 => segments[0] = "self",
                     "self" | "super" => continue,
-                    _ if bound.is_some() || self.modules.rust_is_child(&from.file_path, head) => {
-                        continue
+                    // `use super::*` in every inline module around the call
+                    // brings the file's own modules into scope.
+                    _ if bound.is_none() && file_module && scopes.parent_names_visible(inside) => {
+                        segments.insert(0, "self");
                     }
+                    _ if bound.is_some() || file_module => continue,
                     _ => {}
                 }
             }

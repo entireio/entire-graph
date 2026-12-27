@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=11 relations=21 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=11 relations=25 partial_failures=0 completeness=ok
 languages C#=semantic
 file "a.cs" C#
 external external:import:System.Collections.Generic import "System.Collections.Generic"
@@ -33,5 +33,9 @@ DEFINES file:a.cs -> C#:a.cs:method:User.C exact 1 file/symbol
 DEFINES file:a.cs -> C#:a.cs:method:User.D exact 1 file/symbol
 IMPORTS file:a.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
 PARAM_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Recv import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.A -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.B -> C#:a.cs:class:Gadget import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Recv import_resolved 0.85 module/symbol
-records sha256 59db8d54b0b3d2433ff8cbca9b03acc6d8e74126256ceeeec77a6e39d79048b1
+USES_TYPE C#:a.cs:method:User.C -> C#:a.cs:interface:IGadget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.D -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+records sha256 cc00e031ab967f7ae2112fc591000b140509d9ba4be468ad8a0d51a85eb51f9a

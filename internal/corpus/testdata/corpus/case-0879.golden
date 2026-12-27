@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=15 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Repro.kt" Kotlin
 symbol Kotlin:Repro.kt:class:Mark 2-2 "annotation class Mark"
@@ -25,4 +25,7 @@ DEFINES file:Repro.kt -> Kotlin:Repro.kt:field:Repro.id exact 1 file/symbol
 DEFINES file:Repro.kt -> Kotlin:Repro.kt:field:Repro.z exact 1 file/symbol
 DEFINES file:Repro.kt -> Kotlin:Repro.kt:method:Ctl.ping exact 1 file/symbol
 DEFINES file:Repro.kt -> Kotlin:Repro.kt:method:Repro.ping exact 1 file/symbol
-records sha256 c552e374f63684d16f5f0c3eb54516f0b9160b71d74de3dabf35ad8fde0e5af8
+USES_TYPE Kotlin:Repro.kt:field:Ctl.id -> Kotlin:Repro.kt:class:Mark exact 0.85 file/symbol
+USES_TYPE Kotlin:Repro.kt:field:Repro.id -> Kotlin:Repro.kt:class:Mark exact 0.85 file/symbol
+USES_TYPE Kotlin:Repro.kt:field:Repro.z -> Kotlin:Repro.kt:class:Mark exact 0.85 file/symbol
+records sha256 772d99768ce0086501df3a23b85fdcf408fd031a6d7bffcc0ef3e6fc6c664bf9

@@ -19,4 +19,4 @@ DEFINES file:View.m -> Objective-C:View.m:method:View.onlySend exact 1 file/symb
 DEFINES file:View.m -> Objective-C:View.m:method:View.value exact 1 file/symbol
 EXTENDS Objective-C:View.m:class:View#sig:719da3ccd0375757 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:View.m:class:View#sig:719da3ccd0375757 -> external:type:NSObject name_only 0.8 external/external
-records sha256 e8067c2ec41238c04bf0b5023858b6db1a629093553510dbefb5a950c4d8f0f3
+records sha256 289ea6720e299de614288a298109047c720f574d34e871aa0da5ac9e75b0a940

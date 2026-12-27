@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=15 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=16 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Name.java" Java
 file "Order.java" Java
@@ -25,4 +25,5 @@ DEFINES file:Order.java -> Java:Order.java:class:Order exact 1 file/symbol
 DEFINES file:Order.java -> Java:Order.java:field:Order.name exact 1 file/symbol
 DEFINES file:Order.java -> Java:Order.java:method:Order.ctl exact 1 file/symbol
 DEFINES file:Order.java -> Java:Order.java:method:Order.set exact 1 file/symbol
-records sha256 77d8563fe75c9a8dd24dfe18bb69e1d9dc863f5d3e47aed9758874fc7cadfff9
+USES_TYPE Java:Order.java:class:Order -> Java:Name.java:class:Name import_resolved 0.85 module/symbol
+records sha256 0424c5c7aaa335253ef7782585bbd4f5c76760974da3f32555ca7636f02efdbd

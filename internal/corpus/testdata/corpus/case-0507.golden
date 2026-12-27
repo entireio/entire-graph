@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=16 relations=35 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=16 relations=36 partial_failures=0 completeness=ok
 languages C++=semantic
 file "crlf.cpp" C++
 file "svc.cpp" C++
@@ -54,4 +54,5 @@ USES_TYPE C++:svc.cpp:function:Run -> C++:svc.h:class:Service name_only 0.75 mod
 USES_TYPE C++:svc.cpp:function:Shared -> C++:svc.h:class:Base name_only 0.75 module/symbol
 USES_TYPE C++:svc.cpp:function:viaAlias -> C++:svc.cpp:type:SvcPtr exact 0.85 file/symbol
 USES_TYPE C++:svc.cpp:function:viaAlias -> C++:svc.cpp:type:SvcT exact 0.85 file/symbol
-records sha256 6bc3b9a7d2a78cacecdd3045d84fa0c0670ea1a942bee6cbba436275696d6ab7
+USES_TYPE C++:svc.h:class:Base -> C++:svc.h:class:Service exact 0.85 file/symbol
+records sha256 8c03af1a103e3cf5ab093e4a8d54f5b4a7abbe3dbe9b3faf7e2f10a94037d484

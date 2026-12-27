@@ -1,0 +1,1 @@
+The tree-sitter-luau 1.2.0 crate omits its license file. The adjacent copy comes from the [upstream commit recorded in Cargo’s .cargo_vcs_info.json](https://github.com/tree-sitter-grammars/tree-sitter-luau/blob/a8914d6c1fc5131f8e1c13f769fa704c9f5eb02f/LICENSE).

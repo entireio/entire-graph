@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=17 relations=34 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=18 relations=35 partial_failures=0 completeness=ok
 languages XML=inventory-only
 file "core/pom.xml" XML
 file "pom.xml" XML
@@ -25,6 +25,7 @@ symbol XML:pom.xml:element:version 5-5 "xml element version"
 symbol XML:pom.xml:element:packaging 6-6 "xml element packaging"
 symbol XML:pom.xml:element:properties 7-7 "xml element properties"
 symbol XML:pom.xml:element:modules 8-8 "xml element modules"
+symbol XML:server/pom.xml:dependency:core_${scala.binary.version} 5-5 "dependencies: org.x:core_${scala.binary.version} 1.0"
 symbol XML:server/pom.xml:element:project 1-1 "xml element project"
 symbol XML:server/pom.xml:element:modelVersion 2-2 "xml element modelVersion"
 symbol XML:server/pom.xml:element:parent 3-3 "xml element parent"
@@ -59,9 +60,10 @@ DEFINES file:pom.xml -> XML:pom.xml:element:packaging exact 1 file/symbol
 DEFINES file:pom.xml -> XML:pom.xml:element:project exact 1 file/symbol
 DEFINES file:pom.xml -> XML:pom.xml:element:properties exact 1 file/symbol
 DEFINES file:pom.xml -> XML:pom.xml:element:version exact 1 file/symbol
+DEFINES file:server/pom.xml -> XML:server/pom.xml:dependency:core_${scala.binary.version} exact 1 file/symbol
 DEFINES file:server/pom.xml -> XML:server/pom.xml:element:artifactId exact 1 file/symbol
 DEFINES file:server/pom.xml -> XML:server/pom.xml:element:dependencies exact 1 file/symbol
 DEFINES file:server/pom.xml -> XML:server/pom.xml:element:modelVersion exact 1 file/symbol
 DEFINES file:server/pom.xml -> XML:server/pom.xml:element:parent exact 1 file/symbol
 DEFINES file:server/pom.xml -> XML:server/pom.xml:element:project exact 1 file/symbol
-records sha256 235f0a1d624e05bb53dcfc6b463f52d42fb77f737c40878dc8c627b48fa36fba
+records sha256 6221fa80cfab63202dcd5f71e9c628e1b71639de5e8197f10e781e2d603fba52

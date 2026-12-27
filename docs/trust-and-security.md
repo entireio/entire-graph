@@ -13,6 +13,13 @@ benchmark harness's clone phase and `entire plugin install graph` are the
 networked operations, and both are explicit: one is a development tool, the
 other is installation.
 
+The [risk-gate GitHub Action](risk-gate-action.md) (`action.yml`) also uses the
+network, outside the analyzer: on a CI runner it downloads a release archive
+from this repository's GitHub releases, verifies it against `checksums.txt`,
+and creates or updates one pull-request comment through the GitHub API, with
+the token the workflow passes. It sends that token only over https (or http to
+a loopback host, for its tests). The analysis it runs stays local.
+
 ## What it reads
 
 - Repository content: the working tree (default for interactive queries) or
@@ -135,7 +142,12 @@ other is installation.
   discard it.
 - `entire graph stats` reads Claude Code transcripts from
   `~/.claude/projects/<path-slug>/*.jsonl` or, when configured,
-  `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. Use `--sessions-dir` or
+  `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. It also checks local
+  rollout headers under `$CODEX_HOME/sessions/` (default `~/.codex/sessions/`)
+  to find Codex sessions for the selected checkout and reads Cursor JSONL
+  under `~/.cursor/projects/<path-slug>/agent-transcripts/` for that checkout.
+  Cursor discovery skips symbolic links. Transcript commands are
+  inspected as data and never executed. Use `--sessions-dir` or
   `--transcript` to override discovery. The command leaves transcripts
   unchanged. Pass `--no-cache` to disable local summary caching.
   `entire graph statusline` reads the current session's transcript and
@@ -258,7 +270,14 @@ these rules existed misses instead of re-emitting the paths it named.
   the same redirect and identity checks as snapshot cache writes; reads,
   atomic writes and cleanup operate through held directory handles. A refused
   cache leaves the status line rendering without persistence.
-- `setup` writes through three primary repository paths, disclosed in
+- The [named Codex installer](agents.md#codex) confines writes and removals
+  to `AGENTS.md`, `.entire/agent-guide.md` and the guide's directory. It
+  rejects linked targets. The ownership comment in the live block carries
+  no paths or user text. A checksum detects accidental edits to the comment.
+  Removing a guide also requires matching both the generated content and
+  the recorded digest after normalizing CRLF to LF. Directory removal is
+  non-recursive. `setup detect` checks `PATH` without executing any host.
+- Standard `setup` writes through three primary repository paths, disclosed in
   [agent activation](agents.md): `.entire/agent-guide.md` and managed blocks
   in `AGENTS.md` and `CLAUDE.md`. It also merges one Claude Code hook entry
   (skipped with `--no-claude-hook`) and, only when the user chooses it at the
@@ -305,9 +324,12 @@ these rules existed misses instead of re-emitting the paths it named.
   implicates was chosen by the repository, not by you, so a committed symlink
   on that path -- at any depth -- is refused rather than followed, and the
   write goes through `os.Root`, which cannot be made to leave the repository
-  root. A destination outside every such checkout is yours; it is written as
-  before, symlinked parent directories included, which is what `/tmp` is on
-  macOS.
+  root. The writer creates missing directories and stages regular files
+  in the checked parent directory. For an existing named pipe or character
+  device, `--output` verifies the open handle against the checked destination
+  before streaming. Outside every such checkout the writer follows
+  caller-owned links, including symlinked parent directories such as `/tmp`
+  on macOS. The [report overwrite rule](operations.md) still applies there.
 
 No other command family writes into the repository unless a caller-provided
 command does so.

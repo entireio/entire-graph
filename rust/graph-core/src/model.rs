@@ -1,9 +1,29 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-pub fn hash(s: &str) -> String {
-    format!("{:x}", Sha256::digest(s.as_bytes()))[..16].into()
+pub(crate) fn digest_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    encoded
 }
+
+pub fn hash(s: &str) -> String {
+    digest_hex(&Sha256::digest(s.as_bytes())[..8])
+}
+
+#[test]
+fn sha256_blob_and_id_formats_are_stable() {
+    assert_eq!(
+        digest_hex(&Sha256::digest(b"abc")),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(hash("abc"), "ba7816bf8f01cfea");
+}
+
 pub fn normalize(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -60,7 +80,14 @@ pub struct Entity {
     pub name_line: usize,
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
+    /// Callables carry (parameter types, return type). SystemVerilog interface
+    /// ports carry (interface name, internal signal), with an empty signal
+    /// unless the header exposes the signal under an external name.
     pub signature_types: Option<Box<(String, String)>>,
+    /// A test marker (annotation, attribute or decorator) makes this
+    /// callable a test whatever its name.
+    #[serde(skip)]
+    pub test_marker: bool,
 }
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Diagnostic {
@@ -77,8 +104,10 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
     pub legacy: Option<Box<crate::legacy::References>>,
-    pub call_exclusions: Vec<std::ops::Range<usize>>,
+    pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
+    pub call_exclusions: crate::syntax::call_sites::Exclusions,
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
@@ -90,6 +119,8 @@ pub struct Parsed {
 // a new declaration elsewhere may require a previously unused scan.
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imports: Option<Box<crate::syntax::import_context::Cached>>,
     #[serde(with = "lazy_facts")]
     pub values: std::sync::OnceLock<Vec<crate::syntax::go_values::Site>>,
     #[serde(with = "lazy_facts")]
@@ -120,7 +151,7 @@ fn failed_scans_do_not_persist_as_empty_facts() {
     assert!(restored.scopes.get().unwrap().is_empty());
 }
 
-mod lazy_facts {
+pub(crate) mod lazy_facts {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::sync::OnceLock;
 
@@ -142,6 +173,18 @@ mod lazy_facts {
 #[derive(Default, Debug, Serialize)]
 pub struct File {
     #[serde(skip)]
+    pub(crate) namespace_sites:
+        std::sync::OnceLock<Result<Box<crate::syntax::namespaces::Sites>, Box<Diagnostic>>>,
+    #[serde(skip)]
+    pub(crate) declaration_frame: Vec<u8>,
+    // The dialect projection the relation scans read, computed once.
+    #[serde(skip)]
+    pub(crate) relation_text: std::sync::OnceLock<Option<String>>,
+    #[serde(skip)]
+    pub(crate) resolution_frame: Vec<u8>,
+    #[serde(skip)]
+    pub(crate) resolution: Option<Box<crate::incremental::Resolution>>,
+    #[serde(skip)]
     pub(crate) facts: Option<Box<LocalFacts>>,
     #[serde(skip)]
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
@@ -156,9 +199,11 @@ pub struct File {
     #[serde(skip)]
     pub content: Vec<u8>,
     #[serde(skip)]
+    pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
+    #[serde(skip)]
     pub legacy: Option<Box<crate::legacy::References>>,
     #[serde(skip)]
-    pub call_exclusions: Vec<std::ops::Range<usize>>,
+    pub call_exclusions: crate::syntax::call_sites::Exclusions,
     #[serde(skip)]
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
     #[serde(skip)]
@@ -184,6 +229,9 @@ pub struct File {
 }
 #[derive(Default, Debug)]
 pub struct Inventory {
+    /// The language of each `.m` file, decided for the repository, a
+    /// folder or the file (`inventory::m_verdict`).
+    pub(crate) m_verdicts: std::collections::BTreeMap<String, crate::inventory::m_verdict::Verdict>,
     pub workers: usize,
     pub stream_flows: bool,
     pub scope_timeout: Option<(u64, String)>,
@@ -260,6 +308,9 @@ pub struct Symbol {
     pub vue: Option<Box<VueDeclaration>>,
     pub name_line: usize,
     pub declaration_line: usize,
+    /// Preserves `Entity::signature_types` through overlays. For an interface
+    /// port the pair is (interface name, internal signal or empty), and the
+    /// callable signature pass skips it.
     pub signature_types: Option<Box<(String, String)>>,
     pub parameter_names: Option<Box<[String]>>,
     #[serde(skip)]
@@ -282,6 +333,9 @@ pub struct Symbol {
     pub source_end_byte: usize,
     pub js_block: std::ops::Range<u32>,
     pub js_object_owner: u32,
+    /// `Entity::test_marker`; private parse metadata, never on the wire.
+    #[serde(skip)]
+    pub test_marker: bool,
 }
 
 impl Entity {
@@ -330,11 +384,13 @@ impl Serialize for Symbol {
         row.end()
     }
 }
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Relation {
     // One-based ordinal on private provider frames only.
     #[serde(skip_serializing_if = "zero")]
     pub flow_file: usize,
+    #[serde(skip_deserializing)]
     pub record_type: &'static str,
     pub from_id: String,
     pub to_id: String,
@@ -366,7 +422,8 @@ fn zero(n: &usize) -> bool {
     *n == 0
 }
 
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Evidence {
     pub kind: String,
     #[serde(skip_serializing_if = "String::is_empty")]

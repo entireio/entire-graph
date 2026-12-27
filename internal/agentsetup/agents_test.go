@@ -184,6 +184,9 @@ func TestInitAgentsRecognizesLiveAgentsImportPathVariants(t *testing.T) {
 		{name: "cleaned relative", content: func(string) string { return "@subdir/../AGENTS.md\n" }},
 		{name: "absolute", content: func(repo string) string { return "@" + filepath.Join(repo, "AGENTS.md") + "\n" }},
 		{name: "after closed comment", content: func(string) string { return "<!-- context -->\n@AGENTS.md\n" }},
+		{name: "after a fenced sample of a begin marker", content: func(string) string {
+			return "```md\n" + agentPointerBegin + "\n```\n@AGENTS.md\n"
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,10 +218,7 @@ func TestInitAgentsIgnoresNonLiveAndExcludedAgentsMentions(t *testing.T) {
 		{name: "path suffix", content: "@AGENTS.md/example\n"},
 		{name: "space-indented code", content: "Example:\n\n    @AGENTS.md\n"},
 		{name: "tab-indented code", content: "Example:\n\n\t@AGENTS.md\n"},
-		{name: "short fence cannot close", content: "````md\nexample\n```\n@AGENTS.md\n"},
-		{name: "annotated fence cannot close", content: "```md\nexample\n```not-a-close\n@AGENTS.md\n"},
 		{name: "unclosed code span hides later import", content: "`unfinished example\n@AGENTS.md\n"},
-		{name: "unclosed fence is ambiguous", content: "@AGENTS.md\n```md\nunfinished\n"},
 		{name: "unclosed comment is ambiguous", content: "@AGENTS.md\n<!-- unfinished\n"},
 	}
 	for _, tt := range tests {
@@ -234,6 +234,45 @@ func TestInitAgentsIgnoresNonLiveAndExcludedAgentsMentions(t *testing.T) {
 			}
 			if !strings.Contains(got, "@.entire/agent-guide.md") {
 				t.Fatalf("safe direct guide pointer is missing:\n%s", got)
+			}
+		})
+	}
+}
+
+// TestInitAgentsRefusesToAppendInsideUnclosedFence covers files whose last code fence is never
+// closed. The import detection must not take a later @AGENTS.md for live, and setup must not
+// append its block there: the next run would read that block as code and refuse or duplicate it.
+func TestInitAgentsRefusesToAppendInsideUnclosedFence(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{name: "short fence cannot close", content: "````md\nexample\n```\n@AGENTS.md\n"},
+		{name: "annotated fence cannot close", content: "```md\nexample\n```not-a-close\n@AGENTS.md\n"},
+		{name: "unclosed fence is ambiguous", content: "@AGENTS.md\n```md\nunfinished\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := t.TempDir()
+			claudePath := filepath.Join(repo, "CLAUDE.md")
+			if claudeDirectlyImportsAgents([]byte(tt.content), claudePath, filepath.Join(repo, "AGENTS.md")) {
+				t.Fatal("an @AGENTS.md line inside or before an unclosed fence was taken for a live import")
+			}
+			if err := os.WriteFile(claudePath, []byte(tt.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			err := Run(context.Background(), OptionsForTest{Stdout: &out, Stderr: &out}, []string{"init-agents", "--repo", repo})
+			if err == nil || !strings.Contains(err.Error(), "never closed") {
+				t.Fatalf("setup did not refuse to append inside an unclosed fence: %v", err)
+			}
+			if got := readFileForTest(t, claudePath); got != tt.content {
+				t.Fatalf("CLAUDE.md changed:\n%s", got)
+			}
+			for _, unwritten := range []string{"AGENTS.md", filepath.Join(".entire", "agent-guide.md")} {
+				if _, statErr := os.Stat(filepath.Join(repo, unwritten)); !os.IsNotExist(statErr) {
+					t.Fatalf("%s was written by a refused setup", unwritten)
+				}
 			}
 		})
 	}
@@ -3277,5 +3316,30 @@ func TestInitAgentsRefusesHardLinkWhoseCountASymlinkAliasInflates(t *testing.T) 
 	}
 	if string(after) != victimContent {
 		t.Fatalf(".git/config was written through a hard link:\n%s", after)
+	}
+}
+
+// TestAgentsWiredIgnoresAFencedSampleOfTheBlock: a code sample of the managed block is not the
+// block, so a repository holding only the sample is not wired.
+func TestAgentsWiredIgnoresAFencedSampleOfTheBlock(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".entire"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".entire", "agent-guide.md"), []byte(agentGuideHeading+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sample := "# Rules\n\n~~~\n" + testAgentPointerBlock + "~~~\n"
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(sample), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if wired, _ := AgentsWired(repo); wired {
+		t.Fatal("a fenced sample of the managed block was reported as the block")
+	}
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(sample+"\n"+testAgentPointerBlock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if wired, missing := AgentsWired(repo); !wired {
+		t.Fatalf("the real block beside a sample was not found: %v", missing)
 	}
 }

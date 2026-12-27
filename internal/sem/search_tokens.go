@@ -17,7 +17,7 @@ func searchSourceTokens(text string) iter.Seq2[string, []string] {
 		var scratch [8]string
 		start := -1
 		for i, r := range text {
-			if unicode.IsLetter(r) || unicode.IsNumber(r) ||
+			if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) ||
 				r == '_' || r == '.' || r == '/' || r == ':' || r == '+' || r == '#' || r == '-' {
 				if start < 0 {
 					start = i

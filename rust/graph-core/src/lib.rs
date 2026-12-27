@@ -4,13 +4,22 @@ mod boundaries;
 mod c;
 #[cfg(test)]
 mod declaration_tests;
+#[cfg(test)]
+mod dialect_tests;
 mod dotnet;
 mod edges;
 mod encoding;
 mod fallback;
+mod gradle;
 mod hcl;
+#[cfg(test)]
+mod hostile_input_tests;
+mod identity;
+mod incremental;
 mod inventory;
 mod legacy;
+mod manifests;
+mod matlab;
 mod model;
 #[cfg(test)]
 mod non_ascii_tests;
@@ -43,10 +52,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
     match l {
         "COBOL" | "Fortran" => legacy::parse(file),
         "Svelte" | "Astro" => fallback::components::parse(file).0,
-        "C" | "C++" => Parsed {
-            entities: c::extract(s),
-            ..Default::default()
-        },
+        "C" | "C++" => syntax::c_family::fast(file),
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
         | "Ruby" | "Perl" => syntax::parse_keeping(p, l, s, keep),
         "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
@@ -54,27 +60,115 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
+        "MATLAB" => matlab::parse(p, s),
+        "Groovy" | "Kotlin" if gradle::build(p) => {
+            let mut parsed = syntax::parse_keeping(p, l, s, keep);
+            gradle::tasks(p, s, &mut parsed.entities);
+            parsed
+        }
         l if syntax::supports(l) => syntax::parse_keeping(p, l, s, keep),
         _ => fallback::parse(p, l, s),
     }
 }
 fn populate(inv: &mut Inventory) {
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(8);
-    populate_with_options(inv, workers, false)
+    extern "C" {
+        fn graph_physical_cores() -> std::os::raw::c_uint;
+        fn graph_available_bytes() -> u64;
+    }
+    // SAFETY: both OS probes take no arguments and return scalar counts.
+    let (physical, bytes) = unsafe { (graph_physical_cores() as usize, graph_available_bytes()) };
+    let limit = available_workers();
+    let cores = if physical == 0 {
+        limit
+    } else {
+        physical.min(limit)
+    };
+    populate_with_options(inv, standalone_workers(cores, bytes), false)
+}
+
+fn standalone_workers(cores: usize, available: u64) -> usize {
+    // As in the host, reserve four maximum-size inputs per worker for
+    // parsing and scratch. Keep the old cap if headroom is unknown.
+    let limit = if available == 0 {
+        8
+    } else {
+        (available / (4 * inventory::LIMIT as u64)).max(1)
+    };
+    (cores as u64).min(limit) as usize
+}
+
+#[test]
+fn standalone_limits_parse_memory() {
+    assert_eq!(standalone_workers(16, 0), 8);
+    assert_eq!(standalone_workers(16, 1), 1);
+    assert_eq!(standalone_workers(16, 48 << 20), 3);
+    assert_eq!(standalone_workers(16, 1 << 30), 16);
+}
+
+#[test]
+fn standalone_memory_probe_matches_host_table() {
+    // The Go host's membudget test reads the same table, so the C probe and
+    // the host cannot disagree about one container's headroom.
+    use std::ffi::{c_char, CString};
+    extern "C" {
+        fn graph_linux_headroom(root: *const c_char) -> i64;
+    }
+    #[derive(serde::Deserialize)]
+    struct Row {
+        name: String,
+        files: std::collections::BTreeMap<String, String>,
+        headroom: Option<i64>,
+    }
+    let table = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../internal/membudget/testdata/linux_headroom.json"
+    );
+    let rows: Vec<Row> = serde_json::from_str(&std::fs::read_to_string(table).unwrap()).unwrap();
+    assert!(!rows.is_empty());
+    let base = std::env::temp_dir().join(format!("graph-headroom-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    for (i, row) in rows.iter().enumerate() {
+        let root = base.join(i.to_string());
+        for (name, text) in &row.files {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        std::fs::create_dir_all(&root).unwrap();
+        let text = CString::new(root.to_str().unwrap()).unwrap();
+        // SAFETY: the probe reads a NUL-terminated path and returns a scalar.
+        let got = unsafe { graph_linux_headroom(text.as_ptr()) };
+        assert_eq!((got >= 0).then_some(got), row.headroom, "{}", row.name);
+        if row.name == "container limit on a large host" {
+            // A 128 MiB limit on a host with 39 GiB available caps the pool.
+            assert_eq!(standalone_workers(16, got as u64), 8);
+        }
+    }
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+fn available_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from)
 }
 
 /// Parses one file's declarations without changing it, so a parse that ran
 /// out of time can be repeated on the same input. Only the C header
 /// classification writes to the file, and it is idempotent.
-fn parse_declarations(f: &mut File, full: bool) -> (Parsed, Option<fallback::components::View>) {
-    if matches!(f.language.as_str(), "Svelte" | "Astro") {
+fn parse_declarations(
+    f: &mut File,
+    full: bool,
+    scip_sites: bool,
+) -> (Parsed, Option<fallback::components::View>) {
+    if f.cached {
+        debug_assert_eq!(f.language, "Scala");
+        (syntax::call_sites::cached_scala(f), None)
+    } else if scip_sites && syntax::call_sites::needs_validation(&f.language) {
+        (syntax::parse_for_sites(f), None)
+    } else if matches!(f.language.as_str(), "Svelte" | "Astro") {
         let (parsed, view) = fallback::components::parse(f);
         (parsed, Some(view))
-    } else if full && matches!(f.language.as_str(), "C" | "C++") {
-        syntax::c_family::classify(f);
-        (syntax::c_family::parse(f), None)
+    } else if matches!(f.language.as_str(), "C" | "C++") {
+        (syntax::c_family::declarations(f, full), None)
     } else {
         (parse(f), None)
     }
@@ -98,6 +192,19 @@ fn apply_declarations(
     f: &mut File,
     (parsed, view): (Parsed, Option<fallback::components::View>),
 ) -> Vec<Diagnostic> {
+    if f.cached {
+        // Only Scala's positive call list needed parsing. The host owns
+        // the cached declarations and any syntax diagnostics.
+        debug_assert_eq!(f.language, "Scala");
+        f.call_exclusions = parsed.call_exclusions;
+        for mut failure in parsed.failures {
+            failure.effect_on_semantic_completeness =
+                "cached Scala symbols retained; direct calls and constructions may be missing"
+                    .into();
+            f.failures.push(failure);
+        }
+        return parsed.warnings;
+    }
     if let Some(view) = view {
         if !syntax_only {
             view.apply(f);
@@ -111,6 +218,10 @@ fn apply_declarations(
     f.solidity = parsed.solidity;
     f.failures.extend(parsed.failures);
     if !syntax_only {
+        if let Some(sites) = parsed.namespace_sites {
+            f.namespace_sites = Ok(sites).into();
+        }
+        f.import_sites = parsed.import_sites;
         f.module_sites = parsed.module_sites;
         f.legacy = parsed.legacy;
         syntax::js_scopes::check_truncation(f);
@@ -128,10 +239,33 @@ fn parse_timed_out(parsed: &Parsed) -> bool {
 }
 
 pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_only: bool) {
+    populate_for_provider(inv, workers, syntax_only, false)
+}
+
+fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool, scip_sites: bool) {
+    let files = std::mem::take(&mut inv.files);
+    populate_stream(
+        inv,
+        workers.min(files.len()),
+        syntax_only,
+        scip_sites,
+        |send| files.into_iter().for_each(send),
+    );
+}
+
+fn populate_stream<R>(
+    inv: &mut Inventory,
+    workers: usize,
+    syntax_only: bool,
+    scip_sites: bool,
+    read: impl FnOnce(&mut dyn FnMut(File)) -> R,
+) -> R {
     let key = &inv.key;
     let full = inv.full;
-    inv.workers = workers.clamp(1, 8);
-    let chunk = inv.files.len().div_ceil(inv.workers).max(1);
+    let workers = workers.max(1);
+    // Parsing uses every requested worker. Later resolver stages keep their
+    // historical bound, since only parse memory is budgeted per worker.
+    inv.workers = workers.min(8);
     // The Tree-sitter parse budget is a clock, not a count of work. On macOS
     // that clock is the CPU time of the whole process, so files parsed side
     // by side spend each other's budget, and elsewhere a loaded machine does
@@ -141,68 +275,225 @@ pub(crate) fn populate_with_options(inv: &mut Inventory, workers: usize, syntax_
     // even alone costs a whole budget on one thread, so at most
     // RETRY_ALONE_LIMIT files are retried, in file order; any others keep the
     // timeout from their grouped parse.
-    let grouped = inv.files.len() > chunk;
-    let mut warnings: Vec<(usize, Vec<Diagnostic>)> = Vec::new();
+    let grouped = workers > 1;
     let mut retry = Vec::new();
-    std::thread::scope(|scope| {
-        let mut tasks = Vec::new();
-        for (n, files) in inv.files.chunks_mut(chunk).enumerate() {
-            tasks.push(scope.spawn(move || {
-                let mut warnings = Vec::new();
-                let mut retry = Vec::new();
-                for (i, f) in files.iter_mut().enumerate().filter(|(_, f)| !f.skip) {
-                    if f.cached {
-                        // Keep cached declarations. Recover only the call-site
-                        // information that is absent from private symbol rows.
-                        if !syntax_only {
-                            f.module_sites = syntax::module_sites::rebuild(f);
+    let mut warnings = Vec::new();
+    let result = map_files(
+        workers,
+        read,
+        |f| {
+            if f.cached
+                && !f.declaration_frame.is_empty()
+                && provider::restore_declarations(f).is_err()
+            {
+                f.cached = false;
+                return (Vec::new(), None);
+            }
+            // A failed Scala restore would lose every direct call. Let it
+            // use the bounded retry below, keeping its cached symbols.
+            if f.cached && (syntax_only || f.language != "Scala") {
+                // Import sites are file-local facts. They survive even
+                // when a changed neighbor invalidates resolution replay.
+                if !syntax_only {
+                    if scip_sites && syntax::call_sites::needs_validation(&f.language) {
+                        let parsed = syntax::parse_for_sites(f);
+                        f.call_exclusions = parsed.call_exclusions;
+                        f.import_sites = parsed.import_sites;
+                        f.module_sites = parsed.module_sites;
+                        f.failures.extend(parsed.failures);
+                    } else {
+                        f.module_sites = syntax::module_sites::rebuild(f);
+                        // Decode with the existing extraction workers. A
+                        // rejected fragment triggers the full resolver.
+                        if !f.resolution_frame.is_empty() {
+                            let frame = std::mem::take(&mut f.resolution_frame);
+                            f.resolution = incremental::decode(&frame, f.content.len());
+                        }
+                        let restored = syntax::import_context::Cached::restore(f);
+                        if !restored && (f.resolution.is_none() || f.language == "Python") {
+                            // A pack at its size limit or a symbols-only
+                            // input may lack the optional file facts.
                             syntax::call_sites::restore(f, full);
                         }
-                        continue;
+                        if let Some(state) = &f.resolution {
+                            f.call_exclusions =
+                                syntax::call_sites::Exclusions::Native(state.exclusions.clone());
+                        }
                     }
-                    let parsed = parse_declarations(f, full);
-                    #[cfg(test)]
-                    let parsed = timeout_hook::apply(f, parsed, grouped);
-                    if grouped && parse_timed_out(&parsed.0) {
-                        retry.push((n * chunk + i, parsed));
-                        continue;
-                    }
-                    warnings.push((
-                        n * chunk + i,
-                        apply_declarations(key, syntax_only, f, parsed),
-                    ));
                 }
-                (warnings, retry)
-            }));
-        }
-        for t in tasks {
-            let (w, r) = t.join().unwrap();
-            warnings.extend(w);
-            retry.extend(r);
-        }
-    });
-    retry.sort_by_key(|(i, _)| *i);
-    for (n, (i, grouped_parse)) in retry.into_iter().enumerate() {
-        let f = &mut inv.files[i];
-        let parsed = if n < RETRY_ALONE_LIMIT {
-            let parsed = parse_declarations(f, full);
+                return (Vec::new(), None);
+            }
+            let parsed = parse_declarations(f, full, scip_sites);
+            #[cfg(test)]
+            let parsed = timeout_hook::apply(f, parsed, grouped);
+            if (grouped || f.cached) && parse_timed_out(&parsed.0) {
+                return (Vec::new(), Some(Box::new(parsed)));
+            }
+            (apply_declarations(key, syntax_only, f, parsed), None)
+        },
+        |mut f, (mut file_warnings, timed_out)| {
+            // Results arrive in input order, so retries are reserved in file
+            // order and run after all workers stop.
+            if let Some(parsed) = timed_out {
+                if retry.len() < RETRY_ALONE_LIMIT {
+                    retry.push(inv.files.len());
+                } else {
+                    file_warnings = process_guarded(&mut f, |f| {
+                        apply_declarations(key, syntax_only, f, *parsed)
+                    });
+                }
+            }
+            warnings.push(file_warnings);
+            inv.files.push(f);
+        },
+    );
+    for i in retry {
+        warnings[i] = process_guarded(&mut inv.files[i], |f| {
+            let parsed = parse_declarations(f, full, scip_sites);
             #[cfg(test)]
             let parsed = timeout_hook::apply(f, parsed, false);
-            parsed
-        } else {
-            grouped_parse
-        };
-        warnings.push((i, apply_declarations(key, syntax_only, f, parsed)));
+            apply_declarations(key, syntax_only, f, parsed)
+        });
     }
-    // Keep warnings in file order whether or not a file was retried.
-    warnings.sort_by_key(|(i, _)| *i);
-    inv.warnings
-        .extend(warnings.into_iter().flat_map(|(_, w)| w));
+    inv.warnings.extend(warnings.into_iter().flatten());
     for f in &mut inv.files {
         inv.failures.append(&mut f.failures);
     }
     inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
+    result
 }
+
+// Start parsing while the host is still sending files. Workers claim the
+// next file as they become free. Each file has its own result slot, drained
+// in submission order. Bound the backlog even when the first file is slow.
+fn map_files<T: Send + Default, R>(
+    workers: usize,
+    read: impl FnOnce(&mut dyn FnMut(File)) -> R,
+    process: impl Fn(&mut File) -> T + Sync,
+    mut reduce: impl FnMut(File, T),
+) -> R {
+    use std::collections::VecDeque;
+    use std::sync::{mpsc, Mutex};
+
+    type Output<T> = (File, T);
+    let workers = workers.max(1);
+    let (send, jobs) = mpsc::sync_channel::<(File, mpsc::SyncSender<Output<T>>)>(workers);
+    let jobs = Mutex::new(jobs);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let job = jobs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .recv();
+                let Ok((mut file, result)) = job else { break };
+                let items = if file.skip {
+                    T::default()
+                } else {
+                    process_guarded(&mut file, &process)
+                };
+                if result.send((file, items)).is_err() {
+                    break;
+                }
+            });
+        }
+        let mut drain = |rx: mpsc::Receiver<Output<T>>| {
+            // Every worker answers each job it takes, a panic included.
+            let (file, items) = rx.recv().expect("file worker result");
+            reduce(file, items);
+        };
+        let mut pending = VecDeque::new();
+        let result = read(&mut |file| {
+            if pending.len() == 2 * workers {
+                if let Some(rx) = pending.pop_front() {
+                    drain(rx);
+                }
+            }
+            let (tx, rx) = mpsc::sync_channel(1);
+            // The job queue outlives the workers. Should a send still fail,
+            // the dropped result sender stops the drain below loudly.
+            let _ = send.send((file, tx));
+            pending.push_back(rx);
+        });
+        drop(send);
+        for rx in pending {
+            drain(rx);
+        }
+        result
+    })
+}
+
+fn process_guarded<T: Default>(f: &mut File, parse: impl FnOnce(&mut File) -> T) -> T {
+    if let Ok(items) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(f))) {
+        return items;
+    }
+    // Discard all partially rewritten source views, cached symbols and
+    // resolver inputs. Only the file's inventory record survives an unwind.
+    let failure = Diagnostic {
+        code: "E_PARSE_ERROR".into(),
+        severity: "warning".into(),
+        file_path: f.path.clone(),
+        language: f.language.clone(),
+        effect_scope: "file".into(),
+        effect_on_semantic_completeness: "file worker failed; semantic facts may be missing".into(),
+        detail: "file worker panicked".into(),
+    };
+    *f = File {
+        record_type: f.record_type,
+        id: std::mem::take(&mut f.id),
+        path: std::mem::take(&mut f.path),
+        blob: std::mem::take(&mut f.blob),
+        language: std::mem::take(&mut f.language),
+        bytes: f.bytes,
+        skip: true,
+        failures: vec![failure],
+        ..Default::default()
+    };
+    T::default()
+}
+
+#[test]
+fn parser_panic_loses_only_its_file() {
+    let files: Vec<_> = (0..17)
+        .map(|i| File {
+            path: format!("{i}.ts"),
+            language: "TypeScript".into(),
+            content: vec![1],
+            ..Default::default()
+        })
+        .collect();
+    let mut results = Vec::new();
+    map_files(
+        4,
+        |send| files.into_iter().for_each(send),
+        |f| {
+            f.symbols.push(Symbol::default());
+            if f.path == "3.ts" {
+                panic!("test panic");
+            }
+            vec![Diagnostic {
+                file_path: f.path.clone(),
+                ..Default::default()
+            }]
+        },
+        |f, w| results.push((f, w)),
+    );
+    assert_eq!(results.len(), 17);
+    for (i, (f, w)) in results.into_iter().enumerate() {
+        assert_eq!(f.path, format!("{i}.ts"));
+        if i == 3 {
+            assert!(f.skip && f.content.is_empty() && f.symbols.is_empty() && w.is_empty());
+            assert_eq!(f.failures.len(), 1);
+            assert_eq!(f.failures[0].file_path, f.path);
+            assert_eq!(f.failures[0].code, "E_PARSE_ERROR");
+        } else {
+            assert!(!f.skip && f.failures.is_empty());
+            assert_eq!(f.symbols.len(), 1);
+            assert_eq!(w[0].file_path, f.path);
+        }
+    }
+}
+
 fn edge_key(r: &Relation) -> u64 {
     let mut h = 14695981039346656037u64;
     for b in r
@@ -231,6 +522,7 @@ pub fn run() -> io::Result<()> {
     let (path, profile) = match args.as_slice() {
         [flag] if flag == "--provider-v2" => return provider::run(),
         [flag] if flag == "--parse-v2" => return raw::run(),
+        [flag] if flag == "--m-verdict-v1" => return inventory::m_verdict::run(),
         [path] => (path, Profile::Fast),
         [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => (
             path,
@@ -287,7 +579,17 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
             return;
         }
         if !full {
-            r.evidence.clear();
+            // A test-scope TESTS relation keeps its scope marker, the only
+            // sign that its source is test code in a production file, and a
+            // recursive call keeps the mark that leaves it out of counts.
+            let marker = r.evidence.first().is_some_and(|e| match r.kind.as_str() {
+                "TESTS" => matches!(
+                    e.kind.as_str(),
+                    edges::rust_tests::TEST_SCOPE | edges::rust_tests::TEST_SUPPORT
+                ),
+                _ => edges::recursive(&r),
+            });
+            r.evidence.truncate(usize::from(marker));
         }
         r.record_type = "relation";
         r.provenance = match (r.kind.as_str(), r.resolution.as_str()) {
@@ -386,17 +688,33 @@ fn registrations(
 
 /// Resolve semantic edges preceding similarity in stream order. The caller handles history, edge
 /// deduplication, profile-specific wire projection and output errors.
-fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
+fn resolve_base_relations(inv: &mut Inventory, emit: impl FnMut(Relation)) {
+    resolve_with_sites(inv, emit, None)
+}
+
+fn resolve_with_sites(
+    inv: &mut Inventory,
+    mut emit: impl FnMut(Relation),
+    sites: Option<&edges::scip::Sink<'_>>,
+) {
     let full = inv.full;
     let mut bridges = edges::services::Bridges::default();
-    let mut rust_tests = full.then(|| edges::rust_tests::Scopes::new(inv));
+    // Every profile that resolves calls marks Rust test scopes: without them a
+    // test in an inline #[cfg(test)] module reads as a production caller.
+    let mut rust_tests = edges::rust_tests::Scopes::new(inv);
+    let mut dependencies = manifests::Links::new(inv);
+    let mut test_calls = if full {
+        edges::test_calls::Calls::new(inv)
+    } else {
+        edges::test_calls::Calls::default()
+    };
     let mut observe = |r: Relation| {
         if full {
-            bridges.observe(&r)
+            bridges.observe(&r);
+            test_calls.observe(&r);
         }
-        if let Some(tests) = rust_tests.as_mut() {
-            tests.observe(&r)
-        }
+        rust_tests.observe(&r);
+        dependencies.observe(&r);
         emit(r)
     };
     symbols::structural(inv, &mut observe);
@@ -435,8 +753,11 @@ fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
             .filter(|s| s.kind == "route")
             .map(|s| s.name.clone()),
     );
-    let failures = edges::resolve_masked(inv, &mut observe, &routes.masks, &routes.handled);
+    incremental::check_routes(inv, &routes.handled);
+    let mut failures =
+        edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);
+    syntax::java_scopes::mapper::resolve(inv, &mut observe, &mut failures);
     if !failures.is_empty() {
         inv.failures.extend(failures);
         inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
@@ -444,14 +765,21 @@ fn resolve_base_relations(inv: &mut Inventory, mut emit: impl FnMut(Relation)) {
     syntax::registrations::mounted(inv, &mut observe);
     if full {
         bridges.finish(inv, &mut emit);
+        syntax::desktop_bridge::resolve(inv, &mut emit);
     }
+    // After every pass that emits imports, before the passes that follow.
+    dependencies.finish(inv, &mut emit);
     // Ahead of the naming-convention TESTS pass: when both relate one pair,
     // the scope-evidenced relation is the one kept, so the test stays marked.
-    if let Some(tests) = rust_tests {
-        tests.finish(&mut emit);
-    }
+    rust_tests.finish(&mut emit);
     if full {
-        edges::signature::resolve(inv, &mut emit);
+        let failures = edges::signature::resolve_with_sites(inv, &mut emit, sites);
+        if !failures.is_empty() {
+            inv.failures.extend(failures);
+            inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
+        }
+        // After the naming-convention pass, which keeps the pairs it relates.
+        test_calls.finish(&mut emit);
     }
     hcl::resolve(inv, &mut emit);
     yaml::resolve(inv, &mut emit);

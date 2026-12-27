@@ -1,0 +1,42 @@
+name: merge-conflict-script
+
+# The tests of the merge-conflict check script, on pull requests that change
+# it. They live apart from merge-conflict.yml so that a `pull_request` run of
+# these tests never adds a skipped copy of that workflow's check.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - "scripts/merge-conflict-check.py"
+      - "scripts/merge-conflict-check-test.py"
+      - "scripts/ready-conflicts-test.py"
+      - ".github/workflows/ready-conflicts.yml"
+      - "scripts/check-action-pins.py"
+      - ".github/workflows/merge-conflict.yml"
+      - ".github/workflows/semantic-diff.yml"
+      - ".github/workflows/merge-conflict-script.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-conflict-script-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  script-tests:
+    if: ${{ !github.event.pull_request.draft }}
+    name: Merge-conflict check script tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I scripts/merge-conflict-check-test.py
+      # The system interpreter carries PyYAML for both checks.
+      - run: /usr/bin/python3 -I scripts/ready-conflicts-test.py
+      - run: |
+          /usr/bin/python3 scripts/check-action-pins.py .github/workflows/merge-conflict.yml \
+            .github/workflows/merge-conflict-script.yml .github/workflows/ready-conflicts.yml \
+            .github/workflows/semantic-diff.yml

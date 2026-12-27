@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=33 relations=74 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=33 relations=80 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Calls.cs" C#
 file "EditorData.cs" C#
@@ -112,6 +112,12 @@ INHERITS C#:Tool.cs:class:Inspector -> C#:EditorData.cs:class:WeaponData name_on
 PARAM_TYPE C#:Calls.cs:method:Runner.ByParam -> C#:GameData.cs:class:WeaponData import_resolved 0.85 module/symbol
 RETURNS_TYPE C#:Calls.cs:method:Service.Get -> C#:GameData.cs:class:WeaponData import_resolved 0.85 module/symbol
 SIMILAR_TO C#:EditorData.cs:method:WeaponData.Damage -> C#:GameData.cs:method:WeaponData.Damage pattern 1 workspace/symbol
+USES_TYPE C#:Calls.cs:class:Runner -> C#:Calls.cs:class:Service import_resolved 0.85 module/symbol
 USES_TYPE C#:Calls.cs:method:Runner.ByParam -> C#:GameData.cs:class:WeaponData import_resolved 0.85 module/symbol
 USES_TYPE C#:Calls.cs:method:Service.Get -> C#:GameData.cs:class:WeaponData import_resolved 0.85 module/symbol
-records sha256 6fb0bc4000f365ad4c61528415c9aa0d903d9c175c5987d1358f0d6a273612e8
+USES_TYPE C#:Sword.cs:class:Sword -> C#:GameData.cs:class:Loot import_resolved 0.85 module/symbol
+USES_TYPE C#:Sword.cs:class:Sword -> C#:GameData.cs:enum:Rarity import_resolved 0.85 module/symbol
+USES_TYPE C#:Sword.cs:class:Sword -> C#:GameData.cs:struct:Vec import_resolved 0.85 module/symbol
+USES_TYPE C#:Tool.cs:class:Inspector -> C#:GameData.cs:class:Box import_resolved 0.85 module/symbol
+USES_TYPE C#:Tool.cs:class:Inspector -> C#:GameData.cs:enum:Rarity import_resolved 0.85 module/symbol
+records sha256 ff266822aa503e21bf15669773b704dfefcc63b5efb94a531fd83769c4cdd62d

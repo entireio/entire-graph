@@ -1,0 +1,3 @@
+Elixir import scopes and migration DSL calls exclude unrelated local helpers
+- Elixir:lib/other.ex:method:Other.go -> Elixir:lib/helpers.ex:method:Helpers.fmt
+- Elixir:priv/migrations/20240101_create_users.exs:method:MyApp.Repo.Migrations.CreateUsers.change -> Elixir:lib/core_components.ex:method:CoreComponents.table

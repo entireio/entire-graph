@@ -47,7 +47,7 @@ func TestStatuslineCacheRefusesRedirectingFamily(t *testing.T) {
 			saveStatuslineJSON(cache, "written.json", statuslineFigures{Lookups: 1})
 			transcript := writeGrossCommandTranscript(t, "", "entire graph query --repo .", "1. a.go:1 A",
 				grossRecord(t, "user", "", []any{map[string]any{"type": "text", "text": strings.Repeat("f", 1<<20)}}))
-			if _, ok := statuslineFiguresFor(transcript, t.TempDir(), "tree", cache, "test"); !ok {
+			if _, ok := statuslineFiguresFor(t.Context(), transcript, t.TempDir(), "tree", cache, "test"); !ok {
 				t.Fatal("cache refusal prevented rendering figures")
 			}
 			sweepStatuslineCache(cache, time.Now())

@@ -28,6 +28,9 @@ func TestVerilogEngineRouting(t *testing.T) {
 				var want []string
 				if rust {
 					want = []string{"CALLS", "CONSTRUCTS", "CONTAINS", "DEFINES", "EXTENDS", "IMPORTS"}
+					if lang == "SystemVerilog" {
+						want = append(want, "USES_TYPE")
+					}
 				}
 				if got := caps.RelationSupportByLanguage[lang]; !slices.Equal(got, want) {
 					t.Errorf("%s relations = %v, want %v", lang, got, want)
@@ -138,7 +141,31 @@ func TestRustVerilogBodyOverlay(t *testing.T) {
 	}
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	write(t, repo, "chip.v", "module chip; function integer size; size = 1; endfunction endmodule\n")
-	write(t, repo, "board.sv", "module board; chip u_chip(); endmodule\n")
+	write(t, repo, "board.sv", `interface bus; endinterface
+package types; typedef logic [7:0] bus; endpackage
+module packet import types::bus; (input bus value); endmodule
+module board((* keep = "true" *) bus link); chip u_chip(); endmodule
+module aliases(.External(link)); bus link; endmodule
+module hidden(.Data(word)); import types::bus; bus word; endmodule
+module wildcard import types::*; (bus value); endmodule
+package classes; class bus; endclass endpackage
+module class_port import classes::*; (bus value); endmodule
+module parameter_port #(parameter type T = int, bus = bit)(bus value); endmodule
+module delayed(.External(link)); task setup; endtask : setup (* keep *) bus link; endmodule
+module resumed(.External(link), direct);
+  initial begin : setup
+    typedef logic bus;
+    bus link;
+  end : setup
+  bus direct;
+  module Child; endmodule : Child
+  bus link;
+endmodule
+module checked;
+  function bit valid(); return 1; endfunction
+  property p; not valid(); endproperty
+endmodule
+`)
 	ancestorTestCommit(t, repo, "board")
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
 	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
@@ -149,5 +176,30 @@ func TestRustVerilogBodyOverlay(t *testing.T) {
 	snap, _ := overlayCompare(t, repo, cache, opts, 1)
 	if !hasRelationByLastSegment(snap.Relations, "CONSTRUCTS", "board", "chip") {
 		t.Fatal("missing instantiation from cached board")
+	}
+	if !hasRelationByLastSegment(snap.Relations, "CALLS", "checked", "checked.valid") {
+		t.Fatal("cached assertion lost its call to valid")
+	}
+	if !hasRelationByLastSegment(snap.Relations, "USES_TYPE", "board.link", "bus") {
+		t.Fatal("missing interface binding from cached port")
+	}
+	if hasRelationByLastSegment(snap.Relations, "USES_TYPE", "packet.value", "bus") {
+		t.Fatal("cached port bound an imported data type to an unrelated interface")
+	}
+	if !hasRelationByLastSegment(snap.Relations, "USES_TYPE", "aliases.External", "bus") {
+		t.Fatal("cached alias lost its interface binding")
+	}
+	if !hasRelationByLastSegment(snap.Relations, "USES_TYPE", "delayed.External", "bus") {
+		t.Fatal("cached alias after a labeled task lost its interface binding")
+	}
+	for _, port := range []string{"resumed.direct", "resumed.External"} {
+		if !hasRelationByLastSegment(snap.Relations, "USES_TYPE", port, "bus") {
+			t.Fatalf("cached port %s lost its binding after a block or nested module", port)
+		}
+	}
+	for _, port := range []string{"hidden.Data", "wildcard.value", "class_port.value", "parameter_port.value"} {
+		if hasRelationByLastSegment(snap.Relations, "USES_TYPE", port, "bus") {
+			t.Fatalf("cached port %s ignored a visible data type", port)
+		}
 	}
 }

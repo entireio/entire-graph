@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=34 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=12 relations=35 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "app/Sender.kt" Kotlin
 file "crypto/MessageCrypto.kt" Kotlin
@@ -47,6 +47,7 @@ PARAM_TYPE Kotlin:app/Sender.kt:method:Sender.constructor -> Kotlin:crypto/Messa
 PARAM_TYPE Kotlin:app/Sender.kt:method:Sender.sendParam -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.85 module/symbol
 READS_FIELD Kotlin:app/Sender.kt:method:Sender.sendThis -> Kotlin:app/Sender.kt:field:Sender.other type_inferred 0.9 file/symbol
 SIMILAR_TO Kotlin:crypto/MessageCrypto.kt:method:MessageCrypto.encrypt -> Kotlin:legacy/MessageCrypto.kt:method:MessageCrypto.encrypt pattern 1 workspace/symbol
+USES_TYPE Kotlin:app/Sender.kt:class:Sender -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.85 module/symbol
 USES_TYPE Kotlin:app/Sender.kt:method:Sender.constructor -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.85 module/symbol
 USES_TYPE Kotlin:app/Sender.kt:method:Sender.sendParam -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.85 module/symbol
-records sha256 2dafb57553b967db728141a02154a777827482ab095a319c6cbf8caa93954b58
+records sha256 b9a024393675cfbd3c76763fa8c60c906a94df6fc4f832e485c03ed94e526c92

@@ -90,9 +90,7 @@ func TestExactNameAnchorPrefersParserNameLine(t *testing.T) {
 	}
 }
 
-// Round 2's TestRev2ExactNameAnchorWrongPick only logs. The invariant, asserted: with no parser
-// name line, the text fallback anchors each shape on its real declaration, and the smallest block
-// prints that line.
+// Without a parser name line, anchor the smallest block on the real declaration.
 func TestExactNameFallbackAnchorsRealDeclaration(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -104,9 +102,11 @@ func TestExactNameFallbackAnchorsRealDeclaration(t *testing.T) {
 		{"py-decorator-trailing-comment", "app/net.py", "fetch", "@retry  # fetch() may raise\n@lru_cache()\ndef fetch(url):\n    return get(url)\n", 2},
 	}
 	for _, c := range cases {
-		n := strings.Count(c.snippet, "\n")
-		r := sem.SearchResult{Rank: 1, Score: 10, FilePath: c.file, StartLine: 10, EndLine: 10 + n - 1, FocusLine: 10,
-			SnippetStartLine: 10, SnippetEndLine: 10 + n - 1, SymbolStartLine: 10, SymbolEndLine: 10 + n - 1,
+		// The decorated declaration crosses from two to three digits.
+		const first = 99
+		last := first + strings.Count(c.snippet, "\n") - 1
+		r := sem.SearchResult{Rank: 1, Score: 10, FilePath: c.file, StartLine: first, EndLine: last, FocusLine: first,
+			SnippetStartLine: first, SnippetEndLine: last, SymbolStartLine: first, SymbolEndLine: last,
 			SymbolName: c.symbol, QualifiedName: c.symbol, Snippet: c.snippet}
 		anchor, ok := agentExactNameAnchor(r, c.symbol)
 		if !ok || anchor.named != c.want || anchor.parsed {
@@ -114,8 +114,9 @@ func TestExactNameFallbackAnchorsRealDeclaration(t *testing.T) {
 			continue
 		}
 		line := strings.Split(c.snippet, "\n")[c.want]
-		if block := string(agentExactNameBlock(anchor, 2, 0)); !strings.Contains(block, "\n"+line+"\n") {
-			t.Errorf("%s: smallest block does not print %q:\n%s", c.name, line, block)
+		want := c.file + ":" + strconv.Itoa(r.SnippetStartLine+c.want) + " *\n" + line + "\n"
+		if block := string(agentExactNameBlock(anchor, 2, 0)); block != want {
+			t.Errorf("%s: minimal declaration block = %q, want %q", c.name, block, want)
 		}
 	}
 }

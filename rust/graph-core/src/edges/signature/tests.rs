@@ -812,3 +812,31 @@ fn typescript_variable_annotations_name_the_outer_type() {
     let want: Vec<String> = ["f PARAM_TYPE T", "f USES_TYPE T"].map(String::from).into();
     assert_eq!(edges, want);
 }
+
+#[test]
+fn kotlin_parameter_list_skips_annotation_arguments() {
+    for (signature, want) in [
+        ("fun f(Fallback: Other)", "Fallback: Other"),
+        (
+            "@Throws(IOException::class) fun f(@Named(\"x\") Fallback: Other)",
+            "@Named(\"x\") Fallback: Other",
+        ),
+        (
+            "@field:Inject fun f(a: (Int) -> Unit, b: B)",
+            "a: (Int) -> Unit, b: B",
+        ),
+        ("@Broken(", ""),
+    ] {
+        assert_eq!(super::parameter_list(signature), want, "{signature}");
+    }
+    let names = |list| {
+        super::kotlin_parameters(list)
+            .into_iter()
+            .map(|(_, name, ty)| format!("{name}:{ty}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names("@Named(\"x\") Fallback: Other, vararg rest: Int, cb: (Int) -> Unit, last: Last"),
+        ["Fallback:Other", "rest:Int", "cb:", "last:Last"]
+    );
+}

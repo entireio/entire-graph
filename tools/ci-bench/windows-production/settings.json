@@ -12,7 +12,12 @@
       "argument": "./internal/corpus",
       "importPath": "github.com/entireio/entire-graph/internal/corpus",
       "binaryName": "corpus.test.exe",
-      "expectedTestMainDeclarations": []
+      "expectedTestMainDeclarations": [
+        {
+          "file": "offline_git_test.go",
+          "normalizedSourceSha256": "e8608faf40d213786b6677ab641a5b2249017eeed5d9f7dac75033949bb7087f"
+        }
+      ]
     },
     {
       "argument": "./internal/sem",
@@ -21,7 +26,7 @@
       "expectedTestMainDeclarations": [
         {
           "file": "provider_gitdir_unc_windows_test.go",
-          "normalizedSourceSha256": "cf905cf8cb6b96a67c68fc78718e2919cd4febcf681a3322e8629c296f6776f7"
+          "normalizedSourceSha256": "c9ef51608c5da3d3795044252f213d851fe99ccb528dcc8d6175a0d5826ac3ec"
         }
       ]
     },
@@ -32,7 +37,7 @@
       "expectedTestMainDeclarations": [
         {
           "file": "git_metadata_guard_windows_test.go",
-          "normalizedSourceSha256": "40a216486cd8465740ec22fb31b98241c943d5ddfd50097d95967dc388fb559a"
+          "normalizedSourceSha256": "b7c2e93338831a6cc96dc54fbc882922bf0c72bd637cafe79a55995a7bc0ed3e"
         }
       ]
     },
@@ -43,7 +48,7 @@
       "expectedTestMainDeclarations": [
         {
           "file": "console_windows_test.go",
-          "normalizedSourceSha256": "8c5849c3929fc245821a1cd79443f396b023c3c211d14435bcad0717b94ad156"
+          "normalizedSourceSha256": "46719c78ca7cc25d143f15e23b05aade7bce7f9a2bf7af53227d3103213abacd"
         }
       ]
     }

@@ -203,6 +203,12 @@ func CheckClaudeStatusLine(root string) error {
 // InstallClaudeStatusLineChanged merges statusLine into <root>/.claude/settings.local.json.
 // It never touches a foreign statusLine in that file.
 func InstallClaudeStatusLineChanged(root string) (path string, created, changed, foreign bool, err error) {
+	return installClaudeStatusLine(root, nil)
+}
+
+// installClaudeStatusLine is InstallClaudeStatusLineChanged; with a plan it records the write
+// instead of making it (PlanClaudeStatusLine).
+func installClaudeStatusLine(root string, plan *Plan) (path string, created, changed, foreign bool, err error) {
 	repo, err := os.OpenRoot(root)
 	if err != nil {
 		return "", false, false, false, fmt.Errorf("setup: %w", err)
@@ -215,6 +221,10 @@ func InstallClaudeStatusLineChanged(root string) (path string, created, changed,
 	path = filepath.Join(root, filepath.FromSlash(ClaudeLocalSettings))
 	if !changed {
 		return path, false, false, foreign, nil
+	}
+	if plan != nil {
+		planClaudeSettings(plan, state)
+		return path, state.file == nil, true, false, nil
 	}
 	if err := writeClaudeSettings(repo, state, rendered); err != nil {
 		return path, false, false, false, fmt.Errorf("setup: %s: %w", ClaudeLocalSettings, err)

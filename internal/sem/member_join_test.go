@@ -24,7 +24,9 @@ type memberJoinCase struct {
 	name string
 	path string
 	src  string
-	// wantMembers are qualified names that must be members of Edit.
+	// ownerPrefix includes the trailing dot when the types belong to a namespace.
+	ownerPrefix string
+	// wantMembers are names relative to ownerPrefix, including the owning type.
 	wantMembers []string
 	// wantMemberEdges are member names that must reach Edit through a CONTAINS
 	// edge even though their container_id points elsewhere (extension members).
@@ -173,8 +175,9 @@ class Fix
     }
 }
 `,
-			wantMembers:   []string{"Edit.deletion", "HasContent.content"},
-			wantTypeEdges: []string{"Edit INHERITS HasContent"},
+			ownerPrefix:   "Audit.",
+			wantMembers:   []string{"Edit.deletion", "HasContent.content", "Fix.edits"},
+			wantTypeEdges: []string{"Audit.Edit INHERITS Audit.HasContent"},
 		},
 		{
 			name: "ruby module mixin and singleton methods",
@@ -259,10 +262,13 @@ func TestMemberJoinAcrossLanguages(t *testing.T) {
 				if !ok {
 					continue
 				}
-				qualifiedByContainer[owner.Name] = append(qualifiedByContainer[owner.Name], symbol.QualifiedName)
+				qualifiedByContainer[owner.QualifiedName] = append(qualifiedByContainer[owner.QualifiedName], symbol.QualifiedName)
 			}
-			for _, want := range testCase.wantMembers {
-				owner, _, _ := strings.Cut(want, ".")
+			prefix := testCase.ownerPrefix
+			for _, member := range testCase.wantMembers {
+				owner, _, _ := strings.Cut(member, ".")
+				owner = prefix + owner
+				want := prefix + member
 				if !containsName(qualifiedByContainer[owner], want) {
 					t.Errorf("member %q is not joined to %q; %s has %v",
 						want, owner, owner, qualifiedByContainer[owner])
@@ -271,8 +277,8 @@ func TestMemberJoinAcrossLanguages(t *testing.T) {
 			// The member set of one type must never contain another type's
 			// members. `Fix.edits` shares the substring `edit` with `Edit`, which
 			// is exactly the mis-attribution a name-based join produces.
-			for _, member := range qualifiedByContainer["Edit"] {
-				if strings.HasPrefix(member, "Fix.") {
+			for _, member := range qualifiedByContainer[prefix+"Edit"] {
+				if strings.HasPrefix(member, prefix+"Fix.") {
 					t.Errorf("Edit claims Fix's member %q", member)
 				}
 			}
@@ -282,7 +288,7 @@ func TestMemberJoinAcrossLanguages(t *testing.T) {
 					continue
 				}
 				owner, ok := byID[relation.FromID]
-				if !ok || owner.Name != "Edit" {
+				if !ok || owner.QualifiedName != prefix+"Edit" {
 					continue
 				}
 				if member, ok := byID[relation.ToID]; ok {
@@ -308,12 +314,12 @@ func TestMemberJoinAcrossLanguages(t *testing.T) {
 				}
 				name := ""
 				if to, ok := byID[relation.ToID]; ok {
-					name = to.Name
+					name = to.QualifiedName
 				}
 				if name == "" {
 					continue
 				}
-				edges[from.Name+" "+relation.Type+" "+name] = true
+				edges[from.QualifiedName+" "+relation.Type+" "+name] = true
 			}
 			for _, want := range testCase.wantTypeEdges {
 				if !edges[want] {

@@ -257,6 +257,12 @@ pub(super) fn objc_methods(src: &[u8], entities: &mut Vec<Entity>) {
         .filter(|e| e.kind == "method")
         .map(|e| e.name.clone())
         .collect();
+    // A method the declaration walk already read keeps its name.
+    let read: HashSet<_> = entities
+        .iter()
+        .filter(|e| e.kind == "method")
+        .map(|e| e.start_line)
+        .collect();
     let mut offset = 0;
     let lines: Vec<_> = src
         .split_inclusive(|&b| b == b'\n')
@@ -277,7 +283,7 @@ pub(super) fn objc_methods(src: &[u8], entities: &mut Vec<Entity>) {
             owner.clear();
             continue;
         }
-        if !text.starts_with(b"- (") && !text.starts_with(b"+ (") {
+        if !text.starts_with(b"- (") && !text.starts_with(b"+ (") || read.contains(&(i + 1)) {
             continue;
         }
         let mut header = Vec::new();
@@ -298,7 +304,11 @@ pub(super) fn objc_methods(src: &[u8], entities: &mut Vec<Entity>) {
         let Some(selector) = SELECTOR.captures(&header) else {
             continue;
         };
-        let mut name = String::from_utf8_lossy(&selector[1]).into_owned();
+        // Name it by its full selector, as the declaration walk does, when
+        // the header parses on its own; otherwise by its first part.
+        let head = header.split(|&b| b == b'{').next().unwrap_or_default();
+        let mut name = super::objc::header_selector(head)
+            .unwrap_or_else(|| String::from_utf8_lossy(&selector[1]).into_owned());
         if !owner.is_empty() {
             name = format!("{owner}.{name}")
         }

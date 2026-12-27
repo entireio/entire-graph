@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=23 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=12 relations=24 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Color.java" Java
 file "Helper.java" Java
@@ -38,4 +38,5 @@ DEFINES file:JavaVersion.java -> Java:JavaVersion.java:method:JavaVersion.boot e
 DEFINES file:JavaVersion.java -> Java:JavaVersion.java:method:JavaVersion.ctl exact 1 file/symbol
 DEFINES file:JavaVersion.java -> Java:JavaVersion.java:method:JavaVersion.determine exact 1 file/symbol
 DEFINES file:JavaVersion.java -> Java:JavaVersion.java:method:JavaVersion.inst exact 1 file/symbol
-records sha256 fd64a68131b501bf6410428df502abbe9d6630d0d9b7638756fc98a768d46720
+USES_TYPE Java:JavaVersion.java:class:JavaVersion -> Java:Helper.java:class:Helper import_resolved 0.85 module/symbol
+records sha256 9779c88543a25eb7c2876df1f81c6626cbe851659bb57311b36e34e0f26074fa

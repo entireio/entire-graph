@@ -2,8 +2,9 @@
 
 This page is the reference for `entire graph setup`: what it writes, how
 reruns behave, how Claude inheritance is handled, how to verify that a coding
-agent loaded the guide, and how to recover from invalid instruction files. Run
-`entire graph setup --help` for the flags in your installed version.
+agent loaded the guide, and how to recover from invalid instruction files.
+For the named installer, see [Codex](#codex). Run `entire graph setup --help`
+to see the actions and flags supported by your installed version.
 
 See [the coordination contract](agent-coordination.md) for generation-time mode
 selection, read-only previews, legacy-guide migration, and configuration removal.
@@ -22,7 +23,7 @@ git work tree (dotfiles) and `setup` runs in a subfolder that is not a
 repository itself, `setup` refuses, names the folder, and writes nothing. Pass
 `--repo ~` to install there anyway.
 
-The command manages three repository paths, plus one per-user Claude Code
+Standard setup manages three repository paths, plus one per-user Claude Code
 settings file:
 
 - `.entire/agent-guide.md`: the complete operating guide for coding agents.
@@ -32,7 +33,10 @@ settings file:
   or another version's guide), the row says it overwrote edits.
 - `AGENTS.md`: the canonical cross-agent entry point. The command creates the
   file if absent, appends one managed block if no block exists, or replaces the
-  existing managed block while preserving other content.
+  existing managed block while preserving other content. Marker lines inside a
+  fenced (backtick or tilde) or indented Markdown code block are a sample of the
+  block, not the block: `setup` leaves them byte for byte and, if they are the
+  only markers, appends a real block after the file's content.
 - `CLAUDE.md`: a Claude Code entry point whose managed block is selected from
   the repository's existing instruction-file topology.
 
@@ -217,9 +221,9 @@ does not change the target Windows resolves.
 
 Each distinct file must contain either no shared Entire agent marker tokens or exactly
 one begin marker followed by one end marker. Legacy Graph and Brain marker pairs
-are independently validated and migrated. Marker tokens in examples, code
-fences, or comments still count because they make the replacement range
-ambiguous.
+are independently validated and migrated. The parser skips marker examples
+in closed fenced and indented code blocks. An unclosed fence can make the
+replacement range ambiguous and stop installation.
 
 If either path or marker layout fails preflight, the command stops before
 creating or changing `.entire/agent-guide.md`, `AGENTS.md`, or `CLAUDE.md`.
@@ -239,6 +243,30 @@ After preflight succeeds, a rerun:
 - preserves all content outside the managed block; and
 - produces byte-identical files when no inputs have changed.
 
+### Previewing and checking an installation
+
+For a [named Codex installation](#codex), check it with
+`entire graph setup install codex --repo . --dry-run`. A current installation
+reports `no changes`. The standard checks below also require Claude Code
+integration and can report a Codex-only installation as stale. Running the
+standard repair command transfers ownership to standard setup.
+
+`entire graph setup --repo . --dry-run` runs the same checks and decisions as
+a real run and lists every file and directory that run would create or change,
+including `.claude/settings.local.json` and the clone's `info/exclude`, then
+writes nothing. A repository `setup` refuses is refused with the same error.
+The dry run never asks about the status line; pass `--statusline` or
+`--no-statusline` to include that decision.
+
+`entire graph doctor --repo .` fails when the guide, `AGENTS.md` or `CLAUDE.md`
+is missing or stale (the dry run would change something), when the Claude Code
+hook is missing from the settings file Claude Code reads (in a linked worktree,
+the main checkout's), or when the hook command does not answer with this
+build's directive through PATH. A hook rewritten to name another program is
+never run, because the settings file can come from the repository: doctor
+reports it as unverified, or as a problem when that program is missing. It also fails when the Rust engine is missing
+or does not start, and warns when PATH holds more than one `entire`.
+
 ### Recovering from invalid instruction files
 
 The error names the file and the condition that blocked the run. To recover:
@@ -247,23 +275,32 @@ The error names the file and the condition that blocked the run. To recover:
 2. Replace any directory or other non-regular target with a regular file, or
    move it aside if the instruction file should be created.
 3. In each regular file, keep either zero tokens for each managed marker family or exactly
-   one complete begin/end pair in that order. Reword marker strings shown in
-   examples or comments.
+   one complete begin/end pair in that order, counting only markers outside
+   fenced and indented code blocks. Markers shown in such a code block are left
+   alone; reword marker strings shown in inline code, HTML comments or block quotes.
+   A code fence that is never closed runs to the end of the file, so `setup`
+   refuses a marker inside one, or a block it would have to append inside one,
+   until the fence is closed.
 4. Preserve user-owned text outside the intended managed block.
 5. Rerun `entire graph setup --repo .` and confirm that each independent
    instruction file contains one managed block.
 
 ## Removal
 
-There is no removal command. To keep Brain active, remove only `graph` from
-the activation metadata's `enabled` list and regenerate with Brain as described
-in the [coordination contract](agent-coordination.md#preview-and-lifecycle).
+For a [named Codex install](#codex), use `entire graph setup uninstall codex`.
+That completes removal for Codex. Leave other hosts' settings in place.
+
+Standard setup and older installs require manual removal. To keep Brain active,
+remove only `graph` from the activation metadata's `enabled` list and
+regenerate with Brain as described in the
+[coordination contract](agent-coordination.md#preview-and-lifecycle).
 To remove all activation, delete `.entire/agent-guide.md` and any legacy guide
 redirects. Remove the managed block, including its marker lines, from each
 independent `AGENTS.md` and `CLAUDE.md`. Delete directories and instruction files
 only if otherwise empty.
 
-In either case, check `.claude/settings.local.json` for Graph integrations.
+When removing the standard Graph integration, also check
+`.claude/settings.local.json`.
 Under `hooks.SubagentStart`, remove the command hook that runs
 `entire graph hook claude-subagent-start`, including its shell wrapper. Remove
 its matcher group if that leaves the group empty. Keep unrelated commands,
@@ -280,6 +317,50 @@ committed-tree queries. Drop it when uncommitted changes affect the answer.
 See the [operations cache guide](operations.md#working-tree-queries).
 
 ## Client notes
+
+### Codex
+
+Codex reads the root `AGENTS.md`. If you already ran standard setup, its
+managed block points Codex to the shared guide. For Codex alone, use the
+named installer.
+
+```sh
+entire graph setup detect
+entire graph setup install codex --repo . --dry-run
+entire graph setup install codex --repo .
+```
+
+`detect` checks for the `codex` executable on `PATH` without running it.
+You can explicitly install or remove instructions even on a machine without
+the executable. The installer inherits the repository's guidance mode and
+touches only `AGENTS.md` and `.entire/agent-guide.md`. Codex needs no hook
+or timeout. Start a fresh session to read the instructions.
+
+```sh
+entire graph setup uninstall codex --repo . --dry-run
+entire graph setup uninstall codex --repo .
+```
+
+The live managed block carries a versioned ownership comment when setup
+changes files. Keep that comment intact with the block. Uninstall restores
+the original bytes, including the original line endings and whether the
+last line ended in a newline. If you add text after the block, uninstall
+keeps a line break where needed to separate your instructions. It keeps a
+pre-existing pointer and an already active Graph guide.
+If installation added Graph to a generated Brain guide, uninstall restores
+the original guide. It removes a newly created file or directory only when
+no foreign content remains. A subsequent standard setup replaces the
+annotated block and takes over the shared instructions. Without a live
+ownership comment, named uninstall leaves the files alone. If another host
+owns the live block, installation and removal both stop without writing.
+
+Both actions refuse linked targets. Use standard setup to migrate legacy
+blocks. A named install needs a complete generated guide if one already
+exists. An activation comment alone is insufficient. LF and CRLF checkouts
+are supported. If the ownership comment, managed instructions or owned guide
+have changed, save your edits and restore the installed version before
+retrying removal. A dry run lists the paths the action would create, update
+or remove.
 
 ### Claude Code
 
@@ -303,11 +384,14 @@ and model, so verify the behavior rather than assuming it.
 Each layer has an observable check:
 
 1. **Installation.** `entire version` and `entire graph version` both succeed.
-2. **Files.** The three managed paths exist. Each independent instruction file
-   has exactly one ordered marker pair, and
+2. **Files.** For Codex alone, confirm `AGENTS.md` points to
+   `.entire/agent-guide.md` and that
+   `entire graph setup install codex --repo . --dry-run` reports `no changes`.
+   For standard setup, check all three paths. Each independent instruction
+   file has one live marker pair, and
    `diff <(entire graph agent-guide) .entire/agent-guide.md` is empty. If
    `CLAUDE.md` imports `AGENTS.md`, confirm its managed block contains the
-   inheritance notice rather than another direct guide import.
+   inheritance notice.
 3. **Instruction load.** Start a fresh agent session and give it a
    code-location task. The client-side signal depends on the client; behavior
    is checked in the next step.

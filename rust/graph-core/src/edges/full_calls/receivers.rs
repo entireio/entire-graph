@@ -1,14 +1,23 @@
 use super::*;
+use crate::syntax::namespaces::{self, PhpBinding, PhpValue, Variable, VariableKind};
+mod csharp;
+pub(in crate::edges) use csharp::CsharpFacts;
 mod declared;
+#[cfg(test)]
+mod js_property_tests;
+mod positions;
 pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
 mod idioms;
+pub(super) mod kotlin;
 mod swift;
+mod zig;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
 pub(super) use swift::swift_annotations;
 use variables::{Source, Variables};
+pub(in crate::edges) use zig::ZigSites;
 
 const UNIQUE_IMPL: &str =
     "interface-typed receiver call resolved to the unique TypeScript implementation";
@@ -229,7 +238,7 @@ fn is_static(method: &Symbol) -> bool {
 struct Site<'a> {
     receiver: &'a str,
     method: &'a str,
-    // Byte offset of the opening parenthesis or Objective-C message bracket.
+    // Byte offset of the opening parenthesis.
     arg_open: Option<usize>,
     resolved: bool,
 }
@@ -327,9 +336,26 @@ impl<'a> Calls<'a> {
     }
     fn receiver_types<'s>(
         &'s self,
+        csharp_access: bool,
         source: &File,
         from: &Symbol,
         name: &str,
+    ) -> (
+        type_imports::Choice<'a>,
+        impl Iterator<Item = &'a Symbol> + Clone + 's,
+    ) {
+        self.receiver_types_in(csharp_access, source, from, name, false)
+    }
+    // Like `receiver_types`. A Zig type is chosen by scope only for a call
+    // `T.m()` whose path is a `Member` (`zig_scoped`); any other Zig
+    // receiver is left to the general rules.
+    fn receiver_types_in<'s>(
+        &'s self,
+        csharp_access: bool,
+        source: &File,
+        from: &Symbol,
+        name: &str,
+        zig_scoped: bool,
     ) -> (
         type_imports::Choice<'a>,
         impl Iterator<Item = &'a Symbol> + Clone + 's,
@@ -341,6 +367,50 @@ impl<'a> Calls<'a> {
                 name,
             )))
             .filter(|s| is_type(s));
+        // A C# type the caller cannot access takes no part in the lookup.
+        let caller = (csharp_access && source.language == "C#")
+            .then(|| {
+                let scopes = self.lexical(&from.file_path)?;
+                self.csharp_caller(source, &scopes, from.source_start_byte)
+            })
+            .flatten()
+            .map(std::rc::Rc::new);
+        let candidates = candidates.filter(move |s| {
+            caller
+                .as_ref()
+                .is_none_or(|caller| self.csharp_type_accessible(s, caller))
+        });
+        if source.language == "Zig" && !zig_scoped {
+            return (type_imports::Choice::Unconstrained, candidates);
+        }
+        if source.language == "Python" && source.path == self.source.path {
+            let (root, attribute) = name
+                .split_once('.')
+                .map_or((name, None), |(m, ty)| (m, Some(ty)));
+            if let Some((spec, member)) = self
+                .bindings
+                .get(root)
+                .and_then(|b| b.python_member(root, attribute))
+            {
+                // Leave direct imports to the existing receiver paths.
+                // A re-export may name a class absent from the candidates.
+                if let Some((path, original)) =
+                    self.modules.python_origin(&source.path, spec, member)
+                {
+                    let mut classes = self.named(original).filter(|s| {
+                        s.kind == "class"
+                            && s.file_path == path
+                            && !s.local
+                            && s.container_id.is_empty()
+                    });
+                    let choice = match (classes.next(), classes.next()) {
+                        (Some(class), None) => type_imports::Choice::Bound(class),
+                        _ => type_imports::Choice::Blocked,
+                    };
+                    return (choice, candidates);
+                }
+            }
+        }
         let choice = self.type_imports.choose(
             source,
             Some(from),
@@ -378,13 +448,25 @@ impl<'a> Calls<'a> {
                 continue;
             }
             let name: String = cap[1].split_whitespace().collect();
-            let (choice, _) = self.receiver_types(self.source, from, &name);
+            let (choice, _) = self.receiver_types(false, self.source, from, &name);
             choice.emit_constructor(|to, confidence, reason, resolution| {
-                if !seen.insert(&to.id) {
+                let first = seen.insert(&to.id);
+                if !first && self.sites.is_none() {
                     return;
                 }
                 let mut edge = resolved_call(from, to, confidence, reason, "module", resolution);
                 edge.kind = "CONSTRUCTS".into();
+                if let Some(output) = self.sites {
+                    let terminal = name.rsplit('.').next().unwrap();
+                    output.token(
+                        &edge,
+                        terminal,
+                        offset + cap.get(1).unwrap().end() - terminal.len(),
+                    );
+                }
+                if !first {
+                    return;
+                }
                 if full {
                     let line = self.line_starts.partition_point(|&start| start <= site);
                     edge.evidence.push(Evidence::new(
@@ -407,6 +489,17 @@ impl<'a> Calls<'a> {
         name: &str,
         method: Option<&str>,
     ) -> Option<&'a Symbol> {
+        self.nearest_in(idx, from, name, method, false)
+    }
+    // Like `nearest`, with `zig_scoped` as in `receiver_types_in`.
+    fn nearest_in(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        name: &str,
+        method: Option<&str>,
+        zig_scoped: bool,
+    ) -> Option<&'a Symbol> {
         // A field's spelling belongs to its declaration, which can be in a
         // different file from the call. Never apply the caller's imports
         // or proximity ranking to that type.
@@ -415,7 +508,7 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(&from.file_path)?
         };
-        let (choice, candidates) = self.receiver_types(source, from, name);
+        let (choice, candidates) = self.receiver_types_in(true, source, from, name, zig_scoped);
         let owner = choice.or_else(|| {
             candidates.clone().min_by_key(|s| {
                 (
@@ -502,8 +595,138 @@ impl<'a> Calls<'a> {
                 "import_resolved",
             );
             self.call_site(&mut r, None, &format!("{}.{}", &c[1], &c[2]));
+            if let Some(output) = self.sites {
+                output.token(&r, &c[2], c.get(2).unwrap().start());
+            }
             emit(r);
         }
+    }
+
+    // A factory names a function at the write, but its result names a type
+    // at the declaration. Never resolve the latter with the caller's imports.
+    fn factory_return(&self, factory: &Symbol) -> Option<(&'a File, &'a str)> {
+        let file = self.modules.file(&factory.file_path)?;
+        let path = namespaces::sites(file)?.return_path(factory.source_start_byte)?;
+        Some((file, path))
+    }
+
+    // A bare function uses a function import. Only a namespace prefix
+    // can expand a type import, and an absolute path bypasses both.
+    fn php_factory(
+        &self,
+        section: &namespaces::Section,
+        at: usize,
+        name: &str,
+    ) -> Option<&'a Symbol> {
+        let name = type_imports::php_path(name)?;
+        let (first, tail) = name.split_once('\\').unwrap_or((&name, ""));
+        let kind = if tail.is_empty() { "function" } else { "type" };
+        let mut imports = section.imports.iter().filter(|i| i.binds(at, kind, first));
+        let path = if first.is_empty() {
+            name
+        } else if first.eq_ignore_ascii_case("namespace") && !tail.is_empty() {
+            format!("{}\\{tail}", section.name)
+        } else if let Some(import) = imports.next() {
+            if imports.next().is_some() {
+                return None;
+            }
+            format!("{}{}", import.name, &name[first.len()..])
+        } else if tail.is_empty() && !section.name.is_empty() {
+            return self.modules.php_bare_function(&section.name, &name);
+        } else {
+            format!("{}\\{name}", section.name)
+        };
+        self.modules.php_function(&format!("function {path}"))
+    }
+
+    fn php_binding_owner(
+        &self,
+        section: &namespaces::Section,
+        binding: &PhpBinding,
+    ) -> Option<(&'a Symbol, Source)> {
+        let return_path;
+        let (file, at, path, source) = match binding.value.as_ref()? {
+            PhpValue::Constructor(class) => {
+                (self.source, binding.at, class.as_str(), Source::Local)
+            }
+            PhpValue::Factory(name) => {
+                let factory = self.php_factory(section, binding.at, name)?;
+                let unit = self.modules.file(&factory.file_path)?;
+                let result = namespaces::sites(unit)?
+                    .php_returns
+                    .get(&factory.source_start_byte)?;
+                if let Some(after) = result.guarded_after {
+                    if unit.path != self.source.path || binding.at < after {
+                        return None;
+                    }
+                }
+                return_path = type_imports::php_path(&result.path)?;
+                (
+                    unit,
+                    factory.source_start_byte,
+                    return_path.as_str(),
+                    Source::Factory,
+                )
+            }
+        };
+        let type_imports::Choice::Bound(owner) = self.type_imports.php_type(file, at, path) else {
+            return None;
+        };
+        Some((owner, source))
+    }
+
+    fn cpp_binding_owner(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        binding: &Variable,
+        method: &str,
+    ) -> Option<(&'a Symbol, Source)> {
+        let path = binding.path.as_deref()?;
+        let call = matches!(binding.kind, VariableKind::Call);
+        let mut candidates = self
+            .named(hierarchy::last_segment(path))
+            .filter(|s| is_type(s) || call && s.kind == "function" && s.language == "C++");
+        let selected = type_imports::cpp::choose(
+            &self.type_imports.cpp,
+            self.source,
+            Some(from),
+            binding.span.start,
+            path,
+            candidates.clone(),
+        )
+        .or_else(|| {
+            if !call {
+                return self.receiver_owner(idx, from, path, Some(method));
+            }
+            let only = candidates.next()?;
+            candidates.next().is_none().then_some(only)
+        })?;
+        if is_type(selected) {
+            let source = if matches!(binding.kind, VariableKind::Parameter) {
+                Source::Parameter
+            } else {
+                Source::Local
+            };
+            return Some((selected, source));
+        }
+        let (unit, result) = self.factory_return(selected)?;
+        let mut types = self
+            .named(hierarchy::last_segment(result))
+            .filter(|s| is_type(s));
+        let owner = type_imports::cpp::choose(
+            &self.type_imports.cpp,
+            unit,
+            Some(selected),
+            selected.source_start_byte,
+            result,
+            types.clone(),
+        )
+        .or_else(|| {
+            let only = types.next()?;
+            types.next().is_none().then_some(only)
+        })?;
+        Some((owner, Source::Factory))
     }
 
     pub(in crate::edges) fn receivers(
@@ -515,7 +738,7 @@ impl<'a> Calls<'a> {
         emit: &mut dyn FnMut(Relation),
     ) {
         if is_type(from)
-            || (!matches!(from.language.as_str(), "Ruby" | "Kotlin" | "Objective-C")
+            || (!matches!(from.language.as_str(), "Ruby" | "Kotlin")
                 && !block.contains('.')
                 && !block.contains("->")
                 && !(matches!(from.language.as_str(), "Rust" | "PHP") && block.contains("::")))
@@ -556,8 +779,129 @@ impl<'a> Calls<'a> {
         if matches!(from.language.as_str(), "Kotlin" | "C#") {
             self.typed_members(idx, from, &stripped, &mut vars, emit);
         }
+        // After typed_members, which types trailing lambda parameters from
+        // their callback.
+        if from.language == "Kotlin" {
+            let names_type = |name: &str| self.named(name).any(is_type);
+            let call = |receiver: Option<&str>, name: &str| {
+                self.kotlin_call_type(idx, &from.file_path, &from.container_id, receiver, name)
+            };
+            // The bindings the syntax tree scopes over this body; without a
+            // tree only the signature's parameters and the class's
+            // properties shadow.
+            let facts = idx.kotlin_facts(self.source);
+            let bindings = facts
+                .as_deref()
+                .map(|f| kotlin::visible(f, offset, stripped.len()))
+                .unwrap_or_default();
+            let declared = |ty: &str, at: usize| self.kotlin_declared_type(idx, from, ty, at);
+            // A type spelled at a file byte, read through the type parameters
+            // visible there: a bound, unknown for an unbounded one, or the
+            // name itself.
+            let scoped = |ty: &str, at: usize| -> String {
+                match facts.as_deref().and_then(|f| {
+                    crate::syntax::kotlin_members::type_parameters_at(&f.members, at).remove(ty)
+                }) {
+                    Some(bound) => bound,
+                    None => ty.to_owned(),
+                }
+            };
+            // The class around the function, found by the tree.
+            let class = self.kotlin_facts(idx, from).and_then(|(f, at)| {
+                crate::syntax::kotlin_members::enclosing_class(&f.members, at).map(|c| c.range.0)
+            });
+            vars.shadows = kotlin::shadows(
+                from,
+                &stripped,
+                offset,
+                &bindings,
+                class,
+                &vars.methods,
+                &vars.properties,
+                names_type,
+                &call,
+                &declared,
+                &scoped,
+            );
+            // A type parameter named like a type is that parameter in its
+            // declaration's scope: read it as its bound, or as unknown.
+            let container = from.qualified_name.rsplit_once('.').and_then(|(owner, _)| {
+                self.named(owner.rsplit('.').next().unwrap())
+                    .find(|s| s.id == from.container_id)
+            });
+            // One scope for every type name a binding here is resolved by:
+            // the type parameters the syntax tree makes visible where the
+            // function is declared (its own, its class's, and each enclosing
+            // declaration's it sees). A property resolved its type where it
+            // is declared, so only the class-level part applies to the
+            // class's own properties.
+            let class: HashMap<String, String> = container
+                .and_then(|c| self.kotlin_class_type_parameters(idx, c))
+                .map(|all| all.into_iter().filter(|(n, _)| names_type(n)).collect())
+                .unwrap_or_default();
+            let function: HashMap<String, String> = self
+                .kotlin_scope_type_parameters(idx, from)
+                .map(|all| all.into_iter().filter(|(n, _)| names_type(n)).collect())
+                .unwrap_or_default();
+            // Without a tree nothing says which declaration binds a name: a
+            // binding that shadows is of unknown type, never a guess.
+            if facts.is_none() {
+                for s in vars.shadows.values_mut().flatten() {
+                    s.ty.clear();
+                }
+            }
+            if !function.is_empty() || !class.is_empty() {
+                let own = |name: &str| {
+                    idx.field_declaration(&from.container_id, name)
+                        .is_some_and(|f| f.container_id == from.container_id)
+                };
+                // The shadows were read where each binding is declared (see
+                // `kotlin::shadows`); the flat map still needs this scope.
+                let bindings = vars
+                    .methods
+                    .iter_mut()
+                    .map(|(name, (ty, source))| (name.as_str(), ty, *source));
+                for (name, ty, source) in bindings {
+                    // A property's or a factory's type was written where
+                    // it is declared, outside this function.
+                    let property = matches!(source, Source::Property);
+                    if matches!(source, Source::Factory) {
+                        continue;
+                    }
+                    let bound = (!property)
+                        .then(|| function.get(ty.as_str()))
+                        .flatten()
+                        .or_else(|| (!property || own(name)).then(|| class.get(ty.as_str()))?);
+                    if let Some(bound) = bound {
+                        ty.clone_from(bound);
+                    }
+                }
+            }
+            // A qualified type, as in `val Fallback = b.Other`, names its own
+            // declaration, never a same-named type nearer the caller.
+            for s in vars.shadows.values_mut().flatten() {
+                if s.ty.contains('.') && !s.ty.contains(':') {
+                    s.ty = self.kotlin_qualified_type(from, &s.ty);
+                }
+            }
+        }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
+        // The Zig calls whose receiver's type the syntax tree decides.
+        let zig_typed = if from.language == "Zig" {
+            self.zig_typed_calls(idx, from, block, offset, emit)
+        } else {
+            HashSet::new()
+        };
         let mut seen = HashSet::new();
+        let mut positions = self
+            .sites
+            .map(|output| positions::Positions::new(output, &stripped, block, offset, from));
+        let mut first = |key, c: &regex::Captures<'_>| {
+            if let Some(positions) = &mut positions {
+                positions.push(key, c);
+            }
+            seen.insert(key)
+        };
         let capture = |open: usize| {
             self.py
                 .as_ref()?
@@ -565,11 +909,77 @@ impl<'a> Calls<'a> {
                 .get(&(offset + open))
                 .map(String::as_str)
         };
+        // The C# file's lexical scopes, held here so a receiver chain can
+        // borrow from them; `lexical` parses the file once per source file.
+        let csharp_scopes = std::cell::OnceCell::new();
         let mut calls = Vec::new();
+        // The argument list of each Zig call `T.m()` whose path is a
+        // `Member`, the only receivers whose type Zig chooses by scope.
+        let mut zig_members = HashSet::new();
         let mut object_calls = Vec::new();
+        let mut property_calls = Vec::new();
+        // Kotlin sites whose receiver follows a dot, as in ui.Fallback.icon():
+        // a qualified name or member, never the local binding it spells.
+        let mut dotted = HashSet::new();
+        // Of those, sites after `this.`, which name a property of the class.
+        let mut this_dotted = HashSet::new();
+        // C# bare receivers named like a type nested in a `using static`
+        // target, by call site: the type the whole name lookup finds there.
+        let mut csharp_static_nested = HashMap::new();
+        let this_prefix = |start: usize| {
+            stripped[..start]
+                .trim_end()
+                .strip_suffix('.')
+                .and_then(|p| p.trim_end().strip_suffix("this"))
+                .is_some_and(|p| !p.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+        };
+        let property = |name: &str| {
+            vars.shadows
+                .get(name)?
+                .iter()
+                .find(|s| matches!(s.source, Source::Property))
+                .map(|s| (s.ty.as_str(), s.source))
+        };
+        let kotlin_dotted =
+            |start: usize| from.language == "Kotlin" && stripped[..start].trim_end().ends_with('.');
         let commonjs = |name: &str| js(&from.language) && self.commonjs_object(idx, name).is_some();
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
+        // A top-level PHP scan sees only one interval between imports.
+        // Its variables live across those intervals, within this section.
+        let php_section = (from.language == "PHP" && from.id.is_empty())
+            .then(|| crate::syntax::namespaces::sites(self.source))
+            .flatten()
+            .and_then(|sites| {
+                let at = from.source_start_byte;
+                let end = sites.php.partition_point(|s| s.span.start <= at);
+                sites.php[..end].last().filter(|s| s.span.contains(&at))
+            });
+        let php_bindings = |name: &str| {
+            let section = php_section?;
+            Some((section, section.bindings.get(name)?))
+        };
+        let cpp_sites = (from.language == "C++")
+            .then(|| crate::syntax::namespaces::sites(self.source))
+            .flatten();
+        let cpp_variable = |name: &str, open: usize| {
+            let sites = cpp_sites?;
+            let pos = offset + open;
+            let mut visible = sites
+                .variables
+                .get(name)?
+                .iter()
+                .rev()
+                .filter(|v| v.span.contains(&pos));
+            let inner = visible.next()?;
+            // A file can use qualified parameter types from a header
+            // without containing a namespace declaration of its own.
+            (sites.named
+                || !sites.using.is_empty()
+                || inner.path.as_ref().is_some_and(|path| path.contains('.'))
+                || visible.any(|v| v.path.as_ref().is_some_and(|path| path.contains('.'))))
+            .then_some(inner)
+        };
         let pattern = if javascript {
             js_receiver_calls()
         } else if from.language == "C++"
@@ -587,33 +997,56 @@ impl<'a> Calls<'a> {
         for c in pattern.captures_iter(&stripped) {
             let raw = c.get(1).unwrap();
             if javascript || from.language == "TypeScript" {
-                // The TS property scanner also sees the suffix in
-                // this.field.method(). Consult the owner of the same this.
-                let this = if raw.as_str() == "this" {
-                    Some(raw.start())
-                } else {
-                    stripped[..raw.start()]
-                        .trim_end()
-                        .strip_suffix('.')
-                        .and_then(|prefix| {
-                            prefix
-                                .strip_suffix('?')
-                                .unwrap_or(prefix)
-                                .trim_end()
-                                .strip_suffix("this")
-                        })
-                        .map(str::len)
-                };
-                if this.is_some_and(|pos| {
-                    self.js.get(from.file_path.as_str()).is_some_and(|scan| {
-                        scan.dynamic_this.contains(&(from.source_start_byte + pos))
-                    })
+                let scan = self.js.get(from.file_path.as_str());
+                if let Some(ty) = scan.and_then(|s| {
+                    s.property_types
+                        .at(offset + raw.start(), raw.as_str(), &idx.parent)
                 }) {
+                    use crate::syntax::js_scopes::PropertyType;
+                    let (Some(method), Some(call)) = (c.get(2), c.get(0)) else {
+                        continue;
+                    };
+                    let method = method.as_str();
+                    let ty = match ty {
+                        Some(PropertyType::Intersection { base, members }) => {
+                            if members.iter().any(|key| key == method) {
+                                continue;
+                            }
+                            base.as_str()
+                        }
+                        Some(PropertyType::Named(name)) => name.as_str(),
+                        Some(PropertyType::Factory(name)) => {
+                            let Some([ty]) = idx
+                                .returns
+                                .get(from.file_path.as_str())
+                                .and_then(|map| map.get(name.as_str()))
+                                .map(Vec::as_slice)
+                            else {
+                                continue;
+                            };
+                            ty.as_str()
+                        }
+                        None => continue,
+                    };
+                    property_calls.push((
+                        Site {
+                            receiver: raw.as_str(),
+                            method,
+                            arg_open: Some(call.end() - 1),
+                            resolved: false,
+                        },
+                        ty,
+                    ));
+                    continue;
+                }
+                if raw.as_str() == "this"
+                    && scan.is_some_and(|s| s.dynamic_this.contains(&(offset + raw.start())))
+                    || this_prefix(raw.start())
+                {
                     continue;
                 }
             }
-            // TypeScript also resolves this.field.method() through typed properties.
-            // Keep those local receivers while excluding import-name suffixes.
+
             if (javascript
                 || matches!(from.language.as_str(), "TypeScript" | "Vue" | "Python")
                     && self.bindings.contains_key(raw.as_str()))
@@ -647,16 +1080,69 @@ impl<'a> Calls<'a> {
                     }
                 }
             }
-            if from.language == "C#"
-                && stripped[..raw.start()]
-                    .trim_end()
-                    .ends_with(['.', '?', ')', ']'])
+            // What `csharp_static_nested` finds for a bare C# receiver.
+            let mut nested = None;
+            // A Zig call through a namespace path is the direct pass's: it
+            // binds only to what the path names.
+            let zig = (from.language == "Zig")
+                .then(|| c.get(2).and_then(|m| self.zig_call(offset + m.start())))
+                .flatten();
+            if matches!(
+                zig,
+                Some(
+                    zig_paths::Named::To(_) | zig_paths::Named::Outside | zig_paths::Named::Absent
+                )
+            ) || c
+                .get(2)
+                .is_some_and(|m| zig_typed.contains(&(offset + m.start())))
             {
                 continue;
             }
-            let receiver = self.qualified_receiver(&stripped, raw);
+            let receiver = if from.language == "C#" {
+                let before = stripped[..raw.start()].trim_end();
+                if before.ends_with('.') {
+                    // After a dot only a type path, as in `Outer.Inner.Ping()`,
+                    // is a receiver this pass can type. Its last segment is
+                    // a declared type; only then is the file's tree read.
+                    if self.csharp_types(raw.as_str()).next().is_none() {
+                        continue;
+                    }
+                    let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
+                    let at = offset + raw.start();
+                    match self.csharp_type_receiver(idx, from, scopes.as_deref(), at) {
+                        Some(path) => path,
+                        None => continue,
+                    }
+                } else if before.ends_with(['?', ')', ']']) {
+                    continue;
+                } else {
+                    // A nested type `using static` imports is hidden by any
+                    // value of its name, as an event is in `Foo.Invoke()`.
+                    // The tree is read only where such a directive applies.
+                    let at = offset + raw.start();
+                    if self
+                        .type_imports
+                        .csharp_static_types(&from.file_path, at)
+                        .next()
+                        .is_some()
+                    {
+                        let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
+                        nested =
+                            self.csharp_static_nested(from, scopes.as_deref(), raw.as_str(), at);
+                    }
+                    self.qualified_receiver(&stripped, raw)
+                }
+            } else {
+                self.qualified_receiver(&stripped, raw)
+            };
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;
+            if let Some(found) = nested {
+                csharp_static_nested.insert(open, found);
+            }
+            if matches!(zig, Some(zig_paths::Named::Member)) {
+                zig_members.insert(open);
+            }
             if python && self.python_object_name(idx, receiver) {
                 // Never use the merged module fallback for a name that
                 // denotes an object in another scope. Module calls are
@@ -676,13 +1162,17 @@ impl<'a> Calls<'a> {
                             arg_open: Some(open),
                             resolved: true,
                         };
-                        emit(site.call(
+                        let relation = site.call(
                             from,
                             to,
                             0.84,
                             "receiver call resolved through imported module path",
                             "import_resolved",
-                        ));
+                        );
+                        if let Some(output) = self.sites {
+                            output.token(&relation, method, offset + c.get(2).unwrap().start());
+                        }
+                        emit(relation);
                     }
                     continue;
                 }
@@ -694,7 +1184,7 @@ impl<'a> Calls<'a> {
             // just because the importing alias has that class's name.
             let required = commonjs(receiver);
             if required && self.commonjs_visible(receiver, offset + raw.start()) {
-                if seen.insert((receiver, method, None)) {
+                if first((receiver, method, None), &c) {
                     object_calls.push(Site {
                         receiver,
                         method,
@@ -712,10 +1202,23 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
+            if vars.shadows.contains_key(receiver) && kotlin_dotted(raw.start()) {
+                dotted.insert(open);
+                if this_prefix(raw.start()) {
+                    this_dotted.insert(open);
+                }
+            }
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
-                    || seen.insert((receiver, method, capture(open))))
+                    || php_bindings(receiver).is_some()
+                    || cpp_sites.is_some_and(|sites| {
+                        sites.variables.get(receiver).is_some_and(|v| v.len() > 1)
+                    })
+                    // Each such C# site keeps its own lookup: a local of
+                    // one call site does not hide the type at another.
+                    || csharp_static_nested.contains_key(&open)
+                    || first((receiver, method, capture(open)), &c))
             {
                 calls.push(Site {
                     receiver,
@@ -729,7 +1232,7 @@ impl<'a> Calls<'a> {
             for c in re!(r"\$(\w+)\s*\?->\s*(\w+)\s*\(").captures_iter(&stripped) {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method, None)) {
+                if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -745,7 +1248,7 @@ impl<'a> Calls<'a> {
             {
                 let receiver = self.qualified_receiver(&stripped, c.get(1).unwrap());
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method, None)) {
+                if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -756,39 +1259,27 @@ impl<'a> Calls<'a> {
             }
         }
         let mut setters = HashSet::new();
-        if matches!(from.language.as_str(), "Dart" | "Objective-C") {
-            let dart = from.language == "Dart";
-            let pattern = if dart {
-                re!(r"\b([A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_$]*)\s*=")
-            } else {
-                re!(r"\[\s*([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)")
-            };
+        // Objective-C message sends are bound from the syntax tree by
+        // objc_messages, which reads the full selector and receiver.
+        if from.language == "Dart" {
+            let pattern = re!(r"\b([A-Za-z_][A-Za-z0-9_$]*)\s*\.\s*([A-Za-z_][A-Za-z0-9_$]*)\s*=");
             for c in pattern.captures_iter(&stripped) {
                 let whole = c.get(0).unwrap();
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if dart {
-                    if stripped[whole.end()..].starts_with(['=', '>'])
-                        || stripped[..whole.start()]
-                            .trim_end_matches([' ', '\t'])
-                            .ends_with('.')
-                    {
-                        continue;
-                    }
-                    setters.insert((receiver, method));
-                } else if matches!(
-                    method,
-                    "alloc" | "class" | "copy" | "init" | "new" | "superclass"
-                ) {
+                if stripped[whole.end()..].starts_with(['=', '>'])
+                    || stripped[..whole.start()]
+                        .trim_end_matches([' ', '\t'])
+                        .ends_with('.')
+                {
                     continue;
                 }
-                if (!dart && vars.shadows.contains_key(receiver))
-                    || seen.insert((receiver, method, None))
-                {
+                setters.insert((receiver, method));
+                if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
-                        arg_open: (!dart).then_some(whole.start()),
+                        arg_open: None,
                         resolved: false,
                     });
                 }
@@ -800,7 +1291,27 @@ impl<'a> Calls<'a> {
             {
                 let receiver = c.get(1).unwrap().as_str();
                 let method = c.get(2).unwrap().as_str();
-                if seen.insert((receiver, method, None)) {
+                let whole = c.get(0).unwrap();
+                if vars.shadows.contains_key(receiver) {
+                    // The general scan already holds each plain `.m(` site
+                    // of a shadowing name, at its own position.
+                    let plain = !stripped[whole.start()..whole.end()].contains(['?', '!'])
+                        && whole.as_str().ends_with('(');
+                    if !plain {
+                        if kotlin_dotted(c.get(1).unwrap().start()) {
+                            dotted.insert(whole.end() - 1);
+                            if this_prefix(c.get(1).unwrap().start()) {
+                                this_dotted.insert(whole.end() - 1);
+                            }
+                        }
+                        calls.push(Site {
+                            receiver,
+                            method,
+                            arg_open: Some(whole.end() - 1),
+                            resolved: false,
+                        })
+                    }
+                } else if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -818,7 +1329,7 @@ impl<'a> Calls<'a> {
                 if after.starts_with('=') && !after.starts_with("==") {
                     continue;
                 }
-                if seen.insert((receiver, method, None)) {
+                if first((receiver, method, None), &c) {
                     calls.push(Site {
                         receiver,
                         method,
@@ -828,18 +1339,34 @@ impl<'a> Calls<'a> {
                 }
             }
         }
+        let send = |call: &Site<'_>, edge: Relation, emit: &mut dyn FnMut(Relation)| {
+            if let Some(positions) = &positions {
+                positions.record(self, call, &edge, true);
+            }
+            emit(edge);
+        };
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
             if commonjs(call.receiver)
-                || matches!(from.language.as_str(), "Java" | "C++")
+                || php_bindings(call.receiver).is_some()
+                || call
+                    .arg_open
+                    .and_then(|open| cpp_variable(call.receiver, open))
+                    .is_some()
+                || matches!(from.language.as_str(), "Java" | "C++" | "Kotlin")
                     && call
                         .arg_open
+                        .filter(|pos| !dotted.contains(pos))
                         .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
+                || call.arg_open.is_some_and(|pos| this_dotted.contains(&pos))
+                    && property(call.receiver).is_some()
             {
                 continue;
             }
-            let (choice, mut types) = self.receiver_types(self.source, from, call.receiver);
+            let member = call.arg_open.is_some_and(|pos| zig_members.contains(&pos));
+            let (choice, mut types) =
+                self.receiver_types_in(true, self.source, from, call.receiver, member);
             if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
                 // The typed pass below must choose the owner before looking up a method.
                 continue;
@@ -883,7 +1410,12 @@ impl<'a> Calls<'a> {
                 _ => None,
             });
             if let Some((to, score, reason, resolution)) = target {
-                emit(call.call(from, to, score, reason, resolution));
+                let edge = call.call(from, to, score, reason, resolution);
+                if let Some(positions) = &positions {
+                    // Only the first argument list was resolved for an overload.
+                    positions.record(self, call, &edge, resolution != "type_inferred");
+                }
+                emit(edge);
                 call.resolved = true;
             }
         }
@@ -923,7 +1455,13 @@ impl<'a> Calls<'a> {
                     properties.get(name).map(|t| (t.as_str(), Source::Property))
                 })
         };
-        for call in &mut calls {
+        // Property sites take only the typed path, never the qualified or
+        // import fallbacks for a bare receiver of the same spelling.
+        for (call, js_property) in calls
+            .iter_mut()
+            .map(|c| (c, None))
+            .chain(property_calls.iter_mut().map(|(c, ty)| (c, Some(*ty))))
+        {
             let name = call.receiver;
             let mut protocol = false;
             let base = matches!(
@@ -939,7 +1477,24 @@ impl<'a> Calls<'a> {
                     0.88,
                     "base call resolved to the declared parent type",
                 )
-            } else if matches!(name, "this" | "self") {
+            } else if let Some((section, bindings)) = php_bindings(name) {
+                let Some(open) = call.arg_open else { continue };
+                let Some(binding) = section.reaching_write(bindings, open) else {
+                    continue;
+                };
+                let Some((owner, source)) = self.php_binding_owner(section, binding) else {
+                    continue;
+                };
+                let (score, why) = source.receiver_call();
+                (&owner.id, score, why)
+            } else if let Some(binding) = call.arg_open.and_then(|open| cpp_variable(name, open)) {
+                let Some((owner, source)) = self.cpp_binding_owner(idx, from, binding, call.method)
+                else {
+                    continue;
+                };
+                let (score, why) = source.receiver_call();
+                (&owner.id, score, why)
+            } else if js_property.is_none() && matches!(name, "this" | "self") {
                 if from.container_id.is_empty() {
                     continue;
                 }
@@ -948,10 +1503,22 @@ impl<'a> Calls<'a> {
                     0.9,
                     "method call on this/self resolved to the enclosing type",
                 )
-            } else if let Some((ty, source)) = call
-                .arg_open
-                .and_then(|pos| vars.shadow_at(name, pos))
-                .or_else(|| variable(name, call.arg_open))
+            } else if let Some((ty, source)) =
+                js_property
+                    .map(|ty| (ty, Source::Property))
+                    .or_else(|| match call.arg_open {
+                        Some(pos) if this_dotted.contains(&pos) => property(name),
+                        // Only a property can be the member a dotted receiver names.
+                        Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
+                            .filter(|(_, source)| matches!(source, Source::Property)),
+                        open => open
+                            .and_then(|pos| {
+                                let own = from.language == "Rust"
+                                    && declared::pointer_method(call.method);
+                                vars.shadow_call(name, pos, own)
+                            })
+                            .or_else(|| variable(name, call.arg_open)),
+                    })
             {
                 let origin = if matches!(source, Source::Property)
                     && matches!(from.language.as_str(), "C#" | "Kotlin")
@@ -961,23 +1528,29 @@ impl<'a> Calls<'a> {
                 } else {
                     from
                 };
-                let Some(owner) = self.nearest(idx, origin, ty, Some(call.method)) else {
-                    continue;
-                };
+                let owner = self.receiver_owner(idx, origin, ty, Some(call.method));
+                let Some(owner) = owner else { continue };
                 protocol = owner.kind == "protocol";
-                let (score, why) = match source {
-                    Source::Parameter => {
-                        (0.83, "method call resolved via typed parameter receiver")
-                    }
-                    Source::Factory => (
-                        0.77,
-                        "method call resolved via assigned returned receiver type",
-                    ),
-                    Source::Property => (0.8, "method call resolved via typed property receiver"),
-                    Source::Local => (0.85, "method call resolved via inferred receiver type"),
-                };
+                let (score, why) = source.receiver_call();
                 (&owner.id, score, why)
-            } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
+            } else if let Some(ty) = self
+                .nearest_in(
+                    idx,
+                    from,
+                    name,
+                    Some(call.method),
+                    call.arg_open.is_some_and(|pos| zig_members.contains(&pos)),
+                )
+                .filter(|ty| {
+                    call.arg_open
+                        .and_then(|open| csharp_static_nested.get(&open))
+                        .is_none_or(|found| {
+                            found.as_deref().is_some_and(|path| {
+                                self.type_imports.type_path(&ty.id) == Some(path)
+                            })
+                        })
+                })
+            {
                 (
                     &ty.id,
                     0.82,
@@ -1047,7 +1620,7 @@ impl<'a> Calls<'a> {
                     .filter(|s| s.language == "Swift" && s.kind == "method" && !s.bodyless);
                 if let (Some(to), None) = (candidates.next(), candidates.next()) {
                     if to.id != from.id {
-                        emit(call.call(from,to,confidence.min(0.7),"protocol-typed receiver call resolved to the unique implementing method","name_only"));
+                        send(call, call.call(from,to,confidence.min(0.7),"protocol-typed receiver call resolved to the unique implementing method","name_only"), emit);
                         call.resolved = true;
                         continue;
                     }
@@ -1070,13 +1643,17 @@ impl<'a> Calls<'a> {
                 if resolved.is_none() && idx.interfaces.contains(container) {
                     let targets = idx.implementations(container, call.method, None);
                     for &to in targets.iter().filter(|to| to.id != from.id) {
-                        emit(call.call(
-                            from,
-                            to,
-                            confidence.min(0.7),
-                            INTERFACE_IMPL,
-                            "type_inferred",
-                        ));
+                        send(
+                            call,
+                            call.call(
+                                from,
+                                to,
+                                confidence.min(0.7),
+                                INTERFACE_IMPL,
+                                "type_inferred",
+                            ),
+                            emit,
+                        );
                     }
                     if !targets.is_empty() {
                         call.resolved = true;
@@ -1103,7 +1680,11 @@ impl<'a> Calls<'a> {
                 inherited_reason = format!("{reason} (inherited from a base type)");
                 reason = &inherited_reason;
             }
-            emit(call.call(from, method, confidence, reason, "type_inferred"));
+            send(
+                call,
+                call.call(from, method, confidence, reason, "type_inferred"),
+                emit,
+            );
             if matches!(
                 from.language.as_str(),
                 "Java" | "Kotlin" | "C#" | "Python" | "TypeScript"
@@ -1111,13 +1692,17 @@ impl<'a> Calls<'a> {
             {
                 for to in idx.implementations(container, call.method, Some(method)) {
                     if to.id != from.id {
-                        emit(call.call(
-                            from,
-                            to,
-                            confidence.min(0.7),
-                            INTERFACE_IMPL,
-                            "type_inferred",
-                        ));
+                        send(
+                            call,
+                            call.call(
+                                from,
+                                to,
+                                confidence.min(0.7),
+                                INTERFACE_IMPL,
+                                "type_inferred",
+                            ),
+                            emit,
+                        );
                     }
                 }
             }
@@ -1126,13 +1711,17 @@ impl<'a> Calls<'a> {
                     .implementation(container, call.method)
                     .filter(|s| s.id != method.id)
                 {
-                    emit(call.call(
-                        from,
-                        imp,
-                        confidence.min(0.72),
-                        UNIQUE_IMPL,
-                        "type_inferred",
-                    ))
+                    send(
+                        call,
+                        call.call(
+                            from,
+                            imp,
+                            confidence.min(0.72),
+                            UNIQUE_IMPL,
+                            "type_inferred",
+                        ),
+                        emit,
+                    )
                 }
             }
             call.resolved = true
@@ -1169,7 +1758,7 @@ impl<'a> Calls<'a> {
                 {
                     continue;
                 }
-                emit(call.call(from,method,0.64,"TypeScript receiver call matched unique same-file method on caller inheritance chain","name_only"));
+                send(call, call.call(from,method,0.64,"TypeScript receiver call matched unique same-file method on caller inheritance chain","name_only"), emit);
             }
         }
         // The Go scanner merges generic parenthesized calls with Perl's
@@ -1183,13 +1772,17 @@ impl<'a> Calls<'a> {
                     .filter(|s| matches!(s.kind.as_str(), "function" | "method"));
                 if let (Some(to), None) = (targets.next(), targets.next()) {
                     if to.id != from.id {
-                        emit(call.call(
-                            from,
-                            to,
-                            0.68,
-                            "Perl receiver call matched globally unique subroutine name",
-                            "name_only",
-                        ))
+                        send(
+                            call,
+                            call.call(
+                                from,
+                                to,
+                                0.68,
+                                "Perl receiver call matched globally unique subroutine name",
+                                "name_only",
+                            ),
+                            emit,
+                        )
                     }
                 }
             }
@@ -1202,7 +1795,7 @@ impl<'a> Calls<'a> {
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
-        self.chains(idx, from, &stripped, emit);
+        self.chains(idx, from, &stripped, offset, &vars, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
         let imports_enabled = from.language != "Python"
@@ -1234,13 +1827,17 @@ impl<'a> Calls<'a> {
                 .and_then(|m| m.get(call.method))
             {
                 if to.id != from.id {
-                    emit(call.call(
-                        from,
-                        to,
-                        0.84,
-                        "receiver call resolved through imported module path",
-                        "import_resolved",
-                    ));
+                    send(
+                        call,
+                        call.call(
+                            from,
+                            to,
+                            0.84,
+                            "receiver call resolved through imported module path",
+                            "import_resolved",
+                        ),
+                        emit,
+                    );
                 }
                 continue;
             }
@@ -1273,7 +1870,9 @@ impl<'a> Calls<'a> {
             }
             if from.language == "TypeScript" && binding.external_package() {
                 for module in &binding.raw {
-                    external(from, module, call.method, &call.detail(), emit);
+                    external(from, module, call.method, &call.detail(), &mut |edge| {
+                        send(call, edge, emit)
+                    });
                 }
                 continue;
             }
@@ -1322,25 +1921,60 @@ impl<'a> Calls<'a> {
                         "import_resolved",
                     );
                     r.relation_scope = "module".into();
-                    emit(r)
+                    send(call, r, emit)
                 }
             }
-            if !found && count == 1 {
-                emit(call.call(
-                    from,
-                    single.unwrap(),
-                    0.84,
-                    "receiver call resolved through imported module path",
-                    "import_resolved",
-                ));
+            let unique = single.filter(|to| count == 1 && importable(&from.language, &to.language));
+            if let (false, Some(to)) = (found, unique) {
+                send(
+                    call,
+                    call.call(
+                        from,
+                        to,
+                        0.84,
+                        "receiver call resolved through imported module path",
+                        "import_resolved",
+                    ),
+                    emit,
+                );
             } else if !found {
                 for module in &binding.raw {
-                    external(from, module, call.method, &call.detail(), emit)
+                    let class;
+                    let (module, method) = if python
+                        && self.modules.resolve(&from.file_path, module).is_some()
+                    {
+                        if binding.module {
+                            let Some(target) =
+                                self.modules
+                                    .python_external(&from.file_path, module, call.method)
+                            else {
+                                continue;
+                            };
+                            target
+                        } else {
+                            let Some((spec, member)) = binding.python_member(call.receiver, None)
+                            else {
+                                continue;
+                            };
+                            let Some((upstream, original)) =
+                                self.modules.python_external(&from.file_path, spec, member)
+                            else {
+                                continue;
+                            };
+                            class = format!("{upstream}.{original}");
+                            (class.as_str(), call.method)
+                        }
+                    } else {
+                        (module.as_str(), call.method)
+                    };
+                    external(from, module, method, &call.detail(), &mut |edge| {
+                        send(call, edge, emit)
+                    })
                 }
             }
         }
         if matches!(from.kind.as_str(), "function" | "method") {
-            self.accesses(idx, from, &stripped, &vars, emit)
+            self.accesses(idx, from, &stripped, offset, &vars, emit)
         }
     }
 
@@ -1387,6 +2021,7 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
+        offset: usize,
         vars: &Variables,
         emit: &mut dyn FnMut(Relation),
     ) {
@@ -1397,10 +2032,19 @@ impl<'a> Calls<'a> {
             |ty| self.nearest(idx, from, ty, None),
             |container, name| idx.fields.get(container).and_then(|m| m.get(name)).copied(),
             emit,
+            self.sites.map(|output| (output, offset)),
         );
     }
 
-    fn chains(&self, idx: &Index<'_>, from: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)) {
+    fn chains(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        vars: &Variables,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         if !block.contains(')') {
             return;
         }
@@ -1443,6 +2087,14 @@ impl<'a> Calls<'a> {
                 }
                 patterns
             });
+        // A Rust macro's or attribute's tokens start after a `!` or `#`:
+        // a chain before the first one is outside every token tree, and
+        // the unread guard below is not consulted for it.
+        let first_tree = if from.language == "Rust" {
+            block.find(['!', '#'])
+        } else {
+            None
+        };
         let mut seen = HashSet::new();
         for &(depth, ctor, new, ref pattern) in PATTERNS.iter() {
             if new && !block.contains("new") {
@@ -1455,10 +2107,37 @@ impl<'a> Calls<'a> {
                 {
                     continue;
                 }
+                // The syntax tree resolves a Rust call on a literal or an
+                // associated call's result whose type it decides, Known or
+                // Outside; a call it cannot decide, and the later hops of a
+                // longer chain, stay here. Tokens a macro does not evaluate
+                // hold no call.
+                if from.language == "Rust"
+                    && (depth == 0
+                        && c.get(2)
+                            .is_some_and(|m| self.rust_chain_at(idx, offset + m.start()))
+                        || [c.get(0), c.get(depth + 2)].into_iter().flatten().any(|m| {
+                            first_tree.is_some_and(|t| t < m.start())
+                                && self.rust_unread_at(offset + m.start())
+                        }))
+                {
+                    continue;
+                }
                 let receiver = self.qualified_receiver(block, c.get(1).unwrap());
                 if receiver == "new"
                     || receiver.is_empty()
                     || (!ctor && receiver.starts_with(char::is_uppercase))
+                {
+                    continue;
+                }
+                // A Kotlin value named like a type, such as a parameter of
+                // function type, is invoked here rather than constructed. A
+                // qualified constructor such as ui.Fallback() names the type.
+                let start = c.get(1).unwrap().start();
+                if ctor
+                    && from.language == "Kotlin"
+                    && !block[..start].trim_end().ends_with('.')
+                    && vars.shadow_at(receiver, start).is_some()
                 {
                     continue;
                 }
@@ -1559,8 +2238,10 @@ impl<'a> Index<'a> {
         nearest: impl Fn(&str) -> Option<&'a Symbol>,
         lookup: impl Fn(&str, &str) -> Option<&'b Symbol>,
         emit: &mut dyn FnMut(Relation),
+        sites: Option<(&scip::Sites<'_>, usize)>,
     ) {
         let mut seen = HashSet::new();
+        let python = (sites.is_some() && from.language == "Python").then(|| python::mask(block));
         for c in re!(r"(&?)\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:->|\.)\s*([A-Za-z_][A-Za-z0-9_]*)")
             .captures_iter(block)
         {
@@ -1603,7 +2284,11 @@ impl<'a> Index<'a> {
             } else {
                 "READS_FIELD"
             };
-            if field.id == from.id || !seen.insert((kind, &field.id)) {
+            if field.id == from.id {
+                continue;
+            }
+            let first = seen.insert((kind, &field.id));
+            if !first && sites.is_none() {
                 continue;
             }
             let mut r = resolved_call(
@@ -1615,6 +2300,20 @@ impl<'a> Index<'a> {
                 "type_inferred",
             );
             r.kind = kind.into();
+            if let Some((output, offset)) = sites {
+                let token = c.get(3).unwrap();
+                let start = offset + token.start();
+                if (from.source_start_byte..from.source_end_byte).contains(&start)
+                    && python
+                        .as_ref()
+                        .is_none_or(|mask| mask.get(token.range()) == Some(name))
+                {
+                    output.token(&r, name, start);
+                }
+            }
+            if !first {
+                continue;
+            }
             evidence(&mut r, from, "field_access", &format!("{receiver}.{name}"));
             emit(r);
         }
@@ -1640,3 +2339,5 @@ mod tests {
 mod declared_tests;
 #[cfg(test)]
 mod dispatch_tests;
+#[cfg(test)]
+mod kotlin_tests;

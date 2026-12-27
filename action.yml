@@ -1,0 +1,137 @@
+name: Entire Graph risk gate
+description: Fail a pull request whose change impact is above a threshold, and keep one risk summary comment up to date.
+author: Entire
+branding:
+  icon: git-pull-request
+  color: purple
+
+inputs:
+  fail-on:
+    description: "Fail when the overall risk is at or above this level: low, medium or high. Empty turns the level gate off."
+    required: false
+    default: high
+  max-dependents:
+    description: "Fail when an analyzed entity has more than this many graph dependents (production direct callers plus type consumers). Empty turns it off."
+    required: false
+    default: ""
+  max-entities:
+    description: Maximum changed entities to analyze. Entities beyond it are not judged, and the summary says so.
+    required: false
+    default: "20"
+  base:
+    description: Base revision. Defaults to the pull request's base commit.
+    required: false
+    default: ""
+  head:
+    description: Head revision. It must be the checked-out commit for graph evidence to be read.
+    required: false
+    default: HEAD
+  merge-base:
+    description: "Compare head with the merge base of base and head (needs history: actions/checkout with fetch-depth: 0). Leave false with the default merge checkout of a pull request."
+    required: false
+    default: "false"
+  repo:
+    description: Path of the checked-out repository.
+    required: false
+    default: "."
+  version:
+    description: "Entire Graph release tag to download, such as v0.7.0. Defaults to the tag this action was used at when that is a release tag; required when the action is pinned to a commit or a branch."
+    required: false
+    default: ""
+  binary:
+    description: Path of an entire-graph binary to use instead of downloading one (its standalone-graph companion must sit beside it).
+    required: false
+    default: ""
+  comment:
+    description: Create or update one pull-request comment with the summary.
+    required: false
+    default: "true"
+  comment-key:
+    description: Distinguishes the comments of several gates on one pull request.
+    required: false
+    default: default
+  comment-author:
+    description: Login whose marked comment is updated in place. Comments by anyone else are never edited.
+    required: false
+    default: github-actions[bot]
+  pr-number:
+    description: Pull request to comment on. Defaults to the triggering pull request.
+    required: false
+    default: ${{ github.event.pull_request.number }}
+  github-token:
+    description: Token for the release download and the comment (needs pull-requests or issues write to comment).
+    required: false
+    default: ${{ github.token }}
+  api-url:
+    description: GitHub REST API URL.
+    required: false
+    default: ${{ github.api_url }}
+
+outputs:
+  exit-code:
+    description: "Exit status of entire graph risk: 0 passed, 5 above a threshold, anything else an error."
+    value: ${{ steps.risk.outputs.exit-code }}
+  result:
+    description: passed, failed or error.
+    value: ${{ steps.risk.outputs.result }}
+  summary-file:
+    description: Path of the Markdown summary.
+    value: ${{ steps.risk.outputs.summary-file }}
+  comment-id:
+    description: ID of the created or updated comment, when one was written.
+    value: ${{ steps.comment.outputs.comment-id }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Entire Graph
+      id: install
+      shell: bash
+      env:
+        INPUT_BINARY: ${{ inputs.binary }}
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        if [[ -n "$INPUT_BINARY" ]]; then
+          echo "binary=$INPUT_BINARY" >> "$GITHUB_OUTPUT"
+        else
+          bash "$GITHUB_ACTION_PATH/action/install.sh"
+        fi
+    - name: Run the risk gate
+      id: risk
+      shell: bash
+      env:
+        ENTIRE_GRAPH: ${{ steps.install.outputs.binary }}
+        INPUT_REPO: ${{ inputs.repo }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_HEAD: ${{ inputs.head }}
+        INPUT_MERGE_BASE: ${{ inputs.merge-base }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_MAX_DEPENDENTS: ${{ inputs.max-dependents }}
+        INPUT_MAX_ENTITIES: ${{ inputs.max-entities }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: bash "$GITHUB_ACTION_PATH/action/run.sh"
+    - name: Update the pull-request comment
+      id: comment
+      if: inputs.comment == 'true' && inputs.pr-number != '' && steps.risk.outputs.summary-file != ''
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_API_URL: ${{ inputs.api-url }}
+        INPUT_REPOSITORY: ${{ github.repository }}
+        INPUT_PR_NUMBER: ${{ inputs.pr-number }}
+        INPUT_COMMENT_KEY: ${{ inputs.comment-key }}
+        INPUT_COMMENT_AUTHOR: ${{ inputs.comment-author }}
+        SUMMARY_FILE: ${{ steps.risk.outputs.summary-file }}
+      run: python3 "$GITHUB_ACTION_PATH/action/comment.py" || echo "::warning::Entire Graph could not write the pull-request comment (a pull request from a fork gets a read-only token); the summary is in the job summary."
+    - name: Report the gate
+      shell: bash
+      env:
+        RISK_EXIT: ${{ steps.risk.outputs.exit-code }}
+      run: |
+        case "$RISK_EXIT" in
+          0) echo "Entire Graph risk gate passed." ;;
+          5) echo "::error::Entire Graph risk gate failed: the change is above a threshold (see the summary)."; exit 1 ;;
+          *) echo "::error::entire graph risk failed with exit status ${RISK_EXIT:-unknown}."; exit 1 ;;
+        esac

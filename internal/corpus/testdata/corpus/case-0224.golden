@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=16 relations=37 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=16 relations=39 partial_failures=0 completeness=ok
 languages C#=semantic
 file "a.cs" C#
 external external:import:System.Collections.Generic import "System.Collections.Generic"
@@ -54,6 +54,8 @@ READS_FIELD C#:a.cs:method:Svc.ViaParam -> C#:a.cs:field:AppDb.Users type_inferr
 READS_FIELD C#:a.cs:method:Svc.ViaThisField -> C#:a.cs:field:Svc._db type_inferred 0.9 file/symbol
 READS_FIELD C#:a.cs:method:Svc.ViaThis -> C#:a.cs:field:Svc.Count type_inferred 0.9 file/symbol
 RETURNS_TYPE C#:a.cs:method:Svc.ViaStatic -> C#:a.cs:class:Config import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:AppDb -> C#:a.cs:class:AppUser import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Svc -> C#:a.cs:class:AppDb import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Svc.ViaParam -> C#:a.cs:class:AppDb import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Svc.ViaStatic -> C#:a.cs:class:Config import_resolved 0.85 module/symbol
-records sha256 b92ce283bad16ed486bc92e6af162559585787b8c5cef614ac54f24ccab29757
+records sha256 1aaf658e9c81c7d5ca3b04bd767998237708e323a6bf1d02582af1049f0d7d02

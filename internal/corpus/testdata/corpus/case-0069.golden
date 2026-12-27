@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=14 relations=36 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=14 relations=39 partial_failures=0 completeness=ok
 languages C#=semantic
 file "a.cs" C#
 external external:import:System.Collections.Generic import "System.Collections.Generic"
@@ -47,9 +47,12 @@ PARAM_TYPE C#:a.cs:method:Holder.UseGeneric -> C#:a.cs:class:Widget import_resol
 PARAM_TYPE C#:a.cs:method:Holder.UsePlain -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
 RETURNS_TYPE C#:a.cs:method:Holder.RetGeneric -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
 RETURNS_TYPE C#:a.cs:method:Holder.Ret -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Holder.Local -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Holder.RetGeneric -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Holder.Ret -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Holder.UseDelegate -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Holder.UseGeneric -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Holder.UsePlain -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
-records sha256 21cddb3d4e42beac2d35c58d593cc5e81794c4aa490af01951a3353ac691c111
+records sha256 70f6adf1cfe35372a7782069c0a7f037ce8e88c158eed993cee49890c037470a

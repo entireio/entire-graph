@@ -1,0 +1,3 @@
+A TypeScript parameter shadows an unrelated class of the same name
+- TypeScript:shadow.ts:function:shadowed -> TypeScript:cache.ts:method:Cache.create
++ TypeScript:cache.ts:function:local -> TypeScript:cache.ts:method:Cache.create

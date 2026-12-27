@@ -43,6 +43,16 @@ func IsTestSupportRelation(relation RelationRecord) bool {
 	return relation.Type == "TESTS" && len(relation.Evidence) > 0 && relation.Evidence[0].Kind == TestSupportEvidenceKind
 }
 
+// isTestScopeMarker reports a TESTS relation whose first evidence item marks
+// its source as test code by scope, as the Rust engine emits it.
+func isTestScopeMarker(relation RelationRecord) bool {
+	if relation.Type != "TESTS" || len(relation.Evidence) == 0 {
+		return false
+	}
+	kind := relation.Evidence[0].Kind
+	return kind == TestScopeEvidenceKind || kind == TestSupportEvidenceKind
+}
+
 // IsConventionalTestPath identifies file endpoints omitted by --exclude-tests.
 // The JS/TS scan uses the same rule to classify specs and reject test targets.
 func IsConventionalTestPath(path string) bool {

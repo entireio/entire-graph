@@ -67,6 +67,92 @@ pub(super) fn likely_type(n: &str) -> bool {
             | "void"
     )
 }
+// The declared parameter list, names included: the first parenthesis of a
+// signature that does not hold an annotation's arguments, up to its match.
+pub(super) fn parameter_list(signature: &str) -> &str {
+    let bytes = signature.as_bytes();
+    let balanced = |open: usize| {
+        let mut depth = 0;
+        for (i, &c) in bytes.iter().enumerate().skip(open) {
+            match c {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'@' => {
+                i += 1;
+                while bytes
+                    .get(i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':'))
+                {
+                    i += 1;
+                }
+                if bytes.get(i) == Some(&b'(') {
+                    let Some(close) = balanced(i) else {
+                        return "";
+                    };
+                    i = close + 1;
+                }
+            }
+            b'(' => return balanced(i).map_or("", |close| &signature[i + 1..close]),
+            _ => i += 1,
+        }
+    }
+    ""
+}
+
+// Split at commas outside nested delimiters, with each part's offset. The
+// arrow of a function type closes nothing.
+pub(super) fn top_level_items(list: &str) -> Vec<(usize, &str)> {
+    let (mut depth, mut start, mut out) = (0i32, 0, Vec::new());
+    let mut prev = ' ';
+    for (i, c) in list.char_indices() {
+        match c {
+            '(' | '<' | '[' | '{' => depth += 1,
+            '>' if prev == '-' => {}
+            ')' | '>' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push((start, &list[start..i]));
+                start = i + 1;
+            }
+            _ => {}
+        }
+        prev = c;
+    }
+    out.push((start, &list[start..]));
+    out
+}
+
+// Each Kotlin parameter of a declared parameter list: the offset of its
+// name in the list, the name, and the leading name of its declared type.
+pub(super) fn kotlin_parameters(list: &str) -> Vec<(usize, &str, &str)> {
+    let declaration = re!(
+        r"^\s*(?:@[\w.:]+(?:\([^)]*\))?\s*)*(?:(?:vararg|noinline|crossinline|override|open|final|private|protected|internal|public|val|var)\s+)*([A-Za-z_]\w*)\s*:\s*([A-Za-z_][\w.]*)?"
+    );
+    top_level_items(list)
+        .into_iter()
+        .filter_map(|(at, item)| {
+            let c = declaration.captures(item)?;
+            let name = c.get(1).unwrap();
+            Some((
+                at + name.start(),
+                name.as_str(),
+                c.get(2).map_or("", |m| m.as_str()),
+            ))
+        })
+        .collect()
+}
 pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     if let Some(pair) = &s.signature_types {
         return (&pair.0, &pair.1);
@@ -97,13 +183,38 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     };
     (&rest[..end], result)
 }
+// A Kotlin parameter name is a value, even where it spells an object or
+// class. Blank it so only the declared types remain type references.
+fn kotlin_names_masked(list: &str) -> String {
+    let mut text = list.to_owned();
+    for (at, name, _) in kotlin_parameters(list) {
+        text.replace_range(at..at + name.len(), &" ".repeat(name.len()));
+    }
+    text
+}
+
+fn kotlin_parameter_names_masked(s: &Symbol) -> std::borrow::Cow<'_, str> {
+    let params = if s.language == "Kotlin" {
+        parameter_list(&s.signature)
+    } else {
+        ""
+    };
+    if params.is_empty() {
+        return s.signature.as_str().into();
+    }
+    let base = params.as_ptr() as usize - s.signature.as_ptr() as usize;
+    let mut text = s.signature.clone();
+    text.replace_range(base..base + params.len(), &kotlin_names_masked(params));
+    text.into()
+}
+
 pub(super) fn returns(from: &Symbol) -> Vec<String> {
     references(parts(from).1, true, false, from.language == "PHP")
         .into_iter()
         .map(str::to_owned)
         .collect()
 }
-fn subject(name: &str) -> Option<&str> {
+pub(crate) fn subject(name: &str) -> Option<&str> {
     name.strip_prefix("Test")
         .or_else(|| name.strip_prefix("test"))
         .filter(|rest| crate::unicode::capitalised(rest))
@@ -113,7 +224,7 @@ fn subject(name: &str) -> Option<&str> {
         .or_else(|| name.strip_suffix("Spec"))
         .filter(|s| !s.is_empty())
 }
-fn compatible(from: &Symbol, to: &Symbol) -> bool {
+pub(super) fn compatible(from: &Symbol, to: &Symbol) -> bool {
     let (a, b) = (from.language.as_str(), to.language.as_str());
     if a == b {
         return true;
@@ -225,7 +336,97 @@ fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str
         .collect()
 }
 
-fn select<'a>(
+// How a Zig signature spells `name` among the types its syntax tree names
+// for the declaration `s`, in the part of the signature `kind` reads: as a
+// bare name, as a member of a path the lookup knows (`found`), or where what
+// it names is unknown (`unknown`): a member of a path from a value (`T.Inner`
+// for a parameter `T`) or a call (`Gen(u8).Inner`), past a walk limit, or a
+// spelling the tree does not read as a type. A member of a path outside the
+// repository, such as `std.mem.Allocator`, or of a path that names nothing
+// in the workspace, gives nothing. `None` when the tree did not read the
+// signature.
+struct ZigTypes<'a> {
+    found: Vec<(&'a Symbol, &'static str)>,
+    bare: bool,
+    unknown: bool,
+}
+
+fn zig_types<'a>(
+    types: &type_imports::Index<'a>,
+    all: &ByName<'a>,
+    f: &'a File,
+    s: &Symbol,
+    name: &str,
+    kind: &str,
+) -> Option<ZigTypes<'a>> {
+    use crate::syntax::zig_paths::{Path, Root};
+    use zig_paths::Named;
+    let uses = types.zig_signature(s)?;
+    let paths = zig_paths::Paths::new(types, all);
+    let mut out = ZigTypes {
+        found: vec![],
+        bare: false,
+        unknown: false,
+    };
+    let mut spelled = false;
+    for u in uses.iter().filter(|u| match kind {
+        "PARAM_TYPE" => !u.returned,
+        "RETURNS_TYPE" => u.returned,
+        _ => true,
+    }) {
+        if matches!(&u.path.root, Root::Name(root) if root == name) {
+            spelled = true;
+            out.bare = true;
+        }
+        if u.path.root == Root::Unknown {
+            if u.path.members.iter().any(|m| m == name) {
+                spelled = true;
+                out.unknown = true;
+            }
+            continue;
+        }
+        for (k, member) in u.path.members.iter().enumerate() {
+            if member != name {
+                continue;
+            }
+            spelled = true;
+            let prefix = Path {
+                root: u.path.root.clone(),
+                members: u.path.members[..=k].to_vec(),
+                at: u.path.at,
+            };
+            match paths.named(f, &prefix) {
+                Named::To(to) if is_type(to) && to.id != s.id => {
+                    let res = if to.file_path == s.file_path {
+                        "exact"
+                    } else {
+                        "import_resolved"
+                    };
+                    out.found.push((to, res));
+                }
+                Named::Unknown => out.unknown = true,
+                _ => {}
+            }
+        }
+    }
+    out.unknown |= !spelled;
+    Some(out)
+}
+
+/// The languages that share a runtime and call each other's code by name
+/// alone; a test of one may test code of another.
+fn family(language: &str) -> &str {
+    match language {
+        "C" | "C++" | "Objective-C" | "Objective-C++" | "CUDA" => "C",
+        "Java" | "Kotlin" | "Scala" | "Groovy" | "Clojure" => "JVM",
+        "C#" | "F#" | "Visual Basic .NET" => ".NET",
+        "JavaScript" | "TypeScript" | "TSX" | "JSX" | "Vue" | "Svelte" | "Astro" => "JavaScript",
+        other => other,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn select<'a>(
     s: &Symbol,
     file: &File,
     modules: &modules::Modules<'a>,
@@ -235,6 +436,8 @@ fn select<'a>(
     annotation: Option<&crate::syntax::python_scopes::Annotation>,
     qualified: Option<&[&str]>,
     test: bool,
+    accept: fn(&Symbol) -> bool,
+    scoped: bool,
 ) -> Option<(&'a Symbol, &'static str)> {
     use crate::syntax::python_scopes::Annotation;
     let type_imports = &modules.type_imports;
@@ -263,15 +466,29 @@ fn select<'a>(
     };
     let mut candidates = choices.iter().copied().filter(|to| {
         if test {
-            subject(&to.name).is_none() && to.id != s.id
+            // A name links a test only to code of its own language family,
+            // to native C, C++ or CUDA code, which a harness of any language
+            // can exercise through an extension or a binary, or to code its
+            // file imports under that name.
+            subject(&to.name).is_none()
+                && to.id != s.id
+                && (family(&to.language) == family(&s.language)
+                    || matches!(to.language.as_str(), "C" | "C++" | "CUDA")
+                    || bindings
+                        .get(name)
+                        .is_some_and(|b| b.matches(&s.file_path, &to.file_path)))
         } else {
-            is_type(to) && compatible(s, to) && to.id != s.id
+            accept(to) && compatible(s, to) && to.id != s.id
         }
     });
     if !test {
         let spelling = qualified.map_or(name, |q| q[0]);
         let choice = if let Some(Annotation::Imported { module, member }) = annotation {
             type_imports.python_type(modules, file, s, module, member, candidates.clone())
+        } else if file.language == "Zig" && !scoped {
+            // A Zig spelling whose meaning is unknown, such as `T.Inner` for
+            // a parameter `T`: the general rules decide.
+            type_imports::Choice::Unconstrained
         } else {
             type_imports.choose(
                 file,
@@ -282,6 +499,17 @@ fn select<'a>(
             )
         };
         match choice {
+            type_imports::Choice::Bound(to)
+                if file.language == "C++"
+                    && to.file_path == file.path
+                    && to.qualified_name == name =>
+            {
+                return Some((to, "exact"))
+            }
+            // Zig binds a type by lexical scope within the file, never through an import.
+            type_imports::Choice::Bound(to) if file.language == "Zig" => {
+                return Some((to, "exact"))
+            }
             type_imports::Choice::Bound(to) => return Some((to, "import_resolved")),
             type_imports::Choice::Blocked => return None,
             type_imports::Choice::Unconstrained => {}
@@ -316,16 +544,23 @@ fn select<'a>(
 }
 // Type parameter scopes of one file, computed on first use. A missing
 // candidate set means any name may be bound.
-enum Generics<'a> {
+pub(super) enum Generics<'a> {
     Unknown,
     Absent,
     Candidates(Option<HashSet<&'a [u8]>>),
-    Parsed(Option<HashSet<&'a [u8]>>, Vec<generics::Scope>),
+    // The scopes, and for Kotlin the class and function declarations
+    // `kotlin_members::read` finds in the file's syntax tree, read on first
+    // need.
+    Parsed(
+        Option<HashSet<&'a [u8]>>,
+        Vec<generics::Scope>,
+        Option<Option<Vec<crate::syntax::kotlin_members::Member>>>,
+    ),
 }
 
 // A name the symbol's own declaration, or one enclosing it, binds as a type
 // parameter refers to that parameter, never to a repository type.
-fn type_parameter<'a>(
+pub(super) fn type_parameter<'a>(
     f: &'a File,
     s: &Symbol,
     text: &str,
@@ -336,6 +571,63 @@ fn type_parameter<'a>(
     if s.language != f.language {
         return false;
     }
+    let Some((scopes, kotlin)) = parsed_scopes(f, name, state) else {
+        return false;
+    };
+    // A Kotlin name is also a type parameter where a declaration whose
+    // syntax node contains the use binds it, as the tree reader reads it
+    // whatever the layout.
+    let kotlin = (f.language == "Kotlin")
+        .then(|| {
+            kotlin
+                .get_or_insert_with(|| {
+                    crate::syntax::kotlin_members::read(&f.path, &f.content).map(|f| f.members)
+                })
+                .as_deref()
+        })
+        .flatten();
+    let binds = |at: generics::At| {
+        generics::binds(scopes, at, name, assigned)
+            || matches!((kotlin, at), (Some(members), generics::At::Byte(b))
+                if crate::syntax::kotlin_members::type_parameters_at(members, b).contains_key(name))
+    };
+    // Each bare use of the name in `text` is a parameter only inside a scope
+    // that binds it: in `func (b Box[Box])` the receiver's base type, and in
+    // `const f: (x: T) => T = <T>(x: T) => x` the annotation, name the real
+    // type. Qualified uses are left to the caller.
+    if let Some(uses) = source_uses(f, s, text, name) {
+        if !uses.is_empty() {
+            return uses.into_iter().all(|b| binds(generics::At::Byte(b)));
+        }
+    }
+    binds(declared_at(f, s))
+}
+
+// Where `s` is declared: its name within its source range, else its row.
+fn declared_at(f: &File, s: &Symbol) -> generics::At {
+    let (start, end) = (s.source_start_byte, s.source_end_byte);
+    if start < end && end <= f.content.len() {
+        let short = s.name.as_bytes();
+        let offset = f.content[start..end]
+            .windows(short.len().max(1))
+            .position(|w| w == short);
+        generics::At::Byte(start + offset.unwrap_or(0))
+    } else {
+        generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
+    }
+}
+
+// The parsed type-parameter scopes of `f`, and its Kotlin member cache, when
+// `name` may be a type parameter there.
+#[allow(clippy::type_complexity)]
+fn parsed_scopes<'s, 'a>(
+    f: &'a File,
+    name: &str,
+    state: &'s mut Generics<'a>,
+) -> Option<(
+    &'s [generics::Scope],
+    &'s mut Option<Option<Vec<crate::syntax::kotlin_members::Member>>>,
+)> {
     if matches!(state, Generics::Unknown) {
         *state = match generics::supported(&f.language)
             .then(|| generics::candidates(&f.language, &f.content))
@@ -355,36 +647,26 @@ fn type_parameter<'a>(
             } else {
                 scan().unwrap_or_default()
             };
-            *state = Generics::Parsed(names.take(), scopes);
+            *state = Generics::Parsed(names.take(), scopes, None);
         }
-        Generics::Parsed(names, _) if candidate(names) => {}
-        _ => return false,
+        Generics::Parsed(names, _, _) if candidate(names) => {}
+        _ => return None,
     }
-    let Generics::Parsed(_, scopes) = state else {
-        return false;
-    };
-    // Each bare use of the name in `text` is a parameter only inside a scope
-    // that binds it: in `func (b Box[Box])` the receiver's base type, and in
-    // `const f: (x: T) => T = <T>(x: T) => x` the annotation, name the real
-    // type. Qualified uses are left to the caller.
-    if let Some(uses) = source_uses(f, s, text, name) {
-        if !uses.is_empty() {
-            return uses
-                .into_iter()
-                .all(|b| generics::binds(scopes, generics::At::Byte(b), name, assigned));
-        }
+    match state {
+        Generics::Parsed(_, scopes, kotlin) => Some((scopes, kotlin)),
+        _ => None,
     }
-    let (start, end) = (s.source_start_byte, s.source_end_byte);
-    let at = if start < end && end <= f.content.len() {
-        let short = s.name.as_bytes();
-        let offset = f.content[start..end]
-            .windows(short.len().max(1))
-            .position(|w| w == short);
-        generics::At::Byte(start + offset.unwrap_or(0))
-    } else {
-        generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
-    };
-    generics::binds(scopes, at, name, assigned)
+}
+
+// Whether `name` at byte `at` of `f` is a type parameter in scope there.
+pub(super) fn parameter_at<'a>(
+    f: &'a File,
+    at: usize,
+    name: &str,
+    state: &mut Generics<'a>,
+) -> bool {
+    parsed_scopes(f, name, state)
+        .is_some_and(|(scopes, _)| generics::binds(scopes, generics::At::Byte(at), name, true))
 }
 
 // The source bytes of the bare uses of `name` in `text`, a slice of the
@@ -484,7 +766,17 @@ fn ordered_files<T: Send>(
     });
 }
 
-pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+#[cfg(test)]
+pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Diagnostic> {
+    resolve_with_sites(inv, emit, None)
+}
+
+// Returns the files whose scope parse ran out of time.
+pub(crate) fn resolve_with_sites<'a>(
+    inv: &'a Inventory,
+    emit: &mut dyn FnMut(Relation),
+    site_sink: Option<&scip::Sink<'_>>,
+) -> Vec<Diagnostic> {
     let mut files: Vec<_> = inv
         .files
         .iter()
@@ -505,6 +797,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
+            if crate::incremental::reused(f) {
+                return Default::default();
+            }
             let text = String::from_utf8_lossy(&f.content);
             let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
             // Even one module-level import may be shadowed before a later
@@ -533,8 +828,16 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     for pass in 0..3 {
-        ordered_files(&mut scopes, inv.workers, emit, |i, scopes, emit| {
+        let resolve_file = |i: usize,
+                            scopes: &mut Generics<'a>,
+                            emit: &mut dyn FnMut(Relation),
+                            site_sink: Option<&scip::Sink<'_>>| {
             let f = files[i];
+            let mut pass_rows = crate::incremental::rows(f, pass + 1);
+            if crate::incremental::replay(f, &mut pass_rows, emit) {
+                return;
+            }
+            let emit = &mut |r| crate::incremental::capture(&mut pass_rows, emit, r);
             let (bindings, annotations) = &imports[i];
             // VB annotations require the .NET resolver's compiled namespaces.
             // Keep the independent TESTS convention pass.
@@ -552,9 +855,17 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 let apex = !test && s.language == "Apex";
                 // Nested types in different positions can share a leaf.
                 // Keep their spelling through each parameter and return pass.
-                let nested = !test
-                    && matches!(f.language.as_str(), "C#" | "Java" | "Swift")
-                    && (s.signature.contains('.') || s.signature.contains("::"));
+                let cpp = if !test && f.language == "C++" {
+                    crate::syntax::namespaces::sites(f)
+                        .and_then(|sites| sites.signatures.get(&s.source_start_byte))
+                        .filter(|types| types.iter().any(|(_, path)| path.contains('.')))
+                } else {
+                    None
+                };
+                let nested = cpp.is_some()
+                    || !test
+                        && matches!(f.language.as_str(), "C#" | "Java" | "Swift")
+                        && (s.signature.contains('.') || s.signature.contains("::"));
                 let imports = annotations.get(&s.id);
                 let dotted =
                     nested || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
@@ -633,6 +944,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             )
                         })
                     } else {
+                        None
+                    };
+                    let pick = |scoped| {
                         select(
                             s,
                             f,
@@ -643,35 +957,72 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             annotation,
                             qualified,
                             test,
+                            is_type,
+                            scoped,
                         )
                     };
-                    let Some((to, res)) = target else {
-                        return;
+                    let targets: Vec<_> = if apex {
+                        target.into_iter().collect()
+                    } else if f.language == "Zig" {
+                        // Each spelling of the name in a Zig signature, from
+                        // its syntax tree: a bare name by scope, a member of a
+                        // path by what the path names, and an unknown one, a
+                        // test name or a signature the tree did not read by
+                        // the general rules.
+                        let zig = (!test)
+                            .then(|| zig_types(&modules.type_imports, &all, f, s, name, kind))
+                            .flatten();
+                        match zig {
+                            Some(zig) => zig
+                                .found
+                                .into_iter()
+                                .chain(zig.bare.then(|| pick(true)).flatten())
+                                .chain(zig.unknown.then(|| pick(false)).flatten())
+                                .collect(),
+                            None => pick(false).into_iter().collect(),
+                        }
+                    } else {
+                        pick(true).into_iter().collect()
                     };
-                    // Both Item and B.Item can denote the same target.
-                    if (apex || dotted || php) && !seen.insert((kind, to.id.as_str())) {
-                        return;
+                    for (to, res) in targets {
+                        // Both Item and B.Item can denote the same target.
+                        if (apex || dotted || php || f.language == "Zig")
+                            && !seen.insert((kind, to.id.as_str()))
+                        {
+                            continue;
+                        }
+                        let confidence = if test {
+                            0.8
+                        } else if matches!(res, "exact" | "import_resolved") {
+                            0.85
+                        } else {
+                            0.75
+                        };
+                        let scope = if !test && res == "exact" {
+                            "file"
+                        } else {
+                            "module"
+                        };
+                        let mut r = resolved_call(s, to, confidence, reason, scope, res);
+                        r.kind = kind.into();
+                        if let Some(sink) = site_sink {
+                            scip::declared_type(f, s, to, &r, sink, |alias| match alias {
+                                _ if f.language != "Go" => {
+                                    spelling == to.name && qualified.is_none()
+                                }
+                                Some(module) => bindings
+                                    .get(module)
+                                    .is_some_and(|b| b.matches(&s.file_path, &to.file_path)),
+                                None => directory(&f.path) == directory(&to.file_path),
+                            });
+                        }
+                        r.evidence.push(Evidence::symbol(
+                            if test { "test_name" } else { "signature" },
+                            s,
+                            name,
+                        ));
+                        emit(r)
                     }
-                    let confidence = if test {
-                        0.8
-                    } else if matches!(res, "exact" | "import_resolved") {
-                        0.85
-                    } else {
-                        0.75
-                    };
-                    let scope = if !test && res == "exact" {
-                        "file"
-                    } else {
-                        "module"
-                    };
-                    let mut r = resolved_call(s, to, confidence, reason, scope, res);
-                    r.kind = kind.into();
-                    r.evidence.push(Evidence::symbol(
-                        if test { "test_name" } else { "signature" },
-                        s,
-                        name,
-                    ));
-                    emit(r)
                 };
                 if apex {
                     // Preserve dotted names inside nested generics. Parameter
@@ -700,16 +1051,59 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                     continue;
                 }
+                // Parsed C++ type paths can differ even for two arguments
+                // in the same signature. Do not resolve their individual
+                // segments a second time as bare type names.
+                let covered = |name: &str| {
+                    cpp.is_some_and(|types| {
+                        types
+                            .iter()
+                            .any(|(_, path)| path.split('.').any(|part| part == name))
+                    })
+                };
+                if let Some(types) = cpp {
+                    let (params, ret) = parts(s);
+                    for (param, path) in types {
+                        let (text, kind, reason) = if pass == 0 {
+                            (
+                                s.signature.as_str(),
+                                "USES_TYPE",
+                                "type referenced in signature",
+                            )
+                        } else if *param {
+                            (
+                                params,
+                                "PARAM_TYPE",
+                                "parameter type referenced in signature",
+                            )
+                        } else {
+                            (ret, "RETURNS_TYPE", "return type referenced in signature")
+                        };
+                        if let Some((owner, _)) = type_imports::cpp::alias_owner(f, path) {
+                            visit(text, &owner.qualified_name, kind, reason);
+                        }
+                        visit(text, path, kind, reason);
+                    }
+                }
                 match pass {
                     0 => {
-                        for n in references(&s.signature, false, dotted, php) {
-                            if n != s.name {
-                                visit(&s.signature, n, "USES_TYPE", "type referenced in signature")
+                        let text = kotlin_parameter_names_masked(s);
+                        for n in references(&text, false, dotted, php) {
+                            if n != s.name && !covered(n) {
+                                visit(&text, n, "USES_TYPE", "type referenced in signature")
                             }
                         }
                     }
                     1 => {
                         let (params, ret) = parts(s);
+                        // Without parsed types the list still holds the names.
+                        let masked;
+                        let params = if s.language == "Kotlin" && s.signature_types.is_none() {
+                            masked = kotlin_names_masked(params);
+                            masked.as_str()
+                        } else {
+                            params
+                        };
                         for (text, kind, reason) in [
                             (
                                 params,
@@ -719,7 +1113,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             (ret, "RETURNS_TYPE", "return type referenced in signature"),
                         ] {
                             for n in references(text, imports.is_none(), dotted, php) {
-                                visit(text, n, kind, reason);
+                                if !covered(n) {
+                                    visit(text, n, kind, reason);
+                                }
                             }
                         }
                     }
@@ -735,12 +1131,46 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                 }
             }
-        });
+        };
+        // Stream measured types directly to the writer, adjacent to the
+        // matching relation. Queuing site vectors would multiply the 4096
+        // site limit by the queue depth and worker count. Native resolution
+        // and the TESTS pass still use the ordered parallel queues.
+        if let Some(sink) = site_sink.filter(|_| pass != 2) {
+            for (i, state) in scopes.iter_mut().enumerate() {
+                resolve_file(i, state, emit, Some(sink));
+            }
+        } else {
+            ordered_files(&mut scopes, inv.workers, emit, |i, state, emit| {
+                resolve_file(i, state, emit, None)
+            });
+        }
     }
+    super::members::resolve(inv, &modules, &all, emit)
+}
+
+// Whether `name` is a type parameter in scope at the Kotlin declaration `s`,
+// read from the file's generic scopes, parsed once per file on first use.
+fn kotlin_type_parameter(
+    f: &File,
+    s: &Symbol,
+    name: &str,
+    scopes: &mut Option<Vec<generics::Scope>>,
+) -> bool {
+    let scopes = scopes.get_or_insert_with(|| {
+        let scan = || generics::scopes(&f.path, &f.language, &f.content);
+        if let Some(facts) = &f.facts {
+            crate::model::file_facts(&facts.scopes, scan).to_vec()
+        } else {
+            scan().unwrap_or_default()
+        }
+    });
+    generics::binds(scopes, declared_at(f, s), name, false)
 }
 
 // Extension members have a second container, the type they extend.
 pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Relation)) {
+    let mut scopes = None;
     for s in &f.symbols {
         if !matches!(s.kind.as_str(), "function" | "method" | "property") {
             continue;
@@ -769,6 +1199,14 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
         } else {
             continue;
         };
+        // `fun <T : Bound> T.f()`, or `fun T.f()` in `class Box<T>`, extends
+        // the type parameter, never a repository type of its name.
+        if f.language == "Kotlin"
+            && !c[1].contains('.')
+            && kotlin_type_parameter(f, s, name, &mut scopes)
+        {
+            continue;
+        }
         if target.id == s.id || target.id == s.container_id {
             continue;
         }

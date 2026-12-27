@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=8 relations=24 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=8 relations=25 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "a.swift" Swift
 symbol Swift:a.swift:struct:Rings 1-1 "struct Rings"
@@ -29,8 +29,9 @@ DEFINES file:a.swift -> Swift:a.swift:struct:Rings exact 1 file/symbol
 PARAM_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 PARAM_TYPE Swift:a.swift:function:probe -> Swift:a.swift:class:Box exact 0.85 file/symbol
 READS_FIELD Swift:a.swift:function:probe -> Swift:a.swift:field:Box.rings type_inferred 0.83 file/symbol
+USES_TYPE Swift:a.swift:class:Box -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:function:mint2 -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:function:mint -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:function:probe -> Swift:a.swift:class:Box exact 0.85 file/symbol
-records sha256 258fce4c2ed43d8e33f11da21632379a703b55555fb997fbe4926a6f62c4d3da
+records sha256 af072f5ecccb926d9ab57e55efb02ac547a35446a956468e5016bdf0a37dc374

@@ -1,0 +1,3 @@
+Kotlin nested builders retain the outer class that supplies set
++ Kotlin:Nested.kt:function:callerK -> Kotlin:Nested.kt:method:Builder.set#sig:9e45ba2e05e18cb8
++ Java:Nested.java:method:Caller.go -> Java:Nested.java:method:Builder.set#sig:a5bbb6f8d7e200f6

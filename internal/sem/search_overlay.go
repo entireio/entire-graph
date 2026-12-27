@@ -30,6 +30,10 @@ var errInvalidOverlay = errors.New("worktree inputs cannot reuse committed parse
 // capped evidence to reconstruct a producer. Replay all producers through
 // the normal ordered, spillable reducers instead.
 type bodyOverlay struct {
+	// The companion's verdict for each .m file of this run, and of the head
+	// tree the cached records were read from.
+	mVerdicts     map[string]mVerdict
+	headMVerdicts map[string]mVerdict
 	proof         *verifiedWorktree
 	engine        string
 	head          sourceContext
@@ -58,7 +62,7 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 	if err != nil {
 		return ProviderSnapshot{}, false
 	}
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, digest)
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), digest)
 	if err != nil {
 		return ProviderSnapshot{}, false
 	}
@@ -70,7 +74,7 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 	}
 	full := cache.Snapshot
 	h := full.Header
-	if h.IdentityRevision != IdentityRevision || len(full.Files) != h.Stats.Files || len(full.Symbols) != h.Stats.Symbols || partialFailuresTruncated(h.PartialFailures) {
+	if h.IdentityRevision != IdentityRevision() || len(full.Files) != h.Stats.Files || len(full.Symbols) != h.Stats.Symbols || partialFailuresTruncated(h.PartialFailures) {
 		return ProviderSnapshot{}, false
 	}
 	if h.RepoRoot != abs && cache.RepoScope != cacheCheckoutScope(abs, ctx) {
@@ -110,7 +114,7 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 		}
 		switch f.Code {
 		case "E_MINIFIED", "E_FILE_TOO_LARGE": // reclassified from bytes
-		case "E_PARSE_ERROR", "E_UNSUPPORTED_LANGUAGE":
+		case "E_PARSE_ERROR", "E_TEMPLATE", "E_UNSUPPORTED_LANGUAGE":
 			// A Vue script may lack a parser yet still have an inventory
 			// record. Reuse its diagnostic if phase one reuses the record.
 			o.failures[f.FilePath] = append(o.failures[f.FilePath], f)
@@ -213,6 +217,15 @@ func (o *bodyOverlay) reuse(r *providerFileResult, file FileRecord, content stri
 	cached, ok := o.files[r.path]
 	if !ok || cached.Blob != file.Blob || cached.ID != file.ID {
 		return false
+	}
+	// An unchanged .m file is read in the same language under the same
+	// verdict, whatever the tier and whatever the guard made of it; under
+	// another verdict, or without both, it is read again.
+	if isMPath(r.path) {
+		now, ok := o.mVerdicts[r.path]
+		if head, okHead := o.headMVerdicts[r.path]; !ok || !okHead || now != head {
+			return false
+		}
 	}
 	r.file, r.language, r.parsed, r.reused = &cached, cached.Language, true, true
 	r.symbols = slices.Clone(o.symbols[r.path])

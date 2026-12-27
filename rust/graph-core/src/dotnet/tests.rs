@@ -276,6 +276,21 @@ fn malformed_files_report_partial_failures() {
         .all(|f| f.code == "E_PARSE_ERROR" && !f.file_path.is_empty()));
 }
 
+// quick-xml reports an entity reference as its own event, apart from the text
+// around it. One outside the root is still text outside the root.
+#[test]
+fn markup_rejects_stray_entities_and_duplicate_attributes() {
+    let (inv, _) = scan(&[
+        ("trailing.xaml", "XAML", "<Panel/>&amp;"),
+        ("leading.xaml", "XAML", "&#65;<Panel/>"),
+        ("duplicate.xaml", "XAML", r#"<Panel Tag="a" Tag="b"/>"#),
+        ("ok.xaml", "XAML", r#"<Panel Tag="a &amp; b"/>"#),
+    ]);
+    let mut failed: Vec<_> = inv.failures.iter().map(|f| f.file_path.as_str()).collect();
+    failed.sort();
+    assert_eq!(failed, ["duplicate.xaml", "leading.xaml", "trailing.xaml"]);
+}
+
 #[test]
 fn xaml_selects_the_handler_in_the_nested_csharp_namespace() {
     let (inv, edges) = scan(&[

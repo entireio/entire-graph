@@ -105,10 +105,12 @@ func TestFixtureCommitIgnoresUserGitFiles(t *testing.T) {
 // checks fails at once. A lacks check names the line it expects a fix to
 // add, so a fix that spells that line differently (another kind, name or
 // signature suffix) leaves it holding: only shows checks are certain to
-// notice a fix, and 88 notes have none because the gap is a missing line.
+// notice a fix, and a note whose gap is a missing line has none.
 func TestGapNotesStillHold(t *testing.T) {
 	notes := 0
-	for _, name := range listFixtures(t) {
+	fixtures := listFixtures(t)
+	calls := readCallCases(t, fixtures)
+	for _, name := range fixtures {
 		base := filepath.Join("testdata", filepath.FromSlash(name))
 		note, err := os.ReadFile(base + ".gap")
 		if os.IsNotExist(err) {
@@ -131,6 +133,13 @@ func TestGapNotesStillHold(t *testing.T) {
 			}
 			checks++
 			kind, prefix, _ := strings.Cut(rest, " ")
+			if edge, isCall := strings.CutPrefix(prefix, "CALLS "); isCall {
+				if want, ok := calls[name].want[edge]; !ok || want != (kind == "lacks") {
+					t.Errorf("testdata/%s.gap: %q needs the corresponding desired call in testdata/%s.calls", name, line, name)
+				}
+				// A call to helper2 does not satisfy a check for helper.
+				prefix += " "
+			}
 			found := false
 			for _, golden := range lines {
 				if strings.HasPrefix(golden, prefix) {
@@ -187,7 +196,7 @@ func TestPlainPathMatchesGitPath(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !plainEligible(files) || (runtime.GOOS == "windows" && !allWindowsSafe(files)) {
+		if !corpus.PlainEligible(files) || (runtime.GOOS == "windows" && !allWindowsSafe(files)) {
 			continue
 		}
 		compared++
@@ -215,7 +224,7 @@ func TestPlainPathMatchesGitPath(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if plainEligible(files) {
+		if corpus.PlainEligible(files) {
 			t.Fatal("a fixture with an untracked dist/ directory was routed to the plain path")
 		}
 		if buildFixture(t, files, true) == buildFixture(t, files, false) {
@@ -224,7 +233,7 @@ func TestPlainPathMatchesGitPath(t *testing.T) {
 	})
 }
 
-// TestUntrackedSkippedDirsCoverTheProvider keeps untrackedSkippedDirs in step
+// TestUntrackedSkippedDirsCoverTheProvider keeps corpus.UntrackedSkippedDir in step
 // with the provider: every directory name its working-tree walk skips when
 // untracked must send a fixture to the Git path, or that fixture would be
 // replayed from a walk that differs from a commit.
@@ -260,8 +269,8 @@ func TestUntrackedSkippedDirsCoverTheProvider(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if !untrackedSkippedDirs[name] {
-						t.Errorf("provider skips untracked %q (%s) but untrackedSkippedDirs lacks it", name, fn.Name.Name)
+					if !corpus.UntrackedSkippedDir(name) {
+						t.Errorf("provider skips untracked %q (%s) but corpus.UntrackedSkippedDir lacks it", name, fn.Name.Name)
 					}
 				}
 			}
@@ -277,7 +286,7 @@ func TestUntrackedSkippedDirsCoverTheProvider(t *testing.T) {
 // from the plain-directory replay.
 func TestUpdateRecordsOnTheGitPath(t *testing.T) {
 	files := []corpus.File{{Path: "a.py", Data: []byte("x = 1\n")}}
-	if !plainEligible(files) {
+	if !corpus.PlainEligible(files) {
 		t.Fatal("control: a one-file fixture should be eligible for the plain path")
 	}
 	saved := *update

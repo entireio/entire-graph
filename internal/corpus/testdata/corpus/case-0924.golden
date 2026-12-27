@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=24 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=13 relations=25 partial_failures=0 completeness=ok
 languages XML=inventory-only
 file "api/pom.xml" XML
 file "core/pom.xml" XML
@@ -11,6 +11,7 @@ external external:config:xml/groupId config "xml/groupId"
 external external:config:xml/modules config "xml/modules"
 external external:config:xml/parent config "xml/parent"
 external external:config:xml/project config "xml/project"
+symbol XML:api/pom.xml:dependency:acme-core 4-4 "dependencies: ${project.groupId}:acme-core"
 symbol XML:api/pom.xml:element:project 1-1 "xml element project"
 symbol XML:api/pom.xml:element:parent 2-2 "xml element parent"
 symbol XML:api/pom.xml:element:artifactId 3-3 "xml element artifactId"
@@ -35,6 +36,7 @@ CONFIGURES XML:parent/pom.xml:element:dependency -> external:config:xml/dependen
 CONFIGURES XML:parent/pom.xml:element:groupId -> external:config:xml/groupId pattern 0.65 external/config
 CONFIGURES XML:parent/pom.xml:element:modules -> external:config:xml/modules pattern 0.65 external/config
 CONFIGURES XML:parent/pom.xml:element:project -> external:config:xml/project pattern 0.65 external/config
+DEFINES file:api/pom.xml -> XML:api/pom.xml:dependency:acme-core exact 1 file/symbol
 DEFINES file:api/pom.xml -> XML:api/pom.xml:element:artifactId exact 1 file/symbol
 DEFINES file:api/pom.xml -> XML:api/pom.xml:element:dependencies exact 1 file/symbol
 DEFINES file:api/pom.xml -> XML:api/pom.xml:element:parent exact 1 file/symbol
@@ -47,4 +49,4 @@ DEFINES file:parent/pom.xml -> XML:parent/pom.xml:element:dependencyManagement e
 DEFINES file:parent/pom.xml -> XML:parent/pom.xml:element:groupId exact 1 file/symbol
 DEFINES file:parent/pom.xml -> XML:parent/pom.xml:element:modules exact 1 file/symbol
 DEFINES file:parent/pom.xml -> XML:parent/pom.xml:element:project exact 1 file/symbol
-records sha256 576dc3fec7691f966a05d2e7e92dcf6f248a926533d196bf931808a5ecdeefe1
+records sha256 de067be315c3a44fa0d020720fab7dbd3ca58f3499220eb4bc70b14310904cc2

@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=16 relations=42 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=22 relations=59 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "src/Foo.php" PHP
 file "src/Status.php" PHP
@@ -6,62 +6,85 @@ file "src/Use1.php" PHP
 file "src/Use2.php" PHP
 file "src/Use3.php" PHP
 file "src/Use4.php" PHP
-symbol PHP:src/Foo.php:class:Foo 3-3 "class Foo"
-symbol PHP:src/Foo.php:variable:Foo.X 3-3 "X = 1" qualified "Foo.X" in PHP:src/Foo.php:class:Foo
-symbol PHP:src/Foo.php:method:Foo.make 3-3 "public static function make(): Foo" qualified "Foo.make" in PHP:src/Foo.php:class:Foo
-symbol PHP:src/Status.php:enum:Status 3-3 "enum Status"
-symbol PHP:src/Status.php:field:Status.A 3-3 "A" qualified "Status.A" in PHP:src/Status.php:enum:Status
-symbol PHP:src/Status.php:field:Status.B 3-3 "B" qualified "Status.B" in PHP:src/Status.php:enum:Status
-symbol PHP:src/Use1.php:class:Annot 4-4 "class Annot"
-symbol PHP:src/Use1.php:method:Annot.f 4-4 "public function f(Status $x): ?Status" qualified "Annot.f" in PHP:src/Use1.php:class:Annot
-symbol PHP:src/Use2.php:class:Ctor 4-4 "class Ctor"
-symbol PHP:src/Use2.php:method:Ctor.f 4-4 "public function f()" qualified "Ctor.f" in PHP:src/Use2.php:class:Ctor
-symbol PHP:src/Use3.php:class:Inst 4-4 "class Inst"
-symbol PHP:src/Use3.php:method:Inst.f 4-4 "public function f($x)" qualified "Inst.f" in PHP:src/Use3.php:class:Inst
-symbol PHP:src/Use4.php:class:Stat 5-5 "class Stat"
-symbol PHP:src/Use4.php:method:Stat.f 5-5 "public function f()" qualified "Stat.f" in PHP:src/Use4.php:class:Stat
-symbol PHP:src/Use4.php:method:Stat.g 5-5 "public function g()" qualified "Stat.g" in PHP:src/Use4.php:class:Stat
-symbol PHP:src/Use4.php:method:Stat.h 5-5 "public function h()" qualified "Stat.h" in PHP:src/Use4.php:class:Stat
-CALLS PHP:src/Use4.php:method:Stat.h -> PHP:src/Foo.php:method:Foo.make type_inferred 0.82 module/symbol
-CONSTRUCTS PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.86 module/symbol
-CONSTRUCTS PHP:src/Use2.php:method:Ctor.f -> PHP:src/Foo.php:class:Foo import_resolved 0.86 module/symbol
-CONTAINS PHP:src/Foo.php:class:Foo -> PHP:src/Foo.php:method:Foo.make exact 1 file/symbol
-CONTAINS PHP:src/Foo.php:class:Foo -> PHP:src/Foo.php:variable:Foo.X exact 1 file/symbol
-CONTAINS PHP:src/Status.php:enum:Status -> PHP:src/Status.php:field:Status.A exact 1 file/symbol
-CONTAINS PHP:src/Status.php:enum:Status -> PHP:src/Status.php:field:Status.B exact 1 file/symbol
-CONTAINS PHP:src/Use1.php:class:Annot -> PHP:src/Use1.php:method:Annot.f exact 1 file/symbol
-CONTAINS PHP:src/Use2.php:class:Ctor -> PHP:src/Use2.php:method:Ctor.f exact 1 file/symbol
-CONTAINS PHP:src/Use3.php:class:Inst -> PHP:src/Use3.php:method:Inst.f exact 1 file/symbol
-CONTAINS PHP:src/Use4.php:class:Stat -> PHP:src/Use4.php:method:Stat.f exact 1 file/symbol
-CONTAINS PHP:src/Use4.php:class:Stat -> PHP:src/Use4.php:method:Stat.g exact 1 file/symbol
-CONTAINS PHP:src/Use4.php:class:Stat -> PHP:src/Use4.php:method:Stat.h exact 1 file/symbol
-DEFINES file:src/Foo.php -> PHP:src/Foo.php:class:Foo exact 1 file/symbol
-DEFINES file:src/Foo.php -> PHP:src/Foo.php:method:Foo.make exact 1 file/symbol
-DEFINES file:src/Foo.php -> PHP:src/Foo.php:variable:Foo.X exact 1 file/symbol
-DEFINES file:src/Status.php -> PHP:src/Status.php:enum:Status exact 1 file/symbol
-DEFINES file:src/Status.php -> PHP:src/Status.php:field:Status.A exact 1 file/symbol
-DEFINES file:src/Status.php -> PHP:src/Status.php:field:Status.B exact 1 file/symbol
-DEFINES file:src/Use1.php -> PHP:src/Use1.php:class:Annot exact 1 file/symbol
-DEFINES file:src/Use1.php -> PHP:src/Use1.php:method:Annot.f exact 1 file/symbol
-DEFINES file:src/Use2.php -> PHP:src/Use2.php:class:Ctor exact 1 file/symbol
-DEFINES file:src/Use2.php -> PHP:src/Use2.php:method:Ctor.f exact 1 file/symbol
-DEFINES file:src/Use3.php -> PHP:src/Use3.php:class:Inst exact 1 file/symbol
-DEFINES file:src/Use3.php -> PHP:src/Use3.php:method:Inst.f exact 1 file/symbol
-DEFINES file:src/Use4.php -> PHP:src/Use4.php:class:Stat exact 1 file/symbol
-DEFINES file:src/Use4.php -> PHP:src/Use4.php:method:Stat.f exact 1 file/symbol
-DEFINES file:src/Use4.php -> PHP:src/Use4.php:method:Stat.g exact 1 file/symbol
-DEFINES file:src/Use4.php -> PHP:src/Use4.php:method:Stat.h exact 1 file/symbol
+symbol PHP:src/Foo.php:namespace:App 2-3 "namespace App"
+symbol PHP:src/Foo.php:class:App.Foo 3-3 "class Foo" qualified "App.Foo" in PHP:src/Foo.php:namespace:App
+symbol PHP:src/Foo.php:method:App.Foo.make 3-3 "public static function make(): Foo" qualified "App.Foo.make" in PHP:src/Foo.php:class:App.Foo
+symbol PHP:src/Foo.php:variable:App.Foo.X 3-3 "X = 1" qualified "App.Foo.X" in PHP:src/Foo.php:class:App.Foo
+symbol PHP:src/Status.php:namespace:App 2-3 "namespace App"
+symbol PHP:src/Status.php:enum:App.Status 3-3 "enum Status" qualified "App.Status" in PHP:src/Status.php:namespace:App
+symbol PHP:src/Status.php:field:App.Status.A 3-3 "A" qualified "App.Status.A" in PHP:src/Status.php:enum:App.Status
+symbol PHP:src/Status.php:field:App.Status.B 3-3 "B" qualified "App.Status.B" in PHP:src/Status.php:enum:App.Status
+symbol PHP:src/Use1.php:namespace:App.Svc 2-4 "namespace App\\Svc" qualified "App.Svc"
+symbol PHP:src/Use1.php:class:App.Svc.Annot 4-4 "class Annot" qualified "App.Svc.Annot" in PHP:src/Use1.php:namespace:App.Svc
+symbol PHP:src/Use1.php:method:App.Svc.Annot.f 4-4 "public function f(Status $x): ?Status" qualified "App.Svc.Annot.f" in PHP:src/Use1.php:class:App.Svc.Annot
+symbol PHP:src/Use2.php:namespace:App.Svc 2-4 "namespace App\\Svc" qualified "App.Svc"
+symbol PHP:src/Use2.php:class:App.Svc.Ctor 4-4 "class Ctor" qualified "App.Svc.Ctor" in PHP:src/Use2.php:namespace:App.Svc
+symbol PHP:src/Use2.php:method:App.Svc.Ctor.f 4-4 "public function f()" qualified "App.Svc.Ctor.f" in PHP:src/Use2.php:class:App.Svc.Ctor
+symbol PHP:src/Use3.php:namespace:App.Svc 2-4 "namespace App\\Svc" qualified "App.Svc"
+symbol PHP:src/Use3.php:class:App.Svc.Inst 4-4 "class Inst" qualified "App.Svc.Inst" in PHP:src/Use3.php:namespace:App.Svc
+symbol PHP:src/Use3.php:method:App.Svc.Inst.f 4-4 "public function f($x)" qualified "App.Svc.Inst.f" in PHP:src/Use3.php:class:App.Svc.Inst
+symbol PHP:src/Use4.php:namespace:App.Svc 2-5 "namespace App\\Svc" qualified "App.Svc"
+symbol PHP:src/Use4.php:class:App.Svc.Stat 5-5 "class Stat" qualified "App.Svc.Stat" in PHP:src/Use4.php:namespace:App.Svc
+symbol PHP:src/Use4.php:method:App.Svc.Stat.f 5-5 "public function f()" qualified "App.Svc.Stat.f" in PHP:src/Use4.php:class:App.Svc.Stat
+symbol PHP:src/Use4.php:method:App.Svc.Stat.g 5-5 "public function g()" qualified "App.Svc.Stat.g" in PHP:src/Use4.php:class:App.Svc.Stat
+symbol PHP:src/Use4.php:method:App.Svc.Stat.h 5-5 "public function h()" qualified "App.Svc.Stat.h" in PHP:src/Use4.php:class:App.Svc.Stat
+CALLS PHP:src/Use4.php:method:App.Svc.Stat.h -> PHP:src/Foo.php:method:App.Foo.make type_inferred 0.82 module/symbol
+CONSTRUCTS PHP:src/Foo.php:method:App.Foo.make -> PHP:src/Foo.php:class:App.Foo import_resolved 0.86 module/symbol
+CONSTRUCTS PHP:src/Use2.php:method:App.Svc.Ctor.f -> PHP:src/Foo.php:class:App.Foo import_resolved 0.86 module/symbol
+CONTAINS PHP:src/Foo.php:class:App.Foo -> PHP:src/Foo.php:method:App.Foo.make exact 1 file/symbol
+CONTAINS PHP:src/Foo.php:class:App.Foo -> PHP:src/Foo.php:variable:App.Foo.X exact 1 file/symbol
+CONTAINS PHP:src/Foo.php:namespace:App -> PHP:src/Foo.php:class:App.Foo exact 1 file/symbol
+CONTAINS PHP:src/Status.php:enum:App.Status -> PHP:src/Status.php:field:App.Status.A exact 1 file/symbol
+CONTAINS PHP:src/Status.php:enum:App.Status -> PHP:src/Status.php:field:App.Status.B exact 1 file/symbol
+CONTAINS PHP:src/Status.php:namespace:App -> PHP:src/Status.php:enum:App.Status exact 1 file/symbol
+CONTAINS PHP:src/Use1.php:class:App.Svc.Annot -> PHP:src/Use1.php:method:App.Svc.Annot.f exact 1 file/symbol
+CONTAINS PHP:src/Use1.php:namespace:App.Svc -> PHP:src/Use1.php:class:App.Svc.Annot exact 1 file/symbol
+CONTAINS PHP:src/Use2.php:class:App.Svc.Ctor -> PHP:src/Use2.php:method:App.Svc.Ctor.f exact 1 file/symbol
+CONTAINS PHP:src/Use2.php:namespace:App.Svc -> PHP:src/Use2.php:class:App.Svc.Ctor exact 1 file/symbol
+CONTAINS PHP:src/Use3.php:class:App.Svc.Inst -> PHP:src/Use3.php:method:App.Svc.Inst.f exact 1 file/symbol
+CONTAINS PHP:src/Use3.php:namespace:App.Svc -> PHP:src/Use3.php:class:App.Svc.Inst exact 1 file/symbol
+CONTAINS PHP:src/Use4.php:class:App.Svc.Stat -> PHP:src/Use4.php:method:App.Svc.Stat.f exact 1 file/symbol
+CONTAINS PHP:src/Use4.php:class:App.Svc.Stat -> PHP:src/Use4.php:method:App.Svc.Stat.g exact 1 file/symbol
+CONTAINS PHP:src/Use4.php:class:App.Svc.Stat -> PHP:src/Use4.php:method:App.Svc.Stat.h exact 1 file/symbol
+CONTAINS PHP:src/Use4.php:namespace:App.Svc -> PHP:src/Use4.php:class:App.Svc.Stat exact 1 file/symbol
+DEFINES file:src/Foo.php -> PHP:src/Foo.php:class:App.Foo exact 1 file/symbol
+DEFINES file:src/Foo.php -> PHP:src/Foo.php:method:App.Foo.make exact 1 file/symbol
+DEFINES file:src/Foo.php -> PHP:src/Foo.php:namespace:App exact 1 file/symbol
+DEFINES file:src/Foo.php -> PHP:src/Foo.php:variable:App.Foo.X exact 1 file/symbol
+DEFINES file:src/Status.php -> PHP:src/Status.php:enum:App.Status exact 1 file/symbol
+DEFINES file:src/Status.php -> PHP:src/Status.php:field:App.Status.A exact 1 file/symbol
+DEFINES file:src/Status.php -> PHP:src/Status.php:field:App.Status.B exact 1 file/symbol
+DEFINES file:src/Status.php -> PHP:src/Status.php:namespace:App exact 1 file/symbol
+DEFINES file:src/Use1.php -> PHP:src/Use1.php:class:App.Svc.Annot exact 1 file/symbol
+DEFINES file:src/Use1.php -> PHP:src/Use1.php:method:App.Svc.Annot.f exact 1 file/symbol
+DEFINES file:src/Use1.php -> PHP:src/Use1.php:namespace:App.Svc exact 1 file/symbol
+DEFINES file:src/Use2.php -> PHP:src/Use2.php:class:App.Svc.Ctor exact 1 file/symbol
+DEFINES file:src/Use2.php -> PHP:src/Use2.php:method:App.Svc.Ctor.f exact 1 file/symbol
+DEFINES file:src/Use2.php -> PHP:src/Use2.php:namespace:App.Svc exact 1 file/symbol
+DEFINES file:src/Use3.php -> PHP:src/Use3.php:class:App.Svc.Inst exact 1 file/symbol
+DEFINES file:src/Use3.php -> PHP:src/Use3.php:method:App.Svc.Inst.f exact 1 file/symbol
+DEFINES file:src/Use3.php -> PHP:src/Use3.php:namespace:App.Svc exact 1 file/symbol
+DEFINES file:src/Use4.php -> PHP:src/Use4.php:class:App.Svc.Stat exact 1 file/symbol
+DEFINES file:src/Use4.php -> PHP:src/Use4.php:method:App.Svc.Stat.f exact 1 file/symbol
+DEFINES file:src/Use4.php -> PHP:src/Use4.php:method:App.Svc.Stat.g exact 1 file/symbol
+DEFINES file:src/Use4.php -> PHP:src/Use4.php:method:App.Svc.Stat.h exact 1 file/symbol
+DEFINES file:src/Use4.php -> PHP:src/Use4.php:namespace:App.Svc exact 1 file/symbol
 IMPORTS file:src/Use1.php -> file:src/Status.php import_resolved 0.87 module/file
 IMPORTS file:src/Use2.php -> file:src/Foo.php import_resolved 0.87 module/file
 IMPORTS file:src/Use3.php -> file:src/Status.php import_resolved 0.87 module/file
 IMPORTS file:src/Use4.php -> file:src/Foo.php import_resolved 0.87 module/file
 IMPORTS file:src/Use4.php -> file:src/Status.php import_resolved 0.87 module/file
-PARAM_TYPE PHP:src/Use1.php:method:Annot.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
-RETURNS_TYPE PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
-RETURNS_TYPE PHP:src/Use1.php:method:Annot.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
-SIMILAR_TO PHP:src/Use4.php:method:Stat.f -> PHP:src/Use4.php:method:Stat.g pattern 1 workspace/symbol
-SIMILAR_TO PHP:src/Use4.php:method:Stat.f -> PHP:src/Use4.php:method:Stat.h pattern 1 workspace/symbol
-SIMILAR_TO PHP:src/Use4.php:method:Stat.g -> PHP:src/Use4.php:method:Stat.h pattern 1 workspace/symbol
-USES_TYPE PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
-USES_TYPE PHP:src/Use1.php:method:Annot.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
-records sha256 85b86b9a97730254517fe60284abab33d3d86b2bec645ba5377f22bc220e062d
+PARAM_TYPE PHP:src/Use1.php:method:App.Svc.Annot.f -> PHP:src/Status.php:enum:App.Status import_resolved 0.85 module/symbol
+READS_FIELD PHP:src/Use4.php:method:App.Svc.Stat.g -> PHP:src/Foo.php:variable:App.Foo.X import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:src/Foo.php:method:App.Foo.make -> PHP:src/Foo.php:class:App.Foo import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:src/Use1.php:method:App.Svc.Annot.f -> PHP:src/Status.php:enum:App.Status import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:src/Use4.php:method:App.Svc.Stat.f -> PHP:src/Use4.php:method:App.Svc.Stat.g pattern 1 workspace/symbol
+SIMILAR_TO PHP:src/Use4.php:method:App.Svc.Stat.f -> PHP:src/Use4.php:method:App.Svc.Stat.h pattern 1 workspace/symbol
+SIMILAR_TO PHP:src/Use4.php:method:App.Svc.Stat.g -> PHP:src/Use4.php:method:App.Svc.Stat.h pattern 1 workspace/symbol
+USES_TYPE PHP:src/Foo.php:method:App.Foo.make -> PHP:src/Foo.php:class:App.Foo import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use1.php:class:App.Svc.Annot -> PHP:src/Status.php:enum:App.Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use1.php:method:App.Svc.Annot.f -> PHP:src/Status.php:enum:App.Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use3.php:method:App.Svc.Inst.f -> PHP:src/Status.php:enum:App.Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use4.php:method:App.Svc.Stat.f -> PHP:src/Status.php:enum:App.Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use4.php:method:App.Svc.Stat.g -> PHP:src/Foo.php:class:App.Foo import_resolved 0.85 module/symbol
+records sha256 969d4b2099db3d9bf927abba6ef6b06c4face99eef5e12b983245680dac409ef

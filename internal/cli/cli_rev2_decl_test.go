@@ -175,29 +175,6 @@ func TestRev2ExactNameMinimalRungRecovery(t *testing.T) {
 	}
 }
 
-// REV2-E: #302 exact-name anchor on non-shaped declarations with a shaped use below: prints the
-// wrong line as the declaration-only rung. Compare against first-mention (pre-8411) behaviour.
-func TestRev2ExactNameAnchorWrongPick(t *testing.T) {
-	cases := []struct{ name, file, symbol, snippet string }{
-		{"cs-lazy-property", "src/Cfg.cs", "Options", "    public Options Options\n    {\n        get { return _options ??= new Options(); }\n    }\n"},
-		{"ruby-self-hashkey", "lib/app.rb", "config", "def self.config\n  @config ||= Config.load(config: path)\nend\n"},
-		{"py-decorator-trailing-comment", "app/net.py", "fetch", "@retry  # fetch() may raise\n@lru_cache()\ndef fetch(url):\n    return get(url)\n"},
-	}
-	for _, c := range cases {
-		n := strings.Count(c.snippet, "\n")
-		r := sem.SearchResult{Rank: 1, Score: 10, FilePath: c.file, StartLine: 10, EndLine: 10 + n - 1, FocusLine: 10,
-			SnippetStartLine: 10, SnippetEndLine: 10 + n - 1, SymbolStartLine: 10, SymbolEndLine: 10 + n - 1,
-			SymbolName: c.symbol, QualifiedName: c.symbol, Snippet: c.snippet}
-		anchor, ok := agentExactNameAnchor(r, c.symbol)
-		if !ok {
-			t.Logf("%s: not anchored", c.name)
-			continue
-		}
-		smallest := agentExactNameBlock(anchor, 2, 0)
-		t.Logf("%s: named=%d (%q); smallest block:\n%s", c.name, anchor.named, anchor.lines[anchor.named], smallest)
-	}
-}
-
 func termsafeLine(s string) string { return s }
 
 // REV2-F: an absorbed member whose recorded declaration (sem's finder) is BELOW its real one (C#

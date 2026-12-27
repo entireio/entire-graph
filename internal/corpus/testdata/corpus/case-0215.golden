@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=20 relations=50 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=20 relations=53 partial_failures=0 completeness=ok
 languages C#=semantic
 file "a.cs" C#
 external external:import:System.Collections.Generic import "System.Collections.Generic"
@@ -67,9 +67,12 @@ READS_FIELD C#:a.cs:method:User.A -> C#:a.cs:field:Ctx.Items type_inferred 0.83 
 READS_FIELD C#:a.cs:method:User.B -> C#:a.cs:field:Ctx.Count type_inferred 0.83 file/symbol
 READS_FIELD C#:a.cs:method:User.C -> C#:a.cs:field:Ctx.Orders type_inferred 0.83 file/symbol
 READS_FIELD C#:a.cs:method:User.D -> C#:a.cs:field:User.Total type_inferred 0.9 file/symbol
+USES_TYPE C#:a.cs:class:Ctx -> C#:a.cs:class:Order import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Other -> C#:a.cs:class:Order import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:User -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:User.A -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:User.B2 -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:User.B -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
 WRITES_FIELD C#:a.cs:method:User.B2 -> C#:a.cs:field:Ctx.Count type_inferred 0.83 file/symbol
-records sha256 aec5f6fd179fb0e705eeda0737705e2826eee19f2fe24b2083f59848b0db1c32
+records sha256 f53b01ba7a293d05f94a9e295751ee62925d2c3a6c6d0f812ccffecaebb9a333

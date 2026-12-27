@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=8 relations=20 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=8 relations=21 partial_failures=0 completeness=ok
 languages Dart=semantic YAML=semantic
 file "lib/src/home.dart" Dart
 file "lib/src/service.dart" Dart
@@ -31,4 +31,5 @@ DEFINES file:lib/src/home.dart -> Dart:lib/src/home.dart:method:Home.viaPlain ex
 DEFINES file:lib/src/service.dart -> Dart:lib/src/service.dart:class:AuthService exact 1 file/symbol
 DEFINES file:lib/src/service.dart -> Dart:lib/src/service.dart:method:AuthService.signedIn exact 1 file/symbol
 IMPORTS file:lib/src/home.dart -> file:lib/src/service.dart import_resolved 0.9 module/file
-records sha256 d7ed5c6a2c54cbc841620809662aea2d719b0974103c74a051b00f65707e6ebf
+USES_TYPE Dart:lib/src/home.dart:class:Home -> Dart:lib/src/service.dart:class:AuthService name_only 0.75 module/symbol
+records sha256 5525164e46d63cb56a10ab2fae07f8b7dba366613ae88808bcbf4ff69fd53503

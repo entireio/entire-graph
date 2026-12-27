@@ -151,6 +151,8 @@ type defResponse struct {
 	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
 	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
 	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 }
 
 func runDef(ctx context.Context, opts Options, args []string) error {
@@ -257,6 +259,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		}
 		switch flags.Format {
 		case "json":
+			response.NextSteps = defNextSteps(response, query)
 			share := nameBudget
 			if flags.MaxContextBytes > 0 && len(symbols) > 1 {
 				// max(…, 1): a spent budget must refuse the answer, and 0 would mean unbounded.
@@ -532,6 +535,9 @@ func fitDefJSON(response defResponse, budget, flagBudget int) ([]byte, error) {
 	}
 	fitted := response
 	fitted.Truncated = true
+	// The hints are the first thing a tight budget gives up: the answer itself
+	// matters more than what to ask next.
+	fitted.NextSteps = nil
 	omission := defBudgetOmission{}
 	attempt := func() ([]byte, bool, error) {
 		total := omission.Members + omission.Declarations + omission.Warnings + omission.PartialFailures
@@ -739,7 +745,7 @@ func parseDefFlags(args []string) (defFlags, error) {
 
 // defQualifiedNameForms returns the spellings of a qualified name that should be
 // treated as the same address. Callers type the separator their language uses
-// (`Edit::deletion` in Rust, `Edit->deletion` in PHP, `Edit#deletion` in Ruby
+// (`billing::Invoice` in C++, `Shop\Invoice->amount` in PHP, `Edit#deletion` in Ruby
 // docs); the graph stores one canonical dotted form, and a lookup that only
 // accepted dots forced the caller to know that.
 func defQualifiedNameForms(name string) []string {
@@ -748,11 +754,11 @@ func defQualifiedNameForms(name string) []string {
 		return nil
 	}
 	forms := []string{name}
-	canonical := name
-	for _, separator := range []string{"::", "->", "#"} {
+	canonical := strings.TrimPrefix(strings.TrimPrefix(name, `\`), "::")
+	for _, separator := range []string{"::", "->", "#", `\`} {
 		canonical = strings.ReplaceAll(canonical, separator, ".")
 	}
-	if canonical != name {
+	if canonical != "" && canonical != name {
 		forms = append(forms, canonical)
 	}
 	return forms
@@ -948,9 +954,30 @@ func (index *defIndex) resolve(flags defFlags) []sem.SymbolRecord {
 // resolveExact is resolve's exact half: the matches of the first spelling of
 // the name that has any, unsorted, or none.
 func (index *defIndex) resolveExact(flags defFlags) []sem.SymbolRecord {
-	for _, form := range defQualifiedNameForms(flags.Symbol) {
+	name := strings.TrimSpace(flags.Symbol)
+	var language string
+	switch {
+	case strings.Contains(name, `\`):
+		language = "PHP"
+	case strings.HasPrefix(name, "::"):
+		language = "C++"
+	}
+	for _, form := range defQualifiedNameForms(name) {
 		ref := parseSymbolRef(form, flags.File, flags.Line, flags.Kind, index.repoRoot, index.filePaths)
-		if matches := resolveFocusSymbols(index.symbols, ref); len(matches) > 0 {
+		symbols := index.symbols
+		// Select the language and whole path before ranking spellings.
+		// Otherwise a namespaced leaf with exact case can displace a
+		// case-insensitive match in the requested global scope.
+		if form != name && language != "" {
+			symbols = nil
+			for _, s := range index.symbols {
+				if s.Language == language && nameSpellingRank(form, s.QualifiedName) != spellingDiffers {
+					symbols = append(symbols, s)
+				}
+			}
+		}
+		matches := resolveFocusSymbols(symbols, ref)
+		if len(matches) > 0 {
 			return matches
 		}
 	}
@@ -1104,7 +1131,7 @@ func (index *defIndex) declaration(group []sem.SymbolRecord, limit int) defDecla
 			FilePath: part.FilePath, StartLine: part.StartLine,
 		})
 	}
-	if !sem.IsTypeLikeKind(anchor.Kind) {
+	if !sem.IsTypeLikeKind(anchor.Kind) && !defNamespace(anchor) {
 		if owner, ok := index.symbolsByID[anchor.ContainerID]; ok {
 			declaration.Owner = &defRelated{
 				Name: owner.Name, Kind: owner.Kind, Relation: "OWNER",
@@ -1190,7 +1217,7 @@ func defAppendMember(fields, methods, nested []defMember, symbol sem.SymbolRecor
 		Origin: origin,
 	}
 	switch {
-	case sem.IsTypeLikeKind(symbol.Kind):
+	case sem.IsTypeLikeKind(symbol.Kind) || defNamespace(symbol):
 		nested = append(nested, member)
 	case symbol.Kind == "field" || symbol.Kind == "property" || symbol.Kind == "constant" ||
 		symbol.Kind == "enum_member" || symbol.Kind == "variable":
@@ -1339,7 +1366,21 @@ func writeDefDeclarationText(buffer *strings.Builder, declaration defDeclaration
 	}
 }
 
+func defNamespace(symbol sem.SymbolRecord) bool {
+	return symbol.Kind == "namespace" && (symbol.Language == "PHP" || symbol.Language == "C++")
+}
+
 func defDisplayName(declaration defDeclaration) string {
+	if declaration.Language == "PHP" && strings.Contains(declaration.QualifiedName, ".") {
+		if declaration.Owner != nil && declaration.Owner.Kind != "namespace" {
+			path := strings.TrimSuffix(declaration.QualifiedName, "."+declaration.Name)
+			return strings.ReplaceAll(path, ".", "\\") + "::" + declaration.Name
+		}
+		return strings.ReplaceAll(declaration.QualifiedName, ".", "\\")
+	}
+	if declaration.Language == "C++" && strings.Contains(declaration.QualifiedName, ".") {
+		return strings.ReplaceAll(declaration.QualifiedName, ".", "::")
+	}
 	if declaration.Owner != nil {
 		return declaration.Owner.Name + "::" + declaration.Name
 	}

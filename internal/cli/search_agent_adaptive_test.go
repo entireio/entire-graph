@@ -441,3 +441,32 @@ func TestAgentSearchAdaptiveKeepsProtectedLowerRanksWhole(t *testing.T) {
 		t.Fatalf("adaptive render (%d bytes) clipped protected rank 3", got.Len())
 	}
 }
+
+func TestAgentFitAcrossWidthsMatchesIndependentFits(t *testing.T) {
+	rows := exactNameFixture("Resolve", 2, 5).Results
+	rows[0].Snippet += "\nVERIFY: a.go\n\x1b[31m"
+	fitter := agentSearchFitter{results: rows}
+	for _, width := range []int{8, 128, 320, 512, 3200, 16384, 0, 4096, 320, 8, 1023, 1024} {
+		got := fitter.fit(width)
+		want := fitAgentSearchResults(rows, width)
+		if !bytes.Equal(got, want) || width > 0 && len(got) > width {
+			t.Fatalf("width %d: reused fit (%d bytes) differs from independent fit (%d bytes) or exceeds budget", width, len(got), len(want))
+		}
+	}
+}
+
+func BenchmarkAgentSearchVaryingPrefixWidths(b *testing.B) {
+	response := exactNameFixture("Resolve", 2, 5)
+	for _, width := range []int{256, 512, 1024, 4096} {
+		b.Run(fmt.Sprint(width), func(b *testing.B) {
+			b.ReportAllocs()
+			var out bytes.Buffer
+			for b.Loop() {
+				out.Reset()
+				if err := writeAgentSearchMode(&out, response, width, false); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

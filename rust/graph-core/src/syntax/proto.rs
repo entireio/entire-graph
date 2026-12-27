@@ -3,6 +3,26 @@ use super::*;
 use regex::bytes::Regex;
 use std::sync::LazyLock;
 pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
+    let (entity, masked, injected) = prepare(src);
+    validate_protobuf(path, &entity, &masked, injected as usize)
+}
+
+/// The authored source behind a synthetic syntax line when it has none, the
+/// masked proto3 view of it the declaration pass parses (aligned byte for
+/// byte), and the length of that synthetic line.
+pub(super) fn masked(src: &[u8]) -> (Vec<u8>, Vec<u8>, usize) {
+    let (entity, masked, injected) = prepare(src);
+    let prefix = if injected {
+        entity.len() - src.len()
+    } else {
+        0
+    };
+    (entity, masked, prefix)
+}
+
+// The source with a synthetic syntax line when it has none, and the masked
+// proto3 view of it.
+fn prepare(src: &[u8]) -> (Vec<u8>, Vec<u8>, bool) {
     static SYNTAX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"(?s)^(?:(?:\s+|//[^\n]*|/\*.*?\*/))*syntax\b"#).unwrap());
     static LABEL: LazyLock<Regex> =
@@ -56,7 +76,7 @@ pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
             masked[decl.start()..decl.start() + 7].copy_from_slice(b"message");
         }
     }
-    validate_protobuf(path, &entity, &masked, syntax.is_none() as usize)
+    (entity, masked, syntax.is_none())
 }
 pub(super) fn walk(root: Node, src: &[u8]) -> Declarations {
     let mut out = Declarations::default();

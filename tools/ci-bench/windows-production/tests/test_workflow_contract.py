@@ -30,6 +30,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import workflow_yaml  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import run_shard  # noqa: E402
+import watchdog  # noqa: E402
+
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 WORKFLOW = REPOSITORY / ".github" / "workflows" / "test.yml"
@@ -38,21 +42,24 @@ H = "tools/ci-bench/windows-production"
 
 # The contract names which action each step runs and how it must be pinned, not
 # which release: a version bump (Dependabot's or anyone's) is not a change to the
-# test path. `<version>` accepts a full release tag (`v7.0.1`) or a commit SHA,
-# never a moving ref such as `v7` or `main`. `<sha>` accepts only a 40-character
-# commit SHA, for the actions that move artifacts and caches between jobs.
-VERSION = "<version>"
+# test path. `<sha>` accepts only a 40-character commit SHA, never a tag or a
+# branch, which can be moved to other code after review; every action in the
+# repository is pinned so (scripts/check-action-pins.py).
 SHA = "<sha>"
-CHECKOUT = f"actions/checkout@{VERSION}"
-SETUP_GO = f"actions/setup-go@{VERSION}"
-SETUP_PYTHON = f"actions/setup-python@{VERSION}"
+CHECKOUT = f"actions/checkout@{SHA}"
+SETUP_GO = f"actions/setup-go@{SHA}"
+SETUP_PYTHON = f"actions/setup-python@{SHA}"
 UPLOAD = f"actions/upload-artifact@{SHA}"
 DOWNLOAD = f"actions/download-artifact@{SHA}"
 CACHE = SHA
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
-RELEASE_TAG = re.compile(r"v\d+\.\d+\.\d+")
 UNIT_TESTS = f'python -B -m unittest discover -s {H}/tests -p "test_*.py" -v'
 AGGREGATE_RUNNER = "ubuntu-latest"
+NOT_DRAFT = "${{ !github.event.pull_request.draft }}"
+DRAFT_SUFFIX = "${{ github.event.pull_request.draft && ' (draft)' || '' }}"
+AGGREGATE_IF = "${{ always() && !github.event.pull_request.draft }}"
+LIVE_STEP = "success() && !cancelled()"
+REJECT_CANCELLED = {"name": "Reject a cancelled run", "if": "cancelled()", "run": "exit 1"}
 
 # One row per sharded target: everything that differs between them.
 TARGETS = {
@@ -74,6 +81,17 @@ TARGETS = {
         "cachePlatform": "Windows-x64",
         "components": ["prepare", "core", "shards", "other", "vet"],
         "otherName": "non-heavy packages",
+        # run_shard.py's watchdog stops a hung test (5m) or the whole shard
+        # (13m after the job started) before the job is cut; the job timeout
+        # is passed to it so its stop sequence fits the gap
+        # (watchdog_budget_failures).
+        "shardTimeout": 15,
+        "watchdog": [
+            "--test-timeout 5m",
+            "--shard-budget 13m",
+            "--budget-start $env:SHARD_JOB_STARTED",
+            "--job-timeout 15m",
+        ],
     },
     "linux": {
         "check": "test (ubuntu-latest)",
@@ -88,6 +106,8 @@ TARGETS = {
         "cachePlatform": "Linux-x64-ubuntu24",
         "components": ["prepare", "core", "shards", "other"],
         "otherName": "non-heavy packages and vet",
+        "shardTimeout": 35,
+        "watchdog": [],
     },
     "macos": {
         "check": "test (macos-latest)",
@@ -104,11 +124,14 @@ TARGETS = {
         # once the plan exists only the shards compete for hosted macOS runners.
         "components": ["prepare", "core", "shards", "other"],
         "otherName": "non-heavy packages and vet",
+        "shardTimeout": 35,
+        "watchdog": [],
     },
 }
-# Job timeouts, with the reasoning in the workflow comment: a hung shard or
-# non-heavy run is cut soon after the harness's own 30-minute package timeout.
-TIMEOUTS = {"prepare": 15, "shards": 35, "other": 35, "vet": 10, "aggregate": 10}
+# Job timeouts, with the reasoning in the workflow comment: a hung non-heavy
+# run, or a Linux or macOS shard, is cut soon after the harness's own 30-minute
+# package timeout. A shard's timeout is per target (`shardTimeout`).
+TIMEOUTS = {"prepare": 15, "other": 35, "vet": 10, "aggregate": 10}
 
 
 def checkout(**extra):
@@ -205,6 +228,7 @@ def prepare_job(prefix, target):
     shell = target["shell"]
     return {
         "name": f"{target['check']} / compile and plan",
+        "if": NOT_DRAFT,
         "runs-on": target["runners"]["prepare"],
         "timeout-minutes": TIMEOUTS["prepare"],
         "outputs": {"shard-matrix": "${{ steps.shard-matrix.outputs.value }}"},
@@ -277,6 +301,7 @@ def launch(prefix, target, script, output, shard):
     ]
     if shard:
         lines.append("  --shard-index '${{ matrix.shard }}' `")
+        lines += [f"  {argument} `" for argument in target["watchdog"]]
     lines += ["  --expected-repository-sha '${{ github.sha }}'", "exit $LASTEXITCODE"]
     return "\n".join(lines) + "\n"
 
@@ -284,6 +309,7 @@ def launch(prefix, target, script, output, shard):
 def core_job(prefix, target):
     return {
         "name": f"Rust companion ({prefix})",
+        "if": NOT_DRAFT,
         "runs-on": target["runners"]["prepare"],
         "timeout-minutes": 15,
         "steps": [
@@ -324,13 +350,27 @@ def companion_steps(prefix):
     return [download(f"{prefix}-core", "core"), select]
 
 
+def job_start_steps(target):
+    """A watched shard's budget counts from the first step of its job."""
+    if not target["watchdog"]:
+        return []
+    return [
+        {
+            "name": "Record when the job started",
+            "shell": "pwsh",
+            "run": "$ErrorActionPreference = 'Stop'\n"
+            '"SHARD_JOB_STARTED=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV\n',
+        }
+    ]
+
+
 def shards_job(prefix, target):
     evidence = f"{prefix}-test-shard-${{{{ matrix.shard }}}}"
     return {
         "name": f"{target['check']} / shard ${{{{ matrix.shard }}}}",
         "needs": [f"{prefix}-test-prepare", f"{prefix}-test-core"],
         "runs-on": target["runners"]["shards"],
-        "timeout-minutes": TIMEOUTS["shards"],
+        "timeout-minutes": target["shardTimeout"],
         "strategy": {
             "fail-fast": False,
             "max-parallel": target["shardCount"],
@@ -338,6 +378,7 @@ def shards_job(prefix, target):
             "matrix": {"shard": f"${{{{ fromJSON(needs.{prefix}-test-prepare.outputs.shard-matrix) }}}}"},
         },
         "steps": [
+            *job_start_steps(target),
             checkout(),
             {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
             setup_python(),
@@ -393,6 +434,7 @@ def other_job(prefix, target):
 def vet_job(prefix, target):
     return {
         "name": f"{target['check']} / vet",
+        "if": NOT_DRAFT,
         "runs-on": target["runners"]["vet"],
         "timeout-minutes": TIMEOUTS["vet"],
         "steps": [checkout(), setup_go_shared_cache(), {"run": "go vet ./..."}],
@@ -412,9 +454,8 @@ def require_script(target):
 
 
 def aggregate_job(prefix, target):
-    # The verifier and its inputs run whenever the plan exists, even after a failed
-    # shard, so a failure still gets a coverage report.
-    planned = f"${{{{ always() && needs.{prefix}-test-prepare.result == 'success' }}}}"
+    # A failed shard still gets a coverage report. Stop the work on cancellation.
+    planned = f"${{{{ !cancelled() && needs.{prefix}-test-prepare.result == 'success' }}}}"
     verify = f"python -B {H}/verify_results.py \\\n"
     if target["target"]:
         verify += f"  --target {target['target']} \\\n"
@@ -433,16 +474,16 @@ def aggregate_job(prefix, target):
     )
     report["if"] = planned
     return {
-        # The required check. It must run, and so be able to fail, whatever
-        # happened to the jobs it needs: a skipped required check reads as passing.
-        "name": target["check"],
+        # A skipped required check reads as passing. Drafts use a different
+        # name and cancelled ready runs still reach the failure checks.
+        "name": target["check"] + DRAFT_SUFFIX,
         "needs": [f"{prefix}-test-{component}" for component in target["components"]],
-        "if": "always()",
+        "if": AGGREGATE_IF,
         "runs-on": AGGREGATE_RUNNER,
         "timeout-minutes": TIMEOUTS["aggregate"],
         "steps": [
-            checkout(**{"sparse-checkout": H}),
-            setup_python(),
+            {**checkout(**{"sparse-checkout": H}), "if": LIVE_STEP},
+            {**setup_python(), "if": LIVE_STEP},
             download(f"{prefix}-test-bundle", f"{prefix}-test-bundle", **{"if": planned}),
             download(f"{prefix}-test-shard-*", f"{prefix}-test-shards", **{"if": planned}),
             download(f"{prefix}-test-other", f"{prefix}-test-other", **{"if": planned}),
@@ -463,6 +504,7 @@ def aggregate_job(prefix, target):
                     f'  --other-results "${{{{ runner.temp }}}}/{prefix}-test-other"\n'
                 ),
             },
+            REJECT_CANCELLED,
             {
                 "name": f"Require every {target['label']} test component",
                 "if": "always()",
@@ -480,9 +522,11 @@ BUILDERS = {"core": core_job, "prepare": prepare_job, "shards": shards_job, "oth
 
 EXPECTED_TOP_LEVEL = {
     "name": "test",
-    # Runs for every pull request and every push to main; a missing trigger
-    # would leave the required checks unreported.
-    "on": {"push": {"branches": ["main"]}, "pull_request": None, "workflow_dispatch": None},
+    "on": {
+        "push": {"branches": ["main"]},
+        "pull_request": {"types": ["opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"]},
+        "workflow_dispatch": None,
+    },
     "permissions": {"contents": "read"},
     # Only a pull request's superseded run is cancelled; every other run has a
     # group of its own and completes.
@@ -506,7 +550,7 @@ def uses_differences(expected, actual, where):
     """A step's action: the same action, pinned at least as firmly as the contract asks."""
     if expected.startswith("./") and actual == expected:
         return []
-    name, _, pin = expected.partition("@")
+    name = expected.partition("@")[0]
     if not isinstance(actual, str) or "@" not in actual:
         return [f"{where}: {actual!r}, want {expected!r}"]
     actual_name, _, ref = actual.partition("@")
@@ -514,11 +558,7 @@ def uses_differences(expected, actual, where):
         return [f"{where}: {actual!r} is not the action {name!r}"]
     if COMMIT_SHA.fullmatch(ref):
         return []
-    if pin == SHA:
-        return [f"{where}: {actual!r} must be pinned to a 40-character commit SHA"]
-    if pin == VERSION and RELEASE_TAG.fullmatch(ref):
-        return []
-    return [f"{where}: {actual!r} must name a full release tag (vX.Y.Z) or a commit SHA"]
+    return [f"{where}: {actual!r} must be pinned to a 40-character commit SHA"]
 
 
 def differences(expected, actual, where):
@@ -556,10 +596,52 @@ def differences(expected, actual, where):
 
 
 EXPECTED_MUTATION_CHECK_JOB = {
+    "if": NOT_DRAFT,
     "runs-on": AGGREGATE_RUNNER,
     "timeout-minutes": 15,
     "steps": [checkout(), setup_python(), {"run": f"python -B {H}/mutation_check.py"}],
 }
+
+
+def watchdog_budget_failures(jobs):
+    """A watched shard job states budget + stop deadline + upload allowance <= its timeout.
+
+    Read from the workflow itself, so a change that moves the model and the
+    workflow together still cannot leave the watchdog's report and the
+    evidence upload outside the job.
+    """
+    failures = []
+    for prefix, target in TARGETS.items():
+        job = jobs.get(f"{prefix}-test-shards")
+        if not target["watchdog"] or not isinstance(job, dict):
+            continue
+        where = f"jobs.{prefix}-test-shards"
+        steps = [step for step in job.get("steps", []) if step.get("name") == "Execute the assigned compiled roots"]
+        if len(steps) != 1:
+            failures.append(f"{where}: no single shard launch step")
+            continue
+        tokens = steps[0].get("run", "").split()
+        values = {}
+        for flag in ("--shard-budget", "--job-timeout"):
+            if tokens.count(flag) != 1 or tokens.index(flag) + 1 >= len(tokens):
+                failures.append(f"{where}: the launch does not pass {flag} exactly once")
+                continue
+            values[flag] = tokens[tokens.index(flag) + 1]
+        if len(values) != 2:
+            continue
+        timeout = job.get("timeout-minutes")
+        try:
+            budget = watchdog.parse_duration(values["--shard-budget"])
+            job_timeout = watchdog.parse_duration(values["--job-timeout"])
+            stop = run_shard.stop_deadline(budget, values["--job-timeout"])
+        except ValueError as error:
+            failures.append(f"{where}: {error}")
+            continue
+        if not isinstance(timeout, int) or job_timeout != timeout * 60:
+            failures.append(f"{where}: --job-timeout {values['--job-timeout']} is not timeout-minutes {timeout!r}")
+        elif budget + stop + run_shard.UPLOAD_ALLOWANCE_SECONDS > timeout * 60:
+            failures.append(f"{where}: budget {budget:g}s + stop {stop:g}s + upload exceeds the job timeout")
+    return failures
 
 
 def contract_failures(text):
@@ -596,7 +678,8 @@ def contract_failures(text):
             EXPECTED_MUTATION_CHECK_JOB, jobs["harness-mutation-check"], "jobs.harness-mutation-check"
         )
     # The required check names exist exactly once across the whole workflow.
-    names = [job.get("name") for job in jobs.values() if isinstance(job, dict)]
+    names = [job.get("name", key).removesuffix(DRAFT_SUFFIX)
+             for key, job in jobs.items() if isinstance(job, dict)]
     for target in TARGETS.values():
         if names.count(target["check"]) != 1:
             failures.append(f"check name {target['check']!r} is carried by {names.count(target['check'])} jobs")
@@ -607,6 +690,7 @@ def contract_failures(text):
             failures.append(f"{target['settings']}: package timeout must match the local full suite")
         if settings["shardCount"] != target["shardCount"]:
             failures.append(f"{target['settings']}: shardCount {settings['shardCount']} is not pinned")
+    failures += watchdog_budget_failures(jobs)
     return failures
 
 
@@ -632,13 +716,16 @@ def replace_every(pattern, new):
 
 
 # Edits to action references that are not a change to the test path: a newer
-# release tag, a newer commit, or a tag tightened to a commit.
+# commit for the same action.
 ACCEPTED_ACTION_BUMPS = [
-    ("setup-python release bump", replace_every(r"actions/setup-python@v\d+\.\d+\.\d+", "actions/setup-python@v99.1.2")),
-    ("checkout release bump", replace_every(r"actions/checkout@v\d+\.\d+\.\d+", "actions/checkout@v99.0.0")),
-    ("setup-go release bump", replace_every(r"actions/setup-go@v\d+\.\d+\.\d+", "actions/setup-go@v99.0.0")),
-    ("checkout tightened to a commit", replace_every(
-        r"actions/checkout@v\d+\.\d+\.\d+", "actions/checkout@" + "ab" * 20 + " # v99.0.0"
+    ("setup-python commit bump", replace_every(
+        r"actions/setup-python@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-python@" + "12" * 20 + " # v99.1.2"
+    )),
+    ("checkout commit bump", replace_every(
+        r"actions/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/checkout@" + "ab" * 20 + " # v99.0.0"
+    )),
+    ("setup-go commit bump", replace_every(
+        r"actions/setup-go@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-go@" + "34" * 20 + " # v99.0.0"
     )),
     ("download-artifact commit bump", replace_every(
         r"actions/download-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/download-artifact@" + "cd" * 20 + " # v99.0.0"
@@ -679,13 +766,28 @@ def all_targets(build):
 def per_target_mutations(prefix):
     target = TARGETS[prefix]
     aggregate, prepare, shards, other = (f"{prefix}-test{suffix}" for suffix in ("", "-prepare", "-shards", "-other"))
-    planned = f"        if: ${{{{ always() && needs.{prefix}-test-prepare.result == 'success' }}}}\n"
+    planned = f"        if: ${{{{ !cancelled() && needs.{prefix}-test-prepare.result == 'success' }}}}\n"
     verify_tail = "            --expected-repository-sha '${{ github.sha }}'\n"
     first_result = f'"${target["components"][0].upper()}_RESULT" '
     last_component = target["components"][-1]
     # The leading newline anchors the job-level key, not a step's deeper `if`.
-    job_if = "\n    if: always()\n"
+    job_if = f"\n    if: {AGGREGATE_IF}\n"
     yield "aggregate job-level if removed", replace_in_job(aggregate, job_if, "\n")
+    yield "aggregate skipped on workflow cancellation", replace_in_job(
+        aggregate, job_if, "\n    if: ${{ !cancelled() && !github.event.pull_request.draft }}\n"
+    )
+    yield "cancelled run can pass with successful dependencies", replace_in_job(
+        aggregate, "        if: cancelled()\n        run: exit 1\n", "        if: false\n        run: exit 1\n"
+    )
+    yield "aggregate keeps working after cancellation", replace_in_job(
+        aggregate, planned, planned.replace("!cancelled()", "always()"), count=6
+    )
+    yield "skipped draft can satisfy the required check", replace_in_job(
+        aggregate, DRAFT_SUFFIX, ""
+    )
+    yield "aggregate skips failed dependencies", replace_in_job(aggregate, job_if, f"\n    if: {NOT_DRAFT}\n")
+    yield "aggregate runs on drafts", replace_in_job(aggregate, job_if, "\n    if: always()\n")
+    yield "prepare runs on drafts", replace_in_job(prepare, f"\n    if: {NOT_DRAFT}\n", "\n")
     yield "aggregate job-level if is !cancelled()", replace_in_job(
         aggregate, job_if, "\n    if: ${{ !cancelled() }}\n"
     )
@@ -720,7 +822,10 @@ def per_target_mutations(prefix):
         prepare, "${{ steps.shard-matrix.outputs.value }}", "'[0]'"
     )
     yield "shards do not need the plan", replace_in_job(shards, f"    needs: [{prefix}-test-prepare, {prefix}-test-core]\n", "")
-    yield "shard job timeout raised", replace_in_job(shards, "    timeout-minutes: 35\n", "    timeout-minutes: 105\n")
+    yield "shard job timeout raised", replace_in_job(
+        shards, f"    timeout-minutes: {target['shardTimeout']}\n", "    timeout-minutes: 105\n"
+    )
+
     yield "verifier escapes with || true", replace_in_job(
         aggregate, verify_tail, verify_tail.rstrip("\n") + " || true\n"
     )
@@ -733,7 +838,7 @@ def per_target_mutations(prefix):
         aggregate,
         "      - name: Verify exact root, package, process, and artifact coverage\n" + planned,
         "      - name: Verify exact root, package, process, and artifact coverage\n" + planned.replace(
-            "always() &&", "false &&"
+            "!cancelled() &&", "false &&"
         ),
     )
     yield "verifier step continue-on-error", replace_in_job(
@@ -755,7 +860,7 @@ def per_target_mutations(prefix):
     )
     yield "job dropped from needs", replace_in_job(aggregate, f", {prefix}-test-{last_component}]", "]")
     yield "check renamed", replace_in_job(
-        aggregate, f"    name: {target['check']}\n", f"    name: {target['check']} (all)\n"
+        aggregate, f"    name: {target['check']}{DRAFT_SUFFIX}\n", f"    name: {target['check']} (all){DRAFT_SUFFIX}\n"
     )
     yield "unit-test step if: false", replace_in_job(
         other,
@@ -782,6 +887,24 @@ def workflow_mutations():
         ("windows vet job continue-on-error", replace_in_job(
             "windows-test-vet", "    timeout-minutes: 10\n", "    timeout-minutes: 10\n    continue-on-error: true\n"
         )),
+        ("windows shard per-test timeout dropped", replace_in_job(
+            "windows-test-shards", "            --test-timeout 5m `\n", ""
+        )),
+        ("windows shard per-test timeout raised", replace_in_job(
+            "windows-test-shards", "            --test-timeout 5m `\n", "            --test-timeout 30m `\n"
+        )),
+        ("windows shard budget dropped", replace_in_job(
+            "windows-test-shards", "            --shard-budget 13m `\n", ""
+        )),
+        ("windows shard budget counts from the runner, not the job", replace_in_job(
+            "windows-test-shards", "            --budget-start $env:SHARD_JOB_STARTED `\n", ""
+        )),
+        ("windows shard stop deadline not derived from the job timeout", replace_in_job(
+            "windows-test-shards", "            --job-timeout 15m `\n", ""
+        )),
+        ("windows shard job timeout leaves no room to stop and upload", replace_in_job(
+            "windows-test-shards", "    timeout-minutes: 15\n", "    timeout-minutes: 14\n"
+        )),
         ("windows shard exit code discarded", replace_in_job("windows-test-shards", "          exit $LASTEXITCODE\n", "          exit 0\n")),
         ("windows prepare exit code unchecked", replace_in_job(
             "windows-test-prepare", "          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n", ""
@@ -789,7 +912,11 @@ def workflow_mutations():
         ("macos vet step if: false", replace_in_job(
             "macos-test-other", "        if: ${{ !cancelled() }}\n", "        if: false\n"
         )),
-        ("pull_request trigger removed", replace_once("  pull_request:\n", "")),
+        ("pull_request trigger removed", replace_once(
+            "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]\n", ""
+        )),
+        ("marking ready does not start checks", replace_once(", ready_for_review", "")),
+        ("returning to draft does not supersede a run", replace_once(", converted_to_draft", "")),
         ("push trigger narrowed", replace_once("    branches: [main]\n", "    branches: [release]\n")),
         ("pull requests no longer cancel superseded runs", replace_once(
             "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", "  cancel-in-progress: true\n"
@@ -804,7 +931,7 @@ def workflow_mutations():
         )),
         ("linux aggregate stops checking the corpus replay", replace_in_job(
             "linux-test",
-            "      - name: Require the fixture corpus replay\n        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}\n",
+            "      - name: Require the fixture corpus replay\n        if: ${{ !cancelled() && needs.linux-test-prepare.result == 'success' }}\n",
             "      - name: Require the fixture corpus replay\n        if: false\n",
         )),
         ("a second verify job appears", replace_once(
@@ -829,9 +956,18 @@ def workflow_mutations():
             r"actions/download-artifact@", "someone-else/download-artifact@"
         )),
         ("checkout swapped for another action", replace_every(r"actions/checkout@", "actions/checkout-fork@")),
-        ("checkout on a moving major tag", replace_every(r"actions/checkout@v\d+\.\d+\.\d+", "actions/checkout@v7")),
-        ("setup-go on a branch", replace_every(r"actions/setup-go@v\d+\.\d+\.\d+", "actions/setup-go@main")),
-        ("setup-python without a ref", replace_every(r"actions/setup-python@v\d+\.\d+\.\d+", "actions/setup-python")),
+        ("checkout on a moving major tag", replace_every(
+            r"actions/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/checkout@v7"
+        )),
+        ("checkout unpinned to its release tag", replace_every(
+            r"actions/checkout@[0-9a-f]{40} # (v\d+\.\d+\.\d+)", r"actions/checkout@\1"
+        )),
+        ("setup-go on a branch", replace_every(
+            r"actions/setup-go@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-go@main"
+        )),
+        ("setup-python without a ref", replace_every(
+            r"actions/setup-python@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-python"
+        )),
     ]
     return mutations
 
@@ -854,6 +990,27 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertNotEqual(mutated, self.text)
                 self.assertNotEqual(contract_failures(mutated), [], f"{label}: not reported")
 
+    def test_the_watchdog_stops_and_uploads_inside_the_job_timeout(self):
+        jobs = workflow_yaml.load(self.text)["jobs"]
+        self.assertEqual(watchdog_budget_failures(jobs), [])
+        job = jobs["windows-test-shards"]
+        launch = next(step for step in job["steps"] if step.get("name") == "Execute the assigned compiled roots")
+        self.assertEqual(job["timeout-minutes"] * 60, 13 * 60 + run_shard.stop_deadline(780.0, "15m") + 60)
+        original = launch["run"]
+        # The model and the workflow moved together still cannot squeeze the gap.
+        for label, old, new, timeout in (
+            ("budget eats the stop deadline", "--shard-budget 13m", "--shard-budget 14m", 15),
+            ("job timeout and its flag disagree", "--job-timeout 15m", "--job-timeout 15m", 16),
+            ("job timeout not passed", "--job-timeout 15m", "", 15),
+        ):
+            with self.subTest(label):
+                self.assertIn(old, original)
+                launch["run"] = original.replace(old, new)
+                job["timeout-minutes"] = timeout
+                self.assertNotEqual(watchdog_budget_failures(jobs), [], label)
+        launch["run"], job["timeout-minutes"] = original, 15
+        self.assertEqual(watchdog_budget_failures(jobs), [])
+
     def test_action_version_bumps_are_not_contract_changes(self):
         for label, mutate in ACCEPTED_ACTION_BUMPS:
             with self.subTest(bump=label):
@@ -870,8 +1027,9 @@ class WorkflowContractTests(unittest.TestCase):
         for prefix, target in TARGETS.items():
             with self.subTest(target=prefix):
                 job = jobs[f"{prefix}-test"]
-                self.assertEqual(job["name"], target["check"])
-                self.assertEqual(job["if"], "always()")
+                self.assertEqual(job["name"], target["check"] + DRAFT_SUFFIX)
+                self.assertEqual(job["name"].replace(DRAFT_SUFFIX, ""), target["check"])
+                self.assertEqual(job["if"], AGGREGATE_IF)
                 self.assertEqual(
                     job["needs"], [f"{prefix}-test-{component}" for component in target["components"]]
                 )
@@ -882,23 +1040,62 @@ class WorkflowContractTests(unittest.TestCase):
                     for upstream in [needed] if isinstance(needed, str) else needed:
                         self.assertIn(upstream, job["needs"])
 
+    def test_skipped_draft_jobs_cannot_supply_any_required_check(self):
+        jobs = workflow_yaml.load(self.text)["jobs"]
+        required = {"lint", "statusline (ubuntu-latest)", "statusline (macos-latest)"}
+        for target in TARGETS.values():
+            required.update([target["check"], target["check"].replace("test (", "build (")])
+        ready, draft = [], []
+        for key, job in jobs.items():
+            name = job.get("name", key)
+            for runner in job.get("strategy", {}).get("matrix", {}).get("os", [""]):
+                expanded = name.replace("${{ matrix.os }}", runner)
+                ready.append(expanded.replace(DRAFT_SUFFIX, ""))
+                draft.append(expanded.replace(DRAFT_SUFFIX, " (draft)"))
+        for check in required:
+            with self.subTest(check=check):
+                self.assertEqual(ready.count(check), 1)
+                self.assertNotIn(check, draft)
+                self.assertEqual(draft.count(check + " (draft)"), 1)
+
+    def test_cancelled_ready_runs_stop_work_and_fail_even_after_successful_dependencies(self):
+        jobs = workflow_yaml.load(self.text)["jobs"]
+        for name in ["lint", *(f"{prefix}-test" for prefix in TARGETS)]:
+            with self.subTest(job=name):
+                job = jobs[name]
+                self.assertEqual(job["if"], AGGREGATE_IF)
+                self.assertNotIn("continue-on-error", job)
+                steps = job["steps"] if name == "lint" else job["steps"][:-1]
+                self.assertEqual(steps[-1], REJECT_CANCELLED)
+                for step in steps[:-1]:
+                    self.assertIn("!cancelled()", step["if"])
+
     def test_no_test_path_job_or_step_can_pass_without_running(self):
         jobs = workflow_yaml.load(self.text)["jobs"]
-        # The only conditions on the test path, each of which widens when a step runs.
+        # Step conditions are independent of the job-level draft guard.
         allowed_conditions = {"always()", "${{ !cancelled() }}", "${{ github.event_name == 'push' }}"}
         for prefix in TARGETS:
             allowed = allowed_conditions | {
-                f"${{{{ always() && needs.{prefix}-test-prepare.result == 'success' }}}}"
+                f"${{{{ !cancelled() && needs.{prefix}-test-prepare.result == 'success' }}}}"
             }
             for name, job in jobs.items():
                 if not name.startswith(f"{prefix}-test"):
                     continue
                 with self.subTest(job=name):
                     self.assertNotIn("continue-on-error", job)
-                    self.assertEqual("if" in job, name == f"{prefix}-test")
+                    if name == f"{prefix}-test":
+                        self.assertEqual(job["if"], AGGREGATE_IF)
+                    elif "needs" in job:
+                        self.assertNotIn("if", job)
+                    else:
+                        self.assertEqual(job["if"], NOT_DRAFT)
                     for step in job["steps"]:
                         self.assertNotIn("continue-on-error", step)
-                        if "if" in step:
+                        if name == f"{prefix}-test" and step["if"] == "cancelled()":
+                            self.assertEqual(step, REJECT_CANCELLED)
+                        elif name == f"{prefix}-test" and step["if"] == LIVE_STEP:
+                            self.assertIn(step["uses"].split("@")[0], {"actions/checkout", "actions/setup-python"})
+                        elif "if" in step:
                             self.assertIn(step["if"], allowed)
                         script = step.get("run", "")
                         for escape in ("||", "exit 0", "set +e", "SilentlyContinue", "; true"):

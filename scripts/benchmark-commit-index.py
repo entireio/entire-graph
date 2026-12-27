@@ -41,8 +41,8 @@ def benchmark(directory):
     git("checkout", "--quiet", "--detach", "HEAD")
     base = git("rev-parse", "HEAD")
     cold = index()
-    limit = cold["index_latency_ms"] * 2 / 3
-    print(f"cold {cold['index_latency_ms']} ms, target <= {limit:g} ms", flush=True)
+    limit = cold["index_latency_ms"] / 4
+    print(f"cold {cold['index_latency_ms']} ms, target < {limit:g} ms", flush=True)
     passed = True
     for branch, file in [("edit", "index.go"), ("alternate", "env.go")]:
         git("checkout", "--quiet", "-b", branch, base)
@@ -71,14 +71,20 @@ def benchmark(directory):
             raise RuntimeError(f"{branch} unexpected reuse counts")
         if saved != entry.read_bytes():
             raise RuntimeError(f"{branch} snapshot differs from --force")
+        if result["resolution_fallback"] or result["files_resolved"] >= result["counts"]["parsed_files"]:
+            raise RuntimeError(f"{branch} did not reuse resolution")
+        if not forced["resolution_fallback"] or forced["files_resolved"] != forced["counts"]["parsed_files"]:
+            raise RuntimeError(f"{branch} forced build reused resolution")
         ms = result["index_latency_ms"]
+        passed &= ms < limit
         print(f"{branch} {ms} ms, reused {result['files_reused']} of "
-              f"{result['counts']['parsed_files']}, identical snapshot", flush=True)
+              f"{result['counts']['parsed_files']}, "
+              f"resolved {result['files_resolved']}, identical snapshot", flush=True)
         if branch == "edit":
             store_ms = result["phase_timings_ms"]["store_publication"]
             store_limit = forced["phase_timings_ms"]["store_publication"] / 5
             print(f"store publication {store_ms:.2f} ms, target < {store_limit:.2f} ms")
-            passed = ms <= limit and store_ms < store_limit
+            passed &= store_ms < store_limit
     return passed
 
 

@@ -1,0 +1,3 @@
+C# binds bare delegate invocations to the enclosing field
+- C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause
+- C#:A.cs:method:V.Go -> C#:A.cs:method:Own.Pause

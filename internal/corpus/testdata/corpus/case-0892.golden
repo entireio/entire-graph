@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=26 relations=74 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=26 relations=77 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "a.kt" Kotlin
 file "b.kt" Kotlin
@@ -99,8 +99,11 @@ PARAM_TYPE Kotlin:a.kt:method:User.use -> Kotlin:a.kt:interface:Greeter exact 0.
 PARAM_TYPE Kotlin:b.kt:method:Far.constructor -> Kotlin:a.kt:class:Other name_only 0.75 module/symbol
 READS_FIELD Kotlin:a.kt:method:User.thisProp -> Kotlin:a.kt:field:User.g type_inferred 0.9 file/symbol
 SIMILAR_TO Kotlin:b.kt:method:Far.constructor -> Kotlin:b.kt:method:Far.go pattern 1 workspace/symbol
+USES_TYPE Kotlin:a.kt:class:Adapter -> Kotlin:a.kt:class:Holder exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:class:User -> Kotlin:a.kt:interface:Greeter exact 0.85 file/symbol
 USES_TYPE Kotlin:a.kt:method:Adapter.constructor -> Kotlin:a.kt:class:Holder exact 0.85 file/symbol
 USES_TYPE Kotlin:a.kt:method:User.constructor -> Kotlin:a.kt:interface:Greeter exact 0.85 file/symbol
 USES_TYPE Kotlin:a.kt:method:User.use -> Kotlin:a.kt:interface:Greeter exact 0.85 file/symbol
+USES_TYPE Kotlin:b.kt:class:Far -> Kotlin:a.kt:class:Other name_only 0.75 module/symbol
 USES_TYPE Kotlin:b.kt:method:Far.constructor -> Kotlin:a.kt:class:Other name_only 0.75 module/symbol
-records sha256 79bed9006e69b07e88e6c4e345026b571fdd76cde1e0231ccb72445adf9cc446
+records sha256 a6b7d229dfd03546720b21a82072de987ea82bc55f9e1d0043cddbb972edf7e2

@@ -7,21 +7,21 @@ symbol Objective-C:View.m:class:Other#sig:e3886108d89660f9 5-6 "@implementation 
 symbol Objective-C:View.m:class:View#sig:78c9375b7a7695a1 7-12 "@interface View : NSObject @property (nonatomic) int selectedValue; - (int)selectedValue; - (int)peek:(Other *)other; - (int)own; @end"
 symbol Objective-C:View.m:class:View#sig:212fcd638d777f34 13-23 "@implementation View - (int)selectedValue { return 1; } - (int)peek:(Other *)other { return other.selectedValue; } - (int)own { return self.selectedValue; } @end"
 symbol Objective-C:View.m:method:View.selectedValue 14-16 "- (int)selectedValue" qualified "View.selectedValue" in Objective-C:View.m:class:View#sig:212fcd638d777f34
-symbol Objective-C:View.m:method:View.peek 17-19 "- (int)peek:(Other *)other" qualified "View.peek" in Objective-C:View.m:class:View#sig:212fcd638d777f34
+symbol Objective-C:View.m:method:View.peek: 17-19 "- (int)peek:(Other *)other" qualified "View.peek:" in Objective-C:View.m:class:View#sig:212fcd638d777f34
 symbol Objective-C:View.m:method:View.own 20-22 "- (int)own" qualified "View.own" in Objective-C:View.m:class:View#sig:212fcd638d777f34
 CONTAINS Objective-C:View.m:class:View#sig:212fcd638d777f34 -> Objective-C:View.m:method:View.own exact 1 file/symbol
-CONTAINS Objective-C:View.m:class:View#sig:212fcd638d777f34 -> Objective-C:View.m:method:View.peek exact 1 file/symbol
+CONTAINS Objective-C:View.m:class:View#sig:212fcd638d777f34 -> Objective-C:View.m:method:View.peek: exact 1 file/symbol
 CONTAINS Objective-C:View.m:class:View#sig:212fcd638d777f34 -> Objective-C:View.m:method:View.selectedValue exact 1 file/symbol
 DEFINES file:View.m -> Objective-C:View.m:class:Other#sig:273d61a155e9d6a2 exact 1 file/symbol
 DEFINES file:View.m -> Objective-C:View.m:class:Other#sig:e3886108d89660f9 exact 1 file/symbol
 DEFINES file:View.m -> Objective-C:View.m:class:View#sig:212fcd638d777f34 exact 1 file/symbol
 DEFINES file:View.m -> Objective-C:View.m:class:View#sig:78c9375b7a7695a1 exact 1 file/symbol
 DEFINES file:View.m -> Objective-C:View.m:method:View.own exact 1 file/symbol
-DEFINES file:View.m -> Objective-C:View.m:method:View.peek exact 1 file/symbol
+DEFINES file:View.m -> Objective-C:View.m:method:View.peek: exact 1 file/symbol
 DEFINES file:View.m -> Objective-C:View.m:method:View.selectedValue exact 1 file/symbol
 EXTENDS Objective-C:View.m:class:Other#sig:273d61a155e9d6a2 -> external:type:NSObject name_only 0.8 external/external
 EXTENDS Objective-C:View.m:class:View#sig:78c9375b7a7695a1 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:View.m:class:Other#sig:273d61a155e9d6a2 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:View.m:class:View#sig:78c9375b7a7695a1 -> external:type:NSObject name_only 0.8 external/external
-USES_TYPE Objective-C:View.m:method:View.peek -> Objective-C:View.m:class:Other#sig:273d61a155e9d6a2 exact 0.85 file/symbol
-records sha256 ab1cab1b5ffa45f3408fb8bb79989270a2c9b024096f87e6e739ca99c1243e05
+USES_TYPE Objective-C:View.m:method:View.peek: -> Objective-C:View.m:class:Other#sig:273d61a155e9d6a2 exact 0.85 file/symbol
+records sha256 0de1daf5679cd8cc31333c38bd08461cf69b6dd5d0ec834d13f5e005620fd7a5

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=9 relations=22 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=9 relations=23 partial_failures=0 completeness=ok
 languages Java=semantic
 file "OrderDto.java" Java
 file "Svc.java" Java
@@ -33,6 +33,7 @@ IMPORTS file:Svc.java -> external:import:java.util.List name_only 0.8 external/e
 IMPORTS file:Svc.java -> external:import:java.util.Map name_only 0.8 external/external
 RETURNS_TYPE Java:Svc.java:method:Svc.all -> Java:OrderDto.java:class:OrderDto import_resolved 0.85 module/symbol
 RETURNS_TYPE Java:Svc.java:method:Svc.first -> Java:OrderDto.java:class:OrderDto import_resolved 0.85 module/symbol
+USES_TYPE Java:Svc.java:class:Svc -> Java:OrderDto.java:class:OrderDto import_resolved 0.85 module/symbol
 USES_TYPE Java:Svc.java:method:Svc.all -> Java:OrderDto.java:class:OrderDto import_resolved 0.85 module/symbol
 USES_TYPE Java:Svc.java:method:Svc.first -> Java:OrderDto.java:class:OrderDto import_resolved 0.85 module/symbol
-records sha256 e5b24524dfa1fdd6ab3a650151baa295850d707aeb497db2bb3d80f85fbf0c83
+records sha256 3bd3ec9ee91b6e8a5aa9f8ac3526bfaf90f889cc7bb2915aea06c062d5838307

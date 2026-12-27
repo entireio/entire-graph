@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=6 relations=12 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=7 relations=16 partial_failures=0 completeness=ok
 languages JavaScript=semantic Python=semantic Ruby=semantic
 file "blockcall.rb" Ruby
 file "incontext.rb" Ruby
@@ -8,16 +8,21 @@ file "toplevel.rb" Ruby
 file "widget.py" Python
 file "widget.rb" Ruby
 file "wj.js" JavaScript
+symbol Ruby:blockcall.rb:task:ops:fix 2-4 "task fix: :environment"
 symbol Ruby:incontext.rb:class:Runner 1-5 "class Runner"
 symbol Ruby:incontext.rb:method:Runner.go 2-4 "def self.go" qualified "Runner.go" in Ruby:incontext.rb:class:Runner
 symbol Python:widget.py:function:tally 1-2 "def tally()"
 symbol Ruby:widget.rb:class:Widget 1-5 "class Widget"
 symbol Ruby:widget.rb:method:Widget.tally 2-4 "def self.tally" qualified "Widget.tally" in Ruby:widget.rb:class:Widget
 symbol JavaScript:wj.js:function:tally 1-1 "function tally()"
+CALLS Ruby:blockcall.rb:task:ops:fix -> Ruby:widget.rb:method:Widget.tally name_only 0.66 module/symbol
 CALLS Ruby:incontext.rb:method:Runner.go -> Ruby:widget.rb:method:Widget.tally name_only 0.66 module/symbol
 CALLS file:toplevel.js -> JavaScript:wj.js:function:tally import_resolved 0.8 module/symbol
+CALLS file:toplevel.py -> Python:widget.py:function:tally import_resolved 0.8 module/symbol
+CALLS file:toplevel.rb -> Ruby:widget.rb:method:Widget.tally name_only 0.66 module/symbol
 CONTAINS Ruby:incontext.rb:class:Runner -> Ruby:incontext.rb:method:Runner.go exact 1 file/symbol
 CONTAINS Ruby:widget.rb:class:Widget -> Ruby:widget.rb:method:Widget.tally exact 1 file/symbol
+DEFINES file:blockcall.rb -> Ruby:blockcall.rb:task:ops:fix exact 1 file/symbol
 DEFINES file:incontext.rb -> Ruby:incontext.rb:class:Runner exact 1 file/symbol
 DEFINES file:incontext.rb -> Ruby:incontext.rb:method:Runner.go exact 1 file/symbol
 DEFINES file:widget.py -> Python:widget.py:function:tally exact 1 file/symbol
@@ -26,4 +31,4 @@ DEFINES file:widget.rb -> Ruby:widget.rb:method:Widget.tally exact 1 file/symbol
 DEFINES file:wj.js -> JavaScript:wj.js:function:tally exact 1 file/symbol
 IMPORTS file:toplevel.js -> file:wj.js import_resolved 0.95 module/file
 IMPORTS file:toplevel.py -> file:widget.py import_resolved 0.88 module/file
-records sha256 478017a871f2b16455f15170989ee596019b4f975ce3cf7b43d7c4fb106c671f
+records sha256 1237369dcb7782a97c840067f19116243fbac23e3dd311367bffef42853ae941

@@ -11,6 +11,16 @@ entire graph query --repo . --format text "where is token refresh handled?"
 
 Use one form at a time. Queries beginning with `-` require `--query`.
 
+To search one package, pass `--in <dir>` relative to `--repo`. For example,
+`entire graph query --repo . --in internal/cli --top-k 3 "parse arguments"`
+uses up to three slots for that directory and its descendants. The scope
+applies before `--max-indexed-files` and also covers `--deep`, graph expansion
+and related results. A scoped query runs a fresh search even if a session
+has a saved answer. Repository diagnostics and build manifests used to
+derive a verification command can still describe the wider checkout.
+See [interactive lookups](commands.md#inspect) for path rules
+and exit codes.
+
 ## Ranking
 
 Ranking is hybrid: lexical scoring over bodies, identifiers (camelCase and
@@ -81,14 +91,17 @@ The default format is JSON, one object per query:
   hit is a known symbol, the `signals` that ranked it, and a source `snippet`.
   Trailing entries in `section: "related"` are zero-scored context, such as
   callers, siblings, or a covering test adjacent to the real hits.
-- `literal_cluster`: occurrences of a distinctive literal from the top hits
-  across the repository, tagged by role (edit site vs consumer).
-- `verify_command`: a suggested check, with the evidence it was derived from
-  and a `tier`: `narrow` (a focused test), a suite fallback, a build check, or
-  a residual floor when nothing narrower can be derived. Text and agent
-  formats render it as a `VERIFY:` line. It is a suggestion constructed from
-  repository contents; read it before running it (see
-  [trust and security](trust-and-security.md)).
+- `literal_cluster`: occurrences of a distinctive literal from the top hits,
+  tagged by role (edit site vs consumer). With `--in`, `directory` names
+  the scope of the hits and totals.
+- `verify_command` suggests a check and names its evidence. The `tier` describes
+  how the command was derived. Even the narrowest supported command can run a
+  whole package. The optional `scope` distinguishes an anchored Go test (`test`),
+  a Cargo substring (`filter`), an unfiltered Cargo target (`target`), a
+  `package` or a `suite` fallback. An absent scope makes no claim about test count.
+  Text and agent formats render the suggestion under `VERIFY:`. Inspect the
+  command before running it (see [trust and security](trust-and-security.md)).
+  Confirm the intended tests actually ran, including for filtered commands.
   When no in-scope command can be derived for a subdirectory `--repo`, manifest
   discovery may continue to the enclosing physical Git checkout root. The
   emitted command uses `cd <absolute-physical-root> && ...`, including that local
@@ -144,9 +157,9 @@ without adding signals after the producer's byte budget has been finalized.
 
 ## Profiles
 
-Term-rarity weights use repository-wide content frequencies when the search can
-establish exact counts. Bounded or unread-file cases that cannot establish them
-fall back to statistics from the inspected sample. This corrects a bias from
+Term-rarity weights use content frequencies across the search scope when
+the search can establish exact counts. A bounded search or unread files
+may require statistics from the inspected sample. This corrects a bias from
 counting only files preselected for matching the query, and can change result
 order. Other ranking inputs, such as average candidate length, can still vary
 between backends. The [pinned scoring comparison](../bench/search/README.md)

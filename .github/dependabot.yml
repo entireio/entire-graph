@@ -17,6 +17,29 @@ updates:
       prefix: chore
       include: scope
 
+  # The Rust engine. Advisories are also checked by cargo deny in the
+  # security workflow; this keeps the lockfile moving between advisories.
+  - package-ecosystem: cargo
+    directory: /rust/graph-core
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      cargo-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # Grammar crates are pinned to the host's Tree-sitter ABI 14 (see
+      # Cargo.toml); tree-sitter-solidity 1.2.12+ needs ABI 15.
+      - dependency-name: tree-sitter-solidity
+        versions: [">=1.2.12"]
+      - dependency-name: tree-sitter-powershell
+        versions: [">0.25.9"]
+    commit-message:
+      prefix: chore
+      include: scope
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -1,0 +1,55 @@
+stats files=11 parsed=11 symbols=15 relations=25 partial_failures=0 completeness=ok
+languages MATLAB=semantic Objective-C++=inventory-only Objective-C=semantic
+file "both/Bridge.m" Objective-C
+file "both/f.m" MATLAB
+file "both/x.mm" Objective-C++
+file "data/calls.m" MATLAB
+file "data/empty.m" MATLAB
+file "data/fit.m" MATLAB
+file "ios/Looks.m" MATLAB
+file "ios/Widget.h" Objective-C
+file "ios/Widget.m" Objective-C
+file "odd/table.m" MATLAB
+file "scripts/prep.m" MATLAB
+external external:type:NSObject type "NSObject"
+symbol Objective-C:both/Bridge.m:class:Bridge 2-5 "@implementation Bridge - (void)run { [self stop]; } - (void)stop {} @end"
+symbol Objective-C:both/Bridge.m:method:Bridge.run 3-3 "- (void)run" qualified "Bridge.run" in Objective-C:both/Bridge.m:class:Bridge
+symbol Objective-C:both/Bridge.m:method:Bridge.stop 4-4 "- (void)stop" qualified "Bridge.stop" in Objective-C:both/Bridge.m:class:Bridge
+symbol MATLAB:both/f.m:function:f 1-3 "function y = f(x)"
+symbol Objective-C++:both/x.mm:document:x 1-2 "objective-c++ document x"
+symbol MATLAB:data/calls.m:script:calls 1-2 "calls"
+symbol MATLAB:data/fit.m:function:fit 1-3 "function p = fit(x, y)"
+symbol MATLAB:ios/Looks.m:function:looks 1-3 "function y = looks(x)"
+symbol Objective-C:ios/Widget.h:class:Widget 2-4 "@interface Widget : NSObject - (void)draw; @end"
+symbol Objective-C:ios/Widget.m:class:Widget 2-5 "@implementation Widget - (void)draw { [self layout]; } - (void)layout {} @end"
+symbol Objective-C:ios/Widget.m:method:Widget.draw 3-3 "- (void)draw" qualified "Widget.draw" in Objective-C:ios/Widget.m:class:Widget
+symbol Objective-C:ios/Widget.m:method:Widget.layout 4-4 "- (void)layout" qualified "Widget.layout" in Objective-C:ios/Widget.m:class:Widget
+symbol MATLAB:odd/table.m:script:table 1-2 "table"
+symbol MATLAB:scripts/prep.m:function:prep 2-4 "function r = prep(x)"
+symbol MATLAB:scripts/prep.m:function:offset 6-8 "function o = offset(x)"
+CALLS MATLAB:data/fit.m:function:fit -> MATLAB:scripts/prep.m:function:prep import_resolved 0.9 module/symbol
+CALLS MATLAB:scripts/prep.m:function:prep -> MATLAB:scripts/prep.m:function:offset exact 0.95 file/symbol
+CALLS Objective-C:both/Bridge.m:method:Bridge.run -> Objective-C:both/Bridge.m:method:Bridge.stop type_inferred 0.9 file/symbol
+CALLS Objective-C:ios/Widget.m:method:Widget.draw -> Objective-C:ios/Widget.m:method:Widget.layout type_inferred 0.9 file/symbol
+CONTAINS Objective-C:both/Bridge.m:class:Bridge -> Objective-C:both/Bridge.m:method:Bridge.run exact 1 file/symbol
+CONTAINS Objective-C:both/Bridge.m:class:Bridge -> Objective-C:both/Bridge.m:method:Bridge.stop exact 1 file/symbol
+CONTAINS Objective-C:ios/Widget.m:class:Widget -> Objective-C:ios/Widget.m:method:Widget.draw exact 1 file/symbol
+CONTAINS Objective-C:ios/Widget.m:class:Widget -> Objective-C:ios/Widget.m:method:Widget.layout exact 1 file/symbol
+DEFINES file:both/Bridge.m -> Objective-C:both/Bridge.m:class:Bridge exact 1 file/symbol
+DEFINES file:both/Bridge.m -> Objective-C:both/Bridge.m:method:Bridge.run exact 1 file/symbol
+DEFINES file:both/Bridge.m -> Objective-C:both/Bridge.m:method:Bridge.stop exact 1 file/symbol
+DEFINES file:both/f.m -> MATLAB:both/f.m:function:f exact 1 file/symbol
+DEFINES file:both/x.mm -> Objective-C++:both/x.mm:document:x exact 1 file/symbol
+DEFINES file:data/calls.m -> MATLAB:data/calls.m:script:calls exact 1 file/symbol
+DEFINES file:data/fit.m -> MATLAB:data/fit.m:function:fit exact 1 file/symbol
+DEFINES file:ios/Looks.m -> MATLAB:ios/Looks.m:function:looks exact 1 file/symbol
+DEFINES file:ios/Widget.h -> Objective-C:ios/Widget.h:class:Widget exact 1 file/symbol
+DEFINES file:ios/Widget.m -> Objective-C:ios/Widget.m:class:Widget exact 1 file/symbol
+DEFINES file:ios/Widget.m -> Objective-C:ios/Widget.m:method:Widget.draw exact 1 file/symbol
+DEFINES file:ios/Widget.m -> Objective-C:ios/Widget.m:method:Widget.layout exact 1 file/symbol
+DEFINES file:odd/table.m -> MATLAB:odd/table.m:script:table exact 1 file/symbol
+DEFINES file:scripts/prep.m -> MATLAB:scripts/prep.m:function:offset exact 1 file/symbol
+DEFINES file:scripts/prep.m -> MATLAB:scripts/prep.m:function:prep exact 1 file/symbol
+EXTENDS Objective-C:ios/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:ios/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
+records sha256 1163368fa010656f62626d42ef106147e7e18a592e65254d37b43856e043ef1a

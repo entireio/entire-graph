@@ -1,0 +1,5 @@
+C++ qualified calls exclude the sibling namespace and prototype-only edges
++ C++:main.cpp:function:run -> C++:util.cpp:function:util.greet
+- C++:main.cpp:function:run -> C++:util.cpp:function:other.greet
+- file:util.h -> C++:util.cpp:function:other.greet
+- file:util.h -> C++:util.cpp:function:util.greet

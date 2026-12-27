@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=12 relations=28 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=12 relations=30 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Engine.swift" Swift
 file "Use.swift" Swift
@@ -43,4 +43,6 @@ IMPORTS file:Use.swift -> external:import:Foundation name_only 0.8 external/exte
 PARAM_TYPE Swift:Use.swift:method:P.viaParam -> Swift:Engine.swift:class:Engine import_resolved 0.85 module/symbol
 READS_FIELD Swift:Use.swift:method:P.viaSelf -> Swift:Use.swift:field:P.engine type_inferred 0.9 file/symbol
 USES_TYPE Swift:Use.swift:method:P.viaParam -> Swift:Engine.swift:class:Engine import_resolved 0.85 module/symbol
-records sha256 4b3c32b1dcc6020d0a6df7c1524dc97abf3349c872842cf086bd52142715a569
+USES_TYPE Swift:Use.swift:struct:P -> Swift:Engine.swift:class:Data import_resolved 0.85 module/symbol
+USES_TYPE Swift:Use.swift:struct:P -> Swift:Engine.swift:class:Engine import_resolved 0.85 module/symbol
+records sha256 a630e6914302f6a650d52e36bb98788d31e22c71b457d73a7385c8bcc109bac0

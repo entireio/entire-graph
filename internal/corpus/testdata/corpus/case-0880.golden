@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=11 relations=18 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=11 relations=23 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "a.kt" Kotlin
 external external:import:kotlin.reflect.KClass import "kotlin.reflect.KClass"
@@ -31,4 +31,9 @@ DEFINES file:a.kt -> Kotlin:a.kt:method:Ctl.ctl2 exact 1 file/symbol
 DEFINES file:a.kt -> Kotlin:a.kt:method:Ctl.k exact 1 file/symbol
 DEFINES file:a.kt -> Kotlin:a.kt:method:ManyToOne.constructor exact 1 file/symbol
 IMPORTS file:a.kt -> external:import:kotlin.reflect.KClass name_only 0.8 external/external
-records sha256 440271573b4eb7df22ac3c7955f460314ff45856f0bebb79a5454229a54f28f9
+USES_TYPE Kotlin:a.kt:class:Bill -> Kotlin:a.kt:class:ManyToOne exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:class:Builtin -> Kotlin:a.kt:class:ManyToOne exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:class:Order -> Kotlin:a.kt:class:Customer exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:class:Order -> Kotlin:a.kt:class:ManyToOne exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:method:Ctl.k -> Kotlin:a.kt:class:Customer exact 0.85 file/symbol
+records sha256 4d8a4c222fdc88727541a441000a2b8598fae28dd75b8a8f2753764f53da4c3b

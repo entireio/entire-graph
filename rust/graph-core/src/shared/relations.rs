@@ -732,7 +732,7 @@ pub(crate) fn scan_names(
     dart: bool,
     masked: bool,
 ) -> std::collections::BTreeMap<&str, bool> {
-    scan_names_with_sites(content, javascript, dart, masked, None)
+    scan_names_with_sites(content, javascript, dart, masked, None, None)
 }
 
 // A component's top-level block spans the whole file. Retain the first
@@ -744,6 +744,7 @@ pub(crate) fn scan_names_with_sites<'a>(
     dart: bool,
     masked: bool,
     mut sites: Option<&mut std::collections::BTreeMap<&'a str, usize>>,
+    mut tokens: Option<&mut super::scip::Tokens>,
 ) -> std::collections::BTreeMap<&'a str, bool> {
     let mut scratch;
     let bytes = if masked {
@@ -759,6 +760,9 @@ pub(crate) fn scan_names_with_sites<'a>(
     let (mut line, mut pos) = (0, 0);
     for token in spans.drain(..) {
         let name = &content[token.start..token.start + token.size];
+        if let Some(found) = tokens.as_deref_mut() {
+            found.push(name, token.start);
+        }
         if let Some(lines) = sites.as_deref_mut() {
             line += content.as_bytes()[pos..token.start]
                 .iter()
@@ -772,9 +776,11 @@ pub(crate) fn scan_names_with_sites<'a>(
     if javascript {
         js_args(bytes, &mut spans);
         for token in spans {
-            names
-                .entry(&content[token.start..token.start + token.size])
-                .or_insert(true);
+            let name = &content[token.start..token.start + token.size];
+            if let Some(found) = tokens.as_deref_mut() {
+                found.push_callback(name, token.start);
+            }
+            names.entry(name).or_insert(true);
         }
     }
     names

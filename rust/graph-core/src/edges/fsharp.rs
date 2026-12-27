@@ -16,7 +16,7 @@ pub(super) struct Project<'a> {
     module_members: HashMap<&'a str, Vec<(&'a str, &'a Symbol)>>,
 }
 
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 enum Scope {
     Exact(String),
     Suffix(String),
@@ -240,6 +240,7 @@ impl<'a> Project<'a> {
         index_file: usize,
         pending: &mut flows::Pending<'_>,
         emit: &mut dyn FnMut(Relation),
+        positions: Option<&scip::Sites<'_>>,
     ) {
         let text = mask(source);
         let direct = source
@@ -323,11 +324,30 @@ impl<'a> Project<'a> {
                     .join("\n")
             });
             let direct_code = bare.as_deref().unwrap_or(&code);
-            let mut names = resolver::scan_names(direct_code, false, false, false);
-            if !top {
-                application::scan(direct_code, &callable_names, &mut names);
-            }
+            // Module and file scans replace nested lines with empty strings.
+            // Their line numbers and byte columns survive, absolute bytes do not.
+            let block_lines = positions.map(|_| {
+                std::iter::once(0)
+                    .chain(direct_code.match_indices('\n').map(|(i, _)| i + 1))
+                    .collect::<Vec<_>>()
+            });
+            let mut tokens = positions.map(|_| scip::Tokens::default());
+            let mut names = resolver::scan_names_with_sites(
+                direct_code,
+                false,
+                false,
+                false,
+                None,
+                tokens.as_mut(),
+            );
+            let bound = if top {
+                None
+            } else {
+                application::scan(direct_code, &callable_names, &mut names, tokens.as_mut())
+            };
             let mut sites = BTreeSet::new();
+            let mut qualified =
+                positions.map(|_| std::collections::BTreeMap::<_, Vec<usize>>::new());
             for name in names.keys() {
                 if !file.symbols.iter().any(|s| {
                     s.local
@@ -351,15 +371,33 @@ impl<'a> Project<'a> {
                 let current = before.rsplit('\n').next().unwrap();
                 let path = shadow(&lines, line, current, qualifier);
                 let caller = self.scopes.get(from.id.as_str()).map_or("", String::as_str);
-                sites.insert((name, path.and_then(|q| self.scope(caller, &q))));
+                let scope = path.and_then(|q| self.scope(caller, &q));
+                if let (Some(measured), Some(scope)) = (&mut qualified, &scope) {
+                    let token = cap.get(2).unwrap();
+                    if code[token.end()..].trim_start().starts_with('(') {
+                        measured
+                            .entry((name, scope.clone()))
+                            .or_default()
+                            .push(token.start());
+                    }
+                }
+                sites.insert((name, scope));
             }
             for c in re!(r"(?:^|[^!%&*+./<=>?@^|~:$-])\|{1,3}>\s*([\w']+\b|``[^`\r\n]+``)")
                 .captures_iter(&code)
             {
                 let m = c.get(1).unwrap();
                 if !code[m.end()..].starts_with('.') {
+                    if let Some(tokens) = &mut tokens {
+                        tokens.push(m.as_str(), m.start());
+                    }
                     sites.insert((m.as_str(), None));
                 }
+            }
+            // An application can also match a pipeline or parenthesized
+            // expression. Count it once, including beyond the export cap.
+            if let Some(tokens) = &mut tokens {
+                tokens.sort_dedup();
             }
             for (name, scope) in sites {
                 if name == from.name {
@@ -377,6 +415,24 @@ impl<'a> Project<'a> {
                 } else {
                     Evidence::symbol("call_site", from, name)
                 });
+                if let (Some(output), Some(starts), Some(tokens)) =
+                    (positions, &block_lines, &tokens)
+                {
+                    let positions = match scope {
+                        Some(scope) => qualified
+                            .as_ref()
+                            .and_then(|m| m.get(&(name, scope)))
+                            .map_or(&[][..], Vec::as_slice),
+                        None if bound.as_ref().is_some_and(|names| names.contains(name)) => &[],
+                        None => tokens.offsets(name),
+                    };
+                    let offsets = positions.iter().filter_map(|&pos| {
+                        let row = starts.partition_point(|&start| start <= pos) - 1;
+                        let base = output.line_start(from.start_line - 1 + row)?;
+                        Some(base + (pos - starts[row]))
+                    });
+                    output.record_offsets(&r, name, 0, offsets);
+                }
                 emit(r);
             }
             if self.full && !top && from.kind != "module" {

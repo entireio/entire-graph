@@ -1,5 +1,5 @@
 use super::*;
-use quick_xml::{events::Event, name::ResolveResult, NsReader};
+use quick_xml::{events::Event, name::ResolveResult, NsReader, XmlVersion};
 
 pub(super) fn extension(path: &str) -> String {
     path.rsplit_once('.')
@@ -73,7 +73,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
     let mut line = 1;
     let mut offset = 0;
     loop {
-        let before = xml.buffer_position();
+        let before = usize::try_from(xml.buffer_position()).map_err(|e| e.to_string())?;
         let event = xml.read_event().map_err(|e| e.to_string())?;
         line += text.as_bytes()[offset..before]
             .iter()
@@ -89,13 +89,15 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             }
             Event::Eof => break,
             Event::DocType(_) => return Err("DTD declarations are unsupported".into()),
-            Event::Text(t) if depth == 0 && !t.as_ref().trim_ascii().is_empty() => {
+            Event::Text(t) if depth == 0 && !t.trim_ascii().is_empty() => {
                 return Err("text outside document root".into())
             }
+            // An entity reference is its own event, not part of the text.
+            Event::GeneralRef(_) if depth == 0 => return Err("text outside document root".into()),
             _ => continue,
         };
-        let (binding, local) = xml.resolve_element(element.name());
-        let name = std::str::from_utf8(local.as_ref()).map_err(|e| e.to_string())?;
+        let (binding, local) = xml.resolver().resolve_element(element.name());
+        let name = local.as_ref();
         if depth == 0 {
             let want = if ext == "slnx" { "Solution" } else { "Project" };
             if root || (!xaml && name != want) {
@@ -106,7 +108,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
         if xaml && !name.contains('.') {
             let qualified = match binding {
                 ResolveResult::Bound(ns) => {
-                    let ns = String::from_utf8_lossy(ns.as_ref());
+                    let ns = ns.as_ref();
                     ns.strip_prefix("clr-namespace:")
                         .or_else(|| ns.strip_prefix("using:"))
                         .map(|p| qualify(p.split(';').next().unwrap_or(""), name))
@@ -121,10 +123,14 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
         let mut conditional = false;
         for attr in element.attributes() {
             let attr = attr.map_err(|e| e.to_string())?;
-            let key = std::str::from_utf8(attr.key.as_ref()).map_err(|e| e.to_string())?;
+            let key = attr.key.as_ref();
             conditional |= key.eq_ignore_ascii_case("Condition");
             let value = attr
-                .unescape_value_with(quick_xml::escape::resolve_predefined_entity)
+                .normalized_value_with(
+                    XmlVersion::Implicit1_0,
+                    128,
+                    quick_xml::escape::resolve_predefined_entity,
+                )
                 .map_err(|e| e.to_string())?;
             let value = value.trim();
             if value.is_empty() {
@@ -137,10 +143,10 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
                 sdk_project = true;
             }
             if xaml {
-                let (ns, local) = xml.resolve_attribute(attr.key);
+                let (ns, local) = xml.resolver().resolve_attribute(attr.key);
                 let directive = key == "x:Class"
-                    || (local.as_ref() == b"Class"
-                        && matches!(ns, ResolveResult::Bound(uri) if uri.as_ref()==b"http://schemas.microsoft.com/winfx/2006/xaml"));
+                    || (local.as_ref() == "Class"
+                        && matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == "http://schemas.microsoft.com/winfx/2006/xaml"));
                 if depth == 0 && directive {
                     out.class = Some(value.into());
                     out.types.push((line, value.into()));

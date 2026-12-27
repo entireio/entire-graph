@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=17 relations=45 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=17 relations=46 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "A.kt" Kotlin
 symbol Kotlin:A.kt:class:Svc 2-2 "class Svc"
@@ -59,8 +59,9 @@ PARAM_TYPE Kotlin:A.kt:method:Host.constructor -> Kotlin:A.kt:class:Svc exact 0.
 PARAM_TYPE Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:A.kt:function:makeOther -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:class:Builder exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Host -> Kotlin:A.kt:class:Svc exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:function:makeOther -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:method:Host.constructor -> Kotlin:A.kt:class:Svc exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:class:Builder exact 0.85 file/symbol
-records sha256 1ec5827b3c0e07f77d13afde34c44b88999aacac8eb4906ef2f90cd360ac107d
+records sha256 9858f8a1fd19d8ee6d80f3c16fdd1b55c8a8bdcfa6b931303864d131d1ca1b0f

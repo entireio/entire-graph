@@ -21,8 +21,8 @@ and `Externals`.
 | Completeness scope | `completeness.go:62-107` via `neighbors.go:407`, `impact.go:434` | `Header.Stats.CompletenessLevel`, `Header.Completeness.Languages`, `Header.PartialFailures`, `Header.Warnings`; **scan of all `Files`** (`Path` → `Language`) | header + all file rows |
 | Source reader | `callsite.go:92-164` via `neighbors.go:170`, `impact.go:196`, `def.go:195` | `Header.Commit`, `Header.RepoRoot` | header |
 | `--symbol path:line` | `symbolref.go:51-79`, `matchSnapshotFilePath` `:150-171`, `snapshotFilePaths` `:174-180` | **scan of all `Files`** (`Path`), case-insensitive exact or unique suffix | the loader returns the full snapshot for any name ending `:<positive int>` (a superset of what `parseSymbolRef` treats as positional) |
-| Exact resolution | `resolveFocusSymbols` `symbolref.go:197-222`, `resolveFocusSymbolsByID` `:228-236`, `filterFocusSymbolsByLine` `:238-272` | **scan of all `Symbols`**: exact `ID` wins outright; else `strings.EqualFold` on `Name` OR `QualifiedName`; then `--file` (`EqualFold(FilePath)`), `--kind` (`EqualFold(Kind)`), `--line` (`StartLine`, `EndLine`) narrow | starting set: `id IN names` OR `name_fold IN fold(names)` OR `qname_fold IN fold(names)`. Filters only narrow, so this is a superset of every exact answer |
-| Fuzzy ladder | `resolveFocusSymbolsOrFuzzy` `symbolref.go:606-676`, `symbolNameMatchTier` `:680-713` | **ranks over every symbol** (`Name`, `QualifiedName`, `FilePath`, `Kind`, `StartLine`, `ID`) | not served focused: when exact resolution on a focused snapshot is empty, the verb reloads with `LoadOrBuildProviderSnapshot` before the ladder (Task 5) |
+| Exact resolution | `resolveFocusSymbols` `symbolref.go:197-222`, `resolveFocusSymbolsByID` `:228-236`, `filterFocusSymbolsByLine` `:238-272` | **scan of all `Symbols`**: exact `ID` wins outright; else `strings.EqualFold` on `Name` OR `QualifiedName` (or, for a name typed without accents, equality once the recorded name's Latin accents are removed); then `--file` (`EqualFold(FilePath)`), `--kind` (`EqualFold(Kind)`), `--line` (`StartLine`, `EndLine`) narrow; then only the closest spelling (exact, case-folded, accent-folded) stays, and Markdown headings drop when a code definition matched | starting set: `id IN names` OR `name_fold IN fold(names)` OR `qname_fold IN fold(names)`. Filters only narrow, so this is a superset of every exact answer that is not accent-folded; an accent-folded match is absent, so exact resolution misses on the focused snapshot and the verb reloads the full one |
+| Fuzzy ladder | `resolveFocusSymbolsOrFuzzy` `symbolref.go:606-676`, `resolveModulePathSymbols`, `symbolNameMatchTier` `:680-713` | **ranks over every symbol** (`Name`, `QualifiedName`, `FilePath`, `Kind`, `StartLine`, `ID`) | not served focused: when exact resolution on a focused snapshot is empty, the verb reloads with `LoadOrBuildProviderSnapshot` before the ladder (Task 5) |
 | Match bodies | `symbolMatchBodiesFromReader` `symbolref.go:754-799` | matched symbols' `FilePath`, `StartLine`, `EndLine`, `Name`, `QualifiedName`, `Kind` | starting set |
 
 ## neighbors (`neighbors.go`)
@@ -34,7 +34,7 @@ Load at `:155-161`; answer built by `buildNeighborResponseFromReader` `:335-499`
 | Endpoint index | `:340-349` | **scan of all `Files`, `Symbols`, `Externals`** into an ID map; only relation endpoints are looked up in it |
 | Name resolution | `:350-355` | `parseSymbolRef` + `resolveFocusSymbolsOrFuzzy` (see shared rows) over `Symbols`, `Files` |
 | Disambiguation | `:409-419` | more than one focus: matched symbols only, no relations |
-| Hop 1 | `:432-452` | **scan of all `Relations`**: `Type` matches `--relation` (`CALLS` also admits `CONSTRUCTS`, `neighborRelationMatches` `:621-626`); `ToID` in focus for `in`, `FromID` in focus for `out` |
+| Hop 1 | `:432-452` | **scan of all `Relations`**: `Type` matches any `--relation` type listed (`CALLS` also admits `CONSTRUCTS`, `neighborRelationMatches` `:621-626`); `ToID` in focus for `in`, `FromID` in focus for `out` |
 | Relation fields | `edgeForRelation` `:639-646` | `Type`, `Confidence`, `Resolution`, `Reason`, `Evidence`, `WarningCodes`, `EvidenceDropped` |
 | Endpoint fields | `endpointForSymbol` `:501-507`, `endpointForFile` `:509-514`, `endpointForExternal` `:628-637` | other end's `ID`, `Name`, `QualifiedName`, `Kind`, `FilePath`, `StartLine`, `EndLine`, `Language`; file `Path`, `Language`; external `Value`, `Kind`, `FilePath`, `StartLine` |
 | `--depth 2` | `:475-490` | **no second hop**: paths are the product of the focus's hop-1 incoming and outgoing edges |
@@ -143,7 +143,7 @@ expands the same frontier again.
 
 | Verb | `Names` | `Hops` | `Kinship` |
 | --- | --- | --- | --- |
-| neighbors | `--symbol` | hop 1: `--relation` (+`CONSTRUCTS` for `CALLS`); `In` unless `--direction out`, `Out` unless `--direction in` | no |
+| neighbors | `--symbol` | hop 1: every `--relation` type listed (+`CONSTRUCTS` when `CALLS` is listed); `In` unless `--direction out`, `Out` unless `--direction in` | no |
 | impact | `--symbol` | terminal: `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `DATA_FLOWS`, `In`+`Out`; terminal: `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `Out` (callees); then `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `In` (callers), once per level of `--depth` | yes |
 | def | every `defQualifiedNameForms` form of every name | hop 1: `CONTAINS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`, `In`+`Out`; hop 2: `OVERRIDES`, `Out` | yes |
 | explain | the candidate names | none | yes |

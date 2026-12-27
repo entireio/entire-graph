@@ -1,9 +1,11 @@
 //! Type lookup shared by signature, inheritance, constructor and receiver edges.
 //! A constrained lookup that misses must not fall back to a workspace namesake.
 use super::*;
+pub(super) mod cpp;
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
+    pub(super) cpp: cpp::Files<'a>,
     scopes: HashMap<&'a str, Vec<Scope>>,
     owners: HashMap<&'a str, std::ops::Range<usize>>,
     names: HashMap<&'a str, String>,
@@ -11,6 +13,34 @@ pub(super) struct Index<'a> {
     python: HashMap<&'a str, PythonModule<'a>>,
     // Full paths of C# types, for nested types that hide a using alias.
     csharp_types: HashSet<String>,
+    // Every namespace an F# file declares, with its parents, which a C#
+    // type path may name.
+    fsharp_namespaces: HashSet<String>,
+    // The name paths of each Zig file, read from its syntax tree.
+    zig: HashMap<&'a str, (&'a File, crate::syntax::zig_paths::Facts)>,
+    // Whether the workspace holds a Zig file in a directory named `std`,
+    // which may be part of a standard library of its own.
+    zig_std: bool,
+    // Each committed symlink to a Zig file of the workspace in the same
+    // directory: link -> target.
+    zig_links: HashMap<&'a str, &'a str>,
+    // The Zig files a committed symlink in another directory names, which
+    // may be compiled from there.
+    zig_linked_away: HashSet<&'a str>,
+    // The signature of each Zig declaration, by symbol id: its index in the
+    // `signatures` of its file's name paths.
+    zig_signatures: HashMap<&'a str, usize>,
+}
+
+// The directory of `path`.
+fn zig_dir(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+// Whether `path` lies in a directory named `std`, as every file of a Zig
+// standard library does (`std/std.zig`, `std/mem.zig`, `std/os/linux.zig`).
+fn zig_std_file(path: &str) -> bool {
+    path.starts_with("std/") || path.contains("/std/")
 }
 
 struct PythonModule<'a> {
@@ -38,8 +68,10 @@ struct Scope {
     specs: Vec<String>,
     namespace: String,
     imports: HashMap<String, Vec<String>>,
-    // Index into specs. Function and type aliases have independent name tables.
-    php_functions: HashMap<String, usize>,
+    // A PHP import becomes visible after its declaration. Functions and
+    // types have separate alias tables. Function entries index specs.
+    php_functions: HashMap<String, (usize, usize)>,
+    php_aliases: HashMap<String, Vec<(usize, String)>>,
     opened: HashSet<String>,
     relative_usings: HashMap<String, String>,
     // C# `using static T;` exposes the static members of T, and
@@ -117,49 +149,34 @@ impl Scope {
         }
     }
 
-    fn add_php_import(&mut self, raw: &str, alias: Option<&str>) {
-        // A PHP type import binds the name after `as` in this namespace.
-        // Ignoring that spelling would misbind an unrelated local type.
-        // Keep the original spelling for IMPORTS evidence.
-        let name = alias.unwrap_or_else(|| raw.rsplit('\\').next().unwrap());
-        self.add_import(raw, false, Some(&name.to_ascii_lowercase()));
-    }
-
-    fn php_imports(&mut self, raw: &str) {
-        // A leading kind covers the entire list. Mixed groups may also
-        // qualify individual members with function or const.
-        let kind = re!(r"(?i)^(function|const)\s+");
-        let common = kind.find(raw);
-        let list = common.map_or(raw, |m| &raw[m.end()..]);
-        let (prefix, list) = list
-            .split_once('{')
-            .map_or(("", list), |(prefix, members)| {
-                (prefix.trim_end(), members.trim_end_matches('}'))
-            });
-        for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            let member = kind.find(item);
-            let name = member.map_or(item, |m| &item[m.end()..]);
-            let path = format!("{prefix}{name}");
-            if let Some(marker) = common.or(member) {
-                if marker.as_str().trim().eq_ignore_ascii_case("function") {
-                    let local = path.split_whitespace().last().unwrap_or_default();
-                    let alias = local.rsplit('\\').next().unwrap();
-                    self.php_functions
-                        .insert(alias.to_ascii_lowercase(), self.specs.len());
-                }
-                self.specs.push(format!("{}{path}", marker.as_str()));
-            } else {
-                let alias = re!(r"(?i)\s+as\s+(\w+)$").captures(&path);
-                let raw = alias
-                    .as_ref()
-                    .map_or(path.as_str(), |a| &path[..a.get(0).unwrap().start()]);
-                if let Some(name) = php_path(raw) {
-                    self.add_php_import(&name, alias.as_ref().map(|a| &a[1]));
-                } else {
-                    self.specs.push(path);
-                }
-            }
+    fn php_import(&mut self, import: &crate::syntax::namespaces::PhpImport) {
+        let name = import.alias.as_deref().unwrap_or_else(|| {
+            import
+                .name
+                .rsplit_once('\\')
+                .map_or(&*import.name, |(_, name)| name)
+        });
+        if import.kind == "type" {
+            self.specs.push(import.name.clone());
+            self.php_aliases
+                .entry(name.to_ascii_lowercase())
+                .or_default()
+                .push((
+                    import.at,
+                    import.name.trim_start_matches('\\').replace('\\', "."),
+                ));
+            return;
         }
+        if import.kind == "function" {
+            self.php_functions
+                .insert(name.to_ascii_lowercase(), (import.at, self.specs.len()));
+        }
+        let mut spec = format!("{} {}", import.kind, import.name);
+        if let Some(alias) = &import.alias {
+            spec.push_str(" as ");
+            spec.push_str(alias);
+        }
+        self.specs.push(spec);
     }
 
     fn csharp_using(&mut self, raw: &str) {
@@ -225,34 +242,36 @@ impl Scope {
         }
     }
 
-    // Match directives on byte-preserving masked text. A namespace block
-    // ends at its matching brace; a file-scoped declaration lasts until
-    // the following namespace. PHP trait uses occur at greater depth.
     fn parse(file: &File) -> Vec<Self> {
         let mut root = Scope {
             span: 0..file.content.len() + 1,
             ..Default::default()
         };
-        let php = file.language == "PHP";
-        let source = edge_source(file);
-        let text = if php {
-            full_calls::php_mask(&source)
-        } else {
-            resolver::masked(&source)
-        };
-        if php || file.language == "C#" || extension(&file.path) == "cs" {
-            let token = if php {
-                // A relative reference such as "extends namespace\\Item {"
-                // is not a new namespace block. Named declarations start
-                // with an identifier, anonymous blocks have an empty name.
-                re!(
-                    r"(?i)\bnamespace\b\s*((?:\w[\w\\]*)?)\s*[;{]|\buse\s+([^;{}()]*\\\s*\{[^;{}()]+\}\s*|[^;{}()]+);|[{}]"
-                )
-            } else {
-                re!(
-                    r"\bnamespace\s+([\w.]+)\s*[;{]|\busing\s+((?:static\s+)?(?:[A-Za-z_]\w*\s*=\s*)?(?:global::)?[\w.]+)\s*;|[{}]"
-                )
+        if file.language == "PHP" {
+            let Some(sites) = crate::syntax::namespaces::sites(file) else {
+                return vec![root];
             };
+            return sites
+                .php
+                .iter()
+                .map(|section| {
+                    let mut scope = Scope {
+                        namespace: section.name.clone(),
+                        span: section.span.clone(),
+                        ..Default::default()
+                    };
+                    for import in &section.imports {
+                        scope.php_import(import);
+                    }
+                    scope
+                })
+                .collect();
+        }
+        let text = resolver::masked(&edge_source(file));
+        if file.language == "C#" || extension(&file.path) == "cs" {
+            let token = re!(
+                r"\bnamespace\s+([\w.]+)\s*[;{]|\busing\s+((?:static\s+)?(?:[A-Za-z_]\w*\s*=\s*)?(?:global::)?[\w.]+)\s*;|[{}]"
+            );
             let mut scopes = vec![root];
             let mut stack = vec![(0, 0)];
             let mut depth = 0usize;
@@ -265,8 +284,8 @@ impl Scope {
                         stack.pop();
                     }
                     let parent = &scopes[stack.last().unwrap().0];
-                    let mut namespace = ns.as_str().replace('\\', ".");
-                    if !php && !parent.namespace.is_empty() {
+                    let mut namespace = ns.as_str().to_owned();
+                    if !parent.namespace.is_empty() {
                         namespace = format!("{}.{namespace}", parent.namespace);
                     }
                     let scope = Scope {
@@ -282,11 +301,7 @@ impl Scope {
                 } else if let Some(import) = c.get(2) {
                     if depth == level {
                         let raw = import.as_str().trim();
-                        if php {
-                            scopes[index].php_imports(raw);
-                        } else {
-                            scopes[index].csharp_using(raw);
-                        }
+                        scopes[index].csharp_using(raw);
                     }
                 } else if &c[0] == "{" {
                     depth += 1;
@@ -574,13 +589,16 @@ impl<'a> Index<'a> {
             let mut relative = true;
             if prefix == "namespace" && !tail.is_empty() {
                 full = tail.to_owned();
-            } else if let Some(paths) = scope.imports.get(prefix) {
-                if paths.iter().any(|p| !p.eq_ignore_ascii_case(&paths[0])) {
-                    return Blocked;
+            } else if let Some(paths) = scope.php_aliases.get(prefix) {
+                let mut visible = paths.iter().take_while(|(pos, _)| *pos <= at);
+                if let Some((_, first)) = visible.next() {
+                    if visible.any(|(_, p)| !p.eq_ignore_ascii_case(first)) {
+                        return Blocked;
+                    }
+                    constrained = true;
+                    relative = false;
+                    full.replace_range(..prefix.len(), &first.to_ascii_lowercase());
                 }
-                constrained = true;
-                relative = false;
-                full.replace_range(..prefix.len(), &paths[0].to_ascii_lowercase());
             }
             if relative && !scope.namespace.is_empty() {
                 full = format!("{}.{full}", scope.namespace.to_ascii_lowercase());
@@ -593,6 +611,21 @@ impl<'a> Index<'a> {
         }
     }
 
+    pub(super) fn php_sections(&self, path: &str, len: usize) -> Vec<std::ops::Range<usize>> {
+        let Some(scopes) = self.scopes.get(path) else {
+            return vec![0..len];
+        };
+        let mut sections = Vec::new();
+        for scope in &scopes[usize::from(scopes.len() > 1)..] {
+            let mut boundaries = vec![scope.span.start, scope.span.end.min(len)];
+            boundaries.extend(scope.php_aliases.values().flatten().map(|(pos, _)| *pos));
+            boundaries.sort_unstable();
+            boundaries.dedup();
+            sections.extend(boundaries.windows(2).map(|ends| ends[0]..ends[1]));
+        }
+        sections
+    }
+
     pub(super) fn php_function_import(
         &self,
         path: &str,
@@ -603,8 +636,8 @@ impl<'a> Index<'a> {
         if scope.php_functions.is_empty() {
             return None;
         }
-        let index = scope.php_functions.get(&name.to_ascii_lowercase())?;
-        Some(&scope.specs[*index])
+        let &(start, index) = scope.php_functions.get(&name.to_ascii_lowercase())?;
+        (start <= offset).then(|| &*scope.specs[index])
     }
 
     pub(super) fn namespace(&self, path: &str, offset: usize) -> &str {
@@ -706,6 +739,31 @@ impl<'a> Index<'a> {
             .flat_map(|s| s.csharp_static.iter().map(|(target, _)| target.as_str()))
     }
 
+    /// Where a top-level Kotlin declaration `name` in `package` is visible
+    /// from the file at `path`: 0 imported by name, 1 the file's own
+    /// package, 2 a star import; `None` when it is not visible there.
+    pub(super) fn kotlin_visibility(&self, path: &str, package: &str, name: &str) -> Option<u8> {
+        let scope = self.scopes.get(path)?.first()?;
+        let full = if package.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{package}.{name}")
+        };
+        if scope
+            .imports
+            .get(name)
+            .is_some_and(|paths| paths.contains(&full))
+        {
+            Some(0)
+        } else if scope.namespace == package {
+            Some(1)
+        } else if scope.opened.contains(package) {
+            Some(2)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn type_path(&self, id: &str) -> Option<&str> {
         self.names.get(id).map(String::as_str)
     }
@@ -729,6 +787,10 @@ impl<'a> Index<'a> {
         };
         let csharp = inv.files.iter().any(|f| f.language == "C#");
         for file in &inv.files {
+            if file.language == "C++" {
+                this.cpp.insert(file);
+                continue;
+            }
             if file.language == "Python" {
                 this.python.insert(
                     &file.path,
@@ -744,6 +806,10 @@ impl<'a> Index<'a> {
                 if types.clone().next().is_some() {
                     fsharp::visit_scopes(file, types, |ty, namespace, mut path, _| {
                         register_namespace(namespace);
+                        let mut level = namespace;
+                        while !level.is_empty() && this.fsharp_namespaces.insert(level.to_owned()) {
+                            level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+                        }
                         if !path.is_empty() {
                             path.push('.');
                         }
@@ -751,6 +817,10 @@ impl<'a> Index<'a> {
                         this.names.insert(&ty.id, path);
                     });
                 }
+                continue;
+            }
+            if file.language == "Zig" {
+                this.zig_owners(file);
                 continue;
             }
             if !matches!(
@@ -775,7 +845,12 @@ impl<'a> Index<'a> {
             }
             // A nested class's emitted short name omits its outer type. Use
             // declaration spans, including when both are on the same line.
-            let mut types: Vec<_> = file.symbols.iter().filter(|s| is_type(s)).collect();
+            // A Java annotation type resolves like a type for its annotations.
+            let mut types: Vec<_> = file
+                .symbols
+                .iter()
+                .filter(|s| is_type(s) || s.kind == "annotation")
+                .collect();
             types.sort_unstable_by_key(|s| s.source_start_byte);
             let mut owners: Vec<(&Symbol, String)> = vec![];
             for ty in types {
@@ -818,7 +893,42 @@ impl<'a> Index<'a> {
         if csharp {
             this.csharp_types = this.names.values().cloned().collect();
         }
+        // A link in another directory than its target imports relative to
+        // the link, so the target's own imports may name other files: only a
+        // link beside its target names it.
+        for (link, target) in &inv.aliases {
+            if let Some(&(file, _)) = this.zig.get(target.as_str()) {
+                this.zig_std |= zig_std_file(link);
+                if zig_dir(link) == zig_dir(target) {
+                    this.zig_links.insert(link, &file.path);
+                } else {
+                    this.zig_linked_away.insert(&file.path);
+                }
+            }
+        }
         this
+    }
+
+    /// The namespaces of the F# files, with their parents.
+    pub(super) fn fsharp_namespaces(&self) -> &HashSet<String> {
+        &self.fsharp_namespaces
+    }
+
+    /// C#: the namespaces the directive scanner read in the file at `path`,
+    /// which prefix the type paths of its types.
+    pub(super) fn csharp_path_namespaces(&self, path: &str) -> HashSet<&str> {
+        self.scopes
+            .get(path)
+            .into_iter()
+            .flatten()
+            .map(|s| s.namespace.as_str())
+            .filter(|n| !n.is_empty())
+            .collect()
+    }
+
+    /// C#: whether `path` is the full path of a type, as written.
+    pub(super) fn csharp_type(&self, path: &str) -> bool {
+        self.csharp_types.contains(path)
     }
 
     pub(super) fn partial_class<'s>(
@@ -917,6 +1027,158 @@ impl<'a> Index<'a> {
         }
     }
 
+    // A Zig declaration belongs to the innermost container (struct, enum,
+    // union), function or test whose declaration span encloses it. Record
+    // that span for each type; a type with no entry is declared at file level.
+    // Tests come from the syntax tree, which also has those in a container.
+    fn zig_owners(&mut self, file: &'a File) {
+        self.zig_std |= zig_std_file(&file.path);
+        // A file the inventory skipped has no syntax facts: what a path into
+        // it names is unknown.
+        if file.skip {
+            return;
+        }
+        // The file's own bytes, which symbol byte ranges count.
+        let facts = crate::syntax::zig_paths::read(&file.content);
+        let tests = facts
+            .iter()
+            .flat_map(|f| &f.tests)
+            .map(|t| (t.clone(), None));
+        let mut scopes: Vec<_> = file
+            .symbols
+            .iter()
+            .filter(|s| is_type(s) || matches!(s.kind.as_str(), "function" | "method" | "test"))
+            .map(|s| (s.source_start_byte..s.source_end_byte, Some(s)))
+            .chain(tests)
+            .collect();
+        scopes.sort_unstable_by_key(|(span, _)| (span.start, std::cmp::Reverse(span.end)));
+        let mut open: Vec<std::ops::Range<usize>> = vec![];
+        for (span, s) in scopes {
+            while open.last().is_some_and(|owner| owner.end <= span.start) {
+                open.pop();
+            }
+            if let (Some(owner), Some(s)) = (open.last(), s.filter(|s| is_type(s))) {
+                self.owners.insert(&s.id, owner.clone());
+            }
+            open.push(span);
+        }
+        if let Some(facts) = facts {
+            let mut spans: Vec<_> = file
+                .symbols
+                .iter()
+                .map(|s| (s.id.as_str(), s.source_start_byte..s.source_end_byte))
+                .collect();
+            spans.sort_by_key(|(_, span)| span.start);
+            self.zig_signatures
+                .extend(facts.signature_table(&spans, &mut 0));
+            self.zig.insert(&file.path, (file, facts));
+        }
+    }
+
+    // The types the signature of the Zig declaration `s` names.
+    pub(super) fn zig_signature(&self, s: &Symbol) -> Option<&[crate::syntax::zig_paths::TypeUse]> {
+        let i = *self.zig_signatures.get(s.id.as_str())?;
+        let (_, uses) = self.zig(&s.file_path)?.signatures.get(i)?;
+        Some(uses)
+    }
+
+    // Whether the workspace may hold a standard library of its own, which
+    // `@import("std")` may name: a call into it can bind only to a file the
+    // workspace holds, so one in a directory named `std` decides.
+    pub(super) fn zig_std(&self) -> bool {
+        self.zig_std
+    }
+
+    // Whether a committed symlink in another directory names the Zig file at
+    // `path`: compiled through it, the file's relative imports name files
+    // beside the link.
+    pub(super) fn zig_linked_away(&self, path: &str) -> bool {
+        self.zig_linked_away.contains(path)
+    }
+
+    // The Zig file of the workspace with syntax facts that the path `path`
+    // names: that file, or the target of a link beside it.
+    pub(super) fn zig_source(&self, path: &str) -> Option<&'a str> {
+        match self.zig.get(path) {
+            Some((file, _)) => Some(&file.path),
+            None => self.zig_links.get(path).copied(),
+        }
+    }
+
+    // The name paths of a Zig file, read from its syntax tree.
+    pub(super) fn zig(&self, path: &str) -> Option<&crate::syntax::zig_paths::Facts> {
+        self.zig.get(path).map(|(_, facts)| facts)
+    }
+
+    // A Zig file of the workspace, with its name paths.
+    pub(super) fn zig_file(
+        &self,
+        path: &str,
+    ) -> Option<(&'a File, &crate::syntax::zig_paths::Facts)> {
+        self.zig.get(path).map(|(file, facts)| (*file, facts))
+    }
+
+    // Whether a Zig type is declared at file level.
+    pub(super) fn zig_top_level(&self, ty: &Symbol) -> bool {
+        !self.owners.contains_key(ty.id.as_str())
+    }
+
+    // The declaration span that encloses a Zig type, `None` at file level.
+    pub(super) fn zig_owner(&self, ty: &Symbol) -> Option<&std::ops::Range<usize>> {
+        self.owners.get(ty.id.as_str())
+    }
+
+    // Whether a Zig type is in scope at byte `at` of its file.
+    pub(super) fn zig_visible(&self, ty: &Symbol, at: usize) -> bool {
+        self.owners
+            .get(ty.id.as_str())
+            .is_none_or(|owner| owner.contains(&at))
+    }
+
+    // A bare Zig type name is looked up from the innermost scope enclosing
+    // the use outwards to the file level. A same-file namesake declared in a
+    // scope that does not enclose the use is out of scope, so it can neither
+    // be chosen nor hand the name to another file. Where scopes cannot tell
+    // the candidates apart (one same-file declaration, or several in equally
+    // deep scopes such as sibling blocks), the general lookup decides.
+    fn zig_type<'s>(
+        &self,
+        file: &File,
+        from: Option<&Symbol>,
+        spelling: &str,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Choice<'s> {
+        if spelling.contains('.') {
+            return Choice::Unconstrained;
+        }
+        let mut count = 0;
+        let mut best: Option<(usize, &'s Symbol)> = None;
+        let mut tied = false;
+        for s in candidates.filter(|s| s.file_path == file.path) {
+            count += 1;
+            // Code outside every declaration sees only file-level types.
+            let span = match (self.owners.get(s.id.as_str()), from) {
+                (None, _) => usize::MAX,
+                (Some(owner), Some(from)) if owner.contains(&from.source_start_byte) => owner.len(),
+                (Some(_), _) => continue,
+            };
+            match best {
+                Some((inner, _)) if inner < span => {}
+                Some((inner, _)) if inner == span => tied = true,
+                _ => {
+                    best = Some((span, s));
+                    tied = false;
+                }
+            }
+        }
+        match best {
+            Some((_, ty)) if !tied && count > 1 => Choice::Bound(ty),
+            Some(_) => Choice::Unconstrained,
+            None if count > 0 => Choice::Blocked,
+            None => Choice::Unconstrained,
+        }
+    }
+
     pub(super) fn choose<'s>(
         &self,
         file: &File,
@@ -927,6 +1189,19 @@ impl<'a> Index<'a> {
     ) -> Choice<'s> {
         use Choice::*;
         let lang = file.language.as_str();
+        if lang == "C++" {
+            return cpp::choose(
+                &self.cpp,
+                file,
+                from,
+                from.map_or(0, |s| s.source_start_byte),
+                spelling,
+                candidates,
+            );
+        }
+        if lang == "Zig" {
+            return self.zig_type(file, from, spelling, candidates);
+        }
         if !matches!(
             lang,
             "Java" | "C#" | "PHP" | "Swift" | "TypeScript" | "Python"
@@ -974,8 +1249,9 @@ impl<'a> Index<'a> {
                         let mut candidates = candidates;
                         return candidates.find(|s| s.id == ty.id).map_or(Blocked, Bound);
                     }
-                    Blocked => return Blocked,
-                    Unconstrained => {}
+                    // An unqualified class is relative to this PHP namespace.
+                    // A unique short name elsewhere is not an implicit import.
+                    Blocked | Unconstrained => return Blocked,
                 }
             }
             if matches!(lang, "Java" | "C#" | "Swift") && !spelling.contains('.') {
@@ -1065,7 +1341,10 @@ impl<'a> Index<'a> {
             let csharp = lang == "C#";
             if !scope.opened.is_empty()
                 || !scope.namespace.is_empty()
-                || csharp && (spelling.contains('.') || candidates.clone().nth(1).is_some())
+                || csharp
+                    && (spelling.contains('.')
+                        || candidates.clone().nth(1).is_some()
+                        || self.csharp_static_types(&file.path, at).next().is_some())
             {
                 let mut active = scopes
                     .iter()
@@ -1083,9 +1362,13 @@ impl<'a> Index<'a> {
                     // its declarations. A.B includes an implicit A scope,
                     // which has no directives unless lexically present.
                     if let Some(level) = active.next_if(|s| s.namespace == namespace) {
-                        let imported = candidates
-                            .clone()
-                            .filter(|s| in_ns(s).is_some_and(|n| level.opened.contains(n)));
+                        // `using static T;` also brings T's nested types.
+                        let imported = candidates.clone().filter(|s| {
+                            in_ns(s).is_some_and(|n| {
+                                level.opened.contains(n)
+                                    || level.csharp_static.iter().any(|(t, _)| t == n)
+                            })
+                        });
                         if let Some(first) = imported.clone().next() {
                             if imported.clone().any(|s| in_ns(s) != in_ns(first)) {
                                 return Blocked;
@@ -1180,8 +1463,9 @@ impl<'a> Calls<'a> {
         binding: Option<&imports::Binding<'_>>,
         eligible: impl Fn(&&Symbol) -> bool + Clone,
     ) -> Choice<'a> {
-        // PHP's explicit new expressions are resolved separately.
-        if self.source.language == "PHP" {
+        // PHP's explicit new expressions are resolved separately. A Zig
+        // type name in a call is a receiver, which the receiver pass binds.
+        if matches!(self.source.language.as_str(), "PHP" | "Zig") {
             return Choice::Unconstrained;
         }
         // An alias names a type, but a callable of the alias's own spelling

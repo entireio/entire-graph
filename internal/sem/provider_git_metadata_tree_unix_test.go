@@ -4,6 +4,7 @@ package sem
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,11 +13,43 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/testenv"
 )
+
+func listenMetadataSocket(t *testing.T, path string) {
+	t.Helper()
+	// A caller-supplied TMPDIR can overflow sun_path even with a short
+	// repository name. Bind through a short alias to the same directory.
+	if len(path) >= len(syscall.RawSockaddrUnix{}.Path) {
+		root, err := os.MkdirTemp("/tmp", "eg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.RemoveAll(root); err != nil {
+				t.Error(err)
+			}
+		})
+		alias := filepath.Join(root, "d")
+		if err := os.Symlink(filepath.Dir(path), alias); err != nil {
+			t.Fatal(err)
+		}
+		path = filepath.Join(alias, filepath.Base(path))
+	}
+	l, err := net.Listen("unix", path)
+	if errors.Is(err, syscall.EAFNOSUPPORT) || errors.Is(err, syscall.EPROTONOSUPPORT) {
+		t.Skipf("Unix sockets unavailable: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+}
 
 func linkedGitMetadataTreeFixture(t *testing.T) (repo, gitDir, common string) {
 	t.Helper()
-	repo = t.TempDir()
+	repo = testenv.FixtureDir(t)
 	gitDir = filepath.Join(repo, "admin", "worktrees", "wt")
 	common = filepath.Join(repo, "admin")
 	writeFile(t, repo, ".git", "gitdir: admin/worktrees/wt\n")
@@ -32,7 +65,7 @@ func linkedGitMetadataTreeFixture(t *testing.T) (repo, gitDir, common string) {
 
 func rootGitMetadataTreeFixture(t *testing.T) (repo, gitDir string) {
 	t.Helper()
-	repo = t.TempDir()
+	repo = testenv.FixtureDir(t)
 	gitDir = filepath.Join(repo, ".git")
 	for _, dir := range []string{filepath.Join(gitDir, "objects"), filepath.Join(gitDir, "refs")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -182,11 +215,7 @@ func TestGitMetadataTreeGuardAllowsGitDirectoryContainingWorktree(t *testing.T) 
 
 func TestGitMetadataTreeGuardAllowsDisabledFSMonitorSocket(t *testing.T) {
 	repo, gitDir := rootGitMetadataTreeFixture(t)
-	listener, err := net.Listen("unix", filepath.Join(gitDir, "fsmonitor--daemon.ipc"))
-	if err != nil {
-		t.Skipf("create Unix fsmonitor socket: %v", err)
-	}
-	defer listener.Close()
+	listenMetadataSocket(t, filepath.Join(gitDir, "fsmonitor--daemon.ipc"))
 	if !gitMetadataSafeForSubprocess(repo) {
 		t.Fatal("Git's fsmonitor daemon socket was refused even though provider subprocesses disable core.fsmonitor")
 	}
@@ -194,11 +223,7 @@ func TestGitMetadataTreeGuardAllowsDisabledFSMonitorSocket(t *testing.T) {
 
 func TestGitMetadataTreeGuardRejectsOtherSocket(t *testing.T) {
 	repo, gitDir := rootGitMetadataTreeFixture(t)
-	listener, err := net.Listen("unix", filepath.Join(gitDir, "attacker.sock"))
-	if err != nil {
-		t.Skipf("create Unix metadata socket: %v", err)
-	}
-	defer listener.Close()
+	listenMetadataSocket(t, filepath.Join(gitDir, "attacker.sock"))
 	requireUnsafeGitMetadataPromptly(t, repo, "non-fsmonitor Unix socket")
 }
 
@@ -208,11 +233,7 @@ func TestGitMetadataTreeGuardRejectsFSMonitorNamedSocketUnderRefs(t *testing.T) 
 	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Skipf("create Unix metadata socket: %v", err)
-	}
-	defer listener.Close()
+	listenMetadataSocket(t, socket)
 	requireUnsafeGitMetadataPromptly(t, repo, "fsmonitor-named socket below refs")
 }
 
@@ -226,11 +247,7 @@ func TestGitMetadataTreeGuardAllowsOtherLinkedWorktreeFSMonitorSocket(t *testing
 	if err := os.Symlink(other, filepath.Join(common, "worktrees", "other")); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("unix", filepath.Join(other, "fsmonitor--daemon.ipc"))
-	if err != nil {
-		t.Skipf("create linked-worktree Unix fsmonitor socket: %v", err)
-	}
-	defer listener.Close()
+	listenMetadataSocket(t, filepath.Join(other, "fsmonitor--daemon.ipc"))
 	if !gitMetadataSafeForSubprocess(repo) {
 		t.Fatal("another linked worktree's disabled fsmonitor daemon socket was refused")
 	}

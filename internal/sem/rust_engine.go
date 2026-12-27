@@ -29,9 +29,12 @@ const UndecodedSourceCode = "W_UNDECODED_SOURCE"
 var releaseCompanion func() (string, error)
 var releaseDigest []byte
 
-// Release cache keys identify the exact bytes the host will run. Neither
-// status-line probes nor cache hits need to extract or read the executable.
-// An explicit override still uses its actual contents and file identity.
+// pinnedCompanionDigest is the digest of the companion a release host bundles,
+// when that companion is the one that runs. A release stamped with a release
+// version keys its caches on the engine's name instead (releaseEngine); a
+// development-stamped one keys on this digest. Neither status-line probes nor
+// cache hits need to extract or read the executable. An explicit override
+// still uses its actual contents and file identity.
 func pinnedCompanionDigest() []byte {
 	if releaseDigest != nil && os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
 		switch os.Getenv("ENTIRE_GRAPH_ENGINE") {
@@ -190,14 +193,17 @@ func rustEnginePath() (string, error) {
 	return path, nil
 }
 
+// The companion's stdin-only modes.
+const (
+	rustProviderMode = "--provider-v2"
+	rustParseMode    = "--parse-v2"
+	rustMVerdictMode = "--m-verdict-v1"
+)
+
 // rustCommand is the only launcher for the absolute executable selected by
-// rustEnginePath. Both modes are stdin-only. Do not pass repository paths,
+// rustEnginePath. Every mode is stdin-only. Do not pass repository paths,
 // user-supplied arguments, Git configuration, or credentials to a worker.
-func rustCommand(ctx context.Context, binary string, changes bool) *exec.Cmd {
-	mode := "--provider-v2"
-	if changes {
-		mode = "--parse-v2"
-	}
+func rustCommand(ctx context.Context, binary, mode string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, binary, mode)
 	gitutil.HideConsoleWindow(cmd)
 	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}

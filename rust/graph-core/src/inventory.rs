@@ -2,17 +2,18 @@
 //! listing, including when a path contains a newline or collides on disk.
 pub(crate) mod history;
 mod languages;
+pub(crate) mod m_verdict;
 mod platform;
 mod shared;
 mod vendor;
 
-use crate::model::{Diagnostic, File, Inventory};
+use crate::model::{digest_hex, Diagnostic, File, Inventory};
 use sha2::{Digest, Sha256};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-const LIMIT: usize = 4 * 1024 * 1024;
+pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
 // Keep the inventory bounds aligned with internal/sem/ignore.go.
 const MAX_NESTED_IGNORE_FILES: usize = 512;
 const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;
@@ -141,6 +142,19 @@ struct Blob<'a> {
     path: &'a str,
     oid: &'a str,
 }
+
+impl Blob<'_> {
+    // ls-tree already supplies the object ID. These are the SHA-1 and
+    // SHA-256 Git object IDs of "blob 0\0", respectively.
+    fn is_empty(&self) -> bool {
+        matches!(
+            self.oid,
+            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+                | "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"
+        )
+    }
+}
+
 struct Contents {
     data: Vec<u8>,
     size: usize,
@@ -176,7 +190,7 @@ fn read_blob(r: &mut impl BufRead, oid: &str) -> io::Result<Contents> {
             r.consume(n);
             left -= n;
         }
-        Some(format!("{:x}", h.finalize()))
+        Some(digest_hex(&h.finalize()))
     } else {
         None
     };
@@ -633,6 +647,31 @@ pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {
         .then_some((line, name))
 }
 
+fn unsupported_extension(path: &str) -> Option<&str> {
+    let (_, ext) = path.rsplit_once('.')?;
+    matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp").then_some(ext)
+}
+
+fn manifest_input(path: &str) -> bool {
+    matches!(
+        path.rsplit('/').next(),
+        Some("go.work" | "go.sum" | "setup.cfg" | "project.godot")
+    )
+}
+
+fn source_requests<'a>(paths: impl Iterator<Item = &'a Blob<'a>>) -> Vec<&'a Blob<'a>> {
+    paths
+        // Only empty files can be ruled out as scripts from the listing.
+        // Read every input that can still produce a record or diagnostic.
+        .filter(|b| {
+            !b.is_empty()
+                || languages::for_path(b.path).is_some()
+                || unsupported_extension(b.path).is_some()
+                || manifest_input(b.path)
+        })
+        .collect()
+}
+
 fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     let Contents {
         mut data,
@@ -647,21 +686,14 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
                 .and_then(|text| shebang(&text))
         })
     else {
-        if let Some((_, ext)) = path.rsplit_once('.') {
-            if matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp") {
-                inv.failures.push(failure(
-                    path,
-                    "E_UNSUPPORTED_LANGUAGE",
-                    format!("unsupported source extension .{ext}"),
-                ));
-            }
+        if let Some(ext) = unsupported_extension(path) {
+            inv.failures.push(failure(
+                path,
+                "E_UNSUPPORTED_LANGUAGE",
+                format!("unsupported source extension .{ext}"),
+            ));
         }
-        if size <= LIMIT
-            && matches!(
-                path.rsplit('/').next(),
-                Some("go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
-            )
-        {
+        if size <= LIMIT && manifest_input(path) {
             inv.manifests.insert(path.to_owned(), data);
         }
         return;
@@ -672,7 +704,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
             Ok(None) => {}
             Ok(Some(text)) => {
                 // The file record names the bytes on disk, not their decoding.
-                digest.get_or_insert_with(|| format!("{:x}", Sha256::digest(&data)));
+                digest.get_or_insert_with(|| digest_hex(&Sha256::digest(&data)));
                 data = text;
             }
             Err(problem) if problem.marked => {
@@ -692,7 +724,10 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     if size <= LIMIT && language == "Apex" && crate::syntax::apex::unrelated_class(path, &data) {
         return;
     }
-    let language = classify_content(path, language, &data);
+    let language = match inv.m_verdicts.get(path) {
+        Some(&v) => m_verdict::read_as(v, &data),
+        _ => classify_content(path, language, &data),
+    };
     if language == "Go Module" && size <= LIMIT {
         // Full Go import resolution reads the manifests independently of symbols.
         inv.manifests.insert(path.to_owned(), data.clone());
@@ -714,7 +749,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         record_type: "file",
         id: format!("{}:file:{}", inv.key, path),
         path: path.into(),
-        blob: digest.unwrap_or_else(|| format!("{:x}", Sha256::digest(&data))),
+        blob: digest.unwrap_or_else(|| digest_hex(&Sha256::digest(&data))),
         language: language.into(),
         bytes: size,
         content: data,
@@ -858,10 +893,33 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
         rules.add(file, content.trim_start_matches('\u{feff}'));
         Ok(())
     })?;
-    let selected: Vec<_> = paths
+    let selected = source_requests(
+        paths
+            .iter()
+            .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path)),
+    );
+    // The language of `.m` files, from the whole listing first; only the
+    // files whose content the verdict needs are read for it.
+    let plan = m_verdict::plan(
+        paths
+            .iter()
+            .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path))
+            .map(|b| b.path),
+    );
+    let needs: std::collections::BTreeSet<String> = plan.needs().into_iter().collect();
+    let wanted: Vec<_> = selected
         .iter()
-        .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path))
+        .copied()
+        .filter(|b| needs.contains(b.path))
         .collect();
+    // Each needed file is classified as it is read; only that is kept.
+    let mut named: std::collections::BTreeMap<String, Option<bool>> =
+        std::collections::BTreeMap::new();
+    batch(&root, &wanted, |path, blob| {
+        named.insert(path.to_owned(), m_verdict::classify_bytes(&blob.data));
+        Ok(())
+    })?;
+    inv.m_verdicts = plan.decide_classified(&named);
     batch(&root, &selected, |path, blob| {
         include(&mut inv, path, blob);
         Ok(())
@@ -872,6 +930,16 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
 // Classifies in-memory files exactly as load does, without a repository.
 #[cfg(test)]
 pub(crate) fn fixture_files(files: &[(String, String)]) -> Inventory {
+    let files: Vec<_> = files
+        .iter()
+        .map(|(path, code)| (path.as_str(), code.as_bytes()))
+        .collect();
+    fixture_bytes(&files)
+}
+
+// The same for content that need not be UTF-8.
+#[cfg(test)]
+pub(crate) fn fixture_bytes(files: &[(&str, &[u8])]) -> Inventory {
     let mut inv = Inventory {
         full: true,
         key: "fixture".into(),
@@ -882,9 +950,9 @@ pub(crate) fn fixture_files(files: &[(String, String)]) -> Inventory {
     for (path, code) in files {
         include(
             &mut inv,
-            &path,
+            path,
             Contents {
-                data: code.as_bytes().to_vec(),
+                data: code.to_vec(),
                 size: code.len(),
                 digest: None,
             },
@@ -942,6 +1010,52 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn empty_unknown_files_need_no_batch_requests() {
+        // git hash-object --stdin for empty input (both object formats)
+        // and for the single byte x (SHA-1).
+        let empty = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+        let empty256 = "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813";
+        let nonempty = "c1b0730e0133447badcfd47fd144e254807b06e1";
+        let entries = [
+            ("a.unknown", empty),
+            ("bin/empty", empty256),
+            ("bin/tool.unknown", nonempty),
+            // A missing blob for recognised source must still fail the read.
+            ("empty.py", empty),
+            ("main.py", nonempty),
+            ("Cargo.toml", empty),
+        ]
+        .map(|(path, oid)| Blob { path, oid });
+        let requests = source_requests(entries.iter());
+        let paths: Vec<_> = requests.iter().map(|b| b.path).collect();
+        assert_eq!(
+            paths,
+            ["bin/tool.unknown", "empty.py", "main.py", "Cargo.toml"]
+        );
+    }
+
+    #[test]
+    fn empty_files_keep_their_inventory_semantics() {
+        let repo = TestRepo::new();
+        repo.write("a.py", "");
+        repo.write("b.unmapped", "#!/usr/bin/env python3\ndef tool(): pass\n");
+        repo.write("c.unmapped", "");
+        repo.write("d.py", "def run(): pass\n");
+        repo.write("e.for", "");
+        repo.write("go.work", "");
+        repo.commit();
+        let inv = load(&repo.0).unwrap();
+        let files: Vec<_> = inv.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(files, ["a.py", "b.unmapped", "d.py"]);
+        assert_eq!(inv.files[0].bytes, 0);
+        assert_eq!(inv.files[1].language, "Python");
+        assert_eq!(inv.files[2].content, b"def run(): pass\n");
+        assert_eq!(inv.failures.len(), 1);
+        assert_eq!(inv.failures[0].code, "E_UNSUPPORTED_LANGUAGE");
+        assert!(inv.manifests["go.work"].is_empty());
     }
 
     #[test]
@@ -1052,12 +1166,20 @@ mod tests {
         );
         assert_eq!(inv.manifests[path], data);
         assert!(languages::for_path("other.mod").is_none());
+        // Rake files are Ruby, so their task blocks are read (trail #3480).
+        for path in ["Rakefile", "lib/tasks/ops.rake", "Rakefile.rb"] {
+            assert_eq!(languages::for_path(path), Some("Ruby"), "{path}");
+        }
         let file = &inv.files[0];
         let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
-        assert_eq!(symbols.len(), 1);
+        // The module, then its one required dependency.
+        assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].kind, "module");
         assert_eq!(symbols[0].name, "example.org/~user/a.b");
         assert_eq!(symbols[0].start_line, 2);
+        assert_eq!(symbols[1].kind, "dependency");
+        assert_eq!(symbols[1].name, "example.org/dep");
+        assert_eq!(symbols[1].start_line, 3);
     }
 
     #[test]
@@ -1105,6 +1227,40 @@ mod tests {
     }
 
     #[test]
+    fn nested_declarations_do_not_call_constructors() {
+        for (path, expected, source) in [
+            ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  TYPE = Invoice\n  def render()\n  end\nend"),
+            ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  def Invoice.render()\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n    def initialize(amount)\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "class Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.render", "module Billing\n  module Invoice\n    def render()\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n  end\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.py", "Invoice.__init__", "class Billing:\n    class Invoice:\n        def __init__(self):\n            pass\n"),
+            ("billing.cr", "billing", "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.ex", "Invoice.new", "defmodule Billing do\n  defmodule Invoice do\n    def new(), do: %{}\n  end\nend"),
+        ] {
+            let mut inv = fixture(path, source);
+            let file = &inv.files[0];
+            assert!(file.failures.is_empty(), "{path}: {:?}", file.failures);
+            // Crystal has inventory coverage only. Verify the document reaches
+            // resolution without claiming it has a parsed constructor.
+            let kind = if path == "billing.cr" {
+                assert_eq!(file.language, "Crystal");
+                "document"
+            } else {
+                "method"
+            };
+            assert!(file.symbols.iter().any(|s| s.kind == kind && s.qualified_name == expected), "{path}: {expected}");
+            for full in [false, true] {
+                inv.full = full;
+                crate::edges::resolve(&inv, &mut |row| {
+                    assert!(!matches!(row.kind.as_str(), "CALLS" | "CONSTRUCTS"), "{path} full={full}: {} {} -> {}\n{source}", row.kind, row.from_id, row.to_id);
+                });
+            }
+        }
+    }
+
+    #[test]
     fn other_encodings_yield_the_symbols_of_their_utf8_twin() {
         let text = "class Grüße:\n    def größe(self):\n        return 1\n";
         let names = |inv: &Inventory| -> Vec<String> {
@@ -1133,7 +1289,7 @@ mod tests {
             assert_eq!(names(&inv), names(&twin));
             // The file record still describes the bytes on disk.
             assert_eq!(inv.files[0].bytes, data.len());
-            assert_eq!(inv.files[0].blob, format!("{:x}", Sha256::digest(&data)));
+            assert_eq!(inv.files[0].blob, digest_hex(&Sha256::digest(&data)));
         }
         // Unmarked text in another encoding (a byte Windows-1252 leaves
         // unassigned; Shift-JIS punctuation 、。 is 81 41 81 42) is parsed as
@@ -1228,7 +1384,12 @@ mod tests {
 
     #[test]
     fn dialect_recovery_keeps_symbols_and_reports_failure() {
+        // Valid Luau is read through its projection onto Lua.
         let inv = fixture("lib.luau", "function keep() end\nlocal x: number = 42\n");
+        assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        // Invalid source keeps its recovered symbols and its failure.
+        let inv = fixture("lib.luau", "function keep() end\nlocal x: = 42\n");
         assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
         assert!(inv
             .failures
@@ -1405,7 +1566,9 @@ mod tests {
             let inv = fixture(path, source);
             assert_eq!(inv.files[0].language, language, "{path}");
             assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
-            assert_eq!(inv.files[0].symbols[0].kind, "document", "{path}");
+            // MATLAB is parsed; GLSL and Forth are inventoried.
+            let kind = if language == "MATLAB" { "function" } else { "document" };
+            assert_eq!(inv.files[0].symbols[0].kind, kind, "{path}");
         }
         // Controls keep the extension's parsed language.
         let inv = fixture(

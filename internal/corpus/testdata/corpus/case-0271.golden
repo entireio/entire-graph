@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=25 relations=59 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=25 relations=61 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/lib.rs" Rust
@@ -90,4 +90,6 @@ SIMILAR_TO Rust:src/lib.rs:method:Engine.start -> Rust:src/lib.rs:method:Wheel.s
 USES_TYPE Rust:src/lib.rs:function:by_param -> Rust:src/lib.rs:struct:Engine exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:function:make_wheel -> Rust:src/lib.rs:struct:Wheel exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:function:try_engine -> Rust:src/lib.rs:struct:Engine exact 0.85 file/symbol
-records sha256 f73e50e8cbd041eb1622c5b94a6962baee0f4b44088b6e68882ec33326c18281
+USES_TYPE Rust:src/lib.rs:struct:Car -> Rust:src/lib.rs:struct:Engine exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:struct:Car -> Rust:src/lib.rs:struct:Wheel exact 0.85 file/symbol
+records sha256 d352e152970b2b21841d680b19e3d503d4a02ccb2b5f5f12555333c9300d348d

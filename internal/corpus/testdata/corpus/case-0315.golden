@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=4 relations=9 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=5 relations=11 partial_failures=0 completeness=ok
 languages Git Ignore=inventory-only JSON=inventory-only TypeScript=semantic
 file ".gitignore" Git Ignore
 file "package.json" JSON
@@ -8,6 +8,7 @@ file "packages/lib/package.json" JSON
 file "packages/lib/src/index.ts" TypeScript
 file "packages/lib/src/testing/index.ts" TypeScript
 symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol JSON:packages/app/package.json:dependency:@acme/lib 1-1 "dependencies: @acme/lib workspace:*"
 symbol TypeScript:packages/app/src/main.ts:function:main 3-3 "function main()"
 symbol TypeScript:packages/lib/src/index.ts:function:root 1-1 "function root()"
 symbol TypeScript:packages/lib/src/testing/index.ts:function:mock 1-1 "function mock()"
@@ -15,9 +16,11 @@ CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/l
 CALLS TypeScript:packages/app/src/main.ts:function:main -> TypeScript:packages/lib/src/testing/index.ts:function:mock import_resolved 0.86 module/symbol
 DATA_FLOWS TypeScript:packages/lib/src/index.ts:function:root -> TypeScript:packages/app/src/main.ts:function:main import_resolved 0.75 module/symbol
 DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:packages/app/package.json -> JSON:packages/app/package.json:dependency:@acme/lib exact 1 file/symbol
 DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:main exact 1 file/symbol
 DEFINES file:packages/lib/src/index.ts -> TypeScript:packages/lib/src/index.ts:function:root exact 1 file/symbol
 DEFINES file:packages/lib/src/testing/index.ts -> TypeScript:packages/lib/src/testing/index.ts:function:mock exact 1 file/symbol
+IMPORTS file:packages/app/src/main.ts -> JSON:packages/app/package.json:dependency:@acme/lib import_resolved 0.85 module/symbol
 IMPORTS file:packages/app/src/main.ts -> file:packages/lib/src/index.ts import_resolved 0.89 module/file
 IMPORTS file:packages/app/src/main.ts -> file:packages/lib/src/testing/index.ts import_resolved 0.89 module/file
-records sha256 02c14f7cc2af5ab68f945e173a84efaff9751260c3a554f0f7e638f2b4c4ebb1
+records sha256 8461af3d7ebceffdf2b32e09aafd486ab3c091dacd44ecdccefb21197dc8333f

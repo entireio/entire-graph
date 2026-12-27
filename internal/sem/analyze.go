@@ -199,6 +199,36 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			parser.setHeaderMacros(names)
 		}
 	}
+	// The language of .m files on each side, decided from that side's own
+	// listing exactly as a snapshot of it decides.
+	var baseM, headM map[string]mVerdict
+	if parser.binary != "" && slices.ContainsFunc(changed, func(f gitutil.ChangedFile) bool { return isMPath(f.Path) || isMPath(f.OldPath) }) {
+		// Each side's index policy, as its snapshot applies it.
+		admit := func(p diffIndexPolicy, tree string) (func(string) bool, error) {
+			resolved, err := p.resolvedForTree(ctx, objectRepo, tree)
+			return resolved.admitFunc(), err
+		}
+		var errBase, errHead error
+		baseAdmit, errBase := admit(basePolicy, pinnedBase)
+		headAdmit, errHead := admit(headPolicy, pinnedHead)
+		if errBase == nil {
+			baseM, errBase = treeMVerdicts(ctx, parser.binary, objectRepo, pinnedBase, baseAdmit)
+		}
+		if errHead == nil {
+			headM, errHead = treeMVerdicts(ctx, parser.binary, objectRepo, pinnedHead, headAdmit)
+		}
+		if err := errors.Join(errBase, errHead); err != nil {
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
+			var paths []string
+			for _, f := range changed {
+				paths = append(paths, f.Path, f.OldPath)
+			}
+			baseM, headM = mFallbackVerdicts(paths), mFallbackVerdicts(paths)
+			policyWarnings = append(policyWarnings, mLanguageFallbackWarning(err))
+		}
+	}
 	route := languageRouter(func() bool { return parser.binary != "" })
 	baseReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedBase, maxDiffFileBytes)
 	headReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedHead, maxDiffFileBytes)
@@ -211,7 +241,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 	// SchemaVersion is set here, at the one place a content-bearing Result is
 	// constructed; every caller (AnalyzeGitRange, AnalyzeCheckpoint, and the
 	// diff/analyze CLI handlers that call through them) inherits it.
-	result := Result{Base: base, Head: head, SchemaVersion: SchemaVersion, IdentityRevision: IdentityRevision}
+	result := Result{Base: base, Head: head, SchemaVersion: SchemaVersion, IdentityRevision: IdentityRevision()}
 	result.Warnings = append(result.Warnings, policyWarnings...)
 	var deltas []*fileDelta
 	var headers rollbackHeaders
@@ -435,11 +465,11 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 
 		// Only send existing blobs to the selected parser. A missing side
 		// must not produce a diagnostic for an empty source file.
-		parseSide := func(path, content string, exists bool) ([]Entity, string, ParseStatus, error) {
+		parseSide := func(path, content string, exists bool, verdicts map[string]mVerdict) ([]Entity, string, ParseStatus, error) {
 			if !exists {
 				return nil, "", ParseStatus{}, nil
 			}
-			return parser.parse(workerCtx, path, content)
+			return parser.parseIn(workerCtx, path, content, verdicts)
 		}
 		// Both blob reads are done and the two tree-sitter parses below are the
 		// expensive half of this file, so re-ask before each one. Without this
@@ -448,7 +478,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if out, stop := abandon(); stop {
 			return out
 		}
-		beforeEntities, beforeLanguage, beforeStatus, parseErr := parseSide(oldPath, before, beforeOK)
+		beforeEntities, beforeLanguage, beforeStatus, parseErr := parseSide(oldPath, before, beforeOK, baseM)
 		if parseErr != nil {
 			if out, stop := abandon(); stop {
 				return out
@@ -459,7 +489,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if out, stop := abandon(); stop {
 			return out
 		}
-		afterEntities, afterLanguage, afterStatus, parseErr := parseSide(path, after, afterOK)
+		afterEntities, afterLanguage, afterStatus, parseErr := parseSide(path, after, afterOK, headM)
 		if parseErr != nil {
 			if out, stop := abandon(); stop {
 				return out

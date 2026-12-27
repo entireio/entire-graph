@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ const (
 )
 
 type neighborFlags struct {
+	In              sem.DirectoryScope
 	Repo            string
 	Symbol          string
 	File            string
@@ -164,6 +166,8 @@ type neighborResponse struct {
 	// verification path a reader should follow instead of trusting the edges above as
 	// complete. Empty whenever EvidenceState is not requires_verification.
 	EvidenceNote string `json:"evidence_note,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 
 	// endpointTruncated distinguishes a bounded neighbor list from the JSON-only
 	// explicit path expansion. Agent output can express the full Cartesian path
@@ -202,6 +206,9 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// the query rather than to the index-cache telemetry. See runDef.
 	indexLatency := time.Since(indexStarted)
 	queryStarted := time.Now()
+	if err := flags.In.CheckFiles(snapshot.Files); err != nil {
+		return err
+	}
 	rewrites := &quotedRewrites{}
 	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 	if closeSource != nil {
@@ -213,7 +220,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
 	if len(response.Matches) == 0 {
-		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol)
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol, flags.In)
 	}
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	queryLatency := time.Since(queryStarted)
@@ -227,6 +234,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// file whose rewritten lines it shows is named.
 	switch flags.Format {
 	case "json":
+		response.NextSteps = neighborNextSteps(response, flags)
 		response.Warnings = rewrites.withWarning(response.Warnings, shownJSON(response), true)
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
@@ -256,6 +264,9 @@ func parseNeighborFlags(args []string) (neighborFlags, error) {
 		Depth: 1, Limit: defaultNeighborLimit, Worktree: true,
 		MaxContextBytes: defaultNeighborContextBytes,
 	}
+	// A repeated --relation adds to the list, as it does for edges, path and
+	// relation-diff; without one the call family is followed.
+	var relations []string
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
 		value := func() (string, error) {
@@ -272,6 +283,12 @@ func parseNeighborFlags(args []string) (neighborFlags, error) {
 				return flags, valueErr
 			}
 			flags.Repo = item
+		case "--in":
+			dir, next, err := directoryScopeFlag(args, index)
+			if err != nil {
+				return flags, err
+			}
+			flags.In, index = dir, next
 		case "--symbol":
 			item, valueErr := value()
 			if valueErr != nil {
@@ -313,7 +330,9 @@ func parseNeighborFlags(args []string) (neighborFlags, error) {
 			if valueErr != nil {
 				return flags, valueErr
 			}
-			flags.Relation = strings.ToUpper(item)
+			if relations, valueErr = appendRelationFilter(relations, item); valueErr != nil {
+				return flags, valueErr
+			}
 		case "--direction":
 			item, valueErr := value()
 			if valueErr != nil {
@@ -371,6 +390,9 @@ func parseNeighborFlags(args []string) (neighborFlags, error) {
 			return flags, fmt.Errorf("neighbors received unexpected argument %q", arg)
 		}
 	}
+	if len(relations) > 0 {
+		flags.Relation = strings.Join(relations, ",")
+	}
 	if strings.TrimSpace(flags.Symbol) == "" {
 		return flags, errors.New("neighbors requires --symbol")
 	}
@@ -380,17 +402,42 @@ func parseNeighborFlags(args []string) (neighborFlags, error) {
 	if flags.Direction != "both" && flags.Direction != "in" && flags.Direction != "out" {
 		return flags, errors.New("neighbors --direction must be both, in, or out")
 	}
-	if flags.Relation == "" {
-		return flags, errors.New("neighbors --relation cannot be empty")
-	}
 	return flags, nil
 }
 
+// scopedSnapshot keeps the original graph's resolutions. Only endpoints in
+// the directory enter the lookup, so other definitions cannot cause ambiguity
+// or crowd out a fuzzy match, and other edges consume no limit or path slots.
+// The focused loader also supplies every file, even on an exact symbol miss.
+func (flags neighborFlags) scopedSnapshot(snapshot sem.ProviderSnapshot) sem.ProviderSnapshot {
+	if flags.In == "" || flags.In == "." {
+		return snapshot
+	}
+	snapshot.Files = recordsInDirectory(snapshot.Files, flags.In, func(f sem.FileRecord) string { return f.Path })
+	snapshot.Symbols = recordsInDirectory(snapshot.Symbols, flags.In, func(s sem.SymbolRecord) string { return s.FilePath })
+	snapshot.Externals = recordsInDirectory(snapshot.Externals, flags.In, func(e sem.ExternalRecord) string { return e.FilePath })
+	return snapshot
+}
+
+// A focused snapshot is read-only. Leave its backing arrays untouched.
+func recordsInDirectory[T any](records []T, dir sem.DirectoryScope, path func(T) string) []T {
+	var kept []T
+	for _, record := range records {
+		if dir.Contains(path(record)) {
+			kept = append(kept, record)
+		}
+	}
+	return kept
+}
+
 func buildNeighborResponseFromReader(
-	snapshot sem.ProviderSnapshot,
+	repository sem.ProviderSnapshot,
 	flags neighborFlags,
 	readSource lineReader,
 ) neighborResponse {
+	// Limit lookup endpoints to the directory. Diagnostics in the header
+	// still need the full file inventory to identify their languages.
+	snapshot := flags.scopedSnapshot(repository)
 	endpoints := make(map[string]neighborEndpoint, len(snapshot.Symbols)+len(snapshot.Externals))
 	for _, file := range snapshot.Files {
 		endpoints[file.ID] = endpointForFile(file)
@@ -459,7 +506,7 @@ func buildNeighborResponseFromReader(
 		PartialFailures:       partialFailures,
 		Stats:                 snapshot.Header.Stats,
 		Completeness:          snapshot.Header.Completeness,
-		CompletenessScope:     buildCompletenessScope(snapshot, focusQueryLanguage(focuses)),
+		CompletenessScope:     buildCompletenessScope(repository, focusQueryLanguage(focuses)),
 	}
 	if focusMatchesTotal > 1 {
 		response.DisambiguationRequired = true
@@ -484,8 +531,9 @@ func buildNeighborResponseFromReader(
 	outgoingByFocus := make(map[string][]neighborEdge, len(focuses))
 	incomingTotals := make(map[string]int, len(focuses))
 	outgoingTotals := make(map[string]int, len(focuses))
+	requested := flags.relations()
 	for _, relation := range snapshot.Relations {
-		if !neighborRelationMatches(flags.Relation, relation.Type) {
+		if !neighborRelationMatches(requested, relation.Type) || sem.RecursiveCall(relation) {
 			continue
 		}
 		if flags.Direction != "out" && focusIDs[relation.ToID] {
@@ -548,9 +596,12 @@ func buildNeighborResponseFromReader(
 		response.Matches = append(response.Matches, entry)
 	}
 	// Callers are answered from CALLS edges only. Say so, with a self-check, where a
-	// value reference could be the missing caller. See value_refs.go.
-	if len(focuses) == 1 && flags.Relation == "CALLS" && neighborDirectionQueried(flags.Direction, "in") {
-		response.Warnings = withValueReferenceDisclosure(response.Warnings, endpointForSymbol(focuses[0]))
+	// value reference could be the missing caller, unless the list already follows
+	// value references. See value_refs.go.
+	if len(focuses) == 1 && slices.Contains(requested, "CALLS") && neighborDirectionQueried(flags.Direction, "in") {
+		if !slices.Contains(requested, "X-ENTIRE:REFERENCES") {
+			response.Warnings = withValueReferenceDisclosure(response.Warnings, endpointForSymbol(focuses[0]))
+		}
 		response.Warnings = withInventoryMentionDisclosure(response.Warnings, snapshot, endpointForSymbol(focuses[0]), readSource)
 	}
 	finalizeNeighborEvidence(&response, focuses, &snapshot.Header)
@@ -730,11 +781,17 @@ func isConventionalTestPath(path string) bool {
 	return sem.IsConventionalTestPath(path)
 }
 
-func neighborRelationMatches(requested, actual string) bool {
+// relations is the --relation list: Relation holds the parsed types joined by
+// commas, the form the JSON answer reports and a next step repeats.
+func (flags neighborFlags) relations() []string {
+	return strings.Split(flags.Relation, ",")
+}
+
+func neighborRelationMatches(requested []string, actual string) bool {
 	// Constructors are callable dependencies. The provider schema keeps
 	// CONSTRUCTS distinct, while the focused call-neighborhood view includes
 	// them so "callees" does not silently omit direct constructor invocations.
-	return actual == requested || (requested == "CALLS" && actual == "CONSTRUCTS")
+	return slices.Contains(requested, actual) || (actual == "CONSTRUCTS" && slices.Contains(requested, "CALLS"))
 }
 
 func endpointForExternal(external sem.ExternalRecord) neighborEndpoint {
@@ -1072,12 +1129,15 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 			appendVariant(note+"\n", "!unparsed-mentions\n")
 		}
 		// Production callers first, as in the full form's "Test callers" split.
+		// A --relation list mixes types, so each edge outside CALLS names its
+		// type, as in the text form.
+		tagRelation := strings.Contains(response.Relation, ",")
 		production, tests := splitTestEdges(match.Incoming)
 		for _, edge := range append(production, tests...) {
-			appendVariant(compactNeighborEdge("<", edge))
+			appendVariant(compactNeighborEdge("<", edge, tagRelation))
 		}
 		for _, edge := range match.Outgoing {
-			appendVariant(compactNeighborEdge(">", edge))
+			appendVariant(compactNeighborEdge(">", edge, tagRelation))
 		}
 		// Even at the tightest cap, an unqueried direction must not read as an
 		// empty one. `<-only` / `>-only` costs 8 bytes and prevents the reader
@@ -1096,10 +1156,13 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 	return output.Bytes()
 }
 
-func compactNeighborEdge(direction string, edge neighborEdge) string {
+func compactNeighborEdge(direction string, edge neighborEdge, tagRelation bool) string {
 	annotation := ""
+	if tagRelation && edge.Relation != "CALLS" {
+		annotation = " [" + edge.Relation + "]"
+	}
 	if edge.Resolution != "" {
-		annotation = " [" + edge.Resolution + "]"
+		annotation += " [" + edge.Resolution + "]"
 	}
 	// Silent for Confirmed/Partial (see writeNeighborEdgeList); only the tier that needs a
 	// human/test check earns a visible flag, even at this tightest byte budget.

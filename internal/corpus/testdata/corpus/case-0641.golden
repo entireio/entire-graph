@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=9 relations=15 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=10 relations=18 partial_failures=0 completeness=ok
 languages Java=semantic
 file "src/Audited.java" Java
 file "src/Box.java" Java
@@ -6,6 +6,7 @@ file "src/Ctl.java" Java
 file "src/Status.java" Java
 file "src/Svc.java" Java
 file "src/T.java" Java
+symbol Java:src/Audited.java:annotation:Audited 2-2 "public @interface Audited"
 symbol Java:src/Box.java:class:Box 2-5 "public class Box<T>"
 symbol Java:src/Box.java:method:Box.put 3-3 "public void put(T t)" qualified "Box.put" in Java:src/Box.java:class:Box
 symbol Java:src/Box.java:method:Box.get 4-4 "public T get()" qualified "Box.get" in Java:src/Box.java:class:Box
@@ -19,6 +20,7 @@ CONTAINS Java:src/Box.java:class:Box -> Java:src/Box.java:method:Box.get exact 1
 CONTAINS Java:src/Box.java:class:Box -> Java:src/Box.java:method:Box.put exact 1 file/symbol
 CONTAINS Java:src/Ctl.java:class:Ctl -> Java:src/Ctl.java:method:Ctl.put exact 1 file/symbol
 CONTAINS Java:src/Svc.java:class:Svc -> Java:src/Svc.java:method:Svc.pay exact 1 file/symbol
+DEFINES file:src/Audited.java -> Java:src/Audited.java:annotation:Audited exact 1 file/symbol
 DEFINES file:src/Box.java -> Java:src/Box.java:class:Box exact 1 file/symbol
 DEFINES file:src/Box.java -> Java:src/Box.java:method:Box.get exact 1 file/symbol
 DEFINES file:src/Box.java -> Java:src/Box.java:method:Box.put exact 1 file/symbol
@@ -30,4 +32,6 @@ DEFINES file:src/Svc.java -> Java:src/Svc.java:method:Svc.pay exact 1 file/symbo
 DEFINES file:src/T.java -> Java:src/T.java:class:T exact 1 file/symbol
 PARAM_TYPE Java:src/Ctl.java:method:Ctl.put -> Java:src/T.java:class:T import_resolved 0.85 module/symbol
 USES_TYPE Java:src/Ctl.java:method:Ctl.put -> Java:src/T.java:class:T import_resolved 0.85 module/symbol
-records sha256 5dd9eab7ee538808a68da877e84236c9785df6648bad960240c04bdf8a85e6bc
+USES_TYPE Java:src/Svc.java:class:Svc -> Java:src/Audited.java:annotation:Audited import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Svc.java:method:Svc.pay -> Java:src/Audited.java:annotation:Audited import_resolved 0.85 module/symbol
+records sha256 48fbbb4decc2aff59326d13dffaa9f99cb62dba7e37afeab73bd1522fb90a201

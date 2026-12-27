@@ -1,7 +1,8 @@
 //! Shared C and C++ grammar walk for full snapshots and the raw parser API.
-//! The fast profile uses a separate structural scanner.
+//! Fast C++ files with namespace declarations also need the grammar walk.
 use super::*;
 mod linkage;
+pub(super) mod macros;
 mod mask;
 mod order;
 use regex::Regex;
@@ -9,7 +10,7 @@ use std::sync::LazyLock;
 
 extern "C" {
     fn tree_sitter_c() -> *const c_void;
-    fn tree_sitter_cpp() -> *const c_void;
+    pub(super) fn tree_sitter_cpp() -> *const c_void;
     fn ts_node_field_name_for_child(node: Node, index: u32) -> *const c_char;
 }
 
@@ -32,18 +33,18 @@ pub(crate) fn classify(file: &mut File) {
     static CPP: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?m-u)^\s*(?:namespace|template\s*<|class\s+\w|struct\s+\w+\s*:|using\s+\w+\s*=|(?:inline\s+)?auto\s+\w+\s*\()|extern "C"|::"#).unwrap()
     });
-    if file.language == "C"
-        && file
-            .path
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("h"))
-    {
+    if file.language == "C" && c_header(&file.path) {
         if OBJC.is_match(&file.content) {
             file.language = "Objective-C".into();
         } else if CPP.is_match(&file.content) {
             file.language = "C++".into();
         }
     }
+}
+// A `.h` file, which the extension alone cannot assign to one C-family language.
+fn c_header(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("h"))
 }
 fn qualify(scope: &str, name: &str) -> String {
     if scope.is_empty() || name.is_empty() {
@@ -116,7 +117,7 @@ fn entity(node: Node, src: &[u8], kind: &str, name: String, decls: &[Node]) -> E
     e.fingerprint = fingerprint(&e, block);
     e
 }
-fn declarators(n: Node) -> Vec<Node> {
+pub(super) fn declarators(n: Node) -> Vec<Node> {
     n.all_children()
         .into_iter()
         .enumerate()
@@ -159,7 +160,7 @@ fn conversion(n: Node, src: &[u8]) -> String {
 
 // Walk the declarator chain toward the identifier. The innermost binding
 // distinguishes (*callback)(int), a data member, from (*make())(int), a method.
-fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(String, bool)> {
+pub(super) fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(String, bool)> {
     let root = n;
     let mut callable = false;
     for _ in 0..LIMIT {
@@ -236,6 +237,7 @@ fn members(
     template: Option<Node>,
     src: &[u8],
     cpp: bool,
+    qualified: bool,
     entities: &mut Vec<Entity>,
 ) -> Vec<String> {
     let mut fields = Vec::new();
@@ -264,6 +266,10 @@ fn members(
                 if template.is_some() { &[] } else { &decls },
             );
             if decls.len() > 1 {
+                // Keep the declaration's shared return type in the signature,
+                // but index parameters and calls at this declarator only.
+                e.source_start_byte = decl.start();
+                e.source_end_byte = decl.end();
                 let prefix = &src[span.start()..decls[0].start()];
                 e.signature = normalize(&format!(
                     "{}{}",
@@ -272,7 +278,7 @@ fn members(
                 ));
             }
             e.cpp = Some(Box::new(CppMetadata {
-                owners: linkage::owners(n, scope, src),
+                owners: linkage::owners(n, scope, src, qualified),
                 ..Default::default()
             }));
             e.bodyless = true;
@@ -327,18 +333,63 @@ fn members(
     fields
 }
 
+// The binding walk gives us the canonical leaf (including operator names).
+// Follow only the declarator's scope and name fields to qualify it, so
+// identifiers in template arguments and parameter lists cannot become owners.
+fn namespaced_definition(mut n: Node, src: &[u8], scope: &str, leaf: &str) -> Option<String> {
+    let mut owner = scope.to_owned();
+    for _ in 0..LIMIT {
+        match n.ty() {
+            b"qualified_identifier" => {
+                if let Some(mut part) = n.field(b"scope") {
+                    if part.ty() == b"template_type" {
+                        part = part.field(b"name")?;
+                    }
+                    owner = qualify(&owner, &namespaces::path(part, src)?);
+                } else if n.all_children().first().is_some_and(|t| t.ty() == b"::") {
+                    owner.clear();
+                } else {
+                    return None;
+                }
+                n = n.field(b"name")?;
+            }
+            b"destructor_name" => return Some(qualify(&owner, &format!("~{leaf}"))),
+            b"identifier" | b"field_identifier" | b"template_function" | b"operator_name"
+            | b"operator_cast" => return Some(qualify(&owner, leaf)),
+            _ => n = n.field(b"declarator")?,
+        }
+    }
+    None
+}
+
+// Callers that supply a projected tree use the original, flat declaration
+// walk. Only a C++ parse with confirmed namespace sites opts into ownership.
 fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
+    walk_scoped(root, src, cpp, None, out)
+}
+
+fn walk_scoped(
+    root: Node,
+    src: &[u8],
+    cpp: bool,
+    sites: Option<&namespaces::Sites>,
+    out: &mut Vec<Entity>,
+) -> bool {
+    let namespaced = sites.is_some_and(|s| s.named);
     let mut exceeded = false;
     let mut stack = vec![(
         root,
         0,
+        std::rc::Rc::<str>::from(""),
         std::rc::Rc::<str>::from(""),
         false,
         None,
         false,
         false,
     )];
-    while let Some((n, depth, mut scope, member, template, mut local, in_c)) = stack.pop() {
+    while let Some((n, depth, mut scope, mut namespace, member, template, mut local, in_c)) =
+        stack.pop()
+    {
         if depth >= LIMIT {
             exceeded = true;
             continue;
@@ -347,6 +398,29 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
         let in_c = linkage::c_scope(n, src, in_c);
         let first = out.len();
         match n.ty() {
+            b"namespace_definition" if namespaced => match namespaces::cpp(n, src, &namespace, out)
+            {
+                Ok(Some(name)) => {
+                    namespace = name.into();
+                    scope = namespace.clone();
+                }
+                Ok(None) => {}
+                Err(()) => {
+                    exceeded = true;
+                    continue;
+                }
+            },
+            b"alias_declaration" if namespaced && !local => {
+                if let Some(name) = n.field(b"name") {
+                    out.push(entity(
+                        n,
+                        src,
+                        "type",
+                        qualify(&scope, text(name, src)),
+                        &[],
+                    ));
+                }
+            }
             b"type_definition" => {
                 let declarations = declarators(n);
                 let mut aliases = Vec::new();
@@ -387,12 +461,23 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     })
                     .unwrap_or_else(|| String::from_utf8_lossy(n.name(src, LIMIT)).into_owned());
                 if !alias.is_empty() {
-                    scope = alias.as_str().into();
-                    out.push(entity(n, src, "type", alias, &declarations));
+                    let owner = if namespaced && member {
+                        scope.clone()
+                    } else {
+                        namespace.clone()
+                    };
+                    scope = qualify(&owner, &alias).into();
+                    out.push(entity(n, src, "type", scope.to_string(), &declarations));
                     if aliases.len() > 1 {
                         for name in aliases {
-                            if name != scope.as_ref() {
-                                out.push(entity(n, src, "type", name, &declarations));
+                            if name != alias {
+                                out.push(entity(
+                                    n,
+                                    src,
+                                    "type",
+                                    qualify(&owner, &name),
+                                    &declarations,
+                                ));
                             }
                         }
                     }
@@ -401,34 +486,97 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
             b"class_specifier" | b"struct_specifier" | b"enum_specifier" | b"union_specifier"
                 if n.ty() == b"class_specifier" || n.field(b"body").is_some() =>
             {
-                if n.field(b"name").is_some() {
+                if let Some(id) = n.field(b"name") {
                     let kind = match n.ty() {
                         b"class_specifier" => "class",
                         b"struct_specifier" => "struct",
                         b"union_specifier" => "union",
                         _ => "enum",
                     };
-                    // Specializations carry a template_type rather than a
-                    // bare type_identifier. Go's nodeName uses its base name.
-                    scope = String::from_utf8_lossy(n.name(src, LIMIT)).as_ref().into();
-                    out.push(entity(n, src, kind, scope.to_string(), &[]));
+                    // An aggregate can be defined outside its namespace.
+                    // Keep the written owner for the entire body, including
+                    // nested types. A leading :: starts at global scope.
+                    let written = if sites.is_some() && id.ty() == b"qualified_identifier" {
+                        // A recovered name can still have a usable leaf and
+                        // body even when its qualifier is not trustworthy.
+                        namespaces::cpp_path(id, src).map(|path| match path.strip_prefix('.') {
+                            Some(global) => global.to_owned(),
+                            None => qualify(&namespace, &path),
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(name) = written.as_deref().filter(|_| namespaced) {
+                        namespace = name.rsplit_once('.').map_or("", |(p, _)| p).into();
+                        scope = name.into();
+                    } else {
+                        let name = String::from_utf8_lossy(n.name(src, LIMIT));
+                        let owner = if !namespace.is_empty() && member {
+                            &scope
+                        } else {
+                            &namespace
+                        };
+                        scope = qualify(owner, &name).into();
+                    }
+                    let mut ty = entity(n, src, kind, scope.to_string(), &[]);
+                    if cpp {
+                        // A forward declaration names the same class. Prefer
+                        // its definition when both are in the inventory.
+                        ty.bodyless = !namespace.is_empty() && n.field(b"body").is_none();
+                        // Existing namespace-free nested classes retain their
+                        // short IDs. Keep their lexical path for qualified
+                        // uses, as well as the elidable inline segments.
+                        let owners = match written {
+                            // The namespace may be declared in an included
+                            // header. Keep the public ID of this file stable.
+                            Some(path) if !namespaced => vec![path.replace('.', "::")],
+                            _ => linkage::owners(n, &scope, src, sites.is_some()),
+                        };
+                        if owners.iter().any(|path| {
+                            path.contains('\0') || namespace.is_empty() && path.contains("::")
+                        }) {
+                            ty.cpp = Some(Box::new(CppMetadata {
+                                owners,
+                                ..Default::default()
+                            }));
+                        }
+                    }
+                    out.push(ty);
                 }
             }
             b"declaration" | b"field_declaration"
                 if (member || n.ty() == b"field_declaration") && !scope.is_empty() =>
             {
-                let fields = members(n, &scope, template, src, cpp && member, out);
+                let fields = members(
+                    n,
+                    &scope,
+                    template,
+                    src,
+                    cpp && member,
+                    sites.is_some(),
+                    out,
+                );
                 if !fields.is_empty() {
                     if let Some(ty) = n.field(b"type") {
                         if let Some(body) = ty.field(b"body") {
                             if ty.field(b"name").is_some() {
-                                stack.push((ty, depth + 1, scope, false, None, local, in_c));
+                                stack.push((
+                                    ty,
+                                    depth + 1,
+                                    scope,
+                                    namespace,
+                                    true,
+                                    None,
+                                    local,
+                                    in_c,
+                                ));
                             } else {
                                 for field in fields {
                                     stack.push((
                                         body,
                                         depth + 1,
                                         field.into(),
+                                        namespace.clone(),
                                         false,
                                         None,
                                         local,
@@ -458,12 +606,21 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                         !callable && children.iter().any(|c| c.ty() == b"pure_virtual_clause");
                     let kind = if data {
                         "field"
-                    } else if scope.is_empty() {
+                    } else if scope == namespace {
                         "function"
                     } else {
                         "method"
                     };
-                    let mut e = entity(n, src, kind, qualify(&scope, &name), decl.as_slice());
+                    // Keep the established short ID in files without a
+                    // namespace. Inside one, an out-of-line definition
+                    // includes the class path written in the declarator.
+                    let qualified = if namespace.is_empty() {
+                        qualify(&scope, &name)
+                    } else {
+                        decl.and_then(|d| namespaced_definition(d, src, &scope, &name))
+                            .unwrap_or_else(|| qualify(&scope, &name))
+                    };
+                    let mut e = entity(n, src, kind, qualified, decl.as_slice());
                     if data {
                         e.fingerprint = hash(&normalize(&e.signature));
                     } else {
@@ -478,6 +635,14 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                                 definition_name: qualified,
                                 ..Default::default()
                             }));
+                        } else if !namespace.is_empty() && kind == "function" {
+                            let owners = linkage::owners(n, &e.name, src, true);
+                            if owners.iter().any(|owner| owner.contains('\0')) {
+                                e.cpp = Some(Box::new(CppMetadata {
+                                    owners,
+                                    ..Default::default()
+                                }));
+                            }
                         }
                     }
                     out.push(e);
@@ -500,9 +665,19 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
             }
         }
         let template = (n.ty() == b"template_declaration").then_some(n);
-        let member = n.ty() == b"field_declaration_list" || template.is_some() && member;
+        let member = n.ty() == b"field_declaration_list"
+            || member && (template.is_some() || namespaced && n.ty() == b"field_declaration");
         for c in children.into_iter().rev() {
-            stack.push((c, depth + 1, scope.clone(), member, template, local, in_c));
+            stack.push((
+                c,
+                depth + 1,
+                scope.clone(),
+                namespace.clone(),
+                member,
+                template,
+                local,
+                in_c,
+            ));
         }
     }
     exceeded
@@ -616,13 +791,186 @@ pub(super) fn masked(src: &[u8]) -> Vec<u8> {
     mask::mask(src, true)
 }
 
-pub(crate) fn parse(file: &File) -> Parsed {
-    let path = &file.path;
-    let src = &file.content;
-    if file.language == "Objective-C" {
-        return super::parse(path, &file.language, src);
+pub(crate) fn declarations(file: &mut File, full: bool) -> Parsed {
+    declarations_with(file, full, parse_dialect)
+}
+
+fn declarations_with(file: &mut File, full: bool, probe: fn(&File, bool) -> Parsed) -> Parsed {
+    if full {
+        classify(file);
     }
-    let cpp = file.language == "C++";
+    if file.language == "C" && c_header(&file.path) || !full && file.language == "C++" {
+        if let Some(parsed) = namespaced(file, probe) {
+            file.language = "C++".into();
+            return parsed;
+        }
+    }
+    if full {
+        parse_refined(file)
+    } else {
+        scan(file)
+    }
+}
+
+fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
+    // Avoid the speculative grammar walk for comments, literals, identifier
+    // fragments and using directives. Only the grammar can establish an owner.
+    if !file.content.windows(9).any(|b| b == b"namespace") {
+        return None;
+    }
+    let stripped = crate::c::strip(&file.content);
+    let mut using = false;
+    for word in stripped
+        .split(|b| !b.is_ascii_alphanumeric() && *b != b'_')
+        .filter(|s| !s.is_empty())
+    {
+        if word == b"namespace" && !using {
+            let parsed = probe(file, true);
+            // A timeout has no tree. Keep the original reader in that case.
+            return parsed
+                .namespace_sites
+                .as_ref()
+                .is_some_and(|s| s.named)
+                .then_some(parsed);
+        }
+        using = word == b"using";
+    }
+    None
+}
+
+pub(crate) fn fast(file: &File) -> Parsed {
+    if file.language == "C++" {
+        if let Some(parsed) = namespaced(file, parse_dialect) {
+            return parsed;
+        }
+    }
+    scan(file)
+}
+
+fn scan(file: &File) -> Parsed {
+    Parsed {
+        entities: crate::c::extract(&file.content),
+        ..Default::default()
+    }
+}
+
+// A preprocessor condition that is a plain decimal literal, inside any depth
+// of parentheses, has a fixed value: zero is false, any other number true.
+// Anything else, a suffix or another base included, is not decided here.
+fn literal_condition(condition: Node, src: &[u8]) -> Option<bool> {
+    let mut n = condition;
+    for _ in 0..LIMIT {
+        match n.ty() {
+            b"parenthesized_expression" | b"preproc_parenthesized_expression" => {
+                let [inner] = n.children()[..] else {
+                    return None;
+                };
+                n = inner;
+            }
+            b"number_literal" => {
+                let digits = n.text(src);
+                return digits
+                    .iter()
+                    .all(u8::is_ascii_digit)
+                    .then(|| digits.iter().any(|&d| d != b'0'));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Whether `child` of `parent` is code the preprocessor removes: the body of
+/// an `#if` or `#elif` whose condition is a literal zero, or the `#else` or
+/// `#elif` branch of one whose condition is a literal non-zero number. A walk
+/// that skips these children never enters dead code at any depth.
+pub(super) fn disabled(parent: Node, child: Node, src: &[u8]) -> bool {
+    if !matches!(parent.ty(), b"preproc_if" | b"preproc_elif") {
+        return false;
+    }
+    let Some(condition) = parent.field(b"condition") else {
+        return false;
+    };
+    let Some(taken) = literal_condition(condition, src) else {
+        return false;
+    };
+    let alternative = parent
+        .field(b"alternative")
+        .is_some_and(|a| a.start() == child.start());
+    if taken {
+        alternative
+    } else {
+        !alternative && child.start() >= condition.end()
+    }
+}
+
+// A header the C grammar rejects is Objective-C when the Objective-C grammar
+// reads Objective-C in it without error: a message, a block, a block pointer
+// or an @ literal. Comments and strings are leaves of that tree, so lookalikes
+// inside them do not count, nor does code the preprocessor removes, and a
+// header C accepts is never reparsed.
+fn objective_c_expressions(src: &[u8]) -> bool {
+    let mut parser = Parser::new(unsafe { tree_sitter_objc() });
+    let masked = super::mask::objc(src);
+    let Some(tree) = parser.parse(&masked) else {
+        return false;
+    };
+    let mut stack = vec![unsafe { ts_tree_root_node(tree.0) }];
+    while let Some(n) = stack.pop() {
+        match n.ty() {
+            b"ERROR" => {}
+            b"message_expression"
+            | b"block_literal"
+            | b"at_expression"
+            | b"array_literal"
+            | b"dictionary_literal"
+            | b"selector_expression"
+            | b"encode_expression"
+            | b"available_expression"
+            | b"block_pointer_declarator"
+            | b"abstract_block_pointer_declarator"
+                if !n.has_error() =>
+            {
+                return true
+            }
+            // @"text", @42 and @YES are literals with an @ token.
+            b"string_literal" | b"number_literal" | b"true" | b"false"
+                if !n.has_error() && n.text(&masked).starts_with(b"@") =>
+            {
+                return true
+            }
+            _ => stack.extend(
+                n.children()
+                    .into_iter()
+                    .filter(|c| !disabled(n, *c, &masked)),
+            ),
+        }
+    }
+    false
+}
+
+/// Parses a C-family file with the full grammar. A C header with syntax
+/// errors moves to Objective-C when that grammar finds Objective-C in it.
+pub(crate) fn parse_refined(file: &mut File) -> Parsed {
+    let parsed = parse(file);
+    if c_header(&file.path)
+        && file.language == "C"
+        && parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR")
+        && objective_c_expressions(&file.content)
+    {
+        file.language = "Objective-C".into();
+        return parse(file);
+    }
+    parsed
+}
+
+pub(crate) fn parse(file: &File) -> Parsed {
+    parse_dialect(file, file.language == "C++")
+}
+
+// The cache omits transient sites. Rebuild them from the very same tree
+// selection as declaration extraction, including declaration-macro recovery.
+pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
     let grammar = unsafe {
         if cpp {
             tree_sitter_cpp()
@@ -631,9 +979,38 @@ pub(crate) fn parse(file: &File) -> Parsed {
         }
     };
     let mut parser = Parser::new(grammar);
+    let mut masked = mask::mask(src, cpp);
+    let mut tree = parser.parse(&masked)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        // Masking blanks preprocessor lines, so read definitions from the
+        // source as written. Both keep the same byte offsets.
+        let directives = (masked != src)
+            .then(|| Parser::new(grammar).parse(src))
+            .flatten();
+        let directives = directives
+            .as_ref()
+            .map(|tree| (unsafe { ts_tree_root_node(tree.0) }, src));
+        let types = macros::type_arguments(root, &masked, grammar, directives);
+        if !types.is_empty() {
+            macros::apply(&mut masked, &types);
+            // A retry that runs out of time keeps the first tree.
+            if let Some(retried) = parser.parse(&masked) {
+                tree = retried;
+            }
+        }
+    }
+    Some(tree)
+}
+
+fn parse_dialect(file: &File, cpp: bool) -> Parsed {
+    let path = &file.path;
+    let src = &file.content;
+    if file.language == "Objective-C" {
+        return super::parse(path, &file.language, src);
+    }
     let mut parsed = Parsed::default();
-    let masked = mask::mask(src, cpp);
-    let Some(tree) = parser.parse(&masked) else {
+    let Some(tree) = dialect_tree(src, cpp) else {
         parsed.failures.push(diagnostic(
             path,
             "E_PARSE_TIMEOUT",
@@ -643,14 +1020,38 @@ pub(crate) fn parse(file: &File) -> Parsed {
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     if !cpp {
-        parsed.call_exclusions = call_sites::c_exclusions(root);
+        parsed.call_exclusions = call_sites::Exclusions::Native(call_sites::c_exclusions(root));
         if file.cached {
             return parsed;
         }
     }
-    let exceeded = walk(root, src, cpp, &mut parsed.entities);
-    supplement(src, cpp, &mut parsed.entities);
-    order::sort(&mut parsed.entities);
+    if cpp {
+        parsed.namespace_sites = Some(Box::new(namespaces::cpp_sites(root, src)));
+    }
+    let namespaced = parsed.namespace_sites.as_ref().is_some_and(|s| s.named);
+    let exceeded = if cpp {
+        walk_scoped(
+            root,
+            src,
+            cpp,
+            parsed.namespace_sites.as_deref(),
+            &mut parsed.entities,
+        )
+    } else {
+        walk(root, src, cpp, &mut parsed.entities)
+    };
+    // For files with namespaces the grammar supplies aliases in their
+    // actual scope. The flat supplement is still used for legacy files.
+    supplement(src, cpp && !namespaced, &mut parsed.entities);
+    if namespaced {
+        // Reopened namespaces can share a line and a name. Their declarations
+        // have to follow the block that contains their byte range.
+        parsed
+            .entities
+            .sort_by_key(|e| (e.relation_start(), e.source_start_byte));
+    } else {
+        order::sort(&mut parsed.entities);
+    }
     if root.has_error() && !only_implicit_tokens(root, src, cpp) {
         let mut detail = syntax_errors(root, src, 0);
         if exceeded {
@@ -669,12 +1070,836 @@ pub(crate) fn parse(file: &File) -> Parsed {
 mod tests {
     use super::*;
 
+    #[test]
+    fn namespace_probe_timeout_retains_the_original_reader() {
+        fn timeout(file: &File, cpp: bool) -> Parsed {
+            assert!(cpp);
+            Parsed {
+                failures: vec![diagnostic(&file.path, "E_PARSE_TIMEOUT", "probe".into())],
+                ..Default::default()
+            }
+        }
+        for (language, path, full) in [
+            ("C++", "unit.cpp", false),
+            ("C", "unit.h", false),
+            ("C", "unit.h", true),
+        ] {
+            // This replacement list invites a probe without classifying the
+            // header as C++ or supplying an actual namespace declaration.
+            let mut file = File {
+                language: language.into(),
+                path: path.into(),
+                content: b"#define TOKEN namespace\nint preserved(void) { return 7; }\n".to_vec(),
+                ..Default::default()
+            };
+            let parsed = declarations_with(&mut file, full, timeout);
+            assert_eq!(file.language, language);
+            assert!(
+                parsed.entities.iter().any(|e| e.name == "preserved"),
+                "{path} {parsed:?}"
+            );
+            assert!(parsed.namespace_sites.is_none());
+        }
+    }
+
+    #[test]
+    fn namespace_probe_skips_non_declarations_and_checks_real_blocks() {
+        for source in [
+            "int pid_namespace;",
+            "/* namespace ignored {} */",
+            "const char *msg = \"namespace ignored {}\";",
+            "using /* words */ namespace std;",
+        ] {
+            let file = File {
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            };
+            assert!(namespaced(&file, |_, _| panic!("unexpected grammar probe")).is_none());
+        }
+        let file = File {
+            language: "C++".into(),
+            content: b"using namespace a;\nnamespace/**/b { struct K {}; }".to_vec(),
+            ..Default::default()
+        };
+        assert!(fast(&file).entities.iter().any(|e| e.name == "b.K"));
+    }
+
+    #[test]
+    fn cpp_nested_includes_leave_the_first_parse_and_nearby_members_intact() {
+        let src = br#"
+class Lathe {
+#include "levers.inc"
+public:
+    int pull() { return 7; }
+};
+struct Cabin {
+#include <controls.inc>
+    int press() { return 4; }
+};
+enum Toggle {
+#include "modes.def"
+    Up, Down
+};
+int prices[] = {
+#include "prices.inc"
+};
+// {
+const char* brace = "{";
+const char* banner = R"txt(
+{
+#include "not-a-directive.hpp"
+)txt";
+#if 0
+namespace inactive {
+#include "inactive.hpp"
+#endif
+#include "public.hpp"
+int speed() { return 2; }
+"#;
+        let code = masked(src);
+        assert_eq!(code.len(), src.len());
+        let Some(tree) = Parser::new(unsafe { tree_sitter_cpp() }).parse(&code) else {
+            panic!("C++ parse timed out");
+        };
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        assert!(!root.has_error(), "{}", String::from_utf8_lossy(&code));
+        let sites = namespaces::cpp_sites(root, src);
+        assert_eq!(sites.includes.len(), 1);
+        assert_eq!(sites.includes[0].path, "public.hpp");
+        let file = File {
+            language: "C++".into(),
+            path: "controls.cpp".into(),
+            content: src.to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        for name in ["Lathe.pull", "Cabin.press", "Toggle", "speed"] {
+            assert!(
+                parsed.entities.iter().any(|e| e.name == name),
+                "{name}: {parsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cpp_cached_sites_reuse_the_declaration_macro_retry() {
+        let file = File {
+            language: "C++".into(),
+            path: "prices.cpp".into(),
+            content: br#"#define HANDLE(seed, name, t) static t *name = seed
+namespace a { int price() {return 3;} }
+namespace b {
+using a::price;
+int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
+}
+"#
+            .to_vec(),
+            ..Default::default()
+        };
+        let grammar = unsafe { tree_sitter_cpp() };
+        let masked = masked(&file.content);
+        let first = Parser::new(grammar).parse(&masked).unwrap();
+        let root = unsafe { ts_tree_root_node(first.0) };
+        assert!(root.has_error());
+        // Only the first tree sees a second price() in the type argument.
+        // A one-pass cache reparse would incorrectly restore that call.
+        let original = namespaces::cpp_sites(root, &file.content);
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let fresh = parsed.namespace_sites.as_deref().unwrap();
+        let restored = namespaces::sites(&file).unwrap();
+        let facts = |s: &namespaces::Sites| {
+            let calls: Vec<_> = s
+                .calls_in(0..file.content.len())
+                .iter()
+                .map(|c| (c.at, c.path.clone()))
+                .collect();
+            let imports: Vec<_> = s
+                .using
+                .iter()
+                .map(|u| (u.owner.clone(), u.path.clone(), u.span.clone()))
+                .collect();
+            (s.named, calls, imports)
+        };
+        assert!(fresh.named && fresh.using[0].path == "a.price");
+        let prices = |s: &namespaces::Sites| {
+            s.calls_in(0..file.content.len())
+                .iter()
+                .filter(|c| c.path == "price")
+                .count()
+        };
+        assert_eq!(prices(&original), 2);
+        assert_eq!(prices(fresh), 1);
+        assert_eq!(facts(fresh), facts(restored));
+    }
+
     fn raw(language: &str, content: &str) -> Parsed {
         parse(&File {
             language: language.into(),
             content: content.as_bytes().to_vec(),
             ..Default::default()
         })
+    }
+
+    fn header(content: &str) -> (File, Parsed) {
+        let mut f = File {
+            path: "sample.h".into(),
+            language: "C".into(),
+            content: content.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        classify(&mut f);
+        let parsed = parse_refined(&mut f);
+        (f, parsed)
+    }
+
+    #[test]
+    fn header_objective_c_expressions_without_imports() {
+        for body in [
+            r#"return @"ok";"#,
+            "return @[value];",
+            "return @{@\"k\": value};",
+            "return @(1 + 2);",
+            "return @42;",
+            "return @YES;",
+            "return [Widget new];",
+            "return [self run:arg];",
+            "return ^(int x) { return x; };",
+            "return ^{ return 1; };",
+            "return @selector(run:);",
+        ] {
+            let (f, parsed) = header(&format!("// header\nstatic id value(void) {{ {body} }}\n"));
+            assert_eq!(f.language, "Objective-C", "{body}");
+            assert!(parsed.failures.is_empty(), "{body}: {parsed:?}");
+            assert!(
+                parsed
+                    .entities
+                    .iter()
+                    .any(|e| e.name == "value" && e.start_line == 2),
+                "{body}: {parsed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn header_block_pointers_are_objective_c() {
+        for src in [
+            "typedef void (^Completion)(int);\n",
+            "void run(void (^done)(int));\n",
+        ] {
+            let (f, parsed) = header(src);
+            assert_eq!(f.language, "Objective-C", "{src}");
+            assert!(parsed.failures.is_empty(), "{src}: {parsed:?}");
+        }
+    }
+
+    #[test]
+    fn header_objective_c_lookalikes_keep_c_and_cpp() {
+        for (src, expected) in [
+            ("/*\n[Widget new] @\"ok\" ^{ }\n*/\n// @[x]\nint n;", "C"),
+            (r#"char *s = "[Widget new] @\"ok\" ^{ @[] }";"#, "C"),
+            (
+                "int foo(int n, int array[static n]) { return n ^ (array[0]); }",
+                "C",
+            ),
+            // C rejects these, so the probe runs and finds only lookalikes.
+            ("/* [Widget new] ^{ } */ int broken( ;", "C"),
+            ("char *s = \"@\\\"x\\\" [A b] ^{ }\"; int broken( ;", "C"),
+            ("// @[x] @YES\nint broken( ;", "C"),
+            ("namespace A { /* [Foo bar] */ class Widget {}; }", "C++"),
+            ("extern \"C\" { int f(void); }", "C++"),
+        ] {
+            let (f, _) = header(src);
+            assert_eq!(f.language, expected, "{src}");
+        }
+        // Objective-C the preprocessor removes is not in the file.
+        const OBJC: &str = "static id value(void) { return @\"ok\"; }\n\
+                            static void kick(id x) { [x run]; }\n";
+        for src in [
+            format!("#if 0\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#if (0)\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#if ((0))\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#if 1\nint live;\n#else\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#ifdef X\n#if 0\n{OBJC}#endif\n#endif\nint broken( ;\n"),
+        ] {
+            let (f, parsed) = header(&src);
+            assert_eq!(f.language, "C", "{src}");
+            assert!(
+                parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+                "{src}: {parsed:?}"
+            );
+        }
+        // A .c file keeps its language whatever it contains.
+        let mut f = File {
+            path: "sample.c".into(),
+            language: "C".into(),
+            content: br#"static id value(void) { return @"ok"; }"#.to_vec(),
+            ..Default::default()
+        };
+        assert!(!parse_refined(&mut f).failures.is_empty());
+        assert_eq!(f.language, "C");
+    }
+
+    #[test]
+    fn header_objective_c_beside_dead_blocks() {
+        // Live Objective-C outside a dead block still relabels.
+        let (f, parsed) = header(concat!(
+            "#if 0\nint dead;\n#endif\n",
+            "static id value(void) { return @\"ok\"; }\n",
+        ));
+        assert_eq!(f.language, "Objective-C");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        // The #else branch of `#if 0` is live. C keeps only the first branch
+        // of a conditional, so the C error here is the unrelated one.
+        let (f, parsed) = header(concat!(
+            "#if 0\nint dead;\n#else\n",
+            "static id value(void) { return @\"ok\"; }\n",
+            "#endif\nint broken( ;\n",
+        ));
+        assert_eq!(f.language, "Objective-C");
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.name == "value" && e.start_line == 4));
+    }
+
+    #[test]
+    fn declaration_macros_defined_in_dead_blocks() {
+        const DEF: &str = "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n";
+        const USE: &str = "DECL(make, void, void *, int *);\n";
+        for language in ["C", "Objective-C"] {
+            for src in [
+                format!("{DEF}{USE}"),
+                format!("#if 1\n{DEF}#endif\n{USE}"),
+                format!("#if 0\n#else\n{DEF}#endif\n{USE}"),
+            ] {
+                let parsed = raw(language, &src);
+                assert!(parsed.failures.is_empty(), "{language}: {src}: {parsed:?}");
+            }
+            for src in [
+                format!("#if 0\n{DEF}#endif\n{USE}"),
+                format!("#if (0)\n{DEF}#endif\n{USE}"),
+                format!("#if ((0))\n{DEF}#endif\n{USE}"),
+                format!("#if 1\n#else\n{DEF}#endif\n{USE}"),
+            ] {
+                let parsed = raw(language, &src);
+                assert!(!parsed.failures.is_empty(), "{language}: {src}");
+            }
+        }
+    }
+
+    #[test]
+    fn header_local_declaration_macro_pointer_arguments() {
+        let src = concat!(
+            "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n",
+            "#define LONG(name, \\\n  ret, ...) \\\n  static ret (*name)(__VA_ARGS__)\n",
+            "DECL(make, void, void *, int *);\n",
+            "DECL(other, Result, void *, // comment\n",
+            "     CustomRef *, uint64_t, const char **);\n",
+            "LONG(longer, void, struct Pair *);\n",
+            "#undef DECL\n",
+            "static int next(void) { return 1; }\n",
+        );
+        for language in ["C", "C++", "Objective-C"] {
+            let parsed = raw(language, src);
+            let next = parsed.entities.iter().find(|e| e.name == "next").unwrap();
+            assert_eq!(next.start_line, 10, "{language}");
+            assert_eq!(next.source_start_byte, src.find("static int").unwrap());
+            // C++ has no top-level expression statement, so the invocation
+            // itself stays an error there; the declaration after it is kept.
+            if language == "C++" {
+                continue;
+            }
+            assert!(parsed.failures.is_empty(), "{language}: {parsed:?}");
+            // The declared name is never masked, a call after #undef is not a
+            // declaration macro, and other errors stay.
+            for broken in [
+                src.replace("DECL(make,", "DECL(make *,"),
+                format!("{src}DECL(bad, void, int *);\n"),
+                format!("{src}static int oops = ;\n"),
+            ] {
+                assert!(
+                    !raw(language, &broken).failures.is_empty(),
+                    "{language}: {broken}"
+                );
+            }
+        }
+        // A function-like macro whose body declares nothing, a macro defined
+        // only in `#if 0`, and an empty argument before a malformed name are
+        // left to the grammar.
+        for (language, other) in [
+            ("C", "#define CALL(f, ...) f(__VA_ARGS__)\nCALL(run, void *);\n"),
+            ("C++", "#define CALL(f, x) f(x)\nint g() { CALL(run, void *); }\n"),
+            (
+                "C",
+                "#if 0\n#define DECL(n, ...) static int (*n)(__VA_ARGS__)\n#endif\nDECL(bad *, int *);\n",
+            ),
+            (
+                "C",
+                "#define D(attr, name, ...) attr int (*name)(__VA_ARGS__)\nD(, p *, int *);\n",
+            ),
+        ] {
+            assert!(!raw(language, other).failures.is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn declaration_macro_arguments_masked_only_in_type_positions() {
+        // A pointer-type argument is masked only when its parameter stands
+        // in a type position of the body's declaration, and nowhere else.
+        for (src, clean) in [
+            (
+                "#define VAR(name, t) static t *name\nVAR(count, int *);\n",
+                true,
+            ),
+            ("#define FN(name, t) void name(t)\nFN(run, char *);\n", true),
+            (
+                "#define V(name, ...) static int (*name)(__VA_ARGS__)\nV(f, char *, int *);\n",
+                true,
+            ),
+            (
+                "#define MIX(name, t, v) static t *name = v\nMIX(p, int *, 0);\n",
+                true,
+            ),
+            (
+                "#define MIX(name, t, v) static t *name = v\nMIX(p, int *, char *);\n",
+                false,
+            ),
+            (
+                "#define QUOTED(name, t) static t *name = \"t\"\nQUOTED(p, char *);\n",
+                true,
+            ),
+            (
+                "#define FP(name, t) static void *name = (void (*)(t))0\nFP(p, int *);\n",
+                false,
+            ),
+            (
+                "#define CAST(name, t) static void *name = (t)0\nCAST(p, int *);\n",
+                false,
+            ),
+            (
+                // The tree reads `sizeof(t)` as an expression operand, not a type.
+                "#define SIZED(name, t) static char name[sizeof(t)]\nSIZED(buf, int *);\n",
+                false,
+            ),
+            (
+                "#define INIT(name, value) int name = value\nINIT(count, int *);\n",
+                false,
+            ),
+            (
+                "#define INIT(name, value) int name = value\nINIT(count, 3);\n",
+                true,
+            ),
+            (
+                "#define ARR(name, n) static int name[n]\nARR(buf, int *);\n",
+                false,
+            ),
+            (
+                "#define BOTH(name, t) static t name[t]\nBOTH(buf, int *);\n",
+                false,
+            ),
+            (
+                "#define UNUSED(name, t) static int name\nUNUSED(count, int *);\n",
+                false,
+            ),
+        ] {
+            for language in ["C", "Objective-C"] {
+                let parsed = raw(language, src);
+                assert_eq!(
+                    parsed.failures.is_empty(),
+                    clean,
+                    "{language}: {src}: {parsed:?}"
+                );
+            }
+        }
+    }
+
+    // Each source is parsed as C and as Objective-C; `clean` is whether
+    // each language reports no failure, in that order.
+    fn assert_declaration_macro_cases(cases: &[(&str, &str, [bool; 2])]) {
+        for (case, src, clean) in cases {
+            for (language, clean) in ["C", "Objective-C"].into_iter().zip(clean) {
+                let parsed = raw(language, src);
+                assert_eq!(
+                    parsed.failures.is_empty(),
+                    *clean,
+                    "{case}: {language}: {src}: {parsed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn declaration_macro_calls_fit_the_definition() {
+        // A call is recovered only when its argument count fits: equal to
+        // the parameters, or at least the named ones for a variadic macro.
+        // Arguments split at top-level commas; only parentheses nest. An
+        // empty list is one empty argument. A call that does not fit masks
+        // nothing, so it reads as the grammar reads it.
+        const VAR: &str = "#define VAR(name, t) static t *name\n";
+        const INIT: &str = "#define INIT(name, t, v) static t *name = v\n";
+        const V: &str = "#define V(t, name, ...) static t *name\n";
+        assert_declaration_macro_cases(&[
+            ("exact", &format!("{VAR}VAR(p, int *);\n"), [true, true]),
+            (
+                "too many",
+                &format!("{VAR}VAR(p, int *, extra);\n"),
+                [false, false],
+            ),
+            ("too few", &format!("{VAR}VAR(int *);\n"), [true, true]),
+            (
+                "too few, function",
+                "#define FN(name, t) void name(t)\nFN(char *);\n",
+                [true, true],
+            ),
+            (
+                "variadic, no extra",
+                &format!("{V}V(int *, p);\n"),
+                [true, true],
+            ),
+            (
+                "variadic, extra",
+                &format!("{V}V(int *, p, 1, 2);\n"),
+                [true, true],
+            ),
+            (
+                "variadic, too few",
+                &format!("{V}V(int *);\n"),
+                [true, true],
+            ),
+            (
+                "named variadic",
+                "#define NV(name, t...) static t *name\nNV(p, int *);\n",
+                [true, true],
+            ),
+            (
+                "empty list, one parameter",
+                "#define P(t) static t *one\nP();\n",
+                [true, true],
+            ),
+            (
+                "braces split",
+                &format!("{INIT}INIT(p, int *, {{1, 2}});\n"),
+                [false, false],
+            ),
+            (
+                "brackets split",
+                &format!("{INIT}INIT(p, int *, a[1, 2]);\n"),
+                [false, false],
+            ),
+            (
+                "parentheses group",
+                &format!("{INIT}INIT(p, int *, (1, 2));\n"),
+                [true, true],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_macro_definition_in_effect_at_the_call() {
+        // The definitions that may be in effect at a call follow the
+        // preprocessor structure up to the call. A definition in straight
+        // code replaces the one before; under a condition that cannot be
+        // decided it adds to it after the conditional, while code in the
+        // same branch sees it alone, so an include guard keeps the fix.
+        // Every possible definition must accept the call alike.
+        const VAR: &str = "#define VAR(name, t) static t *name\n";
+        const TYPE: &str = "#define D(name, t) static t *name\n";
+        const VALUE: &str = "#define D(name, v) static int name = v\n";
+        const USE: &str = "D(p, int *);\n";
+        assert_declaration_macro_cases(&[
+            (
+                "#ifdef, type then value",
+                &format!("#ifdef A\n{TYPE}#else\n{VALUE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#ifdef, value then type",
+                &format!("#ifdef A\n{VALUE}#else\n{TYPE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#ifdef, both take the type",
+                &format!(
+                    "#ifdef A\n{TYPE}#else\n#define D(name, t) static const t *name\n#endif\n{USE}"
+                ),
+                [true, true],
+            ),
+            (
+                "#if 0",
+                &format!("#if 0\n{TYPE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#if 1 keeps the value body",
+                &format!("#if 1\n{VALUE}#else\n{TYPE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#else of #if 0",
+                &format!("#if 0\n#else\n{TYPE}#endif\n{USE}"),
+                [true, true],
+            ),
+            ("#undef", &format!("{TYPE}#undef D\n{USE}"), [false, false]),
+            (
+                "redefined to take the type",
+                &format!("{VALUE}{TYPE}{USE}"),
+                [true, true],
+            ),
+            (
+                "redefined to take a value",
+                &format!("{TYPE}{VALUE}{USE}"),
+                [false, false],
+            ),
+            (
+                "defined after the call",
+                &format!("{USE}{TYPE}"),
+                [false, false],
+            ),
+            (
+                "include guard",
+                &format!("#ifndef SAMPLE_H\n#define SAMPLE_H\n{VAR}VAR(p, int *);\n#endif\n"),
+                [true, true],
+            ),
+            (
+                "after an include guard",
+                &format!("#ifndef SAMPLE_H\n#define SAMPLE_H\n{VAR}#endif\nVAR(p, int *);\n"),
+                [false, false],
+            ),
+            (
+                "only under #ifdef",
+                &format!("#ifdef A\n{VAR}#endif\nVAR(p, int *);\n"),
+                [false, false],
+            ),
+            (
+                "#undef under #ifdef",
+                &format!("{VAR}#ifdef A\n#undef VAR\n#endif\nVAR(p, int *);\n"),
+                [false, false],
+            ),
+            // An #undef names the first identifier of its argument.
+            (
+                "#undef, line comment",
+                &format!("{TYPE}#undef D // done\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, block comment",
+                &format!("{TYPE}#undef D /* done */\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, comment first",
+                &format!("{TYPE}#undef /* done */ D\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, trailing spaces",
+                &format!("{TYPE}#undef D   \n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef, continued line",
+                &format!("{TYPE}#undef \\\nD\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#undef of a name the grammar reads as a type",
+                "#define size_t(name, t) static t *name\n#undef size_t // done\nsize_t(p, int *);\n",
+                [false, false],
+            ),
+            (
+                "#undef of another name, commented",
+                &format!("{TYPE}#undef E // D\n{USE}"),
+                [true, true],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_macro_possible_definitions_are_bounded() {
+        // Sixteen definitions that all take the type may be in effect at a
+        // call; with one more the name may be anything and the call keeps
+        // its error. Conditionals nested deeper than 32 recover nothing.
+        const TYPE: &str = "#define D(name, t) static t *name\n";
+        let blocks = |n: usize| {
+            (0..n)
+                .map(|i| format!("#ifdef A{i}\n{TYPE}#endif\n"))
+                .collect::<String>()
+        };
+        assert_declaration_macro_cases(&[
+            (
+                "nested 32 deep",
+                &format!(
+                    "{}{TYPE}D(p, int *);\n{}",
+                    "#ifdef A\n".repeat(32),
+                    "#endif\n".repeat(32)
+                ),
+                [true, true],
+            ),
+            (
+                "nested 33 deep",
+                &format!(
+                    "{}{TYPE}D(p, int *);\n{}",
+                    "#ifdef A\n".repeat(33),
+                    "#endif\n".repeat(33)
+                ),
+                [false, false],
+            ),
+            (
+                "sixteen",
+                &format!("{TYPE}{}D(p, int *);\n", blocks(15)),
+                [true, true],
+            ),
+            (
+                "seventeen",
+                &format!("{TYPE}{}D(p, int *);\n", blocks(16)),
+                [false, false],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_macro_misuses_read_as_before() {
+        // Calls this recovery must leave alone, each as the grammar reads it
+        // without the recovery.
+        const VAR: &str = "#define VAR(name, t) static t *name\n";
+        assert_declaration_macro_cases(&[
+            (
+                "call argument",
+                "#define CALL(name, v) static int name = f(v)\nCALL(x, int *);\n",
+                [false, false],
+            ),
+            (
+                "operand",
+                "#define OP(name, v) static int name = 1 + v\nOP(x, int *);\n",
+                [false, false],
+            ),
+            (
+                "type and cast",
+                "#define BOTH(name, t) static t name = (t)0\nBOTH(p, int *);\n",
+                [false, false],
+            ),
+            (
+                "type and sizeof",
+                "#define BOTH(name, t) static t name[sizeof(t)]\nBOTH(p, int *);\n",
+                [false, false],
+            ),
+            (
+                "not a declaration",
+                "#define NOTDECL(t) t + 1\nNOTDECL(int *);\n",
+                [true, true],
+            ),
+            (
+                "a call body",
+                "#define CALLIT(f, t) f(t)\nCALLIT(h, int *);\n",
+                [false, false],
+            ),
+            (
+                "wrapped in another macro",
+                &format!("{VAR}#define OUTER(name, t) VAR(name, t)\nOUTER(p, int *);\n"),
+                [false, false],
+            ),
+            // The two grammars read this nested call differently without
+            // the recovery as well.
+            (
+                "call as an argument",
+                &format!("{VAR}VAR(p, VAR(q, int *));\n"),
+                [true, false],
+            ),
+            (
+                "variadic values",
+                "#define V(name, ...) static int name[] = { __VA_ARGS__ }\nV(a, int *, char *);\n",
+                [false, false],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_macro_recovered_only_where_a_declaration_stands() {
+        // A call is recovered only as a whole item where a declaration may
+        // stand. Anywhere else it reads as it did without the recovery,
+        // which in some places the C mask already reads cleanly. Positions
+        // in struct and Objective-C bodies are checked in `macros`.
+        const D: &str = "#define D(name, t) static t *name\n";
+        assert_declaration_macro_cases(&[
+            ("file scope", &format!("{D}D(p, int *);\n"), [true, true]),
+            (
+                "local declaration",
+                &format!("{D}int f(void) {{ D(p, int *); return 0; }}\n"),
+                [true, true],
+            ),
+            (
+                "include guard",
+                &format!("#ifndef SAMPLE_H\n#define SAMPLE_H\n{D}D(p, int *);\n#endif\n"),
+                [true, true],
+            ),
+            (
+                "block in a statement",
+                &format!("{D}int f(int x) {{ if (x) {{ D(p, int *); }} return 0; }}\n"),
+                [true, true],
+            ),
+            (
+                "initialized",
+                &format!("{D}D(p, int *) = 0;\n"),
+                [true, true],
+            ),
+            (
+                "return value",
+                &format!("{D}int f(void) {{ return D(p, int *); }}\n"),
+                [false, false],
+            ),
+            (
+                "initializer value",
+                &format!("{D}int x = D(p, int *);\n"),
+                [true, false],
+            ),
+            (
+                "call argument",
+                &format!("{D}int f(void) {{ g(D(p, int *)); return 0; }}\n"),
+                [true, true],
+            ),
+            (
+                "condition",
+                &format!("{D}int f(void) {{ if (D(p, int *)) return 1; return 0; }}\n"),
+                [true, false],
+            ),
+            (
+                "sizeof",
+                &format!("{D}int f(void) {{ return sizeof(D(p, int *)); }}\n"),
+                [true, true],
+            ),
+            (
+                "operand",
+                &format!("{D}int f(void) {{ D(p, int *) + 1; return 0; }}\n"),
+                [false, false],
+            ),
+            (
+                "array size",
+                &format!("{D}int a[D(p, int *)];\n"),
+                [false, false],
+            ),
+            (
+                "statement outside a block",
+                &format!("{D}int f(void) {{ for (;;) D(p, int *); }}\n"),
+                [false, false],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn header_objective_c_with_declaration_macro() {
+        let (f, parsed) = header(concat!(
+            "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n",
+            "DECL(make, void, void *, int *);\n",
+            "static id value(void) { return @\"ok\"; }\n",
+        ));
+        assert_eq!(f.language, "Objective-C");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.name == "value" && e.start_line == 3));
     }
 
     #[test]

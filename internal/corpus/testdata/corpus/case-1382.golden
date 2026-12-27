@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=17 relations=41 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=17 relations=43 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Anon.java" Java
 file "Bar.java" Java
@@ -66,5 +66,7 @@ INHERITS Java:Foo.java:class:Foo -> Java:Bar.java:class:Bar name_only 0.85 modul
 PARAM_TYPE Java:Anon.java:method:Anon.caller -> Java:Anon.java:class:Anon exact 0.85 file/symbol
 PARAM_TYPE Java:Sorted.java:method:Sorted.compareTo -> Java:Item.java:class:Item name_only 0.75 module/symbol
 USES_TYPE Java:Anon.java:method:Anon.caller -> Java:Anon.java:class:Anon exact 0.85 file/symbol
+USES_TYPE Java:Child.java:class:Child -> Java:Item.java:class:Item name_only 0.75 module/symbol
+USES_TYPE Java:Sorted.java:class:Sorted -> Java:Item.java:class:Item name_only 0.75 module/symbol
 USES_TYPE Java:Sorted.java:method:Sorted.compareTo -> Java:Item.java:class:Item name_only 0.75 module/symbol
-records sha256 3f763b9a152b407368fc0e8db0813238a1ba2fbb1d42bbde7b5b690e0b2664a3
+records sha256 c64d3ded6773d8cc06cba3896f26e9de118a03079684f0b457d70f535f07ec74

@@ -1,0 +1,8 @@
+OCaml resolves bare calls to siblings in the same module, including both directions of a nested recursive group
++ OCaml:billing.ml:method:Invoice.total -> OCaml:billing.ml:method:Invoice.subtotal exact
+- OCaml:billing.ml:method:Invoice.total -> OCaml:billing.ml:method:Archive.subtotal
+- OCaml:billing.ml:method:Invoice.total -> Python:control.py:function:subtotal
++ OCaml:billing.ml:method:Section.amount -> OCaml:billing.ml:method:Section.normalize exact
++ OCaml:billing.ml:method:Section.even -> OCaml:billing.ml:method:Section.odd exact
++ OCaml:billing.ml:method:Section.odd -> OCaml:billing.ml:method:Section.even exact
++ Python:control.py:function:total -> Python:control.py:function:subtotal

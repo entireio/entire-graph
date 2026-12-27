@@ -48,7 +48,7 @@ func graphRankTransitions(ctx context.Context, index map[string]int, relations [
 			return nil, false, err
 		}
 		weight := r.Confidence
-		if !(weight > 0 && weight <= 1) {
+		if !(weight > 0 && weight <= 1) || RecursiveCall(r) {
 			continue
 		}
 		switch r.Type {

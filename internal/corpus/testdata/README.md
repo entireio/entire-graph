@@ -1,11 +1,12 @@
 # Fixture corpus
 
-About 1,800 small fixtures (1,753 distinct), each a few files that exercise
+About 1,800 small fixtures, each a few files that exercise
 one behaviour of the graph: a call shape, an import form, a declaration kind,
 an ignore rule. `TestCorpus00` to `TestCorpus15` in `../shards_test.go` replay
-every one of them in `go test`, and so in `mise run check` (inside the plain
-suite, task `test`) and in CI, where `internal/corpus` is a heavy package
-sharded on Linux, Windows and macOS. They skip under `-race` and with
+every fixture once per gate. The local gate (`check`) runs them through
+`test:local` and the full gate (`check:full`) through the plain suite (`test`).
+CI shards `internal/corpus` on Linux, Windows and macOS.
+The shards skip under `-race` and with
 `ENTIRE_GRAPH_SKIP_CORPUS=1`. A skip cannot drop the corpus silently in CI:
 with `CI=true` it fails unless the job names who replays the corpus instead
 (`ENTIRE_GRAPH_CORPUS_REPLAYED_BY`); each shard fails unless it replayed every
@@ -58,7 +59,13 @@ companion the change builds (`mise run build:rust`):
       go test ./internal/corpus -run 'TestCorpus[0-9]+/corpus/case-0042$' -update
 
 Use `-run 'TestCorpus[0-9]+'` to regenerate every golden file, and commit the
-goldens together with the change that moved them. The corpus is split into the
+goldens together with the change that moved them. A regenerated golden does not by
+itself show what the change removed: the `merge-base compare` check replays
+this corpus through builds of the change and of its merge base and fails on a
+symbol or relation the merge base records and the change drops, unless the
+change lists it, with a reason, in a file of its own under
+`tools/mergebasecompare/intended-removals/` (`mise run compare:merge-base`
+runs it locally). The corpus is split into the
 top-level tests `TestCorpus00` to `TestCorpus15`, one per CI shard, so a
 fixture's test name is `TestCorpusNN/<fixture>`. In one process the shards run
 in parallel and share one bound on concurrent builds.
@@ -67,11 +74,37 @@ in parallel and share one bound on concurrent builds.
 
 `aliases.txt` lists fixtures of the corpus that are byte-identical to a
 stored one, as `<alias> <stored fixture>`. They are stored and replayed once;
-`TestStoredFixturesAreDistinct` refuses a second identical archive and
-`TestCorpusInventory` checks that stored fixtures and aliases together name
-the whole corpus.
+`TestStoredFixturesAreDistinct` refuses a second identical archive.
+
+## Inventory
+
+`TestCorpusInventory` checks that the corpus is whole from the directory
+alone, with no stored total for every change that adds a fixture to rewrite:
+every fixture has its golden, every golden, `.gap` and `.calls` file has its
+fixture, every alias names a stored fixture, and the shards declared in
+`../shards_test.go` together replay every stored fixture exactly once. Each
+failure names the fixture or file. A change that deletes a fixture deletes its
+golden, gap and calls files with it; review shows that deletion.
 
 ## Known gaps
+
+`NAME.calls` beside a fixture describes its intended behavior: the first
+line is the description, and each further line one expectation. One file per
+fixture, so changes that add expectations for different fixtures never edit
+the same file. A `+` requires the specified caller and callee, a `-`
+forbids that pair, and an optional final word requires a particular
+resolution. A line names a `CALLS` relation unless its first word after the
+sign is another relation type, as in `+ LISTENS_ON <handler> -> <signal>`.
+The replay checks the live relations
+and their endpoints before recording or comparing a golden. Even a forbidden
+call needs its local caller and target. A missing symbol needs its own
+matching gap check. Both checks use the same snapshot as the golden.
+
+Only an exact, matching `.gap` check can account for a known failure. When
+fixing one, remove the specific obsolete check, delete the note if no gaps
+remain and keep the expectation in `NAME.calls`. Review the golden change
+and run the fixture again without `-update`. Keep working controls beside
+the defect so removing every candidate cannot look like correct dispatch.
 
 Where a fixture's recorded output is plainly wrong, `NAME.gap` beside the
 golden says what is wrong and what correct output would show. The golden still

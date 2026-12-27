@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=34 relations=83 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=34 relations=85 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Sources/Animal.swift" Swift
 file "Sources/Ext.swift" Swift
@@ -116,8 +116,10 @@ OVERRIDES Swift:Sources/Animal.swift:method:Dog.greet -> Swift:Sources/Animal.sw
 PARAM_TYPE Swift:Sources/Ext.swift:function:run -> Swift:Sources/Animal.swift:struct:Point name_only 0.75 module/symbol
 PARAM_TYPE Swift:Sources/Ext.swift:method:Vet.init -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
 READS_FIELD Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Ext.swift:field:Vet.repo type_inferred 0.9 file/symbol
+USES_TYPE Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
+USES_TYPE Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Ext.swift:class:Repo exact 0.85 file/symbol
 USES_TYPE Swift:Sources/Ext.swift:function:makeAnimal -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
 USES_TYPE Swift:Sources/Ext.swift:function:run -> Swift:Sources/Animal.swift:struct:Point name_only 0.75 module/symbol
 USES_TYPE Swift:Sources/Ext.swift:method:Vet.init -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
 WRITES_FIELD Swift:Sources/Animal.swift:method:Animal.init -> Swift:Sources/Animal.swift:field:Animal.legs type_inferred 0.9 file/symbol
-records sha256 791e40f14211f7a09d9d68273c3f734858e2fbe9b2fc5f47661ea7ba7c1ecd26
+records sha256 c689609f3634aa019d3545ada7a838f70dd89929491c8d5490c53e3b53e790df

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=30 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=12 relations=31 partial_failures=0 completeness=ok
 languages Swift=semantic
 file "Package.swift" Swift
 file "Sources/Demo/Engine.swift" Swift
@@ -20,6 +20,7 @@ CALLS Swift:Sources/Demo/Engine.swift:method:Caller.d_staticProperty -> Swift:So
 CALLS Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable -> Swift:Sources/Demo/Engine.swift:method:Engine.target type_inferred 0.85 file/symbol
 CALLS Swift:Sources/Demo/Engine.swift:method:Engine.a_unqualified -> Swift:Sources/Demo/Engine.swift:method:Engine.target exact 0.92 file/symbol
 CALLS Swift:Sources/Demo/Engine.swift:method:Engine.c_typeName -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget type_inferred 0.82 file/symbol
+CALLS file:Sources/Demo/main.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget type_inferred 0.8 module/symbol
 CONSTRUCTS Swift:Sources/Demo/Engine.swift:field:Caller.engine -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86 module/symbol
 CONSTRUCTS Swift:Sources/Demo/Engine.swift:field:Engine.shared -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86 module/symbol
 CONSTRUCTS Swift:Sources/Demo/Engine.swift:method:Caller.f_localVariable -> Swift:Sources/Demo/Engine.swift:class:Engine import_resolved 0.86 module/symbol
@@ -46,4 +47,4 @@ DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method
 DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget exact 1 file/symbol
 DEFINES file:Sources/Demo/Engine.swift -> Swift:Sources/Demo/Engine.swift:method:Engine.target exact 1 file/symbol
 IMPORTS file:Package.swift -> external:import:PackageDescription name_only 0.8 external/external
-records sha256 c4b91419a386fafe700db516385b12a048abd978ecf6a1582205afd37ff8e8a2
+records sha256 99d07238ca9bc67f41c085a7d4c7ecb4b285b675b3d4e68ee77ba0132dc48186

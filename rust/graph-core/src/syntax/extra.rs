@@ -8,8 +8,17 @@ extern "C" {
     fn ts_node_parent(n: Node) -> Node;
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static PARENT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Node {
     pub(super) fn parent(self) -> Option<Node> {
+        // ts_node_parent searches down from the root; the scope table's
+        // counting test asserts it never calls this.
+        #[cfg(test)]
+        PARENT_CALLS.with(|c| c.set(c.get() + 1));
         let n = unsafe { ts_node_parent(self) };
         (!n.id.is_null()).then_some(n)
     }
@@ -95,6 +104,58 @@ fn clojure_symbol(n: Node, src: &[u8]) -> Option<&[u8]> {
     trim(n.field(b"name").unwrap_or(n).text(src))
         .rsplit(|&b| b == b'/')
         .next()
+}
+
+/// Byte ranges of the code an OCaml implementation runs at its top level,
+/// read from the syntax tree whatever lines it spans: the body of a `let`
+/// that binds no name (`let () = ...`, `let _ = ...`) and a top-level
+/// expression item. None when the tree has an error, so nothing is guessed.
+pub(crate) fn ocaml_top_level(src: &[u8]) -> Option<Vec<std::ops::Range<usize>>> {
+    let masked = module_sites::masked(Language::OCaml, src);
+    let mut parser = Parser::new(unsafe { tree_sitter_ocaml() });
+    let tree = parser.parse(&masked)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for n in root.children() {
+        match n.ty() {
+            b"value_definition" if !ocaml_binds_name(n, &masked) => {
+                for binding in n.children() {
+                    if let Some(body) = binding
+                        .field(b"body")
+                        .filter(|_| binding.ty() == b"let_binding")
+                    {
+                        out.push(body.start()..body.end());
+                    }
+                }
+            }
+            b"expression_item" => out.push(n.start()..n.end()),
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
+// Whether a let definition binds any name: a unit or wildcard pattern in
+// every binding binds none.
+fn ocaml_binds_name(n: Node, src: &[u8]) -> bool {
+    let bindings: Vec<_> = n
+        .children()
+        .into_iter()
+        .filter(|c| c.ty() == b"let_binding")
+        .collect();
+    bindings.is_empty()
+        || bindings.into_iter().any(|binding| {
+            let Some(pattern) = binding
+                .field(b"pattern")
+                .or_else(|| binding.children().into_iter().next())
+            else {
+                return true;
+            };
+            !(pattern.ty() == b"unit" || pattern.ty() == b"value_name" && pattern.text(src) == b"_")
+        })
 }
 
 fn haskell_adjacent(n: Node, next: bool) -> Option<Node> {
@@ -280,6 +341,8 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"class" if lang == Language::Haskell => Class,
         b"record_declaration" if matches!(lang, Language::Java | Language::CSharp) => Class,
+        // `@interface Audited` declares the annotation type `@Audited` uses.
+        b"annotation_type_declaration" if lang == Language::Java => Annotation,
         b"delegate_declaration" if lang == Language::CSharp => Type,
         b"mixin_declaration" if lang == Language::Dart => Trait,
         b"object_declaration" if lang == Language::Kotlin => Class,
@@ -405,6 +468,9 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         b"function_declaration" if lang == Language::Kotlin => {
             return Some((Function, n.child(b"simple_identifier")?.text(src)))
         }
+        // `let () = main ()` and `let _ = f ()` bind no name: they are
+        // top-level code, not declarations.
+        b"value_definition" if lang == Language::OCaml && !ocaml_binds_name(n, src) => return None,
         b"function_declaration" | b"value_definition" => Function,
         b"function_definition" if lang == Language::R => return None,
         b"function_definition" | b"macro_definition" if lang == Language::Julia => {
@@ -415,7 +481,7 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"function_definition" => Function,
         b"function_statement" if lang == Language::Lua => {
-            let line = trim(n.text(src));
+            let line = trim(&src[lua_head_start(n)..n.end()]);
             let head = trim(line.strip_prefix(b"local").unwrap_or(line));
             let name = trim(head.strip_prefix(b"function")?)
                 .split(|&b| b == b'(')
@@ -709,6 +775,32 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             }
             continue;
         }
+        let value_parent = if lang == Language::OCaml && n.ty() == b"value_definition" {
+            n.parent()
+        } else {
+            None
+        };
+        if let Some(item) = value_parent.and_then(|p| ocaml_modules::structure_item(n, p, src)) {
+            if let ocaml_modules::StructureItem::Group(members) = item {
+                for member in members {
+                    let row = out.emit(
+                        member.binding,
+                        Method,
+                        ctx.owner,
+                        member.name.text(src),
+                        ELEMENT,
+                    );
+                    let line = unsafe { ts_node_start_point(member.keyword).row as usize + 1 };
+                    out.elements
+                        .insert(row, (member.keyword.start(), member.binding.end(), line));
+                }
+            }
+            // Even a hidden row for a private binding would count as a
+            // duplicate when assigning symbol IDs. Still visit its body.
+            ctx.local = true;
+            stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
+            continue;
+        }
         if ctx.owner.is_some() {
             let names = fields(n, src, lang, ctx.local);
             if !names.is_empty() {
@@ -745,14 +837,23 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             let lua_name;
             let name = if lang == Language::Lua && n.ty() == b"function_statement" {
                 // Both "A.B" and "A:B" publish the qualified name "A.B".
-                lua_name = n
-                    .child(b"function_name")
-                    .into_iter()
-                    .flat_map(Node::children)
-                    .filter(|child| child.ty() == b"identifier")
-                    .map(|child| trim(child.text(src)))
-                    .collect::<Vec<_>>()
-                    .join(&b'.');
+                // A projected Luau head keeps `<T>` in the file's text
+                // before "(", which no Lua name contains. Only then, and only
+                // in an intact node, the name is the identifier node instead.
+                lua_name = match n.child(b"function_name") {
+                    Some(qualified) => qualified
+                        .children()
+                        .into_iter()
+                        .filter(|child| child.ty() == b"identifier")
+                        .map(|child| trim(child.text(src)))
+                        .collect::<Vec<_>>()
+                        .join(&b'.'),
+                    None => n
+                        .child(b"identifier")
+                        .filter(|_| name.contains(&b'<') && !n.has_error())
+                        .map(|id| trim(id.text(src)).to_vec())
+                        .unwrap_or_default(),
+                };
                 if lua_name.is_empty() {
                     name
                 } else {
@@ -795,7 +896,25 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 && n.parent().is_some_and(|p| p.ty() == b"protocol_body")
             {
                 BODYLESS
+            } else if lang == Language::OCaml {
+                // A let expression also occurs outside a named callable.
+                if value_parent.is_some_and(|p| p.ty() == b"let_expression") {
+                    LOCAL
+                } else {
+                    0
+                }
             } else if callable && ctx.local {
+                LOCAL
+            } else if lang == Language::Dart
+                && callable
+                && n.parent().is_some_and(|p| {
+                    p.ty() == b"lambda_expression"
+                        && p.parent()
+                            .is_some_and(|d| d.ty() == b"local_function_declaration")
+                })
+            {
+                // A Dart body is a sibling of its signature, so the walk
+                // never enters it as a callable: mark the declaration itself.
                 LOCAL
             } else {
                 0
@@ -912,8 +1031,25 @@ pub(super) fn adjust(
             // The Lua grammar includes preceding whitespace in the node.
             // Keep the published span, but do not consume a sibling on the
             // previous line when assigning calls to their enclosing function.
-            let body = n.text(src);
-            let prefix = &body[..body.len() - body.trim_ascii_start().len()];
+            let head = lua_head_start(n);
+            let prefix = &src[n.start()..head];
+            // Only a projected Luau file folds erased syntax into the span.
+            // Such a declaration starts at its own keyword.
+            if !prefix.iter().all(u8::is_ascii_whitespace) {
+                let block = String::from_utf8_lossy(&src[head..n.end()]);
+                e.start_line += prefix.iter().filter(|&&b| b == b'\n').count();
+                e.source_start_byte = head;
+                e.signature = normalize(&String::from_utf8_lossy(
+                    &src[head..n.header_end(src).max(head)],
+                ))
+                .trim_end_matches(['{', ':', ';', ' ', '\t', '\r', '\n'])
+                .trim()
+                .to_owned();
+                e.body_hash = hash(&normalize(&block));
+                e.fingerprint = fingerprint(&e, &block);
+                e.declaration_line = e.start_line;
+                return e;
+            }
             e.declaration_line = e.start_line + prefix.iter().filter(|&&b| b == b'\n').count();
             return e;
         }
@@ -1011,9 +1147,9 @@ pub(super) fn adjust(
             }
         }
         Language::Hcl => return super::hcl::adjust(row, src, e),
-        Language::Php if n.ty() == b"enum_case" && row.kind == Kind::Variable => {
-            // Publish the span a class constant's const_element would have:
-            // from the name through the value, which the mask blanked.
+        Language::Php | Language::OCaml if row.flags & ELEMENT != 0 => {
+            // A PHP constant includes the value the mask blanked. An OCaml
+            // binding includes its keyword and ends before the next member.
             let Some((start, end, line)) = element else {
                 return e;
             };
@@ -1095,4 +1231,24 @@ mod element_span_tests {
         assert_eq!(out.elements.get(&0), Some(&(1, 2, 3)));
         assert_eq!(out.elements.get(&1), Some(&(4, 5, 6)));
     }
+}
+
+// The pinned Lua grammar folds the whitespace before a function into its
+// first token. In a projected Luau file that span can hold erased syntax
+// (a type alias, an annotation), so the head starts where the keyword token
+// ends, less the keyword itself. In any other file the span is whitespace.
+fn lua_head_start(n: Node) -> usize {
+    let Some(first) = n.all_children().into_iter().next() else {
+        return n.start();
+    };
+    let keyword = match first.ty() {
+        b"local" => 5,
+        b"function_start" => 8,
+        _ => return n.start(),
+    };
+    first
+        .end()
+        .checked_sub(keyword)
+        .filter(|&start| start >= n.start())
+        .unwrap_or(n.start())
 }

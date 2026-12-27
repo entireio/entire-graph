@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/identity"
 )
 
 // searchSnapshotCacheVersion names the on-disk cache directory and is hashed
@@ -89,7 +90,10 @@ import (
 // an inner #![cfg(test)] in an inline module to that module.
 // v59 retires snapshots listed before submodules, symlinks and the built-in
 // directory rule were reported, and before a rule could re-include that directory.
-const searchSnapshotCacheVersion = "search-snapshot-v59-" + IdentityRevision
+// v60 keys every entry by the revisions of the languages in its tree and
+// names the directory after the core identity revision, which replaced the
+// one global identity revision.
+func searchSnapshotCacheVersion() string { return "search-snapshot-v60-" + identity.Core() }
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`
@@ -103,7 +107,8 @@ type cachedCPPSymbol struct {
 }
 
 type cachedSearchSnapshot struct {
-	publication *storePublication
+	encodeContext context.Context // Only set during explicit, verified publication.
+	publication   *storePublication
 	// Older entries without parser provenance remain usable for clean hits.
 	ParseMetadata   bool                       `json:"parse_metadata,omitempty"`
 	CPP             map[string]cachedCPPSymbol `json:"cpp,omitempty"`
@@ -151,6 +156,9 @@ type cachedSearchSnapshot struct {
 	// derivation reruns that resolution over cached symbols. Without it a cache
 	// hit would downgrade an overloaded call that a cold run resolves exactly.
 	BodylessSymbolIDs []string `json:"bodyless_symbol_ids,omitempty"`
+	// TestMarkerSymbolIDs carries SymbolRecord.testMarker, so the companion
+	// links a marked test reused from a cache as it links a parsed one.
+	TestMarkerSymbolIDs []string `json:"test_marker_symbol_ids,omitempty"`
 	// SymbolNameLines carries SymbolRecord.nameLine, the parser's line for each symbol's name
 	// token, which search copies to SearchResult.SymbolNameLine. Without it a warm cache would
 	// answer with the text heuristic where a cold run anchors on the parse tree.
@@ -296,8 +304,8 @@ func loadSearchPreindex(
 	// snapshot then carries the generation being retired, so the view derived
 	// from it later can be recognised as retired instead of being stamped with
 	// the incoming one and becoming permanently valid.
-	generation, generationErr := readCacheGeneration(cacheDir, "search", searchSnapshotCacheVersion, fullKey)
-	fullEntry, entryErr := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, fullKey)
+	generation, generationErr := readCacheGeneration(cacheDir, "search", searchSnapshotCacheVersion(), fullKey)
+	fullEntry, entryErr := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), fullKey)
 	if entryErr != nil {
 		return preloadedCompleteSnapshot{}, false, entryErr
 	}
@@ -424,7 +432,7 @@ func loadOrBuildSearchSnapshotNoting(
 	}
 	// Every uncached route has returned by now, so this query really uses the
 	// cache: record that, and reclaim older version directories nothing uses.
-	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion())
 	repositoryKey := repoKey(ctx, absRepo)
 	// A selective snapshot is DERIVED from the complete one for the same tree, so
 	// it is addressed beneath the complete entry rather than beside it. That is
@@ -456,12 +464,12 @@ func loadOrBuildSearchSnapshotNoting(
 	// invalidation, so both are skipped and the query takes the build path.
 	generationKnown := true
 	key := completeKey
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, completeKey)
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
 	if len(options.OnlyFiles) > 0 {
-		generation, generationErr := readCacheGeneration(cacheDir, "search", searchSnapshotCacheVersion, completeKey)
+		generation, generationErr := readCacheGeneration(cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
 		if generationErr != nil {
 			// Best effort, as everywhere on this query path: an optional cache
 			// that cannot be trusted becomes a miss, never a failed search.
@@ -472,7 +480,7 @@ func loadOrBuildSearchSnapshotNoting(
 		if err != nil {
 			return ProviderSnapshot{}, false, err
 		}
-		entry, err = newDerivedCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, completeKey, key)
+		entry, err = newDerivedCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), completeKey, key)
 		if err != nil {
 			return ProviderSnapshot{}, false, err
 		}
@@ -534,7 +542,7 @@ func loadOrBuildSearchSnapshotNoting(
 				return selective, true, nil
 			}
 		}
-		fullEntry, entryErr := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, completeKey)
+		fullEntry, entryErr := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
 		if entryErr != nil {
 			return ProviderSnapshot{}, false, entryErr
 		}
@@ -568,7 +576,7 @@ func loadOrBuildSearchSnapshotNoting(
 				// separate processes, would each build the same complete snapshot.
 				// The first to take the lock builds and publishes it; the others
 				// wait, then find it below and derive from it as a cache hit.
-				lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion, completeKey)
+				lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
 				if lockErr != nil {
 					return ProviderSnapshot{}, false, true, lockErr
 				}
@@ -619,7 +627,7 @@ func loadOrBuildSearchSnapshotNoting(
 	// query on the same tree is building, so it takes the same lock and re-checks
 	// the entry once it holds it.
 	if len(options.OnlyFiles) == 0 && persistBuilt && generationKnown {
-		lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion, completeKey)
+		lock, lockErr := acquireCompleteBuildLock(ctx, cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
 		if lockErr != nil {
 			return ProviderSnapshot{}, false, lockErr
 		}
@@ -816,20 +824,32 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
-	commit, tree, err := resolveCommittedHEAD(ctx, absRepo)
+	// Hashing the companion is independent of Git setup. Its once-only
+	// result (including any error) is consumed by both cache keys below.
+	digestDone := make(chan struct{})
+	go func(digest func() ([]byte, error)) { defer close(digestDone); _, _ = digest() }(options.engineDigest)
+	// Resolve HEAD, repository identity and both cache keys under one
+	// setup receipt. Source preparation still validates its own Git inputs.
+	setup, err := WithGitMetadataValidationForSetup(ctx, absRepo)
+	<-digestDone
+	if err != nil {
+		return ProviderSnapshot{}, false, err
+	}
+	commit, tree, err := resolveCommittedHEAD(setup, absRepo)
 	if err != nil {
 		return ProviderSnapshot{}, false, fmt.Errorf("resolve committed HEAD for preindex: %w", err)
 	}
 	// A forced rebuild skips the query pipeline, which is where a use is
 	// otherwise noted; noting it here covers both, and the second is a no-op.
 	// It also sweeps stale staging files unconditionally (see noteIndexCacheVersionUse).
-	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
-	repositoryKey := repoKey(ctx, absRepo)
-	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
+	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion())
+	repositoryKey := repoKey(setup, absRepo)
+	options.indexScope = cacheCheckoutScope(absRepo, setup)
+	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, setup)
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
@@ -838,13 +858,16 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	var snapshot ProviderSnapshot
 	var cacheHit bool
+	if options.IndexResolution != nil {
+		*options.IndexResolution = IndexResolutionStats{}
+	}
 	if options.IndexMisses != nil {
 		*options.IndexMisses = []IndexMiss{}
 	}
 	if options.IndexTimings != nil {
 		*options.IndexTimings = IndexTimings{}
 	}
-	options.extraction = newIndexExtraction(ctx, cacheDir, absRepo, repositoryKey, providerVersion, options)
+	options.extraction = newIndexExtraction(setup, cacheDir, absRepo, repositoryKey, options)
 	pub := newStorePublication(options)
 	if options.IndexStore != nil {
 		defer func() { *options.IndexStore = pub.stats }()
@@ -861,14 +884,16 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	// the hit's sidecar repair checks it again.
 	hitCtx := withEntryDigestMemo(ctx)
 	damage := &cacheDamageNote{}
-	if options.ForceRebuild {
-		// --force: rebuild from HEAD regardless of any cached entry. The fresh
-		// snapshot overwrites that entry below so later queries serve it.
-		snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
-	} else {
+	// Setup has already pinned a complete, non-derived entry. Use the
+	// same validating reader as queries without repeating HEAD and key discovery.
+	if !options.ForceRebuild {
 		options.cacheDamage = damage
-		// The complete entry is persisted below, verified, rather than best effort here.
-		snapshot, cacheHit, err = loadOrBuildSearchSnapshotPersisting(hitCtx, absRepo, providerVersion, options, cacheDir, false, nil, false)
+		if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx); ok && cached.DerivedFrom == "" {
+			snapshot, cacheHit = cached.Snapshot, true
+		}
+	}
+	if !cacheHit {
+		snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
 		// A damaged frame or a companion that does not implement reuse
 		// cannot prevent a normal index. Never retry cancellation.
 		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
@@ -938,14 +963,17 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		}
 		return snapshot, true, nil
 	}
+	if stats := options.IndexResolution; stats != nil {
+		*stats = IndexResolutionStats{FilesResolved: snapshot.Header.Stats.ParsedFiles, ResolutionFallback: true}
+		if options.extraction != nil && options.extraction.resolution != nil {
+			*stats = *options.extraction.resolution
+		}
+	}
 	if options.extraction != nil && options.IndexFilesReused != nil {
 		*options.IndexFilesReused = options.extraction.reused
 	}
-	if options.ForceRebuild {
-		// Match loadOrBuildSearchSnapshot's re-stamp: report the commit this call
-		// serves, not whatever HEAD happened to be mid-build on a same-tree race.
-		snapshot.Header.Commit = commit
-	}
+	// An empty commit can move HEAD without changing the validated tree.
+	snapshot.Header.Commit = commit
 	if partialFailuresRunDependent(snapshot.Header.PartialFailures) {
 		// The durable artifact `index` promises is this tree's answer, and a
 		// parse timeout is not part of it. Report the snapshot as built, leave
@@ -990,10 +1018,10 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// still in flight and lands after the removal below, carrying the
 		// generation it read before any of this began. The removal is then only
 		// reclaiming the space that entries can no longer be served from.
-		if err := bumpCacheGeneration(cacheDir, "search", searchSnapshotCacheVersion, key); err != nil {
+		if err := bumpCacheGeneration(cacheDir, "search", searchSnapshotCacheVersion(), key); err != nil {
 			return ProviderSnapshot{}, false, fmt.Errorf("retire snapshots derived from the rebuilt preindex entry: %w", err)
 		}
-		if err := removeDerivedCacheEntries(cacheDir, "search", searchSnapshotCacheVersion, key); err != nil {
+		if err := removeDerivedCacheEntries(cacheDir, "search", searchSnapshotCacheVersion(), key); err != nil {
 			return ProviderSnapshot{}, false, fmt.Errorf("invalidate snapshots derived from the rebuilt preindex entry: %w", err)
 		}
 	}
@@ -1024,6 +1052,7 @@ func persistVerifiedSearchSnapshot(
 	if err := refuseTruncatedSnapshot(cache); err != nil {
 		return nil, err
 	}
+	cache.encodeContext = ctx
 	var verifyErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		written, err := entry.writeDigest("snapshot", cache)
@@ -1096,14 +1125,17 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 	}
 	cache.ParseMetadata = len(options.OnlyFiles) == 0 && !options.Worktree
 	cache.DerivedFrom = derivedFrom
-	cache.CacheVersion = searchSnapshotCacheVersion
+	cache.CacheVersion = searchSnapshotCacheVersion()
 	cache.ProviderVersion = providerVersion
 	cache.Commit = commit
 	cache.Tree = tree
 	cache.Profile = options.Profile
 	cache.MaxParseBytes = options.MaxParseBytes
 	cache.Worktree = options.Worktree
-	cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
+	cache.RepoScope = options.indexScope
+	if cache.RepoScope == "" {
+		cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
+	}
 	cache.Snapshot = snapshot
 	cache.ByteOrderMarksRecorded = true
 	for _, file := range snapshot.Files {
@@ -1148,6 +1180,9 @@ func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
 	}
 	if symbol.Local {
 		cache.LocalSymbolIDs = append(cache.LocalSymbolIDs, symbol.ID)
+	}
+	if symbol.testMarker {
+		cache.TestMarkerSymbolIDs = append(cache.TestMarkerSymbolIDs, symbol.ID)
 	}
 	if symbol.bodyless {
 		cache.BodylessSymbolIDs = append(cache.BodylessSymbolIDs, symbol.ID)
@@ -1214,6 +1249,10 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 		cache.Snapshot.Files[index].Generated = generated[cache.Snapshot.Files[index].ID]
 	}
 
+	testMarkerIDs := make(map[string]bool, len(cache.TestMarkerSymbolIDs))
+	for _, id := range cache.TestMarkerSymbolIDs {
+		testMarkerIDs[id] = true
+	}
 	localIDs := make(map[string]bool, len(cache.LocalSymbolIDs))
 	for _, id := range cache.LocalSymbolIDs {
 		localIDs[id] = true
@@ -1232,6 +1271,7 @@ func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
 			symbol.cLinkage, symbol.cPlusPlusOwners, symbol.cPlusPlusDefinitionName = cpp.Linkage, cpp.Owners, cpp.Definition
 		}
 		symbol.Local = localIDs[symbol.ID]
+		symbol.testMarker = testMarkerIDs[symbol.ID]
 		symbol.bodyless = bodylessIDs[symbol.ID]
 		symbol.nameLine = cache.SymbolNameLines[symbol.ID]
 		symbol.declarationLine = cache.SymbolDeclarationLines[symbol.ID]
@@ -1389,14 +1429,8 @@ func deriveSelectiveSearchSnapshot(
 		symbolsByID, filesByID = recordIndexes(selective.Files, recordsByFile, shouldStop)
 	}
 	emitRelation := func(relation RelationRecord) {
-		if !spec.emits(relation.Type) {
+		if !spec.keeps(&relation) {
 			return
-		}
-		if spec.callResolution == "shallow" && !shallowRelationRetained(relation.Type, relation.Resolution) {
-			return
-		}
-		if !spec.includeEvidence {
-			relation.Evidence = nil
 		}
 		if relation.WarningCodes == nil {
 			relation.WarningCodes = []string{}
@@ -1620,21 +1654,30 @@ func searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree string, opt
 // validity check catches the wrong answer; it cannot stop the mutual eviction
 // that produced it, because by then the entry has already been replaced.
 func searchSnapshotKeyForSchema(schemaVersion, absRepo, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions, contexts ...context.Context) (string, error) {
-	return searchSnapshotKeyForVersions(searchSnapshotCacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree, options, contexts...)
+	return searchSnapshotKeyForVersions(searchSnapshotCacheVersion(), schemaVersion, absRepo, repositoryKey, providerVersion, tree, options, contexts...)
 }
 
 // searchSnapshotKeyForVersions also takes the cache version explicitly, so a test
 // can address the entry an earlier build wrote for the same tree.
 func searchSnapshotKeyForVersions(cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions, contexts ...context.Context) (string, error) {
-	return searchSnapshotKeyForScope(cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree, options, func() string {
+	ctx := context.Background()
+	if len(contexts) > 0 && contexts[0] != nil {
+		ctx = contexts[0]
+	}
+	return searchSnapshotKeyForScope(ctx, cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree, options, func() string {
+		if options.indexScope != "" {
+			return options.indexScope
+		}
 		return cacheCheckoutScope(absRepo, contexts...)
-	})
+	}, false)
 }
 
 // searchSnapshotKeyForScope is the key itself. scope supplies the repository-scope term at the
 // point the key hashes it: cacheCheckoutScope for every reader and writer, and an already strictly
 // derived term for HeadIndexEntries, which must not key on cacheCheckoutScope's path: fallback.
-func searchSnapshotKeyForScope(cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions, scope func() string) (string, error) {
+// strict is set by HeadIndexEntries alone, for the same reason: a tree whose languages cannot be
+// listed is then an error rather than the every-language term (writeLanguageRevisionsKey).
+func searchSnapshotKeyForScope(ctx context.Context, cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions, scope func() string, strict bool) (string, error) {
 	if options.Worktree {
 		return "", errors.New("working-tree snapshots cannot have persistent cache keys")
 	}
@@ -1667,6 +1710,14 @@ func searchSnapshotKeyForScope(cacheVersion, schemaVersion, absRepo, repositoryK
 	writeCacheKeyString(hash, "repository-scope", scope())
 	writeCacheKeyString(hash, "provider-version", providerVersion)
 	writeCacheKeyString(hash, "tree", tree)
+	// The identity revisions of the tree's languages (identity_keys.go). The
+	// extraction pack's namespace is this key without a tree; it must not
+	// carry them, since each file's frames are keyed by their own language.
+	if tree != "" {
+		if err := writeLanguageRevisionsKey(ctx, hash, absRepo, tree, strict); err != nil {
+			return "", err
+		}
+	}
 	writeCacheKeyString(hash, "profile", string(options.Profile))
 	writeCacheKeyString(hash, "max-parse-bytes", fmt.Sprintf("%d", options.MaxParseBytes))
 	// The resolved file cap SHAPES THE GRAPH: a run capped at N files produces a snapshot missing
@@ -1713,7 +1764,7 @@ func searchSnapshotKeyForScope(cacheVersion, schemaVersion, absRepo, repositoryK
 // use this function only as a persistence check and never hand the cached
 // value back to a caller, so they have no re-stamping to do.
 func validCachedSearchSnapshot(cache cachedSearchSnapshot, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions) bool {
-	return cache.CacheVersion == searchSnapshotCacheVersion &&
+	return cache.CacheVersion == searchSnapshotCacheVersion() &&
 		// The stored header records the schema its records were serialized under, and
 		// nothing else here separates two schemas: searchSnapshotCacheVersion tracks
 		// the caching machinery, and providerVersion is the constant "dev" for every
@@ -2085,12 +2136,14 @@ func readSearchSnapshotProjection(entry cacheEntry, summary *indexProjection) (c
 		if err := decodeIndexProjection(reader, &cache, summary); err != nil {
 			return cachedSearchSnapshot{}, err
 		}
+		restampIdentityRevision(&cache.Snapshot.Header)
 		return cache, nil
 	}
 	if err := decodeCacheValue(reader, &cache); err != nil {
 		return cachedSearchSnapshot{}, err
 	}
 	restoreCachedSearchInternals(&cache)
+	restampIdentityRevision(&cache.Snapshot.Header)
 	return cache, nil
 }
 
@@ -2210,6 +2263,7 @@ func writeSearchSnapshot(entry cacheEntry, cache cachedSearchSnapshot) error {
 // TestEverySearchSnapshotWriterRefusesATruncatedSnapshot enumerates them.
 //
 // It also refuses a run-dependent snapshot (ErrRunDependentSnapshotNotCacheable),
+// and one holding a language its key does not cover (ErrLanguageOutsideCacheKey),
 // for the same reason and through the same writers.
 func refuseTruncatedSnapshot(cache cachedSearchSnapshot) error {
 	if partialFailuresTruncated(cache.Snapshot.Header.PartialFailures) {
@@ -2218,7 +2272,7 @@ func refuseTruncatedSnapshot(cache cachedSearchSnapshot) error {
 	if partialFailuresRunDependent(cache.Snapshot.Header.PartialFailures) {
 		return ErrRunDependentSnapshotNotCacheable
 	}
-	return nil
+	return refuseUncoveredLanguages(cache.Tree, cache.Snapshot.Header.Languages)
 }
 
 // searchSnapshotCountsMaxBytes bounds a counts file read; the file is two small integers.

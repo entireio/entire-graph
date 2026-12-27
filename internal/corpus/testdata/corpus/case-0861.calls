@@ -1,0 +1,6 @@
+Java distinguishes one, two and three arguments at the same receiver
+- Java:User.java:method:User.two -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54
+- Java:User.java:method:User.three -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54
++ Java:User.java:method:User.two -> Java:Svc.java:method:Svc.build#sig:04bb4d5e4170a1fa type_inferred
++ Java:User.java:method:User.one -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 type_inferred
++ Java:User.java:method:User.three -> Java:Svc.java:method:Svc.build#sig:375432f1177ad284 type_inferred

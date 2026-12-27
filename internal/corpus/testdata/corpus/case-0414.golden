@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=18 relations=49 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=18 relations=50 partial_failures=0 completeness=ok
 languages C++=semantic
 file "use.cpp" C++
 symbol C++:use.cpp:class:Thing 1-4 "class Thing"
@@ -62,10 +62,11 @@ PARAM_TYPE C++:use.cpp:function:viaRefUpper -> C++:use.cpp:class:Thing exact 0.8
 PARAM_TYPE C++:use.cpp:function:viaValue -> C++:use.cpp:class:Thing exact 0.85 file/symbol
 READS_FIELD C++:use.cpp:method:Holder.viaThisField -> C++:use.cpp:field:Holder.member type_inferred 0.9 file/symbol
 SIMILAR_TO C++:use.cpp:function:viaRefLower -> C++:use.cpp:function:viaRefUpper pattern 0.91 workspace/symbol
+USES_TYPE C++:use.cpp:class:Holder -> C++:use.cpp:class:Thing exact 0.85 file/symbol
 USES_TYPE C++:use.cpp:function:viaConstVal -> C++:use.cpp:class:Thing exact 0.85 file/symbol
 USES_TYPE C++:use.cpp:function:viaPlainRef -> C++:use.cpp:class:Thing exact 0.85 file/symbol
 USES_TYPE C++:use.cpp:function:viaPtr -> C++:use.cpp:class:Thing exact 0.85 file/symbol
 USES_TYPE C++:use.cpp:function:viaRefLower -> C++:use.cpp:class:Thing exact 0.85 file/symbol
 USES_TYPE C++:use.cpp:function:viaRefUpper -> C++:use.cpp:class:Thing exact 0.85 file/symbol
 USES_TYPE C++:use.cpp:function:viaValue -> C++:use.cpp:class:Thing exact 0.85 file/symbol
-records sha256 a65408798f8d31ee2d14e108787769f5f3f614ae1827e6181d83d0847d642758
+records sha256 5226e5b63a714a76fcc9f4ccd551cba514c7a020c1a99860fc7acfc5518eda73

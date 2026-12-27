@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=8 relations=18 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=8 relations=19 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Client.kt" Kotlin
 symbol Kotlin:Client.kt:class:Config 1-3 "class Config"
@@ -25,6 +25,7 @@ DEFINES file:Client.kt -> Kotlin:Client.kt:method:Plain.constructor exact 1 file
 PARAM_TYPE Kotlin:Client.kt:method:Body.take -> Kotlin:Client.kt:class:Config exact 0.85 file/symbol
 PARAM_TYPE Kotlin:Client.kt:method:Plain.constructor -> Kotlin:Client.kt:class:Config exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:Client.kt:method:Body.take -> Kotlin:Client.kt:class:Config exact 0.85 file/symbol
+USES_TYPE Kotlin:Client.kt:class:Body -> Kotlin:Client.kt:class:Config exact 0.85 file/symbol
 USES_TYPE Kotlin:Client.kt:method:Body.take -> Kotlin:Client.kt:class:Config exact 0.85 file/symbol
 USES_TYPE Kotlin:Client.kt:method:Plain.constructor -> Kotlin:Client.kt:class:Config exact 0.85 file/symbol
-records sha256 dac1e4af18aefa05320c28f4a63bb88a06c7b087711f8ae65cebe98dc79e9dcd
+records sha256 24a4e05633456c91d45541a77db7fa384218cb7cc27e677c7a93a5f0e21f80eb

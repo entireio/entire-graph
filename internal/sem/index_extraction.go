@@ -2,11 +2,13 @@ package sem
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"io"
 	"strings"
+
+	"github.com/entireio/entire-graph/internal/identity"
 )
 
 // IndexMiss explains why an indexed path did not reuse a prior extraction.
@@ -18,9 +20,12 @@ type IndexMiss struct {
 // Pack the companion's input frames together to avoid an open and a rename
 // per source file. Each frame set is independently addressed by the exact
 // input bytes, including the path (symbol identities are path dependent).
-// The outer namespace includes the engine digest and all parser options,
-// but deliberately no revision. Concurrent publishers only affect hit rate.
+// The outer namespace includes the engine term (writeCacheEngine), all parser
+// options and the core identity revision, but deliberately no provider version
+// and no language revision: each file's key carries its own revision.
+// Concurrent publishers only affect hit rate.
 type indexExtraction struct {
+	resolution     *IndexResolutionStats
 	entry          cacheEntry
 	force          bool
 	retry          bool
@@ -30,39 +35,58 @@ type indexExtraction struct {
 	unavailable    string
 	reused         int
 	size           int
+	// The companion's verdict for each .m file; part of that file's key.
+	mVerdicts map[string]mVerdict
 }
 
 type declarationFrames struct {
 	Input    string
 	Excluded string
 	Language string
-	Rows     []byte
-	Facts    []byte
-	Digest   string
+	// Revision is the identity revision term of Language when the frames
+	// were captured (its own revision and those of the languages its
+	// extractor embeds), empty for a language the core revision alone covers. The
+	// input key carries the revision of the language the host routed the
+	// file to; this also covers a file the companion reads as another one.
+	Revision   string
+	Rows       []byte
+	Facts      []byte
+	Resolution []byte
+	Digest     string
 }
 
-const extractionVersion = "v1-" + IdentityRevision
-const maxExtractionBytes = 64 << 20
+// extractionVersion names the pack directory after the core identity
+// revision. A language revision keys each file's frames instead (see lookup),
+// so bumping one language keeps the cached frames of every other.
+// v3 adds that key and records each frame's language revision.
+func extractionVersion() string { return "v3-" + identity.Core() }
 
-func newIndexExtraction(ctx context.Context, dir, repo, key, version string, opts ProviderSnapshotOptions) *indexExtraction {
-	namespace, err := searchSnapshotKey(repo, key, version, "", opts, ctx)
+// Keep in step with Plan::apply in rust/graph-core/src/incremental.rs.
+// The companion bounds capture memory and the host caps serialized payloads.
+const maxExtractionBytes = 192 << 20
+
+func newIndexExtraction(ctx context.Context, dir, repo, key string, opts ProviderSnapshotOptions) *indexExtraction {
+	// No provider version either: the frames are the engine's output, which
+	// the engine term and the revisions identify (see writeCacheEngine), so a
+	// release upgrade keeps the frames of every language whose revision held.
+	namespace, err := searchSnapshotKey(repo, key, "", "", opts, ctx)
 	if err != nil {
 		return nil
 	}
 	h := sha256.New()
 	writeCacheKeyString(h, "variant", namespace)
 	writeCacheKeyString(h, "repository", key)
-	entry, err := newCacheEntry(dir, "extraction", extractionVersion, cacheDigest(h.Sum(nil)).String())
+	entry, err := newCacheEntry(dir, "extraction", extractionVersion(), cacheDigest(h.Sum(nil)).String())
 	if err != nil {
 		return nil
 	}
 	// Complete snapshot discovery reserves the .json.gz suffix.
-	entry.relative = strings.TrimSuffix(entry.relative, ".json.gz") + ".pack.gz"
+	entry.relative = strings.TrimSuffix(entry.relative, ".json.gz") + ".pack"
 	return &indexExtraction{entry: entry, force: opts.ForceRebuild}
 }
 
 func (c *indexExtraction) start() {
-	noteCacheVersionRead(c.entry.root, "extraction", extractionVersion)
+	noteCacheVersionRead(c.entry.root, "extraction", extractionVersion())
 	c.next = make(map[string]declarationFrames)
 	c.keys = make(map[string]string)
 	c.misses = make(map[string]string)
@@ -76,24 +100,76 @@ func (c *indexExtraction) start() {
 	}
 	defer f.Close()
 	c.unavailable = "unreadable extraction cache"
-	z, err := gzip.NewReader(f)
-	if err != nil {
+	info, err := f.Stat()
+	if err != nil || info.Size() <= 0 || info.Size() > 2*maxExtractionBytes {
 		return
 	}
-	defer z.Close()
-	limited := &io.LimitedReader{R: z, N: 2 * maxExtractionBytes}
-	if decodeCacheValue(limited, &c.previous) != nil || limited.N == 0 {
-		c.previous = nil
-	} else {
+	data := make([]byte, info.Size())
+	if _, err = io.ReadFull(f, data); err != nil {
+		return
+	}
+	c.previous = readExtractionPack(data)
+	if c.previous != nil {
 		c.unavailable = ""
 	}
+}
+
+// The payloads are already wire frames. A single bounded read and slices
+// into that buffer avoid a base64 round trip for every unchanged relation.
+// A truncated field rejects the pack; each frame is verified before reuse.
+func readExtractionPack(data []byte) map[string]declarationFrames {
+	result := make(map[string]declarationFrames)
+	for len(data) > 0 {
+		var fields [9][]byte
+		for i := range fields {
+			n, k := binary.Uvarint(data)
+			if k <= 0 || n > uint64(len(data)-k) {
+				return nil
+			}
+			data = data[k:]
+			fields[i], data = data[:n:n], data[n:]
+		}
+		path := string(fields[0])
+		if path == "" || len(fields[1]) != 64 {
+			return nil
+		}
+		frame := declarationFrames{Input: string(fields[1]), Excluded: string(fields[2]), Language: string(fields[3]), Digest: string(fields[4]), Rows: fields[5], Facts: fields[6], Resolution: fields[7], Revision: string(fields[8])}
+		// Validate before offering any dependency reuse. A damaged entry
+		// means the previous inventory is incomplete, even for a deleted file.
+		if frame.Excluded == "" && frame.checksum(frame.Input) != frame.Digest {
+			return nil
+		}
+		result[path] = frame
+	}
+	return result
+}
+
+func writeExtractionPack(entry cacheEntry, files map[string]declarationFrames) error {
+	_, err := entry.writeEncoded("extraction", false, func(w io.Writer) error {
+		var buf [binary.MaxVarintLen64]byte
+		for path, d := range files {
+			for _, field := range [][]byte{[]byte(path), []byte(d.Input), []byte(d.Excluded), []byte(d.Language), []byte(d.Digest), d.Rows, d.Facts, d.Resolution, []byte(d.Revision)} {
+				n := binary.PutUvarint(buf[:], uint64(len(field)))
+				if _, err := w.Write(buf[:n]); err != nil {
+					return err
+				}
+				if _, err := w.Write(field); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	return err
 }
 
 func (d declarationFrames) checksum(key string) string {
 	h := sha256.New()
 	writeCacheKeyString(h, "input", key)
 	writeCacheKeyString(h, "language", d.Language)
-	writeCacheKeyString(h, "facts", string(d.Facts))
+	writeCacheKeyString(h, "language-revision", d.Revision)
+	writeCacheKeyField(h, "facts", d.Facts)
+	writeCacheKeyField(h, "resolution", d.Resolution)
 	h.Write(d.Rows)
 	return cacheDigest(h.Sum(nil)).String()
 }
@@ -102,12 +178,8 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 	if !r.parsed || r.file == nil {
 		return declarationFrames{}, false
 	}
-	h := sha256.New()
-	writeCacheKeyString(h, "namespace", c.entry.relative)
-	writeCacheKeyString(h, "path", r.path)
-	writeCacheKeyString(h, "language", r.language)
-	writeCacheKeyString(h, "source", r.source)
-	key := cacheDigest(h.Sum(nil)).String()
+	revision := fileIdentityRevision(r.language)
+	key := c.inputKey(r, revision)
 	c.keys[r.path] = key
 	path := rustWirePath(r.path)
 	d, ok := c.previous[path]
@@ -120,19 +192,44 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 		c.misses[r.path] = c.unavailable
 	case !ok:
 		c.misses[r.path] = "path absent from previous index"
+	case d.Input != key && d.Revision != revision && d.Input == c.inputKey(r, d.Revision):
+		c.misses[r.path] = "language identity revision changed"
 	case d.Input != key:
 		c.misses[r.path] = "content or language changed"
+	case d.Revision != fileIdentityRevision(d.Language):
+		// The companion read this file as another language, whose
+		// revision changed since.
+		c.misses[r.path] = "language identity revision changed"
 	case d.Excluded != "":
 		c.misses[r.path] = d.Excluded
-	case d.Language == "" || d.checksum(key) != d.Digest:
+	case d.Language == "":
 		c.misses[r.path] = "invalid cached extraction"
 	default:
 		c.next[path] = d
-		c.size += len(d.Rows) + len(d.Facts)
+		c.size += len(d.Rows) + len(d.Facts) + len(d.Resolution)
 		c.reused++
 		return d, true
 	}
 	return declarationFrames{}, false
+}
+
+// inputKey addresses one file's frames: the pack namespace (which carries
+// the core revision), the path, the routed language and its identity
+// revision, and the source bytes.
+func (c *indexExtraction) inputKey(r providerFileResult, revision string) string {
+	h := sha256.New()
+	writeCacheKeyString(h, "namespace", c.entry.relative)
+	writeCacheKeyString(h, "path", r.path)
+	writeCacheKeyString(h, "language", r.language)
+	writeCacheKeyString(h, "language-revision", revision)
+	writeCacheKeyString(h, "source", r.source)
+	// A .m file's language follows its repository or folder: the verdict
+	// and the tier that decided it are part of its key. No other file's key
+	// changes.
+	if v, ok := c.mVerdicts[r.path]; ok {
+		writeCacheKeyString(h, "m-verdict", v.Language+"/"+v.Tier)
+	}
+	return cacheDigest(h.Sum(nil)).String()
 }
 
 func (c *indexExtraction) exclude(path, reason string) {
@@ -147,10 +244,36 @@ func (c *indexExtraction) capture(r providerFileResult, rows *bytes.Buffer) {
 		return
 	}
 	key := c.keys[r.path]
-	d := declarationFrames{Input: key, Language: r.language, Rows: rows.Bytes()}
+	d := declarationFrames{Input: key, Language: r.language, Revision: fileIdentityRevision(r.language), Rows: rows.Bytes()}
 	d.Digest = d.checksum(key)
 	c.next[rustWirePath(r.path)] = d
 	c.size += len(d.Rows)
+}
+
+// IndexResolutionStats counts files entering the per-file resolver. Global
+// passes and the ordered reducer always run, including for reused files.
+type IndexResolutionStats struct {
+	FilesResolved      int  `json:"files_resolved"`
+	ResolutionFallback bool `json:"resolution_fallback"`
+}
+
+func (c *indexExtraction) addResolution(path string, data []byte) {
+	d, ok := c.next[path]
+	if !ok || d.Excluded != "" {
+		return
+	}
+	c.size -= len(d.Resolution)
+	// Null means the companion exhausted its capture budget. Retaining
+	// just the declarations would trigger a full fallback on every run.
+	if bytes.Equal(data, []byte("null")) || len(data)+c.size > maxExtractionBytes {
+		c.size -= len(d.Rows) + len(d.Facts)
+		c.next[path] = declarationFrames{Input: d.Input, Excluded: "resolution cache size limit"}
+		return
+	}
+	d.Resolution = data
+	c.size += len(data)
+	d.Digest = d.checksum(d.Input)
+	c.next[path] = d
 }
 
 func (c *indexExtraction) addFacts(path string, facts []byte) {
@@ -175,7 +298,7 @@ func (c *indexExtraction) publish(h SnapshotHeader) {
 	for _, w := range h.Warnings {
 		c.exclude(w.FilePath, "previous warning "+w.Code)
 	}
-	_ = c.entry.write("extraction", c.next)
+	_ = writeExtractionPack(c.entry, c.next)
 }
 
 func (opts ProviderSnapshotOptions) recordIndexMiss(r providerFileResult, engine string) {

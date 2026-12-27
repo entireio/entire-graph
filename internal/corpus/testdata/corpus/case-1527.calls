@@ -1,0 +1,2 @@
+Java keeps the direct call to the parent method in the same file
++ Java:A.java:method:Kid.run -> Java:A.java:method:Base.go exact

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=5 relations=9 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=6 relations=11 partial_failures=0 completeness=ok
 languages Java=semantic
 file "A.java" Java
 file "Mine.java" Java
@@ -7,6 +7,7 @@ symbol Java:A.java:method:A.toString 3-3 "@Override public String toString()" qu
 symbol Java:A.java:method:A.old 4-4 "@Deprecated public void old()" qualified "A.old" in Java:A.java:class:A
 symbol Java:A.java:method:A.sw 5-5 "@SuppressWarnings(\"x\") public void sw()" qualified "A.sw" in Java:A.java:class:A
 symbol Java:A.java:method:A.mine 6-6 "@Mine public void mine()" qualified "A.mine" in Java:A.java:class:A
+symbol Java:Mine.java:annotation:Mine 2-2 "public @interface Mine"
 CONTAINS Java:A.java:class:A -> Java:A.java:method:A.mine exact 1 file/symbol
 CONTAINS Java:A.java:class:A -> Java:A.java:method:A.old exact 1 file/symbol
 CONTAINS Java:A.java:class:A -> Java:A.java:method:A.sw exact 1 file/symbol
@@ -16,4 +17,6 @@ DEFINES file:A.java -> Java:A.java:method:A.mine exact 1 file/symbol
 DEFINES file:A.java -> Java:A.java:method:A.old exact 1 file/symbol
 DEFINES file:A.java -> Java:A.java:method:A.sw exact 1 file/symbol
 DEFINES file:A.java -> Java:A.java:method:A.toString exact 1 file/symbol
-records sha256 fabbf052162e73afcad69fe994b24b7e4f4272e1580adcb0546b4d498136d986
+DEFINES file:Mine.java -> Java:Mine.java:annotation:Mine exact 1 file/symbol
+USES_TYPE Java:A.java:method:A.mine -> Java:Mine.java:annotation:Mine import_resolved 0.85 module/symbol
+records sha256 8c9a5a2c228b38f3815c29b6f11828152fa30ecfe660ac28448dadcf22eda042

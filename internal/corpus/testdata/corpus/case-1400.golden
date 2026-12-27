@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=6 relations=13 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Pet.java" Java
 file "PetType.java" Java
@@ -22,4 +22,5 @@ DEFINES file:PetType.java -> Java:PetType.java:class:PetType exact 1 file/symbol
 DEFINES file:PetType.java -> Java:PetType.java:field:PetType.name exact 1 file/symbol
 HANDLES_ROUTE Java:Pet.java:method:Pet.initCreationForm -> external:route:/pets/new pattern 0.7 external/route
 IMPORTS file:Pet.java -> external:import:jakarta.persistence.* name_only 0.8 external/external
-records sha256 7712efe88b21f614e280c65599cb59c78b1f3bc2bf2feeab47335fe08fa97a26
+USES_TYPE Java:Pet.java:class:Pet -> Java:PetType.java:class:PetType import_resolved 0.85 module/symbol
+records sha256 05117ad25476679e916451b239befca645ebf9c14e1a30a3c289f45b6ceee021

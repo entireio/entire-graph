@@ -1,5 +1,7 @@
 //! Resolve only lexical TypeScript namespace receivers. A dotted call
 //! on an ordinary object never becomes a bare workspace name.
+mod properties;
+pub(crate) use properties::PropertyType;
 pub(crate) mod specs;
 pub(crate) mod stores;
 use super::{tree_sitter_tsx, tree_sitter_typescript, ts_tree_root_node, File, Node, Parser};
@@ -65,7 +67,16 @@ fn scope_truncated(file: &File) -> Option<bool> {
     };
     let mut parser = Parser::new(grammar);
     for pass in 0..=4 {
-        let tree = parser.parse(&src)?;
+        let tree = if pass == 0 && file.language == "TypeScript" {
+            super::dialect::parse(
+                &mut parser,
+                (super::Language::TypeScript, &file.path),
+                &file.content,
+                &mut src,
+            )?
+        } else {
+            parser.parse(&src)?
+        };
         let root = unsafe { ts_tree_root_node(tree.0) };
         if pass < 4 && root.has_error() && super::mask::jsx(root, src.to_mut()) {
             continue;
@@ -346,6 +357,10 @@ impl ScopedUse {
         }
     }
 
+    pub(crate) fn binding_at(&self, offset: usize) -> Option<Option<usize>> {
+        self.sites.get(&offset).copied()
+    }
+
     pub(crate) fn at(&self, offsets: &[usize]) -> Self {
         let mut selected = Self::default();
         for pos in offsets {
@@ -396,9 +411,387 @@ pub(crate) struct ModuleFacts {
     /// Every identifier reference with its byte offset, including callees,
     /// constructors and callback arguments.
     pub calls: Vec<(String, usize)>,
+    /// Each name the file invokes, with its byte offset: a callee, the
+    /// class of a `new` expression or a callback argument of a call.
+    pub invoked: Vec<(String, usize)>,
+    /// Top-level `const name = target` declarations whose initialiser is
+    /// a bare identifier, by declared name.
+    pub aliases: HashMap<String, ConstAlias>,
+    /// The module scope, where those declarations bind.
+    pub program: std::ops::Range<usize>,
+    /// Every class declaration and expression: the class node's byte range
+    /// and, when its `extends` clause evaluates a bare name or a
+    /// parenthesized one, the byte range of that name. That is the value
+    /// position of a heritage; `implements`, an interface's `extends` and a
+    /// call such as a mixin application are not.
+    pub class_extends: Vec<(std::ops::Range<usize>, Option<std::ops::Range<usize>>)>,
+    /// Top-level value imports: each local name with the module and the
+    /// name imported from it, `default` or `*` for a namespace.
+    pub imports: HashMap<String, Vec<(String, String)>>,
+    /// Local names a type-only import introduces: `import type { A }` or
+    /// `import { type A }`. Such a binding carries no value.
+    pub type_imports: HashSet<String>,
+    /// Public names a type-only export clause gives, with or without a
+    /// source module, and `*` for `export type * from`.
+    pub type_exports: HashSet<String>,
+    /// Each name a top-level function, class or variable declaration
+    /// binds, with the byte position of the declared name and the byte
+    /// range of the value it declares: the function or class declaration,
+    /// or a variable's class, function or arrow function initialiser. A
+    /// class expression binds only the variable.
+    pub values: HashMap<String, Vec<(usize, std::ops::Range<usize>)>>,
+    /// The kind, `function` or `class`, of the value a default export
+    /// statement gives when it is an anonymous function, arrow function or
+    /// class. Its symbol takes the name the module index maps `default` to.
+    pub anonymous_default: Option<&'static str>,
+    /// Whether an `export * from` statement re-exports another module's
+    /// values; `export type * from` does not.
+    pub value_star: bool,
+    /// The modules `export type * from` statements name, which export
+    /// types only.
+    pub type_stars: Vec<String>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ConstAlias {
+    /// The identifier the initialiser names.
+    pub target: String,
+    /// The public names export statements and clauses of this file give
+    /// the alias, `default` for a default export.
+    pub exported: Vec<String>,
+    /// The module and imported name when the target is a top-level import
+    /// of this file: `default` for a default import, `*` for a namespace.
+    pub import: Option<(String, String)>,
+}
+
+/// Fill in the top-level statements' facts: `const a = b` aliases, value
+/// imports and type-only imports and exports. Any initialiser other than
+/// a single identifier, such as a call, a member access or a type
+/// assertion, is a value of its own and never an alias.
+fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
+    // The type-only keyword is its own syntax node.
+    let type_only = |n: Node| n.all_children().iter().any(|c| c.ty() == b"type");
+    let mut aliases = HashMap::new();
+    let mut exported: Vec<(&str, &str)> = Vec::new();
+    let mut imports = HashMap::new();
+    for stmt in root.children() {
+        if stmt.ty() == b"import_statement" {
+            jsx_imports(src, stmt, &mut imports);
+            type_only_imports(src, stmt, &mut facts.type_imports);
+            continue;
+        }
+        let export = stmt.ty() == b"export_statement";
+        let decl = if !export {
+            stmt
+        } else if let Some(decl) = stmt.field(b"declaration") {
+            decl
+        } else {
+            let clauses = || {
+                stmt.children()
+                    .into_iter()
+                    .filter(|n| n.ty() == b"export_clause")
+                    .flat_map(|clause| clause.children())
+            };
+            // The parser reads `export type *` with the keyword blanked;
+            // the original bytes between `export` and `*` still hold it.
+            let children = stmt.all_children();
+            let star_type = matches!(
+                children.as_slice(),
+                [export, star, ..] if export.ty() == b"export"
+                    && matches!(star.ty(), b"*" | b"namespace_export")
+                    && src.get(export.end()..star.start())
+                        .is_some_and(|gap| gap.trim_ascii() == b"type")
+            );
+            if star_type || type_only(stmt) {
+                let star = stmt
+                    .children()
+                    .into_iter()
+                    .find(|n| n.ty() == b"namespace_export")
+                    .and_then(|n| n.children().into_iter().next())
+                    .map_or("*", |name| text(src, name));
+                let mut any = false;
+                for item in clauses() {
+                    if let Some(local) = item.field(b"name") {
+                        any = true;
+                        let public = item.field(b"alias").unwrap_or(local);
+                        facts.type_exports.insert(text(src, public).to_owned());
+                    }
+                }
+                if !any {
+                    facts.type_exports.insert(star.to_owned());
+                    if let Some(spec) = stmt.field(b"source").filter(|_| star == "*") {
+                        let module = text(src, spec).trim_matches(['\'', '"']);
+                        facts.type_stars.push(module.to_owned());
+                    }
+                }
+                continue;
+            }
+            if matches!(children.as_slice(), [export, star, ..]
+                if export.ty() == b"export" && star.ty() == b"*")
+            {
+                facts.value_star = true;
+            }
+            for item in clauses().filter(|item| type_only(*item)) {
+                if let Some(local) = item.field(b"name") {
+                    let public = item.field(b"alias").unwrap_or(local);
+                    facts.type_exports.insert(text(src, public).to_owned());
+                }
+            }
+            // A clause with a source names another module's bindings.
+            if stmt.field(b"source").is_some() {
+                continue;
+            }
+            if let Some(value) = stmt.field(b"value") {
+                match value.ty() {
+                    b"identifier" => exported.push(("default", text(src, value))),
+                    b"class" if value.field(b"name").is_none() => {
+                        facts.anonymous_default = Some("class")
+                    }
+                    b"function"
+                    | b"function_expression"
+                    | b"generator_function"
+                    | b"arrow_function"
+                        if value.field(b"name").is_none() =>
+                    {
+                        facts.anonymous_default = Some("function")
+                    }
+                    _ => {}
+                }
+            }
+            for item in clauses() {
+                let Some(local) = item.field(b"name").filter(|n| n.ty() == b"identifier") else {
+                    continue;
+                };
+                if !type_only(item) {
+                    let public = item.field(b"alias").unwrap_or(local);
+                    exported.push((text(src, public), text(src, local)));
+                }
+            }
+            continue;
+        };
+        declared_values(decl, src, &mut facts.values);
+        if decl.ty() != b"lexical_declaration"
+            || decl.field(b"kind").is_none_or(|k| k.text(src) != b"const")
+        {
+            continue;
+        }
+        for item in decl.children() {
+            let (Some(name), Some(value)) = (item.field(b"name"), item.field(b"value")) else {
+                continue;
+            };
+            if name.ty() != b"identifier" || value.ty() != b"identifier" {
+                continue;
+            }
+            let name = text(src, name);
+            if export {
+                exported.push((name, name));
+            }
+            aliases.insert(
+                name.to_owned(),
+                ConstAlias {
+                    target: text(src, value).to_owned(),
+                    exported: Vec::new(),
+                    import: None,
+                },
+            );
+        }
+    }
+    for (public, local) in exported {
+        if let Some(alias) = aliases.get_mut(local) {
+            alias.exported.push(public.to_owned());
+        }
+    }
+    for alias in aliases.values_mut() {
+        // A name imported twice decides no single module.
+        if let Some([(module, name)]) = imports.get(alias.target.as_str()).map(Vec::as_slice) {
+            alias.import = Some((module.to_string(), name.to_string()));
+        }
+    }
+    facts.aliases = aliases;
+    facts.imports = imports
+        .into_iter()
+        .map(|(local, from)| {
+            let from = from
+                .into_iter()
+                .map(|(module, name)| (module.to_owned(), name.to_owned()))
+                .collect();
+            (local.to_owned(), from)
+        })
+        .collect();
+}
+
+/// The names a top-level declaration binds to a function or class, with
+/// the position of the name and the byte range of that value. A variable
+/// binds only a class, function or arrow function initialiser; the name
+/// of a named class or function expression binds inside itself only.
+fn declared_values(
+    decl: Node,
+    src: &[u8],
+    values: &mut HashMap<String, Vec<(usize, std::ops::Range<usize>)>>,
+) {
+    let mut bind = |name: Node, value: Node| {
+        values
+            .entry(text(src, name).to_owned())
+            .or_default()
+            .push((name.start(), value.start()..value.end()));
+    };
+    match decl.ty() {
+        b"function_declaration"
+        | b"generator_function_declaration"
+        | b"function_signature"
+        | b"class_declaration"
+        | b"abstract_class_declaration" => {
+            if let Some(name) = decl.field(b"name") {
+                bind(name, decl);
+            }
+        }
+        b"lexical_declaration" | b"variable_declaration" => {
+            for item in decl.children() {
+                if let (Some(name), Some(value)) = (item.field(b"name"), item.field(b"value")) {
+                    if name.ty() == b"identifier"
+                        && matches!(
+                            value.ty(),
+                            b"class"
+                                | b"function_expression"
+                                | b"function"
+                                | b"generator_function"
+                                | b"arrow_function"
+                        )
+                    {
+                        bind(name, value);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The local names a type-only import statement or specifier binds.
+fn type_only_imports(src: &[u8], node: Node, out: &mut HashSet<String>) {
+    let type_only = |n: Node| n.all_children().iter().any(|c| c.ty() == b"type");
+    let whole = type_only(node);
+    for clause in node
+        .children()
+        .into_iter()
+        .filter(|n| n.ty() == b"import_clause")
+    {
+        for item in clause.children() {
+            match item.ty() {
+                b"identifier" if whole => {
+                    out.insert(text(src, item).to_owned());
+                }
+                b"namespace_import" if whole => {
+                    if let Some(id) = item.children().first() {
+                        out.insert(text(src, *id).to_owned());
+                    }
+                }
+                b"named_imports" => {
+                    for spec in item.children() {
+                        if let Some(name) = spec.field(b"name") {
+                            if whole || type_only(spec) {
+                                let local = spec.field(b"alias").unwrap_or(name);
+                                out.insert(text(src, local).to_owned());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The byte range of the bare name a class node's `extends` clause
+/// evaluates, with parentheses removed: in TypeScript the single value of
+/// its `extends_clause`, in JavaScript the heritage expression itself.
+fn class_extends(class: Node) -> (std::ops::Range<usize>, Option<std::ops::Range<usize>>) {
+    let mut values = Vec::new();
+    for heritage in class.children() {
+        if heritage.ty() != b"class_heritage" {
+            continue;
+        }
+        for part in heritage.children() {
+            match part.ty() {
+                b"extends_clause" => values.extend(
+                    part.children()
+                        .into_iter()
+                        .filter(|n| !matches!(n.ty(), b"type_arguments" | b"comment")),
+                ),
+                b"implements_clause" | b"comment" => {}
+                _ => values.push(part),
+            }
+        }
+    }
+    let name = match values.as_slice() {
+        [only] => {
+            let mut value = *only;
+            while value.ty() == b"parenthesized_expression" {
+                let inner = value.children();
+                let [only] = inner.as_slice() else {
+                    break;
+                };
+                value = *only;
+            }
+            (value.ty() == b"identifier").then(|| value.start()..value.end())
+        }
+        _ => None,
+    };
+    (class.start()..class.end(), name)
 }
 
 impl ModuleFacts {
+    /// The scope of the declaration `name` refers to at `at`: the innermost
+    /// scope of this file that declares it, a block, a function, a class
+    /// body, a catch clause, a loop head or the module. `let`, `const` and
+    /// classes bind in their whole block and `var` and function
+    /// declarations in their whole function, so a use before a block-scoped
+    /// declaration in the same block refers to that declaration. None when
+    /// no declaration of this file covers `at`: an import or a global.
+    pub fn declaration_at(&self, name: &str, at: usize) -> Option<&std::ops::Range<usize>> {
+        self.bindings
+            .iter()
+            .filter(|(bound, scope)| bound == name && scope.contains(&at))
+            .map(|(_, scope)| scope)
+            .min_by_key(|scope| scope.len())
+    }
+
+    /// The scope where a declared value's name binds, for a name declared
+    /// at `at` with the value at `value`: as `declaration_at`, but the
+    /// value's own scope, where a function's parameters bind, does not
+    /// cover the name the function declares.
+    pub fn declared_in(
+        &self,
+        name: &str,
+        at: usize,
+        value: &std::ops::Range<usize>,
+    ) -> Option<&std::ops::Range<usize>> {
+        self.bindings
+            .iter()
+            .filter(|(bound, scope)| bound == name && scope.contains(&at) && scope != value)
+            .map(|(_, scope)| scope)
+            .min_by_key(|scope| scope.len())
+    }
+
+    /// Whether `name` at `at` refers to a module-level binding of this
+    /// file, a top-level declaration or an import, rather than a nested
+    /// one such as a parameter or a local.
+    pub fn module_level(&self, name: &str, at: usize) -> bool {
+        self.declaration_at(name, at)
+            .is_none_or(|scope| *scope == self.program)
+    }
+
+    /// Whether the module scope binds `name`: a top-level declaration or
+    /// an import, type-only or not.
+    pub fn binds(&self, name: &str) -> bool {
+        self.imports.contains_key(name)
+            || self.type_imports.contains(name)
+            || self
+                .bindings
+                .iter()
+                .any(|(bound, scope)| bound == name && *scope == self.program)
+    }
+
     /// The dotted namespace path that encloses a byte offset.
     pub fn namespace_at(&self, at: usize) -> &str {
         self.namespaces
@@ -429,6 +822,7 @@ pub(crate) struct AliasBinding {
 pub(crate) struct Scan {
     pub(crate) aliases: HashMap<String, Vec<AliasBinding>>,
     pub(crate) dynamic_this: HashSet<usize>,
+    pub(crate) property_types: properties::PropertyFacts,
     pub(crate) renders: Vec<Render>,
     pub(crate) exports: ExportSummary,
     shadows: HashMap<String, Vec<Span>>,
@@ -436,6 +830,9 @@ pub(crate) struct Scan {
     pub(crate) bare: HashMap<String, HashMap<String, ScopedUse>>,
     pub(crate) namespace: HashMap<String, String>,
     pub(crate) calls: HashMap<String, BTreeSet<String>>,
+    // Retained only for measured exports. Keep the original property token
+    // even when a namespace import expands into a longer qualified name.
+    pub(crate) call_sites: Option<Box<HashMap<String, HashMap<String, Vec<usize>>>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -599,7 +996,7 @@ fn jsx_imports<'a>(
     }
 }
 
-fn write_target(n: Node) -> Option<Node> {
+pub(super) fn write_target(n: Node) -> Option<Node> {
     let mut target = match n.ty() {
         b"assignment_expression" | b"augmented_assignment_expression" | b"for_in_statement" => {
             n.field(b"left")
@@ -964,11 +1361,125 @@ impl<'a> InlineBindings<'a> {
     }
 }
 
+// Reuse the declaration tree to check names without import collisions too.
+// Keep only calls affected by a local binding. Enter lexical declarations
+// before visiting calls, since a later let/const also hides an outer name.
+pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sites::Validation) {
+    let scope = Span(-1, src.len());
+    let mut stack = vec![(
+        root,
+        Context {
+            this_owner: None,
+            lexical: scope,
+            function: scope,
+            prefix: String::new(),
+        },
+    )];
+    let mut hidden = vec![];
+    let mut calls = HashMap::<&str, Vec<(usize, bool)>>::new();
+    while let Some((node, mut ctx)) = stack.pop() {
+        if matches!(
+            node.ty(),
+            b"regex" | b"comment" | b"string" | b"jsx_text" | b"string_fragment"
+        ) {
+            facts.excluded.push(node.start()..node.end());
+            continue;
+        }
+        let children = node.children();
+        match ctx.bind_node(node, src, &mut hidden) {
+            Binding::Declaration(name) => {
+                hidden.push((name, ctx.lexical, Some(node.start())));
+            }
+            Binding::Variables(scope) if scope.0 >= 0 => {
+                for decl in children.iter().filter(|n| n.ty() == b"variable_declarator") {
+                    match decl.field(b"name") {
+                        Some(id) if id.ty() == b"identifier" => {
+                            hidden.push((text(src, id), scope, Some(decl.start())))
+                        }
+                        pattern => bindings(src, pattern, scope, &mut hidden),
+                    }
+                }
+            }
+            _ => {}
+        }
+        if matches!(node.ty(), b"call_expression" | b"new_expression") {
+            if let Some(mut id) = node
+                .field(b"function")
+                .or_else(|| node.field(b"constructor"))
+            {
+                let receiver = id.ty() == b"member_expression";
+                if receiver {
+                    id = id.field(b"object").unwrap_or(id);
+                }
+                if id.ty() == b"identifier" {
+                    calls
+                        .entry(text(src, id))
+                        .or_default()
+                        .push((id.start(), receiver));
+                }
+            }
+        } else if node.ty() == b"arguments" {
+            for &id in children.iter().filter(|n| n.ty() == b"identifier") {
+                calls
+                    .entry(text(src, id))
+                    .or_default()
+                    .push((id.start(), false));
+            }
+        } else if matches!(
+            node.ty(),
+            b"method_definition"
+                | b"method_signature"
+                | b"function_declaration"
+                | b"function_signature"
+                | b"function_expression"
+                | b"generator_function_declaration"
+        ) {
+            if let Some(id) = node.field(b"name") {
+                facts.excluded.push(id.start()..id.end());
+            }
+        }
+        stack.extend(children.into_iter().rev().map(|child| (child, ctx.clone())));
+    }
+    let mut locals = HashMap::<_, Vec<_>>::new();
+    for (name, span, declaration) in hidden {
+        if span.0 >= 0 && calls.contains_key(name) {
+            locals.entry(name).or_default().push((span, declaration));
+        }
+    }
+    // A source-ordered sweep handles many sibling blocks without rescanning
+    // every binding for each occurrence of a common name.
+    for (name, mut scopes) in locals {
+        scopes.sort_by_key(|(s, _)| (s.0, std::cmp::Reverse(s.1)));
+        let mut scopes = scopes.into_iter().peekable();
+        let mut active = vec![];
+        // Bare arguments of an outer call can be visited before a
+        // nested call occurring earlier in its argument list.
+        let positions = calls.get_mut(name).unwrap();
+        positions.sort_unstable();
+        for &(pos, receiver) in positions.iter() {
+            while let Some(item) = scopes.next_if(|(s, _)| s.0 < pos as isize) {
+                active.push(item);
+            }
+            while active.last().is_some_and(|(s, _)| !s.contains(pos)) {
+                active.pop();
+            }
+            if let Some((scope, target)) = active.last() {
+                if receiver {
+                    facts.receiver_scopes.insert(pos, scope.0 as usize);
+                }
+                facts.bindings.insert(pos, *target);
+            }
+        }
+    }
+    facts.excluded.sort_unstable_by_key(|r| r.end);
+}
+
 struct LexicalScopes<'a> {
     requires: HashMap<String, Vec<(Span, usize)>>,
     namespaces: Vec<Namespace>,
     initializers: HashMap<usize, (usize, &'a str, Option<usize>)>,
     dynamic_this: HashSet<usize>,
+    pub(crate) property_types: properties::PropertyFacts,
     hidden: Vec<(&'a str, Span, Option<usize>)>,
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
@@ -1027,6 +1538,7 @@ impl<'a> LexicalScopes<'a> {
         let mut initializers = HashMap::new();
         let mut requires = HashMap::<String, Vec<_>>::new();
         let mut dynamic_this = HashSet::new();
+        let mut properties = properties::Properties::default();
         let mut hidden = Vec::new();
         let mut truncated = false;
         let mut template_refs = HashMap::new();
@@ -1043,6 +1555,9 @@ impl<'a> LexicalScopes<'a> {
             if depth >= super::LIMIT {
                 truncated = true;
                 continue;
+            }
+            if request.aliases {
+                properties.visit(src, n, parent, &ctx);
             }
             if request.aliases && n.ty() == b"this" && ctx.this_owner.is_none() {
                 dynamic_this.insert(n.start());
@@ -1273,8 +1788,24 @@ impl<'a> LexicalScopes<'a> {
         Self {
             requires,
             namespaces,
-            initializers,
             dynamic_this,
+            property_types: properties.finish(
+                hidden
+                    .iter()
+                    .map(|&(name, span, pos)| {
+                        let kind = match pos.and_then(|p| initializers.get(&p)) {
+                            Some(&(end, "this", Some(member))) => {
+                                properties::Binding::This { end, member }
+                            }
+                            _ => properties::Binding::Local,
+                        };
+                        (name, span, kind)
+                    })
+                    .chain(declarations.iter().map(|&(name, _, span, start)| {
+                        (name, span, properties::Binding::Declaration(start))
+                    })),
+            ),
+            initializers,
             hidden,
             declarations,
             template_refs,
@@ -1608,15 +2139,24 @@ impl Scan {
             failures.push(d);
             return None;
         };
-        let root = unsafe { ts_tree_root_node(tree.0) };
-        let src = &file.content;
+        Some(Self::module_facts_from_tree(
+            unsafe { ts_tree_root_node(tree.0) },
+            &file.content,
+        ))
+    }
+
+    // A loader site can check the same lexical bindings while the original
+    // tree is still available, without reparsing the file.
+    pub(super) fn module_facts_from_tree(root: Node, src: &[u8]) -> ModuleFacts {
         let mut facts = ModuleFacts {
             module: root
                 .children()
                 .iter()
                 .any(|n| matches!(n.ty(), b"import_statement" | b"export_statement")),
+            program: root.start()..root.end(),
             ..Default::default()
         };
+        module_bindings(root, src, &mut facts);
         // A name is local where a binding's scope covers the use. `var` and
         // plain function declarations (sloppy-mode hoisting) bind at the
         // nearest function or the program; let, const, classes and
@@ -1665,6 +2205,12 @@ impl Scan {
             } else {
                 block.clone()
             };
+            if matches!(
+                node.ty(),
+                b"class_declaration" | b"abstract_class_declaration" | b"class"
+            ) {
+                facts.class_extends.push(class_extends(node));
+            }
             match node.ty() {
                 b"ambient_declaration" => {
                     for child in node.children() {
@@ -1716,6 +2262,7 @@ impl Scan {
                 b"function_declaration" => bind(node.field(b"name"), &function),
                 b"generator_function_declaration"
                 | b"class_declaration"
+                | b"abstract_class_declaration"
                 | b"function_signature" => bind(node.field(b"name"), &block),
                 // A named function, generator or class expression binds
                 // its name only inside itself.
@@ -1743,7 +2290,27 @@ impl Scan {
                 b"identifier" | b"shorthand_property_identifier" => {
                     facts.calls.push((text(src, node).to_owned(), node.start()));
                 }
+                b"new_expression" => {
+                    if let Some(class) = node
+                        .field(b"constructor")
+                        .filter(|n| n.ty() == b"identifier")
+                    {
+                        facts
+                            .invoked
+                            .push((text(src, class).to_owned(), class.start()));
+                    }
+                }
                 b"call_expression" => {
+                    let callee = node.field(b"function").into_iter();
+                    let callbacks = node
+                        .field(b"arguments")
+                        .into_iter()
+                        .flat_map(|args| args.children());
+                    for name in callee.chain(callbacks).filter(|n| n.ty() == b"identifier") {
+                        facts
+                            .invoked
+                            .push((text(src, name).to_owned(), name.start()));
+                    }
                     // An AMD loader call, require([...], callback), does not
                     // make a script a CommonJS module.
                     let amd = node
@@ -1792,11 +2359,16 @@ impl Scan {
                 }
                 _ => {}
             }
-            stack.extend(
-                node.children()
-                    .into_iter()
-                    .map(|c| (c, inner.clone(), own_function.clone(), own_block.clone())),
-            );
+            stack.extend(node.children().into_iter().map(|child| {
+                // Parameters cover the defaults and the body. Declarations
+                // hoisted from the body cannot shadow a default initializer.
+                let scope = if callable && child.ty() == b"statement_block" {
+                    child.start()..child.end()
+                } else {
+                    own_function.clone()
+                };
+                (child, inner.clone(), scope, own_block.clone())
+            }));
         }
         facts.module |= uses.iter().any(|(name, at)| {
             !bindings
@@ -1809,12 +2381,12 @@ impl Scan {
         facts.globals.sort_unstable_by_key(|r| r.start);
         facts.hidden.sort_unstable_by_key(|r| r.start);
         facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);
-        Some(facts)
+        facts
     }
 
     // The scope walk and lazily resolved spec exports must see the same
     // position-preserving grammar input and relation-phase time limit.
-    fn parse_tree(file: &File, timeout_us: Option<u64>) -> Option<super::Tree> {
+    pub(super) fn parse_tree(file: &File, timeout_us: Option<u64>) -> Option<super::Tree> {
         let src = &file.content;
         let flow = file.language == "JavaScript" && super::flow::detected(src);
         let mut parser = Parser::new(unsafe {
@@ -1842,7 +2414,16 @@ impl Scan {
                 || (file.language == "TypeScript" && !Self::is_jsx(file)))
             .then(|| super::mask::typescript(src, false))
         };
-        parser.parse(masked.as_deref().unwrap_or(src))
+        let mut text = masked.map_or(std::borrow::Cow::Borrowed(&src[..]), Into::into);
+        if file.language != "TypeScript" {
+            return parser.parse(&text);
+        }
+        super::dialect::parse(
+            &mut parser,
+            (super::Language::TypeScript, &file.path),
+            src,
+            &mut text,
+        )
     }
 
     fn scope_tree(
@@ -1864,7 +2445,33 @@ impl Scan {
         Some(tree)
     }
 
+    #[cfg(test)]
     pub(crate) fn new(
+        file: &File,
+        request: ScopeRequest<'_>,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+        stores: Option<&mut stores::Stores>,
+        specs: Option<&mut specs::Specs>,
+        script: Option<ComponentScript<'_>>,
+    ) -> Option<Self> {
+        Self::new_with_validation(file, request, budget, failures, stores, specs, script, None)
+    }
+
+    pub(crate) fn validate_component(
+        file: &File,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<crate::model::Diagnostic>,
+        facts: &mut super::call_sites::Validation,
+    ) {
+        if let Some(tree) = Self::scope_tree(file, budget, failures) {
+            validate_calls(unsafe { ts_tree_root_node(tree.0) }, &file.content, facts);
+        } else {
+            facts.excluded.push(0..file.content.len());
+        }
+    }
+
+    pub(crate) fn new_with_validation(
         file: &File,
         request: ScopeRequest<'_>,
         budget: Option<&(u64, String)>,
@@ -1872,6 +2479,7 @@ impl Scan {
         mut stores: Option<&mut stores::Stores>,
         mut specs: Option<&mut specs::Specs>,
         script: Option<ComponentScript<'_>>,
+        validation: Option<&mut super::call_sites::Validation>,
     ) -> Option<Self> {
         let src = &file.content;
         let (mut vue, svelte) = match script {
@@ -1879,8 +2487,16 @@ impl Scan {
             other => (None, other),
         };
         let jsx = Self::is_jsx(file) || !file.template_tags.is_empty() || svelte.is_some();
-        let tree = Self::scope_tree(file, budget, failures)?;
+        let Some(tree) = Self::scope_tree(file, budget, failures) else {
+            if let Some(facts) = validation {
+                facts.excluded.push(0..src.len());
+            }
+            return None;
+        };
         let root = unsafe { ts_tree_root_node(tree.0) };
+        if let Some(facts) = validation {
+            validate_calls(root, src, facts);
+        }
         let mut setup = None;
         if let Some(script) = vue.as_deref_mut() {
             (script.components, setup) = script_options(root, src, file.vue_setup.as_ref());
@@ -1922,6 +2538,7 @@ impl Scan {
             requires,
             initializers,
             dynamic_this,
+            mut property_types,
             namespaces,
             mut hidden,
             declarations,
@@ -1975,8 +2592,10 @@ impl Scan {
                 .iter()
                 .map(|(pos, line, tag)| (*pos, *line, tag.split('.').collect())),
         );
+        property_types.bind(file);
         let mut result = Self {
             requires,
+            property_types,
             ..Default::default()
         };
         let ScopeRequest {
@@ -2063,6 +2682,7 @@ impl Scan {
             && (!receivers || collisions.is_empty())
             && result.aliases.is_empty()
             && result.dynamic_this.is_empty()
+            && result.property_types.is_empty()
             && result.shadows.is_empty()
             && result.exports.instances.is_empty()
             && result.exports.commonjs_object.is_none()
@@ -2350,15 +2970,31 @@ impl Scan {
                 result.namespace.insert(symbol.id.clone(), scope.to_owned());
             }
         }
+        let measured = file.call_exclusions.validation().is_some();
         for (pos, parts, _) in calls {
             let (terminal, receiver) = parts.split_last().unwrap();
             let Some(path) = namespace_path(pos, receiver) else {
                 continue;
             };
             let full = qualify(&path, terminal);
+            let mut record = |id: &str| {
+                if measured {
+                    // member() returns source slices of the property identifiers.
+                    let start = terminal.as_ptr() as usize - src.as_ptr() as usize;
+                    result
+                        .call_sites
+                        .get_or_insert_with(Default::default)
+                        .entry(id.to_owned())
+                        .or_default()
+                        .entry(full.clone())
+                        .or_default()
+                        .push(start);
+                }
+            };
             let mut top = true;
             for symbol in &file.symbols {
                 if (symbol.source_start_byte..symbol.source_end_byte).contains(&pos) {
+                    record(&symbol.id);
                     result
                         .calls
                         .entry(symbol.id.clone())
@@ -2368,6 +3004,7 @@ impl Scan {
                 }
             }
             if top {
+                record(&file.id);
                 result
                     .calls
                     .entry(file.id.clone())

@@ -1,13 +1,14 @@
 // Valid C++ constructs that the pinned grammar must keep.
-// pin: class Box
-// pin: enum Color
-// pin: field Box.value_
-// pin: field Point.x
-// pin: field Point.y
-// pin: function add
-// pin: method Box.Box
-// pin: method Box.get
-// pin: struct Point
+// pin: namespace pin
+// pin: class pin.Box
+// pin: enum pin.Color
+// pin: field pin.Box.value_
+// pin: field pin.Point.x
+// pin: field pin.Point.y
+// pin: function pin.add
+// pin: method pin.Box.Box
+// pin: method pin.Box.get
+// pin: struct pin.Point
 #include <vector>
 
 namespace pin {

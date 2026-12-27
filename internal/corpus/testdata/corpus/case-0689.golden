@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=14 relations=37 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=14 relations=38 partial_failures=0 completeness=ok
 languages C#=semantic Python=semantic
 file "app/__init__.py" Python
 file "app/engine.py" Python
@@ -59,6 +59,7 @@ IMPORTS file:cs/Use.cs -> external:import:System.Collections.Generic name_only 0
 RETURNS_TYPE C#:cs/Use.cs:method:Use.Make -> C#:cs/Widget.cs:class:Widget import_resolved 0.85 module/symbol
 RETURNS_TYPE Python:app/engine.py:method:Engine.get_parser -> Python:app/engines/transcript.py:class:Parser import_resolved 0.85 module/symbol
 SIMILAR_TO Python:app/engine.py:method:Engine.detect -> Python:app/engine2.py:method:Engine2.detect pattern 1 workspace/symbol
+USES_TYPE C#:cs/Use.cs:class:Use -> C#:cs/Widget.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE C#:cs/Use.cs:method:Use.Make -> C#:cs/Widget.cs:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE Python:app/engine.py:method:Engine.get_parser -> Python:app/engines/transcript.py:class:Parser import_resolved 0.85 module/symbol
-records sha256 c23d4dccffbcd77be1ba0b8f37cb9e69ce77a0dadfdc8c1a0af8f7b4569e4542
+records sha256 24b8c06769a62888afc314655890de2c2f31bfb54cc09c2a63f9ece860dd07e7

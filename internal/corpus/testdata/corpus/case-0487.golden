@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=11 relations=20 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=11 relations=23 partial_failures=0 completeness=ok
 languages C++=semantic
 file "a.cpp" C++
 symbol C++:a.cpp:class:HttpClient 1-1 "class HttpClient"
@@ -32,4 +32,7 @@ EXTENDS C++:a.cpp:class:Plain -> C++:a.cpp:class:Base exact 0.9 file/symbol
 EXTENDS C++:a.cpp:class:PooledClient -> C++:a.cpp:class:Connection exact 0.9 file/symbol
 INHERITS C++:a.cpp:class:Plain -> C++:a.cpp:class:Base exact 0.9 file/symbol
 INHERITS C++:a.cpp:class:PooledClient -> C++:a.cpp:class:Connection exact 0.9 file/symbol
-records sha256 05b5923d24a36aacf42814840cc5ff3d3047a527d17ca5516077ddbfa02ea455
+USES_TYPE C++:a.cpp:class:PooledClient -> C++:a.cpp:class:HttpClient exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:struct:Holder -> C++:a.cpp:class:Connection exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:struct:Holder -> C++:a.cpp:class:HttpClient exact 0.85 file/symbol
+records sha256 c9256e6ce6b585b582dd268f19154b13b2a75075c9bdd499c08752a4ac0e710a

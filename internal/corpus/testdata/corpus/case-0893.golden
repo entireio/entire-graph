@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=3 relations=9 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=5 relations=13 partial_failures=0 completeness=ok
 languages JSON=inventory-only TypeScript=semantic
 file "apps/api/handler.ts" TypeScript
 file "apps/api/package.json" JSON
@@ -9,6 +9,8 @@ file "package.json" JSON
 file "packages/shared/package.json" JSON
 file "packages/shared/src/util.ts" TypeScript
 symbol TypeScript:apps/api/handler.ts:function:handle 2-2 "function handle(): string"
+symbol JSON:apps/api/package.json:dependency:@acme/shared 1-1 "dependencies: @acme/shared workspace:*"
+symbol JSON:apps/web/package.json:dependency:@acme/shared 1-1 "dependencies: @acme/shared workspace:*"
 symbol TypeScript:apps/web/page.ts:function:label 2-2 "function label(): string"
 symbol TypeScript:packages/shared/src/util.ts:function:formatPrice 1-1 "function formatPrice(n: number): string"
 CALLS TypeScript:apps/api/handler.ts:function:handle -> TypeScript:packages/shared/src/util.ts:function:formatPrice import_resolved 0.86 module/symbol
@@ -16,8 +18,12 @@ CALLS TypeScript:apps/web/page.ts:function:label -> TypeScript:packages/shared/s
 DATA_FLOWS TypeScript:packages/shared/src/util.ts:function:formatPrice -> TypeScript:apps/api/handler.ts:function:handle import_resolved 0.75 module/symbol
 DATA_FLOWS TypeScript:packages/shared/src/util.ts:function:formatPrice -> TypeScript:apps/web/page.ts:function:label import_resolved 0.75 module/symbol
 DEFINES file:apps/api/handler.ts -> TypeScript:apps/api/handler.ts:function:handle exact 1 file/symbol
+DEFINES file:apps/api/package.json -> JSON:apps/api/package.json:dependency:@acme/shared exact 1 file/symbol
+DEFINES file:apps/web/package.json -> JSON:apps/web/package.json:dependency:@acme/shared exact 1 file/symbol
 DEFINES file:apps/web/page.ts -> TypeScript:apps/web/page.ts:function:label exact 1 file/symbol
 DEFINES file:packages/shared/src/util.ts -> TypeScript:packages/shared/src/util.ts:function:formatPrice exact 1 file/symbol
+IMPORTS file:apps/api/handler.ts -> JSON:apps/api/package.json:dependency:@acme/shared import_resolved 0.85 module/symbol
 IMPORTS file:apps/api/handler.ts -> file:packages/shared/src/util.ts import_resolved 0.91 module/file
+IMPORTS file:apps/web/page.ts -> JSON:apps/web/package.json:dependency:@acme/shared import_resolved 0.85 module/symbol
 IMPORTS file:apps/web/page.ts -> file:packages/shared/src/util.ts import_resolved 0.91 module/file
-records sha256 413aac3fba60bc96f80a3aedbb185418859bdaed72a22ab07ff37e0c2079f626
+records sha256 6585f11a1bbe04376df9cf6366b418e054807a4043993ff599e091cce302887b

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=20 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=22 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:class:Repo 2-2 "class Repo"
@@ -28,6 +28,8 @@ DEFINES file:a.php -> PHP:a.php:method:Service.__construct exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:method:Service.run exact 1 file/symbol
 PARAM_TYPE PHP:a.php:method:Plain.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
 PARAM_TYPE PHP:a.php:method:Service.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:class:Field -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:class:Service -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:Plain.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
 USES_TYPE PHP:a.php:method:Service.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
-records sha256 c374453020821ed58002e97595305eef7e3d8d4d1f00416b28f50e75d089a1a1
+records sha256 7f3e37a07bfb5d2265dbc6252e8151ad1057a90a3701369b380085deb9a9a003

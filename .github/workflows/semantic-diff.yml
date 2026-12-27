@@ -3,6 +3,7 @@ name: semantic diff
 # Keep one advisory changeset report per same-repository pull request.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -13,12 +14,16 @@ concurrency:
 
 jobs:
   analyze:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       report: ${{ steps.risk.outputs.report }}
+      merge_checked: ${{ steps.bases.outputs.checked }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         continue-on-error: true
         with:
@@ -26,7 +31,26 @@ jobs:
           # Compare the test merge with its base, including on a private repo.
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7.1.0
+      # Reuse this checkout on updates. Only one ready base and head, both
+      # matching the actual merge parents, prove there is no work left.
+      - name: Compare ready bases with the tested merge
+        if: github.event.action == 'synchronize' && steps.checkout.outcome == 'success'
+        id: bases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if parents=$(git show -s --format=%P "$GITHUB_SHA") &&
+             ready=$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+               -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_HEAD_REF" \
+               --jq '.[] | select(.draft == false) | [.base.sha, .head.sha] | join(" ")') &&
+             [[ "$parents" == *" $HEAD_SHA" && "$parents" == "$ready" ]]; then
+            echo "GitHub already merged this head with its only ready base."
+            echo "checked=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         id: go
         if: steps.checkout.outcome == 'success'
         continue-on-error: true
@@ -57,10 +81,25 @@ jobs:
           encoded=$(head -c 60001 "$report" | base64 | tr -d '\n')
           echo "report=$encoded" >> "$GITHUB_OUTPUT"
 
+  # Missing evidence (including a failed checkout) needs the full diagnostic.
+  # Keep its result independent of the advisory report and its write token.
+  check-update:
+    needs: analyze
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.action == 'synchronize' && needs.analyze.outputs.merge_checked != 'true' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/merge-conflict.yml
+    with:
+      check_update: true
+
   # Only this job can post comments. It never checks out or runs PR code.
   comment:
     needs: analyze
-    if: "!cancelled() && github.event.pull_request.head.repo.full_name == github.repository"
+    if: ${{ !cancelled() && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     permissions:
       pull-requests: write
@@ -105,10 +144,10 @@ jobs:
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and ((.body // \"\") | startswith(\"$MARKER\"))) | .id")
           id=${ids%%$'\n'*}
 
-          # An old run can be retried after a newer commit has landed.
-          current=$(gh api "$repo/pulls/$PR_NUMBER" --jq .head.sha)
+          # A retry can outlive the head or the PR's return to draft.
+          current=$(gh api "$repo/pulls/$PR_NUMBER" --jq 'select(.draft == false) | .head.sha')
           if [[ "$current" != "$HEAD_SHA" ]]; then
-            echo "Skipping report for a superseded commit."
+            echo "Skipping report for a draft or superseded commit."
           elif [[ -n "$id" ]]; then
             gh api --silent --method PATCH "$repo/issues/comments/$id" -F "body=@$comment"
           else

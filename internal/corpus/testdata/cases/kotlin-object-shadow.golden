@@ -1,0 +1,55 @@
+stats files=2 parsed=2 symbols=17 relations=33 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Icons.kt" Kotlin
+file "Solo.kt" Kotlin
+symbol Kotlin:Icons.kt:interface:Greeter 2-2 "interface Greeter"
+symbol Kotlin:Icons.kt:method:Greeter.greet 2-2 "fun greet()" qualified "Greeter.greet" in Kotlin:Icons.kt:interface:Greeter
+symbol Kotlin:Icons.kt:class:DefaultIcon 3-3 "object DefaultIcon"
+symbol Kotlin:Icons.kt:method:DefaultIcon.icon 3-3 "fun icon()" qualified "DefaultIcon.icon" in Kotlin:Icons.kt:class:DefaultIcon
+symbol Kotlin:Icons.kt:class:Fallback 4-4 "object Fallback"
+symbol Kotlin:Icons.kt:method:Fallback.icon 4-4 "fun icon()" qualified "Fallback.icon" in Kotlin:Icons.kt:class:Fallback
+symbol Kotlin:Icons.kt:class:Other 5-5 "class Other"
+symbol Kotlin:Icons.kt:method:Other.icon 5-5 "fun icon()" qualified "Other.icon" in Kotlin:Icons.kt:class:Other
+symbol Kotlin:Icons.kt:class:Foo 6-6 "object Foo : Greeter"
+symbol Kotlin:Icons.kt:class:Panel 7-12 "class Panel"
+symbol Kotlin:Icons.kt:method:Panel.render 8-8 "fun render()" qualified "Panel.render" in Kotlin:Icons.kt:class:Panel
+symbol Kotlin:Icons.kt:method:Panel.shadow 9-9 "fun shadow(Fallback: Other)" qualified "Panel.shadow" in Kotlin:Icons.kt:class:Panel
+symbol Kotlin:Icons.kt:method:Panel.missing 10-10 "fun missing()" qualified "Panel.missing" in Kotlin:Icons.kt:class:Panel
+symbol Kotlin:Icons.kt:method:Panel.inh 11-11 "fun inh()" qualified "Panel.inh" in Kotlin:Icons.kt:class:Panel
+symbol Kotlin:Solo.kt:class:Solo 2-2 "object Solo"
+symbol Kotlin:Solo.kt:method:Solo.unique 2-2 "fun unique()" qualified "Solo.unique" in Kotlin:Solo.kt:class:Solo
+symbol Kotlin:Solo.kt:function:useSolo 3-3 "fun useSolo()"
+CALLS Kotlin:Icons.kt:method:Panel.inh -> Kotlin:Icons.kt:method:Greeter.greet type_inferred 0.82 file/symbol
+CALLS Kotlin:Icons.kt:method:Panel.render -> Kotlin:Icons.kt:method:Fallback.icon exact 0.82 file/symbol
+CALLS Kotlin:Icons.kt:method:Panel.shadow -> Kotlin:Icons.kt:method:Other.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:Solo.kt:function:useSolo -> Kotlin:Solo.kt:method:Solo.unique exact 0.82 file/symbol
+CONTAINS Kotlin:Icons.kt:class:DefaultIcon -> Kotlin:Icons.kt:method:DefaultIcon.icon exact 1 file/symbol
+CONTAINS Kotlin:Icons.kt:class:Fallback -> Kotlin:Icons.kt:method:Fallback.icon exact 1 file/symbol
+CONTAINS Kotlin:Icons.kt:class:Other -> Kotlin:Icons.kt:method:Other.icon exact 1 file/symbol
+CONTAINS Kotlin:Icons.kt:class:Panel -> Kotlin:Icons.kt:method:Panel.inh exact 1 file/symbol
+CONTAINS Kotlin:Icons.kt:class:Panel -> Kotlin:Icons.kt:method:Panel.missing exact 1 file/symbol
+CONTAINS Kotlin:Icons.kt:class:Panel -> Kotlin:Icons.kt:method:Panel.render exact 1 file/symbol
+CONTAINS Kotlin:Icons.kt:class:Panel -> Kotlin:Icons.kt:method:Panel.shadow exact 1 file/symbol
+CONTAINS Kotlin:Icons.kt:interface:Greeter -> Kotlin:Icons.kt:method:Greeter.greet exact 1 file/symbol
+CONTAINS Kotlin:Solo.kt:class:Solo -> Kotlin:Solo.kt:method:Solo.unique exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:class:DefaultIcon exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:class:Fallback exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:class:Foo exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:class:Other exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:class:Panel exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:interface:Greeter exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:method:DefaultIcon.icon exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:method:Fallback.icon exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:method:Greeter.greet exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:method:Other.icon exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:method:Panel.inh exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:method:Panel.missing exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:method:Panel.render exact 1 file/symbol
+DEFINES file:Icons.kt -> Kotlin:Icons.kt:method:Panel.shadow exact 1 file/symbol
+DEFINES file:Solo.kt -> Kotlin:Solo.kt:class:Solo exact 1 file/symbol
+DEFINES file:Solo.kt -> Kotlin:Solo.kt:function:useSolo exact 1 file/symbol
+DEFINES file:Solo.kt -> Kotlin:Solo.kt:method:Solo.unique exact 1 file/symbol
+IMPLEMENTS Kotlin:Icons.kt:class:Foo -> Kotlin:Icons.kt:interface:Greeter exact 0.9 file/symbol
+PARAM_TYPE Kotlin:Icons.kt:method:Panel.shadow -> Kotlin:Icons.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Icons.kt:method:Panel.shadow -> Kotlin:Icons.kt:class:Other exact 0.85 file/symbol
+records sha256 b6e60e80829790ca2b5c95a50107f2a5bd8987568989e9466b5f11c7e61ab98d

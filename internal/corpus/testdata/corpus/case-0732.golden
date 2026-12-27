@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=17 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=23 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Perms.php" PHP
 symbol PHP:Perms.php:enum:Role 2-2 "enum Role"
@@ -26,5 +26,11 @@ DEFINES file:Perms.php -> PHP:Perms.php:method:Perms.body exact 1 file/symbol
 DEFINES file:Perms.php -> PHP:Perms.php:variable:Perms.MAP exact 1 file/symbol
 DEFINES file:Perms.php -> PHP:Perms.php:variable:Status.ACTIVE exact 1 file/symbol
 PARAM_TYPE PHP:Perms.php:method:Perms.__construct -> PHP:Perms.php:enum:Role import_resolved 0.85 module/symbol
+READS_FIELD PHP:Perms.php:method:Perms.body -> PHP:Perms.php:variable:Status.ACTIVE import_resolved 0.85 module/symbol
+READS_FIELD PHP:Perms.php:variable:Perms.MAP -> PHP:Perms.php:variable:Status.ACTIVE import_resolved 0.85 module/symbol
+USES_TYPE PHP:Perms.php:class:Perms -> PHP:Perms.php:enum:Role import_resolved 0.85 module/symbol
 USES_TYPE PHP:Perms.php:method:Perms.__construct -> PHP:Perms.php:enum:Role import_resolved 0.85 module/symbol
-records sha256 7c7d7535eb260d898f9ee97847c3a768c410bb39f06e50656ca412ec4160bf7c
+USES_TYPE PHP:Perms.php:method:Perms.body -> PHP:Perms.php:class:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:Perms.php:variable:Perms.MAP -> PHP:Perms.php:class:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:Perms.php:variable:Perms.MAP -> PHP:Perms.php:enum:Role import_resolved 0.85 module/symbol
+records sha256 1c55463ab3047e22a70670b9cf06904404105499730fd55d014fb529d3f9e790

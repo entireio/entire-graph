@@ -28,9 +28,10 @@ func TestSearchSingleScanMatchesStatisticsFirst(t *testing.T) {
 		{"alpha omega", "alphaOmega", "alpha omega", true},
 		{"alphaOmega", "alphaOmega", "alpha omega", true},
 		{"alpha xyzzy omega", "alphaElseOmega", "alpha omega", false},
-		// The query tokenizer keeps only xyzzy here. Unicode source tokens
-		// must not turn non-indexed query words into matchable ones.
-		{"βήτα xyzzy γάμμα", "βήταΓάμμα", "βήτα γάμμα", false},
+		// Greek words are query terms like ASCII ones, so the Greek rows
+		// behave as the alpha/omega rows above.
+		{"βήτα xyzzy γάμμα", "βήταΓάμμα", "βήτα γάμμα", true},
+		{"βήτα xyzzy γάμμα", "βήταΓάμμα", "βήτα xyzzy γάμμα", false},
 		{"authentication xyzzy omega", "authOmega", "authentication auth omega", false},
 	} {
 		t.Run(tc.query+"_"+tc.name+"_"+tc.last, func(t *testing.T) {

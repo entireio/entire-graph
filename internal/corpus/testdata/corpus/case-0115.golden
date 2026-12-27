@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=12 relations=29 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=13 relations=34 partial_failures=0 completeness=ok
 languages Java=semantic Python=semantic TypeScript=semantic
 file "a/Config.java" Java
 file "a/User.java" Java
@@ -14,6 +14,7 @@ symbol Java:a/Config.java:method:Config.self 5-5 "int self()" qualified "Config.
 symbol Java:a/User.java:class:User 2-5 "public class User"
 symbol Java:a/User.java:method:User.run 3-3 "int run()" qualified "User.run" in Java:a/User.java:class:User
 symbol Java:a/User.java:method:User.inst 4-4 "String inst(Config c)" qualified "User.inst" in Java:a/User.java:class:User
+symbol Python:cfg.py:variable:MAX_RETRIES 1-1 "MAX_RETRIES"
 symbol TypeScript:cfg.ts:variable:MAX_RETRIES 1-1 "MAX_RETRIES = 3"
 symbol TypeScript:cfg.ts:class:Conf 2-2 "class Conf"
 symbol TypeScript:cfg.ts:field:Conf.name 2-2 "name" qualified "Conf.name" in TypeScript:cfg.ts:class:Conf
@@ -32,6 +33,7 @@ DEFINES file:a/Config.java -> Java:a/Config.java:method:Config.self exact 1 file
 DEFINES file:a/User.java -> Java:a/User.java:class:User exact 1 file/symbol
 DEFINES file:a/User.java -> Java:a/User.java:method:User.inst exact 1 file/symbol
 DEFINES file:a/User.java -> Java:a/User.java:method:User.run exact 1 file/symbol
+DEFINES file:cfg.py -> Python:cfg.py:variable:MAX_RETRIES exact 1 file/symbol
 DEFINES file:cfg.ts -> TypeScript:cfg.ts:class:Conf exact 1 file/symbol
 DEFINES file:cfg.ts -> TypeScript:cfg.ts:field:Conf.name exact 1 file/symbol
 DEFINES file:cfg.ts -> TypeScript:cfg.ts:variable:MAX_RETRIES exact 1 file/symbol
@@ -42,10 +44,14 @@ IMPORTS file:use.py -> file:cfg.py import_resolved 0.88 module/file
 IMPORTS file:use.ts -> file:cfg.ts import_resolved 0.95 module/file
 PARAM_TYPE Java:a/User.java:method:User.inst -> Java:a/Config.java:class:Config import_resolved 0.85 module/symbol
 PARAM_TYPE TypeScript:use.ts:function:run -> TypeScript:cfg.ts:class:Conf import_resolved 0.85 module/symbol
+READS_FIELD Java:a/Config.java:method:Config.self -> Java:a/Config.java:field:Config.MAX_RETRIES exact 0.85 file/symbol
 READS_FIELD Java:a/Config.java:method:Config.self -> Java:a/Config.java:field:Config.name type_inferred 0.9 file/symbol
 READS_FIELD Java:a/User.java:method:User.inst -> Java:a/Config.java:field:Config.name type_inferred 0.83 module/symbol
+READS_FIELD Java:a/User.java:method:User.run -> Java:a/Config.java:field:Config.MAX_RETRIES import_resolved 0.85 module/symbol
+READS_FIELD Python:use.py:function:run -> Python:cfg.py:variable:MAX_RETRIES import_resolved 0.85 module/symbol
 READS_FIELD TypeScript:use.ts:function:run -> TypeScript:cfg.ts:field:Conf.name type_inferred 0.83 module/symbol
+READS_FIELD TypeScript:use.ts:function:run -> TypeScript:cfg.ts:variable:MAX_RETRIES import_resolved 0.85 module/symbol
 USES_TYPE Java:a/User.java:method:User.inst -> Java:a/Config.java:class:Config import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:use.ts:function:run -> TypeScript:cfg.ts:class:Conf import_resolved 0.85 module/symbol
 WRITES_FIELD Java:a/User.java:method:User.inst -> Java:a/Config.java:field:Config.name type_inferred 0.83 module/symbol
-records sha256 d96287287a424fee2f004e33566957c786d4a51518de8f89e6a7ee7b1dbe30ee
+records sha256 76d8a97bf6d0c4d132ad9181ce691f5a9c76eb2506fa20de59cad973a0705809

@@ -23,12 +23,15 @@ import (
 //	     them are still printed, with the selector that narrows to one)
 //	4    incomplete: --strict was given and the graph has a structural
 //	     failure (the partial graph is still built, cached and reported)
+//	5    threshold exceeded: risk --fail-on or --max-dependents judged the
+//	     change above the gate (the whole report is still written)
 //	130  interrupted (128 + signal number for other signals)
 const (
 	ExitError      = 1
 	ExitNoMatch    = 2
 	ExitAmbiguous  = 3
 	ExitIncomplete = 4
+	ExitThreshold  = 5
 )
 
 // ResultError is returned AFTER a command has written its whole answer, to

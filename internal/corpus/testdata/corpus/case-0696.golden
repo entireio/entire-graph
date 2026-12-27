@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=4 relations=5 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=4 relations=7 partial_failures=0 completeness=ok
 languages Scala=semantic
 file "Alias.scala" Scala
 symbol Scala:Alias.scala:class:Payload 1-1 "class Payload"
@@ -10,4 +10,6 @@ DEFINES file:Alias.scala -> Scala:Alias.scala:class:Payload exact 1 file/symbol
 DEFINES file:Alias.scala -> Scala:Alias.scala:class:Token exact 1 file/symbol
 DEFINES file:Alias.scala -> Scala:Alias.scala:trait:Repo exact 1 file/symbol
 DEFINES file:Alias.scala -> Scala:Alias.scala:type:Alias exact 1 file/symbol
-records sha256 e879f73889729a5421a8b4147f24e9eec8d8afffcd5f0e2c077f3c6449f68566
+USES_TYPE Scala:Alias.scala:trait:Repo -> Scala:Alias.scala:class:Token exact 0.85 file/symbol
+USES_TYPE Scala:Alias.scala:type:Alias -> Scala:Alias.scala:class:Payload exact 0.85 file/symbol
+records sha256 9969747b46762a942ec9fe987c7d615332e7f107d19178b089a0586ad65ea902

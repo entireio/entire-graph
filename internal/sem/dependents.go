@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -379,6 +380,18 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 		return nil, nil, err
 	}
 	defer parser.abort()
+	// A .m candidate is read in the language a snapshot of head reads it.
+	var mVerdicts map[string]mVerdict
+	if parser.binary != "" && slices.ContainsFunc(files, isMPath) {
+		if v, err := treeMVerdicts(ctx, parser.binary, repo, head, options.admit); err == nil {
+			mVerdicts = v
+		} else if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		} else {
+			warnings = append(warnings, mLanguageFallbackWarning(err))
+			mVerdicts = mFallbackVerdicts(files)
+		}
+	}
 	scanCandidate := func(workerCtx context.Context, i int, path string) candidateScan {
 		var scan candidateScan
 		// Avoid starting more scan work after the pipeline canceled this worker
@@ -475,7 +488,7 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 		if out, stop := abandon(); stop {
 			return out
 		}
-		entities, _, status, err := parser.parse(workerCtx, path, content)
+		entities, _, status, err := parser.parseIn(workerCtx, path, content, mVerdicts)
 		if err != nil {
 			if out, stop := abandon(); stop {
 				return out

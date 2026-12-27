@@ -541,7 +541,7 @@ func readFileAtMost(name string, limit int) ([]byte, error) {
 // ListFiles is deliberately left alone: its other caller enumerates paths for
 // git log co-change, where a symlink costs nothing.
 func ListRegularFiles(ctx context.Context, repo, rev string) ([]string, error) {
-	files, _, err := ListTreeFiles(ctx, repo, rev)
+	files, _, err := ListTreeFiles(ctx, repo, rev, nil)
 	return files, err
 }
 
@@ -557,8 +557,9 @@ type TreeLink struct {
 
 // ListTreeFiles lists the regular files of rev, as ListRegularFiles does, and
 // separately the symlinks and submodules it leaves out, so a caller can report
-// or resolve them instead of dropping them without a trace.
-func ListTreeFiles(ctx context.Context, repo, rev string) ([]string, []TreeLink, error) {
+// or resolve them instead of dropping them without a trace. If empty is
+// non-nil it also records regular files known to be empty from the listing.
+func ListTreeFiles(ctx context.Context, repo, rev string, empty map[string]bool) ([]string, []TreeLink, error) {
 	if err := validateTreeish(rev); err != nil {
 		return nil, nil, err
 	}
@@ -594,6 +595,16 @@ func ListTreeFiles(ctx context.Context, repo, rev string) ([]string, []TreeLink,
 			continue
 		}
 		files = append(files, path)
+		if empty != nil {
+			// The SHA-1 and SHA-256 IDs of Git's "blob 0\x00". Asking
+			// ls-tree for sizes would require consulting each object.
+			_, object, _ := strings.Cut(rest, " ")
+			switch object {
+			case "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+				"473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813":
+				empty[path] = true
+			}
+		}
 	}
 	return files, links, nil
 }
@@ -3118,8 +3129,9 @@ const (
 	gitCommandWaitDelay             = time.Second
 )
 
-// newGitCmdWithCallerLocale builds the two git-grep subprocesses whose
-// case-folding must retain the caller's locale. Like every other production Git
+// newGitCmdWithCallerLocale builds the git-grep subprocesses whose
+// case-folding must retain the caller's locale, and the attribute check
+// (AttributeBinaryPaths) that must read attributes as those greps do. Like every other production Git
 // subprocess in this package, it disables replace refs: exact tree/object IDs
 // are the immutable snapshot boundary, regardless of later refs/replace edits.
 // It also disables lazy fetching. Production entrypoints admit a partial

@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=4 relations=8 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=7 relations=13 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "lib/go.mod" Go Module
@@ -7,15 +7,23 @@ file "main.go" Go
 external external:import:github.com/pkg/errors import "github.com/pkg/errors"
 external external:symbol:github.com/pkg/errors.New symbol "github.com/pkg/errors.New"
 symbol Go Module:go.mod:module:example.com/demo 1-1 "module example.com/demo"
+symbol Go Module:go.mod:dependency:github.com/pkg/errors 5-5 "require: github.com/pkg/errors v0.9.1"
+symbol Go Module:go.mod:dependency:golang.org/x/sync 8-8 "require: golang.org/x/sync v0.5.0 (indirect)"
+symbol Go Module:go.mod:dependency:example.com/lib 9-9 "require: example.com/lib v1.2.3"
 symbol Go Module:lib/go.mod:module:example.com/lib 1-1 "module example.com/lib"
 symbol Go:lib/lib.go:function:Do 3-3 "func Do()"
 symbol Go:main.go:function:main 8-8 "func main()"
 CALLS Go:main.go:function:main -> external:symbol:github.com/pkg/errors.New import_external 0.78 external/external
 CALLS Go:main.go:function:main -> Go:lib/lib.go:function:Do import_resolved 0.84 module/symbol
+DEFINES file:go.mod -> Go Module:go.mod:dependency:example.com/lib exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:dependency:github.com/pkg/errors exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:dependency:golang.org/x/sync exact 1 file/symbol
 DEFINES file:go.mod -> Go Module:go.mod:module:example.com/demo exact 1 file/symbol
 DEFINES file:lib/go.mod -> Go Module:lib/go.mod:module:example.com/lib exact 1 file/symbol
 DEFINES file:lib/lib.go -> Go:lib/lib.go:function:Do exact 1 file/symbol
 DEFINES file:main.go -> Go:main.go:function:main exact 1 file/symbol
 IMPORTS file:main.go -> external:import:github.com/pkg/errors name_only 0.8 external/external
+IMPORTS file:main.go -> Go Module:go.mod:dependency:example.com/lib import_resolved 0.85 module/symbol
+IMPORTS file:main.go -> Go Module:go.mod:dependency:github.com/pkg/errors import_resolved 0.85 module/symbol
 IMPORTS file:main.go -> file:lib/lib.go import_resolved 0.93 module/file
-records sha256 b5713bd07c4f3a41388701253458a4013fce333630e7cc1e8203db7b330a9ddf
+records sha256 9b8ba214d2c04dae569cd7c119b5fc3629b7f0274d22f51b5b4f345f134a5bb6

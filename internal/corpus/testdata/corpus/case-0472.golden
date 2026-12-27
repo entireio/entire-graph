@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=12 relations=23 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=13 relations=25 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only TypeScript=semantic
 file "other/src/lib.rs" Rust
 file "src-tauri/Cargo.toml" TOML
@@ -12,6 +12,7 @@ external external:config:toml/name config "toml/name"
 external external:config:toml/package config "toml/package"
 external external:config:toml/version config "toml/version"
 symbol Rust:other/src/lib.rs:function:boot 1-1 "pub fn boot() -> u32"
+symbol TOML:src-tauri/Cargo.toml:dependency:engine 5-5 "dependencies: engine path engine"
 symbol TOML:src-tauri/Cargo.toml:section:package 1-1 "section package"
 symbol TOML:src-tauri/Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:src-tauri/Cargo.toml:setting:version 3-3 "setting version"
@@ -33,6 +34,7 @@ CONFIGURES TOML:src-tauri/engine/Cargo.toml:section:package -> external:config:t
 CONFIGURES TOML:src-tauri/engine/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
 CONFIGURES TOML:src-tauri/engine/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
 DEFINES file:other/src/lib.rs -> Rust:other/src/lib.rs:function:boot exact 1 file/symbol
+DEFINES file:src-tauri/Cargo.toml -> TOML:src-tauri/Cargo.toml:dependency:engine exact 1 file/symbol
 DEFINES file:src-tauri/Cargo.toml -> TOML:src-tauri/Cargo.toml:section:dependencies exact 1 file/symbol
 DEFINES file:src-tauri/Cargo.toml -> TOML:src-tauri/Cargo.toml:section:package exact 1 file/symbol
 DEFINES file:src-tauri/Cargo.toml -> TOML:src-tauri/Cargo.toml:setting:engine exact 1 file/symbol
@@ -44,6 +46,7 @@ DEFINES file:src-tauri/engine/Cargo.toml -> TOML:src-tauri/engine/Cargo.toml:set
 DEFINES file:src-tauri/engine/src/lib.rs -> Rust:src-tauri/engine/src/lib.rs:function:boot exact 1 file/symbol
 DEFINES file:src-tauri/src/main.rs -> Rust:src-tauri/src/main.rs:function:main exact 1 file/symbol
 DEFINES file:web/a.ts -> TypeScript:web/a.ts:variable:a exact 1 file/symbol
+IMPORTS file:src-tauri/src/main.rs -> TOML:src-tauri/Cargo.toml:dependency:engine import_resolved 0.85 module/symbol
 IMPORTS file:src-tauri/src/main.rs -> file:src-tauri/engine/src/lib.rs import_resolved 0.88 module/file
 SIMILAR_TO Rust:other/src/lib.rs:function:boot -> Rust:src-tauri/engine/src/lib.rs:function:boot pattern 1 workspace/symbol
-records sha256 7b512b767ed6edbd0f5e27e1adf580ad904250e798f4c1491ec482fde8af9428
+records sha256 d93c9e63ac07f68b38ae26f93df3d68da6c44543c5d1b06fde186a417f2b8201

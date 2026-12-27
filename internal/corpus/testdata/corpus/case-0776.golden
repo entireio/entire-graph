@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=11 relations=24 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=11 relations=26 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "alpha/s.go" Go
 file "beta/s.go" Go
@@ -37,5 +37,7 @@ READS_FIELD Go:alpha/s.go:method:Service.Run -> Go:alpha/s.go:field:Service.repo
 READS_FIELD Go:beta/s.go:method:Service.Run -> Go:beta/s.go:field:Service.repo type_inferred 0.9 file/symbol
 SIMILAR_TO Go:alpha/s.go:method:Service.Run -> Go:beta/s.go:method:Service.Run pattern 1 workspace/symbol
 USES_TYPE Go:alpha/s.go:method:Service.Run -> Go:alpha/s.go:type:Service exact 0.85 file/symbol
+USES_TYPE Go:alpha/s.go:type:Service -> Go:alpha/s.go:type:Repository exact 0.85 file/symbol
 USES_TYPE Go:beta/s.go:method:Service.Run -> Go:beta/s.go:type:Service exact 0.85 file/symbol
-records sha256 51922fc5c94cb546c1cb9eab07d5b8ed0d3fa4996e58ce4b0fb885bc1de6f218
+USES_TYPE Go:beta/s.go:type:Service -> Go:beta/s.go:type:Repository exact 0.85 file/symbol
+records sha256 bedbe79c0fbe704563326266b55a67eb0efbd2c0e3c225b59215f7dd5e7ff4b0

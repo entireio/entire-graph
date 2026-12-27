@@ -291,6 +291,26 @@ func (entry cacheEntry) writeDigest(temporaryPrefix string, value any) (cacheDig
 
 // writeValue hashes only explicit verified persists; interactive cache writes need no digest.
 func (entry cacheEntry) writeValue(temporaryPrefix string, value any, withDigest bool) (cacheDigest, error) {
+	return entry.writeEncoded(temporaryPrefix, withDigest, func(w io.Writer) error {
+		level := gzip.DefaultCompression
+		if temporaryPrefix == "snapshot" {
+			level = gzip.BestSpeed
+		}
+		writer, err := gzip.NewWriterLevel(w, level)
+		if err != nil {
+			return err
+		}
+		if err := encodePersistedCacheValue(writer, value); err != nil {
+			_ = writer.Close()
+			return err
+		}
+		return writer.Close()
+	})
+}
+
+// writeEncoded shares confined, atomic publication between JSON snapshots
+// and the private, length-prefixed index pack.
+func (entry cacheEntry) writeEncoded(temporaryPrefix string, withDigest bool, encode func(io.Writer) error) (cacheDigest, error) {
 	directory, err := openCacheEntryDirectory(entry)
 	if err != nil {
 		return cacheDigest{}, err
@@ -322,13 +342,7 @@ func (entry cacheEntry) writeValue(temporaryPrefix string, value any, withDigest
 		destination = io.MultiWriter(temporary, digestHash)
 	}
 	buffered := bufio.NewWriterSize(destination, 1<<16)
-	writer := gzip.NewWriter(buffered)
-	if err := encodePersistedCacheValue(writer, value); err != nil {
-		_ = writer.Close()
-		_ = temporary.Close()
-		return cacheDigest{}, err
-	}
-	if err := writer.Close(); err != nil {
+	if err := encode(buffered); err != nil {
 		_ = temporary.Close()
 		return cacheDigest{}, err
 	}

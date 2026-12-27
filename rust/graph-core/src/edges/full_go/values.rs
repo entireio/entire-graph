@@ -24,14 +24,20 @@ impl<'a> Index<'a> {
             }
         }))
     }
-    pub(in crate::edges) fn values(&self, f: &File, src: &str, emit: &mut dyn FnMut(Relation)) {
+    pub(in crate::edges) fn values(
+        &self,
+        f: &File,
+        src: &str,
+        emit: &mut dyn FnMut(Relation),
+        sites: Option<&scip::Sites<'_>>,
+    ) {
         let owners: HashMap<_, _> = f
             .symbols
             .iter()
             .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
             .map(|s| (s.source_start_byte, &s.id))
             .collect();
-        let resolve = |site: &crate::syntax::go_values::Site| {
+        let mut resolve = |site: &crate::syntax::go_values::Site, end: Option<usize>| {
             let (from, to) = if let Some(receiver) = &site.receiver {
                 let Some(&id) = owners.get(&receiver.offset) else {
                     return;
@@ -94,7 +100,7 @@ impl<'a> Index<'a> {
                 ),
             };
             let same = f.path == to.file_path;
-            emit(Relation {
+            let edge = Relation {
                 record_type: "relation",
                 from_id: from.clone(),
                 to_id: to.id.clone(),
@@ -116,15 +122,26 @@ impl<'a> Index<'a> {
                 )],
                 provenance: "EXTRACTED".into(),
                 ..Default::default()
-            })
+            };
+            if let Some((sites, end)) = sites.zip(end) {
+                // The AST node ends at the member or initializer name,
+                // including when a comment separates the selector.
+                if site.text.ends_with(&to.name) {
+                    sites.token(&edge, &to.name, end - to.name.len());
+                } else {
+                    sites.omit(&edge, 1);
+                }
+            }
+            emit(edge);
         };
-        if let Some(facts) = &f.facts {
-            let sites =
+        // Cached facts own the text and line numbers, not byte offsets.
+        // Only the opt-in export needs a fresh walk to measure the node.
+        if let Some(facts) = f.facts.as_ref().filter(|_| sites.is_none()) {
+            let values =
                 crate::model::file_facts(&facts.values, || crate::syntax::go_values::collect(src));
-            sites.iter().for_each(resolve);
+            values.iter().for_each(|site| resolve(site, None));
         } else {
-            let mut resolve = resolve;
-            let _ = crate::syntax::go_values::scan(src, |site| resolve(&site));
+            let _ = crate::syntax::go_values::scan(src, |site, end| resolve(&site, Some(end)));
         }
     }
 }

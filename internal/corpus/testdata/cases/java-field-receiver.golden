@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=11 relations=33 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=11 relations=34 partial_failures=0 completeness=ok
 languages Java=semantic
 file "src/main/java/com/x/JBar.java" Java
 file "src/main/java/com/x/JFooService.java" Java
@@ -43,7 +43,8 @@ DEFINES file:src/main/java/com/x/JFooService.java -> Java:src/main/java/com/x/JF
 PARAM_TYPE Java:src/main/java/com/x/JBar.java:method:JBar.JBar -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.85 module/symbol
 PARAM_TYPE Java:src/main/java/com/x/JBar.java:method:JBar.viaParam -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.85 module/symbol
 READS_FIELD Java:src/main/java/com/x/JBar.java:method:JBar.viaThis -> Java:src/main/java/com/x/JBar.java:field:JBar.fooService type_inferred 0.9 file/symbol
+USES_TYPE Java:src/main/java/com/x/JBar.java:class:JBar -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.85 module/symbol
 USES_TYPE Java:src/main/java/com/x/JBar.java:method:JBar.JBar -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.85 module/symbol
 USES_TYPE Java:src/main/java/com/x/JBar.java:method:JBar.viaParam -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.85 module/symbol
 WRITES_FIELD Java:src/main/java/com/x/JBar.java:method:JBar.JBar -> Java:src/main/java/com/x/JBar.java:field:JBar.fooService type_inferred 0.9 file/symbol
-records sha256 bfeb08204b3bc796d7ee7997000e4edc9355238d10a75c3f98c3c8e519fb61ce
+records sha256 fbad07fcee8c0edde40adfecaaddeea4112c9b35315be2c8960ade78a98f2375

@@ -1,0 +1,120 @@
+fixture-archive v1
+file "multi/Multi.kt" 1932
+package multi
+object Fallback { fun icon() = 1 }
+class Other { fun icon() = 2 }
+class Third { fun icon() = 3 }
+fun top(): Other = Other()
+fun param(Fallback: Other) = Fallback.icon()
+fun local(): Int {
+    val Fallback = Other()
+    return Fallback.icon()
+}
+fun destructured(pair: Any): Int {
+    val (Fallback: Third, b) = pair
+    return Fallback.icon()
+}
+fun untyped(pair: Any): Int {
+    val (Fallback, b) = pair
+    return Fallback.icon()
+}
+fun lambda(xs: List<Other>) {
+    xs.forEach { Fallback: Other ->
+        Fallback.icon()
+    }
+}
+fun caught() {
+    try {
+    } catch (Fallback: Third) {
+        Fallback.icon()
+    }
+}
+fun loop(xs: List<Other>) {
+    for (Fallback: Other in xs) {
+        Fallback.icon()
+    }
+}
+fun subject() {
+    when (val Fallback = Third()) {
+        else -> Fallback.icon()
+    }
+}
+class P(val Fallback: Other) {
+    fun p() = Fallback.icon()
+}
+class Q {
+    val Fallback: Third = Third()
+    fun q() = Fallback.icon()
+}
+class Inner<Fallback : Other> {
+    inner class In {
+        fun s(Fallback: Fallback) = Fallback.icon()
+    }
+}
+class Outer<Fallback : Other> {
+    class Nested {
+        fun n(Fallback: Fallback) = Fallback.icon()
+    }
+}
+fun <Fallback : Third> generic(Fallback: Fallback) = Fallback.icon()
+fun localFactory(): Int {
+    fun top(): Third {
+        return Third()
+    }
+    val Fallback = top()
+    return Fallback.icon()
+}
+fun nestedFactory(flag: Boolean): Int {
+    if (flag) {
+        fun top(): Third {
+            return Third()
+        }
+        val Fallback = top()
+        return Fallback.icon()
+    }
+    return 0
+}
+fun untypedFactory(): Int {
+    fun top() = Third()
+    val Fallback = top()
+    return Fallback.icon()
+}
+fun laterFactory(): Int {
+    val Fallback = top()
+    fun top(): Third {
+        return Third()
+    }
+    return Fallback.icon()
+}
+fun topFactory(): Int {
+    val Fallback = top()
+    return Fallback.icon()
+}
+fun control() = Fallback.icon()
+
+file "one/OneLine.kt" 1684
+package one
+object Fallback { fun icon() = 1 }
+class Other { fun icon() = 2 }
+class Third { fun icon() = 3 }
+fun top(): Other = Other()
+fun param(Fallback: Other) = Fallback.icon()
+fun local(): Int { val Fallback = Other(); return Fallback.icon() }
+fun destructured(pair: Any): Int { val (Fallback: Third, b) = pair; return Fallback.icon() }
+fun untyped(pair: Any): Int { val (Fallback, b) = pair; return Fallback.icon() }
+fun lambda(xs: List<Other>) { xs.forEach { Fallback: Other -> Fallback.icon() } }
+fun caught() { try { } catch (Fallback: Third) { Fallback.icon() } }
+fun loop(xs: List<Other>) { for (Fallback: Other in xs) { Fallback.icon() } }
+fun subject() { when (val Fallback = Third()) { else -> Fallback.icon() } }
+class P(val Fallback: Other) { fun p() = Fallback.icon() }
+class Q { val Fallback: Third = Third(); fun q() = Fallback.icon() }
+class Inner<Fallback : Other> { inner class In { fun s(Fallback: Fallback) = Fallback.icon() } }
+class Outer<Fallback : Other> { class Nested { fun n(Fallback: Fallback) = Fallback.icon() } }
+fun <Fallback : Third> generic(Fallback: Fallback) = Fallback.icon()
+fun localFactory(): Int { fun top(): Third { return Third() }; val Fallback = top(); return Fallback.icon() }
+fun nestedFactory(flag: Boolean): Int { if (flag) { fun top(): Third { return Third() }; val Fallback = top(); return Fallback.icon() }; return 0 }
+fun untypedFactory(): Int { fun top() = Third(); val Fallback = top(); return Fallback.icon() }
+fun laterFactory(): Int { val Fallback = top(); fun top(): Third { return Third() }; return Fallback.icon() }
+fun topFactory(): Int { val Fallback = top(); return Fallback.icon() }
+fun control() = Fallback.icon()
+

@@ -1,0 +1,137 @@
+fixture-archive v1
+file "Factories.kt" 3713
+package ui
+import lib.makeLibOther
+object Fallback { fun icon() = 2 }
+class Other { fun icon() = 3 }
+class Third { fun icon() = 4 }
+fun makeOther(): Other = Other()
+fun makeThird(): Third = Third()
+fun noType() = Other()
+fun pick(x: Int): Other = Other()
+fun pick(x: String): Third = Third()
+fun <T> same(x: T): T = x
+fun maybe(): Other? = null
+object Factory { fun create(): Other = Other() }
+fun twoLocals(a: Boolean): Int {
+    if (a) {
+        val Fallback = makeOther()
+        return Fallback.icon()
+    } else {
+        val Fallback = makeThird()
+        return Fallback.icon()
+    }
+}
+fun nestedRedeclared(): Int {
+    val Fallback = makeOther()
+    run {
+        val Fallback = makeThird()
+        Fallback.icon()
+    }
+    return Fallback.icon()
+}
+fun overloaded() { val Fallback = pick(1); Fallback.icon() }
+fun genericLocal() { val Fallback = same(Other()); Fallback.icon() }
+fun untyped() { val Fallback = noType(); Fallback.icon() }
+fun nullable() { val Fallback = maybe(); Fallback?.icon() }
+fun qualifiedFactory() { val Fallback = Factory.create(); Fallback.icon() }
+fun chained() { val Fallback = makeOther().let { it }; Fallback.icon() }
+fun control() = Fallback.icon()
+class Props {
+    val Fallback = Factory.create()
+    fun prop() = Fallback.icon()
+}
+class PropsUntyped {
+    val Fallback = noType()
+    fun untyped() = Fallback.icon()
+}
+class PropsOverloaded {
+    val Fallback = pick(1)
+    fun over() = Fallback.icon()
+}
+class PropsGeneric {
+    val Fallback = same(Other())
+    fun gen() = Fallback.icon()
+}
+class Defaults(val Fallback: Other = makeOther()) {
+    fun def() = Fallback.icon()
+}
+class DefaultsThird(val Fallback: Third = Third()) {
+    fun def() = Fallback.icon()
+}
+open class BaseMaker { fun make(): Other = Other() }
+class Inherits : BaseMaker() {
+    fun inherited(): Int {
+        val Fallback = make()
+        return Fallback.icon()
+    }
+}
+class Cycle {
+    val A = B.f()
+    val B = A.g()
+    val Fallback = A.g()
+    fun cycle() = Fallback.icon()
+}
+class Wrapper { val b = Factory }
+fun dottedValue(a: Wrapper) { val Fallback = a.b.create(); Fallback.icon() }
+object OtherFactory { fun create(): Third = Third() }
+fun twoReceivers(flag: Boolean): Int {
+    if (flag) {
+        val f = Factory
+        val Fallback = f.create()
+        return Fallback.icon()
+    } else {
+        val f = OtherFactory
+        val Fallback = f.create()
+        return Fallback.icon()
+    }
+}
+fun makeFallback(): Fallback = Fallback
+fun <Fallback> genericCaller() {
+    val Fallback = makeFallback()
+    Fallback.icon()
+}
+class HoldsFactory {
+    val Fallback = makeFallback()
+    fun <Fallback> held() = Fallback.icon()
+}
+class DefaultFallback(val Fallback: Fallback = makeFallback()) {
+    fun <Fallback> defaulted() = Fallback.icon()
+}
+class Shelf<Fallback> { fun take(): Fallback = error("empty") }
+class BoundShelf<Fallback : Other> { fun take(): Fallback = error("empty") }
+fun fromShelf(s: Shelf<Other>) { val Fallback = s.take(); Fallback.icon() }
+fun fromBoundShelf(s: BoundShelf<Other>) { val Fallback = s.take(); Fallback.icon() }
+fun crossFile(): Int {
+    val Fallback = lib.makeLibOther()
+    return Fallback.icon()
+}
+fun crossImported(): Int {
+    val Fallback = makeLibOther()
+    return Fallback.icon()
+}
+class InvokesParameter(makeOther: () -> Fallback) {
+    val Fallback = makeOther()
+    fun invoked() = Fallback.icon()
+}
+fun invokesLocal(makeOther: () -> Third): Int {
+    val Fallback = makeOther()
+    return Fallback.icon()
+}
+fun laterLocal(): Int {
+    val Fallback = makeOther()
+    val r = Fallback.icon()
+    val makeOther = 0
+    return r + makeOther
+}
+fun innermost(x: Third): Int {
+    val x = Other()
+    val Fallback = x
+    return Fallback.icon()
+}
+
+file "lib/Lib.kt" 80
+package lib
+class Other { fun icon() = 30 }
+fun makeLibOther(): Other = Other()
+

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=19 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=20 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 external external:import:System.Collections.Generic import "System.Collections.Generic"
@@ -31,4 +31,5 @@ DEFINES file:A.cs -> C#:A.cs:method:U.A exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:U.B exact 1 file/symbol
 DEFINES file:A.cs -> C#:A.cs:method:U.Ctl exact 1 file/symbol
 IMPORTS file:A.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
-records sha256 3a24d31c268372b32366f20bb92e6c29feac90eaf00cb7f2039febea289f4208
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:Agent import_resolved 0.85 module/symbol
+records sha256 0f4e81856eecd54d3012e223068342667430edd8a42fea89ca993dd810fd0638

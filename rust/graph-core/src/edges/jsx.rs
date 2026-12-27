@@ -183,6 +183,7 @@ impl Renders {
         sites: &[Render],
         global: &ByName<'_>,
         modules: &modules::Modules<'_>,
+        positions: Option<&scip::Sites<'_>>,
     ) -> Self {
         let mut result = Self::default();
         // Only module-bound tags are stable across lexical scopes. Resolve
@@ -230,7 +231,7 @@ impl Renders {
                         Component::Local { .. } => ("file", "exact"),
                         Component::Import { .. } => ("module", "import_resolved"),
                     };
-                    result.edges.push(resolved_call(
+                    let mut r = resolved_call(
                         from,
                         to,
                         0.95,
@@ -241,9 +242,31 @@ impl Renders {
                         },
                         scope,
                         resolution,
-                    ));
+                    );
+                    // A component rendering itself is recursion, marked so.
+                    mark_recursive(&mut r, from);
+                    result.edges.push(r);
                     result.edges.len() - 1
                 });
+            if let Some(positions) = positions {
+                let member = site.tag.rsplit('.').next().unwrap();
+                let at = site.pos + 1 + site.tag.len() - member.len();
+                if file.template_tags.is_empty() {
+                    // JSX positions identify the opening '<'. A normalized
+                    // member spelling may differ from the original source.
+                    if file
+                        .content
+                        .get(site.pos + 1..site.pos + 1 + site.tag.len())
+                        == Some(site.tag.as_bytes())
+                    {
+                        positions.token(&result.edges[*idx], member, at);
+                    } else {
+                        positions.omit(&result.edges[*idx], 1);
+                    }
+                } else {
+                    positions.markup(&result.edges[*idx], member, at);
+                }
+            }
             if modules.full() {
                 append_evidence(
                     &mut result.edges[*idx],

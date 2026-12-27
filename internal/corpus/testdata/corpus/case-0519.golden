@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=7 relations=19 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=7 relations=21 partial_failures=0 completeness=ok
 languages C#=semantic
 file "A.cs" C#
 symbol C#:A.cs:class:Widget 1-1 "public class Widget"
@@ -23,8 +23,10 @@ PARAM_TYPE C#:A.cs:method:Holder.Par -> C#:A.cs:class:Box exact 0.85 file/symbol
 PARAM_TYPE C#:A.cs:method:Holder.Par -> C#:A.cs:class:Widget exact 0.85 file/symbol
 RETURNS_TYPE C#:A.cs:method:Holder.Ret -> C#:A.cs:class:Box exact 0.85 file/symbol
 RETURNS_TYPE C#:A.cs:method:Holder.Ret -> C#:A.cs:class:Widget exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:Holder -> C#:A.cs:class:Box exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:Holder -> C#:A.cs:class:Widget exact 0.85 file/symbol
 USES_TYPE C#:A.cs:method:Holder.Par -> C#:A.cs:class:Box exact 0.85 file/symbol
 USES_TYPE C#:A.cs:method:Holder.Par -> C#:A.cs:class:Widget exact 0.85 file/symbol
 USES_TYPE C#:A.cs:method:Holder.Ret -> C#:A.cs:class:Box exact 0.85 file/symbol
 USES_TYPE C#:A.cs:method:Holder.Ret -> C#:A.cs:class:Widget exact 0.85 file/symbol
-records sha256 ff4eae9a8406c52fd326e0ef5352c89ac0548e715363ee51b812e98d526e6a00
+records sha256 a6bebb283ce745351725c96bc0d13ed377fa90fa42525f5c645c6d32380f9c88

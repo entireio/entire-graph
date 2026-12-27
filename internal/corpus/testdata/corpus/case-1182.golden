@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=9 relations=15 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=9 relations=16 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "g.ts" TypeScript
 file "item.ts" TypeScript
@@ -26,4 +26,5 @@ DEFINES file:g.ts -> TypeScript:g.ts:method:Holder.get exact 1 file/symbol
 DEFINES file:item.ts -> TypeScript:item.ts:class:Item exact 1 file/symbol
 DEFINES file:item.ts -> TypeScript:item.ts:class:Real exact 1 file/symbol
 IMPORTS file:g.ts -> file:item.ts import_resolved 0.95 module/file
-records sha256 0e957ffd12a63e3d17d552e1f9e59ff612d169d1d3dce5712dc4ec459a6eb10f
+USES_TYPE TypeScript:g.ts:interface:Box -> TypeScript:item.ts:class:Real import_resolved 0.85 module/symbol
+records sha256 e8e1e9bf6c092bdfa2159c120c46529ce939e49adbb1e60574adda59dd864d99

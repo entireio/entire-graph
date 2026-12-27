@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=14 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=17 partial_failures=0 completeness=ok
 languages JavaScript=semantic
 file "ns.js" JavaScript
 file "use.js" JavaScript
@@ -24,4 +24,7 @@ DEFINES file:ns.js -> JavaScript:ns.js:method:MN.helper exact 1 file/symbol
 DEFINES file:ns.js -> JavaScript:ns.js:variable:MN exact 1 file/symbol
 DEFINES file:use.js -> JavaScript:use.js:function:caller exact 1 file/symbol
 IMPORTS file:use.js -> file:ns.js import_resolved 0.95 module/file
-records sha256 733a6feb66c75fd6299432ccefadbbe15a8764df3741f1a41391f2f8780a86d9
+READS_FIELD JavaScript:ns.js:method:MN.helper -> JavaScript:ns.js:variable:MN exact 0.85 file/symbol
+READS_FIELD JavaScript:use.js:function:caller -> JavaScript:ns.js:variable:MN import_resolved 0.85 module/symbol
+READS_FIELD file:ns.js -> JavaScript:ns.js:variable:MN exact 0.85 file/symbol
+records sha256 cf48a8bfe0aab30f3e8a9a0c7bebb6e43536e2f7b8420d604328ff99a9d02573

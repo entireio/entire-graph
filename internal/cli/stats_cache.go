@@ -37,7 +37,11 @@ import (
 // span-attributed to a sibling result is a shared read ("s"), not skipped. v3 "n" over-credits.
 // v5: a successful locate call carries its named paths ("p") and resolved root ("o") for the
 // gross estimate. A v4 memo has neither and would price every cached result at 0.
-const statsCacheSchema = "v5"
+// v6: native Codex calls, delivery order, incomplete and unsplit batch output.
+// v7: preserve orphan deliveries, snapshot conflicts and wrapper notifications.
+// v8: retain cumulative Codex usage so partial replays cannot overlap.
+// v9: distinguish Cursor sessions and classify their tool calls and results.
+const statsCacheSchema = "v9"
 
 // Small scopes skip memo overhead only when both their file count and total size are small.
 const statsCacheMinTranscripts = 8

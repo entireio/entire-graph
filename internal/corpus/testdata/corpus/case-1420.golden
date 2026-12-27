@@ -1,47 +1,62 @@
-stats files=4 parsed=4 symbols=12 relations=28 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=16 relations=39 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "src/Color.php" PHP
 file "src/Decorator.php" PHP
 file "src/Painter.php" PHP
 file "src/Widget.php" PHP
-symbol PHP:src/Color.php:enum:Color 4-9 "enum Color: string"
-symbol PHP:src/Color.php:field:Color.RED 5-5 "RED" qualified "Color.RED" in PHP:src/Color.php:enum:Color
-symbol PHP:src/Color.php:field:Color.BLUE 6-6 "BLUE" qualified "Color.BLUE" in PHP:src/Color.php:enum:Color
-symbol PHP:src/Color.php:method:Color.warm 8-8 "public static function warm(): array" qualified "Color.warm" in PHP:src/Color.php:enum:Color
-symbol PHP:src/Decorator.php:class:Decorator 6-8 "class Decorator"
-symbol PHP:src/Decorator.php:method:Decorator.decorate 7-7 "public function decorate(): string" qualified "Decorator.decorate" in PHP:src/Decorator.php:class:Decorator
-symbol PHP:src/Painter.php:class:Painter 6-14 "class Painter"
-symbol PHP:src/Painter.php:method:Painter.paint 9-11 "public function paint(Color $c): string" qualified "Painter.paint" in PHP:src/Painter.php:class:Painter
-symbol PHP:src/Painter.php:method:Painter.isColor 12-12 "public function isColor($x): bool" qualified "Painter.isColor" in PHP:src/Painter.php:class:Painter
-symbol PHP:src/Painter.php:method:Painter.make 13-13 "public function make(): Widget" qualified "Painter.make" in PHP:src/Painter.php:class:Painter
-symbol PHP:src/Widget.php:class:Widget 4-6 "class Widget"
-symbol PHP:src/Widget.php:method:Widget.size 5-5 "public function size(): int" qualified "Widget.size" in PHP:src/Widget.php:class:Widget
-CALLS PHP:src/Painter.php:method:Painter.paint -> PHP:src/Color.php:method:Color.warm type_inferred 0.82 module/symbol
-CONSTRUCTS PHP:src/Painter.php:method:Painter.make -> PHP:src/Widget.php:class:Widget import_resolved 0.86 module/symbol
-CONTAINS PHP:src/Color.php:enum:Color -> PHP:src/Color.php:field:Color.BLUE exact 1 file/symbol
-CONTAINS PHP:src/Color.php:enum:Color -> PHP:src/Color.php:field:Color.RED exact 1 file/symbol
-CONTAINS PHP:src/Color.php:enum:Color -> PHP:src/Color.php:method:Color.warm exact 1 file/symbol
-CONTAINS PHP:src/Decorator.php:class:Decorator -> PHP:src/Decorator.php:method:Decorator.decorate exact 1 file/symbol
-CONTAINS PHP:src/Painter.php:class:Painter -> PHP:src/Painter.php:method:Painter.isColor exact 1 file/symbol
-CONTAINS PHP:src/Painter.php:class:Painter -> PHP:src/Painter.php:method:Painter.make exact 1 file/symbol
-CONTAINS PHP:src/Painter.php:class:Painter -> PHP:src/Painter.php:method:Painter.paint exact 1 file/symbol
-CONTAINS PHP:src/Widget.php:class:Widget -> PHP:src/Widget.php:method:Widget.size exact 1 file/symbol
-DEFINES file:src/Color.php -> PHP:src/Color.php:enum:Color exact 1 file/symbol
-DEFINES file:src/Color.php -> PHP:src/Color.php:field:Color.BLUE exact 1 file/symbol
-DEFINES file:src/Color.php -> PHP:src/Color.php:field:Color.RED exact 1 file/symbol
-DEFINES file:src/Color.php -> PHP:src/Color.php:method:Color.warm exact 1 file/symbol
-DEFINES file:src/Decorator.php -> PHP:src/Decorator.php:class:Decorator exact 1 file/symbol
-DEFINES file:src/Decorator.php -> PHP:src/Decorator.php:method:Decorator.decorate exact 1 file/symbol
-DEFINES file:src/Painter.php -> PHP:src/Painter.php:class:Painter exact 1 file/symbol
-DEFINES file:src/Painter.php -> PHP:src/Painter.php:method:Painter.isColor exact 1 file/symbol
-DEFINES file:src/Painter.php -> PHP:src/Painter.php:method:Painter.make exact 1 file/symbol
-DEFINES file:src/Painter.php -> PHP:src/Painter.php:method:Painter.paint exact 1 file/symbol
-DEFINES file:src/Widget.php -> PHP:src/Widget.php:class:Widget exact 1 file/symbol
-DEFINES file:src/Widget.php -> PHP:src/Widget.php:method:Widget.size exact 1 file/symbol
+symbol PHP:src/Color.php:namespace:App 2-9 "namespace App"
+symbol PHP:src/Color.php:enum:App.Color 4-9 "enum Color: string" qualified "App.Color" in PHP:src/Color.php:namespace:App
+symbol PHP:src/Color.php:field:App.Color.RED 5-5 "RED" qualified "App.Color.RED" in PHP:src/Color.php:enum:App.Color
+symbol PHP:src/Color.php:field:App.Color.BLUE 6-6 "BLUE" qualified "App.Color.BLUE" in PHP:src/Color.php:enum:App.Color
+symbol PHP:src/Color.php:method:App.Color.warm 8-8 "public static function warm(): array" qualified "App.Color.warm" in PHP:src/Color.php:enum:App.Color
+symbol PHP:src/Decorator.php:namespace:App 2-8 "namespace App"
+symbol PHP:src/Decorator.php:class:App.Decorator 6-8 "class Decorator" qualified "App.Decorator" in PHP:src/Decorator.php:namespace:App
+symbol PHP:src/Decorator.php:method:App.Decorator.decorate 7-7 "public function decorate(): string" qualified "App.Decorator.decorate" in PHP:src/Decorator.php:class:App.Decorator
+symbol PHP:src/Painter.php:namespace:App 2-14 "namespace App"
+symbol PHP:src/Painter.php:class:App.Painter 6-14 "class Painter" qualified "App.Painter" in PHP:src/Painter.php:namespace:App
+symbol PHP:src/Painter.php:method:App.Painter.paint 9-11 "public function paint(Color $c): string" qualified "App.Painter.paint" in PHP:src/Painter.php:class:App.Painter
+symbol PHP:src/Painter.php:method:App.Painter.isColor 12-12 "public function isColor($x): bool" qualified "App.Painter.isColor" in PHP:src/Painter.php:class:App.Painter
+symbol PHP:src/Painter.php:method:App.Painter.make 13-13 "public function make(): Widget" qualified "App.Painter.make" in PHP:src/Painter.php:class:App.Painter
+symbol PHP:src/Widget.php:namespace:App 2-6 "namespace App"
+symbol PHP:src/Widget.php:class:App.Widget 4-6 "class Widget" qualified "App.Widget" in PHP:src/Widget.php:namespace:App
+symbol PHP:src/Widget.php:method:App.Widget.size 5-5 "public function size(): int" qualified "App.Widget.size" in PHP:src/Widget.php:class:App.Widget
+CALLS PHP:src/Painter.php:method:App.Painter.paint -> PHP:src/Color.php:method:App.Color.warm type_inferred 0.82 module/symbol
+CONSTRUCTS PHP:src/Painter.php:method:App.Painter.make -> PHP:src/Widget.php:class:App.Widget import_resolved 0.86 module/symbol
+CONTAINS PHP:src/Color.php:enum:App.Color -> PHP:src/Color.php:field:App.Color.BLUE exact 1 file/symbol
+CONTAINS PHP:src/Color.php:enum:App.Color -> PHP:src/Color.php:field:App.Color.RED exact 1 file/symbol
+CONTAINS PHP:src/Color.php:enum:App.Color -> PHP:src/Color.php:method:App.Color.warm exact 1 file/symbol
+CONTAINS PHP:src/Color.php:namespace:App -> PHP:src/Color.php:enum:App.Color exact 1 file/symbol
+CONTAINS PHP:src/Decorator.php:class:App.Decorator -> PHP:src/Decorator.php:method:App.Decorator.decorate exact 1 file/symbol
+CONTAINS PHP:src/Decorator.php:namespace:App -> PHP:src/Decorator.php:class:App.Decorator exact 1 file/symbol
+CONTAINS PHP:src/Painter.php:class:App.Painter -> PHP:src/Painter.php:method:App.Painter.isColor exact 1 file/symbol
+CONTAINS PHP:src/Painter.php:class:App.Painter -> PHP:src/Painter.php:method:App.Painter.make exact 1 file/symbol
+CONTAINS PHP:src/Painter.php:class:App.Painter -> PHP:src/Painter.php:method:App.Painter.paint exact 1 file/symbol
+CONTAINS PHP:src/Painter.php:namespace:App -> PHP:src/Painter.php:class:App.Painter exact 1 file/symbol
+CONTAINS PHP:src/Widget.php:class:App.Widget -> PHP:src/Widget.php:method:App.Widget.size exact 1 file/symbol
+CONTAINS PHP:src/Widget.php:namespace:App -> PHP:src/Widget.php:class:App.Widget exact 1 file/symbol
+DEFINES file:src/Color.php -> PHP:src/Color.php:enum:App.Color exact 1 file/symbol
+DEFINES file:src/Color.php -> PHP:src/Color.php:field:App.Color.BLUE exact 1 file/symbol
+DEFINES file:src/Color.php -> PHP:src/Color.php:field:App.Color.RED exact 1 file/symbol
+DEFINES file:src/Color.php -> PHP:src/Color.php:method:App.Color.warm exact 1 file/symbol
+DEFINES file:src/Color.php -> PHP:src/Color.php:namespace:App exact 1 file/symbol
+DEFINES file:src/Decorator.php -> PHP:src/Decorator.php:class:App.Decorator exact 1 file/symbol
+DEFINES file:src/Decorator.php -> PHP:src/Decorator.php:method:App.Decorator.decorate exact 1 file/symbol
+DEFINES file:src/Decorator.php -> PHP:src/Decorator.php:namespace:App exact 1 file/symbol
+DEFINES file:src/Painter.php -> PHP:src/Painter.php:class:App.Painter exact 1 file/symbol
+DEFINES file:src/Painter.php -> PHP:src/Painter.php:method:App.Painter.isColor exact 1 file/symbol
+DEFINES file:src/Painter.php -> PHP:src/Painter.php:method:App.Painter.make exact 1 file/symbol
+DEFINES file:src/Painter.php -> PHP:src/Painter.php:method:App.Painter.paint exact 1 file/symbol
+DEFINES file:src/Painter.php -> PHP:src/Painter.php:namespace:App exact 1 file/symbol
+DEFINES file:src/Widget.php -> PHP:src/Widget.php:class:App.Widget exact 1 file/symbol
+DEFINES file:src/Widget.php -> PHP:src/Widget.php:method:App.Widget.size exact 1 file/symbol
+DEFINES file:src/Widget.php -> PHP:src/Widget.php:namespace:App exact 1 file/symbol
 IMPORTS file:src/Decorator.php -> file:src/Color.php import_resolved 0.87 module/file
 IMPORTS file:src/Painter.php -> file:src/Color.php import_resolved 0.87 module/file
-PARAM_TYPE PHP:src/Painter.php:method:Painter.paint -> PHP:src/Color.php:enum:Color import_resolved 0.85 module/symbol
-RETURNS_TYPE PHP:src/Painter.php:method:Painter.make -> PHP:src/Widget.php:class:Widget import_resolved 0.85 module/symbol
-USES_TYPE PHP:src/Painter.php:method:Painter.make -> PHP:src/Widget.php:class:Widget import_resolved 0.85 module/symbol
-USES_TYPE PHP:src/Painter.php:method:Painter.paint -> PHP:src/Color.php:enum:Color import_resolved 0.85 module/symbol
-records sha256 0f6fd53344ecc8d2ccfe69bd9177b47c0cf23891d23d0511a0f6fa3da824ce56
+PARAM_TYPE PHP:src/Painter.php:method:App.Painter.paint -> PHP:src/Color.php:enum:App.Color import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:src/Painter.php:method:App.Painter.make -> PHP:src/Widget.php:class:App.Widget import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Decorator.php:method:App.Decorator.decorate -> PHP:src/Color.php:enum:App.Color import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Painter.php:class:App.Painter -> PHP:src/Color.php:enum:App.Color import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Painter.php:method:App.Painter.isColor -> PHP:src/Color.php:enum:App.Color import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Painter.php:method:App.Painter.make -> PHP:src/Widget.php:class:App.Widget import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Painter.php:method:App.Painter.paint -> PHP:src/Color.php:enum:App.Color import_resolved 0.85 module/symbol
+records sha256 380300ce6c1cde28aa7316788314620763a09d05af02b6a9073d7d1cf28b8319

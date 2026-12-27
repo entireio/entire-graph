@@ -23,6 +23,7 @@ const (
 	SkipUnrecognizedExtension = "unrecognized_extension"
 	SkipSize                  = "size"
 	SkipMinified              = "minified"
+	SkipTemplate              = "template"
 )
 
 // SkippedPath is one path left out of the graph and why.
@@ -186,6 +187,12 @@ const (
 // in the tree and are not searched. At most maxSkippedMentions paths are
 // returned; total counts every file that matched.
 func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure, name string) ([]SkippedPath, int, error) {
+	return SkippedNameMentionsIn(ctx, repo, opts, failures, name, "")
+}
+
+// SkippedNameMentionsIn restricts the eligible paths before counting and
+// capping the hints so an out-of-scope mention cannot displace a local one.
+func SkippedNameMentionsIn(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure, name string, dir DirectoryScope) ([]SkippedPath, int, error) {
 	word := mentionWord(name)
 	if word == "" {
 		return nil, 0, nil
@@ -204,7 +211,7 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 	byPath := make(map[string]SkippedPath)
 	var files []string
 	add := func(s SkippedPath) {
-		if _, seen := byPath[s.Path]; seen || s.Path == "" {
+		if _, seen := byPath[s.Path]; seen || s.Path == "" || !dir.Contains(s.Path) {
 			return
 		}
 		byPath[s.Path] = s
@@ -212,7 +219,7 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 	}
 	for _, s := range newSkipReport(skipped, 0).Paths {
 		switch s.Reason {
-		case SkipBuiltinDirectoryRule, SkipUnrecognizedExtension, SkipSize, SkipMinified:
+		case SkipBuiltinDirectoryRule, SkipUnrecognizedExtension, SkipSize, SkipMinified, SkipTemplate:
 			add(s)
 		}
 	}
@@ -360,6 +367,8 @@ func committedSkips(ctx context.Context, repo string, opts ProviderSnapshotOptio
 			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipSize, Detail: failure.Detail})
 		case "E_MINIFIED":
 			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipMinified, Detail: failure.Detail})
+		case "E_TEMPLATE":
+			skipped = append(skipped, SkippedPath{Path: failure.FilePath, Reason: SkipTemplate, Detail: failure.Detail})
 		}
 	}
 	return skipped, sc, nil
@@ -380,6 +389,9 @@ func sharedScriptIndexed(sc sourceContext, path, language string) bool {
 // shebangRouted reports whether the provider would route path by its #! line,
 // as readProviderFile does for a file its name does not classify.
 func shebangRouted(sc sourceContext, path string) bool {
+	if sc.emptyFiles[path] {
+		return false
+	}
 	if prefix, ok := sc.readPrefix(path, shebangSniffLimit); ok {
 		_, routed := languageForShebang(decodeSourcePrefix(prefix))
 		return routed

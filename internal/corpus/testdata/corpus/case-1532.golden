@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=15 relations=45 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=15 relations=46 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "comp.ts" TypeScript
 file "svc.ts" TypeScript
@@ -59,7 +59,8 @@ SIMILAR_TO TypeScript:svc.ts:method:Svc.destroy -> TypeScript:svc.ts:method:Svc.
 SIMILAR_TO TypeScript:svc.ts:method:Svc.keep -> TypeScript:svc.ts:method:Svc.login pattern 1 workspace/symbol
 SIMILAR_TO TypeScript:svc.ts:method:Svc.keep -> TypeScript:svc.ts:method:Svc.over pattern 1 workspace/symbol
 SIMILAR_TO TypeScript:svc.ts:method:Svc.login -> TypeScript:svc.ts:method:Svc.over pattern 1 workspace/symbol
+USES_TYPE TypeScript:comp.ts:class:Ctrl -> TypeScript:svc.ts:class:Svc import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:comp.ts:method:Comp.constructor -> TypeScript:svc.ts:class:Svc import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:comp.ts:method:Ctrl.constructor -> TypeScript:svc.ts:class:Svc import_resolved 0.85 module/symbol
 WRITES_FIELD TypeScript:comp.ts:method:Ctrl.constructor -> TypeScript:comp.ts:field:Ctrl.f type_inferred 0.9 file/symbol
-records sha256 792537bf95f2a974eac0594d500dd2beba0ef6dab74c361c4a26ea04727299b8
+records sha256 fda9f80d3d6986fc4a1f73190acc293297751ab03c21aa3717ded0f8ca24e713

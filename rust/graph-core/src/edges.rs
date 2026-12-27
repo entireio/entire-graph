@@ -24,22 +24,26 @@ mod flows;
 mod fsharp;
 pub(crate) mod full_c;
 mod full_calls;
-mod full_go;
+pub(crate) mod full_go;
 mod haskell;
 mod julia;
 mod markdown;
+mod members;
 mod ocaml;
 mod powershell;
 pub(crate) mod rust_tests;
 pub(crate) mod services;
 pub(crate) mod signature;
 mod solidity;
+mod specialists;
 mod sql_tables;
 mod swift_exposure;
 mod templates;
+pub(crate) mod test_calls;
 mod type_imports;
 mod verilog;
 mod vue;
+mod zig_paths;
 
 pub(crate) fn resolved_call(
     from: &Symbol,
@@ -64,6 +68,7 @@ pub(crate) fn resolved_call(
     }
 }
 mod imports;
+mod java_header;
 mod js_calls;
 mod jsx;
 
@@ -79,10 +84,14 @@ fn append_evidence(edge: &mut Relation, item: Evidence) {
 }
 mod js_maps;
 mod modules;
+pub(crate) use modules::clean as clean_path;
+pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
+mod references;
 pub(crate) mod routes;
 mod ruby;
+pub(crate) mod scip;
 mod shell;
 
 fn directory(path: &str) -> &str {
@@ -156,10 +165,22 @@ fn scans(language: &str) -> bool {
             | "Zsh"
     )
 }
+// The text every relation scan of a file reads. A Luau or ArkTS file the
+// base grammar rejects is read through its dialect projection, computed
+// once per file, so the calls inside Luau interpolations are scanned and
+// `import lazy` reads as an import.
+//
 // PHP symbol and namespace spans use raw byte offsets. In legacy files
 // a replacement character can expand a single byte, shifting every later
 // block. Mask only malformed bytes and preserve the rest of the source.
 fn edge_source(file: &File) -> std::borrow::Cow<'_, str> {
+    let projected = file.relation_text.get_or_init(|| {
+        crate::syntax::dialect::relation_text(&file.language, &file.path, &file.content)
+            .map(|text| String::from_utf8_lossy(&text).into_owned())
+    });
+    if let Some(text) = projected {
+        return text.as_str().into();
+    }
     if file.language != "PHP" {
         return String::from_utf8_lossy(&file.content);
     }
@@ -172,6 +193,21 @@ fn edge_source(file: &File) -> std::borrow::Cow<'_, str> {
         text.extend(chunk.invalid().iter().map(|_| ' '));
     }
     text.into()
+}
+
+// The tree-read code of a file's top level (`receiver_code::read`) with the
+// declarations and the sites other passes consumed blanked as in `top`.
+fn top_level_receiver_code(f: &File, top: &str) -> Option<String> {
+    let mut code = crate::syntax::receiver_code::read(&f.path, &f.language, &f.content)?;
+    if code.len() != top.len() {
+        return None;
+    }
+    for (c, t) in code.iter_mut().zip(top.bytes()) {
+        if t == b' ' && !c.is_ascii_whitespace() {
+            *c = b' ';
+        }
+    }
+    String::from_utf8(code).ok()
 }
 
 fn is_type(s: &Symbol) -> bool {
@@ -198,9 +234,21 @@ pub fn resolve_masked(
     masks: &HashMap<String, Vec<(usize, usize)>>,
     handled: &HashSet<String>,
 ) -> Vec<Diagnostic> {
+    resolve_masked_with_sites(inv, emit, masks, handled, None)
+}
+
+pub(crate) fn resolve_masked_with_sites(
+    inv: &Inventory,
+    emit: &mut dyn FnMut(Relation),
+    masks: &HashMap<String, Vec<(usize, usize)>>,
+    handled: &HashSet<String>,
+    site_sink: Option<&scip::Sink<'_>>,
+) -> Vec<Diagnostic> {
+    crate::gradle::resolve(inv, emit);
     crate::legacy::resolve(inv, emit);
     crate::dotnet::resolve(inv, emit);
     crate::fallback::scripts::resolve(inv, emit);
+    crate::matlab::resolve(inv, emit);
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
     if inv.full {
@@ -208,17 +256,17 @@ pub fn resolve_masked(
     }
     let modules = modules::Modules::new(inv);
     let type_imports = &modules.type_imports;
-    let mut initializers = modules.python_initializers();
+    let mut initializers = modules.python_initializers(site_sink.is_some());
     let templates = templates::Index::new(inv);
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
-    let go = inv.full.then(|| {
+    let go = inv.files.iter().any(|f| f.language == "Go").then(|| {
         let mut go = full_go::Index::new(inv);
-        go.index_dispatch(inv, masks, emit);
+        go.index_dispatch(inv, masks, emit, site_sink);
         go
     });
-    let c = inv.full.then(|| full_c::Index::new(inv));
+    let c = inv.full.then(|| full_c::Index::new(inv, &type_imports.cpp));
     let mut failures = modules.js_maps.failures.clone();
     if inv.full {
         let tables = sql_tables::Tables::new(inv);
@@ -242,7 +290,7 @@ pub fn resolve_masked(
         let mut stores = vue.store_imports(f, bindings);
         let mut tests = (inv.full
             && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
-            && specs::spec_path(&f.path))
+            && specs::test_path(&f.path))
         .then(|| {
             specs::Specs::new(bindings.iter().map(|(local, b)| {
                 (
@@ -258,10 +306,15 @@ pub fn resolve_masked(
         }
         let aliases = inv.full
             && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
-            && source.contains("this")
-            && (re!(r"\bconst\s+[\w$]+\s*(?::\s*[\w$]+\s*)?=\s*this\s*(?:[;,}/\n]|$)")
-                .is_match(source)
-                || source.contains("class") && source.contains("function"));
+            && (source.contains("class") && (source.contains("this") || source.contains("static"))
+                || re!(r"\bconst\s+[\w$]+\s*(?::\s*[\w$]+\s*)?=\s*this\s*(?:[;,}/\n]|$)")
+                    .is_match(source));
+        // Components are resolved against byte-preserving script masks,
+        // including separate views for module and instance code in Svelte.
+        let mut validation = (site_sink.is_some()
+            && matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro")
+            && !f.content.trim_ascii().is_empty())
+        .then(Box::<crate::syntax::call_sites::Validation>::default);
         let scan = if !skip_scope
             && (namespace
                 || aliases
@@ -270,7 +323,7 @@ pub fn resolve_masked(
                 || tests.is_some())
         {
             let track = (!stores.factories.is_empty()).then_some(&mut stores);
-            Scan::new(
+            Scan::new_with_validation(
                 f,
                 ScopeRequest {
                     collisions: &collisions,
@@ -288,11 +341,15 @@ pub fn resolve_masked(
                 track,
                 tests.as_mut(),
                 script,
+                validation.as_deref_mut(),
             )
         } else {
+            if let Some(facts) = validation.as_deref_mut() {
+                Scan::validate_component(f, inv.scope_timeout.as_ref(), failures, facts);
+            }
             None
         };
-        (stores, tests, scan)
+        (stores, tests, scan, validation)
     };
     let mut js_scans = js_calls::Scans::new();
     // Reopened namespaces, JSX and Vue need a workspace-wide index.
@@ -333,7 +390,7 @@ pub fn resolve_masked(
         let mut imports = Vec::new();
         let source = edge_source(f);
         let bindings = imports::scan(f, &source, &modules, &mut |r| imports.push(r));
-        let (stores, tests, scan) = prepare(
+        let (stores, tests, scan, validation) = prepare(
             f,
             &source,
             true,
@@ -351,16 +408,32 @@ pub fn resolve_masked(
             }
             js_scans.insert(f.path.as_str(), scan);
         }
-        prepared.insert(f.path.as_str(), (bindings, stores, tests, imports));
+        prepared.insert(
+            f.path.as_str(),
+            (bindings, stores, tests, imports, validation),
+        );
     }
 
+    // Files whose module facts could not be parsed, reported in path order.
+    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    // Each JavaScript or TypeScript file's module facts, among them where
+    // it declares global names, parsed once for the hierarchy and calls.
+    let js_scripts = std::cell::RefCell::new(HashMap::new());
     let mut extra = inv.full.then(|| {
-        full_calls::Index::new(inv, &vue, &modules, &mut failures, |path| {
-            prepared
-                .get(path)
-                .map(|p| &p.0)
-                .or_else(|| deferred.get(path).map(|p| &p.0))
-        })
+        full_calls::Index::new(
+            inv,
+            &vue,
+            &modules,
+            &mut failures,
+            &scope_failures,
+            &js_scripts,
+            |path| {
+                prepared
+                    .get(path)
+                    .map(|p| &p.0)
+                    .or_else(|| deferred.get(path).map(|p| &p.0))
+            },
+        )
     });
     let apex = apex::Index::new(inv);
     let powershell = powershell::Index::new(inv);
@@ -389,6 +462,7 @@ pub fn resolve_masked(
         .filter(|s| s.kind == "module")
         .map(|s| (s.file_path.as_str(), s.name.as_str()))
         .collect();
+    let ocaml_files = ocaml::files(&inv.files);
     let global = index(
         inv.files
             .iter()
@@ -407,12 +481,15 @@ pub fn resolve_masked(
         .filter(|s| s.kind == "function" || is_type(s) || inv.full && s.kind == "macro")
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-    // Where each JavaScript or TypeScript file declares global names.
-    let js_scripts = std::cell::RefCell::new(HashMap::new());
-    // Files whose module facts could not be parsed, reported in path order.
-    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
+    // The C# files' lexical scopes, parsed once per snapshot.
+    let csharp_trees = full_calls::CsharpTrees::new(inv);
+    // Each Rust file's chained calls and return types, parsed once per
+    // snapshot.
+    let rust_facts = std::cell::RefCell::new(HashMap::new());
+    // The names the repository's `macro_rules!` macros declare.
+    let rust_macros = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -422,13 +499,21 @@ pub fn resolve_masked(
             .chain(split.then_some(false))
             .map(move |module| (i, file, module))
     });
+    let mut module_sites = None;
+    let mut script_imports = imports::ImportSpecs::default();
     let mut module_bindings: Option<imports::Bindings<'_>> = None;
     let mut template_imports = Vec::new();
     for (index_file, original, module) in files {
         if index_file > 0 && (original.svelte_module.is_none() || module) {
             pending.flush(index_file - 1, emit);
         }
-        if original.skip || matches!(original.language.as_str(), "Verilog" | "SystemVerilog") {
+        // These languages bind only through their own resolvers.
+        if original.skip
+            || matches!(
+                original.language.as_str(),
+                "Verilog" | "SystemVerilog" | "MATLAB"
+            )
+        {
             continue;
         }
         if original.language == "Pascal" {
@@ -443,6 +528,18 @@ pub fn resolve_masked(
             powershell.resolve(original, emit);
             continue;
         }
+        // Replay before the ordinary observers, in the same file slot.
+        // The pending-flow flush above must also run for an empty replay.
+        let mut file_rows = crate::incremental::rows(original, 0);
+        if crate::incremental::replay(original, &mut file_rows, &mut |mut r| {
+            if r.flow_file != 0 {
+                pending.reposition(index_file, &mut r);
+            }
+            emit(r)
+        }) {
+            continue;
+        }
+        let emit = &mut |r| crate::incremental::capture(&mut file_rows, emit, r);
         let scope = original
             .svelte_module
             .as_ref()
@@ -471,60 +568,105 @@ pub fn resolve_masked(
             templates.resolve(f, &source, inv.full, emit);
             continue;
         }
-        let (bindings, mut stores, tests) = if let Some((bindings, stores, tests, imports)) =
-            prepared.remove(f.path.as_str())
-        {
-            imports.into_iter().for_each(&mut *emit);
-            (bindings, stores, tests)
-        } else {
-            let mut bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str()) {
-                imports::emit_specs(f, &modules, specs, emit);
-                bindings
+        let (bindings, mut stores, tests, validation) =
+            if let Some((bindings, stores, tests, imports, validation)) =
+                prepared.remove(f.path.as_str())
+            {
+                imports.into_iter().for_each(&mut *emit);
+                (bindings, stores, tests, validation)
             } else {
-                imports::scan(f, &source, &modules, emit)
-            };
-            if let Some(outer) = module_bindings.take() {
-                for (local, binding) in outer {
-                    bindings.entry(local).or_insert(binding);
-                }
-            }
-            if scope.is_some() {
-                js_scans.remove(original.path.as_str());
-            }
-            let (stores, tests, scan) = prepare(
-                f,
-                &source,
-                scope.is_some(),
-                false,
-                &mut failures,
-                timed_out.contains(f.path.as_str()),
-                scope.as_ref().map(|_| {
-                    if module {
-                        template_imports.clear();
-                        ComponentScript::SvelteModule(&mut template_imports)
-                    } else {
-                        ComponentScript::SvelteInstance(&template_imports, &inherited)
+                let mut bindings = if let Some((bindings, specs)) = deferred.remove(f.path.as_str())
+                {
+                    imports::emit_specs(f, &modules, specs, emit);
+                    bindings
+                } else if scope.is_some() {
+                    // Bind the two scripts separately, but classify each
+                    // file import once. An eager site can be in either one.
+                    let (bindings, specs) = imports::declarations(f, &source, &modules, true);
+                    script_imports.extend(specs);
+                    if !module {
+                        imports::emit_specs(f, &modules, std::mem::take(&mut script_imports), emit);
                     }
-                }),
-                &bindings,
-            );
-            if let Some(scan) = scan {
-                js_scans.insert(original.path.as_str(), scan);
-            }
-            (bindings, stores, tests)
+                    bindings
+                } else {
+                    imports::scan(f, &source, &modules, emit)
+                };
+                if let Some(outer) = module_bindings.take() {
+                    for (local, binding) in outer {
+                        bindings.entry(local).or_insert(binding);
+                    }
+                }
+                if scope.is_some() {
+                    js_scans.remove(original.path.as_str());
+                }
+                let (stores, tests, scan, validation) = prepare(
+                    f,
+                    &source,
+                    scope.is_some(),
+                    false,
+                    &mut failures,
+                    timed_out.contains(f.path.as_str()),
+                    scope.as_ref().map(|_| {
+                        if module {
+                            template_imports.clear();
+                            ComponentScript::SvelteModule(&mut template_imports)
+                        } else {
+                            ComponentScript::SvelteInstance(&template_imports, &inherited)
+                        }
+                    }),
+                    &bindings,
+                );
+                if let Some(scan) = scan {
+                    js_scans.insert(original.path.as_str(), scan);
+                }
+                (bindings, stores, tests, validation)
+            };
+        let lines = std::cell::OnceCell::new();
+        let offsets = || {
+            lines.get_or_init(|| {
+                std::iter::once(0)
+                    .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+                    .collect::<Vec<usize>>()
+            })
         };
-        let direct = modules.module_calls(f, &global, &source, emit);
+        // SCIP columns use the decoded UTF-8 text. The original on-disk
+        // byte count can differ for UTF-16 or Windows-1252 sources.
+        // Reject lossy or length-changing source views.
+        let sink = site_sink.filter(|_| {
+            (scans(&f.language) || matches!(f.language.as_str(), "C" | "C++"))
+                && std::str::from_utf8(&f.content).is_ok()
+                && f.content.len() == source.len()
+        });
+        let positions = sink.map(|_| {
+            let mut sites = scip::Sites::new(f, &source, offsets());
+            if let Some(facts) = validation.as_deref() {
+                sites.component_validation(facts);
+            }
+            if let Some(batch) = module_sites.take() {
+                sites.resume(batch);
+            }
+            sites
+        });
+        let sites = positions.as_ref();
+        let direct = modules.module_calls(f, &global, &source, emit, sites);
         let store = vue.bindings(f);
         if f.language == "F#" {
-            fsharp.scan(f, &source, index_file, &mut pending, emit);
+            fsharp.scan(f, &source, index_file, &mut pending, emit, sites);
+            if let Some((sites, sink)) = positions.zip(sink) {
+                sites.flush(sink);
+            }
             continue;
         }
         let c = c
             .as_ref()
-            .filter(|_| matches!(f.language.as_str(), "C" | "C++"));
+            .filter(|_| matches!(f.language.as_str(), "C" | "C++"))
+            .zip(extra.as_ref())
+            .map(|(index, calls)| index.resolver(calls));
         let go = go.as_ref().filter(|_| f.language == "Go");
+        let mut literals = go.map_or_else(Default::default, |go| go.composites(f, sites, inv.full));
+        let go = go.filter(|_| inv.full);
         if let Some(index) = go {
-            index.values(f, &source, emit);
+            index.values(f, &source, emit, sites);
         }
         if !scans(&f.language) && !inv.full {
             continue;
@@ -534,6 +676,7 @@ pub fn resolve_masked(
             .symbols
             .iter()
             .map(|s| (s.container_id.as_str(), s.name.as_str()))
+            .chain(dart::local_declarers(f))
             .collect();
         if !stores.factories.is_empty() || tests.is_some() {
             vue.store_uses(f, &mut stores, emit);
@@ -551,13 +694,21 @@ pub fn resolve_masked(
         }
         let mut vue_renders = vue::templates::Renders::default();
         if f.language == "Vue" {
-            vue_renders = vue.templates(inv, &modules, f, &bindings, &stores, &vue_scripts, emit);
+            vue_renders = vue.templates(
+                inv,
+                &modules,
+                f,
+                &bindings,
+                &stores,
+                &vue_scripts,
+                emit,
+                sites,
+            );
         }
-        let offsets = std::iter::once(0)
-            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
-            .collect::<Vec<usize>>();
+        let offsets = offsets();
         let calls = Calls {
-            line_starts: &offsets,
+            sites,
+            line_starts: offsets,
             type_imports,
             modules: &modules,
             stores: &stores,
@@ -574,6 +725,16 @@ pub fn resolve_masked(
             python_imports: &python_imports,
             source: f,
             lexical: Default::default(),
+            csharp_trees: &csharp_trees,
+            csharp_bases: Default::default(),
+            csharp_verbatim: Default::default(),
+            objc: Default::default(),
+            zig_sites: Default::default(),
+            alias_gate: Default::default(),
+            rust_facts: &rust_facts,
+            rust_macros: &rust_macros,
+            dart_locals: Default::default(),
+            py_values: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -590,23 +751,29 @@ pub fn resolve_masked(
                         .any(|s| s[0].end_line >= s[1].relation_start())))
             .then(|| {
                 initializers.remove(&index_file).unwrap_or_else(|| {
-                    crate::syntax::python_scopes::Scopes::new(&source, &f.symbols)
+                    crate::syntax::python_scopes::Scopes::new_with_sites(
+                        &source,
+                        &f.symbols,
+                        sites.is_some(),
+                    )
                 })
             }),
         };
         let mut renders = js_scans
             .get(f.path.as_str())
-            .map(|scan| jsx::Renders::new(f, &scan.renders, &global, &modules))
+            .map(|scan| jsx::Renders::new(f, &scan.renders, &global, &modules, sites))
             .unwrap_or_default();
         // All call producers, including the full-profile receiver pass,
         // must see pending render sites before the stream drops duplicates.
         let downstream = &mut *emit;
         let emit = &mut |mut relation| {
             renders.merge(&mut relation);
+            literals.merge(&mut relation);
             downstream(relation)
         };
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
-        let opens = (f.language == "OCaml").then(|| ocaml::opened(&source));
+        let ocaml_scope = (f.language == "OCaml")
+            .then(|| ocaml::scope(&f.path, &source, &f.symbols, &ocaml_files));
         let mut top = direct.as_bytes().to_vec();
         let route_source = masks.get(&f.path).map(|ranges| {
             let mut masked = top.clone();
@@ -637,30 +804,41 @@ pub fn resolve_masked(
         // member's declaration is not read as a call from the other.
         let shared = shared_lines(&f.symbols);
         for (index, from) in f.symbols.iter().enumerate() {
+            // A namespace owns declarations, but it is not executable. Keep
+            // top-level expressions visible to the file and its scoped passes.
+            if from.kind == "namespace" && matches!(f.language.as_str(), "PHP" | "C++") {
+                continue;
+            }
             if component.is_some()
                 && matches!(from.kind.as_str(), "document" | "component" | "element")
             {
                 continue;
             }
-            // Preserve package initializer calls and registration evidence
-            // on the file, including multi-name Go declarations.
-            if f.language == "Go" && from.kind == "variable" {
+            // Keep initializer calls on the file for Go registrations and
+            // Python's module-scoped import bindings.
+            if matches!(f.language.as_str(), "Go" | "Python") && from.kind == "variable" {
                 continue;
             }
             let range = if (js(&f.language)
                 || matches!(
                     f.language.as_str(),
                     "Julia"
+                        | "OCaml"
                         | "Dart"
                         | "C#"
                         | "C"
+                        | "C++"
                         | "Clojure"
                         | "ClojureScript"
                         | "Kotlin"
+                        | "Scala"
                         | "PHP"
                         | "SQL"
                 )
-                || shared.contains(&index))
+                || shared.contains(&index)
+                // A block symbol can share its lines with file-level code.
+                || matches!(f.language.as_str(), "Ruby" | "Zig")
+                    && matches!(from.kind.as_str(), "task" | "test"))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
@@ -702,13 +880,64 @@ pub fn resolve_masked(
                 .as_deref()
                 .and_then(|s| s.get(range.clone()))
                 .unwrap_or(block);
-            let call_block = owner.as_deref().unwrap_or(executable);
+            // A named block's own calls: the body of a block nested in it (a
+            // task a task registers) runs only when that block runs, and a
+            // function or class declared in a class static block runs only
+            // when called. Its header stays with the enclosing block.
+            let static_block = js(&f.language) && from.kind == "block";
+            let nested: Vec<_> = if static_block
+                || matches!(f.language.as_str(), "Ruby" | "Zig")
+                    && matches!(from.kind.as_str(), "task" | "test")
+            {
+                f.symbols
+                    .iter()
+                    .filter(|s| {
+                        (static_block || matches!(s.kind.as_str(), "task" | "test"))
+                            && s.id != from.id
+                            && range.start <= s.source_start_byte
+                            && s.source_end_byte <= range.end
+                    })
+                    .map(|s| s.source_start_byte - range.start..s.source_end_byte - range.start)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let own = |text: &str| -> Option<String> {
+                if nested.is_empty() {
+                    return None;
+                }
+                let mut bytes = text.as_bytes().to_vec();
+                for r in &nested {
+                    for c in bytes.get_mut(r.clone()).into_iter().flatten() {
+                        if *c != b'\n' {
+                            *c = b' ';
+                        }
+                    }
+                }
+                String::from_utf8(bytes).ok()
+            };
+            let own_executable = own(executable);
+            let call_block = owner
+                .as_deref()
+                .or(own_executable.as_deref())
+                .unwrap_or(executable);
+            let java = extra
+                .as_ref()
+                .filter(|_| f.language == "Java")
+                .and_then(|idx| calls.java_receivers(idx, from, call_block, range.start, emit));
+            let call_block = java.as_deref().unwrap_or(call_block);
             if f.language == "Erlang" {
-                erlang::scan(from, block, &global, &erlang_modules, emit);
+                specialists::scan(f, range.clone(), sites, emit, |emit| {
+                    erlang::scan(from, block, &global, &erlang_modules, emit)
+                });
             } else if let Some(imports) = &haskell_imports {
-                imports.scan(from, block, &global, emit);
-            } else if let Some(opens) = &opens {
-                ocaml::scan(from, block, &global, opens, inv.full, emit);
+                specialists::scan(f, range.clone(), sites, emit, |emit| {
+                    imports.scan(from, block, &global, emit)
+                });
+            } else if let Some(scope) = &ocaml_scope {
+                specialists::scan(f, range.clone(), sites, emit, |emit| {
+                    ocaml::scan(from, executable, &global, scope, inv.full, emit)
+                });
             } else if f.language == "Python" && from.kind == "class" {
                 if let Some(body) = calls.py.as_ref().and_then(|s| s.class_bodies.get(&from.id)) {
                     calls.scan_profile(extra.as_ref(), Some(from), body, range.start, emit);
@@ -716,14 +945,26 @@ pub fn resolve_masked(
             } else if !is_type(from) {
                 if let Some(go) = go {
                     // Interface method specs and calls of locals are excluded.
-                    go.scan(f, Some(from), executable, range.start, emit);
+                    go.scan(f, Some(from), executable, range.start, emit, sites);
                 } else if let Some(c) = c {
-                    c.scan(f, Some(from), call_block, &calls.children, emit);
+                    c.scan(
+                        f,
+                        Some(from),
+                        call_block,
+                        &calls.children,
+                        emit,
+                        range.start,
+                        sites,
+                    );
                 } else if scans(&f.language) {
                     // Module resolution masks consumed callees. Other languages
                     // use their syntax exclusions and Python owner ranges.
+                    let own_direct = f
+                        .module_sites
+                        .as_ref()
+                        .and_then(|_| own(&direct[range.clone()]));
                     let direct_block = if f.module_sites.is_some() {
-                        &direct[range.clone()]
+                        own_direct.as_deref().unwrap_or(&direct[range.clone()])
                     } else {
                         call_block
                     };
@@ -743,7 +984,7 @@ pub fn resolve_masked(
                             if let Some(go) = go {
                                 go.targets(from, name)
                             } else if let Some(c) = c {
-                                c.targets(from, name)
+                                c.targets(from, name, range.start, offsets)
                             } else {
                                 let sites =
                                     calls.scoped_use(Some(from), name).map(|s| s.at(offsets));
@@ -784,7 +1025,7 @@ pub fn resolve_masked(
                     from,
                     &constants,
                     handled,
-                    (&f.symbols, &offsets),
+                    (&f.symbols, offsets),
                     emit,
                 );
             }
@@ -801,13 +1042,13 @@ pub fn resolve_masked(
                     from,
                     block,
                     &source,
-                    &offsets,
+                    offsets,
                     &constants,
                     store.is_some(),
                     emit,
                 );
                 if let Some(go) = go {
-                    go.receivers(f, from, block, range.start, &bindings, emit);
+                    go.receivers(f, from, block, range.start, &bindings, emit, sites);
                 } else if f.language == "C++" || c.is_none() && scans(&f.language) {
                     // A scoped Elixir alias can also name an unrelated
                     // module. Do not re-resolve a consumed call by spelling.
@@ -816,6 +1057,9 @@ pub fn resolve_masked(
                     } else {
                         call_block
                     };
+                    if f.language == "Objective-C" {
+                        calls.objc_messages(extra, from, range.clone(), emit);
+                    }
                     let owners = vue.owners(from);
                     if owners.is_empty() {
                         if f.language == "Vue" {
@@ -839,26 +1083,58 @@ pub fn resolve_masked(
                 }
             }
         }
+        if let Some(scope) = &ocaml_scope {
+            // Each item is its own range, so a reference position is taken
+            // only from the item that made the call. Its code has the same
+            // exclusions as a function body, so a local binding shadows.
+            let code = filtered.as_deref().unwrap_or(&source);
+            for item in ocaml::top_level_items(f, &source) {
+                specialists::scan(f, item.clone(), sites, emit, |emit| {
+                    ocaml::scan_item(f, code, item, &global, scope, inv.full, emit)
+                });
+            }
+        }
         if matches!(f.language.as_str(), "Erlang" | "Haskell" | "OCaml") {
+            if let Some((sites, sink)) = positions.zip(sink) {
+                sites.flush(sink);
+            }
             continue;
         }
         let mut top = String::from_utf8(top).unwrap();
-        if js(&f.language) {
-            let sig = re!(
+        // Declaration lines without a symbol to mask them. The receiver pass
+        // reads file offsets, so it always sees them blanked in place.
+        let stubs = if js(&f.language) {
+            Some(re!(
                 r"(?m)^[ \t\r]*(?:export\s+)?(?:(?:public|private|protected|readonly|static|abstract|override|declare|async)\s+)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>{}\n]*>)?\([^{};\n]*\)\s*:\s*[^{};\n]+;?\s*$"
-            );
-            top = sig.replace_all(&top, "").into_owned();
+            ))
         } else if f.language == "Python" {
             // Ellipsis stubs have no symbol to mask their declaration line.
-            let stub = re!(
+            Some(re!(
                 r"(?m)^[ \t\r]*(?:async[ \t]+)?def[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\([^{}\n]*\)[ \t]*(?:->[^:\n]+)?:[ \t]*\.\.\.[ \t\r]*$"
-            );
-            top = stub.replace_all(&top, "").into_owned();
+            ))
+        } else {
+            None
+        };
+        // Only Python stubs shorten `top` before the receiver pass reads it.
+        let mut receiver_top = None;
+        if let Some(stub) = stubs {
+            let blank = |top: &str| {
+                stub.replace_all(top, |m: &regex::Captures| " ".repeat(m[0].len()))
+                    .into_owned()
+            };
+            top = if sites.is_some() {
+                blank(&top)
+            } else {
+                if f.language == "Python" {
+                    receiver_top = Some(blank(&top));
+                }
+                stub.replace_all(&top, "").into_owned()
+            };
         }
         if let Some(go) = go {
-            go.scan(f, None, &top, 0, emit);
+            go.scan(f, None, &top, 0, emit, sites);
         } else if let Some(c) = c {
-            c.scan(f, None, &top, &calls.children, emit);
+            c.scan(f, None, &top, &calls.children, emit, 0, sites);
         } else if scans(&f.language) {
             if inv.full {
                 if let Some(owner) = component.filter(|_| f.language == "Vue") {
@@ -873,13 +1149,53 @@ pub fn resolve_masked(
                     vue.calls(component.unwrap_or(&file_symbol), &top, bindings, emit);
                 }
             }
+            let mut seen = HashSet::new();
             calls.scan_profile(extra.as_ref(), None, &top, 0, &mut |mut r| {
                 if let Some(owner) = component.filter(|_| r.from_id == f.id) {
                     r.from_id = owner.id.clone();
                     vue_renders.merge(&mut r);
+                } else if r.from_id == f.id {
+                    seen.insert((r.kind.clone(), r.to_id.clone()));
                 }
                 emit(r)
             });
+            // Receiver calls outside every declaration, such as
+            // `Widget.tally` in a script, belong to the file. The syntax tree
+            // decides which of them are calls (see `receiver_code`); the
+            // shared receiver resolver decides their targets. JavaScript and
+            // its dialects resolve their top-level receivers above, and a
+            // language without a tree here gives none.
+            if let Some(extra) = extra.as_ref() {
+                let top = receiver_top.as_deref().unwrap_or(&top);
+                if let Some(code) = top_level_receiver_code(f, top) {
+                    // A PHP namespace section is read with its own scope.
+                    let sections = if f.language == "PHP" {
+                        type_imports.php_sections(&f.path, code.len())
+                    } else {
+                        vec![0..code.len()]
+                    };
+                    for section in sections {
+                        // The syntax mask leaves only real receiver operators.
+                        // Skip empty intervals between consecutive PHP imports.
+                        if f.language == "PHP"
+                            && code
+                                .get(section.clone())
+                                .is_none_or(|part| !part.contains("::") && !part.contains("->"))
+                        {
+                            continue;
+                        }
+                        let mut text = code.clone().into_bytes();
+                        for (i, b) in text.iter_mut().enumerate() {
+                            if !section.contains(&i) && *b != b'\n' {
+                                *b = b' ';
+                            }
+                        }
+                        if let Ok(text) = String::from_utf8(text) {
+                            calls.top_level_receivers(extra, &text, section.start, &seen, emit);
+                        }
+                    }
+                }
+            }
             // Finish top-level calls (including Vue renders) before class edges.
             vue_renders.flush(emit);
         }
@@ -895,10 +1211,23 @@ pub fn resolve_masked(
             signature::extensions(f, &global, emit);
         }
         renders.flush(downstream);
+        literals.flush(downstream);
+        if let Some((sites, sink)) = positions.zip(sink) {
+            if module {
+                // Both script masks preserve original byte offsets. The paired
+                // Svelte scopes must share one cap per component edge.
+                module_sites = Some(sites.pause());
+            } else {
+                sites.flush(sink);
+            }
+        }
         if module {
             // The paired instance is next in the same file. Its own
             // declarations and imports take precedence over this outer scope.
             module_bindings = Some(bindings);
+        }
+        if let Some(index) = extra.as_mut().filter(|_| f.language == "Java") {
+            index.finish_java_file(&f.path);
         }
         // Only reopened namespaces are consulted after a file's turn.
         if js(&f.language)
@@ -918,7 +1247,17 @@ pub fn resolve_masked(
     if let Some(index) = go {
         failures.extend(index.failures());
     }
+    failures.extend(inv.files.iter().filter_map(|f| {
+        f.namespace_sites
+            .get()?
+            .as_ref()
+            .err()
+            .map(|d| (**d).clone())
+    }));
     failures.extend(scope_failures.into_inner().into_values());
+    // After the ordinary scans: an edge they already emit keeps their row,
+    // and this pass adds only what they do not resolve.
+    failures.extend(references::resolve(inv, emit));
     failures
 }
 
@@ -952,7 +1291,44 @@ fn shared_lines(symbols: &[Symbol]) -> HashSet<usize> {
     shared
 }
 
+/// Reason and evidence kind of a direct recursion edge, the mark every
+/// consumer reads to leave it out of caller and dependent counts.
+pub(crate) const RECURSIVE: &str = "recursive";
+const RECURSIVE_REASON: &str = "direct recursion: call expression resolved to the caller itself";
+
+/// Whether `r` is a call of a symbol to itself carrying the recursive mark,
+/// the one test every pass and the host apply to leave it out of counts.
+pub(crate) fn recursive(r: &Relation) -> bool {
+    matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
+        && r.from_id == r.to_id
+        && r.evidence.first().is_some_and(|e| e.kind == RECURSIVE)
+}
+
+/// Puts the recursive mark first on a call `r` of `from` to itself, so any
+/// pass that emits a self-call (a call scan, a component rendering itself)
+/// marks it alike. Any other relation is left unchanged.
+pub(crate) fn mark_recursive(r: &mut Relation, from: &Symbol) {
+    if !matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
+        || r.from_id != r.to_id
+        || r.from_id != from.id
+        || recursive(r)
+    {
+        return;
+    }
+    r.evidence.insert(
+        0,
+        Evidence::new(
+            RECURSIVE,
+            &from.file_path,
+            from.start_line,
+            from.end_line,
+            &from.name,
+        ),
+    );
+}
+
 struct Calls<'a> {
+    sites: Option<&'a scip::Sites<'a>>,
     line_starts: &'a [usize],
     type_imports: &'a type_imports::Index<'a>,
     modules: &'a modules::Modules<'a>,
@@ -967,15 +1343,281 @@ struct Calls<'a> {
     bindings: &'a imports::Bindings<'a>,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
-    // Lexical scopes of C# and Rust files, parsed on first use.
+    // Lexical scopes of Rust and Java files, parsed on first use.
     lexical:
         std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
+    // Those of the C# files, and what they tell, shared by every source file.
+    csharp_trees: &'a full_calls::CsharpTrees<'a>,
+    // The direct bases of C# types by full path, resolved on first use,
+    // whether one of them could not be resolved, and whether resolving
+    // them met a name written verbatim.
+    csharp_bases: std::cell::RefCell<HashMap<String, std::rc::Rc<(Vec<String>, bool, bool)>>>,
+    // Whether the C# type-path lookup under way met a name written verbatim.
+    csharp_verbatim: std::cell::Cell<bool>,
     python_stars: std::cell::OnceCell<full_calls::PythonStars>,
     js_scripts:
         &'a std::cell::RefCell<HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>>,
     scope_timeout: Option<&'a (u64, String)>,
     scope_failures: &'a std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
+    // Objective-C message facts of this source file, parsed on first use.
+    objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
+    // What the syntax tree decides for each Zig method call on a value in
+    // this source file, read on first use.
+    zig_sites: std::cell::OnceCell<full_calls::ZigSites>,
+    alias_gate: js_calls::AliasGate,
+    // Rust chained calls and return types per file, parsed on first use.
+    rust_facts: &'a std::cell::RefCell<
+        HashMap<String, Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>>>,
+    >,
+    // The names the repository's `macro_rules!` macros declare, read from
+    // every Rust file's facts on first use.
+    rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
+    // Call sites of this Dart source's local functions, collected on first use.
+    dart_locals: std::cell::OnceCell<dart::LocalSites>,
+    // Python names the file uses other than as a callee, once per file.
+    py_values: std::cell::OnceCell<HashSet<String>>,
+}
+
+/// Direct recursion: the edge from the caller to itself, when a bare call
+/// to its own name in its body can bind to nothing else. Each call scan
+/// drops that name because a scanned block also holds the declaration
+/// header; this asks again for the body alone. A call counts only below
+/// the header, which ends where the syntax tree's body node starts (or,
+/// where the source differs from the normalized signature, at the end of
+/// the name token's line), so a header never counts;
+/// only outside every declaration nested in the caller, whose calls are
+/// its own; and only as a call, never as a callback argument or behind a
+/// qualifier (`a::f`, `a->f`, `$a`, `\\f`). The caller must be the only
+/// declaration of the name in `same_file`, and the scan must not have found
+/// the name `shadowed` by an import, parameter or scope. Only a function of
+/// C, Go, Python or Rust qualifies: none of them overloads a function, so
+/// no same-named declaration of another file can take the call, whereas a
+/// method, a C++ member defined out of line, or a function of a language
+/// that overloads or redefines functions may bind elsewhere. Every other use of the name in the body (a
+/// local binding such as `f := other`, an assignment, a value reference)
+/// leaves the call undecided, so it gives no edge. `block` starts at byte `offset` of `content` and
+/// may be masked, keeping its byte positions; `symbols` are the file's.
+pub(super) fn recursion(
+    from: &Symbol,
+    same_file: &[&Symbol],
+    shadowed: bool,
+    content: &[u8],
+    symbols: &[Symbol],
+    block: &str,
+    offset: usize,
+) -> Option<Relation> {
+    let lang = from.language.as_str();
+    if from.kind != "function"
+        || !matches!(lang, "C" | "Go" | "Python" | "Rust")
+        // A header read as C can hold a C++ member defined out of line, or
+        // a C++ overload declared without a body that the call takes.
+        || lang == "C" && (from.qualified_name.contains("::") || from.file_path.ends_with(".h"))
+        || shadowed
+        || flows::params(from).contains(from.name.as_str())
+        || !matches!(same_file, [only] if only.id == from.id)
+    {
+        return None;
+    }
+    let source = content.get(from.source_start_byte..from.source_end_byte.min(content.len()))?;
+    // The signature is the header up to the body node of the syntax tree;
+    // where the source starts with it verbatim, the body follows it, on the
+    // same line or not. Otherwise the body starts at the end of the name
+    // token's line: as many line breaks after the declaration's first byte
+    // as the name lies below its first line, plus one.
+    let header = if !from.signature.is_empty() && source.starts_with(from.signature.as_bytes()) {
+        from.signature.len()
+    } else {
+        let below = from.name_line.checked_sub(from.start_line)? + 1;
+        source
+            .iter()
+            .enumerate()
+            .filter(|(_, &b)| b == b'\n')
+            .nth(below - 1)?
+            .0
+            + 1
+    };
+    // A parameter named like the function, such as a C function pointer
+    // `int f(int (*f)(int))` that the parameter list does not report,
+    // shadows it: the name may appear in the header only once.
+    let head = resolver::masked(&String::from_utf8_lossy(source.get(..header)?));
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
+    let named = head
+        .as_bytes()
+        .split(|&b| !word(b))
+        .filter(|w| *w == from.name.as_bytes())
+        .count();
+    if named > 1 {
+        return None;
+    }
+    let body = (from.source_start_byte + header).checked_sub(offset)?;
+    let text = block.get(body..)?;
+    let mut tokens = scip::Tokens::default();
+    resolver::scan_names_with_sites(
+        text,
+        js(lang),
+        lang == "Dart",
+        false,
+        None,
+        Some(&mut tokens),
+    );
+    // The spans of the declarations nested in the caller, merged and sorted
+    // once, so each call is looked up rather than tested against every symbol.
+    let mut spans: Vec<(usize, usize)> = symbols
+        .iter()
+        .filter(|s| {
+            s.id != from.id
+                && from.source_start_byte <= s.source_start_byte
+                && s.source_end_byte <= from.source_end_byte
+        })
+        .map(|s| (s.source_start_byte, s.source_end_byte))
+        .collect();
+    spans.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
+    for (a, b) in spans {
+        match merged.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    let nested = |at: usize| {
+        let i = merged.partition_point(|&(a, _)| a <= at);
+        i > 0 && at < merged[i - 1].1
+    };
+    let qualified = |at: usize| {
+        let before = text.as_bytes()[..at].trim_ascii_end();
+        [b"::".as_slice(), b"->", b".", b"\\", b"$"]
+            .iter()
+            .any(|q| before.ends_with(q))
+    };
+    let name = from.name.as_bytes();
+    // Every whole-word use of the name in the body outside strings and
+    // comments: a caller may pass the block unmasked, so it is masked here,
+    // keeping byte positions, as the call scan skips literals.
+    let masked = resolver::masked(text);
+    let bytes = masked.as_bytes();
+    let uses: Vec<usize> = (0..bytes.len().saturating_sub(name.len() - 1))
+        .filter(|&at| {
+            bytes[at..].starts_with(name)
+                && !bytes
+                    .get(at.wrapping_sub(1))
+                    .is_some_and(|&b| at > 0 && word(b))
+                && !bytes.get(at + name.len()).is_some_and(|&b| word(b))
+        })
+        .collect();
+    let mut calls = tokens.offsets(&from.name).to_vec();
+    // A Rust call with explicit type arguments, `f::<T>(n)`, is a call the
+    // generic scan does not read: the name, `::<`, balanced type arguments
+    // without parentheses or a block, then `(`.
+    if lang == "Rust" {
+        for &at in &uses {
+            let rest = &bytes[at + name.len()..];
+            let Some(args) = rest.trim_ascii_start().strip_prefix(b"::") else {
+                continue;
+            };
+            let Some(args) = args.trim_ascii_start().strip_prefix(b"<") else {
+                continue;
+            };
+            let mut depth = 1usize;
+            let mut end = None;
+            for (i, &b) in args.iter().enumerate() {
+                match b {
+                    b'<' => depth += 1,
+                    b'>' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(i);
+                            break;
+                        }
+                    }
+                    b'(' | b')' | b'{' | b'}' | b';' => break,
+                    _ => {}
+                }
+            }
+            if end.is_some_and(|e| args[e + 1..].trim_ascii_start().starts_with(b"(")) {
+                calls.push(at);
+            }
+        }
+        calls.sort_unstable();
+        calls.dedup();
+    }
+    let call_set: HashSet<usize> = calls.iter().copied().collect();
+    if uses.iter().any(|at| !call_set.contains(at))
+        || !calls
+            .iter()
+            .any(|&at| !tokens.callback(at) && !qualified(at) && !nested(offset + body + at))
+    {
+        return None;
+    }
+    let mut r = resolved_call(from, from, 0.92, RECURSIVE_REASON, "file", "exact");
+    mark_recursive(&mut r, from);
+    Some(r)
+}
+
+impl Calls<'_> {
+    /// The names this Python file uses anywhere other than right before a
+    /// call's `(`: an assignment, a value reference or an attribute
+    /// access. Strings and comments are masked; computed once per file.
+    fn python_values(&self) -> &HashSet<String> {
+        self.py_values.get_or_init(|| {
+            let masked = python::mask(&String::from_utf8_lossy(&self.source.content));
+            let b = masked.as_bytes();
+            let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c >= 0x80;
+            let mut out = HashSet::new();
+            let mut i = 0;
+            while i < b.len() {
+                if !word(b[i]) || b[i].is_ascii_digit() {
+                    i += 1;
+                    continue;
+                }
+                let start = i;
+                while i < b.len() && word(b[i]) {
+                    i += 1;
+                }
+                let next = b[i..].iter().find(|c| !matches!(c, b' ' | b'\t'));
+                if next != Some(&b'(') {
+                    out.insert(String::from_utf8_lossy(&b[start..i]).into_owned());
+                }
+            }
+            out
+        })
+    }
+
+    /// `recursion` for a bare call to `name` in this source file.
+    fn recursion(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        block: &str,
+        offset: usize,
+    ) -> Option<Relation> {
+        let from = from.filter(|s| s.name == name)?;
+        // A Java method shadows a static import of its own name.
+        let imported =
+            self.bindings.contains_key(name) && !(from.language == "Java" && from.kind == "method");
+        let shadowed = imported
+            || self
+                .py
+                .as_ref()
+                .is_some_and(|py| !py.generic_allowed(Some(from), name))
+            // A Python module can rebind the function anywhere (`f = g`,
+            // `f = deco(f)`); a name the file uses other than as a callee
+            // is never decided.
+            || from.language == "Python" && self.python_values().contains(name)
+            // The JavaScript scopes do not record a local `const` that
+            // shadows the function, so a JavaScript call is never decided.
+            || js(&from.language);
+        let same_file = self.file.get(name).map_or(&[][..], Vec::as_slice);
+        recursion(
+            from,
+            same_file,
+            shadowed,
+            &self.source.content,
+            &self.source.symbols,
+            block,
+            offset,
+        )
+    }
 }
 
 impl Calls<'_> {
@@ -1004,7 +1646,58 @@ impl Calls<'_> {
         true
     }
 
-    fn scan(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
+    fn scala_names<'a>(
+        &self,
+        block: &'a str,
+        offset: usize,
+        mut tokens: Option<&mut scip::Tokens>,
+    ) -> std::collections::BTreeMap<&'a str, bool> {
+        let mut names = std::collections::BTreeMap::new();
+        let crate::syntax::call_sites::Exclusions::ScalaCalls(calls) = &self.source.call_exclusions
+        else {
+            return names;
+        };
+        let first = calls.partition_point(|call| call.name.start < offset);
+        for call in &calls[first..] {
+            let site = &call.name;
+            if site.end > offset + block.len() {
+                break;
+            }
+            let start = site.start - offset;
+            // The file-level block has its declarations blanked in place.
+            let Some(name) = block.get(start..site.end - offset) else {
+                continue;
+            };
+            if self.source.content.get(site.clone()) != Some(name.as_bytes())
+                || resolver::ignored_call(name.as_bytes(), false)
+            {
+                continue;
+            }
+            // Like a callback, an infix operator can target a method but
+            // cannot instantiate a same-named type. Keep ordinary calls
+            // eligible even when both forms occur in the same block.
+            if call.infix {
+                if let Some(tokens) = tokens.as_deref_mut() {
+                    tokens.push_callback(name, start);
+                }
+                names.entry(name).or_insert(true);
+            } else {
+                if let Some(tokens) = tokens.as_deref_mut() {
+                    tokens.push(name, start);
+                }
+                names.insert(name, false);
+            }
+        }
+        names
+    }
+
+    fn scan(
+        &self,
+        from: Option<&Symbol>,
+        block: &str,
+        offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
         let methods = matches!(
@@ -1026,7 +1719,7 @@ impl Calls<'_> {
                 && (methods || s.kind != "method")
                 && (lang != "PHP" || !is_type(s))
                 && &s.id != id
-                && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
+                && (!s.local || from.is_some_and(|p| self.local_reachable(p, s)))
         };
         let python = (lang == "Python").then(|| python::mask(block));
         let template = (lang == "Rust")
@@ -1036,14 +1729,42 @@ impl Calls<'_> {
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let ruby = (lang == "Ruby").then(|| ruby::mask(block));
         let block = ruby.as_deref().unwrap_or(block);
+        let zig_mask = (lang == "Zig")
+            .then(|| self.zig_mask(block, offset))
+            .flatten();
+        let block = zig_mask.as_deref().unwrap_or(block);
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
-            self.php_names(from, block, false, emit)
+            self.php_names(from, block, false, emit, None)
+        } else if lang == "Scala" {
+            self.scala_names(block, offset, None)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };
-        call_forms::extend(lang, julia_mask.as_deref().unwrap_or(block), &mut names);
+        // A Zig call through a namespace path binds only to what the path
+        // names, never to a bare name of its last segment.
+        let mut zig = vec![];
+        call_forms::extend(
+            lang,
+            julia_mask.as_deref().unwrap_or(block),
+            &mut names,
+            None,
+            &mut |at| match (lang == "Zig")
+                .then(|| self.zig_call(offset + at))
+                .flatten()
+            {
+                None | Some(zig_paths::Named::Unknown) => true,
+                Some(zig_paths::Named::To(to)) => {
+                    zig.push((to, at));
+                    false
+                }
+                Some(_) => false,
+            },
+        );
+        for (to, _) in zig_paths::targets(from, zig) {
+            emit(self.zig_relation(from, to));
+        }
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
         }
@@ -1061,8 +1782,9 @@ impl Calls<'_> {
                 names.insert(cap.get(1).unwrap().as_str(), false);
             }
         }
-        if from.is_some() && matches!(lang, "Bash" | "Zsh") {
-            shell::scan(block, &mut names);
+        // Shell commands at the top level of a script are calls too.
+        if matches!(lang, "Bash" | "Zsh") {
+            shell::scan(block, &mut names, None);
         }
         if let Some(extra) = self
             .js
@@ -1079,6 +1801,9 @@ impl Calls<'_> {
                 continue;
             }
             if self.skip_name(from, name, block) {
+                if let Some(r) = self.recursion(from, name, block, offset) {
+                    emit(r);
+                }
                 continue;
             }
             let mut add = |to: &Symbol, confidence: f64, reason: &str, resolution: &str| {
@@ -1205,9 +1930,14 @@ impl Calls<'_> {
                 // The local binding shadows the import; no external fallback.
                 continue;
             }
+            let bound = self.bindings.get(name);
+            let member = bound.and_then(|b| b.member.as_deref());
             let local_name = name;
-            let member = self.bindings.get(name).and_then(|b| b.member.as_deref());
             let name = member.unwrap_or(name);
+            if let Some((to, c, reason, _, resolution)) = self.alias_edge(from, name, bound) {
+                add(to, c, reason, resolution);
+                continue;
+            }
             let bound_targets = targets
                 .into_iter()
                 .flatten()
@@ -1300,6 +2030,11 @@ impl Calls<'_> {
                         .filter(eligible)
                         .filter(|s| bound.matches_call(&self.source.path, &s.file_path));
                     if let (Some(s), None) = (foreign.next(), foreign.next()) {
+                        // Every path match counts toward ambiguity; a unique
+                        // one binds only when the importer can load it.
+                        if !full_calls::importable(lang, &s.language) {
+                            continue;
+                        }
                         add(
                             s,
                             0.84,
@@ -1361,6 +2096,177 @@ mod tests {
             ..Default::default()
         })
     }
+    #[test]
+    fn direct_recursion_is_one_marked_self_edge() {
+        let sources = [
+            (
+                "a.py",
+                "Python",
+                "def fact(n):\n    return 1 if n < 2 else n * fact(n - 1)\n\ndef plain(n):\n    return n\n\ndef hidden(hidden):\n    return hidden(1)\n",
+            ),
+            (
+                "a.go",
+                "Go",
+                "package a\n\nfunc fib(n int) int {\n\treturn fib(n - 1)\n}\n\nfunc plain(n int) int {\n\treturn n\n}\n",
+            ),
+            (
+                "b.c",
+                "C",
+                "int fact(int n)\n{\n    return fact(n - 1);\n}\n\nint plain(int n)\n{\n    return n;\n}\n",
+            ),
+            (
+                "t.jsx",
+                "JavaScript",
+                "export function Tree({ node }) {\n  return <ul>{node.kids.map((k) => <Tree node={k} />)}</ul>;\n}\n",
+            ),
+        ];
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: sources.iter().map(|&(p, l, c)| file(p, l, c)).collect(),
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let mut rows = vec![];
+            resolve_masked(
+                &inv,
+                &mut |r| rows.push(r),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+            let mut names: Vec<_> = selves.iter().map(|r| r.to_id.as_str()).collect();
+            names.sort();
+            // C keeps no fast-profile self-edge: its fast scan is not hooked.
+            // A component rendering itself carries the same mark.
+            let mut want = vec![
+                "a.go:function:fib",
+                "t.jsx:function:Tree",
+                "a.py:function:fact",
+            ];
+            if full {
+                want.insert(0, "b.c:function:fact");
+            }
+            assert_eq!(names.len(), want.len(), "full={full}: {names:?}");
+            for (got, want) in names.iter().zip(&want) {
+                assert!(got.ends_with(want), "full={full}: {got} is not {want}");
+            }
+            for r in selves {
+                assert_eq!((r.kind.as_str(), r.resolution.as_str()), ("CALLS", "exact"));
+                assert_eq!(r.evidence[0].kind, RECURSIVE);
+                assert!(recursive(r));
+                if !r.from_id.contains("t.jsx") {
+                    assert_eq!(r.confidence, 0.92);
+                    assert_eq!(r.reason, RECURSIVE_REASON);
+                }
+            }
+        }
+    }
+
+    // A Python module that rebinds the function anywhere, a C header,
+    // where a C++ overload declared without a body can take the call, and a
+    // C function pointer parameter named like the function give no edge.
+    #[test]
+    fn recursion_refuses_a_rebound_name_and_a_header() {
+        let sources = [
+            (
+                "a.py",
+                "Python",
+                "def f(n):\n    return f(n - 1)\n\ndef g(n):\n    return 0\n\nf = g\n",
+            ),
+            (
+                "b.py",
+                "Python",
+                "def h(n):\n    return h(n - 1)\n\nh = wrap(h)\n",
+            ),
+            (
+                "u.h",
+                "C",
+                "int f(int n);\nstatic inline int f2(double x) { return f2(1); }\n",
+            ),
+            ("p.c", "C", "int f(int (*f)(int)) { return f(0); }\n"),
+            // A turbofish that is not followed by a call is a value use.
+            ("v.rs", "Rust", "fn v<T>(n: usize) -> usize {\n    let g = v::<T>;\n    if n > 0 { v::<T>(n - 1) } else { 0 }\n}\n"),
+        ];
+        let mut inv = Inventory {
+            full: true,
+            files: sources.iter().map(|&(p, l, c)| file(p, l, c)).collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut rows = vec![];
+        resolve_masked(
+            &inv,
+            &mut |r| rows.push(r),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+        assert!(selves.is_empty(), "{selves:?}");
+    }
+
+    // A generated body with many self-calls and nested declarations is
+    // decided in time linear in its size.
+    #[test]
+    fn recursion_scales_with_many_self_calls() {
+        let mut body = String::from("def f(n):\n");
+        for i in 0..5_000 {
+            body.push_str("    f(0)\n");
+            if i % 4 == 0 {
+                body.push_str(&format!("    def g{i}():\n        return f(1)\n"));
+            }
+        }
+        let mut inv = Inventory {
+            full: true,
+            files: vec![file("big.py", "Python", &body)],
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        let started = std::time::Instant::now();
+        let mut rows = vec![];
+        resolve_masked(
+            &inv,
+            &mut |r| rows.push(r),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        let selves = rows
+            .iter()
+            .filter(|r| r.from_id == r.to_id && r.to_id.ends_with("big.py:function:f"))
+            .count();
+        assert_eq!(selves, 1);
+    }
+
+    // A comment or a string naming the function is no use of it: the body
+    // is masked before its uses are counted, whatever block the scan passed.
+    #[test]
+    fn recursion_ignores_the_name_in_comments_and_strings() {
+        let rust = "fn walk(n: u32) -> u32 {\n    // walk again\n    log(\"walk\");\n    if n == 0 { 0 } else { walk(n - 1) }\n}\n\nfn log(_: &str) {}\n\nfn typed<T>(n: usize) {\n    if n > 0 {\n        typed::<Vec<T>>(n - 1);\n    }\n}\n";
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![file("src/lib.rs", "Rust", rust)],
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let mut rows = vec![];
+            resolve_masked(
+                &inv,
+                &mut |r| rows.push(r),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let mut selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+            selves.sort_by(|a, b| a.to_id.cmp(&b.to_id));
+            // A turbofish self-call `typed::<Vec<T>>(n - 1)` is a call too.
+            assert_eq!(selves.len(), 2, "full={full}: {selves:?}");
+            assert!(selves[0].to_id.ends_with("src/lib.rs:function:typed"));
+            assert!(selves[1].to_id.ends_with("src/lib.rs:function:walk"));
+            assert!(selves.iter().all(|r| recursive(r)));
+        }
+    }
+
     #[test]
     fn receiver_scope_timeout_is_reported_once_per_file() {
         let php = format!(
@@ -1451,7 +2357,10 @@ class Base { function hit(){} private Wrong $client; }",
                 .collect();
             targets.sort_unstable();
             if timeout {
-                assert_eq!(targets, [("CALLS", "User.own"), ("INHERITS", "Base")]);
+                assert_eq!(
+                    targets,
+                    [("CALLS", "App.User.own"), ("INHERITS", "Other.Base")]
+                );
                 assert_eq!(failures.len(), 1);
                 let d = &failures[0];
                 assert_eq!(d.code, "E_PARSE_TIMEOUT");
@@ -1463,11 +2372,11 @@ class Base { function hit(){} private Wrong $client; }",
                 assert_eq!(
                     targets,
                     [
-                        ("CALLS", "Actual.hit"),
-                        ("CALLS", "User.own"),
-                        ("CALLS", "Worker.work"),
-                        ("INHERITS", "Actual"),
-                        ("INHERITS", "Base")
+                        ("CALLS", "App.User.own"),
+                        ("CALLS", "Good.Actual.hit"),
+                        ("CALLS", "Good.Worker.work"),
+                        ("INHERITS", "Good.Actual"),
+                        ("INHERITS", "Other.Base")
                     ]
                 );
             }
@@ -1700,7 +2609,7 @@ class Base { function hit(){} private Wrong $client; }",
 
     #[test]
     fn dynamic_imports_handle_static_paths_and_ignore_unknowns() {
-        let f = file(
+        let mut f = file(
             "app.ts",
             "TypeScript",
             r#"
@@ -1710,6 +2619,7 @@ import('/' + 'app' + '/');
 import(unbound);
 "#,
         );
+        f.import_sites = crate::parse(&f).import_sites;
         let mut out = Vec::new();
         resolve(
             &Inventory {
@@ -1758,7 +2668,7 @@ import(unbound);
     #[test]
     fn shell_commands_track_substitutions_quotes_and_assignments() {
         let mut out = std::collections::BTreeMap::new();
-        shell::scan("name=$(get-name)\nif yes; then\n  ENV=x run-task\nfi\nlocal note=\"internal-only\"\n# comment\n",&mut out);
+        shell::scan("name=$(get-name)\nif yes; then\n  ENV=x run-task\nfi\nlocal note=\"internal-only\"\n# comment\n",&mut out, None);
         assert_eq!(
             out.into_keys().collect::<Vec<_>>(),
             ["get-name", "run-task", "yes"]
@@ -1796,7 +2706,14 @@ import(unbound);
 }
 
 #[cfg(test)]
+mod import_binding_tests;
+#[cfg(test)]
 mod non_calls;
 
 #[cfg(test)]
 mod import_forms;
+
+#[cfg(test)]
+mod import_languages;
+#[cfg(test)]
+mod top_level_tests;

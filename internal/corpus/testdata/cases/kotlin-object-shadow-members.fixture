@@ -1,0 +1,105 @@
+fixture-archive v1
+file "Members.kt" 2741
+package ui
+object Fallback { fun icon() = 2 }
+class Other { fun icon() = 3 }
+class Third { fun icon() = 4 }
+class P(val Fallback: Other) {
+    fun bare() = Fallback.icon()
+    fun self() = this.Fallback.icon()
+    fun local(): Int { val Fallback = Third(); return Fallback.icon() }
+    fun param(Fallback: Third) = this.Fallback.icon()
+}
+class Q {
+    val Fallback: Third = Third()
+    fun body() = Fallback.icon()
+}
+class R {
+    val Fallback = make()
+    fun make(): Any = 1
+    fun unknown() = Fallback.icon()
+}
+open class Base(val Fallback: Other)
+class Sub : Base(Other()) {
+    fun inherited() = Fallback.icon()
+}
+class Plain {
+    fun control() = Fallback.icon()
+}
+fun <Fallback : Other> bounded(x: Fallback) = x.icon()
+fun <Fallback> free(x: Fallback) = x.icon()
+class Box<Fallback : Other>(val item: Fallback) {
+    fun member(x: Fallback) = x.icon()
+}
+fun objectTyped(x: Fallback) = x.icon()
+fun List<Fallback>.extension(x: Fallback) = x.icon()
+fun make(): Fallback = Fallback
+class Aliased {
+    val Fallback = ui.Fallback
+    fun aliased() = Fallback.icon()
+}
+class FromParam(Other: Fallback) {
+    val Fallback = Other
+    fun fromParam() = Fallback.icon()
+}
+open class SplitPrivate(
+    private
+    val Fallback: Other
+)
+class SplitSub : SplitPrivate(Other()) {
+    fun split() = Fallback.icon()
+}
+open class AnnotatedPrivate {
+    private
+    @Volatile
+    var Fallback: Other = Other()
+}
+class AnnotatedSub : AnnotatedPrivate() {
+    fun annotated() = Fallback.icon()
+}
+open class Prot(protected val Fallback: Other)
+class ProtSub : Prot(Other()) {
+    fun prot() = Fallback.icon()
+}
+class Lazy {
+    val Fallback by lazy { Other() }
+    fun lazy() = Fallback.icon()
+}
+class GetterOnly {
+    val Fallback get() = Other()
+    fun getter() = Fallback.icon()
+}
+class TypedGetter {
+    val Fallback: Other get() = Other()
+    fun typed() = Fallback.icon()
+}
+class OneA(val Fallback: Other); class OneB(val Fallback: Third) {
+    fun oneB() = Fallback.icon()
+}
+enum class Kind {
+    ONE;
+    val Fallback: Other = Other()
+    fun kind() = Fallback.icon()
+}
+fun <Fallback> factory() { val x = make(); x.icon() }
+class Holder(val item: Fallback) {
+    fun <Fallback> method() = item.icon()
+}
+open class Base2<T>
+class Adapter : Base2<Fallback>() {
+    fun draw(x: Fallback) = x.icon()
+}
+@Suppress("x") fun <Fallback : Other> annotated(x: Fallback) = x.icon()
+open class Secret(private val Fallback: Other)
+class Peek : Secret(Other()) {
+    fun peek() = Fallback.icon()
+}
+open class Mixed(private val id: Int, val Fallback: Other)
+class MixedSub : Mixed(1, Other()) {
+    fun mixed() = Fallback.icon()
+}
+private open class PrivBase(val Fallback: Other)
+private class PrivSub : PrivBase(Other()) {
+    fun priv() = Fallback.icon()
+}
+

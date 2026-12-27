@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=17 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=18 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "a.kt" Kotlin
 symbol Kotlin:a.kt:function:isOk 2-2 "fun isOk(x: Int): Boolean"
@@ -28,4 +28,5 @@ DEFINES file:a.kt -> Kotlin:a.kt:method:C.own exact 1 file/symbol
 DEFINES file:a.kt -> Kotlin:a.kt:method:C.run exact 1 file/symbol
 DEFINES file:a.kt -> Kotlin:a.kt:method:C.run2 exact 1 file/symbol
 DEFINES file:a.kt -> Kotlin:a.kt:method:D.m exact 1 file/symbol
-records sha256 19c9c9b68fdb887ce46a9a6433bd25a8ef00873904e0fa57a21eaf5052499cc3
+USES_TYPE Kotlin:a.kt:method:C.k -> Kotlin:a.kt:class:D exact 0.85 file/symbol
+records sha256 85423e1da69abddc72c0c660055fbc918d7021d1b4e1b9ca0d150e864fcabb8c

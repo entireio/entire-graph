@@ -149,13 +149,21 @@ or runner to name it.
 
 `tests/test_workflow_contract.py` parses `.github/workflows/test.yml` and
 compares every job on all targets' test path, key by key and step by step,
-with the jobs it builds from one table. An edit that could let a required
-check pass without the tests having passed (an aggregate that no longer runs
-`if: always()`, a `continue-on-error`, a disabling `if`, an `|| true`, a
-hardcoded shard matrix, a job dropped from `needs`, a removed trigger) changes
-the parsed structure and fails the test; its `MUTATIONS` table applies each
-such edit to the real file and requires that it is reported. Changing the test
-path means changing that table in the same commit.
+with the jobs it builds from one table. Draft events start no jobs. Their
+skipped checks have a ` (draft)` suffix so they cannot satisfy a required
+check on the same commit. Ready runs keep the required names.
+
+The aggregates and lint use `${{ always() && !github.event.pull_request.draft }}`.
+On cancellation they stop the work and report failure, even if every
+dependency already passed. In a live run the aggregates still produce
+coverage reports after a failed shard. Each aggregate requires every
+component to succeed.
+
+The `MUTATIONS` table tests changes to these guards, `continue-on-error`, a
+disabling `if`, an `|| true`, a hardcoded shard matrix, a job dropped from
+`needs` and removed triggers. It applies each edit to the real file and
+requires the contract test to report it. Changing the test path means
+changing that table in the same commit.
 
 Action references are compared by name and pin strength, not by release, so a
 version bump needs no change to the table. `actions/checkout`, `setup-go` and
@@ -169,10 +177,48 @@ of YAML the workflow is written in and refuses anything else with the line
 number. Where Ruby is installed, a test checks that it parses the workflow
 exactly as Ruby's YAML parser does.
 
-Job timeouts follow from the harness's 30-minute package timeout: a shard or
-the non-heavy job is cut at 35 minutes, so a hung test is normally reported by
-the test binary's own timeout and goroutine dump, and a hang cannot hold a
-required check much longer than that.
+Job timeouts follow from the harness's 30-minute package timeout: a Linux or
+macOS shard, or a non-heavy job, is cut at 35 minutes, so a hung test is
+normally reported by the test binary's own timeout and goroutine dump, and a
+hang cannot hold a required check much longer than that.
+
+Windows shards are cut at 15 minutes. A job cut by its timeout keeps neither
+its log nor its evidence, and on Windows nothing outside a test binary can
+make it print its goroutines, so `run_shard.py` watches each launch itself
+(`watchdog.py`, enabled by `--test-timeout 5m --shard-budget 13m
+--budget-start <job start> --job-timeout 15m` in the workflow). It reads the
+test2json stream as it arrives and stops the launch when one test has run over
+the per-test timeout (time paused for `t.Parallel` does not count), when no
+test is running and the stream has been silent that long, or 13 minutes after
+the job started. A passing Windows shard takes about five minutes (309s median,
+705s the slowest over 640 passing jobs), so a hang is stopped five minutes
+after it starts and the budget only bounds a shard that is slow throughout.
+A shard must not wait on a hang for more than twice its usual run time: a
+shard that hangs by its usual end, about five minutes in, is stopped by the
+per-test or silence timeout by about ten or eleven minutes. The 13-minute
+budget applies only to a shard that keeps making progress the whole time, and
+an 11-minute cut would stop healthy shards (up to 705s) about once in ten runs,
+the rerun cost this watchdog exists to remove; the 15-minute job timeout, down
+from 35, is the backstop behind it. It
+then reports the overdue tests by name as a workflow error and dumps every
+running test with its last output lines (with workflow commands suspended)
+before it lists the launch's process tree, then prints that tree, writes the
+same report to `<launch>.watchdog.json` in the shard evidence, kills the tree,
+and fails the shard. The stop has one deadline, `--job-timeout` less the
+budget less a minute for the evidence upload (one minute here): the process
+listing gets at most a short share of it, and a stop that fires after the
+budget still ends by budget
+plus that deadline. The kill does not depend on the listing: the system
+kills the whole launch tree itself (`taskkill /T` while the launch is alive
+on Windows; elsewhere the launch leads its own process group), so a failed
+listing cannot leave the hung test binary running behind its `test2json`
+launcher, and the processes the listing did find are killed too, including
+any whose parent already exited. A stopped launch always reports exit code
+124, whatever code the killed process left. The workflow contract test checks that budget, stop
+deadline and upload minute fit the job timeout. A spent shard budget also
+skips the shard's remaining launches. The heartbeat line names the
+longest-running test. Without those options the
+runner launches exactly as before, which is how Linux and macOS shards run.
 
 ## Semantics
 
@@ -200,10 +246,10 @@ every inventory, plan, runner record, and verification boundary.
 `XTestGoFiles`; settings pin each top-level `TestMain` declaration by filename
 and the SHA-256 of its exact AST source range after LF normalization. That
 makes lifecycle-hook drift fail closed while remaining stable across LF and
-CRLF checkouts. On Windows the pinned declarations live in `*_windows_test.go`
-files; Go selects none of those on darwin and no other test file of the heavy
-packages declares `TestMain`, so the macOS pins are empty lists and a
-`TestMain` that appears later fails the prepare job until it is pinned.
+CRLF checkouts. Windows pins its existing `*_windows_test.go` entry points.
+Linux and macOS pin the CLI and semantic package entry points. macOS also
+pins the corpus and Git fixture setup that shortens default temporary paths.
+Any new or changed declaration fails the prepare job until reviewed and pinned.
 
 ## Command-line budgets
 
@@ -305,12 +351,37 @@ the same assertions; the planner can then spread them. One slow runner in the
 evidence run inflates the weights of the roots it ran, so prefer a run whose
 shards finished close together.
 
+## Focused local checks
+
+```sh
+mise run test:focus -- --plan ./internal/cli TestQueryAnyScriptFirstResult
+mise run test:focus -- ./internal/sem TestSearchRepositoryGitPreselectionKeepsFallbackTiers/morphology
+mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
+```
+
+`run_focused.py` compiles just the requested package and checks literal
+root names against the executable's listing. It accepts exact subtest paths
+and maps corpus fixtures to their current group. A preview checks only the
+roots. Available CI weights are elapsed times for whole top-level tests on
+the named platform. Their sum can overstate local time, especially when
+selecting a subset of a group.
+
+The runner uses the same working directory, executable protocol and
+`test2json` events as CI. It keeps the complete log at the printed local
+path. A missing, skipped or unfinished selection fails, as does an
+unexpected sibling. Skipped descendants of selected parents are counted.
+Use the full gate for release and CI coverage.
+
 ## Running a target locally
 
-On a machine of the target platform, at a clean committed checkout:
+Use a clean committed checkout on the target platform. This macOS example
+uses a private Go cache because each CI step clears the test cache.
 
 ```sh
 H=tools/ci-bench/windows-production; O=$(mktemp -d); SHA=$(git rev-parse HEAD)
+mise run build:rust
+export GOCACHE="$O/go-cache" ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 python3 -B $H/prepare.py --target darwin/arm64 --repository "$PWD" --output "$O/bundle" \
   --settings $H/settings.darwin-arm64.json --weights $H/historical-weights.darwin-arm64.json \
   --expected-repository-sha "$SHA"
@@ -321,5 +392,6 @@ done
 python3 -B $H/run_other.py --target darwin/arm64 --repository "$PWD" --bundle "$O/bundle" \
   --output "$O/other" --expected-repository-sha "$SHA"
 python3 -B $H/verify_results.py --target darwin/arm64 --bundle "$O/bundle" \
-  --shard-results "$O/shards" --other-results "$O/other" --output "$O/verification.json"
+  --shard-results "$O/shards" --other-results "$O/other" --output "$O/verification.json" \
+  --expected-repository-sha "$SHA"
 ```

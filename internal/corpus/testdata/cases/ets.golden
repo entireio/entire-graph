@@ -1,7 +1,14 @@
-stats files=1 parsed=1 symbols=1 relations=1 partial_failures=1 completeness=unsafe
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
 languages TypeScript=semantic
-failure E_PARSE_ERROR "Index.ets"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"@Entry\\n@Component\\nstruct Index {\\n  @State n: number = 0\\n  build()\"; error ERROR at line 3 column 1 near \"struct Index {\"; error ERROR at line 4 column 4 near \"State n: number = 0\"; error ERROR at line 6 column 1 near \"}\""
 file "Index.ets" TypeScript
+symbol TypeScript:Index.ets:class:Index 1-6 "@Entry @Component struct Index"
+symbol TypeScript:Index.ets:field:Index.n 4-4 "n : number" qualified "Index.n" in TypeScript:Index.ets:class:Index
+symbol TypeScript:Index.ets:method:Index.build 5-5 "build()" qualified "Index.build" in TypeScript:Index.ets:class:Index
 symbol TypeScript:Index.ets:function:helper 7-7 "function helper(): number"
+CONTAINS TypeScript:Index.ets:class:Index -> TypeScript:Index.ets:field:Index.n exact 1 file/symbol
+CONTAINS TypeScript:Index.ets:class:Index -> TypeScript:Index.ets:method:Index.build exact 1 file/symbol
+DEFINES file:Index.ets -> TypeScript:Index.ets:class:Index exact 1 file/symbol
+DEFINES file:Index.ets -> TypeScript:Index.ets:field:Index.n exact 1 file/symbol
 DEFINES file:Index.ets -> TypeScript:Index.ets:function:helper exact 1 file/symbol
-records sha256 9c8deefd7fc1eeb711986f88ddc07e972b5f8a06bfce8703aa385bc371e4cdd9
+DEFINES file:Index.ets -> TypeScript:Index.ets:method:Index.build exact 1 file/symbol
+records sha256 e9b36247ac60861d0d3f94b668f1830b74a1f3c6c37ba0d4b3ec6ef9c4a8dd69

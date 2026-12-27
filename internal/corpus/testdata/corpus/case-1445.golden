@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=8 relations=14 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=8 relations=15 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "src/catalog.ts" TypeScript
 file "src/other.ts" TypeScript
@@ -26,4 +26,5 @@ DEFINES file:src/shared.ts -> TypeScript:src/shared.ts:function:keyOf exact 1 fi
 DEFINES file:src/use.ts -> TypeScript:src/use.ts:function:run exact 1 file/symbol
 DEFINES file:src/use.ts -> TypeScript:src/use.ts:function:withDefault exact 1 file/symbol
 IMPORTS file:src/use.ts -> file:src/catalog.ts import_resolved 0.95 module/file
-records sha256 c6d1890d2e5ebf4a8cc7dd1ba4eeeeadacbaf85fcdf70c128a5ebf3de52d426c
+READS_FIELD TypeScript:src/use.ts:function:withDefault -> TypeScript:src/catalog.ts:variable:defaultCatalog import_resolved 0.85 module/symbol
+records sha256 72a0e54a7f8626ddac664c1c3a1681489502d24383e63baf7e89d4f20e576381

@@ -1,0 +1,2 @@
+Java resolves an unqualified inherited method in the child
++ Java:Child.java:method:Child.pay -> Java:Base.java:method:Base.audit type_inferred

@@ -674,9 +674,114 @@ export const value = feature()
 	})
 }
 
+// Only a real index across commits exercises both the private file frames and
+// the resolver fallback when a neighboring Python file changes.
+func TestRustImportCycleCacheRoundTrip(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	for _, profile := range []Profile{ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			repo, cache := cacheTestRepo(t), t.TempDir()
+			files := map[string]string{
+				"entry.py":    "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import target\ndef get(): return __import__('later')\n",
+				"target.py":   "import entry\n",
+				"later.py":    "import entry\n",
+				"noise.py":    "\"\"\"\nimport entry\n\"\"\"\ndef read(__import__): return __import__('entry')\n",
+				"client.ts":   "const load = () => import('./part.js').then(use)\n",
+				"part.js":     "import './client.ts';\n",
+				"view.vue":    "<script setup>\nconst open = () => require('./part.js');\n</script>\n",
+				"pane.svelte": "<script>\nconst open = () => import('./part.js');\n</script>\n",
+				"tile.astro":  "---\nconst open = () => import('./part.js');\n---\n",
+				"view.php":    "<?php function open() { include './target.php'; }\n",
+				"target.php":  "<?php function run() {}\n",
+				"other.py":    "value = 1\n",
+			}
+			for name, source := range files {
+				write(t, repo, name, source)
+			}
+			ancestorTestCommit(t, repo, "import sites")
+			index := func(dir string, wantReuse int) ProviderSnapshot {
+				t.Helper()
+				var reused int
+				opts := ProviderSnapshotOptions{Profile: profile, IndexFilesReused: &reused}
+				s, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, dir)
+				if err != nil || hit || reused != wantReuse || len(s.Header.PartialFailures) != 0 {
+					t.Fatalf("hit=%v reused=%d want=%d failures=%v err=%v", hit, reused, wantReuse, s.Header.PartialFailures, err)
+				}
+				return s
+			}
+			cold := index(cache, 0)
+			// A plain output comparison would also pass if the engine parsed
+			// every input again. Check the persisted facts, including empty
+			// and symbol-free files, and Python's separate resolution frame.
+			packs, err := filepath.Glob(filepath.Join(cache, "extraction", "*", "*.pack"))
+			if err != nil || len(packs) != 1 {
+				t.Fatalf("packs=%v err=%v", packs, err)
+			}
+			data, err := os.ReadFile(packs[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			frames := readExtractionPack(data)
+			for name := range files {
+				var facts struct{ Imports *json.RawMessage }
+				if err := json.Unmarshal(frames[name].Facts, &facts); err != nil || facts.Imports == nil {
+					t.Fatalf("missing cached import sites in %s: %v", name, err)
+				}
+			}
+			if profile == ProfileFull && len(frames["entry.py"].Resolution) == 0 {
+				t.Fatal("missing Python resolution frame")
+			}
+			write(t, repo, "other.py", "value = 2\n")
+			ancestorTestCommit(t, repo, "change only a neighboring file")
+			changed := index(cache, cold.Header.Stats.Files-1)
+			freshDir := t.TempDir()
+			fresh := index(freshDir, 0)
+			compareIndexWithForce(t, cache, freshDir)
+			if !reflect.DeepEqual(changed.Relations, fresh.Relations) || !reflect.DeepEqual(cold.Relations, changed.Relations) {
+				t.Fatal("import fixture relations differ across cold, incremental and fresh indexes")
+			}
+			key := changed.Header.RepoKey
+			if hasImportRelation(changed.Relations, "noise.py", fileID(key, "entry.py")) {
+				t.Fatal("docstring or shadowed call created an import")
+			}
+			for _, tc := range []struct {
+				from, to, reason string
+				line             int
+			}{
+				{"entry.py", "target.py", "TYPE_CHECKING", 3}, {"entry.py", "later.py", "function", 4},
+				{"client.ts", "part.js", "function", 1}, {"view.vue", "part.js", "function", 2},
+				{"pane.svelte", "part.js", "function", 2}, {"tile.astro", "part.js", "function", 2},
+				{"view.php", "target.php", "function", 1},
+			} {
+				var marks []Evidence
+				count := 0
+				for _, r := range changed.Relations {
+					if r.Type == "IMPORTS" && r.FromID == fileID(key, tc.from) && r.ToID == fileID(key, tc.to) {
+						count++
+						for _, e := range r.Evidence {
+							if e.Kind == "breakable_import" {
+								marks = append(marks, e)
+							}
+						}
+					}
+				}
+				var want []Evidence
+				if profile == ProfileFull {
+					want = []Evidence{{Kind: "breakable_import", FilePath: tc.from, Detail: tc.reason, StartLine: tc.line, EndLine: tc.line}}
+				}
+				if count != 1 || !slices.Equal(marks, want) {
+					t.Errorf("%s -> %s count=%d markers=%v want %v", tc.from, tc.to, count, marks, want)
+				}
+			}
+		})
+	}
+}
+
 func TestTypeScriptComputedRuntimeImportsResolveToLocalFiles(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "src/app.ts", `const helper = require(path.posix.join(".", "lib", "helper"))
+	const app = "src/app.ts"
+	writeFile(t, repo, app, `const helper = require(path.posix.join(".", "lib", "helper"))
 
 export async function run(): Promise<string> {
   const feature = await import([".", "feature"].join("/"))
@@ -692,17 +797,37 @@ export async function run(): Promise<string> {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []struct {
-		targetPath string
-		detail     string
-	}{
-		{targetPath: "src/lib/helper.ts", detail: "./lib/helper"},
-		{targetPath: "src/feature.ts", detail: "./feature"},
-	} {
-		target := fileID(snapshot.Header.RepoKey, want.targetPath)
-		if !hasImportRelationWithEvidence(snapshot.Relations, "src/app.ts", target, want.detail, "import_statement") {
-			t.Fatalf("missing computed runtime import %s -> %s in %#v", want.detail, want.targetPath, snapshot.Relations)
+	from := fileID(snapshot.Header.RepoKey, app)
+	helper := fileID(snapshot.Header.RepoKey, "src/lib/helper.ts")
+	feature := fileID(snapshot.Header.RepoKey, "src/feature.ts")
+	want := map[string][]Evidence{
+		helper:  {{Kind: "import_statement", FilePath: app, Detail: "./lib/helper"}},
+		feature: {{Kind: "import_statement", FilePath: app, Detail: "./feature"}},
+	}
+	// Only the maintained engine marks the import inside run as breakable.
+	if RustEngineEnabled() {
+		want[feature] = append(want[feature], Evidence{
+			Kind: "breakable_import", FilePath: app, StartLine: 4, EndLine: 4, Detail: "function",
+		})
+	}
+	for _, rel := range snapshot.Relations {
+		if rel.Type != "IMPORTS" || rel.FromID != from {
+			continue
 		}
+		evidence, ok := want[rel.ToID]
+		if !ok {
+			t.Fatalf("unexpected or duplicate computed runtime import: %#v", rel)
+		}
+		if rel.Resolution != "import_resolved" || rel.TargetKind != "file" || rel.RelationScope != "module" {
+			t.Errorf("unexpected computed runtime import metadata: %#v", rel)
+		}
+		if !slices.Equal(rel.Evidence, evidence) {
+			t.Errorf("computed runtime import to %s has evidence %#v, want %#v", rel.ToID, rel.Evidence, evidence)
+		}
+		delete(want, rel.ToID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing computed runtime imports: %#v", want)
 	}
 }
 
@@ -2826,10 +2951,26 @@ resource "aws_subnet" "web" {
 	}
 
 	var deps [][2]string
+	attributeReads := 0
 	for _, r := range snapshot.Relations {
 		if r.Type == "RESOURCE_DEPENDS_ON" {
+			if r.ToID == "external:config:terraform:attribute:.:aws_vpc.main.id" {
+				if lastSegment(r.FromID) != "resource.aws_subnet.web" || r.TargetKind != "config" ||
+					len(r.Evidence) != 1 || r.Evidence[0].Kind != "terraform_attribute" || r.Evidence[0].StartLine != 6 {
+					t.Fatalf("unexpected Terraform attribute read: %#v", r)
+				}
+				attributeReads++
+				continue
+			}
 			deps = append(deps, [2]string{lastSegment(r.FromID), lastSegment(r.ToID)})
 		}
+	}
+	wantReads := 0
+	if RustEngineEnabled() {
+		wantReads = 1
+	}
+	if attributeReads != wantReads {
+		t.Fatalf("got %d Terraform attribute reads, want %d", attributeReads, wantReads)
 	}
 	if len(deps) != 1 {
 		t.Fatalf("want exactly one dependency (subnet->vpc), got %v", deps)
@@ -8611,14 +8752,14 @@ class UserController
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "UserController.show", "/users/{id}") {
+	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Http.Controllers.UserController.show", "/users/{id}") {
 		t.Fatalf("missing Laravel controller route handler: %#v", snapshot.Relations)
 	}
 	if !hasRelationByLastSegment(snapshot.Relations, "HTTP_CALLS", "ping", "/users/{id}") {
 		t.Fatalf("missing PHP HTTP facade call: %#v", snapshot.Relations)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "ping", "UserController.show") {
-		t.Fatalf("missing route bridge CALLS ping->UserController.show: %#v", snapshot.Relations)
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "ping", "App.Http.Controllers.UserController.show") {
+		t.Fatalf("missing route bridge CALLS ping->App.Http.Controllers.UserController.show: %#v", snapshot.Relations)
 	}
 }
 
@@ -8653,14 +8794,14 @@ class UserController
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "UserController.show", "/api/users/{id}") {
+	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Http.Controllers.UserController.show", "/api/users/{id}") {
 		t.Fatalf("missing Laravel prefixed route handler: %#v", snapshot.Relations)
 	}
-	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "UserController.show", "/users/{id}") {
+	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Http.Controllers.UserController.show", "/users/{id}") {
 		t.Fatalf("Laravel prefix group emitted unprefixed child route: %#v", snapshot.Relations)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "ping", "UserController.show") {
-		t.Fatalf("missing route bridge CALLS ping->UserController.show: %#v", snapshot.Relations)
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "ping", "App.Http.Controllers.UserController.show") {
+		t.Fatalf("missing route bridge CALLS ping->App.Http.Controllers.UserController.show: %#v", snapshot.Relations)
 	}
 }
 
@@ -8716,9 +8857,9 @@ class UserController
 		method string
 		route  string
 	}{
-		{"UserController.show", "/api/users/{id}"},
-		{"UserController.store", "/api/users"},
-		{"UserController.health", "/api/admin/health"},
+		{"App.Http.Controllers.UserController.show", "/api/users/{id}"},
+		{"App.Http.Controllers.UserController.store", "/api/users"},
+		{"App.Http.Controllers.UserController.health", "/api/admin/health"},
 	} {
 		if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", want.method, want.route) {
 			t.Fatalf("missing Laravel controller-group route %s -> %s in %#v", want.method, want.route, snapshot.Relations)
@@ -8727,7 +8868,7 @@ class UserController
 			t.Fatalf("missing route bridge CALLS ping->%s in %#v", want.method, snapshot.Relations)
 		}
 	}
-	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "UserController.show", "/{id}") {
+	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Http.Controllers.UserController.show", "/{id}") {
 		t.Fatalf("Laravel controller group emitted unprefixed child route: %#v", snapshot.Relations)
 	}
 }
@@ -9033,10 +9174,10 @@ class HealthController
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "HealthController.health", "/api/health") {
+	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Controller.HealthController.health", "/api/health") {
 		t.Fatalf("missing Symfony route attribute handler: %#v", snapshot.Relations)
 	}
-	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "HealthController", "/api") {
+	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Controller.HealthController", "/api") {
 		t.Fatalf("controller class was misclassified as route handler: %#v", snapshot.Relations)
 	}
 }
@@ -15493,9 +15634,14 @@ test "add works" {
 	if kinds["Point.norm"] == "" && kinds["norm"] == "" {
 		t.Fatalf("Zig container fn not extracted: %#v", kinds)
 	}
+	// A named test block is a `test` symbol, the caller of the calls inside
+	// it, and never a function a call could target.
+	if kinds["add works"] != "test" {
+		t.Fatalf("Zig test declaration is not a test symbol: %#v", kinds)
+	}
 	for name, kind := range kinds {
-		if strings.Contains(name, "add works") || kind == "" {
-			t.Fatalf("Zig test declaration should be skipped: %#v", kinds)
+		if kind == "" || name != "add works" && kind == "test" {
+			t.Fatalf("unexpected Zig symbol kind: %#v", kinds)
 		}
 	}
 }
@@ -17309,10 +17455,10 @@ class Container
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Container.getClosure", "Container.resolve") {
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Illuminate.Container.Container.getClosure", "Illuminate.Container.Container.resolve") {
 		t.Errorf("missing CALLS Container.getClosure->Container.resolve (closure body, receiver named after enclosing class)")
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Container.getClosure", "Container.build") {
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Illuminate.Container.Container.getClosure", "Illuminate.Container.Container.build") {
 		t.Errorf("missing CALLS Container.getClosure->Container.build (closure body, receiver named after enclosing class)")
 	}
 }
@@ -17512,16 +17658,17 @@ func TestObjectiveCMethodFallbackExtractsColonSelectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The method is qualified by its @implementation, exactly as the
-	// tree-sitter walk names it. The recovery scanner used to emit an
-	// unqualified twin instead, so this method existed twice at one source
-	// location; count the records so that cannot come back.
-	if !snapshotHasSymbol(snapshot, "AFURLSessionManager.invalidateSessionCancelingTasks") {
+	// The method is qualified by its @implementation and its full selector,
+	// exactly as the tree-sitter walk names it, and named by the selector's
+	// first part. The recovery scanner used to emit an unqualified twin
+	// instead, so this method existed twice at one source location; count
+	// the records so that cannot come back.
+	if !snapshotHasSymbol(snapshot, "AFURLSessionManager.invalidateSessionCancelingTasks:resetSession:") {
 		t.Fatalf("missing Objective-C colon selector method: %#v", snapshot.Symbols)
 	}
 	records := 0
 	for _, symbol := range snapshot.Symbols {
-		if strings.HasSuffix(symbol.QualifiedName, "invalidateSessionCancelingTasks") {
+		if symbol.Name == "invalidateSessionCancelingTasks" {
 			records++
 		}
 	}
@@ -17743,7 +17890,9 @@ $$ LANGUAGE PLPGSQL;
 
 func TestZigBareAndReceiverCallsResolve(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "analysis.zig", `const analysis = struct {};
+	// `analysis` names the file itself, so `analysis.f()` calls the file's
+	// own f. A call through a container that declares no f gives no edge.
+	writeFile(t, repo, "analysis.zig", `const analysis = @This();
 
 const Type = struct {
     pub fn lookupSymbol(self: *Type) void {
@@ -17761,6 +17910,12 @@ fn resolveVarDeclAlias(t: Type) void {
 fn definitionToken() void {
     analysis.resolveVarDeclAlias(Type{});
 }
+
+const empty = struct {};
+
+fn throughEmpty() void {
+    empty.resolveTypeOfNode();
+}
 `)
 
 	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{Worktree: true})
@@ -17775,6 +17930,12 @@ fn definitionToken() void {
 	}
 	if !hasRelationBySymbolName(snapshot, "CALLS", "resolveVarDeclAlias", "lookupSymbol") {
 		t.Errorf("missing Zig receiver CALLS resolveVarDeclAlias->lookupSymbol: %#v", relationsOfType(snapshot.Relations, "CALLS"))
+	}
+	if !slices.ContainsFunc(snapshot.Symbols, func(s SymbolRecord) bool { return s.Name == "throughEmpty" }) {
+		t.Fatalf("missing Zig symbol throughEmpty: %#v", snapshot.Symbols)
+	}
+	if hasRelationBySymbolName(snapshot, "CALLS", "throughEmpty", "resolveTypeOfNode") {
+		t.Errorf("unexpected Zig CALLS throughEmpty->resolveTypeOfNode through a container without it: %#v", relationsOfType(snapshot.Relations, "CALLS"))
 	}
 }
 
@@ -18158,7 +18319,7 @@ def caller():
 // is NOT defined in the imported submodule must not fabricate an edge to a
 // globally unique same-named symbol elsewhere in the workspace (here the
 // package __init__.py). The dedicated path never reaches the globally-unique
-// fallback; with no module-scoped local target it emits only the external edge.
+// fallback. A known local module with no such export gives no call edge.
 func TestPythonDottedCallDoesNotFabricateGloballyUniqueEdge(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "acme/__init__.py", `def zonk():
@@ -18178,26 +18339,10 @@ def call_it():
 	if err != nil {
 		t.Fatal(err)
 	}
-	symbolsByID := map[string]SymbolRecord{}
-	for _, s := range snapshot.Symbols {
-		symbolsByID[s.ID] = s
-	}
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" || lastSegment(r.FromID) != "call_it" {
-			continue
+		if r.Type == "CALLS" && lastSegment(r.FromID) == "call_it" {
+			t.Fatalf("unexpected call to missing local attribute acme.service.zonk: %#v", r)
 		}
-		if to, ok := symbolsByID[r.ToID]; ok && to.Name == "zonk" {
-			t.Fatalf("dotted call fabricated wrong edge call_it -> zonk @ %s (service.py has no zonk)", to.FilePath)
-		}
-	}
-	found := false
-	for _, r := range snapshot.Relations {
-		if r.Type == "CALLS" && lastSegment(r.FromID) == "call_it" && r.ToID == externalID("symbol", "acme.service.zonk") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("missing external CALLS call_it -> acme.service.zonk: %#v", relationsOfType(snapshot.Relations, "CALLS"))
 	}
 }
 

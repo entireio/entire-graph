@@ -23,9 +23,24 @@ pub(crate) struct NestedDefinition {
     pub(crate) body: std::ops::Range<usize>,
 }
 
+// One entry per owner and written spelling, with the index into Scopes::calls
+// (None for normal name resolution) and absolute identifier byte position.
+// Retain these only for a measured export. Class body scans use synthetic
+// source and cannot recover a position from the text passed to the scanner.
+type DirectSites = HashMap<String, HashMap<String, Vec<(Option<usize>, usize)>>>;
+
+#[derive(Default)]
+struct CallSites {
+    direct: DirectSites,
+    // Aligned with the resolved AttributeCall entries for each owner.
+    attributes: HashMap<String, Vec<usize>>,
+}
+
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    pub(crate) stars: Vec<(usize, String)>,
+    pub(crate) all: Option<Vec<String>>,
     // Owner and absolute opening parenthesis identify a selector even
     // when the same name is rebound between two calls in one function.
     imported_receivers: HashMap<String, HashMap<usize, usize>>,
@@ -41,6 +56,7 @@ pub(crate) struct Scopes {
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
+    sites: Option<Box<CallSites>>,
 }
 
 /// A Python module's `from module import ...` statements and its literal
@@ -49,7 +65,7 @@ pub(crate) struct Scopes {
 #[derive(Default)]
 pub(crate) struct ModuleImports {
     /// Module text and either None for `*` or (original, local) pairs.
-    pub(crate) imports: Vec<(String, Option<Vec<(String, String)>>)>,
+    pub(crate) imports: Vec<(String, Option<Vec<(String, String)>>, usize)>,
     /// The names a module-level `__all__` lists, when every assignment to
     /// it is a literal list or tuple of strings.
     pub(crate) all: Option<Vec<String>>,
@@ -73,10 +89,62 @@ pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<Modu
         source.as_bytes(),
         super::Language::Python,
     );
-    let src = source.as_bytes();
+    Some(module_imports(
+        unsafe { ts_tree_root_node(tree.0) },
+        source.as_bytes(),
+    ))
+}
+
+// Share the syntax walk with the module export index, which already has a tree.
+fn module_imports(root: Node, src: &[u8]) -> ModuleImports {
     let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
-    let root = unsafe { ts_tree_root_node(tree.0) };
-    let mut out = ModuleImports::default();
+    let mut out = ModuleImports {
+        imports: Vec::new(),
+        all: literal_all(root, src),
+    };
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        // An import inside a function or class body binds a local or class
+        // attribute, not a module attribute a star import can re-export.
+        if matches!(
+            node.ty(),
+            b"function_definition" | b"class_definition" | b"lambda"
+        ) {
+            continue;
+        }
+        if node.ty() != b"import_from_statement" {
+            stack.extend(node.children());
+            continue;
+        }
+        let Some(module) = node.field(b"module_name") else {
+            continue;
+        };
+        let mut names = Vec::new();
+        let mut star = false;
+        for item in node.children() {
+            if item.start() == module.start() {
+                continue;
+            }
+            match item.ty() {
+                b"wildcard_import" => star = true,
+                b"dotted_name" => names.push((text(item), text(item))),
+                b"aliased_import" => {
+                    if let (Some(name), Some(alias)) = (item.field(b"name"), item.field(b"alias")) {
+                        names.push((text(name), text(alias)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.imports
+            .push((text(module), (!star).then_some(names), node.start()));
+    }
+    out.imports.sort();
+    out
+}
+
+fn literal_all(root: Node, src: &[u8]) -> Option<Vec<String>> {
+    let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
     // __all__ is read at module level only. Any form other than a literal
     // list or tuple of plain strings leaves it unknown.
     let mut all: Option<Vec<String>> = None;
@@ -159,45 +227,7 @@ pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<Modu
             nodes.extend(node.children());
         }
     }
-    out.all = all.filter(|_| known);
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        // An import inside a function or class body binds a local or class
-        // attribute, not a module attribute a star import can re-export.
-        if matches!(
-            node.ty(),
-            b"function_definition" | b"class_definition" | b"lambda"
-        ) {
-            continue;
-        }
-        if node.ty() != b"import_from_statement" {
-            stack.extend(node.children());
-            continue;
-        }
-        let Some(module) = node.field(b"module_name") else {
-            continue;
-        };
-        let mut names = Vec::new();
-        let mut star = false;
-        for item in node.children() {
-            if item.start() == module.start() {
-                continue;
-            }
-            match item.ty() {
-                b"wildcard_import" => star = true,
-                b"dotted_name" => names.push((text(item), text(item))),
-                b"aliased_import" => {
-                    if let (Some(name), Some(alias)) = (item.field(b"name"), item.field(b"alias")) {
-                        names.push((text(name), text(alias)));
-                    }
-                }
-                _ => {}
-            }
-        }
-        out.imports.push((text(module), (!star).then_some(names)));
-    }
-    out.imports.sort();
-    Some(out)
+    all.filter(|_| known)
 }
 
 /// Decode the escapes of a plain (not raw) Python string body. None for a
@@ -284,7 +314,13 @@ fn walk<'a, T: Default>(
     let root = unsafe { ts_tree_root_node(tree.0) };
     // Preserve complete receiver sites in partial trees. Annotations
     // and module bindings require a clean scope walk.
-    let mut walker = Walker {
+    let mut walker = walker_for_tree(root, source, symbols);
+    walker.collect(root, None);
+    finish(walker, root.has_error(), root)
+}
+
+fn walker_for_tree<'a>(root: Node, source: &'a str, symbols: &'a [Symbol]) -> Walker<'a> {
+    Walker {
         source,
         symbols,
         frames: vec![Frame::default()],
@@ -305,9 +341,70 @@ fn walk<'a, T: Default>(
         class_bodies: HashMap::new(),
         receivers: Vec::new(),
         nested_bodies: HashMap::new(),
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ImportBindings {
+    pub guards: HashSet<usize>,
+    pub loaders: HashMap<usize, String>,
+}
+
+// Nodes never leave the lifetime of the input tree. Keep the assignment
+// position as the key so two different scopes can use the same spelling.
+#[derive(Default)]
+struct ImportWalk<'a> {
+    calls: Vec<(usize, Node)>,
+    assignments: HashMap<usize, (usize, Node)>,
+    overwritten: HashMap<&'a str, usize>,
+    guards: HashSet<usize>,
+}
+
+pub(super) fn import_bindings(root: Node, src: &[u8]) -> ImportBindings {
+    let Ok(source) = std::str::from_utf8(src) else {
+        return ImportBindings::default();
     };
-    walker.collect(root);
-    finish(walker, root.has_error(), root)
+    let mut walker = walker_for_tree(root, source, &[]);
+    let mut imports = ImportWalk::default();
+    walker.collect(root, Some(&mut imports));
+    // Resolve after collecting the entire scope. A parameter or a later
+    // local assignment hides an outer loader or path throughout a function.
+    let loaders = imports
+        .calls
+        .iter()
+        .filter_map(|&(scope, call)| {
+            let function = call.field(b"function")?;
+            let binding = |n: Node| walker.loader_binding(scope, n);
+            let loader = match function.ty() {
+                b"identifier" => match binding(function) {
+                    (Some((_, Binding::Import(("import_module", "importlib")))), _) => true,
+                    (None, true) => walker.text(function) == "__import__",
+                    _ => false,
+                },
+                b"attribute" => {
+                    let object = function.field(b"object")?;
+                    object.ty() == b"identifier"
+                        && walker.text(function.field(b"attribute")?) == "import_module"
+                        && matches!(binding(object).0, Some((_, Binding::Module("importlib"))))
+                }
+                _ => false,
+            };
+            if !loader {
+                return None;
+            }
+            let arg = call
+                .field(b"arguments")?
+                .children()
+                .into_iter()
+                .find(|n| n.ty() != b"comment")?;
+            let value = walker.import_value(scope, arg, &imports, &mut 64)?;
+            (!value.is_empty()).then_some((call.start(), value))
+        })
+        .collect();
+    ImportBindings {
+        guards: imports.guards,
+        loaders,
+    }
 }
 
 // A local class is not a module. Follow each attribute in that class's
@@ -470,13 +567,18 @@ pub(crate) fn annotations(
 
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
-        Self::with_module_bindings(source, symbols, |_, _| {})
+        Self::new_with_sites(source, symbols, false)
+    }
+
+    pub(crate) fn new_with_sites(source: &str, symbols: &[Symbol], sites: bool) -> Self {
+        Self::with_module_bindings(source, symbols, sites, |_, _, _| {})
     }
 
     pub(crate) fn with_module_bindings(
         source: &str,
         symbols: &[Symbol],
-        mut visit: impl FnMut(&str, Option<(&str, &str)>),
+        sites: bool,
+        mut visit: impl FnMut(&str, usize, Binding),
     ) -> Self {
         walk(source, symbols, |mut walker, malformed, root| {
             let mut state = Self {
@@ -493,8 +595,18 @@ impl Scopes {
                 return state;
             }
             state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
-            state.attribute_calls = walker.attribute_calls();
+            state.sites = sites.then(Box::default);
+            state.attribute_calls = walker.attribute_calls(state.sites.as_deref_mut());
             state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
+            if source.contains("__all__") || (source.contains("import") && source.contains('*')) {
+                let imports = module_imports(root, source.as_bytes());
+                state.all = imports.all;
+                state.stars = imports
+                    .imports
+                    .into_iter()
+                    .filter_map(|(module, names, at)| names.is_none().then_some((at, module)))
+                    .collect();
+            }
             // Package attribute lookup uses the final binding in the module
             // frame. A later assignment or declaration replaces an import.
             for (&name, events) in &walker.frames[0].bindings {
@@ -502,16 +614,10 @@ impl Scopes {
                 if let Some((at, binding)) = sites.next() {
                     // The last branch of a conditional is not necessarily the
                     // active export. Identical imports still denote one target.
-                    let export = match binding {
-                        Binding::Import(pair) => {
-                            let competing = sites.any(|(_, other)| !matches!(other, Binding::Import(prior) if prior == pair));
-                            let ambiguous = competing
-                                && walker.conditional.iter().any(|region| region.contains(at));
-                            (!ambiguous).then_some(*pair)
-                        }
-                        _ => None,
-                    };
-                    visit(name, export);
+                    let ambiguous = matches!(binding, Binding::Import(_) | Binding::Module(_))
+                        && sites.any(|(_, other)| other != binding)
+                        && walker.conditional.iter().any(|region| region.contains(at));
+                    visit(name, *at, if ambiguous { Binding::Other } else { *binding });
                 }
             }
             // Top-level constructor assignments are useful across modules only
@@ -620,15 +726,34 @@ impl Scopes {
                     .or_default()
                     .entry((*name).to_owned())
                     .or_default() |= generic;
-                if let Some((target, module)) = binding {
+                let index = if let Some((target, module)) = binding {
                     let targets = state
                         .calls
                         .entry(owner.to_owned())
                         .or_default()
                         .entry((*name).to_owned())
                         .or_default();
-                    if !targets.iter().any(|(t, m)| t == target && m == module) {
-                        targets.push((target.to_owned(), module.to_owned()));
+                    Some(
+                        targets
+                            .iter()
+                            .position(|(t, m)| t == target && m == module)
+                            .unwrap_or_else(|| {
+                                targets.push((target.to_owned(), module.to_owned()));
+                                targets.len() - 1
+                            }),
+                    )
+                } else {
+                    None
+                };
+                if let Some(output) = &mut state.sites {
+                    if index.is_some() || generic {
+                        output
+                            .direct
+                            .entry(owner.to_owned())
+                            .or_default()
+                            .entry((*name).to_owned())
+                            .or_default()
+                            .push((index, *pos));
                     }
                 }
             }
@@ -679,6 +804,30 @@ impl Scopes {
             .and_then(|owner| owner.get(local))
             .map_or(&[], Vec::as_slice)
     }
+
+    pub(crate) fn attribute_site(&self, owner: &str, index: usize) -> Option<usize> {
+        self.sites
+            .as_ref()?
+            .attributes
+            .get(owner)?
+            .get(index)
+            .copied()
+    }
+
+    pub(crate) fn direct_sites(
+        &self,
+        from: Option<&Symbol>,
+        local: &str,
+        binding: Option<usize>,
+    ) -> impl Iterator<Item = usize> + '_ {
+        self.sites
+            .as_ref()
+            .and_then(|m| m.direct.get(from.map_or("", |s| s.id.as_str())))
+            .and_then(|names| names.get(local))
+            .into_iter()
+            .flatten()
+            .filter_map(move |&(target, pos)| (target == binding).then_some(pos))
+    }
 }
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
@@ -691,8 +840,15 @@ enum Kind {
     Comprehension,
 }
 
+#[derive(PartialEq, Eq)]
+enum Lookup {
+    AtSite,
+    Selector,
+    Loader,
+}
+
 type Imported<'a> = (&'a str, &'a str);
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Binding<'a> {
     Class(usize),
     Module(&'a str),
@@ -768,24 +924,45 @@ impl<'a> Walker<'a> {
     }
     fn binding(
         &self,
-        mut i: usize,
+        i: usize,
         name: &str,
         pos: usize,
         selector: bool,
-        mut hidden: Option<(&'a str, usize)>,
+        hidden: Option<(&'a str, usize)>,
     ) -> (Option<Binding<'a>>, bool) {
+        let lookup = if selector {
+            Lookup::Selector
+        } else {
+            Lookup::AtSite
+        };
+        let (binding, generic) = self.binding_site(i, name, pos, lookup, hidden);
+        (binding.map(|(_, binding)| binding), generic)
+    }
+
+    fn loader_binding(&self, scope: usize, n: Node) -> (Option<(usize, Binding<'a>)>, bool) {
+        self.binding_site(scope, self.text(n), n.start(), Lookup::Loader, None)
+    }
+
+    fn binding_site(
+        &self,
+        mut i: usize,
+        name: &str,
+        pos: usize,
+        lookup: Lookup,
+        mut hidden: Option<(&'a str, usize)>,
+    ) -> (Option<(usize, Binding<'a>)>, bool) {
         let header = hidden.is_some() || self.frames[i].kind == Kind::Header;
         let mut deferred = false;
         loop {
             let frame = &self.frames[i];
-            deferred |= frame.kind == Kind::Function;
             if let Some(bindings) = frame.bindings.get(name) {
+                let module_selector = lookup == Lookup::Selector && i == 0;
+                let late = deferred && (module_selector || lookup == Lookup::Loader);
                 for &(at, binding) in bindings.iter().rev() {
                     // Functions read module globals at execution time. A
                     // later import is visible, but an unconditional rebinding
                     // still wins. A fallback in another branch (e.g. except
                     // ImportError) does not replace every possible import.
-                    let module_selector = selector && i == 0;
                     if module_selector && matches!(binding, Binding::Other | Binding::Instance(_)) {
                         let idx = self.conditional.partition_point(|range| range.end < at);
                         if self
@@ -796,9 +973,7 @@ impl<'a> Walker<'a> {
                             continue;
                         }
                     }
-                    if (at <= pos || (module_selector && deferred && at != usize::MAX))
-                        && hidden != Some((name, at))
-                    {
+                    if (at <= pos || (late && at != usize::MAX)) && hidden != Some((name, at)) {
                         // A visible local class is a constructor target even inside a
                         // closure. A later assignment or parameter hides it again.
                         let generic = match binding {
@@ -808,7 +983,7 @@ impl<'a> Walker<'a> {
                                 frame.owner.is_empty()
                             }
                         };
-                        return (Some(binding), generic);
+                        return (Some((at, binding)), generic);
                     }
                 }
                 if matches!(frame.kind, Kind::Function | Kind::Comprehension)
@@ -818,6 +993,9 @@ impl<'a> Walker<'a> {
                     return (None, false);
                 }
             }
+            // A function reads its own locals in order. Only after leaving
+            // that frame can a loader or its path capture a later binding.
+            deferred |= frame.kind == Kind::Function;
             hidden = frame.class_name;
             i = if i != 0 && frame.globals.contains(name) {
                 0
@@ -1018,7 +1196,10 @@ impl<'a> Walker<'a> {
 
     // Only one write per class and field can infer a type. Outside __init__
     // a constructor only types later calls in its own method.
-    fn attribute_calls(&self) -> HashMap<String, Vec<AttributeCall>> {
+    fn attribute_calls(
+        &self,
+        mut sites: Option<&mut CallSites>,
+    ) -> HashMap<String, Vec<AttributeCall>> {
         let mut types = HashMap::new();
         let mut calls = Vec::new();
         for (frame_id, frame) in self.frames.iter().enumerate() {
@@ -1079,7 +1260,7 @@ impl<'a> Walker<'a> {
                             f.field(b"object").and_then(|o| self.self_field(o)),
                             f.field(b"attribute"),
                         ) {
-                            calls.push((from, field, self.text(method), n.start()));
+                            calls.push((from, field, method, n.start()));
                         }
                     }
                     continue;
@@ -1171,11 +1352,18 @@ impl<'a> Walker<'a> {
                 if local.is_some_and(|(id, assigned_at)| id != &from.id || at < assigned_at) {
                     continue;
                 }
+                if let Some(sites) = sites.as_deref_mut() {
+                    sites
+                        .attributes
+                        .entry(from.id.clone())
+                        .or_default()
+                        .push(method.start());
+                }
                 out.entry(from.id.clone()).or_default().push(AttributeCall {
                     typ: (*typ).to_owned(),
                     module: (*module).to_owned(),
                     field: field.to_owned(),
-                    method: method.to_owned(),
+                    method: self.text(method).to_owned(),
                     same_method: local.is_some(),
                 });
             }
@@ -1188,15 +1376,141 @@ impl<'a> Walker<'a> {
             .filter(|r| r.ty() == b"call" && !r.has_error())
             .and_then(|r| r.field(b"function"))
             .filter(|t| {
-                t.ty() == b"identifier"
-                    && crate::unicode::capitalised(t.text(self.source.as_bytes()))
+                if t.ty() == b"attribute" {
+                    let Some(obj) = t.field(b"object").filter(|n| n.ty() == b"identifier") else {
+                        return false;
+                    };
+                    return matches!(
+                        self.binding(scope, self.text(obj), t.start(), false, None)
+                            .0,
+                        Some(Binding::Module(_))
+                    ) && t.field(b"attribute").is_some_and(|n| {
+                        crate::unicode::capitalised(n.text(self.source.as_bytes()))
+                    });
+                }
+                if t.ty() != b"identifier" {
+                    return false;
+                }
+                // An alias may change the class name. The receiver pass
+                // verifies the imported class against the defining module.
+                let (import, generic) = self.lookup(scope, self.text(*t), t.start());
+                import.is_some()
+                    || generic && crate::unicode::capitalised(t.text(self.source.as_bytes()))
             })
-            // A capitalized parameter or rebound name is not evidence
-            // for constructing the same-named class.
-            .filter(|t| self.lookup(scope, self.text(*t), t.start()).1)
     }
 
-    fn collect(&mut self, root: Node) {
+    // Evaluate a complete parsed operand or none of it. The shared budget
+    // bounds both long chains and repeated expansion of the same constant.
+    fn import_value(
+        &self,
+        scope: usize,
+        n: Node,
+        imports: &ImportWalk,
+        budget: &mut usize,
+    ) -> Option<String> {
+        *budget = budget.checked_sub(1)?;
+        if n.has_error() {
+            return None;
+        }
+        let value = |part, budget: &mut usize| self.import_value(scope, part, imports, budget);
+        match n.ty() {
+            b"identifier" => {
+                let (at, _) = self.loader_binding(scope, n).0?;
+                let &(owner, rhs) = imports.assignments.get(&at)?;
+                self.import_value(owner, rhs, imports, budget)
+            }
+            b"parenthesized_expression" => value(
+                n.children().into_iter().find(|c| c.ty() != b"comment")?,
+                budget,
+            ),
+            b"binary_operator" if self.text(n.field(b"operator")?) == "+" => {
+                let mut result = value(n.field(b"left")?, budget)?;
+                result.push_str(&value(n.field(b"right")?, budget)?);
+                Some(result)
+            }
+            b"concatenated_string" => {
+                let mut result = String::new();
+                for part in n.children().into_iter().filter(|c| c.ty() != b"comment") {
+                    result.push_str(&value(part, budget)?);
+                }
+                Some(result)
+            }
+            b"string" => {
+                let mut values = crate::edges::routes::Values::new();
+                for part in n
+                    .children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"interpolation")
+                {
+                    let id = part
+                        .field(b"expression")
+                        .filter(|n| n.ty() == b"identifier")?;
+                    values.insert(self.text(id).to_owned(), value(id, budget)?);
+                }
+                crate::edges::routes::expression(self.text(n), &values)
+            }
+            _ => None,
+        }
+    }
+
+    fn typing_guard(&self, scope: usize, condition: Node, imports: &ImportWalk) -> bool {
+        let binding = |n: Node| {
+            self.binding_site(scope, self.text(n), n.start(), Lookup::AtSite, None)
+                .0
+        };
+        let mut todo = vec![condition];
+        while let Some(test) = todo.pop() {
+            match test.ty() {
+                b"parenthesized_expression" => todo.extend(test.children()),
+                // Every conjunct must be true to reach the positive suite.
+                // Do not descend through disjunctions or negation.
+                b"boolean_operator"
+                    if test
+                        .field(b"operator")
+                        .is_some_and(|op| self.text(op) == "and") =>
+                {
+                    todo.extend(test.field(b"left"));
+                    todo.extend(test.field(b"right"));
+                }
+                b"identifier" => {
+                    if let Some((
+                        at,
+                        Binding::Import((
+                            "TYPE_CHECKING",
+                            module @ ("typing" | "typing_extensions"),
+                        )),
+                    )) = binding(test)
+                    {
+                        if imports
+                            .overwritten
+                            .get(module)
+                            .is_none_or(|&write| write > at)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                b"attribute"
+                    if test
+                        .field(b"attribute")
+                        .is_some_and(|n| self.text(n) == "TYPE_CHECKING") =>
+                {
+                    let object = test.field(b"object").filter(|n| n.ty() == b"identifier");
+                    if let Some((_, Binding::Module(module @ ("typing" | "typing_extensions")))) =
+                        object.and_then(binding)
+                    {
+                        if !imports.overwritten.contains_key(module) {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn collect(&mut self, root: Node, mut imports: Option<&mut ImportWalk<'a>>) {
         let mut todo = vec![(root, 0)];
         while let Some((n, scope)) = todo.pop() {
             if n.ty() == b"ERROR" {
@@ -1220,6 +1534,15 @@ impl<'a> Walker<'a> {
                     self.frames[scope].conditional_end.max(n.end());
             }
             match n.ty() {
+                b"if_statement" | b"elif_clause" => {
+                    if let Some(imports) = imports.as_deref_mut() {
+                        if n.field(b"condition")
+                            .is_some_and(|c| self.typing_guard(scope, c, imports))
+                        {
+                            imports.guards.insert(n.start());
+                        }
+                    }
+                }
                 b"function_definition" | b"lambda" => {
                     let Some(body) = n.field(b"body") else {
                         continue;
@@ -1227,10 +1550,15 @@ impl<'a> Walker<'a> {
                     let mut header = scope;
                     let mut id = owner;
                     let mut definition = None;
-                    if let Some(name) = n.field(b"name") {
+                    let name = n.field(b"name");
+                    if let Some(name) = name {
+                        self.bind(scope, self.text(name), body.start(), Binding::Other);
+                    }
+                    // Import-site collection needs the lexical frame and
+                    // parameters, but runs before symbol ownership exists.
+                    if let Some(name) = name.filter(|_| imports.is_none()) {
                         let name_range = name.start()..name.end();
                         let name = self.text(name);
-                        self.bind(scope, name, body.start(), Binding::Other);
                         let line = unsafe { ts_node_start_point(n).row } as usize + 1;
                         let Some(f) = self
                             .symbols
@@ -1286,7 +1614,8 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 b"decorated_definition"
-                    if children.iter().any(|c| c.ty() == b"class_definition") =>
+                    if imports.is_none()
+                        && children.iter().any(|c| c.ty() == b"class_definition") =>
                 {
                     // A function already scans decorator expressions on local
                     // classes. Bare decorators still need a synthetic call.
@@ -1368,6 +1697,11 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 b"call" => {
+                    if let Some(imports) = imports.as_deref_mut() {
+                        imports.calls.push((scope, n));
+                        todo.extend(children.into_iter().rev().map(|child| (child, scope)));
+                        continue;
+                    }
                     // Only collect callee expressions in the class scope. A
                     // textual class-body scan would also pick up nested methods.
                     if self.frames[scope].class_body {
@@ -1427,6 +1761,32 @@ impl<'a> Walker<'a> {
                     } else {
                         n.end()
                     };
+                    if let (Some(imports), Some(left), Some(rhs)) =
+                        (imports.as_deref_mut(), n.field(b"left"), n.field(b"right"))
+                    {
+                        if left.ty() == b"identifier" && n.ty() == b"assignment" {
+                            imports.assignments.insert(at, (scope, rhs));
+                        }
+                        if left.ty() == b"attribute"
+                            && left
+                                .field(b"attribute")
+                                .is_some_and(|a| self.text(a) == "TYPE_CHECKING")
+                            && matches!(self.frames[scope].kind, Kind::Module | Kind::Class)
+                        {
+                            if let Some(obj) =
+                                left.field(b"object").filter(|n| n.ty() == b"identifier")
+                            {
+                                if let Some(Binding::Module(
+                                    module @ ("typing" | "typing_extensions"),
+                                )) = self
+                                    .binding(scope, self.text(obj), obj.start(), false, None)
+                                    .0
+                                {
+                                    imports.overwritten.entry(module).or_insert(at);
+                                }
+                            }
+                        }
+                    }
                     if n.ty() == b"assignment"
                         && at != usize::MAX
                         && self.frames[scope].method().is_some()
@@ -1510,6 +1870,54 @@ impl<'a> Walker<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn synthetic_class_scan_keeps_original_decorator_and_body_positions() {
+        let source = "@factory\r\nclass Box:\r\n    # 🐍 factory()\r\n    value = factory()\r\n";
+        let class = Symbol {
+            id: "Box".into(),
+            name: "Box".into(),
+            kind: "class".into(),
+            source_start_byte: source.find("class").unwrap(),
+            start_line: 2,
+            end_line: 4,
+            ..Default::default()
+        };
+        let scopes = Scopes::new_with_sites(source, std::slice::from_ref(&class), true);
+        assert!(scopes.class_bodies.contains_key(&class.id));
+        let mut sites: Vec<_> = scopes.direct_sites(Some(&class), "factory", None).collect();
+        sites.sort_unstable();
+        assert_eq!(sites, [1, source.rfind("factory").unwrap()]);
+        assert!(scopes.direct_sites(None, "factory", None).next().is_none());
+    }
+
+    #[test]
+    fn direct_sites_follow_each_alias_binding_and_skip_non_calls() {
+        let source = concat!(
+            "from one import first as call\r\n",
+            "s = '🐍 call()'; call(); call()\r\n",
+            "from two import second as call\r\n",
+            "call() # call()\r\n",
+        );
+        let sites = Scopes::new_with_sites(source, &[], true);
+        let starts: Vec<_> = source.match_indices("call()").map(|(i, _)| i).collect();
+        for (binding, (member, _)) in sites.targets(None, "call").iter().enumerate() {
+            let expected = match member.as_str() {
+                "first" => &starts[1..3],
+                "second" => &starts[3..4],
+                _ => panic!("unexpected imported target {member}"),
+            };
+            assert_eq!(
+                sites
+                    .direct_sites(None, "call", Some(binding))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        assert_eq!(sites.targets(None, "call").len(), 2);
+        assert!(sites.direct_sites(None, "call", None).next().is_none());
+        assert!(Scopes::new(source, &[]).sites.is_none());
+    }
+
     #[test]
     fn parameter_blocks_workspace_fallback_but_declaration_is_not_a_call() {
         let source =

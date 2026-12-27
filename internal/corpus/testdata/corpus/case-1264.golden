@@ -22,4 +22,4 @@ DEFINES file:Greeter.m -> Objective-C:Greeter.m:method:Greeter.shared exact 1 fi
 EXTENDS Objective-C:Greeter.h:class:Greeter -> external:type:NSObject name_only 0.8 external/external
 IMPLEMENTS Objective-C:Greeter.h:class:Greeter -> Objective-C:Greeter.h:interface:Greeting exact 0.9 file/symbol
 INHERITS Objective-C:Greeter.h:class:Greeter -> external:type:NSObject name_only 0.8 external/external
-records sha256 39a02424ae2132bc0c5c2e00204e4497aa4c29ae3991b27cacc52efb0055fdbe
+records sha256 826367f21e37db9d63baba1d12ef735c1fc65dc009e6257c88b321fc49e88229

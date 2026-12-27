@@ -1,0 +1,39 @@
+stats files=2 parsed=2 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Cache.h" Objective-C
+file "Cache.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Cache.h:class:Cache 2-7 "@interface Cache : NSObject + (void)refresh; - (void)refresh; - (void)moveLayout:(int)a intoGroupType:(int)b; - (void)moveLayoutintoGroupType:(int)a; @end"
+symbol Objective-C:Cache.m:function:classHelper 2-2 "void classHelper(void)"
+symbol Objective-C:Cache.m:function:instHelper 3-3 "void instHelper(void)"
+symbol Objective-C:Cache.m:class:Cache 4-10 "@implementation Cache - (void)refresh { instHelper(); } + (void)refresh { classHelper(); } - (void)moveLayout:(int)a intoGroupType:(int)b {} - (void)moveLayoutintoGroupType:(int)a {} - (void)rec { [self rec]; } @end"
+symbol Objective-C:Cache.m:method:Cache.refresh#sig:32cf92577c62ef29 5-5 "- (void)refresh" qualified "Cache.refresh" in Objective-C:Cache.m:class:Cache
+symbol Objective-C:Cache.m:method:Cache.refresh#sig:02667f228056192a 6-6 "+ (void)refresh" qualified "Cache.refresh" in Objective-C:Cache.m:class:Cache
+symbol Objective-C:Cache.m:method:Cache.moveLayout:intoGroupType: 7-7 "- (void)moveLayout:(int)a intoGroupType:(int)b" qualified "Cache.moveLayout:intoGroupType:" in Objective-C:Cache.m:class:Cache
+symbol Objective-C:Cache.m:method:Cache.moveLayoutintoGroupType: 8-8 "- (void)moveLayoutintoGroupType:(int)a" qualified "Cache.moveLayoutintoGroupType:" in Objective-C:Cache.m:class:Cache
+symbol Objective-C:Cache.m:method:Cache.rec 9-9 "- (void)rec" qualified "Cache.rec" in Objective-C:Cache.m:class:Cache
+symbol Objective-C:Cache.m:function:user 11-11 "void user(Cache *c)"
+CALLS Objective-C:Cache.m:function:user -> Objective-C:Cache.m:method:Cache.refresh#sig:02667f228056192a type_inferred 0.82 file/symbol
+CALLS Objective-C:Cache.m:function:user -> Objective-C:Cache.m:method:Cache.refresh#sig:32cf92577c62ef29 type_inferred 0.83 file/symbol
+CALLS Objective-C:Cache.m:method:Cache.refresh#sig:02667f228056192a -> Objective-C:Cache.m:function:classHelper exact 0.92 file/symbol
+CALLS Objective-C:Cache.m:method:Cache.refresh#sig:32cf92577c62ef29 -> Objective-C:Cache.m:function:instHelper exact 0.92 file/symbol
+CONTAINS Objective-C:Cache.m:class:Cache -> Objective-C:Cache.m:method:Cache.moveLayout:intoGroupType: exact 1 file/symbol
+CONTAINS Objective-C:Cache.m:class:Cache -> Objective-C:Cache.m:method:Cache.moveLayoutintoGroupType: exact 1 file/symbol
+CONTAINS Objective-C:Cache.m:class:Cache -> Objective-C:Cache.m:method:Cache.rec exact 1 file/symbol
+CONTAINS Objective-C:Cache.m:class:Cache -> Objective-C:Cache.m:method:Cache.refresh#sig:02667f228056192a exact 1 file/symbol
+CONTAINS Objective-C:Cache.m:class:Cache -> Objective-C:Cache.m:method:Cache.refresh#sig:32cf92577c62ef29 exact 1 file/symbol
+DEFINES file:Cache.h -> Objective-C:Cache.h:class:Cache exact 1 file/symbol
+DEFINES file:Cache.m -> Objective-C:Cache.m:class:Cache exact 1 file/symbol
+DEFINES file:Cache.m -> Objective-C:Cache.m:function:classHelper exact 1 file/symbol
+DEFINES file:Cache.m -> Objective-C:Cache.m:function:instHelper exact 1 file/symbol
+DEFINES file:Cache.m -> Objective-C:Cache.m:function:user exact 1 file/symbol
+DEFINES file:Cache.m -> Objective-C:Cache.m:method:Cache.moveLayout:intoGroupType: exact 1 file/symbol
+DEFINES file:Cache.m -> Objective-C:Cache.m:method:Cache.moveLayoutintoGroupType: exact 1 file/symbol
+DEFINES file:Cache.m -> Objective-C:Cache.m:method:Cache.rec exact 1 file/symbol
+DEFINES file:Cache.m -> Objective-C:Cache.m:method:Cache.refresh#sig:02667f228056192a exact 1 file/symbol
+DEFINES file:Cache.m -> Objective-C:Cache.m:method:Cache.refresh#sig:32cf92577c62ef29 exact 1 file/symbol
+EXTENDS Objective-C:Cache.h:class:Cache -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Cache.h:class:Cache -> external:type:NSObject name_only 0.8 external/external
+PARAM_TYPE Objective-C:Cache.m:function:user -> Objective-C:Cache.m:class:Cache exact 0.85 file/symbol
+USES_TYPE Objective-C:Cache.m:function:user -> Objective-C:Cache.m:class:Cache exact 0.85 file/symbol
+records sha256 72df827d4890802e8cfa7cc5f07ecfae13838cdd1b2ed87c0ccb26df02ac3b6f

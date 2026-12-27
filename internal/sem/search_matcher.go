@@ -105,10 +105,47 @@ func (matcher *searchTermMatcher) buildFailures() {
 func (matcher searchTermMatcher) match(text string) []bool {
 	found := make([]bool, matcher.termCount)
 	scanText := text
+	var views []string
 	if !asciiString(text) {
 		scanText = strings.ToLower(text)
+		// Decomposed text matches a term in composed form, and an
+		// accent-free term (`impot`) names accented text (`impôt`).
+		views = searchTextViews(scanText)
 	}
-	remaining := matcher.termCount
+	remaining := matcher.scan(scanText, found, matcher.termCount)
+	for _, view := range views {
+		remaining = matcher.scan(view, found, remaining)
+	}
+	if len(matcher.fallback) > 0 {
+		lower := strings.ToLower(text)
+		for _, fallback := range matcher.fallback {
+			if found[fallback.index] {
+				continue
+			}
+			found[fallback.index] = strings.Contains(lower, fallback.term)
+			for _, view := range views {
+				found[fallback.index] = found[fallback.index] || strings.Contains(view, fallback.term)
+			}
+		}
+	}
+	if len(matcher.aliasTerms) > 0 {
+		for index := range matcher.aliasTerms {
+			found[index] = false
+		}
+		for _, tokens := range searchSourceTokens(text) {
+			for _, token := range tokens {
+				for _, index := range matcher.aliasTokens[token] {
+					found[index] = true
+				}
+			}
+		}
+	}
+	return found
+}
+
+// scan runs the automaton over lowered text, marking the terms it finds, and
+// returns how many terms are still unfound.
+func (matcher searchTermMatcher) scan(scanText string, found []bool, remaining int) int {
 	state := 0
 	for offset := 0; offset < len(scanText) && remaining > 0; offset++ {
 		character := scanText[offset]
@@ -133,27 +170,7 @@ func (matcher searchTermMatcher) match(text string) []bool {
 			}
 		}
 	}
-	if len(matcher.fallback) > 0 {
-		lower := strings.ToLower(text)
-		for _, fallback := range matcher.fallback {
-			if !found[fallback.index] && strings.Contains(lower, fallback.term) {
-				found[fallback.index] = true
-			}
-		}
-	}
-	if len(matcher.aliasTerms) > 0 {
-		for index := range matcher.aliasTerms {
-			found[index] = false
-		}
-		for _, tokens := range searchSourceTokens(text) {
-			for _, token := range tokens {
-				for _, index := range matcher.aliasTokens[token] {
-					found[index] = true
-				}
-			}
-		}
-	}
-	return found
+	return remaining
 }
 
 func asciiString(value string) bool {

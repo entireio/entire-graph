@@ -28,7 +28,7 @@ func TestSearchCacheRefusesHistoryRefreshAfterMetadataChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := newCacheEntry(cache, "search", searchSnapshotCacheVersion, key)
+	entry, err := newCacheEntry(cache, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestSearchCacheRejectsFailedOrCanceledHistoryRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := newCacheEntry(cache, "search", searchSnapshotCacheVersion, key)
+	entry, err := newCacheEntry(cache, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		t.Fatal(err)
 	}

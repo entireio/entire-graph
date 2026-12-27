@@ -1,0 +1,91 @@
+name: merge-conflict
+
+# Only pull_request events tell us whether a branch update belongs to a
+# draft. Keep push checks for the merge queue. A direct synchronize event
+# cancels the previous run without starting a runner. On that event the
+# existing semantic-diff checkout checks the merge parents and calls this
+# workflow for file diagnostics if the base moved, another base is ready
+# or the comparison was inconclusive. GitHub suppresses pull_request events
+# for existing conflicts, so ready-conflicts.yml reports those by API.
+#
+# The job never builds or executes code from the branch beyond the check script
+# itself, which comes from the same commit as this file:
+#
+#   * the checkout is sparse, holding only the check script, with no
+#     credentials persisted;
+#   * the branch is merged in memory by `git merge-tree`, which writes no
+#     working tree, runs no hooks and uses only built-in merge drivers;
+#   * the token is read-only, is given only to the script's Git (through its
+#     environment) and to the pull request lookup, and the job uses no secrets;
+#   * branch names reach the step only through its environment and are
+#     passed to the script as single arguments.
+on:
+  push:
+    branches: ['gh-readonly-queue/**']
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+  workflow_call:
+    inputs:
+      check_update:
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  # A direct edit must not cancel the diagnostic called by semantic-diff.
+  # That caller cancels its own fallback on a new head or a return to draft.
+  group: merge-conflict-${{ github.event.pull_request.number || github.sha }}${{ inputs.check_update && '-update' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  merge-conflict:
+    name: Merges cleanly into the base branch
+    # A deletion has no head. The lookup uses the local repository owner,
+    # so a fork could match an unrelated branch of the same name.
+    if: >-
+      ${{ !github.event.deleted && !github.event.pull_request.draft &&
+      !(github.event.action == 'synchronize' && !inputs.check_update) &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: scripts/merge-conflict-check.py
+          sparse-checkout-cone-mode: false
+
+      - name: Check the head against each applicable base in memory
+        env:
+          # On `pull_request` the head is the pull request's head, not the
+          # merge commit the run is checked out at.
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          HEAD_OWNER: ${{ github.repository_owner }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Authenticate the script's fetches, including the blobs that the
+          # partial clone fetches lazily during the merge, with the read-only
+          # token, so a private repository works too. It is set in this step's
+          # environment only and never written to the repository's config.
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth#AUTHORIZATION: basic }"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="$auth"
+          python3 -I scripts/merge-conflict-check.py \
+            --head "$HEAD_SHA" \
+            --branch "$BRANCH" \
+            --head-owner "$HEAD_OWNER" \
+            --repository "$GITHUB_REPOSITORY" \
+            --default-branch "$DEFAULT_BRANCH"

@@ -1,0 +1,2 @@
+TypeScript resolves calls to an exported generator declaration
++ TypeScript:src/gen.ts:function:useGen -> TypeScript:src/gen.ts:function:gen

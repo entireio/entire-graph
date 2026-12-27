@@ -21,11 +21,11 @@ pub(crate) struct Receiver {
 
 pub(crate) fn collect(src: &str) -> Option<Vec<Site>> {
     let mut sites = Vec::new();
-    scan(src, |site| sites.push(site))?;
+    scan(src, |site, _| sites.push(site))?;
     Some(sites)
 }
 
-pub(crate) fn scan(src: &str, mut emit: impl FnMut(Site)) -> Option<()> {
+pub(crate) fn scan(src: &str, mut emit: impl FnMut(Site, usize)) -> Option<()> {
     static VAR: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"(?:^|[;\n]|\*/)\s*var\b").unwrap());
     static ARG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -46,12 +46,16 @@ pub(crate) fn scan(src: &str, mut emit: impl FnMut(Site)) -> Option<()> {
     let root = unsafe { ts_tree_root_node(tree.0) };
     let text = |n: Node| &src[n.start()..n.end()];
     let mut add = |n: Node, receiver| {
-        emit(Site {
-            text: text(n).into(),
-            start: unsafe { ts_node_start_point(n).row } as usize + 1,
-            end: unsafe { ts_node_end_point(n).row } as usize + 1,
-            receiver,
-        })
+        let end = n.end();
+        emit(
+            Site {
+                text: src[n.start()..end].into(),
+                start: unsafe { ts_node_start_point(n).row } as usize + 1,
+                end: unsafe { ts_node_end_point(n).row } as usize + 1,
+                receiver,
+            },
+            end,
+        )
     };
     for decl in root.children() {
         if decl.ty() == b"var_declaration" {

@@ -1,0 +1,9 @@
+syntax = "proto2";
+
+import "compat/o.proto";
+import "compat/r.proto";
+
+// The proto2 label and the package share a word.
+message M {
+  optional .optional.T value = 1;
+}
