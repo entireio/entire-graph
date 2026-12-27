@@ -132,10 +132,13 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
+	"With closure called after the write":                              "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With closure called before and after the write":                   "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With closure never called":                                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"With closure passed to another function":                          "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"With middleware written after a deferred registration":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"With of two middlewares, the second written later":                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"Group callback Use with a later write":                            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
-	"With inside a closure called before the reassignment":             "NOT INTENDED, open: the Rust walk does not order a closure's call before a later write, so it drops a route the Go engine keeps",
 	"variadic parameter writing its own name keeps a package variable": "kept as on main: the Go engine counts the parameter's write as the package variable's and loses a correct route",
 	// Intent (b): a router behind http.StripPrefix through a same-file helper
 	// gets no route; the Go engine does not see the helper used as a
@@ -2878,6 +2881,7 @@ func main() {
 	http.ListenAndServe(":1", r)
 }
 `,
+			want: []string{"/x -> xH"},
 		},
 		{
 			name: "With of two middlewares, the second written later",
@@ -2959,6 +2963,267 @@ func main() {
 }
 `,
 			want: []string{"/a/s -> xH"},
+		},
+		{
+			name: "With closure called before the write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func run(f func()) { f() }
+func main() {
+	r := chi.NewRouter()
+	mw := http.Handler(nil)
+	_ = mw
+	m := func(n http.Handler) http.Handler { return n }
+	register := func() { r.With(m).Get("/x", xH) }
+	register()
+	m = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "With closure called after the write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func run(f func()) { f() }
+func main() {
+	r := chi.NewRouter()
+	mw := http.Handler(nil)
+	_ = mw
+	m := func(n http.Handler) http.Handler { return n }
+	register := func() { r.With(m).Get("/x", xH) }
+	m = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	register()
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "With closure called before and after the write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func run(f func()) { f() }
+func main() {
+	r := chi.NewRouter()
+	mw := http.Handler(nil)
+	_ = mw
+	m := func(n http.Handler) http.Handler { return n }
+	register := func() { r.With(m).Get("/x", xH) }
+	register()
+	m = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	register()
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "With closure never called",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func run(f func()) { f() }
+func main() {
+	r := chi.NewRouter()
+	mw := http.Handler(nil)
+	_ = mw
+	m := func(n http.Handler) http.Handler { return n }
+	register := func() { r.With(m).Get("/x", xH) }
+	_ = register
+	m = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "With closure passed to another function",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func run(f func()) { f() }
+func main() {
+	r := chi.NewRouter()
+	mw := http.Handler(nil)
+	_ = mw
+	m := func(n http.Handler) http.Handler { return n }
+	register := func() { r.With(m).Get("/x", xH) }
+	run(register)
+	m = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "Use closure called before the write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func run(f func()) { f() }
+func main() {
+	r := chi.NewRouter()
+	mw := http.Handler(nil)
+	_ = mw
+	m := func(n http.Handler) http.Handler { return n }
+	register := func() { r.Use(m); r.Get("/x", xH) }
+	register()
+	m = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "Use closure called after the write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func run(f func()) { f() }
+func main() {
+	r := chi.NewRouter()
+	mw := http.Handler(nil)
+	_ = mw
+	m := func(n http.Handler) http.Handler { return n }
+	register := func() { r.Use(m); r.Get("/x", xH) }
+	m = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	register()
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "Use closure called before and after the write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func run(f func()) { f() }
+func main() {
+	r := chi.NewRouter()
+	mw := http.Handler(nil)
+	_ = mw
+	m := func(n http.Handler) http.Handler { return n }
+	register := func() { r.Use(m); r.Get("/x", xH) }
+	register()
+	m = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	register()
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "Use closure never called",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func run(f func()) { f() }
+func main() {
+	r := chi.NewRouter()
+	mw := http.Handler(nil)
+	_ = mw
+	m := func(n http.Handler) http.Handler { return n }
+	register := func() { r.Use(m); r.Get("/x", xH) }
+	_ = register
+	m = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "Use closure passed to another function",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func run(f func()) { f() }
+func main() {
+	r := chi.NewRouter()
+	mw := http.Handler(nil)
+	_ = mw
+	m := func(n http.Handler) http.Handler { return n }
+	register := func() { r.Use(m); r.Get("/x", xH) }
+	run(register)
+	m = func(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "package-level mux forwarded to a helper and served behind StripPrefix",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+var m = http.NewServeMux()
+func reg(r *http.ServeMux) { r.HandleFunc("/x", xH) }
+func main() {
+	reg(m)
+	http.ListenAndServe(":1", http.StripPrefix("/api", m))
+}
+`,
+		},
+		{
+			name: "control package-level mux forwarded to a helper and served plainly",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+var m = http.NewServeMux()
+func reg(r *http.ServeMux) { r.HandleFunc("/x", xH) }
+func main() {
+	reg(m)
+	http.ListenAndServe(":1", m)
+}
+`,
+			want: []string{"/x -> xH"},
 		},
 	}, nil)
 }
