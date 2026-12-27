@@ -43,6 +43,7 @@ pub(super) fn package_key(f: &File) -> (String, String) {
 /// Extract the identifier from a Go `package <ident>` clause, skipping leading
 /// comments and whitespace.
 fn parse_package_name(src: &str) -> Option<&str> {
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let bytes = src.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -91,6 +92,10 @@ fn parse_package_name(src: &str) -> Option<&str> {
         }
     }
     let name_rest = rest.get(j..)?;
+    let first_char = name_rest.chars().next()?;
+    if !(first_char == '_' || unicode_ident::is_xid_start(first_char)) {
+        return None;
+    }
     let end = name_rest
         .find(|c: char| !unicode_ident::is_xid_continue(c))
         .unwrap_or(name_rest.len());
@@ -1142,7 +1147,27 @@ func bad(
             parse_package_name("// hi\n/* block */\npackage café"),
             Some("café")
         );
+        assert_eq!(parse_package_name("\u{feff}package app\n"), Some("app"));
+        assert_eq!(
+            parse_package_name("\u{feff}// comment\npackage app\n"),
+            Some("app")
+        );
+        assert_eq!(parse_package_name("package 123"), None);
         assert_eq!(parse_package_name("package _"), None);
         assert_eq!(parse_package_name("package"), None);
+    }
+
+    #[test]
+    fn bom_prefixed_file_shares_package_router() {
+        let router =
+            "\u{feff}package app\nimport \"github.com/gin-gonic/gin\"\nvar r = gin.New()\n";
+        let routes = "package app\nimport \"github.com/gin-gonic/gin\"\nfunc h(c *gin.Context) {}\nfunc main() { r.GET(\"/x\", h) }\n";
+        let (_reg, rows) = resolve_files(vec![("router.go", router), ("routes.go", routes)]);
+        assert!(
+            rows.iter().any(|r| r.kind == "HANDLES_ROUTE"
+                && r.from_id.ends_with(":h")
+                && r.to_id == "external:route:/x"),
+            "expected BOM-prefixed router.go to share package router r (rows: {rows:?})"
+        );
     }
 }
