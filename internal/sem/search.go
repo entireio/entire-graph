@@ -4647,15 +4647,17 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 	if start == 0 {
 		return searchCandidate{}, false
 	}
-	regionText := strings.Join(lines[start-1:end], "\n")
 	pathScore := pathSearchScore(q, filePath)
 	var nameScore float64
 	var nameSignals []string
+	wholeFunction := false
 	if symbol.ID != "" {
 		if q.namesDeclaration(&symbol) {
 			// Extra spellings in one body must not break a tie between
 			// identically named declarations.
 			q.inflections = searchInflections{}
+		} else {
+			wholeFunction = searchEnclosableSymbolKind(symbol.Kind) && start <= symbol.StartLine && end >= symbol.EndLine
 		}
 		nameScore, nameSignals = symbolSearchScore(q, symbol)
 	}
@@ -4663,14 +4665,29 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 	// Every ordinary source-token variant is a case-folded substring. Skip
 	// tokenizing a region that cannot qualify. Alias forms have their own
 	// boundary rules and always go through the ordinary counting path.
+	regionText := strings.Join(lines[start-1:end], "\n")
 	if bodyRequired && len(q.aliasTokens) == 0 && !textMatchesSearchQuery(q, regionText) {
 		return searchCandidate{}, false
 	}
-	counts, length := searchTermCounts(regionText, q)
+	var counts map[string]int
+	var length, first, last int
+	if wholeFunction && end > start {
+		width := end - start + 1
+		if options.MaxRegionLines > 0 {
+			width = minInt(width, options.MaxRegionLines)
+		}
+		if options.MaxSnippetLines > 0 {
+			width = minInt(width, options.MaxSnippetLines)
+		}
+		counts, length, first, last = searchFunctionTerms(q, lines, start, end, symbol.StartLine, width)
+	} else {
+		counts, length = searchTermCounts(regionText, q)
+		first, last = start, end
+	}
 	if bodyRequired && len(counts) == 0 {
 		return searchCandidate{}, false
 	}
-	focus := searchFocusLine(q, lines, start, end)
+	focus := searchFocusLine(q, lines, first, last)
 	if symbol.ID != "" {
 		focus = maxInt(focus, symbol.StartLine)
 	}
@@ -4680,8 +4697,14 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 	// (StartLine <= FocusLine <= EndLine); otherwise the whole response is rejected with
 	// "invalid search result at rank N" (reproducible with --max-snippet-lines 1).
 	focus = minInt(maxInt(focus, start), end)
-	start, end = focusedSnippetRegion(start, end, focus, options.MaxRegionLines)
-	snippetStart, snippetEnd := focusedSnippetRegion(start, end, focus, options.MaxSnippetLines)
+	center := focus
+	if wholeFunction {
+		// Center the display on the span, keeping the focus on a hit.
+		center = maxInt(symbol.StartLine, first+(last-first+1)/2)
+	}
+	start, end = focusedSnippetRegion(start, end, center, options.MaxRegionLines)
+	snippetStart, snippetEnd := focusedSnippetRegion(start, end, center, options.MaxSnippetLines)
+	focus = minInt(maxInt(focus, snippetStart), snippetEnd)
 	snippet := strings.Join(lines[snippetStart-1:snippetEnd], "\n")
 	if snippetStart == snippetEnd {
 		// Join returns the sole input string unchanged. A substring of a
@@ -7568,8 +7591,62 @@ func sparseSearchTermCounts(text string, q searchQuery) (map[string]int, int) {
 	return counts, len(tokens)
 }
 
+// Count every occurrence, but normalize BM25 by the union of the contexts
+// around the declaration and matching lines. Unrelated stretches between
+// hits should not dilute a passage. Display limits never enter this length.
+func searchFunctionTerms(q searchQuery, lines []string, start, end, declaration, width int) (counts map[string]int, length, first, last int) {
+	counts = make(map[string]int)
+	hits := make(map[string]int)
+	var previous [defaultSearchContextLines]int
+	through := start - 1
+	latest := make([]int, len(q.terms))
+	first, last = declaration, declaration
+	best := 0.0
+	for line := start; line <= end; line++ {
+		clear(hits)
+		size := addSearchTermCounts(hits, lines[line-1], q)
+		if line == declaration || len(hits) > 0 {
+			// Include any preceding context the last passage did not cover.
+			for i := maxInt(through+1, line-len(previous)); i < line; i++ {
+				length += previous[i%len(previous)]
+			}
+			through = line + len(previous)
+		}
+		if line <= through {
+			length += size
+		} else {
+			previous[line%len(previous)] = size
+		}
+		if len(hits) == 0 {
+			continue
+		}
+		// Each term's most recent hit suffices to score the window ending
+		// here. Repetition affects frequency, never the number of distinct
+		// words shown. Prefer a tighter span on equal coverage.
+		left, weight := line, 0.0
+		for i, term := range q.terms {
+			if n := hits[term]; n > 0 {
+				counts[term] += n
+				latest[i] = line
+			}
+			if latest[i] > 0 && line-latest[i] < width {
+				left = minInt(left, latest[i])
+				weight += q.weights[term]
+			}
+		}
+		if weight > best || weight == best && line-left < last-first {
+			best, first, last = weight, left, line
+		}
+	}
+	return counts, length, first, last
+}
+
 func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 	counts := map[string]int{}
+	return counts, addSearchTermCounts(counts, text, q)
+}
+
+func addSearchTermCounts(counts map[string]int, text string, q searchQuery) int {
 	length := 0
 	for raw, wholeTokens := range searchSourceTokens(text) {
 		ordinaryTokens := wholeTokens
@@ -7608,7 +7685,7 @@ func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 		}
 		countSearchAliases(counts, q, wholeTokens)
 	}
-	return counts, length
+	return length
 }
 
 // Overlapping full-identifier and camel-case variants describe one occurrence.

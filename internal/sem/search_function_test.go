@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -176,6 +177,75 @@ func TestSearchFunctionDocumentBounds(t *testing.T) {
 	}
 	if hits != 1 {
 		t.Fatalf("got %d candidates for one function", hits)
+	}
+}
+
+func TestSearchFunctionEvidenceLength(t *testing.T) {
+	df := map[string]int{"orchard": 1, "frost": 1, "ribbon": 1}
+	q := buildSearchQuery("orchard frost ribbon").withCorpusPresence(df)
+	makeFunction := func(name, body string) searchCandidate {
+		t.Helper()
+		lines := strings.Split("func "+name+"() {\n"+body+"}", "\n")
+		symbol := SymbolRecord{ID: name, Name: name, Kind: "function", StartLine: 1, EndLine: len(lines)}
+		c, ok := makeSearchDocument(q, "units.go", "Go", lines, 1, len(lines), symbol,
+			SearchOptions{MaxRegionLines: 12, MaxSnippetLines: 4}, nil)
+		if !ok {
+			t.Fatalf("missing candidate for %s", name)
+		}
+		return c
+	}
+	// The same three words occur once each. Extra work far from a tight
+	// passage should not make it rank below three widely separated hits.
+	padding := strings.Repeat("step()\n", 50)
+	gap := strings.Repeat("step()\n", 15)
+	passage := "orchard()\nfrost()\nribbon()\n"
+	candidates := []searchCandidate{
+		makeFunction("Prepare", padding+passage+padding),
+		makeFunction("Expand", padding+padding+passage+padding),
+		makeFunction("Scatter", "orchard()\n"+gap+"frost()\n"+gap+"ribbon()\n"),
+	}
+	scoreSearchCandidates(candidates, q, df, 1)
+	for _, c := range candidates {
+		if !containsString(c.result.Signals, "all-query-terms") {
+			t.Errorf("%s lost evidence: %v", c.result.SymbolID, c.termCounts)
+		}
+	}
+	tight, padded, scattered := candidates[0].score, candidates[1].score, candidates[2].score
+	if tight != padded || tight <= scattered {
+		t.Errorf("tight passage = %v, padded = %v, want equal and above scattered = %v", tight, padded, scattered)
+	}
+}
+
+func TestSearchFunctionEvidenceWindow(t *testing.T) {
+	// Repetition and substrings are weaker than distinct words on
+	// adjacent lines. Keep all occurrences for whole-document scoring.
+	lines := strings.Split("func Prepare() {\norchard()\norchard()\norchard()\n"+
+		"orchardist(frosting, ribboned)\n"+strings.Repeat("step()\n", 40)+
+		"orchard()\nfrost()\nstep()\nribbon()\n}", "\n")
+	q := buildSearchQuery("orchard frost ribbon")
+	symbol := SymbolRecord{ID: "unit", Name: "Prepare", Kind: "function", StartLine: 1, EndLine: len(lines)}
+	c, ok := makeSearchDocument(q, "units.go", "Go", lines, 1, len(lines), symbol,
+		SearchOptions{MaxRegionLines: 8, MaxSnippetLines: 4}, nil)
+	if !ok || c.termCounts["orchard"] != 4 || c.termCounts["frost"] != 1 || c.termCounts["ribbon"] != 1 {
+		t.Fatalf("function counts = %v", c.termCounts)
+	}
+	if got := c.result.Snippet; got != "orchard()\nfrost()\nstep()\nribbon()" {
+		t.Errorf("expected the passage covering all three terms, got %q", got)
+	}
+	for _, limits := range []SearchOptions{
+		{MaxRegionLines: 1, MaxSnippetLines: 6},
+		{MaxRegionLines: 8, MaxSnippetLines: 1},
+		{MaxRegionLines: 80, MaxSnippetLines: 80},
+	} {
+		other, ok := makeSearchDocument(q, "units.go", "Go", lines, 1, len(lines), symbol, limits, nil)
+		if !ok || !maps.Equal(other.termCounts, c.termCounts) || other.docLength != c.docLength {
+			t.Errorf("display limits changed scoring evidence to %v, length %d", other.termCounts, other.docLength)
+		}
+		r := other.result
+		if r.FocusLine < r.SnippetStartLine || r.FocusLine > r.SnippetEndLine ||
+			r.SnippetEndLine-r.SnippetStartLine+1 > min(limits.MaxSnippetLines, limits.MaxRegionLines) {
+			t.Errorf("invalid focus %d in snippet %d-%d", r.FocusLine, r.SnippetStartLine, r.SnippetEndLine)
+		}
 	}
 }
 
