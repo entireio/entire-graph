@@ -18,10 +18,9 @@ pub(crate) struct Facts {
     // C++ symbol names omit the enclosing namespace. Keep the parsed owner
     // separate from the public names, including for out-of-line definitions.
     pub scopes: HashMap<usize, String>,
-    // Only class definitions have field maps. For a class with a base
-    // clause, None means the base cannot be identified unambiguously.
+    // Only class definitions have field maps.
     pub fields: HashMap<String, HashMap<String, Field>>,
-    pub bases: HashMap<String, Option<String>>,
+    bases: HashMap<String, native::Base>,
     // Namespace blocks can reopen. Unlike class fields, these values
     // become visible only at their point of declaration.
     namespace_values: HashMap<String, HashMap<String, NamespaceValue>>,
@@ -37,6 +36,8 @@ pub(crate) struct Facts {
     // An unnamed namespace is implicitly imported by its parent, but
     // declarations in the parent still take priority in qualified lookup.
     anonymous: HashMap<String, String>,
+    // Inline children contribute even to qualified lookup with a direct hit.
+    inline_namespaces: HashMap<String, Vec<String>>,
     pub parameters: HashMap<usize, Parameters>,
     pub exported: HashSet<usize>,
     // Even an ivar without a named receiver type hides an outer function.

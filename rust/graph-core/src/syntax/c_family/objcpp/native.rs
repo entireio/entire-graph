@@ -28,6 +28,12 @@ struct Names {
     // namespace keeps the introduction point of its original name.
     scopes: HashMap<String, usize>,
     aliases: HashMap<String, (usize, String)>,
+    base_aliases: HashMap<String, String>,
+    // Possible declaration scopes by the name used in an out-of-line
+    // definition. A definition does not introduce a second class.
+    header_owners: HashMap<String, HashSet<String>>,
+    // Only a member body can see types declared later in the class.
+    member_body: Range<usize>,
     values: Vec<Binding>,
 }
 
@@ -37,6 +43,30 @@ fn qualified(scope: &str, name: &str) -> String {
     } else {
         format!("{scope}::{name}")
     }
+}
+
+// Each inline marker belongs to the following component, including in
+// a nested definition such as namespace A::inline B.
+fn namespace_parts(n: Node, src: &[u8]) -> Vec<(&str, bool)> {
+    if n.field(b"name").is_none() {
+        return vec![("<anonymous>", false)];
+    }
+    let mut parts = Vec::new();
+    let mut tokens = n.all_children();
+    tokens.reverse();
+    let mut inline = false;
+    while let Some(token) = tokens.pop() {
+        match token.ty() {
+            b"nested_namespace_specifier" => tokens.extend(token.all_children().into_iter().rev()),
+            b"inline" => inline = true,
+            b"namespace_identifier" => {
+                parts.push((text(token, src), inline));
+                inline = false;
+            }
+            _ => {}
+        }
+    }
+    parts
 }
 
 impl Names {
@@ -67,7 +97,7 @@ impl Names {
                 scope,
                 pos,
                 anchored,
-                LookupKind::Qualifier,
+                LookupKind::Qualifier(self.header_owners.get(part)),
                 |parent, bound| {
                     let path = qualified(parent, part);
                     let start = facts
@@ -75,8 +105,11 @@ impl Names {
                         .get(parent)
                         .and_then(|types| types.get(part))
                         .or_else(|| self.scopes.get(&path));
-                    if start.is_some_and(|&start| start <= bound)
-                        || self.alias(&path, bound).is_some()
+                    if start.is_some_and(|&start| {
+                        start <= bound
+                            || (self.member_body.contains(&bound)
+                                && facts.fields.contains_key(parent))
+                    }) || self.alias(&path, bound).is_some()
                     {
                         Declaration::Visible
                     } else {
@@ -276,6 +309,17 @@ impl Names {
             return;
         };
         let name = text(id, src);
+        if global && n.ty() == b"alias_declaration" && !n.has_error() {
+            let base = n
+                .field(b"type")
+                .filter(|target| target.field(b"declarator").is_none())
+                .and_then(|target| declared_type(target, src))
+                .and_then(|ty| self.owner(scope, ty, n.start(), facts))
+                .filter(|owner| facts.fields.contains_key(owner));
+            if let Some(base) = base {
+                self.base_aliases.insert(qualified(scope, name), base);
+            }
+        }
         // In 'struct Item {} value;' the declaration ends before the
         // block which owns the type. Class members see the whole class.
         let container = match parent.ty() {
@@ -306,10 +350,58 @@ impl Names {
         }
     }
 
+    // An out-of-line definition can be the only evidence of a header
+    // declaration. Check namespace bodies (including reopenings), never
+    // local classes or function bodies. Preserve the point of declaration
+    // for types defined in this file.
+    fn note_header_owners(&mut self, root: Node, src: &[u8]) {
+        let mut pending = vec![(String::new(), root)];
+        let mut declared = HashSet::new();
+        while let Some((scope, body)) = pending.pop() {
+            for item in body.children() {
+                if item.ty() == b"namespace_definition" {
+                    if let Some(body) = item.field(b"body") {
+                        let child = namespace_parts(item, src)
+                            .into_iter()
+                            .fold(scope.clone(), |parent, (name, _)| qualified(&parent, name));
+                        declared.insert(child.clone());
+                        pending.push((child, body));
+                    }
+                } else if item.ty() == b"function_definition" {
+                    let Some((name, true)) = item
+                        .field(b"declarator")
+                        .filter(|d| !d.has_error())
+                        .and_then(|d| binding(d, src, false))
+                    else {
+                        continue;
+                    };
+                    if let Some((owner, _)) = name.rsplit_once("::") {
+                        let (parent, name) = owner.rsplit_once("::").map_or_else(
+                            || (scope.clone(), owner),
+                            |(p, n)| (qualified(&scope, p), n),
+                        );
+                        self.header_owners
+                            .entry(name.into())
+                            .or_default()
+                            .insert(parent);
+                    }
+                } else if let Some(id) = item
+                    .field(b"name")
+                    .or_else(|| item.field(b"type")?.field(b"name"))
+                {
+                    declared.insert(qualified(&scope, text(id, src)));
+                }
+            }
+        }
+        for (name, parents) in &mut self.header_owners {
+            parents.retain(|scope| !declared.contains(&qualified(scope, name)));
+        }
+    }
+
     fn enter(&mut self, scope: &str, n: Node, src: &[u8], facts: &mut Facts) {
         self.scopes.entry(scope.to_owned()).or_insert(n.start());
-        // Member function bodies see the whole class, including later
-        // fields. Keep these names for out-of-line definitions as well.
+        // Member bodies see all fields and nested types. Keep each type's
+        // declaration position for parameters and earlier field declarations.
         let Some(body) = n
             .field(b"body")
             .filter(|b| b.ty() == b"field_declaration_list")
@@ -321,8 +413,8 @@ impl Names {
             .into_iter()
             .find(|c| c.ty() == b"base_class_clause")
         {
-            // A base must already be defined. An alias, an unknown type
-            // or multiple bases cannot justify falling back to a free function.
+            // A base must already be defined. Follow a simple local alias
+            // for type lookup only. It cannot justify a free function call.
             let mut types = clause
                 .children()
                 .into_iter()
@@ -333,15 +425,39 @@ impl Names {
                 .filter(|t| matches!(t.ty(), b"type_identifier" | b"qualified_identifier"))
                 .filter(|_| types.next().is_none() && !clause.has_error())
                 .and_then(|t| self.owner(parent, text(t, src), t.start(), facts))
-                .filter(|name| facts.fields.contains_key(name));
+                .map(|name| {
+                    if facts.fields.contains_key(&name) {
+                        Base::Direct(name)
+                    } else if let Some(class) = self.base_aliases.get(&name) {
+                        Base::Alias(class.clone())
+                    } else {
+                        Base::Unknown
+                    }
+                })
+                .unwrap_or(Base::Unknown);
             facts.bases.insert(scope.to_owned(), base);
         }
-        let fields = facts.fields.entry(scope.to_owned()).or_default();
-        for field in body
-            .children()
-            .into_iter()
-            .filter(|c| c.ty() == b"field_declaration")
-        {
+        let mut fields = HashMap::new();
+        for field in body.children() {
+            let ty = if field.ty() == b"field_declaration" {
+                field.field(b"type").unwrap_or(field)
+            } else {
+                field
+            };
+            if matches!(
+                ty.ty(),
+                b"class_specifier"
+                    | b"struct_specifier"
+                    | b"union_specifier"
+                    | b"enum_specifier"
+                    | b"alias_declaration"
+                    | b"type_definition"
+            ) {
+                self.declare_type(ty, src, scope, false, facts);
+            }
+            if field.ty() != b"field_declaration" {
+                continue;
+            }
             let is_static = has_static_specifier(field, src);
             for d in declarators(field) {
                 if let Some((name, false)) = binding(d, src, false) {
@@ -349,6 +465,24 @@ impl Names {
                     fields.insert(name, Field { ty, is_static });
                 }
             }
+        }
+        facts.fields.insert(scope.to_owned(), fields);
+    }
+}
+
+#[derive(Debug)]
+pub(super) enum Base {
+    Direct(String),
+    Alias(String),
+    Unknown,
+}
+
+impl Base {
+    fn scope(&self, kind: LookupKind<'_>) -> Option<&str> {
+        match self {
+            Self::Direct(name) => Some(name),
+            Self::Alias(name) if matches!(kind, LookupKind::Qualifier(_)) => Some(name),
+            _ => None,
         }
     }
 }
@@ -432,6 +566,18 @@ impl Facts {
         std::iter::successors(Some(scope), |s| self.anonymous.get(*s).map(String::as_str))
     }
 
+    fn inline_scopes<'a>(&'a self, scope: &'a str) -> impl Iterator<Item = &'a str> {
+        let mut first = Some(scope);
+        let mut pending = Vec::new();
+        std::iter::from_fn(move || {
+            let next = first.take().or_else(|| pending.pop())?;
+            if let Some(children) = self.inline_namespaces.get(next) {
+                pending.extend(children.iter().map(String::as_str));
+            }
+            Some(next)
+        })
+    }
+
     fn bind_namespace_value(
         &mut self,
         scope: &str,
@@ -486,10 +632,10 @@ pub(crate) enum Declaration {
     Visible,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LookupKind {
+#[derive(Clone, Copy)]
+enum LookupKind<'a> {
     Value,
-    Qualifier,
+    Qualifier(Option<&'a HashSet<String>>),
 }
 
 enum Lookup<'a> {
@@ -521,7 +667,7 @@ impl Facts {
         mut start: &'a str,
         mut at: usize,
         mut qualified: bool,
-        kind: LookupKind,
+        kind: LookupKind<'_>,
         probe: impl Fn(&'a str, usize) -> Declaration,
     ) -> Option<(&'a str, usize)> {
         let imports = self.imports.get(name).into_iter().flatten();
@@ -530,7 +676,7 @@ impl Facts {
             let fallback = if qualified { start } else { "" };
             // A header can supply a missing qualifier. Keep the written
             // path for an out-of-line definition only on a clean miss.
-            let mut later = (kind == LookupKind::Qualifier).then_some(fallback);
+            let mut later = matches!(kind, LookupKind::Qualifier(_)).then_some(fallback);
             let result = self.lookup_scopes(start, at, qualified, kind, |candidate| {
                 let direct = probe(candidate, at);
                 let mut visible = imports
@@ -616,7 +762,7 @@ impl Facts {
         start: &'a str,
         at: usize,
         qualified: bool,
-        kind: LookupKind,
+        kind: LookupKind<'_>,
         mut probe: impl FnMut(&'a str) -> Lookup<'a>,
     ) -> Lookup<'a> {
         let mut deferred = HashMap::<_, Vec<_>>::new();
@@ -625,10 +771,15 @@ impl Facts {
             let mut current = enclosing;
             for _ in 0..=self.bases.len() {
                 let mut found = Lookup::Missing;
+                let mut unknown = false;
+                let mut declared_here = false;
                 let mut pending = deferred.remove(current).unwrap_or_default();
-                let mut next = Some(current);
-                while let Some(scope) = next {
-                    for candidate in self.namespace_scopes(scope) {
+                let mut next = Some((current, true));
+                while let Some((scope, local_scope)) = next {
+                    // Inline namespaces are part of the direct lookup set.
+                    // Merge the whole set before following any directives.
+                    let mut direct = false;
+                    for candidate in self.inline_scopes(scope) {
                         match probe(candidate) {
                             Lookup::Missing => {}
                             Lookup::Blocked => return Lookup::Blocked,
@@ -646,61 +797,75 @@ impl Facts {
                                         imported_at,
                                     };
                                 }
-                                // Qualified lookup follows directives only
-                                // on a miss in the named namespace.
-                                if qualified {
-                                    break;
-                                }
+                                direct = true;
+                                // A named using-declaration introduces
+                                // the name at its own lookup level.
+                                declared_here |= local_scope;
                             }
                         }
-                        for directive in self.directives.get(candidate).into_iter().flatten() {
-                            if directive.start > at
-                                || directive
-                                    .block_end
-                                    .is_some_and(|end| qualified || at >= end)
-                            {
-                                continue;
+                    }
+                    if !qualified || !direct {
+                        for candidate in self.inline_scopes(scope) {
+                            if let Some(private) = self.anonymous.get(candidate) {
+                                pending.push((private.as_str(), local_scope));
                             }
-                            let Some(target) = directive.owner.as_deref() else {
-                                // A directly declared type cannot acquire an
-                                // overload from an unseen header. Still check
-                                // known imports for competing declarations.
-                                if kind == LookupKind::Qualifier
-                                    && candidate == current
-                                    && matches!(found, Lookup::Found { origin, .. } if origin == current)
+                            for directive in self.directives.get(candidate).into_iter().flatten() {
+                                if directive.start > at
+                                    || directive
+                                        .block_end
+                                        .is_some_and(|end| qualified || at >= end)
                                 {
                                     continue;
                                 }
-                                return Lookup::Blocked;
-                            };
-                            if !nominated.insert(target) {
-                                continue;
-                            }
-                            let level = if qualified {
-                                current
-                            } else {
-                                common_namespace(current, target)
-                            };
-                            if level == current {
-                                pending.push(target);
-                            } else {
-                                deferred.entry(level).or_default().push(target);
+                                let Some(target) = directive.owner.as_deref() else {
+                                    unknown = true;
+                                    continue;
+                                };
+                                if !nominated.insert(target) {
+                                    continue;
+                                }
+                                let level = if qualified {
+                                    current
+                                } else {
+                                    common_namespace(current, target)
+                                };
+                                if level == current {
+                                    pending.push((target, false));
+                                } else {
+                                    deferred.entry(level).or_default().push((target, false));
+                                }
                             }
                         }
                     }
                     next = pending.pop();
                 }
+                // A written owner can stand for a declaration from a header
+                // only on a miss. Never add it to the set of visible types.
+                if matches!(found, Lookup::Missing)
+                    && matches!(kind, LookupKind::Qualifier(Some(scopes)) if scopes.contains(current))
+                    && !self.fields.contains_key(current)
+                {
+                    return Lookup::Found {
+                        origin: current,
+                        imported_at: None,
+                    };
+                }
+                // Unseen imports can hide an outer name or add an overload.
+                // A unique type at this level, including in a private
+                // namespace, needs neither an outer scope nor an overload.
+                if unknown && !(matches!(kind, LookupKind::Qualifier(_)) && declared_here) {
+                    return Lookup::Blocked;
+                }
                 if qualified || !matches!(found, Lookup::Missing) {
                     return found;
                 }
-                match self.bases.get(current) {
-                    None => continue 'enclosing,
-                    // An unproved base blocks inherited value lookup, but
-                    // does not erase the written type of a direct field.
-                    Some(None) if kind == LookupKind::Qualifier => continue 'enclosing,
-                    Some(None) => return Lookup::Blocked,
-                    Some(Some(base)) => current = base,
-                }
+                let Some(base) = self.bases.get(current) else {
+                    continue 'enclosing;
+                };
+                let Some(owner) = base.scope(kind) else {
+                    return Lookup::Blocked;
+                };
+                current = owner;
             }
             // More hops than declared bases implies a cycle.
             return Lookup::Blocked;
@@ -910,7 +1075,7 @@ fn call(
                         .and_then(|(ty, at)| names.qualified_owner(owner, ty, *at, &[], facts)),
                 );
             }
-            let Some(base) = facts.bases.get(owner)?.as_deref() else {
+            let Some(base) = facts.bases.get(owner)?.scope(LookupKind::Value) else {
                 break;
             };
             owner = base;
@@ -1059,6 +1224,7 @@ fn lambda_children(n: Node, src: &[u8], values: &mut Vec<Binding>) -> Vec<Node> 
 pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &mut Facts) {
     let source = String::from_utf8_lossy(src);
     let mut names = Names::default();
+    names.note_header_owners(root, src);
     let mut stack = vec![(root, root.end(), std::rc::Rc::<str>::from(""), false, true)];
     while let Some((n, mut end, mut scope, mut initializer, mut global)) = stack.pop() {
         while names
@@ -1074,39 +1240,33 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
             n
         };
         match n.ty() {
-            b"namespace_definition"
-            | b"class_specifier"
-            | b"struct_specifier"
-            | b"union_specifier" => {
-                let name = n.field(b"name").map(|id| text(id, src));
-                let namespace = n.ty() == b"namespace_definition";
-                if !namespace {
-                    names.declare_type(n, src, &scope, global, facts);
-                }
+            b"namespace_definition" => {
                 end = n.end();
-                global &= namespace;
-                // Unnamed namespace blocks reopen the same private scope
-                // within one parent. Unnamed classes are always distinct.
-                let child = match name {
-                    Some(name) => qualified(&scope, name),
-                    None if namespace => qualified(&scope, "<anonymous>"),
+                for (name, inline) in namespace_parts(n, src) {
+                    let child = qualified(&scope, name);
+                    if n.field(b"name").is_none() {
+                        facts.anonymous.insert(scope.to_string(), child.clone());
+                    } else if inline {
+                        let children = facts
+                            .inline_namespaces
+                            .entry(scope.to_string())
+                            .or_default();
+                        if !children.contains(&child) {
+                            children.push(child.clone());
+                        }
+                    }
+                    names.scopes.entry(child.clone()).or_insert(n.start());
+                    scope = child.into();
+                }
+            }
+            b"class_specifier" | b"struct_specifier" | b"union_specifier" => {
+                names.declare_type(n, src, &scope, global, facts);
+                end = n.end();
+                global = false;
+                let child = match n.field(b"name") {
+                    Some(id) => qualified(&scope, text(id, src)),
                     None => qualified(&scope, &format!("<unnamed@{}>", n.start())),
                 };
-                if namespace && name.is_none() {
-                    facts.anonymous.insert(scope.to_string(), child.clone());
-                }
-                // A nested namespace definition introduces each qualifier.
-                if namespace
-                    && n.field(b"name")
-                        .is_some_and(|id| id.ty() == b"nested_namespace_specifier")
-                {
-                    for parent in enclosing_scopes(&child)
-                        .skip(1)
-                        .take_while(|parent| *parent != scope.as_ref())
-                    {
-                        names.scopes.entry(parent.to_owned()).or_insert(n.start());
-                    }
-                }
                 scope = child.into();
                 names.enter(&scope, n, src, facts);
             }
@@ -1146,6 +1306,13 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                     }
                 }
                 if !scope.is_empty() {
+                    if facts.fields.contains_key(scope.as_ref())
+                        && !names.member_body.contains(&n.start())
+                    {
+                        if let Some(body) = n.field(b"body") {
+                            names.member_body = body.start()..body.end();
+                        }
+                    }
                     facts.scopes.insert(n.start(), scope.to_string());
                 } else if global && !has_static_specifier(n, src) {
                     facts.exported.insert(n.start());

@@ -1467,6 +1467,244 @@ namespace M {
 }
 
 #[test]
+fn inline_namespaces_expose_functions_objects_and_types_at_their_declaration() {
+    let src = r#"int pulse() { return 1; }
+namespace M {
+    int earlier() { return pulse(); }
+    inline namespace N {
+        int pulse() { return 2; }
+        struct T { int get() { return 3; } };
+        T item;
+    }
+    int run() { return pulse(); }
+    int named() { return N::pulse(); }
+    int outside() { return ::pulse(); }
+    int local() { T x; return x.get(); }
+}
+namespace M { int reopened() { return item.get(); } }
+int qualified() { return M::pulse(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "earlier -> pulse:1",
+            "local -> T.get:6",
+            "named -> pulse:5",
+            "outside -> pulse:1",
+            "qualified -> pulse:5",
+            "reopened -> T.get:6",
+            "run -> pulse:5",
+        ]
+    );
+}
+
+#[test]
+fn competing_inline_namespaces_never_choose_a_first_or_outer_candidate() {
+    let src = r#"int pulse() { return 0; }
+namespace M {
+    inline namespace A { int pulse() { return 1; } }
+    inline namespace B { int pulse() { return 2; } }
+    int ambiguous() { return pulse(); }
+    int left() { return A::pulse(); }
+    int right() { return B::pulse(); }
+}
+int qualified() { return M::pulse(); }
+namespace N {
+    int pulse() { return 3; }
+    inline namespace V { int pulse() { return 4; } }
+}
+int conflict() { return N::pulse(); }
+int anchored() { return N::V::pulse(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "anchored -> pulse:12",
+            "left -> pulse:3",
+            "right -> pulse:4"
+        ]
+    );
+}
+
+#[test]
+fn member_bodies_see_later_nested_types_but_parameters_keep_their_scope() {
+    let src = r#"struct T { int get() { return 1; } };
+struct O {
+    int run() { T x; return x.get(); }
+    int parameter(T &x) { return x.get(); }
+    int anchored() { ::T x; return x.get(); }
+    struct T { int get() { return 2; } };
+    int after() { T x; return x.get(); }
+};
+int outside() { T x; return x.get(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "O.after -> T.get:6",
+            "O.anchored -> T.get:1",
+            "O.parameter -> T.get:1",
+            "O.run -> T.get:6",
+            "outside -> T.get:1",
+        ]
+    );
+}
+
+#[test]
+fn unknown_imports_keep_header_owners_and_private_types_in_the_same_scope() {
+    let src = r#"#include "Foo.h"
+using namespace std;
+int before(Foo &f) { return f.read(); }
+int Foo::read() { return 1; }
+int after(Foo &f) { return f.read(); }
+namespace { struct Private { int read() { return 2; } }; }
+int internal() { Private p; return p.read(); }
+"#;
+    for source in [src.to_owned(), src.replace("using namespace std;", "")] {
+        assert_eq!(
+            calls_with_target_lines(&source),
+            [
+                "after -> read:4",
+                "before -> read:4",
+                "internal -> Private.read:6"
+            ]
+        );
+    }
+}
+
+#[test]
+fn unknown_bases_block_outer_types_but_keep_direct_and_explicit_types() {
+    let src = r#"#include "Base.h"
+struct T { int get() { return 1; } };
+struct C : HeaderBase {
+    T x;
+    ::T y;
+    int run() { return x.get(); }
+    int anchored() { return y.get(); }
+    int local() { T z; return z.get(); }
+    int explicitLocal() { ::T z; return z.get(); }
+};
+struct D : HeaderBase {
+    int direct() { T x; return x.get(); }
+    struct T { int get() { return 2; } };
+};
+struct Empty {};
+struct E : Empty { T x; int known() { return x.get(); } };
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "C.anchored -> T.get:2",
+            "C.explicitLocal -> T.get:2",
+            "D.direct -> T.get:13",
+            "E.known -> T.get:2",
+        ]
+    );
+}
+
+#[test]
+fn out_of_line_definitions_respect_implicit_and_imported_type_owners() {
+    let src = r#"#include "Foo.h"
+namespace Named { struct Panel { int read(); }; }
+using namespace Named;
+int imported(Panel &x) { return x.read(); }
+int Panel::read() { return 1; }
+namespace M {
+    using namespace std;
+    inline namespace V { struct Meter { int read(); }; }
+    int earlier(Meter &x) { return x.read(); }
+    int Meter::read() { return 2; }
+    int explicitOwner(V::Meter &x) { return x.read(); }
+    namespace { struct Gauge { int read(); }; }
+    int local(Gauge &x) { return x.read(); }
+    int Gauge::read() { return 3; }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "earlier -> read:10",
+            "explicitOwner -> read:10",
+            "imported -> read:5",
+            "local -> read:14",
+        ]
+    );
+}
+
+#[test]
+fn inherited_type_lookup_follows_proven_base_aliases_only() {
+    let src = r#"#include "Base.h"
+struct T { int get() { return 1; } };
+struct Base { struct T { int get() { return 2; } }; };
+using Known = Base;
+using Opaque = HeaderBase;
+struct C : Known {
+    T x;
+    int inherited() { return x.get(); }
+    int local() { T t; return t.get(); }
+};
+struct D : Opaque {
+    T x;
+    int uncertain() { return x.get(); }
+    int anchored() { ::T t; return t.get(); }
+};
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "C.inherited -> T.get:3",
+            "C.local -> T.get:3",
+            "D.anchored -> T.get:2"
+        ]
+    );
+}
+
+#[test]
+fn nested_inline_components_keep_their_parent_across_namespace_reopenings() {
+    let src = r#"#include "Kit.h"
+int pulse() { return 1; }
+namespace Kit::inline V {
+    int pulse() { return 2; }
+    int early(Header &h) { return h.read(); }
+}
+namespace Kit { int use() { return pulse(); } }
+namespace Kit::V { int Header::read() { return 3; } }
+int named() { return Kit::V::pulse(); }
+int parent() { return Kit::pulse(); }
+int global() { return pulse(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "early -> read:8",
+            "global -> pulse:2",
+            "named -> pulse:4",
+            "parent -> pulse:4",
+            "use -> pulse:4",
+        ]
+    );
+}
+
+#[test]
+fn unknown_directives_respect_named_type_imports_at_the_lookup_level() {
+    let src = r#"#include "Imports.h"
+namespace Lib { struct T { int get() { return 1; } }; }
+using namespace External;
+using Lib::T;
+int named(T &x) { return x.get(); }
+namespace N {
+    using namespace Hidden;
+    int uncertain(T &x) { return x.get(); }
+    int anchored(::T &x) { return x.get(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        ["anchored -> T.get:2", "named -> T.get:2"]
+    );
+}
+
+#[test]
 fn declared_types_follow_visible_directives_and_explicit_qualifiers() {
     let src = r#"struct T { int get() { return 1; } };
 namespace M {
