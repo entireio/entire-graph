@@ -1026,6 +1026,42 @@ func main() {
 `,
 			want: []string{"/m/x -> xH"},
 		},
+		{
+			name: "c/middleware declared in the for clause and reassigned in the body",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	for mw, i := middleware.Recoverer, 0; i < 2; i++ {
+		r.Use(mw)
+		mw = middleware.StripPrefix("/api")
+	}
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "b/named stripping helper used through a middleware variable",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+func reg(r *chi.Mux) {
+	mw := stripAPI
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+`,
+		},
 		// (d) chi router held in a struct field.
 		{
 			name: "d/chi router in struct field",

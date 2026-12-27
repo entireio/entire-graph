@@ -1839,7 +1839,10 @@ impl<'a> Resolver<'a> {
                 b.source_binding = Some(src_id);
                 return Some((b, Some(src_id)));
             }
-            return Some((Binding::unknown(true, "", depth), None));
+            // An unbound name may be a same-file stripping middleware function.
+            let mut b = Binding::unknown(true, "", depth);
+            b.strip_mw = self.eval_may_strip(expr)?;
+            return Some((b, None));
         }
         let strip_mw = self.eval_may_strip(expr)?;
         let mut b = Binding::unknown(true, expr_type_name(expr, self.src), depth);
@@ -2322,8 +2325,11 @@ impl<'a> Resolver<'a> {
                 self.open_region();
             }
             if node.ty() == b"for_statement" {
+                // The body's start: a name declared in the `for` clause is
+                // declared before the loop repeats.
+                let body_start = node.field(b"body").map_or(node.start(), |b| b.start());
                 if let Some(top) = self.scopes.last_mut() {
-                    top.loop_start = Some(node.start());
+                    top.loop_start = Some(body_start);
                 }
             }
             stack.push(WalkTask::PopScope(false));
