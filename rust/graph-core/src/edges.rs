@@ -504,7 +504,13 @@ pub(crate) fn resolve_masked_with_sites(
         if index_file > 0 && (original.svelte_module.is_none() || module) {
             pending.flush(index_file - 1, emit);
         }
-        if original.skip || matches!(original.language.as_str(), "Verilog" | "SystemVerilog") {
+        // These languages bind only through their own resolvers.
+        if original.skip
+            || matches!(
+                original.language.as_str(),
+                "Verilog" | "SystemVerilog" | "MATLAB"
+            )
+        {
             continue;
         }
         if original.language == "Pascal" {

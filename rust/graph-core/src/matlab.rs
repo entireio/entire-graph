@@ -22,6 +22,8 @@ enum Kind {
     Punct,
     // A newline, `;` or `,` outside brackets ends a statement.
     End,
+    // A word of a command's arguments, `hold on`: text, never code.
+    Command,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -36,7 +38,7 @@ struct Token<'a> {
 
 impl Token<'_> {
     fn is(&self, text: &str) -> bool {
-        self.kind != Kind::Str && self.text == text
+        !matches!(self.kind, Kind::Str | Kind::Command) && self.text == text
     }
     fn ident(&self) -> bool {
         self.kind == Kind::Ident
@@ -121,6 +123,46 @@ fn marker_line(rest: &str, marker: &str) -> bool {
     line.trim() == marker
 }
 
+const OPERATORS: &[&str] = &[
+    "==", "~=", "!=", "<=", ">=", "&&", "||", ".*", "./", ".\\", ".^", ".'",
+];
+
+// Whether the blanks at `i`, after the name that starts a statement, lead
+// to command syntax: a word that is no operator followed by a blank.
+// `x = 1`, `f (x)` and `a - b` are expressions, `hold on` and `a -b` are
+// commands.
+fn command_follows(src: &str, i: usize) -> bool {
+    let b = src.as_bytes();
+    let mut j = i;
+    while b.get(j).is_some_and(|&c| c == b' ' || c == b'\t') {
+        j += 1;
+    }
+    let Some(&c) = b.get(j).filter(|_| j > i) else {
+        return false;
+    };
+    if matches!(c, b'\r' | b'\n' | b';' | b',' | b'%' | b'#' | b'(' | b'=')
+        || src[j..].starts_with("...")
+    {
+        return false;
+    }
+    if c.is_ascii_alphanumeric()
+        || c >= 0x80
+        || matches!(c, b'_' | b'\'' | b'"' | b'[' | b'{' | b'@')
+    {
+        return true;
+    }
+    let width = if src
+        .get(j..j + 2)
+        .is_some_and(|two| OPERATORS.contains(&two))
+    {
+        2
+    } else {
+        1
+    };
+    !b.get(j + width)
+        .is_none_or(|&n| matches!(n, b' ' | b'\t' | b'\r' | b'\n' | b';' | b',' | b'%' | b'#'))
+}
+
 // Where a string that opens at `start` ends: after its closing quote, or at
 // the end of the line. A doubled quote stands for one quote; with `escapes`,
 // a backslash also escapes the next character.
@@ -155,6 +197,10 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
     let (mut i, mut line, mut depth) = (0usize, 1usize, 0usize);
     let mut space = true;
     let mut line_start = true;
+    // At the start of a statement, and within the possibly dotted name
+    // that starts one.
+    let mut at_start = true;
+    let mut head = false;
     while i < b.len() {
         let c = b[i];
         if c == b'\n' {
@@ -166,7 +212,9 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
                     depth,
                     space_before: space,
                 });
+                at_start = true;
             }
+            head = false;
             line += 1;
             i += 1;
             space = true;
@@ -218,6 +266,7 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
         }
         let start = i;
         let prev = out.last();
+        let after_dot = prev.is_some_and(|t| t.kind == Kind::Punct && t.text == ".");
         // A quote right after a value is the transpose operator.
         let transpose = c == b'\''
             && !space
@@ -252,11 +301,10 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
             }
             kind = Kind::Number;
         } else {
-            let two = src.get(i..i + 2).unwrap_or("");
-            i += if matches!(
-                two,
-                "==" | "~=" | "!=" | "<=" | ">=" | "&&" | "||" | ".*" | "./" | ".\\" | ".^" | ".'"
-            ) {
+            i += if src
+                .get(i..i + 2)
+                .is_some_and(|two| OPERATORS.contains(&two))
+            {
                 2
             } else {
                 src[i..].chars().next().map_or(1, char::len_utf8)
@@ -284,7 +332,69 @@ fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
             depth: before,
             space_before: space,
         });
+        let named = kind == Kind::Ident
+            && before == 0
+            && ((at_start && !keyword(text)) || (head && after_dot && !space));
+        // A statement can follow these on their line: `else hold on`.
+        at_start = kind == Kind::End
+            || (at_start
+                && kind == Kind::Ident
+                && matches!(
+                    text,
+                    "else" | "try" | "otherwise" | "unwind_protect_cleanup"
+                ));
         space = false;
+        // The name goes on through `.name` without blanks: `pkg.setup on`.
+        let dotted = b.get(i) == Some(&b'.')
+            && b.get(i + 1)
+                .is_some_and(|&n| n.is_ascii_alphabetic() || n == b'_' || n >= 0x80);
+        head = if kind == Kind::Punct && text == "." {
+            head
+        } else {
+            named && dotted
+        };
+        if named && !dotted && command_follows(src, i) {
+            head = false;
+            // The words up to the end of the statement: blanks part them,
+            // quotes group them, and `;`, `,` or a comment ends them.
+            loop {
+                while b.get(i).is_some_and(|&c| matches!(c, b' ' | b'\t' | b'\r')) {
+                    i += 1;
+                }
+                if b.get(i)
+                    .is_none_or(|&c| matches!(c, b'\n' | b';' | b',' | b'%' | b'#'))
+                {
+                    break;
+                }
+                let word = i;
+                while let Some(&c) = b.get(i) {
+                    if matches!(c, b' ' | b'\t' | b'\r' | b'\n' | b';' | b',' | b'%' | b'#') {
+                        break;
+                    }
+                    let open = i;
+                    let unsure = if c == b'\'' || c == b'"' {
+                        i = string_end(b, open, c, false);
+                        c == b'"' && string_end(b, open, c, true) != i
+                    } else {
+                        i += 1;
+                        b[open..].starts_with(b"...")
+                    };
+                    // A quote two dialects end apart, or a continuation in
+                    // command text: the reader cannot tell where it ends.
+                    if unsure {
+                        doubt = true;
+                        i = src[word..].find('\n').map_or(b.len(), |k| word + k);
+                    }
+                }
+                out.push(Token {
+                    kind: Kind::Command,
+                    text: &src[word..i],
+                    line,
+                    depth: 0,
+                    space_before: true,
+                });
+            }
+        }
     }
     (out, doubt, balanced && depth == 0)
 }
@@ -303,6 +413,10 @@ pub(crate) struct Def {
     pub kind: DefKind,
     // Qualified by its class and enclosing functions, dot-separated.
     pub name: String,
+    // The last name of the header, `Value` of `get.Value`, and whether the
+    // header names a property accessor `get.Value` or `set.Value`.
+    pub last: String,
+    pub accessor: bool,
     pub signature: String,
     pub start: usize,
     pub end: usize,
@@ -342,7 +456,8 @@ pub(crate) struct Scan {
     // Functions that evaluate text, load into their workspace or import
     // names: any name in them may be a variable or an imported function.
     opaque: HashSet<usize>,
-    pub error: Option<String>,
+    // The diagnostic code and detail of a file the reader cannot follow.
+    pub error: Option<(&'static str, String)>,
     // The reader cannot tell where blocks or strings end: blocks that do
     // not balance, or a string two dialects end at different places. The
     // declarations stay; no call in the file binds and its methods answer
@@ -374,7 +489,7 @@ enum Section {
 fn opaque_name(name: &str) -> bool {
     matches!(
         name,
-        "eval" | "evalin" | "evalc" | "assignin" | "load" | "import" | "feval"
+        "eval" | "evalin" | "evalc" | "assignin" | "load" | "import" | "feval" | "run"
     )
 }
 
@@ -418,7 +533,7 @@ impl Scan {
             self.by_name.entry(d.name.clone()).or_insert(i);
             if matches!(d.kind, DefKind::Function | DefKind::Method { .. }) {
                 let name = match d.parent {
-                    Some(_) => d.name.rsplit('.').next().unwrap_or(""),
+                    Some(_) => d.last.as_str(),
                     None => d.name.as_str(),
                 };
                 self.children
@@ -463,7 +578,7 @@ impl Scan {
         };
         let class = self.class_of(idx)?;
         // A constructor's first parameter is an argument, not the object.
-        if def.name.rsplit('.').next() == self.defs[class].name.rsplit('.').next() {
+        if def.last == self.defs[class].name {
             return None;
         }
         let name = def.params.first()?;
@@ -518,12 +633,21 @@ impl Scan {
     }
 }
 
+// The deepest block nesting the reader follows.
+const NESTING: usize = 128;
+
 pub(crate) fn scan(src: &str) -> Scan {
     let src = src.trim_start_matches('\u{feff}');
     let (ts, doubt, balanced) = lex(src);
+    let error = if !balanced {
+        Some("MATLAB brackets do not balance")
+    } else if doubt {
+        Some("a MATLAB string or command ends at different places as dialects read it; no call in the file is bound")
+    } else {
+        None
+    };
     let mut out = Scan {
-        uncertain: doubt,
-        error: (!balanced).then(|| "MATLAB brackets do not balance".to_owned()),
+        error: error.map(|e| ("E_PARSE_ERROR", e.to_owned())),
         ..Default::default()
     };
     let last_line = ts
@@ -563,9 +687,12 @@ pub(crate) fn scan(src: &str) -> Scan {
         } else if ends == opens {
             terminated = false;
         } else {
-            out.error = Some(format!(
-                "MATLAB blocks do not balance: {opens} block openers and {functions} functions for {ends} closing ends"
-            ));
+            out.error.get_or_insert_with(|| {
+                (
+                    "E_PARSE_ERROR",
+                    format!("MATLAB blocks do not balance: {opens} block openers and {functions} functions for {ends} closing ends"),
+                )
+            });
             terminated = false;
         }
     }
@@ -584,6 +711,8 @@ pub(crate) fn scan(src: &str) -> Scan {
             params: Vec::new(),
             outputs: Vec::new(),
             bodyless: false,
+            last: String::new(),
+            accessor: false,
         });
     }
     let current_function = |stack: &[Block]| {
@@ -595,6 +724,17 @@ pub(crate) fn scan(src: &str) -> Scan {
     let mut i = 0;
     let mut statement_start = true;
     while i < ts.len() {
+        // Deeper blocks are not read: names and bodies of nested functions
+        // grow with each level.
+        if stack.len() > NESTING {
+            out.error.get_or_insert_with(|| {
+                (
+                    "E_PARSE_DEPTH_EXCEEDED",
+                    format!("MATLAB blocks nest deeper than {NESTING} levels at line {}; deeper declarations were not read", ts[i].line),
+                )
+            });
+            break;
+        }
         let t = ts[i];
         if t.kind == Kind::End {
             statement_start = true;
@@ -619,7 +759,10 @@ pub(crate) fn scan(src: &str) -> Scan {
                             Block::Function(f) => out.defs[f].end = close,
                             _ => {
                                 out.error.get_or_insert_with(|| {
-                                    format!("block open at function on line {}", t.line)
+                                    (
+                                        "E_PARSE_ERROR",
+                                        format!("block open at function on line {}", t.line),
+                                    )
                                 });
                             }
                         }
@@ -669,8 +812,9 @@ pub(crate) fn scan(src: &str) -> Scan {
                     Some(Block::Class(c)) => out.defs[c].end = t.line,
                     Some(_) => {}
                     None => {
-                        out.error
-                            .get_or_insert_with(|| format!("unmatched end at line {}", t.line));
+                        out.error.get_or_insert_with(|| {
+                            ("E_PARSE_ERROR", format!("unmatched end at line {}", t.line))
+                        });
                     }
                 }
                 i += 1;
@@ -721,6 +865,8 @@ pub(crate) fn scan(src: &str) -> Scan {
                     out.defs.push(Def {
                         kind: DefKind::Property,
                         name,
+                        last: t.text.to_owned(),
+                        accessor: false,
                         signature: statement_text(&ts, i),
                         start: t.line,
                         end: t.line,
@@ -783,7 +929,10 @@ pub(crate) fn scan(src: &str) -> Scan {
         if let Block::Function(f) | Block::Class(f) = b {
             out.defs[f].end = last_line;
             if terminated && out.error.is_none() {
-                out.error = Some(format!("{} is not closed by end", out.defs[f].name));
+                out.error = Some((
+                    "E_PARSE_ERROR",
+                    format!("{} is not closed by end", out.defs[f].name),
+                ));
             }
         }
     }
@@ -799,9 +948,13 @@ fn skip_statement(ts: &[Token], mut i: usize) -> usize {
 }
 
 fn statement_text(ts: &[Token], i: usize) -> String {
-    let end = skip_statement(ts, i);
+    render(&ts[i..skip_statement(ts, i)])
+}
+
+// Tokens as written, a blank where the source had one.
+fn render(ts: &[Token]) -> String {
     let mut out = String::new();
-    for t in &ts[i..end] {
+    for t in ts {
         if t.space_before && !out.is_empty() {
             out.push(' ');
         }
@@ -849,9 +1002,11 @@ fn function_header(
         k = eq + 1;
     }
     let mut name = String::new();
+    let mut parts = Vec::new();
     while let Some(t) = header.get(k) {
         if t.ident() {
             name.push_str(t.text);
+            parts.push(t.text);
         } else if t.is(".") && !name.is_empty() {
             name.push('.');
         } else {
@@ -876,13 +1031,7 @@ fn function_header(
     }
     // A header may share its line with the body: `function y = f(x), y = x;`.
     let next = next.min(end);
-    let signature = statement_text(ts, at);
-    let signature = match signature.find(|c| c == ',' || c == ';') {
-        Some(p) if !signature[..p].contains('(') || signature[..p].contains(')') => {
-            signature[..p].trim().to_owned()
-        }
-        _ => signature,
-    };
+    let signature = render(ts.get(at..next.max(at)).unwrap_or_default());
     let parent = stack.iter().rev().find_map(|b| match b {
         Block::Function(f) => Some((*f, false)),
         Block::Class(c) => Some((*c, true)),
@@ -907,6 +1056,8 @@ fn function_header(
         Def {
             kind,
             name: qualified,
+            last: parts.last().map_or(String::new(), |p| (*p).to_owned()),
+            accessor: parent.is_some_and(|p| p.1) && matches!(parts.as_slice(), ["get" | "set", _]),
             signature,
             start: line,
             end: line,
@@ -955,6 +1106,8 @@ fn class_header(ts: &[Token], at: usize) -> (Def, Vec<(Vec<String>, usize)>, usi
         Def {
             kind: DefKind::Class,
             name: name.to_owned(),
+            last: name.to_owned(),
+            accessor: false,
             signature: statement_text(ts, at),
             start: line,
             end: line,
@@ -1001,8 +1154,8 @@ fn postfix_end(ts: &[Token], mut i: usize) -> usize {
     }
 }
 
-// A statement starting at an identifier or `[`: an assignment, a command
-// such as `hold on`, or an expression.
+// A statement starting at an identifier or `[`: an assignment, or an
+// expression, which may be a command such as `hold on`.
 fn statement(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     let end = skip_statement(ts, i);
     let t = ts[i];
@@ -1033,32 +1186,6 @@ fn statement(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
         // Indices on the left are reads.
         expression(ts, i + 1, after, func, out);
         return expression(ts, after + 1, end, func, out);
-    }
-    // Command syntax: a name, possibly dotted, a blank, then a word that is
-    // no operator followed by a blank. Its arguments are text.
-    let mut c = i + 1;
-    while ts.get(c).is_some_and(|d| d.is(".") && !d.space_before)
-        && ts.get(c + 1).is_some_and(|n| n.ident() && !n.space_before)
-    {
-        c += 2;
-    }
-    if let Some(n) = ts.get(c).filter(|n| n.kind != Kind::End && n.space_before) {
-        let operator = n.kind == Kind::Punct
-            && !n.is("(")
-            && !n.is("[")
-            && !n.is("{")
-            && !n.is("@")
-            && (ts
-                .get(c + 1)
-                .is_none_or(|m| m.space_before || m.kind == Kind::End)
-                || n.is("=")
-                || n.is("=="));
-        if !operator && !n.is("(") {
-            if opaque_name(t.text) {
-                out.opaque.insert(func);
-            }
-            return end;
-        }
     }
     expression(ts, i, end, func, out)
 }
@@ -1111,6 +1238,20 @@ fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     {
         path.push(ts[k + 1].text.to_owned());
         k += 2;
+    }
+    // Command syntax, `syms x` or `hold on`: the command binds nothing, and
+    // each word that is a name may be one it defines in the workspace.
+    if ts.get(k).is_some_and(|n| n.kind == Kind::Command) {
+        while let Some(w) = ts.get(k).filter(|n| n.kind == Kind::Command) {
+            let b = w.text.as_bytes();
+            if b.first().is_some_and(u8::is_ascii_alphabetic)
+                && b.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
+            {
+                out.assign(func, w.text, true);
+            }
+            k += 1;
+        }
+        return k;
     }
     let first_arg = (ts.get(k).is_some_and(|p| p.is("(") && !p.space_before))
         .then(|| {
@@ -1169,16 +1310,20 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
         entity.fingerprint = crate::syntax::fingerprint(&entity, &block);
         parsed.entities.push(entity);
     }
-    if let Some(detail) = scan.error {
+    if let Some((code, detail)) = scan.error {
         parsed.failures.push(Diagnostic {
-            code: "E_PARSE_ERROR".into(),
+            code: code.into(),
             detail,
             file_path: path.into(),
             language: "MATLAB".into(),
             severity: "warning".into(),
             effect_scope: "file".into(),
-            effect_on_semantic_completeness:
-                "file parsed with syntax errors; semantic facts may be incomplete".into(),
+            effect_on_semantic_completeness: if code == "E_PARSE_DEPTH_EXCEEDED" {
+                "declarations above the reader's depth limit emitted; deeper ones were not read and no call in the file is bound"
+            } else {
+                "file parsed with syntax errors; semantic facts may be incomplete"
+            }
+            .into(),
         });
     }
     parsed
@@ -1354,13 +1499,7 @@ impl<'a> Unit<'a> {
         let symbols = scan
             .defs
             .iter()
-            .map(|d| {
-                let name = match d.kind {
-                    DefKind::Script => "",
-                    _ => d.name.rsplit('.').next().unwrap_or(""),
-                };
-                at.get(&(d.start, name)).copied()
-            })
+            .map(|d| at.get(&(d.start, d.last.as_str())).copied())
             .collect();
         Unit {
             file,
@@ -1480,11 +1619,10 @@ impl<'a> Project<'a> {
             // A constructor is called as its class, not dispatched, and a
             // property accessor `get.Name` is never called by name.
             for d in &u.scan.defs {
-                if let (DefKind::Method { .. }, Some((class, name))) =
-                    (d.kind, d.name.rsplit_once('.'))
-                {
-                    let accessor = class.ends_with(".get") || class.ends_with(".set");
-                    if class.rsplit('.').next() != Some(name) && !accessor {
+                let class = d.parent.map(|c| u.scan.defs[c].name.as_str());
+                if let (DefKind::Method { .. }, Some(class)) = (d.kind, class) {
+                    let name = d.last.as_str();
+                    if class != name && !d.accessor {
                         project.methods.insert(name.to_owned());
                         if let Some(c) = d.parent.filter(|_| u.class().is_some()) {
                             project

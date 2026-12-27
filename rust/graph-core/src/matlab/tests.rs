@@ -436,8 +436,14 @@ fn a_string_two_dialects_end_apart_leaves_the_file_unbound() {
     // in the other, so `helper(1)` may be code or text; nothing in the
     // file binds, though its functions are declared.
     let doubt = "function c()\ns = \"path\\\" helper(1) \";\nend\nfunction d()\nhelper();\nend\n";
-    assert_eq!(symbols(&[("c.m", doubt)]), ["function:c", "function:d"]);
-    assert!(edges(&[("helper.m", HELPER), ("c.m", doubt)]).is_empty());
+    let (inv, failures) = inventory(&[("helper.m", HELPER), ("c.m", doubt)]);
+    let names: Vec<_> = inv.files[1].symbols.iter().map(|s| &s.name).collect();
+    assert_eq!(names, ["c", "d"]);
+    // The file says so in a diagnostic.
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    let mut found = Vec::new();
+    resolve(&inv, &mut |e| found.push(e));
+    assert!(found.is_empty());
     // Escapes both dialects end alike leave the file certain.
     let plain = "function e()\ns = \"a\\\\\"; helper();\nt = \"x\\n\"; helper();\nend\n";
     assert_eq!(
@@ -709,4 +715,318 @@ fn dotted_commands_and_do_as_a_name_bind_nothing() {
         ("b.m", b)
     ])
     .is_empty());
+}
+
+// Each header: its name, signature, outputs and parameters.
+#[test]
+fn headers_read_from_their_tokens() {
+    let cases: &[(&str, &str, &str, &[&str], &[&str])] = &[
+        (
+            "function [a, b] = split(x)\nend\n",
+            "split",
+            "function [a, b] = split(x)",
+            &["a", "b"],
+            &["x"],
+        ),
+        (
+            "function [a,b,c]=split3(x,y)\nend\n",
+            "split3",
+            "function [a,b,c]=split3(x,y)",
+            &["a", "b", "c"],
+            &["x", "y"],
+        ),
+        (
+            "function show(x, y)\nend\n",
+            "show",
+            "function show(x, y)",
+            &[],
+            &["x", "y"],
+        ),
+        (
+            "function run_all\nend\n",
+            "run_all",
+            "function run_all",
+            &[],
+            &[],
+        ),
+        (
+            "function y = twice\nend\n",
+            "twice",
+            "function y = twice",
+            &["y"],
+            &[],
+        ),
+        (
+            "function [a, ...\n   b] = pair(x, ... first\n   y)\nend\n",
+            "pair",
+            "function [a, b] = pair(x, y)",
+            &["a", "b"],
+            &["x", "y"],
+        ),
+        (
+            "function y = f(x) % doubles x, then; more\ny = 2 * x;\nend\n",
+            "f",
+            "function y = f(x)",
+            &["y"],
+            &["x"],
+        ),
+        (
+            "function y = g(x), y = x; end\n",
+            "g",
+            "function y = g(x)",
+            &["y"],
+            &["x"],
+        ),
+        (
+            "function h(x); disp(x); end\n",
+            "h",
+            "function h(x)",
+            &[],
+            &["x"],
+        ),
+        (
+            "function varargout = v(~, varargin)\nend\n",
+            "v",
+            "function varargout = v(~, varargin)",
+            &["varargout"],
+            &["~", "varargin"],
+        ),
+        (
+            "function [m, s] = stats(x)\nend\n",
+            "stats",
+            "function [m, s] = stats(x)",
+            &["m", "s"],
+            &["x"],
+        ),
+    ];
+    for &(src, name, signature, outputs, params) in cases {
+        let scan = scan(src);
+        assert!(scan.error.is_none(), "{src}: {:?}", scan.error);
+        let d = &scan.defs[0];
+        assert_eq!(
+            (d.name.as_str(), d.signature.as_str()),
+            (name, signature),
+            "{src}"
+        );
+        assert_eq!(d.outputs, outputs, "{src}");
+        assert_eq!(d.params, params, "{src}");
+    }
+    // Methods, accessors and signatures without a body in a class.
+    let class = "classdef (Sealed) Box < pkg.sub.Base & handle % a box
+ properties
+  Value double = 1
+ end
+ methods
+  function v = get.Value(obj) % read
+   v = obj.Value;
+  end
+  function obj = set.Value(obj, v)
+   obj.Value = v;
+  end
+  [w, h] = extent(obj)
+  function [w, h] = size2(obj, ...
+     dim)
+  end
+ end
+end
+";
+    let scan = scan(class);
+    assert!(scan.error.is_none(), "{:?}", scan.error);
+    let defs: Vec<_> = scan
+        .defs
+        .iter()
+        .map(|d| {
+            (
+                d.name.as_str(),
+                d.signature.as_str(),
+                d.last.as_str(),
+                d.accessor,
+            )
+        })
+        .collect();
+    assert_eq!(
+        defs,
+        [
+            (
+                "Box",
+                "classdef (Sealed) Box < pkg.sub.Base & handle",
+                "Box",
+                false
+            ),
+            ("Box.Value", "Value double = 1", "Value", false),
+            (
+                "Box.get.Value",
+                "function v = get.Value(obj)",
+                "Value",
+                true
+            ),
+            (
+                "Box.set.Value",
+                "function obj = set.Value(obj, v)",
+                "Value",
+                true
+            ),
+            ("Box.extent", "[w, h] = extent(obj)", "extent", false),
+            (
+                "Box.size2",
+                "function [w, h] = size2(obj, dim)",
+                "size2",
+                false
+            ),
+        ]
+    );
+    assert_eq!(
+        scan.parents,
+        [
+            (
+                vec!["pkg".to_owned(), "sub".to_owned(), "Base".to_owned()],
+                1
+            ),
+            (vec!["handle".to_owned()], 1)
+        ]
+    );
+}
+
+// Block keywords as a command's arguments are text: the file balances
+// and its calls bind, closed by `end` or not.
+#[test]
+fn command_arguments_are_never_block_syntax() {
+    let lines = [
+        "help end",
+        "help function",
+        "doc if",
+        "disp for while end",
+        "hold on",
+        "warning off all",
+        "disp end;",
+        "disp 'end', disp(1)",
+        "if true, help end, end",
+        "if true\nelse help end\nend",
+        "mypkg.setup end",
+        "disp [ end",
+        "disp -end",
+        "format long % end",
+    ];
+    for line in lines {
+        for closed in [true, false] {
+            let close = if closed { "end\n" } else { "" };
+            let src = format!("function a()\n{line}\nhelper();\n{close}");
+            let (inv, failures) = inventory(&[("a.m", &src), ("helper.m", HELPER)]);
+            assert!(failures.is_empty(), "{line:?}: {failures:?}");
+            let mut found = Vec::new();
+            resolve(&inv, &mut |e| found.push(e.kind));
+            assert_eq!(found, ["CALLS"], "{line:?} closed={closed}");
+        }
+    }
+    // An operator between blanks makes an expression, so `helper` is read.
+    let src = "function a(x)\nx - helper(1);\nend\n";
+    assert_eq!(
+        edges(&[("a.m", src), ("helper.m", HELPER)]),
+        ["a CALLS helper"]
+    );
+}
+
+// A command may define the names it takes, or any name, in the workspace.
+#[test]
+fn names_a_command_may_define_bind_nothing() {
+    for line in [
+        "syms helper",
+        "syms x helper real",
+        "global helper",
+        "persistent helper",
+        "load data",
+        "run setup",
+        "run('setup')",
+        "evalin base x",
+    ] {
+        let src = format!("function a()\n{line}\nhelper(1);\nend\n");
+        assert!(
+            edges(&[("a.m", &src), ("helper.m", HELPER)]).is_empty(),
+            "{line}"
+        );
+    }
+}
+
+// A continuation in command text leaves its end unknown.
+#[test]
+fn a_continuation_in_command_text_leaves_the_file_unbound() {
+    let src = "function a()\ndisp x...\nhelper();\nend\n";
+    let (inv, failures) = inventory(&[("a.m", src), ("helper.m", HELPER)]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    let mut found = Vec::new();
+    resolve(&inv, &mut |e| found.push(e));
+    assert!(found.is_empty());
+}
+
+// `send(obj)` dispatches on the object; a parent that was not read may
+// define `send`, so the one `send.m` on the path is not the answer.
+#[test]
+fn a_dispatch_a_parent_not_read_may_answer_binds_nothing() {
+    let ledger = "classdef Ledger < Remote\n methods\n  function post(obj)\n   send(obj);\n  end\n end\nend\n";
+    let send = "function send(x)\nend\n";
+    assert!(edges(&[("Ledger.m", ledger), ("send.m", send)])
+        .iter()
+        .all(|e| !e.contains("send")));
+    // With a parent that is read and lacks it, the path function answers.
+    let local = "classdef Ledger < handle\n methods\n  function post(obj)\n   send(obj);\n  end\n end\nend\n";
+    assert_eq!(
+        edges(&[("Ledger.m", local), ("send.m", send)]),
+        ["Ledger.post CALLS send"]
+    );
+}
+
+// Nesting past the limit stops the reader with a diagnostic, in time and
+// space linear in the file.
+#[test]
+fn deep_nesting_stops_at_the_limit() {
+    let depth = 50_000;
+    let src = "function a\n".repeat(depth) + &"end\n".repeat(depth);
+    let start = std::time::Instant::now();
+    let parsed = parse("a.m", src.as_bytes());
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(parsed.failures.len(), 1);
+    assert_eq!(parsed.failures[0].code, "E_PARSE_DEPTH_EXCEEDED");
+    assert!(parsed.entities.len() <= NESTING + 1);
+    let deep = "if x\n".repeat(depth) + "helper();\n" + &"end\n".repeat(depth);
+    let src = format!("function a(x)\n{deep}end\n");
+    let (inv, failures) = inventory(&[("a.m", &src), ("helper.m", HELPER)]);
+    assert_eq!(failures.len(), 1);
+    let mut found = Vec::new();
+    resolve(&inv, &mut |e| found.push(e));
+    assert!(found.is_empty());
+}
+
+// Only the MATLAB resolver binds MATLAB code: an array parameter called
+// like a local function gains no flow from the shared passes.
+#[test]
+fn the_shared_passes_add_nothing_to_matlab() {
+    let src = "function f(helper, x)\ny = helper(x);\nz = other(y);\nend\nfunction helper(v)\nend\nfunction r = other(v)\nr = v;\nend\n";
+    let mut inv = Inventory {
+        full: true,
+        files: vec![File {
+            id: "file:f.m".into(),
+            path: "f.m".into(),
+            language: "MATLAB".into(),
+            content: src.as_bytes().to_vec(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    assert!(inv.files[0].symbols.len() >= 3);
+    let mut all = Vec::new();
+    crate::resolve_base_relations(&mut inv, |r| all.push(r));
+    let mut own = Vec::new();
+    resolve(&inv, &mut |r| own.push(r));
+    let key = |r: &Relation| (r.from_id.clone(), r.to_id.clone(), r.kind.clone());
+    let mut all: Vec<_> = all
+        .iter()
+        .filter(|r| r.kind != "CONTAINS" && r.kind != "DEFINES")
+        .map(key)
+        .collect();
+    let mut own: Vec<_> = own.iter().map(key).collect();
+    all.sort();
+    own.sort();
+    assert_eq!(all, own);
+    assert_eq!(own.len(), 1);
 }
