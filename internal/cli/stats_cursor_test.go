@@ -136,8 +136,28 @@ func TestStatsCursorWindowAndCache(t *testing.T) {
 	}
 }
 
-// The checkout and its two possible project names are independent literals.
-// Only the drive prefix varies across platforms.
+// Keep both spellings independent of the production slug generator.
+func cursorFixtureProjectNames(volume string) (exact, folded string) {
+	// A drive keeps the separator after its letter. A Unix root has no prefix.
+	drive := strings.ReplaceAll(volume, ":", "-")
+	return drive + "synthetic-stats-3512-demo.app_v1 local", drive + "synthetic-stats-3512-demo-app-v1-local"
+}
+
+func TestStatsCursorFixtureProjectNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		volume, exact, folded string
+	}{
+		{"", "synthetic-stats-3512-demo.app_v1 local", "synthetic-stats-3512-demo-app-v1-local"},
+		{"C:", "C-synthetic-stats-3512-demo.app_v1 local", "C-synthetic-stats-3512-demo-app-v1-local"},
+	} {
+		exact, folded := cursorFixtureProjectNames(tc.volume)
+		if exact != tc.exact || folded != tc.folded {
+			t.Errorf("volume %q: got %q and %q, want %q and %q", tc.volume, exact, folded, tc.exact, tc.folded)
+		}
+	}
+}
+
 func cursorDiscoveryFixture(t *testing.T) (repo, exact, folded string) {
 	t.Helper()
 	home := t.TempDir()
@@ -146,11 +166,11 @@ func cursorDiscoveryFixture(t *testing.T) (repo, exact, folded string) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
 	volume := filepath.VolumeName(home)
-	drive := strings.TrimSuffix(volume, ":")
+	exactName, foldedName := cursorFixtureProjectNames(volume)
 	repo = filepath.Join(volume+string(filepath.Separator), "synthetic-stats-3512", "demo.app_v1 local")
 	root := filepath.Join(home, ".cursor", "projects")
-	exact = filepath.Join(root, drive+"synthetic-stats-3512-demo.app_v1 local", "agent-transcripts")
-	folded = filepath.Join(root, drive+"synthetic-stats-3512-demo-app-v1-local", "agent-transcripts")
+	exact = filepath.Join(root, exactName, "agent-transcripts")
+	folded = filepath.Join(root, foldedName, "agent-transcripts")
 	return repo, exact, folded
 }
 
