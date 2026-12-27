@@ -62,6 +62,12 @@ fn fsharp_literals(text: &str) -> String {
 // comments name no directive. MATLAB markers inside a C block comment, and
 // C markers inside a MATLAB `%{ ... %}` block, do not count.
 fn matlab(text: &str) -> bool {
+    m_content(text) == Some(true)
+}
+
+// What a `.m` file's content decides: Some(true) for MATLAB, Some(false)
+// for Objective-C, None where it names neither (see `matlab`).
+pub(super) fn m_content(text: &str) -> Option<bool> {
     let c_family = re!(
         r"(?m)^[ \t]*(?:#[ \t]*(?:import|include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma)\b|@(?:interface|implementation|protocol|class|end|import|property|synthesize)\b|//|/\*)"
     );
@@ -70,11 +76,11 @@ fn matlab(text: &str) -> bool {
     let block = re!(r"(?ms)^[ \t]*%\{[ \t]*\r?$.*?^[ \t]*%\}[ \t]*\r?$");
     let code = blank(text, block);
     if c_family.is_match(&code) {
-        return false;
+        return Some(false);
     }
     let text = blank(text, re!(r"(?s)/\*.*?\*/"));
     if matlab.is_match(&text) {
-        return true;
+        return Some(true);
     }
     let c_code = re!(
         r#"(?m)[)\w][ \t]*\{[ \t]*\r?$|^[ \t]*\}[ \t]*(?:else\b|while\b|\r?$)|^[ \t]*[-+][ \t]*\([ \t]*\w|@["\[{]|\^[ \t]*\{|^[ \t]*\[\[|^[ \t]*case\b[^\n]*:[ \t]*\r?$|@(?:autoreleasepool|selector|encode|try|catch|finally|throw|synchronized|dynamic|optional|required)\b|^[ \t]*(?:typedef|struct|enum|union)[ \t]+\w|^[ \t]*return[ \t]+[^;\s%]|^[ \t]*(?:(?:unsigned|signed|const|static|extern|volatile|inline)[ \t]+)*(?:void|char|short|int|long|float|double|bool|id|[A-Za-z_]\w*_t|[A-Z]\w*)[ \t*]+[A-Za-z_]\w*[ \t]*[;=(\[,]|^[ \t]*\[[A-Za-z_]\w*[ \t]+[A-Za-z_]\w*(?::[^\]\n]*)?\][ \t]*;"#
@@ -83,7 +89,11 @@ fn matlab(text: &str) -> bool {
         r"(?m)^[ \t]*(?:end[ \t]*[;,]?[ \t]*\r?$|(?:if|elseif|while|for|parfor|switch|case|otherwise|try|catch|else)\b|\[[^\]\n=]*\][ \t]*=[^=]|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\([^()\n]*\)|\{[^{}\n]*\})*[ \t]*=[^=])"
     );
     // A trailing C comment can hide the brace that ends a line.
-    !c_code.is_match(&c_comments(&code)) && statement.is_match(&text)
+    if c_code.is_match(&c_comments(&code)) {
+        Some(false)
+    } else {
+        statement.is_match(&text).then_some(true)
+    }
 }
 
 // GLSL allows only comments before `#version`, so a version line inside an

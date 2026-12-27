@@ -2,6 +2,7 @@
 //! listing, including when a path contains a newline or collides on disk.
 pub(crate) mod history;
 mod languages;
+pub(crate) mod m_verdict;
 mod platform;
 mod shared;
 mod vendor;
@@ -723,7 +724,10 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     if size <= LIMIT && language == "Apex" && crate::syntax::apex::unrelated_class(path, &data) {
         return;
     }
-    let language = classify_content(path, language, &data);
+    let language = match inv.m_verdicts.get(path) {
+        Some(v) if v.decided() => v.language,
+        _ => classify_content(path, language, &data),
+    };
     if language == "Go Module" && size <= LIMIT {
         // Full Go import resolution reads the manifests independently of symbols.
         inv.manifests.insert(path.to_owned(), data.clone());
@@ -894,6 +898,26 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
             .iter()
             .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path)),
     );
+    // The language of `.m` files, from the whole listing first; only the
+    // files whose content the verdict needs are read for it.
+    let plan = m_verdict::plan(
+        paths
+            .iter()
+            .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path))
+            .map(|b| b.path),
+    );
+    let needs: std::collections::BTreeSet<String> = plan.needs().into_iter().collect();
+    let wanted: Vec<_> = selected
+        .iter()
+        .copied()
+        .filter(|b| needs.contains(b.path))
+        .collect();
+    let mut texts: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+    batch(&root, &wanted, |path, blob| {
+        texts.insert(path.to_owned(), blob.data);
+        Ok(())
+    })?;
+    inv.m_verdicts = plan.decide(|p| texts.get(p).map(Vec::as_slice));
     batch(&root, &selected, |path, blob| {
         include(&mut inv, path, blob);
         Ok(())

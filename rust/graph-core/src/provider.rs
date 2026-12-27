@@ -37,6 +37,10 @@ struct Source {
     facts: Option<Box<LocalFacts>>,
     #[serde(default)]
     resolution_size: usize,
+    // The host decided a `.m` file's language for its repository or
+    // folder: the content rule does not apply.
+    #[serde(default)]
+    decided: bool,
 }
 
 #[derive(Deserialize)]
@@ -278,7 +282,7 @@ pub(crate) fn run() -> io::Result<()> {
                 };
                 let language = if unclassified {
                     String::new()
-                } else if src.skip || src.cached.is_some() {
+                } else if src.skip || src.cached.is_some() || src.decided {
                     src.language
                 } else {
                     crate::inventory::classify_content(&src.path, &src.language, &content)

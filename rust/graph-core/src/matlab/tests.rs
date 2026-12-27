@@ -1738,3 +1738,18 @@ fn a_declaration_ends_on_its_last_line() {
         ]
     );
 }
+
+#[test]
+fn a_call_only_script_read_as_matlab_makes_the_body_opaque() {
+    // In a MATLAB repository a `.m` file of calls alone is read as MATLAB:
+    // a script, which may assign `helper` in the caller's workspace.
+    let setup = "X(red)\nX(green)\n";
+    let helper = "function r = helper(x)\nr = x;\nend\n";
+    let f = "function f()\nsetup\nhelper(1);\nend\n";
+    let (inv, failures) = inventory(&[("setup.m", setup), ("helper.m", helper), ("f.m", f)]);
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(inv.files[0].symbols[0].kind, "script");
+    let mut calls = 0;
+    resolve(&inv, &mut |e| calls += usize::from(e.kind == "CALLS"));
+    assert_eq!(calls, 0);
+}

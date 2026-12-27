@@ -496,6 +496,7 @@ pub fn run() -> io::Result<()> {
     let (path, profile) = match args.as_slice() {
         [flag] if flag == "--provider-v2" => return provider::run(),
         [flag] if flag == "--parse-v2" => return raw::run(),
+        [flag] if flag == "--m-verdict-v1" => return inventory::m_verdict::run(),
         [path] => (path, Profile::Fast),
         [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => (
             path,
