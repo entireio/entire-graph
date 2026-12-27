@@ -544,12 +544,15 @@ pub(super) fn resolve_package_with_budget(
                                 if let (Some(rname), Some(rty)) = method_receiver_info(n, src) {
                                     let cur = scopes.cur();
                                     cur.locals.insert(rname);
+                                    cur.param_or_var_names.insert(rname);
+                                    cur.consts.remove(rname);
                                     cur.var_types.insert(rname, rty.to_owned());
                                     scopes.method_receiver = Some((rname, rty));
                                 }
                             } else {
                                 scopes.method_receiver = None;
                             }
+                            bind_fn_signature_params(n, src, &current_fn, &mut scopes, &facts);
                         }
                     } else if n.ty() == b"func_literal" {
                         closure_depth += 1;
@@ -563,74 +566,15 @@ pub(super) fn resolve_package_with_budget(
                                 if let Some(pname) =
                                     param_names_and_type(param, src).0.first().copied()
                                 {
-                                    scopes.cur().locals.insert(pname);
-                                    scopes
-                                        .cur()
-                                        .routers
-                                        .insert(pname, LocalRouter::Known(bound));
+                                    let cur = scopes.cur();
+                                    cur.locals.insert(pname);
+                                    cur.param_or_var_names.insert(pname);
+                                    cur.consts.remove(pname);
+                                    cur.routers.insert(pname, LocalRouter::Known(bound));
                                 }
                             }
                         }
-                    } else if n.ty() == b"parameter_declaration" {
-                        let (names, ty_opt) = param_names_and_type(n, src);
-                        if let Some(raw_ty) = ty_opt {
-                            for pname in names {
-                                if scopes.cur().routers.contains_key(pname) {
-                                    continue;
-                                }
-                                let cur = scopes.cur();
-                                cur.locals.insert(pname);
-                                cur.param_or_var_names.insert(pname);
-                                cur.consts.remove(pname);
-                                if is_known_non_router_type(raw_ty) {
-                                    cur.clients.insert(pname);
-                                    cur.routers.insert(pname, LocalRouter::NotRouter);
-                                } else if is_known_group_type(raw_ty) {
-                                    cur.routers.insert(pname, LocalRouter::Unknown);
-                                } else if let Some(fw) = root_framework_for_type(raw_ty) {
-                                    let bkey = (current_fn.clone(), pname.to_owned());
-                                    if facts.hidden.contains(&bkey) {
-                                        cur.routers.insert(pname, LocalRouter::Unknown);
-                                    } else {
-                                        let unplaced = matches!(fw, "chi" | "fiber")
-                                            || (fw == "http" && !facts.served.contains(&bkey));
-                                        cur.routers.insert(
-                                            pname,
-                                            LocalRouter::Known(RouterState {
-                                                framework: fw.to_owned(),
-                                                prefix: Some(String::new()),
-                                                is_http: fw == "http",
-                                                unplaced,
-                                                factory: None,
-                                            }),
-                                        );
-                                    }
-                                } else if let Some(base) = type_base_name(raw_ty) {
-                                    cur.var_types.insert(pname, base.to_owned());
-                                    if !facts.local_structs.contains(base)
-                                        && !facts.non_router_interfaces.contains(base)
-                                    {
-                                        cur.routers.insert(
-                                            pname,
-                                            LocalRouter::Known(RouterState {
-                                                framework: String::new(),
-                                                prefix: Some(String::new()),
-                                                is_http: false,
-                                                unplaced: false,
-                                                factory: None,
-                                            }),
-                                        );
-                                    } else {
-                                        cur.routers.insert(pname, LocalRouter::Unknown);
-                                    }
-                                } else if raw_ty.contains('.') || raw_ty.contains("Group") {
-                                    if raw_ty.contains('.') && !raw_ty.contains("Group") {
-                                        cur.external_typed_vars.insert(pname);
-                                    }
-                                    cur.routers.insert(pname, LocalRouter::Unknown);
-                                }
-                            }
-                        }
+                        bind_fn_signature_params(n, src, &current_fn, &mut scopes, &facts);
                     }
 
                     if n.ty() == b"unary_expression" {
@@ -1396,6 +1340,116 @@ fn bind_local_rhs<'a>(
     }
     if let Some(state) = new_router {
         cur.routers.insert(name, state);
+    }
+}
+
+/// Bind parameters and named results directly for an executable function
+/// declaration, method declaration, or `func_literal` — never for nested type
+/// signatures such as `cb func(endpoint string)`.
+fn bind_fn_signature_params<'a>(
+    n: Node,
+    src: &'a str,
+    current_fn: &FnKey,
+    scopes: &mut ScopeStack<'a>,
+    facts: &PackageFacts<'a>,
+) {
+    if let Some(params) = n.field(b"parameters") {
+        for p in params.children() {
+            match p.ty() {
+                b"parameter_declaration" => {
+                    let (names, ty_opt) = param_names_and_type(p, src);
+                    if let Some(raw_ty) = ty_opt {
+                        for pname in names {
+                            if scopes.cur().routers.contains_key(pname) {
+                                continue;
+                            }
+                            let cur = scopes.cur();
+                            cur.locals.insert(pname);
+                            cur.param_or_var_names.insert(pname);
+                            cur.consts.remove(pname);
+                            if is_known_non_router_type(raw_ty) {
+                                cur.clients.insert(pname);
+                                cur.routers.insert(pname, LocalRouter::NotRouter);
+                            } else if is_known_group_type(raw_ty) {
+                                cur.routers.insert(pname, LocalRouter::Unknown);
+                            } else if let Some(fw) = root_framework_for_type(raw_ty) {
+                                let bkey = (current_fn.clone(), pname.to_owned());
+                                if facts.hidden.contains(&bkey) {
+                                    cur.routers.insert(pname, LocalRouter::Unknown);
+                                } else {
+                                    let unplaced = matches!(fw, "chi" | "fiber")
+                                        || (fw == "http" && !facts.served.contains(&bkey));
+                                    cur.routers.insert(
+                                        pname,
+                                        LocalRouter::Known(RouterState {
+                                            framework: fw.to_owned(),
+                                            prefix: Some(String::new()),
+                                            is_http: fw == "http",
+                                            unplaced,
+                                            factory: None,
+                                        }),
+                                    );
+                                }
+                            } else if let Some(base) = type_base_name(raw_ty) {
+                                cur.var_types.insert(pname, base.to_owned());
+                                if !facts.local_structs.contains(base)
+                                    && !facts.non_router_interfaces.contains(base)
+                                {
+                                    cur.routers.insert(
+                                        pname,
+                                        LocalRouter::Known(RouterState {
+                                            framework: String::new(),
+                                            prefix: Some(String::new()),
+                                            is_http: false,
+                                            unplaced: false,
+                                            factory: None,
+                                        }),
+                                    );
+                                } else {
+                                    cur.routers.insert(pname, LocalRouter::Unknown);
+                                }
+                            } else if raw_ty.contains('.') || raw_ty.contains("Group") {
+                                if raw_ty.contains('.') && !raw_ty.contains("Group") {
+                                    cur.external_typed_vars.insert(pname);
+                                }
+                                cur.routers.insert(pname, LocalRouter::Unknown);
+                            }
+                        }
+                    }
+                }
+                b"variadic_parameter_declaration" => {
+                    for pname in param_names_and_type(p, src).0 {
+                        if scopes.cur().routers.contains_key(pname) {
+                            continue;
+                        }
+                        let cur = scopes.cur();
+                        cur.locals.insert(pname);
+                        cur.param_or_var_names.insert(pname);
+                        cur.consts.remove(pname);
+                        cur.routers.insert(pname, LocalRouter::Unknown);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if let Some(result) = n.field(b"result") {
+        for p in result
+            .children()
+            .into_iter()
+            .filter(|c| c.ty() == b"parameter_declaration")
+        {
+            for pname in param_names_and_type(p, src).0 {
+                if scopes.cur().routers.contains_key(pname) {
+                    continue;
+                }
+                let cur = scopes.cur();
+                cur.locals.insert(pname);
+                cur.param_or_var_names.insert(pname);
+                cur.consts.remove(pname);
+                cur.routers.insert(pname, LocalRouter::Unknown);
+            }
+        }
     }
 }
 

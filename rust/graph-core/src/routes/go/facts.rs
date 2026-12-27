@@ -1179,16 +1179,26 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                 }
                             }
                         }
-                        if matches!(
-                            n.ty(),
-                            b"parameter_declaration" | b"variadic_parameter_declaration"
-                        ) {
-                            for pname in param_names_and_type(n, src).0 {
-                                if let Some(cur) = fact_scopes.last_mut() {
-                                    cur.insert(pname);
-                                }
-                                if let Some(cur_c) = fact_consts.last_mut() {
-                                    cur_c.remove(pname);
+                        if n.ty() == b"func_literal" {
+                            for list in [n.field(b"parameters"), n.field(b"result")]
+                                .into_iter()
+                                .flatten()
+                            {
+                                for p in list.children().into_iter().filter(|c| {
+                                    matches!(
+                                        c.ty(),
+                                        b"parameter_declaration"
+                                            | b"variadic_parameter_declaration"
+                                    )
+                                }) {
+                                    for pname in param_names_and_type(p, src).0 {
+                                        if let Some(cur) = fact_scopes.last_mut() {
+                                            cur.insert(pname);
+                                        }
+                                        if let Some(cur_c) = fact_consts.last_mut() {
+                                            cur_c.remove(pname);
+                                        }
+                                    }
                                 }
                             }
                         }

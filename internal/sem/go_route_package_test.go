@@ -2691,4 +2691,48 @@ func register() {
 			t.Fatalf("control okRouter missing /ok (routes: %v)", routeRelationKeys(snapshot))
 		}
 	})
+
+	t.Run("callback_func_type_param_does_not_shadow_package_const", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "consts.go", `package app
+
+const endpoint = "/x"
+
+var prefix = "/api"
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func h(c *gin.Context) {}
+
+func register(r *gin.Engine, cb func(endpoint string)) {
+	_ = cb
+	r.GET(endpoint, h)
+}
+
+func mutateVar(cb func(prefix string)) {
+	_ = cb
+	prefix = "/mutated"
+}
+
+func usePrefix(r *gin.Engine) {
+	r.GET(prefix, h)
+}
+
+func shadowed(r *gin.Engine, endpoint string) {
+	r.GET(endpoint, h)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "h", "/x"); !ok {
+			t.Fatalf("callback func type param shadowed package const endpoint (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/api") {
+			t.Fatalf("callback func type param hid write to package var prefix (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
 }
