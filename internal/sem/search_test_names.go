@@ -66,7 +66,7 @@ func searchTestNameTerms(candidates []searchCandidate, q searchQuery, relations 
 			continue
 		}
 		target, ok := index.lookup(r.ToID)
-		if !ok || !searchEnclosableSymbolKind(target.Kind) || IsConventionalTestPath(target.FilePath) {
+		if !ok || !searchEnclosableSymbolKind(target.Kind) || IsConventionalTestPath(target.FilePath) || q.namesDeclaration(&target) {
 			continue
 		}
 		if terms[target.ID] == nil {
@@ -125,7 +125,7 @@ func addSearchTestNames(candidates []searchCandidate, q searchQuery, relations [
 		if start == 0 {
 			continue
 		}
-		start = searchFunctionStart(lines, start)
+		start = searchFunctionStart(lines, start, language)
 		if c, ok := makeSearchDocument(q, symbol.FilePath, language, lines, start, end, symbol, options, terms[id]); ok {
 			candidates = append(candidates, c)
 		}

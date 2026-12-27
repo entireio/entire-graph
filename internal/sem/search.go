@@ -4152,27 +4152,41 @@ func searchGitGrepPreselectionPatterns(q searchQuery) []string {
 	return direct
 }
 
+// A direct lookup names the declaration itself. A longer descriptive
+// query can also earn the exact-symbol bonus for just part of its text.
+func (q *searchQuery) namesDeclaration(symbol *SymbolRecord) bool {
+	return q.rawLower != "" && (strings.EqualFold(q.rawLower, symbol.Name) || strings.EqualFold(q.rawLower, symbol.QualifiedName))
+}
+
 func candidatesForFile(q searchQuery, filePath, language string, lines []string, symbols []SymbolRecord, options SearchOptions) ([]searchCandidate, *searchCandidate) {
 	var out []searchCandidate
 	covered := make([]bool, len(lines)+1)
-	for _, symbol := range symbols {
+	for i, symbol := range symbols {
 		start, end := clampRegion(symbol.StartLine, symbol.EndLine, len(lines))
 		if start == 0 {
 			continue
 		}
-		callable := symbol.ID != "" && searchEnclosableSymbolKind(symbol.Kind)
+		// For a direct lookup keep the original scoring window. Extending
+		// just one overload's comment changes its BM25 length and can
+		// reverse the order of declarations with the very same name.
+		document := symbol.ID != "" && searchEnclosableSymbolKind(symbol.Kind) && !q.namesDeclaration(&symbol)
 		searchStart := start
-		if callable {
+		if document {
 			// A blank line separates a detached comment from the declaration.
 			// ContextLines limits displayed context, not the words we score.
-			searchStart = searchFunctionStart(lines, start)
+			searchStart = searchFunctionStart(lines, start, language)
+			// The file index orders declarations by start line. A preceding
+			// sibling may itself begin with a comment-like character.
+			if i > 0 && symbols[i-1].EndLine < start {
+				searchStart = maxInt(searchStart, symbols[i-1].EndLine+1)
+			}
 		} else {
 			searchStart = precedingDocumentationStart(lines, start, options.ContextLines)
 		}
 		for line := searchStart; line <= end; line++ {
 			covered[line] = true
 		}
-		if callable || end-searchStart+1 <= options.MaxRegionLines {
+		if document || end-searchStart+1 <= options.MaxRegionLines {
 			// Count a callable once, then bound its display around the best
 			// line. Splitting first loses terms and pays the name per window.
 			if candidate, ok := makeSearchDocument(q, filePath, language, lines, searchStart, end, symbol, options, nil); ok {
@@ -4579,15 +4593,31 @@ func precedingDocumentationStart(lines []string, symbolStart, limit int) int {
 	return start
 }
 
-func searchFunctionStart(lines []string, start int) int {
+func searchFunctionStart(lines []string, start int, language string) int {
 	for start > 1 {
 		line := strings.TrimSpace(lines[start-2])
+		// An outer attribute sits between Rust documentation and its
+		// declaration. A private member in JS or TS is never a hash comment.
+		if strings.HasPrefix(line, "#") {
+			switch language {
+			case "Rust":
+				if !strings.HasPrefix(line, "#[") || !strings.HasSuffix(line, "]") {
+					return start
+				}
+				start--
+				continue
+			case "JavaScript", "TypeScript":
+				return start
+			}
+		}
 		// A standalone block can have unprefixed interior lines. Include
 		// them only between adjacent delimiters, never across a previous
 		// block or a trailing comment on another declaration.
 		if strings.HasSuffix(line, "*/") && !strings.HasPrefix(line, "//") {
 			open := start - 1
-			for !strings.Contains(line, "/*") {
+			// A literal /* inside a non-nesting block is prose. Only a
+			// standalone opening delimiter can begin attached documentation.
+			for !strings.HasPrefix(line, "/*") {
 				open--
 				if open == 0 {
 					return start
@@ -4596,9 +4626,6 @@ func searchFunctionStart(lines []string, start int) int {
 				if strings.Contains(line, "*/") {
 					return start
 				}
-			}
-			if !strings.HasPrefix(line, "/*") {
-				return start
 			}
 			start = open
 			continue
@@ -4625,6 +4652,11 @@ func makeSearchDocument(q searchQuery, filePath, language string, lines []string
 	var nameScore float64
 	var nameSignals []string
 	if symbol.ID != "" {
+		if q.namesDeclaration(&symbol) {
+			// Extra spellings in one body must not break a tie between
+			// identically named declarations.
+			q.inflections = searchInflections{}
+		}
 		nameScore, nameSignals = symbolSearchScore(q, symbol)
 	}
 	bodyRequired := len(testTerms) == 0 && pathScore == 0 && len(nameSignals) == 0 && !possibleExactName(q.pendingWords, symbol)

@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -22,8 +23,106 @@ func checkFunctionLookup(t *testing.T, repo string, names ...string) {
 	t.Helper()
 	for _, name := range names {
 		results := queryFunctionFixture(t, repo, name)
-		if len(results) == 0 || results[0].SymbolName != name {
+		if len(results) == 0 || results[0].SymbolName != name || results[0].SymbolID == "" {
 			t.Errorf("exact lookup %q lost its first result: %+v", name, results)
+		}
+	}
+}
+
+// Exercise both graph readers on the same parsed declarations. A second
+// committed query can read the store built by the first.
+func checkScoringModes(t *testing.T, files map[string]string, query string, check func(*testing.T, []SearchResult)) {
+	t.Helper()
+	repo, cache := filepath.Join(t.TempDir(), "sample"), t.TempDir()
+	for path, source := range files {
+		write(t, repo, path, source)
+	}
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Fixture")
+	git(t, repo, "config", "user.email", "fixture@local.invalid")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "search examples")
+	t.Setenv(searchStoreEnv, "1")
+	for _, mode := range []string{"worktree", "committed", "reopened"} {
+		t.Run(mode, func(t *testing.T) {
+			response, err := SearchRepository(t.Context(), repo, "test", query, SearchOptions{
+				Worktree: mode == "worktree", Profile: ProfileFull, IndexAllFiles: true, TopK: 10, CacheDir: cache,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(response.Results) == 0 {
+				t.Fatalf("no matches for %q", query)
+			}
+			check(t, response.Results)
+		})
+	}
+}
+
+func TestSearchExactSymbolKeepsDeclaration(t *testing.T) {
+	// Same name, different IDs. The longer comment must not reverse the
+	// choice between declarations. Swap paths to rule out a path tie-break.
+	for _, tc := range []struct{ name, a, b string }{
+		{"original", "alpha", "bravo"}, {"reversed", "bravo", "alpha"},
+		{"covering test", "alpha", "bravo"}, {"plural in body", "alpha", "bravo"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := tc.a, tc.b
+			files := map[string]string{
+				a + "/item.go": "package " + a + "\n\n" + strings.Repeat("// glaze shade\n", 32) + "func Polish() int { return 1 }\n",
+				b + "/item.go": "package " + b + "\n\nfunc Polish() int {\n    var counter int\n" + strings.Repeat("    counter++\n", 13) + "    return counter\n}\n",
+			}
+			switch tc.name {
+			case "covering test":
+				files[b+"/item_test.go"] = "package " + b + "\nimport \"testing\"\nfunc TestPolishClay(t *testing.T) { if Polish() < 1 { t.Fail() } }\n"
+			case "plural in body":
+				files[b+"/item.go"] = strings.ReplaceAll(files[b+"/item.go"], "counter", "polishes")
+			}
+			checkScoringModes(t, files, "Polish", func(t *testing.T, results []SearchResult) {
+				want := "local/sample:Go:" + a + "/item.go:function:Polish"
+				if first := results[0]; first.SymbolID != want || first.SymbolStartLine != 35 || !containsString(first.Signals, "exact-symbol") {
+					t.Errorf("first = %s line %d %v, want %s line 35", first.SymbolID, first.SymbolStartLine, first.Signals, want)
+				}
+			})
+		})
+	}
+}
+
+func TestSearchAttachedDocumentation(t *testing.T) {
+	for _, tc := range []struct{ path, source, name string }{
+		{"units.rs", "/// marigold\n/// apricot\n#[inline]\npub fn polish() -> &'static str { \"saffron\" }\n", "polish"},
+		{"units.go", "package sampler\n/* marigold\nline with /* slash star\napricot\n*/\nfunc Polish() string {return \"saffron\"}\n", "Polish"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			repo := t.TempDir()
+			write(t, repo, tc.path, tc.source)
+			hits := queryFunctionFixture(t, repo, "marigold saffron")
+			if len(hits) == 0 {
+				t.Fatalf("missing %s", tc.name)
+			}
+			if first := hits[0]; first.SymbolName != tc.name || !containsString(first.Signals, "all-query-terms") {
+				t.Errorf("missing documentation or body on %s: got %s %v", tc.name, first.SymbolID, first.Signals)
+			}
+		})
+	}
+}
+
+func TestSearchDocumentationStopsAtSibling(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "units.ts", "export class Ceramic {\n  #unrelated() { return 'marigold'; }\n"+
+		strings.Repeat("  // attached details\n", 12)+"  polish() { return 'saffron'; }\n}\n")
+	for _, term := range []string{"attached", "marigold"} {
+		found := false
+		for _, r := range queryFunctionFixture(t, repo, term+" saffron") {
+			if r.SymbolName == "polish" && containsString(r.Signals, "body") {
+				found = true
+				if containsString(r.Signals, "all-query-terms") != (term == "attached") {
+					t.Errorf("wrong documentation for %q on %s: %v", term, r.SymbolID, r.Signals)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("missing method body for %q", term)
 		}
 	}
 }
@@ -420,7 +519,7 @@ func TestSearchMethodDocumentInsideContainer(t *testing.T) {
 	checkFunctionLookup(t, repo, "coat", "spin")
 	for _, prefix := range []string{"/* detached */\n\n", "other(); /* trailing */\n", "/* earlier */\nother();\n*/\n"} {
 		lines := strings.Split(prefix+"coat() {}", "\n")
-		if got := searchFunctionStart(lines, len(lines)); got != len(lines) {
+		if got := searchFunctionStart(lines, len(lines), "TypeScript"); got != len(lines) {
 			t.Errorf("claimed unrelated lines after %q, got start %d", prefix, got)
 		}
 	}
