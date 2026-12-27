@@ -1846,12 +1846,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			sc.warnings = append(sc.warnings, ProviderWarning{
-				Code:                 mLanguageFallbackCode,
-				Severity:             "warning",
-				EffectOnCompleteness: "the companion could not decide the language of .m files for the repository; each .m file is routed by its path and content alone",
-				Detail:               verr.Error(),
-			})
+			sc.warnings = append(sc.warnings, mLanguageFallbackWarning(verr))
 		} else {
 			sc.mVerdicts = verdicts
 			if sc.extraction != nil {

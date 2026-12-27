@@ -120,3 +120,33 @@ func exchangeMVerdicts(in interface{ Write([]byte) (int, error) }, dec *json.Dec
 	}
 	return verdicts, nil
 }
+
+// treeMVerdicts decides the .m languages of one committed tree from its own
+// listing, reading only the contents the companion asks for.
+func treeMVerdicts(ctx context.Context, engine, repo, rev string) (map[string]mVerdict, error) {
+	paths, _, err := gitutil.ListTreeFiles(ctx, repo, rev, nil)
+	if err != nil {
+		return nil, err
+	}
+	reader := gitutil.NewLimitedFileReader(ctx, repo, rev, maxDiffFileBytes)
+	defer reader.Close()
+	read := func(p string) (string, bool) {
+		res, err := reader.ReadFile(p)
+		if err != nil || res.Status != gitutil.LimitedFileContent {
+			return "", false
+		}
+		return res.Content, true
+	}
+	return mFileVerdicts(ctx, engine, paths, read)
+}
+
+// mLanguageFallbackWarning is the one warning a run gives when the companion
+// could not decide .m languages: every .m file is then routed as before.
+func mLanguageFallbackWarning(err error) ProviderWarning {
+	return ProviderWarning{
+		Code:                 mLanguageFallbackCode,
+		Severity:             "warning",
+		EffectOnCompleteness: "the companion could not decide the language of .m files for the repository; each .m file is routed by its path and content alone",
+		Detail:               err.Error(),
+	}
+}

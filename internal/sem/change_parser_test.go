@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ func TestChangeParseProtocol(t *testing.T) {
 	reply := `{"sequence":1,"language":"Go","entities":[],"warnings":[],"failures":[{"code":"E_PARSE_DEPTH_EXCEEDED","detail":"depth limit"}]}`
 	w := &parsePipe{stdin: &input, out: json.NewDecoder(strings.NewReader(reply + "\n" + reply))}
 	path, src := "odd\n\xff.go", "package p\n// \xff\x00\n"
-	_, _, status, err := w.request(path, "Go", src)
+	_, _, status, err := w.request(path, "Go", "Go", src)
 	if err != nil || !status.ParseError || !status.Partial || !status.DepthExceeded || status.Detail != "depth limit" {
 		t.Fatalf("status = %+v, err = %v", status, err)
 	}
@@ -32,10 +33,10 @@ func TestChangeParseProtocol(t *testing.T) {
 			t.Fatalf("bad framing for %q", want)
 		}
 	}
-	if _, _, _, err := w.request(path, "Go", src); err == nil {
+	if _, _, _, err := w.request(path, "Go", "Go", src); err == nil {
 		t.Fatal("accepted replayed response")
 	}
-	if _, _, _, err := w.request(path, "Go", src); !errors.Is(err, io.EOF) {
+	if _, _, _, err := w.request(path, "Go", "Go", src); !errors.Is(err, io.EOF) {
 		t.Fatalf("expected broken pipe to fail the scan, got %v", err)
 	}
 }
@@ -203,5 +204,92 @@ func TestRustRefinedLanguageIsBoundToExtension(t *testing.T) {
 		if got := rustRefinedLanguage(tc.path, tc.requested, tc.replied); got != tc.want {
 			t.Errorf("rustRefinedLanguage(%q, %q, %q) = %v, want %v", tc.path, tc.requested, tc.replied, got, tc.want)
 		}
+	}
+}
+
+// TestMLanguageIsOneDecisionForSnapshotsAndDiffs: a diff reads a .m file in
+// the language a snapshot of the same tree reads it, each side by the
+// verdict of its own tree.
+func TestMLanguageIsOneDecisionForSnapshotsAndDiffs(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	matlabLike := "function y = f(x)\ny = x;\nend\n"
+	language := func(files []FileRecord, path string) string {
+		for _, f := range files {
+			if f.Path == path {
+				return f.Language
+			}
+		}
+		return ""
+	}
+	commit := func(repo string, files map[string]string) {
+		for p, body := range files {
+			if err := os.WriteFile(filepath.Join(repo, p), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git(t, repo, "add", "-A")
+		git(t, repo, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "change")
+	}
+	// The change parser as the diff drives it, with the tree's verdicts.
+	engine, err := rustEnginePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed := func(repo, rev, path, content string) string {
+		verdicts, err := treeMVerdicts(t.Context(), engine, repo, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parser, err := newChangeParser(t.Context(), time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer parser.abort()
+		_, got, _, err := parser.parseIn(t.Context(), path, content, verdicts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// Headers make the repository Objective-C, a MATLAB-looking .m too.
+	repo := identityTestRepo(t, map[string]string{"A.h": "@interface A\n@end\n", "f.m": matlabLike})
+	if _, _, files := snapshotBytesWithWorkers(t, repo, 1); language(files, "f.m") != "Objective-C" {
+		t.Fatalf("snapshot reads f.m as %q", language(files, "f.m"))
+	}
+	if got := parsed(repo, "HEAD", "f.m", matlabLike); got != "Objective-C" {
+		t.Fatalf("diff reads f.m as %q", got)
+	}
+	// MATLAB data make the repository MATLAB, a call-only .m too.
+	repo = identityTestRepo(t, map[string]string{"data.mat": "x", "calls.m": "X(red)\n"})
+	if _, _, files := snapshotBytesWithWorkers(t, repo, 1); language(files, "calls.m") != "MATLAB" {
+		t.Fatalf("snapshot reads calls.m as %q", language(files, "calls.m"))
+	}
+	if got := parsed(repo, "HEAD", "calls.m", "X(red)\n"); got != "MATLAB" {
+		t.Fatalf("diff reads calls.m as %q", got)
+	}
+	// The first header: the base reads f.m as MATLAB, the head as
+	// Objective-C, each by its own tree; the head's Objective-C parse fails,
+	// so the diff reports that file instead of mixing languages.
+	repo = identityTestRepo(t, map[string]string{"f.m": matlabLike, "g.m": matlabLike})
+	commit(repo, map[string]string{"x.h": "@interface X\n@end\n", "f.m": matlabLike + "% more\n"})
+	if got := parsed(repo, "HEAD~1", "f.m", matlabLike); got != "MATLAB" {
+		t.Fatalf("the base reads f.m as %q", got)
+	}
+	if got := parsed(repo, "HEAD", "f.m", matlabLike); got != "Objective-C" {
+		t.Fatalf("the head reads f.m as %q", got)
+	}
+	res, err := AnalyzeGitRange(t.Context(), repo, "HEAD~1", "HEAD", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := false
+	for _, w := range res.Warnings {
+		failed = failed || (w.Code == "E_PARSE_ERROR" && w.FilePath == "f.m")
+		if w.Code == mLanguageFallbackCode {
+			t.Fatalf("the diff fell back: %+v", w)
+		}
+	}
+	if !failed {
+		t.Fatalf("the head's f.m was not read as Objective-C: %+v", res)
 	}
 }

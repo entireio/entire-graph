@@ -49,6 +49,13 @@ func newChangeParser(ctx context.Context, deadline time.Time) (*changeParser, er
 }
 
 func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entity, string, ParseStatus, error) {
+	return p.parseIn(ctx, path, content, nil)
+}
+
+// parseIn parses one file of a tree whose .m verdicts are given: a .m file
+// its repository or folder decided is read in that language, exactly as a
+// snapshot of that tree reads it.
+func (p *changeParser) parseIn(ctx context.Context, path, content string, verdicts map[string]mVerdict) ([]Entity, string, ParseStatus, error) {
 	if p.binary == "" {
 		entities, language, status := (TreeSitterParser{}).ParseWithStatus(path, content)
 		return entities, language, status, nil
@@ -75,7 +82,11 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 			return nil, "", ParseStatus{}, fmt.Errorf("start Rust change parser: %w", err)
 		}
 	}
-	entities, language, status, err := pipe.request(path, spec.language, content)
+	requested, wire := spec.language, spec.language
+	if v, ok := verdicts[path]; ok && v.decided() {
+		requested, wire = v.Language, "="+v.Language
+	}
+	entities, language, status, err := pipe.request(path, wire, requested, content)
 	p.mu.Lock()
 	p.idle = append(p.idle, pipe)
 	p.mu.Unlock()
@@ -218,6 +229,9 @@ func rustRefinedLanguage(path, requested, replied string) bool {
 		return ext == ".pp" && replied == "Pascal"
 	case "Objective-C":
 		return ext == ".m" && replied == "MATLAB"
+	case "MATLAB":
+		// A decided MATLAB file with a decisive Objective-C marker.
+		return ext == ".m" && replied == "Objective-C"
 	case "F#":
 		return ext == ".fs" && (replied == "GLSL" || replied == "Forth")
 	case "JavaScript":
@@ -231,7 +245,7 @@ func rustRefinedLanguage(path, requested, replied string) bool {
 	}
 }
 
-func (w *parsePipe) request(path, language, content string) ([]Entity, string, ParseStatus, error) {
+func (w *parsePipe) request(path, language, requested, content string) ([]Entity, string, ParseStatus, error) {
 	// Source can contain arbitrary bytes. JSON encoding here would silently
 	// replace malformed UTF-8 before parsing and invalidate source offsets.
 	buf := bufio.NewWriter(w.stdin)
@@ -253,7 +267,7 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		return nil, "", ParseStatus{}, err
 	}
 	w.sequence++
-	if reply.Sequence != w.sequence || !rustRefinedLanguage(path, language, reply.Language) || reply.Entities == nil ||
+	if reply.Sequence != w.sequence || !rustRefinedLanguage(path, requested, reply.Language) || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
 		return nil, "", ParseStatus{}, errors.New("invalid --parse-v2 response")
 	}

@@ -194,6 +194,21 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			parser.setHeaderMacros(names)
 		}
 	}
+	// The language of .m files on each side, decided from that side's own
+	// listing exactly as a snapshot of it decides.
+	var baseM, headM map[string]mVerdict
+	if parser.binary != "" && slices.ContainsFunc(changed, func(f gitutil.ChangedFile) bool { return isMPath(f.Path) || isMPath(f.OldPath) }) {
+		var errBase, errHead error
+		baseM, errBase = treeMVerdicts(ctx, parser.binary, objectRepo, pinnedBase)
+		headM, errHead = treeMVerdicts(ctx, parser.binary, objectRepo, pinnedHead)
+		if err := errors.Join(errBase, errHead); err != nil {
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
+			baseM, headM = nil, nil
+			policyWarnings = append(policyWarnings, mLanguageFallbackWarning(err))
+		}
+	}
 	route := languageRouter(func() bool { return parser.binary != "" })
 	baseReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedBase, maxDiffFileBytes)
 	headReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedHead, maxDiffFileBytes)
@@ -429,11 +444,11 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 
 		// Only send existing blobs to the selected parser. A missing side
 		// must not produce a diagnostic for an empty source file.
-		parseSide := func(path, content string, exists bool) ([]Entity, string, ParseStatus, error) {
+		parseSide := func(path, content string, exists bool, verdicts map[string]mVerdict) ([]Entity, string, ParseStatus, error) {
 			if !exists {
 				return nil, "", ParseStatus{}, nil
 			}
-			return parser.parse(workerCtx, path, content)
+			return parser.parseIn(workerCtx, path, content, verdicts)
 		}
 		// Both blob reads are done and the two tree-sitter parses below are the
 		// expensive half of this file, so re-ask before each one. Without this
@@ -442,7 +457,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if out, stop := abandon(); stop {
 			return out
 		}
-		beforeEntities, beforeLanguage, beforeStatus, parseErr := parseSide(oldPath, before, beforeOK)
+		beforeEntities, beforeLanguage, beforeStatus, parseErr := parseSide(oldPath, before, beforeOK, baseM)
 		if parseErr != nil {
 			if out, stop := abandon(); stop {
 				return out
@@ -453,7 +468,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if out, stop := abandon(); stop {
 			return out
 		}
-		afterEntities, afterLanguage, afterStatus, parseErr := parseSide(path, after, afterOK)
+		afterEntities, afterLanguage, afterStatus, parseErr := parseSide(path, after, afterOK, headM)
 		if parseErr != nil {
 			if out, stop := abandon(); stop {
 				return out

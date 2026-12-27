@@ -61,11 +61,18 @@ impl Verdict {
 /// marker. That override follows from the file's bytes alone, which the
 /// host's key for the file already holds beside the verdict.
 pub(crate) fn read_as(verdict: Verdict, data: &[u8]) -> &'static str {
-    if verdict.language == MATLAB && objc_marked(data) {
-        OBJECTIVE_C
-    } else {
-        verdict.language
-    }
+    decided_language(verdict.language, data).unwrap_or(verdict.language)
+}
+
+/// Objective-C where a decided MATLAB file carries a decisive Objective-C
+/// marker or content the content rule names Objective-C (a C comment, a
+/// preprocessor line, an Objective-C directive, a C body); None keeps the
+/// decided language.
+pub(crate) fn decided_language(language: &str, data: &[u8]) -> Option<&'static str> {
+    (language == MATLAB
+        && (objc_marked(data)
+            || super::shared::m_content(&String::from_utf8_lossy(data)) == Some(false)))
+    .then_some(OBJECTIVE_C)
 }
 
 /// Whether a line, after blanks, opens with `@interface`, `@implementation`,
@@ -537,6 +544,15 @@ mod tests {
             assert!(!objc_marked(text.as_bytes()), "{text}");
         }
         assert_eq!(read_as(verdict, FUNCTION), MATLAB);
+        // Content the content rule names Objective-C, with no directive: a
+        // C body, a C comment, a preprocessor definition.
+        for text in [
+            "static int helper(int x) {\n  return x + 1;\n}\n",
+            "// helpers\nint x;\n",
+            "#define N 3\n",
+        ] {
+            assert_eq!(read_as(verdict, text.as_bytes()), OBJECTIVE_C, "{text}");
+        }
         // An Objective-C verdict is never changed.
         let objc_verdict = Verdict {
             language: OBJECTIVE_C,
