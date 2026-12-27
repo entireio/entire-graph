@@ -1,7 +1,15 @@
 //! Resolve HDL references only against HDL definitions. Reuse the token view
 //! on both fresh and cached symbols so an overlay sees the same call sites.
 use super::*;
-use crate::syntax::verilog::{identifier, tokens, Token};
+use crate::syntax::verilog::{identifier, instance_list, tokens, Token};
+
+// Members do not introduce lexical scopes. Calls in port defaults,
+// parameter overrides and connections still belong to the design unit.
+fn declarations(file: &File) -> impl Iterator<Item = &Symbol> {
+    file.symbols
+        .iter()
+        .filter(|s| !matches!(s.kind.as_str(), "port" | "instance"))
+}
 
 fn unique<'a>(mut candidates: impl Iterator<Item = &'a Symbol>) -> Option<&'a Symbol> {
     let first = candidates.next()?;
@@ -68,36 +76,6 @@ impl<'a> Scope<'a> {
                 self.imports.remove(&key);
             }
         }
-    }
-
-    // A parameter group may precede several instances, each with optional
-    // array dimensions. Only a port list confirms an instantiation.
-    fn bind_instances(&mut self, ts: &[Token<'a>], mut j: usize, target: &'a Symbol) -> bool {
-        let word = |i: usize| ts.get(i).map_or("", |t| t.text);
-        let after = |i: usize| ts[i].after;
-        if word(j) == "#" && word(j + 1) == "(" {
-            j = after(j + 1);
-        }
-        let mut bound = false;
-        while identifier(word(j)) {
-            let instance = ts[j];
-            j += 1;
-            while word(j) == "[" {
-                j = after(j);
-            }
-            if word(j) != "(" {
-                break;
-            }
-            self.instances.insert(instance.text, &target.id);
-            self.instance_names.insert(instance.start);
-            bound = true;
-            j = after(j);
-            if word(j) != "," {
-                break;
-            }
-            j += 1;
-        }
-        bound
     }
 }
 
@@ -265,39 +243,41 @@ impl<'a> Index<'a> {
         )
     }
 
-    // Instances are visible throughout their declaring scope. Collect them
-    // before looking up hierarchical calls, excluding nested declarations.
-    fn instances(&self, file: &'a File, ts: &[Token<'a>]) -> HashMap<usize, Scope<'a>> {
-        let mut scopes = HashMap::<usize, Scope>::new();
-        let mut owners = Vec::<&Symbol>::new();
-        let mut declarations = file.symbols.iter().peekable();
-        let mut header = true;
+    fn design_unit(&self, name: &str) -> Option<&'a Symbol> {
+        self.top(name, &["module", "interface", "primitive"])
+    }
+
+    // Resolve only parsed declarations. Their container identifies the scope
+    // even for forward references or declarations restored from an overlay.
+    fn instances(&self, file: &'a File, ts: &[Token<'a>]) -> HashMap<&'a str, Scope<'a>> {
+        let mut scopes = HashMap::<&str, Scope>::new();
+        let mut declarations = file
+            .symbols
+            .iter()
+            .filter(|s| s.kind == "instance")
+            .peekable();
         for (i, t) in ts.iter().enumerate() {
-            while owners.last().is_some_and(|s| s.source_end_byte <= t.start) {
-                owners.pop();
-            }
-            if declarations
+            if !declarations
                 .peek()
                 .is_some_and(|s| s.source_start_byte == t.start)
             {
-                owners.push(declarations.next().unwrap());
-                header = true;
-            }
-            if t.text == ";" {
-                header = false;
-            }
-            let Some(owner) = owners.last() else { continue };
-            if header
-                || !matches!(owner.kind.as_str(), "module" | "interface")
-                || (i > 0 && ts[i - 1].text == ".")
-            {
                 continue;
             }
-            if let Some(target) = self.top(t.text, &["module", "interface", "primitive"]) {
-                let scope = scopes.entry(owner.source_start_byte).or_default();
-                if scope.bind_instances(ts, i + 1, target) {
-                    scope.constructs.insert(t.start, target);
+            let instance = declarations.next().unwrap();
+            // Only the first member of a group starts at its type token.
+            let Some(group) = instance_list(ts, i) else {
+                continue;
+            };
+            let scope = scopes.entry(&instance.container_id).or_default();
+            let target = self.design_unit(t.text);
+            for (n, _) in group {
+                scope.instance_names.insert(ts[n].start);
+                if let Some(target) = target {
+                    scope.instances.insert(ts[n].text, &target.id);
                 }
+            }
+            if let Some(target) = target {
+                scope.constructs.insert(t.start, target);
             }
         }
         scopes
@@ -309,7 +289,7 @@ impl<'a> Index<'a> {
         let mut bindings = self.instances(file, &ts);
         let mut scopes = vec![Scope::default()];
         let mut owners = Vec::<&Symbol>::new();
-        let mut declarations = file.symbols.iter().peekable();
+        let mut declarations = declarations(file).peekable();
         let mut header = false;
         let mut default_end = 0;
         let mut case_label = false;
@@ -332,8 +312,9 @@ impl<'a> Index<'a> {
                 .peek()
                 .is_some_and(|s| s.source_start_byte == token.start)
             {
-                owners.push(declarations.next().unwrap());
-                scopes.push(bindings.remove(&token.start).unwrap_or_default());
+                let owner = declarations.next().unwrap();
+                scopes.push(bindings.remove(owner.id.as_str()).unwrap_or_default());
+                owners.push(owner);
                 header = true;
             }
             // Prototypes have no body symbol to enter. Only default values
@@ -593,7 +574,7 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     };
     for f in files.clone() {
         index.files.insert(&f.path, f);
-        for s in &f.symbols {
+        for s in declarations(f) {
             index.names.entry(&s.name).or_default().push(s);
         }
     }
@@ -601,6 +582,34 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         index.bind_externs(f);
     }
     for f in files {
+        if inv.full && f.language == "SystemVerilog" {
+            for port in f.symbols.iter().filter(|s| s.kind == "port") {
+                let Some((ty, _)) = port.signature_types.as_deref() else {
+                    continue;
+                };
+                let Some(target) = index.design_unit(ty).filter(|s| s.kind == "interface") else {
+                    continue;
+                };
+                emit(Relation {
+                    from_id: port.id.clone(),
+                    to_id: target.id.clone(),
+                    kind: "USES_TYPE".into(),
+                    confidence: 1.,
+                    reason: "SystemVerilog interface port".into(),
+                    relation_scope: "module".into(),
+                    resolution: "exact".into(),
+                    target_kind: "symbol".into(),
+                    evidence: vec![Evidence::new(
+                        "source",
+                        &f.path,
+                        port.start_line,
+                        port.end_line,
+                        ty,
+                    )],
+                    ..Default::default()
+                });
+            }
+        }
         index.scan(f, emit);
     }
 }
@@ -608,6 +617,95 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interface_ports_bind_only_unique_interfaces_in_full() {
+        let mut inv = Inventory {
+            files: [
+                (
+                    "bus.sv",
+                    "interface Bus; modport sink(input value); endinterface
+                interface Ambiguous; endinterface interface Ambiguous; endinterface
+                module Child; endmodule",
+                ),
+                (
+                    "top.sv",
+                    "module Board(Bus.sink a, b, Bus c, input logic clk,
+                    Missing d, Ambiguous e, Child f);
+                    Child u(); Missing unknown(); Ambiguous ambiguous();
+                endmodule
+                module Legacy(x, y, z); Bus x; Bus.sink y; wire z; input z; endmodule",
+                ),
+            ]
+            .into_iter()
+            .map(|(path, src)| File {
+                id: path.into(),
+                path: path.into(),
+                language: "SystemVerilog".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let names: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut edges = Vec::new();
+            resolve(&inv, &mut |r| {
+                edges.push((names[&r.from_id], r.kind, names[&r.to_id]))
+            });
+            let mut want = vec![("Board", "CONSTRUCTS".to_string(), "Child")];
+            if full {
+                for name in ["Board.a", "Board.b", "Board.c", "Legacy.x", "Legacy.y"] {
+                    want.push((name, "USES_TYPE".to_string(), "Bus"));
+                }
+            }
+            edges.sort();
+            assert_eq!(edges, want);
+        }
+    }
+
+    #[test]
+    fn timed_calls_are_not_instances() {
+        let mut inv = Inventory {
+            full: true,
+            files: vec![File {
+                id: "timing.sv".into(),
+                path: "timing.sv".into(),
+                language: "SystemVerilog".into(),
+                content: b"module Board;
+                    task tick(); endtask
+                    initial #DELAY tick();
+                    initial @changed tick();
+                    initial fork : workers tick(); join_any tick();
+                endmodule"
+                    .to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        crate::populate(&mut inv);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = &inv.files[0].symbols;
+        assert_eq!(symbols.len(), 2, "{symbols:?}");
+        let mut calls = 0;
+        resolve(&inv, &mut |r| {
+            assert_eq!(r.kind, "CALLS");
+            assert_eq!(r.from_id, symbols[0].id);
+            assert_eq!(r.to_id, symbols[1].id);
+            calls += 1;
+        });
+        assert_eq!(calls, 4);
+    }
+
     #[test]
     fn bare_task_after_statement_or_timing_control() {
         for control in [
@@ -808,7 +906,16 @@ package other; class C; static function int make(); return 1; endfunction endcla
         };
         crate::populate(&mut inv);
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-        assert_eq!(inv.files[0].symbols.last().unwrap().signature, header);
+        let board = inv.files[0]
+            .symbols
+            .iter()
+            .find(|s| s.qualified_name == "board")
+            .unwrap();
+        assert_eq!(board.signature, header);
+        assert!(inv.files[0]
+            .symbols
+            .iter()
+            .any(|s| s.kind == "port" && s.name == "clk" && s.container_id == board.id));
         let mut calls = Vec::new();
         resolve(&inv, &mut |r| {
             if r.kind == "CALLS" {
@@ -1020,7 +1127,8 @@ module unrelated; initial u.\tick.now (); endmodule"
             let mut edges = Vec::new();
             resolve(&inv, &mut |r| edges.push((r.from_id, r.kind, r.to_id)));
             assert_eq!(edges.len(), 4, "{edges:?}");
-            for owner in &symbols[2..=3] {
+            for name in ["board", "bus"] {
+                let owner = symbols.iter().find(|s| s.name == name).unwrap();
                 for (kind, index) in [("CONSTRUCTS", 0), ("CALLS", 1)] {
                     assert!(
                         edges.contains(&(owner.id.clone(), kind.into(), symbols[index].id.clone())),
@@ -1168,6 +1276,7 @@ module top; initial begin C::f(); C::g(); end endmodule"#
         };
         crate::populate(&mut inv);
         assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(inv.files[0].symbols.iter().all(|s| s.kind != "instance"));
         let names: HashMap<_, _> = inv.files[0]
             .symbols
             .iter()

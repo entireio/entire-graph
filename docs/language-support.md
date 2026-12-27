@@ -720,10 +720,21 @@ HDL syntax such as a module header with a port list or semicolon. The legacy
 Go engine inventories `.v` files as V.
 
 The structural parser recognizes modules, interfaces, packages, classes,
-functions and tasks. `CONSTRUCTS` links a module to its instantiated module
-or interface. `IMPORTS` links includes to repository files and package imports
-to packages. `CALLS` covers functions and tasks, including package-qualified
-calls. `EXTENDS` links a class to its base. Resolution skips ambiguous targets.
+functions and tasks. `symbols` lists ports and named instances under their
+enclosing module or interface. Port signatures include the declared direction,
+including when several names share one declaration or the direction appears
+in the module body.
+
+In fast and full profiles, `CONSTRUCTS` links a module to the module or
+interface it instantiates. For `adder32 u_add (...);` inside `top`, the
+instance is `top.u_add` and `impact --symbol adder32` lists `top`.
+In the full profile, a SystemVerilog port declared as `data_bus source` or
+`data_bus.sink source` has a `USES_TYPE` edge to the `data_bus` interface.
+Missing or ambiguous definitions leave the member visible without a binding.
+
+`IMPORTS` links includes to repository files and package imports to packages.
+`CALLS` covers functions and tasks, including package-qualified calls.
+`EXTENDS` links a class to its base.
 The parser checks declaration boundaries and delimiters without expanding
 macros, evaluating parameters or elaborating generate blocks.
 

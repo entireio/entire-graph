@@ -2,6 +2,7 @@
 //! declaration boundaries without expanding macros or elaborating parameters.
 use super::*;
 use regex::bytes::Regex;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 // Comments, strings, numeric constants and continued macro definitions are
@@ -79,7 +80,7 @@ pub(crate) fn tokens(src: &[u8]) -> (Vec<Token<'_>>, bool) {
     (out, error || !stack.is_empty())
 }
 
-fn header(tokens: &[Token<'_>], i: usize, kind: &str) -> Option<(usize, usize)> {
+fn header(tokens: &[Token<'_>], i: usize, kind: &str) -> Option<(usize, usize, Option<usize>)> {
     let mut j = i + 1;
     if matches!(tokens.get(j)?.text, "automatic" | "static") {
         j += 1;
@@ -87,7 +88,7 @@ fn header(tokens: &[Token<'_>], i: usize, kind: &str) -> Option<(usize, usize)> 
     let mut name = j;
     // A return type may include package qualification and packed dimensions.
     // Skip balanced groups to find the last identifier before the ports.
-    let mut ports = false;
+    let mut ports = None;
     let mut importing = false;
     loop {
         let t = tokens.get(j)?;
@@ -96,22 +97,267 @@ fn header(tokens: &[Token<'_>], i: usize, kind: &str) -> Option<(usize, usize)> 
             // owns its semicolon. Ports and parameters may still follow.
             "import" if matches!(kind, "module" | "interface") => importing = true,
             ";" if importing => importing = false,
-            ";" => return identifier(tokens[name].text).then_some((name, j)),
+            ";" => return identifier(tokens[name].text).then_some((name, j, ports)),
             // A #(...) group parameterizes the return type. The
             // following identifier is still part of the declaration.
-            "(" if tokens[j - 1].text != "#" => ports = true,
-            word if !ports && matches!(kind, "function" | "task") && identifier(word) => name = j,
+            "(" if tokens[j - 1].text != "#" => ports = Some(j),
+            word if ports.is_none() && matches!(kind, "function" | "task") && identifier(word) => {
+                name = j
+            }
             _ => {}
         }
         j = t.after;
     }
 }
 
+fn member(
+    owner: &str,
+    kind: &str,
+    first: Token<'_>,
+    name: Token<'_>,
+    last: Token<'_>,
+    signature: String,
+) -> Entity {
+    Entity {
+        kind: kind.into(),
+        name: format!("{owner}.{}", name.text),
+        name_line: name.line,
+        start_line: first.line,
+        end_line: last.line,
+        source_start_byte: first.start,
+        source_end_byte: last.start + last.text.len(),
+        body_hash: hash(&signature),
+        signature,
+        ..Default::default()
+    }
+}
+
+fn direction(word: &str) -> bool {
+    matches!(word, "input" | "output" | "inout" | "ref")
+}
+
+// Only a simple type or a named interface with a modport is a candidate.
+// The repository index must still identify a unique interface declaration.
+fn port_type<'a>(mut prefix: &[Token<'a>]) -> Option<&'a str> {
+    if prefix.first().is_some_and(|t| direction(t.text)) {
+        prefix = &prefix[1..];
+    }
+    match prefix {
+        [ty] if identifier(ty.text) => Some(ty.text),
+        [ty, dot, port] if identifier(ty.text) && dot.text == "." && identifier(port.text) => {
+            Some(ty.text)
+        }
+        _ => None,
+    }
+}
+
+// Split only at declaration-level commas. A name inherits the previous
+// prefix until a new direction or type starts a declaration. In a non-ANSI
+// header the bare names are completed by declarations in the module body.
+fn ports<'a>(
+    file: &File,
+    ts: &[Token<'a>],
+    range: std::ops::Range<usize>,
+    owner: usize,
+    entities: &mut Vec<Entity>,
+    pending: &mut HashSet<&'a str>,
+    in_header: bool,
+) {
+    let mut prefix = String::new();
+    let mut interface = None;
+    let mut start = range.start;
+    while start < range.end {
+        let mut end = start;
+        let mut name = None;
+        let mut default = false;
+        while end < range.end && ts[end].text != "," {
+            let t = ts[end];
+            default |= t.text == "=";
+            if !default && identifier(t.text) {
+                name = Some(end);
+            }
+            end = t.after;
+        }
+        let first = start;
+        start = end + 1;
+        let Some(n) = name else { continue };
+        let id = ts[n];
+        if ts[first].text == "." || direction(id.text) || end > range.end {
+            continue;
+        }
+        if n > first {
+            prefix = normalize(&String::from_utf8_lossy(
+                &file.content[ts[first].start..id.start],
+            ));
+            if file.language == "SystemVerilog" {
+                interface = port_type(&ts[first..n]);
+            }
+        } else if in_header && prefix.is_empty() {
+            pending.insert(id.text);
+            continue;
+        }
+        if !in_header && !pending.remove(id.text) {
+            continue;
+        }
+        let last = ts[end - 1];
+        let suffix = normalize(&String::from_utf8_lossy(
+            &file.content[id.start..last.start + last.text.len()],
+        ));
+        let mut port = member(
+            &entities[owner].name,
+            "port",
+            ts[first],
+            id,
+            last,
+            format!("{prefix} {suffix}"),
+        );
+        port.signature_types = interface.map(|ty| Box::new((ty.to_owned(), String::new())));
+        entities.push(port);
+    }
+}
+
+// A parameter override belongs to the whole declaration. Each instance
+// has its own name, optional dimensions and balanced connection list.
+pub(crate) fn instance_list(ts: &[Token<'_>], ty: usize) -> Option<Vec<(usize, usize)>> {
+    let word = ts[ty].text;
+    // A procedural keyword followed by a call is not a type and a name.
+    // A block label can also immediately precede a call without a semicolon.
+    if !identifier(word)
+        || matches!(
+            ts.get(ty.wrapping_sub(1)).map(|t| t.text),
+            Some("." | "::" | "#" | "@")
+        )
+    {
+        return None;
+    }
+    if ty >= 2
+        && ts[ty - 1].text == ":"
+        && matches!(
+            ts[ty - 2].text,
+            "begin" | "end" | "fork" | "join" | "join_none" | "join_any" | "endgenerate"
+        )
+    {
+        return None;
+    }
+    match word {
+        "initial" | "always" | "always_comb" | "always_ff" | "always_latch" | "final" => {
+            return None
+        }
+        "begin" | "end" | "else" | "forever" | "fork" | "join" | "join_any" | "join_none" => {
+            return None
+        }
+        "return" | "assign" | "generate" | "endgenerate" | "endcase" => return None,
+        "assert" | "assume" | "cover" | "restrict" | "modport" | "property" | "sequence" => {
+            return None
+        }
+        "function" | "task" | "typedef" | "virtual" | "extern" => return None,
+        _ => {}
+    }
+    let mut j = ty + 1;
+    if ts.get(j)?.text == "#" && ts.get(j + 1)?.text == "(" {
+        j = ts[j + 1].after;
+    }
+    let mut list = Vec::new();
+    loop {
+        let name = j;
+        if !identifier(ts.get(j)?.text) {
+            return None;
+        }
+        j += 1;
+        while ts.get(j)?.text == "[" {
+            j = ts[j].after;
+        }
+        if ts[j].text != "(" || ts[j].after <= j + 1 {
+            return None;
+        }
+        j = ts[j].after;
+        list.push((name, j - 1));
+        match ts.get(j)?.text {
+            ";" => return Some(list),
+            "," => j += 1,
+            _ => return None,
+        }
+    }
+}
+
+// Non-ANSI interface declarations have no direction keyword. Require a
+// header name in the declarator position, not a reference in an expression
+// or an ordinary net redeclaration that could precede its direction.
+fn interface_declaration(ts: &[Token<'_>], i: usize, pending: &HashSet<&str>) -> bool {
+    if i == 0
+        || ts[i - 1].text != ";"
+        || !identifier(ts[i].text)
+        || matches!(
+            ts[i].text,
+            "wire" | "reg" | "logic" | "bit" | "tri" | "integer" | "time" | "assign"
+        )
+    {
+        return false;
+    }
+    let name = if ts.get(i + 1).is_some_and(|t| t.text == ".") {
+        i + 3
+    } else {
+        i + 1
+    };
+    if !ts.get(name).is_some_and(|t| pending.contains(t.text)) {
+        return false;
+    }
+    let mut end = name + 1;
+    while ts.get(end).is_some_and(|t| t.text == "[") {
+        end = ts[end].after;
+    }
+    ts.get(end).is_some_and(|t| matches!(t.text, ";" | ",")) && port_type(&ts[i..name]).is_some()
+}
+
+fn design_item<'a>(
+    file: &File,
+    ts: &[Token<'a>],
+    i: usize,
+    owner: usize,
+    pending: &mut HashSet<&'a str>,
+    entities: &mut Vec<Entity>,
+) -> Option<usize> {
+    if !pending.is_empty()
+        && (direction(ts[i].text)
+            || file.language == "SystemVerilog" && interface_declaration(ts, i, pending))
+    {
+        let mut end = i;
+        while ts.get(end)?.text != ";" {
+            end = ts[end].after;
+        }
+        ports(file, ts, i..end, owner, entities, pending, false);
+        return Some(end + 1);
+    }
+    let instances = instance_list(ts, i)?;
+    let prefix = normalize(&String::from_utf8_lossy(
+        &file.content[ts[i].start..ts[instances.first()?.0].start],
+    ));
+    let mut after = i;
+    for (n, end) in instances {
+        let name = ts[n];
+        let last = ts[end];
+        let declaration = normalize(&String::from_utf8_lossy(
+            &file.content[name.start..last.start + last.text.len()],
+        ));
+        // Only the first instance owns the shared type and parameter group.
+        entities.push(member(
+            &entities[owner].name,
+            "instance",
+            ts[after],
+            name,
+            last,
+            format!("{prefix} {declaration}"),
+        ));
+        after = end + 2;
+    }
+    Some(after)
+}
+
 pub(crate) fn parse(file: &File) -> Parsed {
     let src = &file.content;
     let (tokens, mut error) = tokens(src);
     let mut parsed = Parsed::default();
-    let mut stack = Vec::<usize>::new();
+    let mut stack = Vec::<(usize, HashSet<&str>)>::new();
     let mut i = 0;
     while i < tokens.len() {
         let start = tokens[i];
@@ -136,7 +382,7 @@ pub(crate) fn parse(file: &File) -> Parsed {
             }
             "endmodule" | "endprimitive" | "endinterface" | "endpackage" | "endclass"
             | "endfunction" | "endtask" => {
-                if let Some(index) = stack.pop() {
+                if let Some((index, _)) = stack.pop() {
                     let e = &mut parsed.entities[index];
                     error |= start.text[3..] != e.kind;
                     e.end_line = start.line;
@@ -153,11 +399,24 @@ pub(crate) fn parse(file: &File) -> Parsed {
                 continue;
             }
             _ => {
+                if let Some((owner, pending)) = stack.last_mut() {
+                    if matches!(
+                        parsed.entities[*owner].kind.as_str(),
+                        "module" | "interface"
+                    ) {
+                        if let Some(after) =
+                            design_item(file, &tokens, i, *owner, pending, &mut parsed.entities)
+                        {
+                            i = after;
+                            continue;
+                        }
+                    }
+                }
                 i = start.after;
                 continue;
             }
         };
-        let Some((name_index, end)) = header(&tokens, i, kind) else {
+        let Some((name_index, end, port_list)) = header(&tokens, i, kind) else {
             error = true;
             break;
         };
@@ -219,15 +478,15 @@ pub(crate) fn parse(file: &File) -> Parsed {
                 first -= 2;
             }
         }
-        let mut qualified = stack.last().map_or_else(String::new, |&owner| {
-            format!("{}.", parsed.entities[owner].name)
+        let mut qualified = stack.last().map_or_else(String::new, |(owner, _)| {
+            format!("{}.", parsed.entities[*owner].name)
         });
         for index in (first..name_index).step_by(2) {
             qualified.push_str(tokens[index].text);
             qualified.push('.');
         }
         qualified.push_str(name.text);
-        stack.push(parsed.entities.len());
+        let index = parsed.entities.len();
         parsed.entities.push(Entity {
             kind: kind.into(),
             name: qualified,
@@ -241,6 +500,22 @@ pub(crate) fn parse(file: &File) -> Parsed {
             source_end_byte: tokens[end].start + 1,
             ..Default::default()
         });
+        let mut pending = HashSet::new();
+        if matches!(kind, "module" | "interface") {
+            if let Some(open) = port_list {
+                let close = tokens[open].after - 1;
+                ports(
+                    file,
+                    &tokens,
+                    open + 1..close,
+                    index,
+                    &mut parsed.entities,
+                    &mut pending,
+                    true,
+                );
+            }
+        }
+        stack.push((index, pending));
     }
     if error || !stack.is_empty() {
         parsed.failures.push(diagnostic(
@@ -255,6 +530,54 @@ pub(crate) fn parse(file: &File) -> Parsed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ports_keep_direction_and_instances_keep_their_own_names() {
+        let file = File {
+            path: "top.v".into(),
+            language: "Verilog".into(),
+            content: br#"module top #(parameter W = 32)(
+  input [W-1:0] a, b, output [W-1:0] sum);
+  adder32 #(.W(W)) u_add(.a(a), .b(b), .sum(sum)), spare[1:0]();
+  missing black_box();
+  initial report();
+endmodule
+module legacy(x, y, z);
+  input x, y;
+  inout wire z;
+  task report; input other; endtask
+endmodule"#
+                .to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        let members: Vec<_> = parsed
+            .entities
+            .iter()
+            .filter(|e| matches!(e.kind.as_str(), "port" | "instance"))
+            .map(|e| (e.kind.as_str(), e.name.as_str(), e.signature.as_str()))
+            .collect();
+        assert_eq!(
+            members,
+            [
+                ("port", "top.a", "input [W-1:0] a"),
+                ("port", "top.b", "input [W-1:0] b"),
+                ("port", "top.sum", "output [W-1:0] sum"),
+                (
+                    "instance",
+                    "top.u_add",
+                    "adder32 #(.W(W)) u_add(.a(a), .b(b), .sum(sum))"
+                ),
+                ("instance", "top.spare", "adder32 #(.W(W)) spare[1:0]()"),
+                ("instance", "top.black_box", "missing black_box()"),
+                ("port", "legacy.x", "input x"),
+                ("port", "legacy.y", "input y"),
+                ("port", "legacy.z", "inout wire z"),
+            ]
+        );
+    }
+
     #[test]
     fn v_programs_keep_inventory() {
         for source in [

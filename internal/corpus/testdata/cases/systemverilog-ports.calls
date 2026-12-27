@@ -1,0 +1,7 @@
+An interface port refers to its declared interface, while the enclosing module constructs the instantiated module.
++ CONTAINS SystemVerilog:top.sv:module:top -> SystemVerilog:top.sv:port:top.source exact
++ CONTAINS SystemVerilog:top.sv:module:top -> SystemVerilog:top.sv:instance:top.u_add exact
++ CONSTRUCTS SystemVerilog:top.sv:module:top -> SystemVerilog:adder.sv:module:adder32 exact
++ USES_TYPE SystemVerilog:top.sv:port:top.source -> SystemVerilog:bus.sv:interface:data_bus exact
+- CONSTRUCTS SystemVerilog:top.sv:module:top -> SystemVerilog:bus.sv:interface:data_bus
+- USES_TYPE SystemVerilog:top.sv:port:top.y -> SystemVerilog:bus.sv:interface:data_bus

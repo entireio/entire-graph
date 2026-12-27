@@ -28,6 +28,9 @@ func TestVerilogEngineRouting(t *testing.T) {
 				var want []string
 				if rust {
 					want = []string{"CALLS", "CONSTRUCTS", "CONTAINS", "DEFINES", "EXTENDS", "IMPORTS"}
+					if lang == "SystemVerilog" {
+						want = append(want, "USES_TYPE")
+					}
 				}
 				if got := caps.RelationSupportByLanguage[lang]; !slices.Equal(got, want) {
 					t.Errorf("%s relations = %v, want %v", lang, got, want)
@@ -138,7 +141,7 @@ func TestRustVerilogBodyOverlay(t *testing.T) {
 	}
 	repo, cache := cacheTestRepo(t), t.TempDir()
 	write(t, repo, "chip.v", "module chip; function integer size; size = 1; endfunction endmodule\n")
-	write(t, repo, "board.sv", "module board; chip u_chip(); endmodule\n")
+	write(t, repo, "board.sv", "interface bus; endinterface\nmodule board(bus link); chip u_chip(); endmodule\n")
 	ancestorTestCommit(t, repo, "board")
 	opts := ProviderSnapshotOptions{Profile: ProfileFull}
 	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, cache); err != nil {
@@ -149,5 +152,8 @@ func TestRustVerilogBodyOverlay(t *testing.T) {
 	snap, _ := overlayCompare(t, repo, cache, opts, 1)
 	if !hasRelationByLastSegment(snap.Relations, "CONSTRUCTS", "board", "chip") {
 		t.Fatal("missing instantiation from cached board")
+	}
+	if !hasRelationByLastSegment(snap.Relations, "USES_TYPE", "board.link", "bus") {
+		t.Fatal("missing interface binding from cached port")
 	}
 }
