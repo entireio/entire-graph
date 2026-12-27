@@ -968,6 +968,96 @@ fn top_level_statement_with_a_syntax_error_gives_no_receiver_edge() {
 }
 
 #[test]
+fn php_receiver_survives_later_imports() {
+    let (_, rows) = snapshot(&[
+        (
+            "vendor.php",
+            r"<?php namespace Vendor; class Client { function send() {} } class Other {}",
+        ),
+        (
+            "local.php",
+            r"<?php namespace App; class Client { function send() {} }",
+        ),
+        (
+            "main.php",
+            r"<?php
+use Vendor\Client;
+$client = new Client();
+use Vendor\Other;
+$client->send();",
+        ),
+        (
+            "alias.php",
+            r"<?php
+use Vendor\Client as Service;
+$outbox = new Service;
+use Vendor\Other;
+$outbox->send();",
+        ),
+        (
+            "app.php",
+            r"<?php
+namespace App {
+    $before = new Client();
+    use Vendor\Client;
+    $after = new Client();
+    use Vendor\Other;
+    $before->send();
+    $after?->send();
+}",
+        ),
+        (
+            "late.php",
+            r"<?php
+namespace App;
+$client = new Client();
+use Vendor\Client;
+$client->send();",
+        ),
+    ]);
+    assert_eq!(file_targets(&rows, "main.php"), ["Vendor.Client.send"]);
+    assert_eq!(file_targets(&rows, "alias.php"), ["Vendor.Client.send"]);
+    assert_eq!(file_targets(&rows, "late.php"), ["App.Client.send"]);
+    assert_eq!(
+        file_targets(&rows, "app.php"),
+        ["App.Client.send", "Vendor.Client.send"]
+    );
+}
+
+#[test]
+fn php_imports_do_not_rebind_unknown_or_overwritten_receivers() {
+    let (_, rows) = snapshot(&[
+        (
+            "vendor.php",
+            r"<?php namespace Vendor; class Client { function send() {} } class Other {}",
+        ),
+        (
+            "main.php",
+            r"<?php
+namespace A;
+$late = new Client();
+use Vendor\Client;
+$late->send();
+$overwritten = new Client();
+$overwritten = unknown();
+$removed = new Client();
+unset($removed);
+$maybe = new Client();
+if ($flag) { $maybe = unknown(); }
+$outside = new Client();
+use Vendor\Other;
+$overwritten->send();
+$removed->send();
+$maybe->send();
+namespace B;
+use Vendor\Client;
+$outside->send();",
+        ),
+    ]);
+    assert!(file_targets(&rows, "main.php").is_empty(), "{rows:#?}");
+}
+
+#[test]
 fn php_namespace_sections_each_use_their_own_scope() {
     // Each class name exists in two namespaces; only the section's own
     // namespace and `use` decide the target.

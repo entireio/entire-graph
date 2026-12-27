@@ -116,6 +116,13 @@ pub(crate) struct Section {
     pub span: Range<usize>,
     pub name: String,
     pub imports: Vec<PhpImport>,
+    pub bindings: HashMap<String, Vec<PhpBinding>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct PhpBinding {
+    pub at: usize,
+    pub class: Option<String>,
 }
 
 #[derive(Debug)]
@@ -258,6 +265,85 @@ fn php_imports(n: Node, src: &[u8], imports: &mut Vec<PhpImport>) {
     }
 }
 
+// Only statements directly in the section can establish a top-level
+// receiver. Record other assignments too: they invalidate an earlier new.
+fn php_statement(stmt: Node, src: &[u8], section: &mut Section) {
+    if stmt.ty() == b"namespace_use_declaration" {
+        php_imports(stmt, src, &mut section.imports);
+        return;
+    }
+    if stmt.ty() != b"expression_statement" && section.bindings.is_empty() {
+        return;
+    }
+    let mut pending = vec![(stmt, false)];
+    while let Some((node, direct)) = pending.pop() {
+        match node.ty() {
+            b"function_definition"
+            | b"method_declaration"
+            | b"class_declaration"
+            | b"anonymous_function_creation_expression"
+            | b"arrow_function" => continue,
+            b"unset_statement" => {
+                for variable in node.children() {
+                    if let Some(writes) =
+                        php_variable(variable, src).and_then(|name| section.bindings.get_mut(name))
+                    {
+                        writes.push(PhpBinding {
+                            at: node.end(),
+                            class: None,
+                        });
+                    }
+                }
+                continue;
+            }
+            b"assignment_expression"
+            | b"augmented_assignment_expression"
+            | b"reference_assignment_expression" => {
+                let Some(name) = node.field(b"left").and_then(|n| php_variable(n, src)) else {
+                    continue;
+                };
+                // A conditional or nested write can invalidate the previous
+                // type, but it cannot prove a new one for later statements.
+                let class = node
+                    .field(b"right")
+                    .filter(|n| {
+                        direct
+                            && !stmt.has_error()
+                            && node.ty() == b"assignment_expression"
+                            && n.ty() == b"object_creation_expression"
+                    })
+                    .and_then(|n| n.children().into_iter().find(|c| c.ty() != b"comment"))
+                    .filter(|n| matches!(n.ty(), b"name" | b"qualified_name" | b"relative_name"))
+                    .and_then(|n| std::str::from_utf8(n.text(src)).ok())
+                    .map(str::to_owned);
+                if class.is_some() || section.bindings.contains_key(name) {
+                    section
+                        .bindings
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(PhpBinding {
+                            at: node.end(),
+                            class,
+                        });
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let top = node.ty() == b"expression_statement" && node.start() == stmt.start();
+        if top || !section.bindings.is_empty() {
+            pending.extend(node.children().into_iter().rev().map(|child| (child, top)));
+        }
+    }
+}
+
+fn php_variable(node: Node, src: &[u8]) -> Option<&str> {
+    if node.ty() != b"variable_name" {
+        return None;
+    }
+    std::str::from_utf8(node.text(src)).ok()?.strip_prefix('$')
+}
+
 /// A braced namespace ends with its body. A file-scoped PHP namespace
 /// owns the following statements up to the next namespace declaration.
 pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) -> Sites {
@@ -269,7 +355,7 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
     let mut current = 0;
     for n in root.children() {
         if n.ty() != b"namespace_definition" {
-            php_imports(n, src, &mut sections[current].imports);
+            php_statement(n, src, &mut sections[current]);
             continue;
         }
         if current != 0 {
@@ -286,7 +372,7 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
         if let Some(body) = n.field(b"body") {
             section.span.end = body.end();
             for child in body.children() {
-                php_imports(child, src, &mut section.imports);
+                php_statement(child, src, &mut section);
             }
             current = 0;
         } else {
@@ -296,6 +382,17 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
         sections.push(section);
     }
 
+    // The ordinary receiver scan handles variables contained in one
+    // interval. Keep only bindings that can cross a type import.
+    for section in &mut sections {
+        let last = section
+            .imports
+            .iter()
+            .rev()
+            .find(|i| i.kind == "type")
+            .map_or(0, |i| i.at);
+        section.bindings.retain(|_, writes| writes[0].at < last);
+    }
     let sites = Sites {
         php: sections,
         ..Default::default()

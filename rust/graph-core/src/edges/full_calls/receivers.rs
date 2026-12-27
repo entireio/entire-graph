@@ -817,6 +817,17 @@ impl<'a> Calls<'a> {
         let commonjs = |name: &str| js(&from.language) && self.commonjs_object(idx, name).is_some();
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
+        // A top-level PHP scan sees only one interval between imports.
+        // Its variables live across those intervals, within this section.
+        let php_section = (from.language == "PHP" && from.id.is_empty())
+            .then(|| crate::syntax::namespaces::sites(self.source))
+            .flatten()
+            .and_then(|sites| {
+                let at = from.source_start_byte;
+                let end = sites.php.partition_point(|s| s.span.start <= at);
+                sites.php[..end].last().filter(|s| s.span.contains(&at))
+            });
+        let php_bindings = |name: &str| php_section?.bindings.get(name);
         let cpp_sites = (from.language == "C++")
             .then(|| crate::syntax::namespaces::sites(self.source))
             .flatten();
@@ -1069,6 +1080,7 @@ impl<'a> Calls<'a> {
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
+                    || php_bindings(receiver).is_some()
                     || cpp_sites.is_some_and(|sites| {
                         sites.variables.get(receiver).is_some_and(|v| v.len() > 1)
                     })
@@ -1206,6 +1218,7 @@ impl<'a> Calls<'a> {
         // static methods whose receiver also names a type.
         for call in &mut calls {
             if commonjs(call.receiver)
+                || php_bindings(call.receiver).is_some()
                 || call
                     .arg_open
                     .and_then(|open| cpp_variable(call.receiver, open))
@@ -1344,6 +1357,23 @@ impl<'a> Calls<'a> {
                     0.88,
                     "base call resolved to the declared parent type",
                 )
+            } else if let Some(bindings) = php_bindings(name) {
+                let Some(open) = call.arg_open else { continue };
+                let end = bindings.partition_point(|b| b.at <= open);
+                let Some(binding) = bindings[..end].last() else {
+                    continue;
+                };
+                let Some(class) = &binding.class else {
+                    continue;
+                };
+                // Resolve new with the imports visible at assignment.
+                let type_imports::Choice::Bound(owner) =
+                    self.type_imports.php_type(self.source, binding.at, class)
+                else {
+                    continue;
+                };
+                let (score, why) = Source::Local.receiver_call();
+                (&owner.id, score, why)
             } else if js_property.is_none() && matches!(name, "this" | "self") {
                 if from.container_id.is_empty() {
                     continue;
