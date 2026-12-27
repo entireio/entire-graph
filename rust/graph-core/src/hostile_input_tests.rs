@@ -25,6 +25,7 @@ const FILES: &[(&str, &str)] = &[
     ("a.xaml", "XAML"),
     ("a.vbproj", "MSBuild Project"),
     ("a.c", "C"),
+    ("a.m", "MATLAB"),
 ];
 
 fn bodies() -> Vec<Vec<u8>> {
@@ -48,6 +49,7 @@ fn bodies() -> Vec<Vec<u8>> {
         "<Window x:Class=\"\" xmlns:x=\"\">&amp;",
         "<Project><PropertyGroup><RootNamespace>",
         "int f( { \"\n",
+        "function [a, ...\nclassdef (\n%{\nhelp end \"x\\\" ...\n x.( end ] function\nend end\n",
     ]
     .iter()
     .map(|s| s.as_bytes().to_vec())

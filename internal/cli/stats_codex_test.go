@@ -1048,10 +1048,15 @@ func TestStatsCodexCancelledSummaryIsNotCached(t *testing.T) {
 	c.cache = &statsCache{entries: map[string]fileSummary{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, ok := c.summarise(ctx, file); ok || len(c.cache.entries) > 0 {
+	if _, ok := c.loadTranscript(ctx, file); ok || len(c.cache.entries) > 0 {
 		t.Fatal("cancelled summary was accepted or cached")
 	}
-	if _, ok := c.summarise(t.Context(), file); !ok || c.fromCache != 0 {
+	item, ok := c.loadTranscript(t.Context(), file)
+	if !ok || item.cached {
 		t.Fatal("fresh retry did not parse the transcript")
+	}
+	c.countTranscript(item)
+	if c.fromCache != 0 {
+		t.Fatalf("fresh retry counted %d cache hits, want zero", c.fromCache)
 	}
 }

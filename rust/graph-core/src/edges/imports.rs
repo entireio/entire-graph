@@ -934,7 +934,7 @@ pub(super) fn declarations<'a>(
         }
         ext => {
             let re = match ext {
-                "sh" | "bash" | "zsh" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
+                "sh" | "bash" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
                 "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" | "cu" | "cuh" | "ino"
                 | "metal" => {
                     re!(r#"^\s*#\s*include\s+[<"]([^>"]+)[>"]"#)

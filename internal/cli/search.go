@@ -69,6 +69,7 @@ type searchFlags struct {
 	Repo                  string
 	In                    sem.DirectoryScope
 	Query                 string
+	QueryFile             string
 	Format                string
 	Profile               string
 	Worktree              bool
@@ -196,8 +197,13 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	if len(rest) != 0 {
 		return unexpectedArgumentsError("query", opts.Version, rest)
 	}
-	if strings.TrimSpace(flags.Query) == "" {
-		return errors.New("query requires --query or a trailing query argument")
+	if flags.QueryFile != "" {
+		flags.Query, err = readTaskInput(ctx, flags.QueryFile, opts.Stdin)
+		if err != nil {
+			return fmt.Errorf("reading --query-file: %w", err)
+		}
+	} else if strings.TrimSpace(flags.Query) == "" {
+		return errors.New("query requires --query, --query-file or a trailing query argument")
 	}
 	// ZERO-TOLL DELIVERY. When the caller has already computed this session's payload and handed it
 	// to the agent inside context the session pays for anyway, this call must cost nothing: echo
@@ -3390,13 +3396,24 @@ func parseSearchFlags(args []string) (searchFlags, []string, error) {
 				return flags, nil, err
 			}
 			flags.In, i = dir, next
-		case "--query":
+		case "--query", "--query-file":
 			value, next, err := searchFlagValue(args, i)
 			if err != nil {
 				return flags, nil, err
 			}
-			flags.Query, i = value, next
+			if queryProvided {
+				return flags, nil, errors.New("pass only one of --query and --query-file")
+			}
+			if args[i] == "--query-file" {
+				if value == "" {
+					return flags, nil, errors.New("--query-file requires a path or -")
+				}
+				flags.QueryFile = value
+			} else {
+				flags.Query = value
+			}
 			queryProvided = true
+			i = next
 		case "--format":
 			value, next, err := searchFlagValue(args, i)
 			if err != nil {

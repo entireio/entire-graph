@@ -1,0 +1,66 @@
+fixture-archive v1
+file "both/Bridge.m" 93
+#include "Bridge.h"
+@implementation Bridge
+- (void)run { [self stop]; }
+- (void)stop {}
+@end
+
+file "both/f.m" 29
+function y = f(x)
+y = x;
+end
+
+file "both/x.mm" 19
+#import "Widget.h"
+
+file "both/y.slx" 0
+
+file "data/calls.m" 16
+X(red)
+X(green)
+
+file "data/empty.m" 0
+
+file "data/fit.m" 44
+function p = fit(x, y)
+p = prep(x) + y;
+end
+
+file "data/x.mat" 0
+
+file "ios/App.xib" 12
+<document/>
+
+file "ios/Looks.m" 33
+function y = looks(x)
+y = x;
+end
+
+file "ios/Widget.h" 82
+#import <Foundation/Foundation.h>
+@interface Widget : NSObject
+- (void)draw;
+@end
+
+file "ios/Widget.m" 112
+#import <Foundation/Foundation.h>
+@implementation Widget
+- (void)draw { [self layout]; }
+- (void)layout {}
+@end
+
+file "odd/table.m" 15
+X(red)
+X(blue)
+
+file "scripts/prep.m" 92
+% build step
+function r = prep(x)
+r = offset(x);
+end
+
+function o = offset(x)
+o = x - 1;
+end
+

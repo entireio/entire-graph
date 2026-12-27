@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -21,8 +22,8 @@ func TestImpactListsHoldingTypesAndConstantReaders(t *testing.T) {
 	// users lists further type consumers each fixture pins: a type, and the
 	// declarations impact must list as its consumers.
 	cases := []struct {
-		fixture, constant, reader string
-		users                     map[string][]string
+		fixture, holder, constant, reader string
+		users                             map[string][]string
 	}{
 		{fixture: "cpp"},
 		{fixture: "csharp", constant: "Max", reader: "Order.Limit", users: map[string][]string{
@@ -34,8 +35,8 @@ func TestImpactListsHoldingTypesAndConstantReaders(t *testing.T) {
 			"Audited": {"Order", "Order.limit"},
 		}},
 		{fixture: "kotlin"},
-		{fixture: "php", constant: "MAX", reader: "Order.limit", users: map[string][]string{
-			"Audited": {"Order", "Order.limit"}, "NotFound": {"Order.limit"}, "Customer": {"Order.limit"},
+		{fixture: "php", holder: "Shop.Order", constant: "MAX", reader: "Shop.Order.limit", users: map[string][]string{
+			"Audited": {"Shop.Order", "Shop.Order.limit"}, "NotFound": {"Shop.Order.limit"}, "Customer": {"Shop.Order.limit"},
 		}},
 		{fixture: "py", users: map[string][]string{"audited": {"Order.limit"}}},
 		{fixture: "rust"},
@@ -50,8 +51,9 @@ func TestImpactListsHoldingTypesAndConstantReaders(t *testing.T) {
 			t.Parallel()
 			repo := impactMembersRepo(t, tc.fixture)
 			got := impactMembersJSON(t, repo, "Customer")
-			if !impactSectionHas(got.TypeConsumers, "Order", "in") {
-				t.Fatalf("impact on Customer lists no holding type Order: %+v", got.TypeConsumers)
+			holder := cmp.Or(tc.holder, "Order")
+			if !impactSectionHas(got.TypeConsumers, holder, "in") {
+				t.Fatalf("impact on Customer lists no holding type %s: %+v", holder, got.TypeConsumers)
 			}
 			for focus, users := range tc.users {
 				got := impactMembersJSON(t, repo, focus)

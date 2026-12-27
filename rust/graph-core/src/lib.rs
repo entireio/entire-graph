@@ -19,6 +19,7 @@ mod incremental;
 mod inventory;
 mod legacy;
 mod manifests;
+mod matlab;
 mod model;
 #[cfg(test)]
 mod non_ascii_tests;
@@ -51,10 +52,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
     match l {
         "COBOL" | "Fortran" => legacy::parse(file),
         "Svelte" | "Astro" => fallback::components::parse(file).0,
-        "C" | "C++" => Parsed {
-            entities: c::extract(s),
-            ..Default::default()
-        },
+        "C" | "C++" => syntax::c_family::fast(file),
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
         | "Ruby" | "Perl" => syntax::parse_keeping(p, l, s, keep),
         "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
@@ -62,6 +60,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
+        "MATLAB" => matlab::parse(p, s),
         "Groovy" | "Kotlin" if gradle::build(p) => {
             let mut parsed = syntax::parse_keeping(p, l, s, keep);
             gradle::tasks(p, s, &mut parsed.entities);
@@ -168,9 +167,8 @@ fn parse_declarations(
     } else if matches!(f.language.as_str(), "Svelte" | "Astro") {
         let (parsed, view) = fallback::components::parse(f);
         (parsed, Some(view))
-    } else if full && matches!(f.language.as_str(), "C" | "C++") {
-        syntax::c_family::classify(f);
-        (syntax::c_family::parse_refined(f), None)
+    } else if matches!(f.language.as_str(), "C" | "C++") {
+        (syntax::c_family::declarations(f, full), None)
     } else {
         (parse(f), None)
     }
@@ -220,6 +218,9 @@ fn apply_declarations(
     f.solidity = parsed.solidity;
     f.failures.extend(parsed.failures);
     if !syntax_only {
+        if let Some(sites) = parsed.namespace_sites {
+            f.namespace_sites = Ok(sites).into();
+        }
         f.import_sites = parsed.import_sites;
         f.module_sites = parsed.module_sites;
         f.legacy = parsed.legacy;
@@ -521,6 +522,7 @@ pub fn run() -> io::Result<()> {
     let (path, profile) = match args.as_slice() {
         [flag] if flag == "--provider-v2" => return provider::run(),
         [flag] if flag == "--parse-v2" => return raw::run(),
+        [flag] if flag == "--m-verdict-v1" => return inventory::m_verdict::run(),
         [path] => (path, Profile::Fast),
         [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => (
             path,
@@ -752,9 +754,10 @@ fn resolve_with_sites(
             .map(|s| s.name.clone()),
     );
     incremental::check_routes(inv, &routes.handled);
-    let failures =
+    let mut failures =
         edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);
+    syntax::java_scopes::mapper::resolve(inv, &mut observe, &mut failures);
     if !failures.is_empty() {
         inv.failures.extend(failures);
         inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));

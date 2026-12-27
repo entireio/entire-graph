@@ -51,6 +51,11 @@ func runPerSymbol(ctx context.Context, opts Options, args []string, command, def
 	if len(symbols) < 2 {
 		return run(ctx, opts, args)
 	}
+	if command == "impact" {
+		// The lookups below run serially with identical source options. Keep
+		// one view of the edited tree for this invocation only.
+		ctx = context.WithValue(ctx, impactBatchKey{}, &impactBatch{})
+	}
 	// Text answers are separated by a header per name; its bytes come out of
 	// the shared budget first, so the whole call stays within it.
 	headers := make([][]byte, len(symbols))

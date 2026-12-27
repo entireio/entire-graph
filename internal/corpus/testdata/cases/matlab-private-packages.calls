@@ -1,0 +1,8 @@
+MATLAB calls bind to a private function ahead of a path function of that name, to package functions and classes by their package path, and never to a name two path files define
++ MATLAB:src/plot_area.m:function:plot_area -> MATLAB:src/private/check.m:function:check
++ MATLAB:src/plot_area.m:function:plot_area -> MATLAB:src/+geo/area.m:function:area
++ MATLAB:src/plot_area.m:function:plot_area -> MATLAB:src/+geo/+util/norm2.m:function:norm2
++ CONSTRUCTS MATLAB:src/plot_area.m:function:plot_area -> MATLAB:src/+geo/Point.m:class:Point
+- MATLAB:src/plot_area.m:function:plot_area -> MATLAB:check.m:function:check
+- MATLAB:src/plot_area.m:function:plot_area -> MATLAB:a/dup.m:function:dup
+- MATLAB:src/plot_area.m:function:plot_area -> MATLAB:b/dup.m:function:dup

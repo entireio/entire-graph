@@ -1,4 +1,4 @@
-stats files=17 parsed=17 symbols=37 relations=78 partial_failures=1 completeness=degraded
+stats files=17 parsed=17 symbols=39 relations=82 partial_failures=1 completeness=degraded
 languages Astro=semantic Bash=semantic Elixir=semantic GLSL=inventory-only Julia=semantic Kotlin=semantic PHP=semantic PowerShell=semantic Python=semantic Svelte=semantic TypeScript=semantic
 failure E_PARSE_ERROR "misc/s.ps1"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 22 near \"param($x) return\""
 file "lib/cart.ex" Elixir
@@ -42,10 +42,12 @@ symbol PowerShell:misc/s.ps1:function:Get-Thing 1-1 "function Get-Thing"
 symbol PowerShell:misc/s.ps1:function:Use-Thing 2-2 "function Use-Thing"
 symbol Bash:misc/sh.sh:function:helper_sh 1-1 "helper_sh()"
 symbol Bash:misc/sh.sh:function:main_sh 2-2 "main_sh()"
-symbol PHP:php/Svc.php:class:Svc 4-7 "class Svc"
-symbol PHP:php/Svc.php:method:Svc.get 6-6 "public function get(User $user): User" qualified "Svc.get" in PHP:php/Svc.php:class:Svc
-symbol PHP:php/User.php:class:User 3-3 "class User"
-symbol PHP:php/User.php:method:User.name 3-3 "public function name(): string" qualified "User.name" in PHP:php/User.php:class:User
+symbol PHP:php/Svc.php:namespace:App 2-7 "namespace App"
+symbol PHP:php/Svc.php:class:App.Svc 4-7 "class Svc" qualified "App.Svc" in PHP:php/Svc.php:namespace:App
+symbol PHP:php/Svc.php:method:App.Svc.get 6-6 "public function get(User $user): User" qualified "App.Svc.get" in PHP:php/Svc.php:class:App.Svc
+symbol PHP:php/User.php:namespace:App 2-3 "namespace App"
+symbol PHP:php/User.php:class:App.User 3-3 "class User" qualified "App.User" in PHP:php/User.php:namespace:App
+symbol PHP:php/User.php:method:App.User.name 3-3 "public function name(): string" qualified "App.User.name" in PHP:php/User.php:class:App.User
 symbol Python:py/models.py:class:Account 1-7 "class Account"
 symbol Python:py/models.py:method:Account.create 2-4 "def create(cls)" qualified "Account.create" in Python:py/models.py:class:Account
 symbol Python:py/models.py:method:Account.check 5-7 "def check()" qualified "Account.check" in Python:py/models.py:class:Account
@@ -73,8 +75,10 @@ CONTAINS Elixir:lib/checkout.ex:module:Shop.Checkout -> Elixir:lib/checkout.ex:m
 CONTAINS Elixir:lib/other.ex:module:Shop.Other -> Elixir:lib/other.ex:method:Shop.Other.total exact 1 file/symbol
 CONTAINS Kotlin:misc/K.kt:class:Widget -> Kotlin:misc/K.kt:field:Widget.n exact 1 file/symbol
 CONTAINS Kotlin:misc/K.kt:class:Widget -> Kotlin:misc/K.kt:method:Widget.constructor exact 1 file/symbol
-CONTAINS PHP:php/Svc.php:class:Svc -> PHP:php/Svc.php:method:Svc.get exact 1 file/symbol
-CONTAINS PHP:php/User.php:class:User -> PHP:php/User.php:method:User.name exact 1 file/symbol
+CONTAINS PHP:php/Svc.php:class:App.Svc -> PHP:php/Svc.php:method:App.Svc.get exact 1 file/symbol
+CONTAINS PHP:php/Svc.php:namespace:App -> PHP:php/Svc.php:class:App.Svc exact 1 file/symbol
+CONTAINS PHP:php/User.php:class:App.User -> PHP:php/User.php:method:App.User.name exact 1 file/symbol
+CONTAINS PHP:php/User.php:namespace:App -> PHP:php/User.php:class:App.User exact 1 file/symbol
 CONTAINS Python:py/models.py:class:Account -> Python:py/models.py:method:Account.check exact 1 file/symbol
 CONTAINS Python:py/models.py:class:Account -> Python:py/models.py:method:Account.create exact 1 file/symbol
 CONTAINS Svelte:misc/App.svelte:component:App -> Svelte:misc/App.svelte:function:clicked exact 1 file/symbol
@@ -105,10 +109,12 @@ DEFINES file:misc/s.ps1 -> PowerShell:misc/s.ps1:function:Get-Thing exact 1 file
 DEFINES file:misc/s.ps1 -> PowerShell:misc/s.ps1:function:Use-Thing exact 1 file/symbol
 DEFINES file:misc/sh.sh -> Bash:misc/sh.sh:function:helper_sh exact 1 file/symbol
 DEFINES file:misc/sh.sh -> Bash:misc/sh.sh:function:main_sh exact 1 file/symbol
-DEFINES file:php/Svc.php -> PHP:php/Svc.php:class:Svc exact 1 file/symbol
-DEFINES file:php/Svc.php -> PHP:php/Svc.php:method:Svc.get exact 1 file/symbol
-DEFINES file:php/User.php -> PHP:php/User.php:class:User exact 1 file/symbol
-DEFINES file:php/User.php -> PHP:php/User.php:method:User.name exact 1 file/symbol
+DEFINES file:php/Svc.php -> PHP:php/Svc.php:class:App.Svc exact 1 file/symbol
+DEFINES file:php/Svc.php -> PHP:php/Svc.php:method:App.Svc.get exact 1 file/symbol
+DEFINES file:php/Svc.php -> PHP:php/Svc.php:namespace:App exact 1 file/symbol
+DEFINES file:php/User.php -> PHP:php/User.php:class:App.User exact 1 file/symbol
+DEFINES file:php/User.php -> PHP:php/User.php:method:App.User.name exact 1 file/symbol
+DEFINES file:php/User.php -> PHP:php/User.php:namespace:App exact 1 file/symbol
 DEFINES file:py/models.py -> Python:py/models.py:class:Account exact 1 file/symbol
 DEFINES file:py/models.py -> Python:py/models.py:method:Account.check exact 1 file/symbol
 DEFINES file:py/models.py -> Python:py/models.py:method:Account.create exact 1 file/symbol
@@ -126,12 +132,12 @@ IMPORTS file:py/use.py -> external:import:models.Account name_only 0.8 external/
 IMPORTS file:py/use.py -> file:py/models.py import_resolved 0.88 module/file
 IMPORTS file:ts/lib/index.ts -> file:ts/lib/impl.ts import_resolved 0.95 module/file
 IMPORTS file:ts/use.ts -> file:ts/lib/index.ts import_resolved 0.95 module/file
-PARAM_TYPE PHP:php/Svc.php:method:Svc.get -> PHP:php/User.php:class:User import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:php/Svc.php:method:App.Svc.get -> PHP:php/User.php:class:App.User import_resolved 0.85 module/symbol
 PARAM_TYPE TypeScript:ts/use.ts:function:useRepo -> TypeScript:ts/lib/impl.ts:interface:Repo import_resolved 0.85 module/symbol
 RETURNS_TYPE Kotlin:misc/K.kt:function:build -> Kotlin:misc/K.kt:class:Widget exact 0.85 file/symbol
-RETURNS_TYPE PHP:php/Svc.php:method:Svc.get -> PHP:php/User.php:class:User import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:php/Svc.php:method:App.Svc.get -> PHP:php/User.php:class:App.User import_resolved 0.85 module/symbol
 USES_TYPE Kotlin:misc/K.kt:function:build -> Kotlin:misc/K.kt:class:Widget exact 0.85 file/symbol
-USES_TYPE PHP:php/Svc.php:class:Svc -> PHP:php/User.php:class:User import_resolved 0.85 module/symbol
-USES_TYPE PHP:php/Svc.php:method:Svc.get -> PHP:php/User.php:class:User import_resolved 0.85 module/symbol
+USES_TYPE PHP:php/Svc.php:class:App.Svc -> PHP:php/User.php:class:App.User import_resolved 0.85 module/symbol
+USES_TYPE PHP:php/Svc.php:method:App.Svc.get -> PHP:php/User.php:class:App.User import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:ts/use.ts:function:useRepo -> TypeScript:ts/lib/impl.ts:interface:Repo import_resolved 0.85 module/symbol
-records sha256 347545a64affaa4ada549235446a5dd062983c75a7bd9e75435c23e968a7e0e9
+records sha256 60e13cc264b7ac8140dacf1e679af0dcc198a8e51ffc6a53a889db3dcf900baa

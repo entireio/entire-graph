@@ -248,6 +248,7 @@ pub(crate) fn resolve_masked_with_sites(
     crate::legacy::resolve(inv, emit);
     crate::dotnet::resolve(inv, emit);
     crate::fallback::scripts::resolve(inv, emit);
+    crate::matlab::resolve(inv, emit);
     verilog::resolve(inv, emit);
     solidity::resolve(inv, emit);
     if inv.full {
@@ -265,7 +266,7 @@ pub(crate) fn resolve_masked_with_sites(
         go.index_dispatch(inv, masks, emit, site_sink);
         go
     });
-    let c = inv.full.then(|| full_c::Index::new(inv));
+    let c = inv.full.then(|| full_c::Index::new(inv, &type_imports.cpp));
     let mut failures = modules.js_maps.failures.clone();
     if inv.full {
         let tables = sql_tables::Tables::new(inv);
@@ -506,7 +507,13 @@ pub(crate) fn resolve_masked_with_sites(
         if index_file > 0 && (original.svelte_module.is_none() || module) {
             pending.flush(index_file - 1, emit);
         }
-        if original.skip || matches!(original.language.as_str(), "Verilog" | "SystemVerilog") {
+        // These languages bind only through their own resolvers.
+        if original.skip
+            || matches!(
+                original.language.as_str(),
+                "Verilog" | "SystemVerilog" | "MATLAB"
+            )
+        {
             continue;
         }
         if original.language == "Pascal" {
@@ -652,7 +659,9 @@ pub(crate) fn resolve_masked_with_sites(
         }
         let c = c
             .as_ref()
-            .filter(|_| matches!(f.language.as_str(), "C" | "C++"));
+            .filter(|_| matches!(f.language.as_str(), "C" | "C++"))
+            .zip(extra.as_ref())
+            .map(|(index, calls)| index.resolver(calls));
         let go = go.as_ref().filter(|_| f.language == "Go");
         let mut literals = go.map_or_else(Default::default, |go| go.composites(f, sites, inv.full));
         let go = go.filter(|_| inv.full);
@@ -795,6 +804,11 @@ pub(crate) fn resolve_masked_with_sites(
         // member's declaration is not read as a call from the other.
         let shared = shared_lines(&f.symbols);
         for (index, from) in f.symbols.iter().enumerate() {
+            // A namespace owns declarations, but it is not executable. Keep
+            // top-level expressions visible to the file and its scoped passes.
+            if from.kind == "namespace" && matches!(f.language.as_str(), "PHP" | "C++") {
+                continue;
+            }
             if component.is_some()
                 && matches!(from.kind.as_str(), "document" | "component" | "element")
             {
@@ -813,6 +827,7 @@ pub(crate) fn resolve_masked_with_sites(
                         | "Dart"
                         | "C#"
                         | "C"
+                        | "C++"
                         | "Clojure"
                         | "ClojureScript"
                         | "Kotlin"
@@ -969,7 +984,7 @@ pub(crate) fn resolve_masked_with_sites(
                             if let Some(go) = go {
                                 go.targets(from, name)
                             } else if let Some(c) = c {
-                                c.targets(from, name)
+                                c.targets(from, name, range.start, offsets)
                             } else {
                                 let sites =
                                     calls.scoped_use(Some(from), name).map(|s| s.at(offsets));
@@ -1155,11 +1170,20 @@ pub(crate) fn resolve_masked_with_sites(
                 if let Some(code) = top_level_receiver_code(f, top) {
                     // A PHP namespace section is read with its own scope.
                     let sections = if f.language == "PHP" {
-                        crate::syntax::receiver_code::php_sections(&f.content)
+                        type_imports.php_sections(&f.path, code.len())
                     } else {
                         vec![0..code.len()]
                     };
                     for section in sections {
+                        // The syntax mask leaves only real receiver operators.
+                        // Skip empty intervals between consecutive PHP imports.
+                        if f.language == "PHP"
+                            && code
+                                .get(section.clone())
+                                .is_none_or(|part| !part.contains("::") && !part.contains("->"))
+                        {
+                            continue;
+                        }
                         let mut text = code.clone().into_bytes();
                         for (i, b) in text.iter_mut().enumerate() {
                             if !section.contains(&i) && *b != b'\n' {
@@ -1223,6 +1247,13 @@ pub(crate) fn resolve_masked_with_sites(
     if let Some(index) = go {
         failures.extend(index.failures());
     }
+    failures.extend(inv.files.iter().filter_map(|f| {
+        f.namespace_sites
+            .get()?
+            .as_ref()
+            .err()
+            .map(|d| (**d).clone())
+    }));
     failures.extend(scope_failures.into_inner().into_values());
     // After the ordinary scans: an edge they already emit keeps their row,
     // and this pass adds only what they do not resolve.
@@ -2326,7 +2357,10 @@ class Base { function hit(){} private Wrong $client; }",
                 .collect();
             targets.sort_unstable();
             if timeout {
-                assert_eq!(targets, [("CALLS", "User.own"), ("INHERITS", "Base")]);
+                assert_eq!(
+                    targets,
+                    [("CALLS", "App.User.own"), ("INHERITS", "Other.Base")]
+                );
                 assert_eq!(failures.len(), 1);
                 let d = &failures[0];
                 assert_eq!(d.code, "E_PARSE_TIMEOUT");
@@ -2338,11 +2372,11 @@ class Base { function hit(){} private Wrong $client; }",
                 assert_eq!(
                     targets,
                     [
-                        ("CALLS", "Actual.hit"),
-                        ("CALLS", "User.own"),
-                        ("CALLS", "Worker.work"),
-                        ("INHERITS", "Actual"),
-                        ("INHERITS", "Base")
+                        ("CALLS", "App.User.own"),
+                        ("CALLS", "Good.Actual.hit"),
+                        ("CALLS", "Good.Worker.work"),
+                        ("INHERITS", "Good.Actual"),
+                        ("INHERITS", "Other.Base")
                     ]
                 );
             }

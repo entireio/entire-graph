@@ -249,35 +249,6 @@ fn swift_generic_call(n: Node) -> Option<(usize, (usize, usize), usize)> {
     tight.then_some((name.start(), (lt.start(), gt.end()), dot.end()))
 }
 
-/// PHP namespace sections, each read with the namespace and `use` scope
-/// in force there: a braced `namespace X { }` is its body, `namespace X;`
-/// runs to the next namespace. A file without one is a single section.
-pub(crate) fn php_sections(src: &[u8]) -> Vec<std::ops::Range<usize>> {
-    let masked = mask::php(src);
-    let mut parser = Parser::new(unsafe { tree_sitter_php() });
-    let Some(tree) = parser.parse(&masked) else {
-        return Vec::new();
-    };
-    let root = unsafe { ts_tree_root_node(tree.0) };
-    let spaces: Vec<_> = root
-        .children()
-        .into_iter()
-        .filter(|n| n.ty() == b"namespace_definition")
-        .collect();
-    if spaces.is_empty() {
-        return vec![0..src.len()];
-    }
-    let mut out = Vec::new();
-    for (i, n) in spaces.iter().enumerate() {
-        let end = match n.field(b"body") {
-            Some(body) => body.end(),
-            None => spaces.get(i + 1).map_or(src.len(), |next| next.start()),
-        };
-        out.push(n.start()..end);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     // Deeply nested sources must not exhaust a small thread stack (the

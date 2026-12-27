@@ -28,6 +28,33 @@ was built with the same policy.
 `--format json` selects JSON output on every command that has it, and
 `--json` is accepted as the same thing.
 
+## Read text from a file or stdin
+
+Use a file to keep quotes, backticks and `$()` out of the shell's argument
+parsing. Each of these flags also accepts `-` to read standard input. Paths
+are relative to the working directory where you run the command.
+
+```sh
+entire graph query --repo . --query-file task.txt
+entire graph context --repo . --task-file - < task.txt
+entire graph explain --repo . --input-file build.log --no-echo
+```
+
+For `query`, supply exactly one of `--query-file`, `--query` or a positional
+query. For `context`, use either `--task-file` or `--task`. Both commands
+read the entire file or pipe as one task, including embedded newlines.
+They reject blank input and tasks over 1 MiB before or after decoding.
+An interrupt cancels a task even while its stdin pipe is still open.
+
+All three commands accept UTF-8 and byte-order-marked UTF-16. They decode
+marked input for task ranking and diagnostic lookup.
+
+`explain` still reads stdin by default. It echoes the original bytes,
+including the byte order mark, before the declarations. If a nonempty
+log lacks a final line feed, `explain` appends one in the log's encoding,
+preserving UTF-16 byte order. Use `--no-echo` for declarations alone.
+The task size limit does not apply to logs.
+
 ## Exit status
 
 | Code | Meaning |
@@ -60,6 +87,17 @@ them. A dotted module path that names no definition, such as
 `pkg.util.strings`, lists the top-level definitions of the file it names
 (`pkg/util/strings.py`), and `pkg.util.strings.slugify` the definition in
 that file; both are fuzzy answers and exit 2.
+
+PHP and C++ declarations keep their short name and carry a dotted
+namespace path in `qualified_name`. For example, two `Invoice` classes
+under different namespaces are separate matches. `def Invoice` reports
+the ambiguity (exit 3). Select one with its dotted path or a native
+spelling such as `def 'Shop\Billing\Invoice'` or `def 'billing::Invoice'`.
+A leading backslash selects the PHP global scope. A leading `::`
+does the same for C++. Each namespace declaration lists its own direct
+members. If a namespace reopens in the same file or in another file,
+`def` lists the separate declarations and exits 3. Use `--file` or
+`--line` to select a block.
 
 `query` reads words in any script. A run of Chinese, Japanese or Korean
 letters is also split into overlapping two-letter segments, so a sentence
@@ -140,7 +178,7 @@ accepts `--max-depth`. `cycles` needs the full profile for import evidence.
 | Command | What it does |
 | --- | --- |
 | `file <path>...` | What a file defines (with nesting), what it imports (internal targets first, with resolution and confidence), and which files import it. A unique path suffix names a file. Exit 2 when no indexed file matches. |
-| `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`; `--undirected` crosses relations either way. Exit 2 when no path is recorded within `--max-depth` (default 8). |
+| `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`. `--undirected` crosses relations either way and breaks ties in favor of a path entirely inside the repository. If every shortest path crosses an external symbol, text labels the external symbol and JSON sets `via_external` to `true`. Exit 2 when no path is recorded within `--max-depth` (default 8). |
 | `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`, and file-based routes such as Next.js `src/app/**/route.ts`) with their handlers, tools (`HANDLES_TOOL` and tool symbols), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
 | `cycles` | File import cycles, grouped by strongly connected component. `--condensed` shows every component and highlights pairs joined by a single edge. |
 
@@ -603,6 +641,12 @@ comparisons ignore local checkout settings on both sides.
 | --- | --- |
 | `statusline` | Renders index status, session token estimates, and context window usage when available. Claude Code runs it when you [opt in](agents.md). |
 | `stats` | Reports Graph and exploration usage in local coding-agent transcripts for humans. It can cache summaries locally unless you pass `--no-cache`. |
+
+`stats --verbose` shows session and call counts for Claude Code, Codex and Cursor.
+With `--format json`, `by_host` maps each contributing host (`claude`, `codex`,
+`cursor`) to its session count, graph and exploration calls, returned bytes and
+reported token usage. The top-level totals cover the same sessions.
+See [transcript discovery](operations.md#transcript-discovery) for input formats.
 
 The `stats` headline shows observed follow-up rates and a signed modeled balance with
 its assumption and comparison population. An absent follow-up does not prove
