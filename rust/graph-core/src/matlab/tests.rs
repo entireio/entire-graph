@@ -1685,3 +1685,33 @@ fn a_name_reaching_a_file_not_read_as_matlab_makes_the_body_opaque() {
         ["g CALLS tool", "g CALLS helper"]
     );
 }
+
+#[test]
+fn which_reached_files_may_run_as_a_script() {
+    let helper = "function r = helper(x)\nr = x;\nend\n";
+    // A read file that defines a function runs as it, whatever its name.
+    let foo = "function bar()\nend\n";
+    let caller = "function caller()\nfoo\nhelper(1);\nend\n";
+    assert_eq!(
+        edges(&[("helper.m", helper), ("foo.m", foo), ("caller.m", caller)]),
+        ["caller CALLS helper"]
+    );
+    // A private or package file not read as MATLAB may be a script.
+    for (case, other, call) in [
+        ("private", "lib/private/setup.m", "setup"),
+        ("package", "+pkg/setup.m", "pkg.setup"),
+    ] {
+        let caller = format!("function caller()\n{call}\nhelper(1);\nend\n");
+        let (mut inv, _) = inventory(&[("helper.m", helper), ("lib/caller.m", &caller)]);
+        inv.files.push(File {
+            language: "Objective-C".into(),
+            path: other.into(),
+            id: other.into(),
+            content: b"clear all\n".to_vec(),
+            ..Default::default()
+        });
+        let mut calls = 0;
+        resolve(&inv, &mut |e| calls += usize::from(e.kind == "CALLS"));
+        assert_eq!(calls, 0, "{case}");
+    }
+}

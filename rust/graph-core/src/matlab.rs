@@ -2262,9 +2262,9 @@ impl<'a> Project<'a> {
     // variable, a nested or local function, a private file (a private
     // script runs), or a proven call on the caller's own object. Otherwise
     // any `.m` file the name reaches on the path or in its package that is
-    // not a read function or class file counts: a read script, or a file
-    // not read as MATLAB, however many files share the name and whatever
-    // class defines it as a method.
+    // may run as a script counts: a read script, a read file that defines
+    // no function or class, or a file not read as MATLAB, however many
+    // files share the name and whatever class defines it as a method.
     fn runs_script(&self, unit: usize, r: &Reference) -> bool {
         let s = &self.units[unit].scan;
         let (caller, path) = (r.caller, &r.path[..]);
@@ -2275,12 +2275,15 @@ impl<'a> Project<'a> {
         if s.is_variable(caller, head) {
             return false;
         }
-        // Anything but a read function or class file may run as a script.
+        // A read file may run as a script when it is one, or defines no
+        // function or class; one that defines either runs as that, whatever
+        // its name.
         let unknown = |k: usize| {
-            !matches!(
-                self.target(k),
-                Some(Target::Function(..) | Target::Class(..))
-            )
+            let defs = &self.units[k].scan.defs;
+            defs.first().is_some_and(|d| d.kind == DefKind::Script)
+                || !defs
+                    .iter()
+                    .any(|d| matches!(d.kind, DefKind::Function | DefKind::Class))
         };
         if let [_] = path {
             if self.visible(unit, caller, head).is_some() {

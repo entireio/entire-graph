@@ -1059,9 +1059,13 @@ on its argument), and every call in script code, which runs in its caller's
 workspace. A
 function that calls `eval`, `evalin`, `evalc`, `assignin`, `feval`, `load`
 or `import` binds nothing, since any name in it may then be a variable or an
-imported function. A function that runs a read script anywhere in its body,
-as a statement or a command, binds nothing either: the script may assign any
-name in the function's workspace. Names in strings and comments (`%`, `#`, `%{ ... %}`)
+imported function. A function that may run a script anywhere in its body, as a statement or a
+command, binds nothing either, since the script may assign any name in the
+function's workspace: a name runs a script unless a variable, a nested or
+local function, a private file or a proven call on the caller's own object
+takes it first, and any `.m` file it reaches on the path, in its package or
+in the private folder counts when it is a script, defines no function or
+class, or is not read as MATLAB at all. Names in strings and comments (`%`, `#`, `%{ ... %}`)
 are text. A file the reader is unsure of reports one `E_PARSE_ERROR` that
 names the reason, keeps the declarations read, binds no call and answers no
 method lookup. The reasons, in the words of that error:
