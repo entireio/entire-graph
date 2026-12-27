@@ -1,0 +1,4 @@
+Dynamic imports bind the fulfillment parameter and awaited locals independently.
++ TypeScript:main.ts:function:loadQueue -> TypeScript:queue.ts:function:bar import_resolved
++ TypeScript:main.ts:function:loadNs -> TypeScript:queue.ts:function:bar import_resolved
++ TypeScript:main.ts:function:loadFoo -> TypeScript:foo.ts:function:foo import_resolved

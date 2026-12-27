@@ -3590,9 +3590,9 @@ void outside_unknown(){ client.hit(); }
 "#,
         )],
         &[
-            ("first", "Worker.hit"),
-            ("second", "Wrong.hit"),
-            ("reopened", "Worker.hit"),
+            ("A.first", "Worker.hit"),
+            ("B.second", "Wrong.hit"),
+            ("A.reopened", "Worker.hit"),
         ],
     );
 }
@@ -3754,8 +3754,8 @@ namespace {
             ),
         ],
         &[
-            ("nested", "Worker.hit"),
-            ("explicitB", "Wrong.hit"),
+            ("A.inner.nested", "Worker.hit"),
+            ("A.inner.explicitB", "Wrong.hit"),
             ("explicitA", "Worker.hit"),
             ("unnamed", "Wrong.hit"),
         ],

@@ -1,2 +1,2 @@
 PHP group imports expose aliased and unaliased functions
-+ PHP:a.php:function:main -> PHP:helpers.php:function:title
++ PHP:a.php:function:App.Use1.main -> PHP:helpers.php:function:App.Helpers.title

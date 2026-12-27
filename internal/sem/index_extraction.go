@@ -35,6 +35,8 @@ type indexExtraction struct {
 	unavailable    string
 	reused         int
 	size           int
+	// The companion's verdict for each .m file; part of that file's key.
+	mVerdicts map[string]mVerdict
 }
 
 type declarationFrames struct {
@@ -221,6 +223,12 @@ func (c *indexExtraction) inputKey(r providerFileResult, revision string) string
 	writeCacheKeyString(h, "language", r.language)
 	writeCacheKeyString(h, "language-revision", revision)
 	writeCacheKeyString(h, "source", r.source)
+	// A .m file's language follows its repository or folder: the verdict
+	// and the tier that decided it are part of its key. No other file's key
+	// changes.
+	if v, ok := c.mVerdicts[r.path]; ok {
+		writeCacheKeyString(h, "m-verdict", v.Language+"/"+v.Tier)
+	}
 	return cacheDigest(h.Sum(nil)).String()
 }
 

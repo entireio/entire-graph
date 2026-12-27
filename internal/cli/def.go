@@ -53,6 +53,7 @@ const (
 )
 
 type defFlags struct {
+	checkoutFlags
 	Repo    string
 	Symbols []string
 	Symbol  string
@@ -167,7 +168,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	if flags.MaxContextBytes > 0 && flags.MaxContextBytes < len(symbols) {
 		return fmt.Errorf("def --max-context-bytes %d cannot allocate one byte to each of %d names", flags.MaxContextBytes, len(symbols))
 	}
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return err
 	}
@@ -693,6 +694,12 @@ func parseDefFlags(args []string) (defFlags, error) {
 			var item string
 			item, err = value()
 			flags.IgnoreFile = append(flags.IgnoreFile, item)
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, index)
+			if err != nil {
+				return flags, err
+			}
+			index = next
 		case "--include-file":
 			var item string
 			item, err = value()
@@ -745,7 +752,7 @@ func parseDefFlags(args []string) (defFlags, error) {
 
 // defQualifiedNameForms returns the spellings of a qualified name that should be
 // treated as the same address. Callers type the separator their language uses
-// (`Edit::deletion` in Rust, `Edit->deletion` in PHP, `Edit#deletion` in Ruby
+// (`billing::Invoice` in C++, `Shop\Invoice->amount` in PHP, `Edit#deletion` in Ruby
 // docs); the graph stores one canonical dotted form, and a lookup that only
 // accepted dots forced the caller to know that.
 func defQualifiedNameForms(name string) []string {
@@ -754,11 +761,11 @@ func defQualifiedNameForms(name string) []string {
 		return nil
 	}
 	forms := []string{name}
-	canonical := name
-	for _, separator := range []string{"::", "->", "#"} {
+	canonical := strings.TrimPrefix(strings.TrimPrefix(name, `\`), "::")
+	for _, separator := range []string{"::", "->", "#", `\`} {
 		canonical = strings.ReplaceAll(canonical, separator, ".")
 	}
-	if canonical != name {
+	if canonical != "" && canonical != name {
 		forms = append(forms, canonical)
 	}
 	return forms
@@ -954,9 +961,30 @@ func (index *defIndex) resolve(flags defFlags) []sem.SymbolRecord {
 // resolveExact is resolve's exact half: the matches of the first spelling of
 // the name that has any, unsorted, or none.
 func (index *defIndex) resolveExact(flags defFlags) []sem.SymbolRecord {
-	for _, form := range defQualifiedNameForms(flags.Symbol) {
+	name := strings.TrimSpace(flags.Symbol)
+	var language string
+	switch {
+	case strings.Contains(name, `\`):
+		language = "PHP"
+	case strings.HasPrefix(name, "::"):
+		language = "C++"
+	}
+	for _, form := range defQualifiedNameForms(name) {
 		ref := parseSymbolRef(form, flags.File, flags.Line, flags.Kind, index.repoRoot, index.filePaths)
-		if matches := resolveFocusSymbols(index.symbols, ref); len(matches) > 0 {
+		symbols := index.symbols
+		// Select the language and whole path before ranking spellings.
+		// Otherwise a namespaced leaf with exact case can displace a
+		// case-insensitive match in the requested global scope.
+		if form != name && language != "" {
+			symbols = nil
+			for _, s := range index.symbols {
+				if s.Language == language && nameSpellingRank(form, s.QualifiedName) != spellingDiffers {
+					symbols = append(symbols, s)
+				}
+			}
+		}
+		matches := resolveFocusSymbols(symbols, ref)
+		if len(matches) > 0 {
 			return matches
 		}
 	}
@@ -1110,7 +1138,7 @@ func (index *defIndex) declaration(group []sem.SymbolRecord, limit int) defDecla
 			FilePath: part.FilePath, StartLine: part.StartLine,
 		})
 	}
-	if !sem.IsTypeLikeKind(anchor.Kind) {
+	if !sem.IsTypeLikeKind(anchor.Kind) && !defNamespace(anchor) {
 		if owner, ok := index.symbolsByID[anchor.ContainerID]; ok {
 			declaration.Owner = &defRelated{
 				Name: owner.Name, Kind: owner.Kind, Relation: "OWNER",
@@ -1196,7 +1224,7 @@ func defAppendMember(fields, methods, nested []defMember, symbol sem.SymbolRecor
 		Origin: origin,
 	}
 	switch {
-	case sem.IsTypeLikeKind(symbol.Kind):
+	case sem.IsTypeLikeKind(symbol.Kind) || defNamespace(symbol):
 		nested = append(nested, member)
 	case symbol.Kind == "field" || symbol.Kind == "property" || symbol.Kind == "constant" ||
 		symbol.Kind == "enum_member" || symbol.Kind == "variable":
@@ -1345,7 +1373,21 @@ func writeDefDeclarationText(buffer *strings.Builder, declaration defDeclaration
 	}
 }
 
+func defNamespace(symbol sem.SymbolRecord) bool {
+	return symbol.Kind == "namespace" && (symbol.Language == "PHP" || symbol.Language == "C++")
+}
+
 func defDisplayName(declaration defDeclaration) string {
+	if declaration.Language == "PHP" && strings.Contains(declaration.QualifiedName, ".") {
+		if declaration.Owner != nil && declaration.Owner.Kind != "namespace" {
+			path := strings.TrimSuffix(declaration.QualifiedName, "."+declaration.Name)
+			return strings.ReplaceAll(path, ".", "\\") + "::" + declaration.Name
+		}
+		return strings.ReplaceAll(declaration.QualifiedName, ".", "\\")
+	}
+	if declaration.Language == "C++" && strings.Contains(declaration.QualifiedName, ".") {
+		return strings.ReplaceAll(declaration.QualifiedName, ".", "::")
+	}
 	if declaration.Owner != nil {
 		return declaration.Owner.Name + "::" + declaration.Name
 	}

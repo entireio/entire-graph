@@ -163,6 +163,59 @@ func TestDefAcceptsLanguageSeparators(t *testing.T) {
 	}
 }
 
+func TestDefNamespaceOwnership(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	write(t, repo, "shop.php", `<?php namespace Shop\Billing; class Invoice { function amount() {} }`)
+	write(t, repo, "stock.php", `<?php namespace Stock\Billing; class Invoice { function items() {} }`)
+	write(t, repo, "global.php", `<?php class Invoice {}`)
+	write(t, repo, "global.cpp", `class Invoice {};`)
+	write(t, repo, "case.php", `<?php namespace Shop; class invoice {}`)
+	write(t, repo, "sales.cpp", `namespace sales { class Invoice { int net() { return 1; } }; }
+namespace returns { class Invoice { int tax() { return 1; } }; }
+namespace store { class Bill { public: ~Bill(); }; Bill::~Bill() {} }`)
+	snapshot, err := sem.BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(query string, count int) []defDeclaration {
+		t.Helper()
+		got := buildDefResponse(snapshot, defFlags{Symbol: query})
+		if got.FuzzyMatchKind != "" || got.DeclarationTotal != count || len(got.Declarations) != min(count, defDeclarationLimit) || got.Truncated != (count > defDeclarationLimit) {
+			t.Fatalf("def %q expected %d exact declarations, got %+v", query, count, got)
+		}
+		return got.Declarations
+	}
+	lookup("Invoice", 6)
+	if got := lookup("store::Bill", 1)[0]; got.Kind != "class" || got.QualifiedName != "store.Bill" {
+		t.Errorf("class lookup matched its destructor: %+v", got)
+	}
+	for query, want := range map[string]string{
+		`Shop\Billing\Invoice`:   "Shop.Billing.Invoice.amount",
+		`\Stock\Billing\Invoice`: "Stock.Billing.Invoice.items",
+		"Shop.Billing.Invoice":   "Shop.Billing.Invoice.amount",
+		"sales::Invoice":         "sales.Invoice.net",
+		"::sales::Invoice":       "sales.Invoice.net",
+		"returns.Invoice":        "returns.Invoice.tax",
+	} {
+		d := lookup(query, 1)[0]
+		if len(d.Methods) != 1 || d.Methods[0].QualifiedName != want || len(d.Parts) != 0 {
+			t.Errorf("def %q should own only %q, got %+v", query, want, d)
+		}
+	}
+	for query, lang := range map[string]string{`\Invoice`: "PHP", `\invoice`: "PHP", "::Invoice": "C++", "::invoice": "C++"} {
+		if got := lookup(query, 1)[0]; got.QualifiedName != "Invoice" || got.Language != lang {
+			t.Errorf("global lookup %q returned %+v", query, got)
+		}
+	}
+	if got := lookup(`Shop\Billing`, 1)[0]; got.Kind != "namespace" || len(got.NestedTypes) != 1 || got.NestedTypes[0].QualifiedName != "Shop.Billing.Invoice" {
+		t.Errorf("namespace surface = %+v", got)
+	}
+	if got := defDisplayName(lookup(`Shop\Billing\Invoice->amount`, 1)[0]); got != `Shop\Billing\Invoice::amount` {
+		t.Errorf("method lost namespace in %q", got)
+	}
+}
+
 func TestDefNeverMatchesASubstring(t *testing.T) {
 	t.Parallel()
 	// `edits` contains `edit`, and `Edi` is a prefix of `Edit`. Neither is a name

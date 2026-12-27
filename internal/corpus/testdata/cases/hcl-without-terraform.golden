@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages HCL=semantic
+file "main.hcl" HCL
+external external:config:output.endpoint config "output.endpoint"
+external external:config:service_node.api config "service_node.api"
+symbol HCL:main.hcl:block:resource.service_node.api 1-1 "resource \"service_node\" \"api\"" qualified "resource.service_node.api"
+symbol HCL:main.hcl:block:output.endpoint 2-5 "output \"endpoint\"" qualified "output.endpoint"
+CONFIGURES HCL:main.hcl:block:output.endpoint -> external:config:output.endpoint pattern 0.9 external/config
+CONFIGURES HCL:main.hcl:block:resource.service_node.api -> external:config:service_node.api pattern 0.9 external/config
+DEFINES file:main.hcl -> HCL:main.hcl:block:output.endpoint exact 1 file/symbol
+DEFINES file:main.hcl -> HCL:main.hcl:block:resource.service_node.api exact 1 file/symbol
+RESOURCE_DEPENDS_ON HCL:main.hcl:block:output.endpoint -> HCL:main.hcl:block:resource.service_node.api exact 0.85 module/symbol
+records sha256 80d6031ecdb65fa01c53e8687ed9a3fda3f43fd269e58335411317c48fa98f84

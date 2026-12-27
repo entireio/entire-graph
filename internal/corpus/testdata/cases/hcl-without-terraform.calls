@@ -1,0 +1,4 @@
+Plain HCL retains its block link without producing Terraform attribute targets.
++ RESOURCE_DEPENDS_ON HCL:main.hcl:block:output.endpoint -> HCL:main.hcl:block:resource.service_node.api exact
+- RESOURCE_DEPENDS_ON HCL:main.hcl:block:output.endpoint -> external:config:terraform:attribute:.:service_node.api.host
+- RESOURCE_DEPENDS_ON HCL:main.hcl:block:output.endpoint -> external:config:terraform:attribute:.:service_node.api.port

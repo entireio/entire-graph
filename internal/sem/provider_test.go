@@ -2951,10 +2951,26 @@ resource "aws_subnet" "web" {
 	}
 
 	var deps [][2]string
+	attributeReads := 0
 	for _, r := range snapshot.Relations {
 		if r.Type == "RESOURCE_DEPENDS_ON" {
+			if r.ToID == "external:config:terraform:attribute:.:aws_vpc.main.id" {
+				if lastSegment(r.FromID) != "resource.aws_subnet.web" || r.TargetKind != "config" ||
+					len(r.Evidence) != 1 || r.Evidence[0].Kind != "terraform_attribute" || r.Evidence[0].StartLine != 6 {
+					t.Fatalf("unexpected Terraform attribute read: %#v", r)
+				}
+				attributeReads++
+				continue
+			}
 			deps = append(deps, [2]string{lastSegment(r.FromID), lastSegment(r.ToID)})
 		}
+	}
+	wantReads := 0
+	if RustEngineEnabled() {
+		wantReads = 1
+	}
+	if attributeReads != wantReads {
+		t.Fatalf("got %d Terraform attribute reads, want %d", attributeReads, wantReads)
 	}
 	if len(deps) != 1 {
 		t.Fatalf("want exactly one dependency (subnet->vpc), got %v", deps)
@@ -8736,14 +8752,14 @@ class UserController
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "UserController.show", "/users/{id}") {
+	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Http.Controllers.UserController.show", "/users/{id}") {
 		t.Fatalf("missing Laravel controller route handler: %#v", snapshot.Relations)
 	}
 	if !hasRelationByLastSegment(snapshot.Relations, "HTTP_CALLS", "ping", "/users/{id}") {
 		t.Fatalf("missing PHP HTTP facade call: %#v", snapshot.Relations)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "ping", "UserController.show") {
-		t.Fatalf("missing route bridge CALLS ping->UserController.show: %#v", snapshot.Relations)
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "ping", "App.Http.Controllers.UserController.show") {
+		t.Fatalf("missing route bridge CALLS ping->App.Http.Controllers.UserController.show: %#v", snapshot.Relations)
 	}
 }
 
@@ -8778,14 +8794,14 @@ class UserController
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "UserController.show", "/api/users/{id}") {
+	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Http.Controllers.UserController.show", "/api/users/{id}") {
 		t.Fatalf("missing Laravel prefixed route handler: %#v", snapshot.Relations)
 	}
-	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "UserController.show", "/users/{id}") {
+	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Http.Controllers.UserController.show", "/users/{id}") {
 		t.Fatalf("Laravel prefix group emitted unprefixed child route: %#v", snapshot.Relations)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "ping", "UserController.show") {
-		t.Fatalf("missing route bridge CALLS ping->UserController.show: %#v", snapshot.Relations)
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "ping", "App.Http.Controllers.UserController.show") {
+		t.Fatalf("missing route bridge CALLS ping->App.Http.Controllers.UserController.show: %#v", snapshot.Relations)
 	}
 }
 
@@ -8841,9 +8857,9 @@ class UserController
 		method string
 		route  string
 	}{
-		{"UserController.show", "/api/users/{id}"},
-		{"UserController.store", "/api/users"},
-		{"UserController.health", "/api/admin/health"},
+		{"App.Http.Controllers.UserController.show", "/api/users/{id}"},
+		{"App.Http.Controllers.UserController.store", "/api/users"},
+		{"App.Http.Controllers.UserController.health", "/api/admin/health"},
 	} {
 		if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", want.method, want.route) {
 			t.Fatalf("missing Laravel controller-group route %s -> %s in %#v", want.method, want.route, snapshot.Relations)
@@ -8852,7 +8868,7 @@ class UserController
 			t.Fatalf("missing route bridge CALLS ping->%s in %#v", want.method, snapshot.Relations)
 		}
 	}
-	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "UserController.show", "/{id}") {
+	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Http.Controllers.UserController.show", "/{id}") {
 		t.Fatalf("Laravel controller group emitted unprefixed child route: %#v", snapshot.Relations)
 	}
 }
@@ -9158,10 +9174,10 @@ class HealthController
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "HealthController.health", "/api/health") {
+	if !hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Controller.HealthController.health", "/api/health") {
 		t.Fatalf("missing Symfony route attribute handler: %#v", snapshot.Relations)
 	}
-	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "HealthController", "/api") {
+	if hasRelationByLastSegment(snapshot.Relations, "HANDLES_ROUTE", "App.Controller.HealthController", "/api") {
 		t.Fatalf("controller class was misclassified as route handler: %#v", snapshot.Relations)
 	}
 }
@@ -17454,10 +17470,10 @@ class Container
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Container.getClosure", "Container.resolve") {
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Illuminate.Container.Container.getClosure", "Illuminate.Container.Container.resolve") {
 		t.Errorf("missing CALLS Container.getClosure->Container.resolve (closure body, receiver named after enclosing class)")
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Container.getClosure", "Container.build") {
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Illuminate.Container.Container.getClosure", "Illuminate.Container.Container.build") {
 		t.Errorf("missing CALLS Container.getClosure->Container.build (closure body, receiver named after enclosing class)")
 	}
 }

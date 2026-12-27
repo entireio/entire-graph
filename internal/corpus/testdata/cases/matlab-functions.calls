@@ -1,0 +1,8 @@
+MATLAB functions call nested, local and path functions; a name the function assigns and a command-syntax word give no edge; functions without end close at the next function
++ MATLAB:compute.m:function:compute -> MATLAB:compute.m:function:helper
++ MATLAB:compute.m:function:compute -> MATLAB:lib/scale.m:function:scale
++ MATLAB:compute.m:function:compute -> MATLAB:compute.m:function:compute.adjust
++ MATLAB:compute.m:function:compute.adjust -> MATLAB:compute.m:function:offset
++ MATLAB:legacy.m:function:legacy -> MATLAB:legacy.m:function:step
+- MATLAB:compute.m:function:compute -> MATLAB:lib/total.m:function:total
+- MATLAB:compute.m:function:compute -> MATLAB:lib/on.m:function:on

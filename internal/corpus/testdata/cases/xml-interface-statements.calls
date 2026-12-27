@@ -1,0 +1,11 @@
+Each direct XML statement configures one method on the interface named by its namespace. Classes, other packages and overloads supply no target.
++ CONFIGURES XML:entries.xml:statement:catalog.Entries.find -> Java:Entries.java:method:Entries.find exact
++ CONFIGURES XML:entries.xml:statement:catalog.Entries.save -> Java:Entries.java:method:Entries.save exact
++ CONFIGURES XML:entries.xml:statement:catalog.Entries.change -> Java:Entries.java:method:Entries.change exact
++ CONFIGURES XML:entries.xml:statement:catalog.Entries.remove -> Java:Entries.java:method:Entries.remove exact
+- CONFIGURES XML:entries.xml:statement:catalog.Entries.find -> Java:Other.java:method:Entries.find
+- CONFIGURES XML:entries.xml:statement:catalog.Entries.lookup -> Java:Entries.java:method:Entries.lookup#sig:b238091a6058fdd4
+- CONFIGURES XML:entries.xml:statement:catalog.Entries.lookup -> Java:Entries.java:method:Entries.lookup#sig:b2a480913fb164b3
+- CONFIGURES XML:other.xml:statement:archive.Store.reserve -> Java:Other.java:method:Store.reserve
+- CONFIGURES XML:unknown.xml:statement:missing.Entries.find -> Java:Entries.java:method:Entries.find
+- CONFIGURES XML:unknown.xml:statement:missing.Entries.find -> Java:Other.java:method:Entries.find

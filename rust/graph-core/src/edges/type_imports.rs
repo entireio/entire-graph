@@ -1,9 +1,11 @@
 //! Type lookup shared by signature, inheritance, constructor and receiver edges.
 //! A constrained lookup that misses must not fall back to a workspace namesake.
 use super::*;
+pub(super) mod cpp;
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
+    pub(super) cpp: cpp::Files<'a>,
     scopes: HashMap<&'a str, Vec<Scope>>,
     owners: HashMap<&'a str, std::ops::Range<usize>>,
     names: HashMap<&'a str, String>,
@@ -66,8 +68,10 @@ struct Scope {
     specs: Vec<String>,
     namespace: String,
     imports: HashMap<String, Vec<String>>,
-    // Index into specs. Function and type aliases have independent name tables.
-    php_functions: HashMap<String, usize>,
+    // A PHP import becomes visible after its declaration. Functions and
+    // types have separate alias tables. Function entries index specs.
+    php_functions: HashMap<String, (usize, usize)>,
+    php_aliases: HashMap<String, Vec<(usize, String)>>,
     opened: HashSet<String>,
     relative_usings: HashMap<String, String>,
     // C# `using static T;` exposes the static members of T, and
@@ -145,49 +149,34 @@ impl Scope {
         }
     }
 
-    fn add_php_import(&mut self, raw: &str, alias: Option<&str>) {
-        // A PHP type import binds the name after `as` in this namespace.
-        // Ignoring that spelling would misbind an unrelated local type.
-        // Keep the original spelling for IMPORTS evidence.
-        let name = alias.unwrap_or_else(|| raw.rsplit('\\').next().unwrap());
-        self.add_import(raw, false, Some(&name.to_ascii_lowercase()));
-    }
-
-    fn php_imports(&mut self, raw: &str) {
-        // A leading kind covers the entire list. Mixed groups may also
-        // qualify individual members with function or const.
-        let kind = re!(r"(?i)^(function|const)\s+");
-        let common = kind.find(raw);
-        let list = common.map_or(raw, |m| &raw[m.end()..]);
-        let (prefix, list) = list
-            .split_once('{')
-            .map_or(("", list), |(prefix, members)| {
-                (prefix.trim_end(), members.trim_end_matches('}'))
-            });
-        for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            let member = kind.find(item);
-            let name = member.map_or(item, |m| &item[m.end()..]);
-            let path = format!("{prefix}{name}");
-            if let Some(marker) = common.or(member) {
-                if marker.as_str().trim().eq_ignore_ascii_case("function") {
-                    let local = path.split_whitespace().last().unwrap_or_default();
-                    let alias = local.rsplit('\\').next().unwrap();
-                    self.php_functions
-                        .insert(alias.to_ascii_lowercase(), self.specs.len());
-                }
-                self.specs.push(format!("{}{path}", marker.as_str()));
-            } else {
-                let alias = re!(r"(?i)\s+as\s+(\w+)$").captures(&path);
-                let raw = alias
-                    .as_ref()
-                    .map_or(path.as_str(), |a| &path[..a.get(0).unwrap().start()]);
-                if let Some(name) = php_path(raw) {
-                    self.add_php_import(&name, alias.as_ref().map(|a| &a[1]));
-                } else {
-                    self.specs.push(path);
-                }
-            }
+    fn php_import(&mut self, import: &crate::syntax::namespaces::PhpImport) {
+        let name = import.alias.as_deref().unwrap_or_else(|| {
+            import
+                .name
+                .rsplit_once('\\')
+                .map_or(&*import.name, |(_, name)| name)
+        });
+        if import.kind == "type" {
+            self.specs.push(import.name.clone());
+            self.php_aliases
+                .entry(name.to_ascii_lowercase())
+                .or_default()
+                .push((
+                    import.at,
+                    import.name.trim_start_matches('\\').replace('\\', "."),
+                ));
+            return;
         }
+        if import.kind == "function" {
+            self.php_functions
+                .insert(name.to_ascii_lowercase(), (import.at, self.specs.len()));
+        }
+        let mut spec = format!("{} {}", import.kind, import.name);
+        if let Some(alias) = &import.alias {
+            spec.push_str(" as ");
+            spec.push_str(alias);
+        }
+        self.specs.push(spec);
     }
 
     fn csharp_using(&mut self, raw: &str) {
@@ -253,34 +242,36 @@ impl Scope {
         }
     }
 
-    // Match directives on byte-preserving masked text. A namespace block
-    // ends at its matching brace; a file-scoped declaration lasts until
-    // the following namespace. PHP trait uses occur at greater depth.
     fn parse(file: &File) -> Vec<Self> {
         let mut root = Scope {
             span: 0..file.content.len() + 1,
             ..Default::default()
         };
-        let php = file.language == "PHP";
-        let source = edge_source(file);
-        let text = if php {
-            full_calls::php_mask(&source)
-        } else {
-            resolver::masked(&source)
-        };
-        if php || file.language == "C#" || extension(&file.path) == "cs" {
-            let token = if php {
-                // A relative reference such as "extends namespace\\Item {"
-                // is not a new namespace block. Named declarations start
-                // with an identifier, anonymous blocks have an empty name.
-                re!(
-                    r"(?i)\bnamespace\b\s*((?:\w[\w\\]*)?)\s*[;{]|\buse\s+([^;{}()]*\\\s*\{[^;{}()]+\}\s*|[^;{}()]+);|[{}]"
-                )
-            } else {
-                re!(
-                    r"\bnamespace\s+([\w.]+)\s*[;{]|\busing\s+((?:static\s+)?(?:[A-Za-z_]\w*\s*=\s*)?(?:global::)?[\w.]+)\s*;|[{}]"
-                )
+        if file.language == "PHP" {
+            let Some(sites) = crate::syntax::namespaces::sites(file) else {
+                return vec![root];
             };
+            return sites
+                .php
+                .iter()
+                .map(|section| {
+                    let mut scope = Scope {
+                        namespace: section.name.clone(),
+                        span: section.span.clone(),
+                        ..Default::default()
+                    };
+                    for import in &section.imports {
+                        scope.php_import(import);
+                    }
+                    scope
+                })
+                .collect();
+        }
+        let text = resolver::masked(&edge_source(file));
+        if file.language == "C#" || extension(&file.path) == "cs" {
+            let token = re!(
+                r"\bnamespace\s+([\w.]+)\s*[;{]|\busing\s+((?:static\s+)?(?:[A-Za-z_]\w*\s*=\s*)?(?:global::)?[\w.]+)\s*;|[{}]"
+            );
             let mut scopes = vec![root];
             let mut stack = vec![(0, 0)];
             let mut depth = 0usize;
@@ -293,8 +284,8 @@ impl Scope {
                         stack.pop();
                     }
                     let parent = &scopes[stack.last().unwrap().0];
-                    let mut namespace = ns.as_str().replace('\\', ".");
-                    if !php && !parent.namespace.is_empty() {
+                    let mut namespace = ns.as_str().to_owned();
+                    if !parent.namespace.is_empty() {
                         namespace = format!("{}.{namespace}", parent.namespace);
                     }
                     let scope = Scope {
@@ -310,11 +301,7 @@ impl Scope {
                 } else if let Some(import) = c.get(2) {
                     if depth == level {
                         let raw = import.as_str().trim();
-                        if php {
-                            scopes[index].php_imports(raw);
-                        } else {
-                            scopes[index].csharp_using(raw);
-                        }
+                        scopes[index].csharp_using(raw);
                     }
                 } else if &c[0] == "{" {
                     depth += 1;
@@ -602,13 +589,16 @@ impl<'a> Index<'a> {
             let mut relative = true;
             if prefix == "namespace" && !tail.is_empty() {
                 full = tail.to_owned();
-            } else if let Some(paths) = scope.imports.get(prefix) {
-                if paths.iter().any(|p| !p.eq_ignore_ascii_case(&paths[0])) {
-                    return Blocked;
+            } else if let Some(paths) = scope.php_aliases.get(prefix) {
+                let mut visible = paths.iter().take_while(|(pos, _)| *pos <= at);
+                if let Some((_, first)) = visible.next() {
+                    if visible.any(|(_, p)| !p.eq_ignore_ascii_case(first)) {
+                        return Blocked;
+                    }
+                    constrained = true;
+                    relative = false;
+                    full.replace_range(..prefix.len(), &first.to_ascii_lowercase());
                 }
-                constrained = true;
-                relative = false;
-                full.replace_range(..prefix.len(), &paths[0].to_ascii_lowercase());
             }
             if relative && !scope.namespace.is_empty() {
                 full = format!("{}.{full}", scope.namespace.to_ascii_lowercase());
@@ -621,6 +611,21 @@ impl<'a> Index<'a> {
         }
     }
 
+    pub(super) fn php_sections(&self, path: &str, len: usize) -> Vec<std::ops::Range<usize>> {
+        let Some(scopes) = self.scopes.get(path) else {
+            return vec![0..len];
+        };
+        let mut sections = Vec::new();
+        for scope in &scopes[usize::from(scopes.len() > 1)..] {
+            let mut boundaries = vec![scope.span.start, scope.span.end.min(len)];
+            boundaries.extend(scope.php_aliases.values().flatten().map(|(pos, _)| *pos));
+            boundaries.sort_unstable();
+            boundaries.dedup();
+            sections.extend(boundaries.windows(2).map(|ends| ends[0]..ends[1]));
+        }
+        sections
+    }
+
     pub(super) fn php_function_import(
         &self,
         path: &str,
@@ -631,8 +636,8 @@ impl<'a> Index<'a> {
         if scope.php_functions.is_empty() {
             return None;
         }
-        let index = scope.php_functions.get(&name.to_ascii_lowercase())?;
-        Some(&scope.specs[*index])
+        let &(start, index) = scope.php_functions.get(&name.to_ascii_lowercase())?;
+        (start <= offset).then(|| &*scope.specs[index])
     }
 
     pub(super) fn namespace(&self, path: &str, offset: usize) -> &str {
@@ -782,6 +787,10 @@ impl<'a> Index<'a> {
         };
         let csharp = inv.files.iter().any(|f| f.language == "C#");
         for file in &inv.files {
+            if file.language == "C++" {
+                this.cpp.insert(file);
+                continue;
+            }
             if file.language == "Python" {
                 this.python.insert(
                     &file.path,
@@ -1180,6 +1189,16 @@ impl<'a> Index<'a> {
     ) -> Choice<'s> {
         use Choice::*;
         let lang = file.language.as_str();
+        if lang == "C++" {
+            return cpp::choose(
+                &self.cpp,
+                file,
+                from,
+                from.map_or(0, |s| s.source_start_byte),
+                spelling,
+                candidates,
+            );
+        }
         if lang == "Zig" {
             return self.zig_type(file, from, spelling, candidates);
         }
@@ -1230,8 +1249,9 @@ impl<'a> Index<'a> {
                         let mut candidates = candidates;
                         return candidates.find(|s| s.id == ty.id).map_or(Blocked, Bound);
                     }
-                    Blocked => return Blocked,
-                    Unconstrained => {}
+                    // An unqualified class is relative to this PHP namespace.
+                    // A unique short name elsewhere is not an implicit import.
+                    Blocked | Unconstrained => return Blocked,
                 }
             }
             if matches!(lang, "Java" | "C#" | "Swift") && !spelling.contains('.') {

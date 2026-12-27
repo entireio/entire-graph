@@ -365,6 +365,13 @@ func validateTreeish(rev string) error {
 // Untracked paths have no index entry and are absent from the result, so a
 // caller still judges those by lstat alone.
 func IndexNonRegularPaths(ctx context.Context, repo string) (map[string]string, error) {
+	return VisitIndexModes(ctx, repo, nil)
+}
+
+// VisitIndexModes returns the same non-regular entries as IndexNonRegularPaths.
+// When visit is supplied, it also reports each tracked path and whether it
+// is a stage-zero gitlink. Discard all results on a listing error.
+func VisitIndexModes(ctx context.Context, repo string, visit func(path string, gitlink bool)) (map[string]string, error) {
 	// Streamed through the same fixed count and byte bounds every other listing
 	// uses. Reading the index with run() buffered all of stdout and then
 	// strings.Split copied it again, so a repository near the 256 MiB raw-output
@@ -384,11 +391,17 @@ func IndexNonRegularPaths(ctx context.Context, repo string) (map[string]string, 
 				return true
 			}
 			mode, objectStage, found := strings.Cut(meta, " ")
-			if !found || isRegularTreeMode(mode) {
+			if !found {
 				return true
 			}
 			objectID, stage, valid := strings.Cut(objectStage, " ")
 			if !valid {
+				return true
+			}
+			if visit != nil {
+				visit(path, mode == "160000" && stage == "0")
+			}
+			if isRegularTreeMode(mode) {
 				return true
 			}
 			// Unmerged entries have no stage-0 object to compare.

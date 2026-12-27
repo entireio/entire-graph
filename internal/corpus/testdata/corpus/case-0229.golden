@@ -1,39 +1,45 @@
-stats files=2 parsed=2 symbols=10 relations=24 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=12 relations=28 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Controller.php" PHP
 file "Service.php" PHP
-symbol PHP:Controller.php:class:Controller 3-10 "class Controller"
-symbol PHP:Controller.php:method:Controller.__construct 4-4 "public function __construct(private Service $service)" qualified "Controller.__construct" in PHP:Controller.php:class:Controller
-symbol PHP:Controller.php:method:Controller.post 5-5 "public function post(int $id): void" qualified "Controller.post" in PHP:Controller.php:class:Controller
-symbol PHP:Controller.php:method:Controller.store 6-6 "public function store(int $id): void" qualified "Controller.store" in PHP:Controller.php:class:Controller
-symbol PHP:Controller.php:method:Controller.raw 7-7 "public function raw($client): void" qualified "Controller.raw" in PHP:Controller.php:class:Controller
-symbol PHP:Controller.php:method:Controller.helper 8-8 "public function helper(): void" qualified "Controller.helper" in PHP:Controller.php:class:Controller
-symbol PHP:Controller.php:method:Controller.run 9-9 "public function run(): void" qualified "Controller.run" in PHP:Controller.php:class:Controller
-symbol PHP:Service.php:class:Service 3-6 "class Service"
-symbol PHP:Service.php:method:Service.post 4-4 "public function post(int $id): void" qualified "Service.post" in PHP:Service.php:class:Service
-symbol PHP:Service.php:method:Service.save 5-5 "public function save(int $id): void" qualified "Service.save" in PHP:Service.php:class:Service
-CALLS PHP:Controller.php:method:Controller.post -> PHP:Service.php:method:Service.post type_inferred 0.8 module/symbol
-CALLS PHP:Controller.php:method:Controller.run -> PHP:Controller.php:method:Controller.helper type_inferred 0.9 file/symbol
-CALLS PHP:Controller.php:method:Controller.store -> PHP:Service.php:method:Service.save type_inferred 0.8 module/symbol
-CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.__construct exact 1 file/symbol
-CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.helper exact 1 file/symbol
-CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.post exact 1 file/symbol
-CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.raw exact 1 file/symbol
-CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.run exact 1 file/symbol
-CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.store exact 1 file/symbol
-CONTAINS PHP:Service.php:class:Service -> PHP:Service.php:method:Service.post exact 1 file/symbol
-CONTAINS PHP:Service.php:class:Service -> PHP:Service.php:method:Service.save exact 1 file/symbol
-DEFINES file:Controller.php -> PHP:Controller.php:class:Controller exact 1 file/symbol
-DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.__construct exact 1 file/symbol
-DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.helper exact 1 file/symbol
-DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.post exact 1 file/symbol
-DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.raw exact 1 file/symbol
-DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.run exact 1 file/symbol
-DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.store exact 1 file/symbol
-DEFINES file:Service.php -> PHP:Service.php:class:Service exact 1 file/symbol
-DEFINES file:Service.php -> PHP:Service.php:method:Service.post exact 1 file/symbol
-DEFINES file:Service.php -> PHP:Service.php:method:Service.save exact 1 file/symbol
-PARAM_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
-USES_TYPE PHP:Controller.php:class:Controller -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
-USES_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
-records sha256 c40fdb13ff221dae35c3c4bd7d1d8092f6657ef1047c4ccefb803b5c3fefff78
+symbol PHP:Controller.php:namespace:App 2-10 "namespace App"
+symbol PHP:Controller.php:class:App.Controller 3-10 "class Controller" qualified "App.Controller" in PHP:Controller.php:namespace:App
+symbol PHP:Controller.php:method:App.Controller.__construct 4-4 "public function __construct(private Service $service)" qualified "App.Controller.__construct" in PHP:Controller.php:class:App.Controller
+symbol PHP:Controller.php:method:App.Controller.post 5-5 "public function post(int $id): void" qualified "App.Controller.post" in PHP:Controller.php:class:App.Controller
+symbol PHP:Controller.php:method:App.Controller.store 6-6 "public function store(int $id): void" qualified "App.Controller.store" in PHP:Controller.php:class:App.Controller
+symbol PHP:Controller.php:method:App.Controller.raw 7-7 "public function raw($client): void" qualified "App.Controller.raw" in PHP:Controller.php:class:App.Controller
+symbol PHP:Controller.php:method:App.Controller.helper 8-8 "public function helper(): void" qualified "App.Controller.helper" in PHP:Controller.php:class:App.Controller
+symbol PHP:Controller.php:method:App.Controller.run 9-9 "public function run(): void" qualified "App.Controller.run" in PHP:Controller.php:class:App.Controller
+symbol PHP:Service.php:namespace:App 2-6 "namespace App"
+symbol PHP:Service.php:class:App.Service 3-6 "class Service" qualified "App.Service" in PHP:Service.php:namespace:App
+symbol PHP:Service.php:method:App.Service.post 4-4 "public function post(int $id): void" qualified "App.Service.post" in PHP:Service.php:class:App.Service
+symbol PHP:Service.php:method:App.Service.save 5-5 "public function save(int $id): void" qualified "App.Service.save" in PHP:Service.php:class:App.Service
+CALLS PHP:Controller.php:method:App.Controller.post -> PHP:Service.php:method:App.Service.post type_inferred 0.8 module/symbol
+CALLS PHP:Controller.php:method:App.Controller.run -> PHP:Controller.php:method:App.Controller.helper type_inferred 0.9 file/symbol
+CALLS PHP:Controller.php:method:App.Controller.store -> PHP:Service.php:method:App.Service.save type_inferred 0.8 module/symbol
+CONTAINS PHP:Controller.php:class:App.Controller -> PHP:Controller.php:method:App.Controller.__construct exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:App.Controller -> PHP:Controller.php:method:App.Controller.helper exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:App.Controller -> PHP:Controller.php:method:App.Controller.post exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:App.Controller -> PHP:Controller.php:method:App.Controller.raw exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:App.Controller -> PHP:Controller.php:method:App.Controller.run exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:App.Controller -> PHP:Controller.php:method:App.Controller.store exact 1 file/symbol
+CONTAINS PHP:Controller.php:namespace:App -> PHP:Controller.php:class:App.Controller exact 1 file/symbol
+CONTAINS PHP:Service.php:class:App.Service -> PHP:Service.php:method:App.Service.post exact 1 file/symbol
+CONTAINS PHP:Service.php:class:App.Service -> PHP:Service.php:method:App.Service.save exact 1 file/symbol
+CONTAINS PHP:Service.php:namespace:App -> PHP:Service.php:class:App.Service exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:class:App.Controller exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:App.Controller.__construct exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:App.Controller.helper exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:App.Controller.post exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:App.Controller.raw exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:App.Controller.run exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:App.Controller.store exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:namespace:App exact 1 file/symbol
+DEFINES file:Service.php -> PHP:Service.php:class:App.Service exact 1 file/symbol
+DEFINES file:Service.php -> PHP:Service.php:method:App.Service.post exact 1 file/symbol
+DEFINES file:Service.php -> PHP:Service.php:method:App.Service.save exact 1 file/symbol
+DEFINES file:Service.php -> PHP:Service.php:namespace:App exact 1 file/symbol
+PARAM_TYPE PHP:Controller.php:method:App.Controller.__construct -> PHP:Service.php:class:App.Service import_resolved 0.85 module/symbol
+USES_TYPE PHP:Controller.php:class:App.Controller -> PHP:Service.php:class:App.Service import_resolved 0.85 module/symbol
+USES_TYPE PHP:Controller.php:method:App.Controller.__construct -> PHP:Service.php:class:App.Service import_resolved 0.85 module/symbol
+records sha256 1c10d18b30eac6b2017a5a44311db2af57dc43717c862c47a50874a9191911c4

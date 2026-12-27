@@ -55,7 +55,7 @@ func TestRetargetedSymlinkDeclinesWorktreeReuse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !worktreeLinksMatch(t.Context(), repo, tree) {
+		if _, ok := verifiedWorktreeLinks(t.Context(), repo, tree); !ok {
 			t.Fatal("the link check rejected an unchanged symlink")
 		}
 		// The precondition, not the check under test: something else in the
@@ -178,11 +178,11 @@ func TestPlainFileLinkCheckoutMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, repo, "link.h", "real.h")
-	if !worktreeLinksMatch(t.Context(), repo, tree) {
+	if _, ok := verifiedWorktreeLinks(t.Context(), repo, tree); !ok {
 		t.Fatal("a plain-file link checkout did not match its committed link")
 	}
 	write(t, repo, "link.h", "other.h")
-	if worktreeLinksMatch(t.Context(), repo, tree) {
+	if _, ok := verifiedWorktreeLinks(t.Context(), repo, tree); ok {
 		t.Fatal("a changed plain-file link still matched")
 	}
 }
@@ -211,7 +211,7 @@ func TestFlaggedLinkDeclinesWorktreeReuse(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Git now reports the retargeted link unchanged; the check must not.
-		if worktreeLinksMatch(t.Context(), repo, tree) {
+		if _, ok := verifiedWorktreeLinks(t.Context(), repo, tree); ok {
 			t.Fatalf("a link flagged %s and retargeted still matched", flag)
 		}
 		if out, err := exec.Command("git", "-C", repo, "update-index", "--no"+flag[1:], "link.h").CombinedOutput(); err != nil {
@@ -227,5 +227,84 @@ func requireGitSymlinks(t *testing.T, repo string) {
 	out, err := exec.Command("git", "-C", repo, "config", "--bool", "--default", "true", "core.symlinks").Output()
 	if err != nil || strings.TrimSpace(string(out)) != "true" {
 		t.Skip("core.symlinks is false")
+	}
+}
+
+func TestCheckoutChildListingWarnings(t *testing.T) {
+	// The child normally has no file cap. Exercise the listing merge
+	// directly so a file diagnostic and a snapshot warning both survive.
+	parent := ProviderWarning{Code: "W_FILE_LIMIT", Detail: "parent"}
+	file := ProviderWarning{Code: "W_REPO_IGNORED_SOURCE", FilePath: "src/lib.ts", Severity: "warning"}
+	limit := ProviderWarning{Code: "W_FILE_LIMIT", Detail: "child"}
+	combined := openedSource{warnings: []ProviderWarning{parent}}
+	child := openedSource{warnings: []ProviderWarning{file, limit}}
+	if !combined.addCheckoutListing("parts/one", child, combined.ignores) {
+		t.Fatal("visible checkout lost its provenance")
+	}
+	if child.warnings[0] != file {
+		t.Fatal("merge changed the original child diagnostic")
+	}
+	file.FilePath = "parts/one/src/lib.ts"
+	if len(combined.warnings) != 3 || combined.warnings[0] != parent || combined.warnings[1] != file || combined.warnings[2] != limit {
+		t.Fatalf("merged warnings: %+v", combined.warnings)
+	}
+}
+
+func TestCheckoutListingKeepsAncestorPolicy(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "parts/.graphignore", "one/hidden.ts\none/dependency/\n")
+	writeFile(t, root, "parts/.gitignore", "one/ignored.ts\n")
+	writeFile(t, root, "other/.graphignore", "one/visible.ts\n")
+	stack := newNestedIgnoreStack(root, ignoreMatcher{})
+	defer stack.close()
+	if err := stack.enter("parts"); err != nil {
+		t.Fatal(err)
+	}
+	policy := stack.checkoutPolicy("parts/one")
+	remaining := stack.budget.remaining
+	// The listing is joined after the walk has moved on to other scopes.
+	if err := stack.enter("other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := stack.enter(""); err != nil {
+		t.Fatal(err)
+	}
+	if stack.budget.remaining != remaining {
+		t.Fatal("departed scope released rules still used by a selected checkout")
+	}
+
+	child := openedSource{
+		paths:      []string{"visible.ts", "hidden.ts", "ignored.ts"},
+		emptyFiles: map[string]bool{"visible.ts": true, "hidden.ts": true},
+		warnings:   []ProviderWarning{{FilePath: "visible.ts"}, {FilePath: "hidden.ts"}},
+		skipped:    []SkippedPath{{Path: "dependency", Reason: SkipSubmodule}, {Path: "link.ts", Reason: SkipSymlink}},
+		aliases:    map[string]string{"link.ts": "visible.ts", "hidden.ts": "visible.ts", "other.ts": "hidden.ts"},
+	}
+	combined := openedSource{emptyFiles: map[string]bool{}}
+	if !combined.addCheckoutListing("parts/one", child, policy) {
+		t.Fatal("visible file lost its checkout")
+	}
+	const visible = "parts/one/visible.ts"
+	const link = "parts/one/link.ts"
+	if len(combined.paths) != 1 || combined.paths[0] != visible || len(combined.emptyFiles) != 1 || !combined.emptyFiles[visible] {
+		t.Fatalf("paths %v, empty files %v", combined.paths, combined.emptyFiles)
+	}
+	if len(combined.warnings) != 1 || combined.warnings[0].FilePath != visible ||
+		len(combined.skipped) != 1 || combined.skipped[0].Path != link ||
+		len(combined.aliases) != 1 || combined.aliases[link] != visible {
+		t.Fatalf("warnings %v, skipped %v, aliases %v", combined.warnings, combined.skipped, combined.aliases)
+	}
+}
+
+func TestStagedGitlinkDeclinesWorktreeReuse(t *testing.T) {
+	repo := cacheTestRepo(t)
+	commit, _, err := resolveCommittedHEAD(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No regular file changes. Reusing HEAD would lose the staged skip.
+	git(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+commit+",dep")
+	if compareWorktree(t.Context(), repo, ProviderSnapshotOptions{Profile: ProfileFull, Worktree: true}) != nil {
+		t.Fatal("reused a committed snapshot without the staged gitlink")
 	}
 }

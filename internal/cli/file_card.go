@@ -70,7 +70,7 @@ func parseFileCardFlags(args []string) (fileCardFlags, error) {
 			flags.Paths = append(flags.Paths, args[index+1:]...)
 			break
 		}
-		next, ok, err := flags.parseShared(args, index)
+		next, ok, err := flags.parseShared("file", args, index)
 		if err != nil {
 			return flags, err
 		}
@@ -103,7 +103,7 @@ func runFileCard(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
+	snapshot, ctx, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
 	if err != nil {
 		return err
 	}

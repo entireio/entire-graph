@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=24 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=25 partial_failures=0 completeness=ok
 languages HCL=semantic
 file "envs/prod/main.tf" HCL
 file "modules/vpc/main.tf" HCL
@@ -8,6 +8,7 @@ external external:config:aws_vpc.inner config "aws_vpc.inner"
 external external:config:locals config "locals"
 external external:config:module.vpc config "module.vpc"
 external external:config:output.vpc_id config "output.vpc_id"
+external external:config:terraform:attribute:modules/vpc:aws_vpc.inner.id config "terraform:attribute:modules/vpc:aws_vpc.inner.id"
 external external:config:var.cidr config "var.cidr"
 external external:config:var.region config "var.region"
 symbol HCL:envs/prod/main.tf:block:variable.region 1-1 "variable \"region\"" qualified "variable.region"
@@ -40,6 +41,7 @@ RESOURCE_DEPENDS_ON HCL:envs/prod/main.tf:block:module.vpc -> HCL:modules/vpc/ma
 RESOURCE_DEPENDS_ON HCL:envs/prod/main.tf:block:resource.aws_eip.x -> HCL:envs/prod/main.tf:block:locals exact 0.85 module/symbol
 RESOURCE_DEPENDS_ON HCL:envs/prod/main.tf:block:resource.aws_eip.y -> HCL:envs/prod/main.tf:block:module.vpc exact 0.85 module/symbol
 RESOURCE_DEPENDS_ON HCL:envs/prod/main.tf:block:resource.aws_eip.y -> HCL:modules/vpc/main.tf:block:output.vpc_id exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:modules/vpc/main.tf:block:output.vpc_id -> external:config:terraform:attribute:modules/vpc:aws_vpc.inner.id pattern 0.9 external/config
 RESOURCE_DEPENDS_ON HCL:modules/vpc/main.tf:block:output.vpc_id -> HCL:modules/vpc/main.tf:block:resource.aws_vpc.inner exact 0.85 module/symbol
 RESOURCE_DEPENDS_ON HCL:modules/vpc/main.tf:block:resource.aws_vpc.inner -> HCL:modules/vpc/main.tf:block:variable.cidr exact 0.85 module/symbol
-records sha256 d99c29d52b946c42795efbc9a5f69e038cb46770ba3ba9eab90eeb284df7adb6
+records sha256 7e19c89191f66132b770aa54b5348a82163abcec53a63092f036abcefd20cac4

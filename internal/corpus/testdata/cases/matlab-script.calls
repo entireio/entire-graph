@@ -1,0 +1,4 @@
+A MATLAB script is a symbol and its local functions call each other; script code shares the caller's workspace and gives no edge, and another file calls the function file, not the script's local function
++ MATLAB:run_report.m:function:summarize -> MATLAB:run_report.m:function:trim
++ MATLAB:summarize_all.m:function:summarize_all -> MATLAB:summarize.m:function:summarize
+- MATLAB:summarize_all.m:function:summarize_all -> MATLAB:run_report.m:function:summarize
