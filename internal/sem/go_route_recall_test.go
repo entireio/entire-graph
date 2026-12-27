@@ -139,6 +139,9 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
+	"local shadowing a harmless function stored into a field":                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"method and function sharing a name stored into a field":                                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"literal capturing a stripping local stored into a field":                               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"field written from a parameter a caller fills with a stripping helper":                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"closure storing an enclosing local into a field":                                       "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"alias chain stored into a field":                                                       "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -198,6 +201,7 @@ var goRouteGoEngineWant = map[string][]string{
 // goRouteKnownRecallLosses names the cases where the Go engine keeps a route
 // the Rust engine loses: a known gap, not intended, tracked by a follow-up.
 var goRouteKnownRecallLosses = map[string]string{
+	"StripPrefix called beside an untracked field write":                         "a field written from an untracked value in a file that contains stripping code gives no route",
 	"field written from a non-stripping parameter in a file with stripping code": "a field written from an untracked value in a file that contains stripping code gives no route",
 	"field overwritten with a pass-through before use":                           "a field ever assigned a stripping helper gives no route",
 	"With closure called before the write":                                       "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
@@ -4043,6 +4047,155 @@ func pass(n http.Handler) http.Handler { return n }
 func (s *S) set(mw func(http.Handler) http.Handler) { s.strip = mw }
 func wire(s *S) { s.set(pass) }
 `,
+		},
+		{
+			name: "local shadowing a harmless function stored into a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func (s *S) init() {
+	pass := stripAPI
+	s.strip = pass
+}
+`,
+		},
+		{
+			name: "method and function sharing a name stored into a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func pass(n http.Handler) http.Handler { return n }
+type T struct{}
+func (T) pass(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func (s *S) init(t T) { s.strip = t.pass }
+`,
+		},
+		{
+			name: "unshadowed harmless function stored into a field beside stripping code",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func (s *S) init() { s.strip = pass }
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "StripPrefix only in a comment beside an untracked field write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+// StripPrefix is not used here.
+func (s *S) set(mw func(http.Handler) http.Handler) { s.strip = mw }
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "StripPrefix only in a string beside an untracked field write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+var note = "StripPrefix"
+func (s *S) set(mw func(http.Handler) http.Handler) { s.strip = mw }
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "StripPrefix called beside an untracked field write",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func other(m *http.ServeMux) http.Handler { return http.StripPrefix("/b", m) }
+func (s *S) set(mw func(http.Handler) http.Handler) { s.strip = mw }
+`,
+		},
+		{
+			name: "literal capturing a stripping local stored into a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func (s *S) init() {
+	mw := middleware.StripPrefix("/api")
+	s.strip = func(h http.Handler) http.Handler { return mw(h) }
+}
+`,
+		},
+		{
+			name: "copy of an escaped router reassigned keeps its route",
+			content: `package p
+import "github.com/gin-gonic/gin"
+func h() {}
+func keep(r **gin.Engine) {}
+func main() {
+	r := gin.New()
+	keep(&r)
+	s := r
+	s = gin.New()
+	s.GET("/x", h)
+	s.Run()
+}
+`,
+			want: []string{"/x -> h"},
 		},
 	}, nil)
 }

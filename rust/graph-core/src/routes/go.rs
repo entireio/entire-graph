@@ -2180,6 +2180,8 @@ impl<'a> Resolver<'a> {
                 // As in the Go implementation, a variable copied from a
                 // constant is not a constant: its path is not followed.
                 b.const_val = None;
+                // The escape belongs to the variable whose address was taken.
+                b.addr_escaped = false;
                 b.local = true;
                 b.fn_depth = depth;
                 b.source_binding = Some(src_id);
@@ -2360,27 +2362,77 @@ impl<'a> Resolver<'a> {
 
     /// Pre-pass over every write to a field in the file (`s.f = v` or
     /// `S{f: v}`), reading only the expression written, with no value
-    /// tracking. A write is directly stripping (a stripping literal, or a
-    /// stripping same-file function or method named), directly
-    /// non-stripping (a non-stripping literal or same-file function or
-    /// method named, a selector into an imported package, `nil`), or
-    /// unknown (anything else: a local, a parameter, a call result, …). A
+    /// tracking. A write is directly stripping (a stripping literal, or an
+    /// unshadowed top-level stripping function named), directly
+    /// non-stripping (a non-stripping literal that uses no name of its
+    /// enclosing functions, an unshadowed top-level function that does not
+    /// strip, a selector into an imported package, `nil`), or unknown
+    /// (anything else: a local, a parameter, a method, a call result, …). A
     /// field may strip when any write is directly stripping, or when any
-    /// write is unknown and the file contains stripping code (its source
-    /// names `StripPrefix`). Order and overwrites are not analysed.
+    /// write is unknown and the file contains stripping code (a
+    /// `StripPrefix` call on an imported package, read from the syntax
+    /// tree). Order and overwrites are not analysed.
     fn collect_strip_fields(&mut self, root: Node) -> bool {
-        let file_strips = self.src.contains("StripPrefix");
+        let mut file_strips = false;
         let mut funcs: HashSet<&'a str> = HashSet::new();
-        let mut writes: Vec<(&'a str, Node)> = Vec::new();
-        let mut stack = vec![root];
-        while let Some(n) = stack.pop() {
+        // Names each function or literal declares (by start offset).
+        let mut declared: HashMap<usize, HashSet<&'a str>> = HashMap::new();
+        // (field, value, enclosing functions innermost last)
+        let mut writes: Vec<(&'a str, Node, Vec<usize>)> = Vec::new();
+        let mut stack: Vec<(Node, Vec<usize>)> = vec![(root, Vec::new())];
+        while let Some((n, chain)) = stack.pop() {
             if !charge(&mut self.budget, 1) {
                 return false;
             }
+            let mut chain = chain;
             match n.ty() {
-                b"function_declaration" | b"method_declaration" => {
-                    if let Some(name) = n.field(b"name") {
-                        funcs.insert(self.text(name));
+                b"function_declaration" | b"method_declaration" | b"func_literal" => {
+                    if n.ty() == b"function_declaration" && chain.is_empty() {
+                        if let Some(name) = n.field(b"name") {
+                            funcs.insert(self.text(name));
+                        }
+                    }
+                    chain.push(n.start());
+                }
+                b"parameter_declaration" | b"variadic_parameter_declaration" => {
+                    if let Some(&f) = chain.last() {
+                        for (name, _) in param_name_nodes(n, self.src) {
+                            declared.entry(f).or_default().insert(name);
+                        }
+                    }
+                }
+                b"var_spec" => {
+                    if let Some(&f) = chain.last() {
+                        for name in spec_names(n, self.src) {
+                            declared.entry(f).or_default().insert(name);
+                        }
+                    }
+                }
+                b"short_var_declaration" | b"range_clause" => {
+                    if let Some(&f) = chain.last() {
+                        for l in n.field(b"left").map(list_items).unwrap_or_default() {
+                            let l = unparen(l);
+                            if l.ty() == b"identifier" {
+                                declared.entry(f).or_default().insert(self.text(l));
+                            }
+                        }
+                    }
+                }
+                b"call_expression" => {
+                    // Stripping code: a `StripPrefix` call on an imported
+                    // package, read from the tree (comments and strings do
+                    // not count).
+                    if let Some(fun) = n.field(b"function").map(unparen) {
+                        if fun.ty() == b"selector_expression"
+                            && fun
+                                .field(b"field")
+                                .is_some_and(|f| self.text(f) == "StripPrefix")
+                            && fun.field(b"operand").map(unparen).is_some_and(|o| {
+                                o.ty() == b"identifier" && self.imports.contains_key(self.text(o))
+                            })
+                        {
+                            file_strips = true;
+                        }
                     }
                 }
                 b"assignment_statement" => {
@@ -2391,7 +2443,7 @@ impl<'a> Resolver<'a> {
                             let l = unparen(l);
                             if l.ty() == b"selector_expression" {
                                 if let Some(f) = l.field(b"field") {
-                                    writes.push((self.text(f), r));
+                                    writes.push((self.text(f), r, chain.clone()));
                                 }
                             }
                         }
@@ -2418,15 +2470,24 @@ impl<'a> Resolver<'a> {
                             .filter(|_| val.ty() == b"literal_element")
                             .unwrap_or(val);
                         if matches!(key.ty(), b"identifier" | b"field_identifier") {
-                            writes.push((self.text(key), val));
+                            writes.push((self.text(key), val, chain.clone()));
                         }
                     }
                 }
                 _ => {}
             }
-            stack.extend(n.children());
+            for c in n.children() {
+                stack.push((c, chain.clone()));
+            }
         }
-        for (field, val) in writes {
+        // Named results are parameters of the result list: already declared.
+        let shadowed =
+            |declared: &HashMap<usize, HashSet<&'a str>>, chain: &[usize], name: &str| {
+                chain
+                    .iter()
+                    .any(|f| declared.get(f).is_some_and(|d| d.contains(name)))
+            };
+        for (field, val, chain) in writes {
             let v = unparen(val);
             // Some(true|false): directly (non-)stripping; None: unknown.
             let direct = match v.ty() {
@@ -2434,11 +2495,34 @@ impl<'a> Resolver<'a> {
                     let Some(st) = self.eval_may_strip(v) else {
                         return false;
                     };
-                    Some(st)
+                    if st {
+                        Some(true)
+                    } else {
+                        // A literal that uses a name of its enclosing
+                        // functions may call a stripping value: unknown.
+                        let mut uses_outer = false;
+                        let mut inner = vec![v];
+                        while let Some(x) = inner.pop() {
+                            if !charge(&mut self.budget, 1) {
+                                return false;
+                            }
+                            if x.ty() == b"identifier" && shadowed(&declared, &chain, self.text(x))
+                            {
+                                uses_outer = true;
+                                break;
+                            }
+                            inner.extend(x.children());
+                        }
+                        (!uses_outer).then_some(false)
+                    }
                 }
                 b"nil" => Some(false),
                 b"identifier" if self.text(v) == "nil" => Some(false),
-                b"identifier" if funcs.contains(self.text(v)) => {
+                // A top-level function, not shadowed by its writer's scopes.
+                b"identifier"
+                    if funcs.contains(self.text(v))
+                        && !shadowed(&declared, &chain, self.text(v)) =>
+                {
                     let name = self.text(v);
                     Some(
                         self.helpers
@@ -2447,22 +2531,14 @@ impl<'a> Resolver<'a> {
                             .is_some_and(|m| m.iter().any(|&b| b)),
                     )
                 }
-                b"selector_expression" => {
-                    let operand = v.field(b"operand").map(unparen);
-                    let sel = v.field(b"field").map(|f| self.text(f)).unwrap_or("");
-                    if operand.is_some_and(|o| {
-                        o.ty() == b"identifier" && self.imports.contains_key(self.text(o))
-                    }) {
-                        Some(false)
-                    } else if funcs.contains(sel) {
-                        Some(
-                            self.helpers
-                                .method_mask("", sel)
-                                .is_some_and(|m| m.first() == Some(&true)),
-                        )
-                    } else {
-                        None
-                    }
+                b"selector_expression"
+                    if v.field(b"operand").map(unparen).is_some_and(|o| {
+                        o.ty() == b"identifier"
+                            && self.imports.contains_key(self.text(o))
+                            && !shadowed(&declared, &chain, self.text(o))
+                    }) =>
+                {
+                    Some(false)
                 }
                 _ => None,
             };
@@ -3128,7 +3204,6 @@ impl<'a> Resolver<'a> {
                         self.write_state(bid, b);
                     }
                 }
-
                 continue;
             }
             let name = self.text(l);
