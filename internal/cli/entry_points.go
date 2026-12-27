@@ -116,7 +116,7 @@ func runEntryPoints(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
+	snapshot, ctx, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
 	if err != nil {
 		return err
 	}

@@ -44,7 +44,8 @@ type HeadDrift struct {
 // (a CRLF checkout of an LF blob) does not, since the lines an answer quotes
 // are the same. A path that is not a regular file in tree is neither changed
 // nor unchecked. Paths are relative to root, which may be a subdirectory of
-// the checkout, as in an answer for `--repo <subdir>`.
+// the checkout, as in an answer for `--repo <subdir>`. A selected child
+// contributes its bound commit, even when its working HEAD has moved.
 func HeadDriftPaths(ctx context.Context, root, tree string, paths []string) HeadDrift {
 	return headDriftPaths(ctx, root, tree, paths, maxHeadDriftPaths, maxHeadDriftBytes)
 }
@@ -71,9 +72,10 @@ func headDriftPaths(ctx context.Context, root, tree string, paths []string, maxP
 		drift.Unchecked = len(unique) - maxPaths
 		unique = unique[:maxPaths]
 	}
-	blobs, err := gitutil.RegularBlobsAt(ctx, root, tree, unique)
-	if err != nil {
-		return HeadDrift{Unchecked: drift.Unchecked + len(unique)}
+	blobs, unchecked := headDriftBlobs(ctx, root, tree, unique)
+	drift.Unchecked += unchecked
+	if len(blobs) == 0 {
+		return drift
 	}
 	dir, err := os.OpenRoot(root)
 	if err != nil {
@@ -98,6 +100,65 @@ func headDriftPaths(ctx context.Context, root, tree string, paths []string, maxP
 		}
 	}
 	return drift
+}
+
+// headDriftBlobs groups only the bounded answer paths by the Git tree
+// that supplied each file. Reattach parent-relative names before comparing
+// working files so every group shares one sorted order and byte budget.
+func headDriftBlobs(ctx context.Context, root, tree string, paths []string) (map[string]gitutil.RegularBlob, int) {
+	view := checkouts(ctx)
+	if view == nil {
+		blobs, err := gitutil.RegularBlobsAt(ctx, root, tree, paths)
+		if err != nil {
+			return nil, len(paths)
+		}
+		return blobs, 0
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil || view.repo != abs || view.tree != tree {
+		return nil, len(paths)
+	}
+	groups := make(map[string][]string)
+	var order []string
+	var unchecked int
+	for _, path := range paths {
+		name, rel := view.split(path)
+		if name != "" && !gitutil.IsCanonicalGitTreePath(rel) {
+			unchecked++
+			continue
+		}
+		if len(groups[name]) == 0 {
+			order = append(order, name)
+		}
+		groups[name] = append(groups[name], rel)
+	}
+	out := make(map[string]gitutil.RegularBlob, len(paths))
+	for _, name := range order {
+		dir, revision, prefix := abs, tree, ""
+		if name != "" {
+			child := view.byPath[name]
+			dir = filepath.Join(abs, filepath.FromSlash(name))
+			if child.Skipped != "" || child.Commit == "" || !gitMetadataSafeForSubprocess(dir) {
+				unchecked += len(groups[name])
+				continue
+			}
+			// A removed marker would let Git discover the parent instead.
+			if _, ok := checkoutGitDir(dir); !ok {
+				unchecked += len(groups[name])
+				continue
+			}
+			revision, prefix = child.Commit, name+"/"
+		}
+		blobs, err := gitutil.RegularBlobsAt(ctx, dir, revision, groups[name])
+		if err != nil {
+			unchecked += len(groups[name])
+			continue
+		}
+		for rel, blob := range blobs {
+			out[prefix+rel] = blob
+		}
+	}
+	return out, unchecked
 }
 
 // headFileDiffers reports whether the working-tree file at path differs from

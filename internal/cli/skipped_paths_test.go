@@ -755,6 +755,18 @@ func TestCheckoutCyclesUseSelectedCommits(t *testing.T) {
 			flags = append(flags, "--head")
 		}
 		got := cycles(flags...)
+		var drift, wantDrift []string
+		for _, w := range got.Warnings {
+			if w.Code == sem.HeadWorktreeDiffersCode {
+				drift = append(drift, w.FilePath)
+			}
+		}
+		if head {
+			wantDrift = []string{"dep/lib.ts", "parts/first/lib.ts"}
+		}
+		if !slices.Equal(drift, wantDrift) {
+			t.Errorf("cycles head=%t drift paths %v, want %v", head, drift, wantDrift)
+		}
 		if len(got.Cycles) != 1 || !reflect.DeepEqual(got.Cycles[0].Files, []string{"app.ts", "dep/lib.ts", "parts/first/lib.ts"}) || len(got.Cycles[0].Edges) != 4 {
 			t.Fatalf("lost cross-checkout cycle: %+v", got.Cycles)
 		}
@@ -898,6 +910,7 @@ func TestCheckoutLinkedWorktreeModules(t *testing.T) {
 
 func TestCheckoutCommandSelection(t *testing.T) {
 	repo := checkoutConsumers(t)
+	write(t, repo, "dep/main.go", "package main\nfunc edited() {}\n")
 	cache := t.TempDir()
 	flags := []string{"--submodules", "--nested-repo", "parts/first"}
 	for _, tc := range []struct {
@@ -912,6 +925,11 @@ func TestCheckoutCommandSelection(t *testing.T) {
 		{[]string{"edges", "--to", "sharedValue"}, []string{"dep/lib.ts", "parts/first/lib.ts", "import_resolved"}},
 	} {
 		text := runGraph(t, repo, append(tc.args, flags...)...)
+		if tc.args[0] == "entry-points" {
+			if got := headDriftJSONPaths(t, text); !slices.Equal(got, []string{"dep/main.go"}) {
+				t.Errorf("entry-point drift paths %v, want dep/main.go", got)
+			}
+		}
 		for _, want := range tc.want {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s missing %q: %s", tc.args[0], want, text)
@@ -1129,6 +1147,13 @@ func TestCheckoutNamedWorkspace(t *testing.T) {
 			ignored := runGraph(t, root, "snapshot", "--worktree", "--nested-repo", "consumer")
 			if got := header(ignored).Checkouts; !slices.Equal(got, want[:1]) {
 				t.Errorf("ignored clone disclosed: %+v", got)
+			}
+			// A policy deeper in the ignored tree can keep the walk open
+			// for individual files without making the clone root visible.
+			write(t, root, "library/sub/.graphignore", "unrelated.ts\n")
+			deeper := runGraph(t, root, "snapshot", "--worktree", "--nested-repo", "consumer")
+			if got := header(deeper).Checkouts; !slices.Equal(got, want[:1]) || strings.Contains(deeper, "library/lib.ts") {
+				t.Errorf("ignored clone disclosed under nested policy: %+v", got)
 			}
 			if _, err := os.Lstat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
 				t.Fatal("workspace acquired parent metadata")

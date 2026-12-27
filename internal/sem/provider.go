@@ -21829,7 +21829,8 @@ func visitWalkWorktreeFilesWithRawLimit(
 			// HEAD-damaged git directory it names was indexed in full. Read the
 			// directories for pointers. A deeper graph policy can reopen
 			// specific files, never a Git or caller exclusion.
-			if rel != "" && stack.Ignored(rel, true) && !stack.MayIncludeDescendant(rel) {
+			ignoredDir := rel != "" && stack.Ignored(rel, true)
+			if ignoredDir && !stack.MayIncludeDescendant(rel) {
 				nestedPolicy := gitDirs.observePrunedSubtree(rel)
 				winner, _ := stack.decidingRule(rel, true)
 				if !nestedPolicy || !winner.origin.gitInvisible || winner.origin.callerControlled || stack.ignoredByGit(rel, true) {
@@ -21852,7 +21853,7 @@ func visitWalkWorktreeFilesWithRawLimit(
 				}
 			}
 			if prune.enabled && rel != "" && dirTracked != nil && !dirTracked(rel) && gitDirs.nestedWorkingTree(rel) {
-				if prune.report != nil {
+				if prune.report != nil && !ignoredDir {
 					pruned = append(pruned, rel)
 				}
 				// Preserve outer tracked paths. Even when a nested checkout

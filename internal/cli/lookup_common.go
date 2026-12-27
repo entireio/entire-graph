@@ -94,15 +94,15 @@ func (flags graphLookupFlags) validateFormat(command string) error {
 	return nil
 }
 
-// loadGraphLookupSnapshot loads the full snapshot the whole-graph lookups
-// answer from, through the same cache as neighbors and impact. The returned
-// repo is the one the command resolved.
-func loadGraphLookupSnapshot(ctx context.Context, opts Options, flags graphLookupFlags) (sem.ProviderSnapshot, string, error) {
+// loadGraphLookupSnapshot returns the context bound to this snapshot so
+// the answer checks working files against the same selected commits.
+func loadGraphLookupSnapshot(ctx context.Context, opts Options, flags graphLookupFlags) (sem.ProviderSnapshot, context.Context, error) {
 	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
-		return sem.ProviderSnapshot{}, "", err
+		return sem.ProviderSnapshot{}, ctx, err
 	}
-	return loadRepoLookupSnapshot(ctx, opts, repo, flags)
+	snapshot, _, err := loadRepoLookupSnapshot(ctx, opts, repo, flags)
+	return snapshot, ctx, err
 }
 
 // loadRepoLookupSnapshot uses the caller's resolved repository and selection.

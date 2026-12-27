@@ -545,14 +545,19 @@ entire graph snapshot --repo . --worktree --nested-repo consumer --nested-repo l
 ```
 
 Graph reads ordinary workspace files and the named commits. The snapshot
-header lists other sibling clones the walk skips as `nested_repository`
-entries with `"skipped": "disabled"` and no commit. The parent commit and
-tree stay empty. Without a selection, the filesystem walk still reads live
-files in these directories. A plain workspace has no parent Git configuration
-or submodule pins.
+header lists unselected sibling clones as `nested_repository` entries with
+`"skipped": "disabled"` and no commit. Ignored clone roots stay out of the
+header even when a deeper directory contains its own `.graphignore`.
+The parent commit and tree stay empty. Without a selection, the filesystem
+walk still reads live files in these directories. A plain workspace has no
+parent Git configuration or submodule pins.
 
 Child reads always use those commits, including when the parent uses
-`--worktree`. The selection is one level deep. Child paths are prefixed with
+`--worktree`. For a `--head` answer, `W_HEAD_WORKTREE_DIFFERS` compares each
+child file with its selected commit. A clean submodule checked out at a
+different commit can still differ from the pin.
+
+The selection is one level deep. Child paths are prefixed with
 the checkout path, so references can resolve across the combined file list.
 The parent's ignore policy and the child's committed `.graphignore` apply.
 An explicit `--include-file` can reopen a child file beneath a directory

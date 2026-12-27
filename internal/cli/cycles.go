@@ -66,7 +66,7 @@ func runCycles(ctx context.Context, opts Options, args []string) error {
 	if flags.Profile != "full" {
 		return fmt.Errorf("cycles requires --profile full for import evidence")
 	}
-	snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, flags)
+	snapshot, ctx, err := loadGraphLookupSnapshot(ctx, opts, flags)
 	if err != nil {
 		return err
 	}
