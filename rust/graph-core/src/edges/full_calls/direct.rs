@@ -443,16 +443,12 @@ impl Calls<'_> {
         // C# `using static`) name their target and are not judged here, nor
         // are the names of the flow pass (`allow_methods`), which spell
         // qualified calls bare. The same-file and global lookups below are.
-        let reach = std::cell::OnceCell::new();
         let reaches = |s: &Symbol| {
             !judge
                 || allow_methods
                 || !bare_methods(lang)
-                || s.kind != "method"
                 || local_name.is_some_and(|l| self.bindings.contains_key(l))
-                || reach
-                    .get_or_init(|| self.reach(from, name))
-                    .reaches(s, self.type_imports.type_path(&s.container_id))
+                || self.bare_reaches(from, name, s)
         };
         let build =
             |to: &Symbol, confidence: f64, reason: &str, scope: &str, resolution: &str| Relation {

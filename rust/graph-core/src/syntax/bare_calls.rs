@@ -23,6 +23,10 @@ pub(crate) struct Facts {
     /// The members a Java file imports statically, None for `X.*`; filled
     /// by the caller from the file's header.
     pub(crate) static_imports: Vec<Option<String>>,
+    /// Whether a Scala import ends in a wildcard (`._`, `.*`), and the
+    /// names Scala imports end in or select.
+    pub(crate) scala_wildcard: bool,
+    pub(crate) scala_names: std::collections::HashSet<String>,
 }
 
 /// The facts of a Rust, Elixir, Scala, Java or Kotlin source; None for
@@ -37,8 +41,35 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
             .map(|b| b.scope.0..b.scope.1)
             .collect();
         lambdas.dedup();
+        // Anonymous objects (`object : Base() { ... }`) and their supertype,
+        // read from the same masked source, which keeps byte offsets.
+        let masked = mask::kotlin(src, path.ends_with(".kts"));
+        let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
+        let mut anonymous = vec![];
+        if let Some(tree) = parser.parse(&masked) {
+            let mut stack = vec![(unsafe { ts_tree_root_node(tree.0) }, 0usize)];
+            while let Some((n, depth)) = stack.pop() {
+                if depth > 512 {
+                    continue;
+                }
+                let kids = n.all_children();
+                if n.ty() == b"object_literal" {
+                    let body = kids.iter().find(|k| k.ty() == b"class_body");
+                    let ty = kids
+                        .iter()
+                        .find(|k| k.ty() == b"delegation_specifier")
+                        .and_then(|d| first_type(*d));
+                    if let (Some(body), Some(ty)) = (body, ty) {
+                        let name = String::from_utf8_lossy(&masked[ty.start()..ty.end()]);
+                        anonymous.push((body.start()..body.end(), name.into_owned()));
+                    }
+                }
+                stack.extend(kids.into_iter().map(|k| (k, depth + 1)));
+            }
+        }
         return Some(Facts {
             lambdas,
+            anonymous,
             ..Default::default()
         });
     }
@@ -92,7 +123,35 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
                     }
                 }
             }
-            ("Scala", b"import_declaration") => facts.imports.push(n.start()),
+            ("Scala", b"import_declaration") => {
+                facts.imports.push(n.start());
+                let mut inner = vec![(n, 0usize)];
+                while let Some((m, d)) = inner.pop() {
+                    let parts = m.all_children();
+                    match m.ty() {
+                        b"wildcard" | b"namespace_wildcard" => facts.scala_wildcard = true,
+                        b"identifier" | b"type_identifier" => {
+                            let text = &src[m.start()..m.end()];
+                            if text == b"_" || text == b"*" {
+                                facts.scala_wildcard = true;
+                            } else {
+                                facts
+                                    .scala_names
+                                    .insert(String::from_utf8_lossy(text).into());
+                            }
+                        }
+                        _ if parts.is_empty()
+                            && matches!(&src[m.start()..m.end()], b"_" | b"*") =>
+                        {
+                            facts.scala_wildcard = true
+                        }
+                        _ => {}
+                    }
+                    if d < 32 {
+                        inner.extend(parts.into_iter().map(|k| (k, d + 1)));
+                    }
+                }
+            }
             ("Java", b"object_creation_expression") => {
                 if let (Some(ty), Some(body)) = (
                     kids.iter().find(|k| {
@@ -120,5 +179,24 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
         }
         stack.extend(kids.into_iter().map(|k| (k, depth + 1)));
     }
+    facts.unqualified.sort_by_key(|&(_, at)| at);
+    facts.qualified.sort_by_key(|&(_, at)| at);
     Some(facts)
+}
+
+// The first type name a Kotlin delegation specifier names: `Base` of
+// `Base()` or `p.Base<T>`.
+fn first_type(n: Node) -> Option<Node> {
+    let mut stack = vec![(n, 0usize)];
+    while let Some((m, d)) = stack.pop() {
+        if m.ty() == b"type_identifier" {
+            return Some(m);
+        }
+        if d < 16 {
+            let mut kids = m.all_children();
+            kids.reverse();
+            stack.extend(kids.into_iter().map(|k| (k, d + 1)));
+        }
+    }
+    None
 }

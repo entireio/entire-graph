@@ -34,6 +34,8 @@ pub(crate) struct Index<'a> {
     classes: HashMap<&'a str, &'a Symbol>,
     namespaces: HashSet<&'a str>,
     file_types: HashMap<&'a str, Vec<&'a Symbol>>,
+    // `Inventory::unjudged_bare_calls`.
+    unjudged: bool,
 }
 
 // Borrow the resolved bases for this file only. The call index can
@@ -165,6 +167,7 @@ impl<'a> Index<'a> {
             classes,
             namespaces,
             file_types,
+            unjudged: inv.unjudged_bare_calls,
         }
     }
 
@@ -490,10 +493,11 @@ impl<'a> Resolver<'a> {
         // flow pass (`allow_methods`).
         let reach = std::cell::OnceCell::new();
         let reaches = |s: &Symbol| {
+            // Only a bare call is judged: a call with a path at any of its
+            // sites names its class.
             if allow_methods
-                || calls
-                    .iter()
-                    .any(|call| call.path.contains('.') && call.path == s.qualified_name)
+                || self.index.unjudged
+                || calls.iter().any(|call| call.path.contains('.'))
             {
                 return true;
             }

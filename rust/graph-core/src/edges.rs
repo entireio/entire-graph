@@ -723,6 +723,8 @@ pub(crate) fn resolve_masked_with_sites(
             supers: extra.as_ref().map(|index| &index.supers),
             by_id: Default::default(),
             bare_facts: Default::default(),
+            caller_reach: Default::default(),
+            unjudged: inv.unjudged_bare_calls,
             python_stars: Default::default(),
             js_scripts: &js_scripts,
             scope_timeout: inv.scope_timeout.as_ref(),
@@ -1332,6 +1334,16 @@ pub(crate) fn mark_recursive(r: &mut Relation, from: &Symbol) {
     );
 }
 
+/// What the bare-call reach rule knows of one caller (see `Calls::bare_reaches`).
+struct CallerReach {
+    // False where the caller's bare calls keep their eligibility by name.
+    judged: bool,
+    reach: Reach,
+    // Rust: the names the caller calls without and with a path.
+    unqualified: HashSet<String>,
+    qualified: HashSet<String>,
+}
+
 struct Calls<'a> {
     sites: Option<&'a scip::Sites<'a>>,
     line_starts: &'a [usize],
@@ -1353,6 +1365,10 @@ struct Calls<'a> {
     // the bare-call reach rule, read on first use.
     by_id: std::cell::OnceCell<(HashMap<String, usize>, Vec<usize>)>,
     bare_facts: std::cell::OnceCell<Option<crate::syntax::bare_calls::Facts>>,
+    // The reach rule's facts of the last caller asked about, by its id.
+    caller_reach: std::cell::RefCell<Option<(String, std::rc::Rc<CallerReach>)>>,
+    // Leave every bare call eligible by name (`Inventory::unjudged_bare_calls`).
+    unjudged: bool,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
     // Lexical scopes of Rust and Java files, parsed on first use.
@@ -1708,17 +1724,58 @@ impl Calls<'_> {
         names
     }
 
-    /// What a bare call of `name` in `from` can reach (see `Reach`). The
-    /// rule does not judge a name an import binds, nor a call whose bare
-    /// name another scope can rebind: in a Kotlin caller with a lambda, a
-    /// Groovy caller with a closure or a nested block, a Scala file with an
-    /// import, an Elixir module with `import` or `use`, or a Rust call with a
-    /// path. Those keep the eligibility by name.
-    fn reach<'s>(&'s self, from: Option<&'s Symbol>, name: &str) -> Reach<'s> {
-        let lang = self.source.language.as_str();
-        if self.bindings.contains_key(name) || from.is_some_and(|f| !self.judges(f, name)) {
-            return Reach::unjudged();
+    /// Whether a bare call of `name` in `from` can bind to `to` (see
+    /// `Reach`). The rule does not judge a name an import binds, nor a call
+    /// whose bare name another scope can rebind or whose class is not
+    /// decided: in a Kotlin caller with a lambda, a Groovy caller with a
+    /// closure or a nested block, an anonymous class whose supertype does not
+    /// resolve, a Scala file importing the name or a wildcard, an Elixir
+    /// module with `import` or `use`, or a Rust call with a path. Those keep
+    /// the eligibility by name.
+    fn bare_reaches(&self, from: Option<&Symbol>, name: &str, to: &Symbol) -> bool {
+        if self.unjudged || to.kind != "method" || self.bindings.contains_key(name) {
+            return true;
         }
+        let caller = self.caller_reach(from);
+        if !caller.judged {
+            return true;
+        }
+        let named = match self.source.language.as_str() {
+            "Scala" => self
+                .bare_facts()
+                .is_some_and(|f| f.scala_wildcard || f.scala_names.contains(name)),
+            // A static import names its target, also one it binds no name
+            // for (a class a workspace package may declare in another file).
+            "Java" => self.bare_facts().is_some_and(|f| {
+                f.static_imports
+                    .iter()
+                    .any(|member| member.as_deref().is_none_or(|m| m == name))
+            }),
+            // Only a call without a path is judged.
+            "Rust" => !caller.unqualified.contains(name) || caller.qualified.contains(name),
+            _ => false,
+        };
+        named
+            || caller
+                .reach
+                .reaches(to, self.type_imports.type_path(&to.container_id))
+    }
+
+    /// The reach rule's facts of `from`, built once per caller.
+    fn caller_reach(&self, from: Option<&Symbol>) -> std::rc::Rc<CallerReach> {
+        let key = from.map_or("", |s| s.id.as_str());
+        if let Some((id, cached)) = self.caller_reach.borrow().as_ref() {
+            if id == key {
+                return cached.clone();
+            }
+        }
+        let built = std::rc::Rc::new(self.build_caller_reach(from));
+        *self.caller_reach.borrow_mut() = Some((key.to_owned(), built.clone()));
+        built
+    }
+
+    fn build_caller_reach(&self, from: Option<&Symbol>) -> CallerReach {
+        let lang = self.source.language.as_str();
         let symbols = &self.source.symbols;
         let (by_id, types_at) = self.by_id.get_or_init(|| {
             let by_id = symbols
@@ -1732,8 +1789,66 @@ impl Calls<'_> {
             (by_id, types)
         });
         let file_types: Vec<&Symbol> = types_at.iter().map(|&i| &symbols[i]).collect();
-        let file_types = &file_types[..];
-        let types = |name: &str| -> Vec<&'s Symbol> {
+        let mut caller = CallerReach {
+            judged: true,
+            reach: Reach::unjudged(),
+            unqualified: HashSet::new(),
+            qualified: HashSet::new(),
+        };
+        let span = from.map_or(0..self.source.content.len(), |s| {
+            s.source_start_byte..s.source_end_byte
+        });
+        let facts = self.bare_facts();
+        caller.judged = match lang {
+            // A Kotlin lambda can carry a receiver that rebinds a bare name.
+            "Kotlin" => facts.is_some_and(|f| {
+                !f.lambdas
+                    .iter()
+                    .any(|l| span.start <= l.start && l.end <= span.end)
+            }),
+            // A closure can carry a delegate. Without a Groovy tree a closure
+            // cannot be told from a nested block: either one leaves the
+            // caller as it was.
+            "Groovy" => {
+                let body = self.source.content.get(span.clone()).unwrap_or_default();
+                resolver::masked(&String::from_utf8_lossy(body))
+                    .matches('{')
+                    .count()
+                    <= 1
+            }
+            "Elixir" => facts.is_some_and(|f| {
+                // The outermost module holding the caller, or the file.
+                let outer = f
+                    .modules
+                    .iter()
+                    .filter(|m| m.start <= span.start && span.end <= m.end)
+                    .min_by_key(|m| m.start);
+                f.imports.iter().all(|&at| {
+                    outer.is_some_and(|m| !m.contains(&at))
+                        && f.modules.iter().any(|m| m.contains(&at))
+                })
+            }),
+            "Rust" | "Scala" | "Java" => facts.is_some(),
+            _ => true,
+        };
+        if lang == "Rust" {
+            if let Some(f) = facts {
+                let within = |sites: &[(String, usize)]| -> HashSet<String> {
+                    let first = sites.partition_point(|&(_, at)| at < span.start);
+                    sites[first..]
+                        .iter()
+                        .take_while(|&&(_, at)| at < span.end)
+                        .map(|(name, _)| name.clone())
+                        .collect()
+                };
+                caller.unqualified = within(&f.unqualified);
+                caller.qualified = within(&f.qualified);
+            }
+        }
+        let Some(from) = from.filter(|_| caller.judged) else {
+            return caller;
+        };
+        let types = |name: &str| -> Vec<&Symbol> {
             let short = name.rsplit('.').next().unwrap_or(name);
             self.global
                 .get(short)
@@ -1743,73 +1858,103 @@ impl Calls<'_> {
                 .filter(|s| is_type(s) && s.qualified_name == name && s.language == lang)
                 .collect()
         };
+        let named = |name: &str| self.global.get(name).into_iter().flatten().copied();
         let mut roots = vec![];
-        if let Some(from) = from {
-            // A Kotlin extension's receiver: the type its name resolves to
-            // in this file, else none.
-            if let Some(receiver) = kotlin_receiver_class(from) {
-                let named = self.global.get(receiver).into_iter().flatten().copied();
-                if let Some(Some(t)) = self.type_imports.kotlin_type(
-                    self.source,
-                    from,
-                    receiver,
-                    named.filter(|s| is_type(s)),
-                ) {
+        // A Kotlin extension's receiver: the type its name resolves to in
+        // this file, else none.
+        if let Some(receiver) = kotlin_receiver_class(from) {
+            if let Some(Some(t)) = self.type_imports.kotlin_type(
+                self.source,
+                from,
+                receiver,
+                named(receiver).filter(|s| is_type(s)),
+            ) {
+                roots.push(t.id.as_str());
+            }
+        }
+        let holds = |s: &Symbol| {
+            s.source_start_byte <= from.source_start_byte
+                && from.source_end_byte <= s.source_end_byte
+        };
+        // A Dart extension's type: the one type of that name declared in
+        // this file, which no import can shadow; else none.
+        for extension in file_types.iter().filter(|s| holds(s)) {
+            if let Some(on) = dart_on(extension) {
+                if let [t] = file_types
+                    .iter()
+                    .filter(|t| t.name == on)
+                    .collect::<Vec<_>>()[..]
+                {
                     roots.push(t.id.as_str());
                 }
             }
-            let holds = |s: &Symbol| {
-                s.source_start_byte <= from.source_start_byte
-                    && from.source_end_byte <= s.source_end_byte
-            };
-            // A Dart extension's type: the one type of that name declared in
-            // this file, which no import can shadow; else none.
-            for extension in file_types.iter().filter(|s| holds(s)) {
-                if let Some(on) = dart_on(extension) {
-                    if let [t] = file_types
-                        .iter()
-                        .filter(|t| t.name == on)
-                        .collect::<Vec<_>>()[..]
-                    {
-                        roots.push(t.id.as_str());
-                    }
+        }
+        // An anonymous class's supertype (Java `new G() { }`, Kotlin
+        // `object : G() { }`), resolved as the hierarchy resolves a type name
+        // in this file. One that does not resolve leaves the caller as it
+        // was; one imported from outside the repository adds nothing.
+        if let Some(f) = facts.filter(|_| matches!(lang, "Java" | "Kotlin")) {
+            for (body, ty) in &f.anonymous {
+                if !(body.start <= from.source_start_byte && from.source_end_byte <= body.end) {
+                    continue;
                 }
-            }
-            // A Java anonymous class's supertype, by the one type of its name
-            // in this file, else in the workspace.
-            if let Some(facts) = self.bare_facts().filter(|_| lang == "Java") {
-                for (body, ty) in &facts.anonymous {
-                    if body.start <= from.source_start_byte && from.source_end_byte <= body.end {
-                        let local: Vec<_> = file_types.iter().filter(|t| &t.name == ty).collect();
-                        let all = || {
-                            self.global
-                                .get(ty.as_str())
-                                .into_iter()
-                                .flatten()
-                                .filter(|t| is_type(t) && t.language == "Java")
-                                .collect::<Vec<_>>()
-                        };
-                        match (&local[..], &all()[..]) {
-                            ([t], _) | ([], [t]) => roots.push(t.id.as_str()),
-                            _ => {}
-                        }
+                let candidates = named(ty).filter(|s| is_type(s) && s.language == lang);
+                let resolved = if lang == "Kotlin" {
+                    match self
+                        .type_imports
+                        .kotlin_type(self.source, from, ty, candidates)
+                    {
+                        Some(Some(t)) => Some(Some(t)),
+                        Some(None) => Some(None),
+                        None => None,
+                    }
+                } else {
+                    match self.type_imports.choose(
+                        self.source,
+                        Some(from),
+                        ty,
+                        self.bindings.get(ty.as_str()),
+                        candidates,
+                    ) {
+                        type_imports::Choice::Bound(t) => Some(Some(t)),
+                        type_imports::Choice::Blocked => Some(None),
+                        type_imports::Choice::Unconstrained => None,
+                    }
+                };
+                match resolved {
+                    Some(Some(t)) => roots.push(t.id.as_str()),
+                    Some(None) => {}
+                    None => {
+                        caller.judged = false;
+                        return caller;
                     }
                 }
             }
         }
-        Reach::new(
+        // A type id in any file: the caller's own, else the workspace's by
+        // the qualified name its id ends in.
+        let find = |id: &str| -> Option<&Symbol> {
+            if let Some(&i) = by_id.get(id) {
+                return Some(&symbols[i]);
+            }
+            let qualified = id.rsplit(':').next()?.split("#sig").next()?;
+            let short = qualified.rsplit('.').next()?;
+            named(short).find(|s| s.id == id)
+        };
+        caller.reach = Reach::new(
             lang,
-            from,
-            from.map_or("", |s| s.container_id.as_str()),
+            Some(from),
+            &from.container_id,
             roots,
             self.supers,
             &Lookup {
-                find: &|id| by_id.get(id).map(|&i| &symbols[i]),
-                file_types,
+                find: &find,
+                file_types: &file_types,
                 types: &types,
                 path: &|id| self.type_imports.type_path(id),
             },
-        )
+        );
+        caller
     }
 
     /// The bare-call facts of this file's syntax tree.
@@ -1834,54 +1979,6 @@ impl Calls<'_> {
             .as_ref()
     }
 
-    /// Whether the reach rule judges a bare call of `name` in `from`.
-    fn judges(&self, from: &Symbol, name: &str) -> bool {
-        let span = from.source_start_byte..from.source_end_byte;
-        match self.source.language.as_str() {
-            // A Kotlin lambda can carry a receiver that rebinds a bare name.
-            "Kotlin" => self.bare_facts().is_some_and(|f| {
-                !f.lambdas
-                    .iter()
-                    .any(|l| span.start <= l.start && l.end <= span.end)
-            }),
-            "Groovy" => {
-                // A closure can carry a delegate. Without a Groovy tree a
-                // closure cannot be told from a nested block: either one
-                // leaves the caller as it was.
-                let body = self.source.content.get(span).unwrap_or_default();
-                resolver::masked(&String::from_utf8_lossy(body))
-                    .matches('{')
-                    .count()
-                    <= 1
-            }
-            "Scala" => self.bare_facts().is_some_and(|f| f.imports.is_empty()),
-            // A static import names its target, also one it binds no name
-            // for (a class a workspace package may declare in another file).
-            "Java" => self.bare_facts().is_none_or(|f| {
-                !f.static_imports
-                    .iter()
-                    .any(|member| member.as_deref().is_none_or(|m| m == name))
-            }),
-            "Elixir" => self.bare_facts().is_some_and(|f| {
-                // The outermost module holding the caller, or the file.
-                let outer = f
-                    .modules
-                    .iter()
-                    .filter(|m| m.start <= span.start && span.end <= m.end)
-                    .min_by_key(|m| m.start);
-                f.imports.iter().all(|&at| {
-                    outer.is_some_and(|m| !m.contains(&at))
-                        && f.modules.iter().any(|m| m.contains(&at))
-                })
-            }),
-            "Rust" => self.bare_facts().is_some_and(|f| {
-                let within = |&(ref n, at): &(String, usize)| n == name && span.contains(&at);
-                f.unqualified.iter().any(within) && !f.qualified.iter().any(within)
-            }),
-            _ => true,
-        }
-    }
-
     fn scan(
         &self,
         from: Option<&Symbol>,
@@ -1901,15 +1998,7 @@ impl Calls<'_> {
         };
         // A bare call binds to a method only of a class the caller can
         // reach. An import binding names its target and is not judged here.
-        // A bare call binds to a method only of a class the caller can
-        // reach. An import binding names its target and is not judged here.
-        let reaches = |name: &str, s: &Symbol| {
-            !methods
-                || s.kind != "method"
-                || self
-                    .reach(from, name)
-                    .reaches(s, self.type_imports.type_path(&s.container_id))
-        };
+        let reaches = |name: &str, s: &Symbol| !methods || self.bare_reaches(from, name, s);
         let python = (lang == "Python").then(|| python::mask(block));
         let template = (lang == "Rust")
             .then(|| modules::mask_codegen(block))

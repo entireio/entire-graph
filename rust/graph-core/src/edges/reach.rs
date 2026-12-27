@@ -28,6 +28,11 @@ pub(super) fn kotlin_receiver(s: &Symbol) -> Option<&str> {
     if s.language != "Kotlin" || s.kind != "function" {
         return None;
     }
+    receiver_of(s)
+}
+
+// The receiver a Kotlin signature declares before the name.
+fn receiver_of(s: &Symbol) -> Option<&str> {
     let head = s
         .signature
         .split('(')
@@ -44,11 +49,15 @@ pub(super) fn kotlin_receiver(s: &Symbol) -> Option<&str> {
     )
 }
 
-// The receiver class of a Kotlin extension function, unless the receiver
-// is one of its own type parameters (`fun <T : Bound> T.f()`), which the
-// extension pass reads with its bound.
+// The receiver class of a Kotlin extension function, a member extension
+// (`class B { fun Svc.f() }`) included, unless the receiver is one of its
+// own type parameters (`fun <T : Bound> T.f()`), which the extension pass
+// reads with its bound.
 pub(super) fn kotlin_receiver_class(s: &Symbol) -> Option<&str> {
-    let receiver = kotlin_receiver(s)?;
+    if s.language != "Kotlin" || !matches!(s.kind.as_str(), "function" | "method") {
+        return None;
+    }
+    let receiver = receiver_of(s)?;
     let parameters = s
         .signature
         .split_once("fun")
@@ -68,10 +77,6 @@ pub(super) fn kotlin_receiver_class(s: &Symbol) -> Option<&str> {
 // The languages whose bare calls `Reach` judges. Ruby's ancestry is not in
 // the hierarchy: there a method stays eligible by name.
 fn judged(language: &str) -> bool {
-    #[cfg(test)]
-    if UNJUDGED.with(|off| off.get()) {
-        return false;
-    }
     matches!(
         language,
         "Java"
@@ -85,12 +90,6 @@ fn judged(language: &str) -> bool {
             | "Rust"
             | "Elixir"
     )
-}
-
-#[cfg(test)]
-thread_local! {
-    // Set by tests that compare with the name-only output of `main`.
-    pub(crate) static UNJUDGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The type a Dart extension extends: `Dog` of `extension DogExt on Dog`.
@@ -121,21 +120,21 @@ fn owner_name(s: &Symbol) -> Option<&str> {
 /// ancestors of all of them. Ancestors come from the full profile's
 /// hierarchy; without it they are unknown, and a method only they declare
 /// is not reachable.
-pub(super) struct Reach<'s> {
+pub(super) struct Reach {
     // False where the language is not judged: every method is reachable.
     judged: bool,
     // False for a Rust call without a path, which reaches no method.
     methods: bool,
-    ids: HashSet<&'s str>,
+    ids: HashSet<String>,
     // Qualified names of parts recorded without a container (a Swift
     // extension's members), and whether a part in another file counts: a
     // Scala companion object sits in its class's file, and a Swift type
     // name declared more than once names different types.
-    names: HashMap<&'s str, bool>,
+    names: HashMap<String, bool>,
     // The namespace-qualified paths of the caller's C# classes: another
     // `partial` part has the same one.
-    paths: HashSet<&'s str>,
-    file: &'s str,
+    paths: HashSet<String>,
+    file: String,
 }
 
 /// What `Reach::new` reads about the caller's repository.
@@ -150,7 +149,7 @@ pub(super) struct Lookup<'s, 'l> {
     pub(super) path: &'l dyn Fn(&str) -> Option<&'s str>,
 }
 
-impl<'s> Reach<'s> {
+impl Reach {
     /// A reach where nothing is judged: every method stays eligible.
     pub(super) fn unjudged() -> Self {
         Reach {
@@ -159,14 +158,14 @@ impl<'s> Reach<'s> {
             ids: HashSet::new(),
             names: HashMap::new(),
             paths: HashSet::new(),
-            file: "",
+            file: String::new(),
         }
     }
 
     /// `language` is the caller's file's; `owner` is the class of `from`
     /// (its container, or for a C++ member defined out of line the class of
     /// its declaration); `roots` are types the caller resolved for it.
-    pub(super) fn new(
+    pub(super) fn new<'s>(
         language: &str,
         from: Option<&'s Symbol>,
         owner: &'s str,
@@ -179,7 +178,7 @@ impl<'s> Reach<'s> {
         let Some(from) = from.filter(|_| reach.judged) else {
             return reach;
         };
-        reach.file = &from.file_path;
+        reach.file = from.file_path.to_string();
         if language == "Rust" {
             // Only a call without a path is judged, and it reaches no method.
             reach.methods = false;
@@ -199,7 +198,7 @@ impl<'s> Reach<'s> {
         };
         // The caller's class may be declared in another file (a C++ header),
         // and so may the classes enclosing it.
-        while !at.is_empty() && reach.ids.insert(at) {
+        while !at.is_empty() && reach.ids.insert(at.to_owned()) {
             pending_roots.push(at);
             let Some(s) = (lookup.find)(at) else {
                 break;
@@ -213,7 +212,7 @@ impl<'s> Reach<'s> {
             if s.source_start_byte < s.source_end_byte
                 && s.source_start_byte <= from.source_start_byte
                 && from.source_end_byte <= s.source_end_byte
-                && reach.ids.insert(&s.id)
+                && reach.ids.insert(s.id.clone())
             {
                 pending_roots.push(&s.id);
                 chain.push(s);
@@ -222,7 +221,7 @@ impl<'s> Reach<'s> {
         for s in &chain {
             match s.language.as_str() {
                 "Scala" | "Swift" => named.push(&s.qualified_name),
-                "C#" => reach.paths.extend((lookup.path)(&s.id)),
+                "C#" => reach.paths.extend((lookup.path)(&s.id).map(str::to_owned)),
                 _ => {}
             }
         }
@@ -232,22 +231,22 @@ impl<'s> Reach<'s> {
                 if chain.iter().any(|c| c.id == s.container_id)
                     && s.signature.split_whitespace().any(|w| w == "companion")
                 {
-                    reach.ids.insert(&s.id);
+                    reach.ids.insert(s.id.clone());
                 }
             }
         }
         for name in named {
             let types = (lookup.types)(name);
             let cross = from.language == "Swift" && types.len() <= 1;
-            reach.names.insert(name, cross);
+            reach.names.insert(name.to_owned(), cross);
             for s in types {
-                if (cross || s.file_path == from.file_path) && reach.ids.insert(&s.id) {
+                if (cross || s.file_path == from.file_path) && reach.ids.insert(s.id.clone()) {
                     pending_roots.push(&s.id);
                 }
             }
         }
         for id in pending_roots.iter().copied() {
-            reach.ids.insert(id);
+            reach.ids.insert(id.to_owned());
         }
         let Some(supers) = supers else {
             return reach;
@@ -258,12 +257,12 @@ impl<'s> Reach<'s> {
                 continue;
             }
             for &base in supers.get(id).into_iter().flatten() {
-                if reach.ids.insert(base) {
+                if reach.ids.insert(base.to_owned()) {
                     pending.push((base, depth + 1));
                     // A Swift protocol extension's members carry only the
                     // protocol's name.
                     if let Some(s) = (lookup.find)(base).filter(|_| from.language == "Swift") {
-                        reach.names.insert(&s.qualified_name, true);
+                        reach.names.insert(s.qualified_name.clone(), true);
                     }
                 }
             }
@@ -582,6 +581,13 @@ mod tests {
             &[("C.go", "P.h"), ("Child.x", "Parent.local")],
         ),
         (
+            &[
+                ("Svc.kt", "class Svc {\n    fun svcCall() {}\n}\n"),
+                ("B.kt", "class B {\n    fun Svc.cfg() {\n        svcCall()\n    }\n}\n"),
+            ],
+            &[("B.cfg", "Svc.svcCall")],
+        ),
+        (
             &[(
                 "o.cpp",
                 "class Out { public:\n  void inl() {}\n  void outLine();\n};\nvoid Out::outLine() { inl(); }\n",
@@ -760,6 +766,92 @@ mod tests {
                 assert!(!has, "{files:?}: {from} calls {found:?}");
             }
         }
+    }
+
+    // Rulings beside their controls: a C++ call with a path is not judged;
+    // a Kotlin anonymous object reaches its supertype; an anonymous class's
+    // supertype resolves through the file's imports; a Scala named import of
+    // another name exempts nothing.
+    #[test]
+    fn qualified_calls_anonymous_supertypes_and_scala_imports() {
+        let has = |rows: &[crate::model::Relation], to: &str| {
+            rows.iter().any(|r| {
+                r.kind == "CALLS"
+                    && r.to_id
+                        .split("#sig:")
+                        .next()
+                        .is_some_and(|t| t.ends_with(to))
+            })
+        };
+        let cpp = rows(
+            &[(
+                "s.cpp",
+                "class S { public: static void f(); };\nvoid S::f() {}\nvoid g() { S::f(); }\n",
+            )],
+            true,
+        );
+        assert!(has(&cpp, "f"), "{:?}", callees(&cpp, "g"));
+        let kotlin = rows(
+            &[
+                ("Base.kt", "open class Base {\n    fun helper() {}\n}\n"),
+                ("C.kt", "class C {\n    fun m() {\n        object : Base() {\n            fun run() {\n                helper()\n            }\n        }\n    }\n}\n"),
+            ],
+            true,
+        );
+        assert!(has(&kotlin, "Base.helper"));
+        let other = (
+            "other/Handler.java",
+            "package other;\npublic class Handler { public void post() {} }\n",
+        );
+        let imported = rows(
+            &[
+                ("a/A.java", "package a;\nimport android.os.Handler;\nclass A {\n  void m() {\n    new Handler() { void x() { post(); } };\n  }\n}\n"),
+                other,
+            ],
+            true,
+        );
+        assert!(!has(&imported, "Handler.post"), "{imported:?}");
+        let local = rows(
+            &[
+                ("other/A.java", "package other;\nclass A {\n  void m() {\n    new Handler() { void x() { post(); } };\n  }\n}\n"),
+                other,
+            ],
+            true,
+        );
+        assert!(has(&local, "Handler.post"));
+        let scala = |import: &str| {
+            rows(
+                &[
+                    ("U.scala", &*format!("{import}\nclass Service {{\n  def fetch(): Unit = {{}}\n}}\nclass Caller {{\n  def own(): Unit = {{}}\n  def go(): Unit = {{\n    fetch()\n    own()\n  }}\n}}\n")),
+                ],
+                true,
+            )
+        };
+        assert!(!has(&scala("import scala.util.Try"), "Service.fetch"));
+        assert!(has(&scala("import util._"), "Service.fetch"));
+    }
+
+    // One file of 20,000 methods, each with one bare call: the reach set is
+    // built once per caller, so this stays linear.
+    #[test]
+    fn many_callers_stay_linear() {
+        let mut src = String::from("class C {\n");
+        for i in 0..20_000 {
+            src.push_str(&format!("  void m{i}() {{ m{}(); }}\n", (i + 1) % 20_000));
+        }
+        src.push_str("}\n");
+        let started = std::time::Instant::now();
+        let rows = rows(&[("C.java", &src)], true);
+        let calls = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.resolution == "exact" && r.confidence == 0.92)
+            .count();
+        assert_eq!(calls, 20_000);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     // An unreachable namesake still makes a name ambiguous: no confidence
