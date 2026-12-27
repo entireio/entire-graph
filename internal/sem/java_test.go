@@ -196,3 +196,15 @@ func TestJavaConstructorChainCalls(t *testing.T) {
 		t.Fatal("unexpected tab")
 	}
 }
+
+// Worker count must preserve scoped receivers, selected overloads,
+// confidence and call-site evidence in the complete stream.
+func TestJavaReceiverWorkerOrder(t *testing.T) {
+	repo := t.TempDir()
+	copyFixtureTree(t, "testdata/java-receivers", repo)
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		})
+	}
+}
