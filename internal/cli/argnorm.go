@@ -47,14 +47,14 @@ type commandArgSpec struct {
 
 var (
 	policyFlags       = []string{"--ignore-file", "--include-file"}
-	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation", "--min-confidence", "--confidence-below", "--resolution", "--provenance"}
+	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--workers", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation", "--min-confidence", "--confidence-below", "--resolution", "--provenance"}
 	analyzeArgValues  = []string{"--max-seconds", "--repo", "--base", "--head", "--ignore-file", "--include-file"}
 )
 
 var commandArgSpecs = map[string]commandArgSpec{
 	"query": {
 		values: []string{
-			"--repo", "--query", "--format", "--ranking", "--profile", "--top-k", "--context-lines",
+			"--repo", "--query", "--in", "--format", "--ranking", "--profile", "--top-k", "--context-lines",
 			"--max-region-lines", "--max-snippet-lines", "--body-head-ranks", "--head-window-lines",
 			"--enclosure-context-lines", "--full-unit-top", "--verify-prefix", "--verify-prefix-status",
 			"--verify-block", "--max-regions-per-file", "--ignore-file", "--include-file", "--cache-dir",
@@ -65,12 +65,12 @@ var commandArgSpecs = map[string]commandArgSpec{
 		json:       jsonViaFormat,
 	},
 	"index": {
-		values:     []string{"--repo", "--profile", "--cache-dir", "--report", "--ignore-file", "--include-file", "--format"},
+		values:     []string{"--repo", "--profile", "--workers", "--cache-dir", "--report", "--ignore-file", "--include-file", "--format"},
 		repeatable: policyFlags,
 		json:       jsonViaFormat,
 	},
 	"health": {
-		values:     []string{"--repo", "--profile", "--cache-dir", "--format", "--ignore-file", "--include-file"},
+		values:     []string{"--repo", "--profile", "--workers", "--cache-dir", "--format", "--ignore-file", "--include-file"},
 		repeatable: policyFlags,
 		json:       jsonViaBoth,
 	},
@@ -80,7 +80,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 		json:       jsonViaFormat,
 	},
 	"neighbors": {
-		values: []string{"--repo", "--symbol", "--file", "--line", "--kind", "--format", "--profile", "--relation", "--direction", "--depth", "--limit", "--max-context-bytes", "--ignore-file", "--include-file", "--cache-dir"},
+		values: []string{"--repo", "--symbol", "--in", "--file", "--line", "--kind", "--format", "--profile", "--relation", "--direction", "--depth", "--limit", "--max-context-bytes", "--ignore-file", "--include-file", "--cache-dir"},
 		// Each --symbol is answered as its own lookup (runPerSymbol); each
 		// --relation adds to the relation list, as for path and edges.
 		repeatable: append([]string{"--symbol", "--relation"}, policyFlags...),

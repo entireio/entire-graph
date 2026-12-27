@@ -1,0 +1,3 @@
+Go finds Read on an embedded interface
++ Go:d.go:function:Use -> Go:d.go:method:Reader.Read
++ Go:d.go:function:Use -> Go:d.go:method:ReadCloser.Close

@@ -1,0 +1,4 @@
+A Kotlin callback parameter shadows the member for bare calls only
+- Kotlin:Widget.kt:method:Widget.viaParam -> Kotlin:Widget.kt:method:Widget.render
++ Kotlin:Widget.kt:method:Widget.viaMember -> Kotlin:Widget.kt:method:Widget.render
++ Kotlin:Widget.kt:method:Widget.viaThis -> Kotlin:Widget.kt:method:Widget.render

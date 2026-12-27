@@ -41,6 +41,21 @@ pub(in crate::edges) enum Source {
     Factory,
     Property,
 }
+impl Source {
+    /// The confidence and reason of a method call resolved through a
+    /// receiver whose type was found this way.
+    pub(in crate::edges) fn receiver_call(self) -> (f64, &'static str) {
+        match self {
+            Source::Parameter => (0.83, "method call resolved via typed parameter receiver"),
+            Source::Factory => (
+                0.77,
+                "method call resolved via assigned returned receiver type",
+            ),
+            Source::Property => (0.8, "method call resolved via typed property receiver"),
+            Source::Local => (0.85, "method call resolved via inferred receiver type"),
+        }
+    }
+}
 pub(in crate::edges) type Types = HashMap<String, (String, Source)>;
 
 pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
@@ -79,6 +94,10 @@ pub(in crate::edges) struct Shadow {
     pub range: std::ops::Range<usize>,
     pub ty: String,
     pub source: Source,
+    /// For a Rust let binding, how a call on it types it: of an ordinary
+    /// method, then of one a smart pointer answers itself. `None` reads the
+    /// name as if this binding were not tracked.
+    pub rust: Option<[Option<(String, Source)>; 2]>,
 }
 pub(in crate::edges) type Shadows = HashMap<String, Vec<Shadow>>;
 
@@ -92,12 +111,24 @@ pub(super) struct Variables {
 }
 impl Variables {
     pub(super) fn shadow_at(&self, name: &str, pos: usize) -> Option<(&str, Source)> {
-        self.shadows
+        self.shadow_call(name, pos, false)
+    }
+
+    /// The binding of `name` at `pos` as a call on it reads it: `own` when
+    /// the method is one a smart pointer answers itself.
+    pub(super) fn shadow_call(&self, name: &str, pos: usize, own: bool) -> Option<(&str, Source)> {
+        let s = self
+            .shadows
             .get(name)?
             .iter()
             .rev()
-            .find(|s| s.range.contains(&pos))
-            .map(|s| (s.ty.as_str(), s.source))
+            .find(|s| s.range.contains(&pos))?;
+        match &s.rust {
+            Some(answers) => answers[usize::from(own)]
+                .as_ref()
+                .map(|(ty, source)| (ty.as_str(), *source)),
+            None => Some((s.ty.as_str(), s.source)),
+        }
     }
 
     pub(super) fn infer(index: &Index<'_>, from: &Symbol, block: &str) -> Self {

@@ -1,0 +1,5 @@
+A Dart local function shadows a same-named top-level function only inside its own scope
++ Dart:lib/shadow.dart:function:outer -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a#2 exact
+- Dart:lib/shadow.dart:function:outer -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a
++ Dart:lib/shadow.dart:function:other -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a exact
+- Dart:lib/shadow.dart:function:other -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a#2

@@ -1,0 +1,6 @@
+JavaScript keeps calls inside nested functions and component callbacks separate
++ JavaScript:plain.js:function:outer -> JavaScript:plain.js:function:innerFn
+- JavaScript:plain.js:function:outer -> JavaScript:plain.js:function:doOther
+- TypeScript:panel.tsx:function:Panel -> TypeScript:panel.tsx:function:doThing
++ JavaScript:plain.js:function:innerFn -> JavaScript:plain.js:function:doOther
++ TypeScript:panel.tsx:function:handleClick -> TypeScript:panel.tsx:function:doThing

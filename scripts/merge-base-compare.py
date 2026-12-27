@@ -6,7 +6,7 @@ finds the merge base of HEAD and the base branch (origin/main by default),
 builds that commit and the working tree, replays the fixture corpus through
 both builds in every profile, and fails when a symbol or relation the merge
 base records is absent from the working tree's output and not listed in
-tools/mergebasecompare/intended-removals.txt. See tools/mergebasecompare/README.md.
+a file of tools/mergebasecompare/intended-removals/. See tools/mergebasecompare/README.md.
 
 The merge-base build is kept under the cache directory, keyed by its commit,
 and reused by later runs. Each working tree has its own Cargo dependency cache.
@@ -26,11 +26,18 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-INTENDED = "tools/mergebasecompare/intended-removals.txt"
+INTENDED = "tools/mergebasecompare/intended-removals"
+# A merge base from before the directory holds one list instead.
+INTENDED_SINGLE = "tools/mergebasecompare/intended-removals.txt"
 
 
 def git(*args, cwd=ROOT):
     return subprocess.check_output(("git",) + args, cwd=cwd, text=True).strip()
+
+
+def intended(src):
+    """The intended removals of a source tree: its directory, or its single list."""
+    return src / INTENDED if (src / INTENDED).is_dir() else src / INTENDED_SINGLE
 
 
 def default_cache():
@@ -173,7 +180,7 @@ def main():
             "--head-core", str(head / "bin" / "standalone-graph"),
             "--base-src", str(based / "src"), "--head-src", str(ROOT),
             "--base-label", base[:12], "--head-label", git("rev-parse", "--short=12", "HEAD") + dirty,
-            "--intended-base", str(based / "src" / INTENDED), "--intended-head", str(ROOT / INTENDED),
+            "--intended-base", str(intended(based / "src")), "--intended-head", str(ROOT / INTENDED),
             "--jobs", str(args.jobs),
         ]
         if args.summary:

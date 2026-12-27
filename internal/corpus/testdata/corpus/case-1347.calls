@@ -1,0 +1,2 @@
+JSX in a JavaScript file resolves the component through its local module
++ JavaScript:src/App.js:function:App -> TypeScript:src/ui.tsx:function:Button

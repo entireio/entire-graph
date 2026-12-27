@@ -1,0 +1,2 @@
+Zig cleanup on a standard-library value excludes a local deinit
+- Zig:a.zig:function:main -> Zig:a.zig:function:deinit

@@ -1,0 +1,4 @@
+TypeScript preserves the receiver and caller for each prefixed method
++ TypeScript:c.ts:method:K.a -> TypeScript:c.ts:method:K.#close
++ TypeScript:c.ts:method:K.b -> TypeScript:c.ts:method:K.$set
++ TypeScript:c.ts:method:K.c -> TypeScript:c.ts:method:K.plain

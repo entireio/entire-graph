@@ -1,0 +1,3 @@
+Ruby keeps framework constants qualified when a local Base exists
+- Ruby:app/models/other.rb:method:Other.work -> Ruby:app/services/thing.rb:method:Base.transaction
+- Ruby:app/models/other.rb:method:Other.more -> Ruby:app/services/thing.rb:method:Base.default_queue_name

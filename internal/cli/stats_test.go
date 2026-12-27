@@ -1358,14 +1358,14 @@ func TestStatsPruneKeepsAFileWhoseMtimeIsExactlyTheCutoff(t *testing.T) {
 	}
 
 	atCutoff := newStatsCollector()
-	atCutoff.run(files, files[0].modTime)
+	atCutoff.run(t.Context(), files, files[0].modTime)
 	if atCutoff.transcripts != 1 {
 		t.Fatalf("a transcript whose mtime equals the cutoff was pruned (%d parsed, want 1)",
 			atCutoff.transcripts)
 	}
 
 	justAfter := newStatsCollector()
-	justAfter.run(files, files[0].modTime.Add(time.Nanosecond))
+	justAfter.run(t.Context(), files, files[0].modTime.Add(time.Nanosecond))
 	if justAfter.transcripts != 0 {
 		t.Fatalf("a transcript one nanosecond older than the cutoff was parsed (%d, want 0)",
 			justAfter.transcripts)
@@ -1890,7 +1890,7 @@ func TestStatsSinceSkipsReplayedUsageInMixedTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	collector := newStatsCollector()
-	collector.run(files, cutoff)
+	collector.run(t.Context(), files, cutoff)
 	var r statsResponse
 	collector.finish(&r, cutoff)
 	if r.SessionTokens.Input != 10 || r.SessionTokens.Output != 0 {

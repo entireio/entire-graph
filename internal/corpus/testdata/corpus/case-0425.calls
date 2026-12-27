@@ -1,0 +1,2 @@
+An Objective-C header prototype declares a function without calling it
+- file:Animal.h -> Objective-C:Animal.m:function:helper

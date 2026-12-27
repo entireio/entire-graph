@@ -49,6 +49,30 @@ pub struct Binding<'a> {
 }
 
 impl Binding<'_> {
+    /// One unambiguous "from mod import name [as local]" or "mod.name".
+    pub(super) fn python_member<'s>(
+        &'s self,
+        local: &'s str,
+        attribute: Option<&'s str>,
+    ) -> Option<(&'s str, &'s str)> {
+        let [module] = self.raw.as_slice() else {
+            return None;
+        };
+        if self.module != attribute.is_some() {
+            return None;
+        }
+        // An unaliased dotted import binds the root package. An alias
+        // or a from-import of a submodule binds the submodule itself.
+        let module = if self.module {
+            self.python_modules.first()?
+        } else {
+            module
+        };
+        let member = attribute
+            .unwrap_or_else(|| self.python_aliases.first().map_or(local, |(_, name)| name));
+        Some((module, member))
+    }
+
     pub(super) fn external_package(&self) -> bool {
         self.resolved.is_empty()
             && self.raw.iter().all(|s| {
@@ -613,6 +637,8 @@ pub(super) fn declarations<'a>(
                     sites
                         .imports
                         .iter()
+                        .filter(|i| i.base == crate::syntax::bash_scopes::Base::Caller)
+                        .filter(|i| !modules.shell_hidden(f, i.runner.as_deref()))
                         .chain(&sites.exports)
                         .map(|i| i.spec.clone())
                         .chain(sites.parts.iter().cloned())
@@ -1209,6 +1235,29 @@ pub(super) fn emit_specs(
         r.evidence
             .push(Evidence::new(kind, &f.path, line, line, spec));
         emit(r);
+    }
+    // A shell path under the script's own directory names a file beside it
+    // or nothing: a missing file has no external name to stand for.
+    let own_dir: BTreeSet<_> = (f.module_sites.iter().flat_map(|s| &s.imports))
+        .filter(|i| i.base != crate::syntax::bash_scopes::Base::Caller)
+        .filter(|i| !modules.shell_hidden(f, i.runner.as_deref()))
+        .filter_map(|i| Some((i.spec.as_str(), modules.import_file(f, i)?)))
+        .filter(|&(_, i)| modules.id(i) != f.id)
+        .collect();
+    for (spec, i) in own_dir {
+        let line = specs.lines.get(spec).copied().unwrap_or(0);
+        emit(Relation {
+            from_id: f.id.clone(),
+            kind: "IMPORTS".into(),
+            to_id: modules.id(i).to_owned(),
+            confidence: 0.9,
+            reason: "module reference resolved to local file".into(),
+            relation_scope: "module".into(),
+            resolution: "import_resolved".into(),
+            target_kind: "file".into(),
+            evidence: vec![Evidence::new("import_statement", &f.path, line, line, spec)],
+            ..Default::default()
+        });
     }
 }
 

@@ -1,0 +1,2 @@
+A Java constructor parameter shadows a field with the same name
+- Java:Order.java:method:Order.Order -> Java:Name.java:method:Name.trim

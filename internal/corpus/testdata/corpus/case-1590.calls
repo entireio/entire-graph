@@ -1,0 +1,2 @@
+Ruby superclass dispatch survives inclusion of a separate module
++ Ruby:a.rb:method:Mixed.go -> Ruby:a.rb:method:Base.render

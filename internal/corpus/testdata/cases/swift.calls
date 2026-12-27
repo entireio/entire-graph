@@ -1,0 +1,4 @@
+Swift resolves Self and stored-property receivers to the declared type
++ Swift:Sources/Demo/Engine.swift:method:Engine.b_selfPrefix -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget
++ Swift:Sources/Demo/Engine.swift:method:Caller.e_storedProperty -> Swift:Sources/Demo/Engine.swift:method:Engine.target
++ Swift:Sources/Demo/Engine.swift:method:Caller.d_staticProperty -> Swift:Sources/Demo/Engine.swift:method:Engine.target

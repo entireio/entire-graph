@@ -1,0 +1,2 @@
+Rust resolves a qualified import through its nested module
++ Rust:src/lexical.rs:function:lex -> Rust:src/a/b.rs:function:make

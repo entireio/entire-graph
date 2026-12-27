@@ -146,6 +146,21 @@ config governing a source references it.
 `extends` from a package in `node_modules` is not followed. The Go fallback
 reads only the repository-root config.
 
+A top-level `const` whose initialiser is a single identifier, as in
+`export const run = baseRun` or `const Store = BaseStore; export { Store }`,
+is an alias of what that identifier names: a call, a `new` expression or a
+class's `extends` clause that names the alias, in the same file or through
+an import, leads to the aliased function or class. The alias is a value, so
+an interface's `extends`, an `implements` clause and a type annotation keep
+naming the type of that name. Chains of such aliases are
+followed for at most eight steps; a longer chain, a cycle or an alias the
+importing file cannot see (one its module does not export under the
+imported name, exports only as a type, one reached through a type-only
+import or re-export, or one a nested binding of the same name hides at the
+call, `new` expression or `extends` clause) leads nowhere. A `const` initialised by a
+call, a member access, a type assertion or any other expression is a value
+of its own, not an alias.
+
 Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure
@@ -167,6 +182,75 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## C# calls through nested types
+
+In the full profile, a static call through a nested type, such as
+`Foo.Inner.Ping()`, gets a `CALLS` edge to the method of that nested type,
+also for a namespace-qualified path (`App.Core.Outer.Nested.Ping()`), a
+`global::` path and a using alias of the outer or the nested type. The first
+segment is looked up as C# does: locals and parameters, then the members of
+each enclosing type and of its bases, nearest level first, then each
+namespace declaration, innermost out, with a namespace of that name in it,
+its own types, its using alias, and together the types its usings import and
+the static members and nested types its `using static` directives import.
+Each later segment must be a type nested in the one before.
+
+- `using static T` brings T's accessible static members and nested types,
+  never an instance member or an extension method.
+- A value named like the first segment hides the type: a local, parameter,
+  field, property, method, event, constant or enum member, also one inherited
+  from a base or brought in by `using static`, and the implicit `value` of a
+  `set`, `init`, `add` or `remove` accessor. So does any member declared
+  under `#if`, `#elif` or `#else`, which only some builds hold: no edge.
+- A base is the type its full written path names (`A.Base`, not every type
+  named `Base`). A library base is assumed to hide nothing; a repository base
+  the lookup cannot settle gives no edge. An interface a class or a struct
+  implements, and an explicit interface implementation, hide nothing in it.
+- A declaration the caller cannot access (a `private` member outside its
+  type, a `protected` one outside its type and the types deriving from it, a
+  nested type of an inaccessible type, a `file` type of another file) neither
+  binds, hides nor makes the lookup ambiguous.
+- Namespace declarations and `using` directives are read from the syntax
+  tree. A `using` target is rooted where its first segment is first found,
+  from its namespace outward; when the whole target is no declared namespace
+  or type there, such as a nested type inherited from a base, it is not
+  followed.
+
+No edge is given where the engine cannot be sure which declaration C# picks:
+a type and a value, or two types, at one level; a generic namesake; two
+`file` types of one path in different files; a first segment no step finds;
+the compilation unit once some file holds a `global using`, cannot be
+parsed, or holds a compilation-unit directive the engine cannot read (as under
+`#if`); a `using static` target named like a repository type but not
+resolved to one; a level holding a directive under `#if`, with a syntax
+error, with a target that is no plain path, or with an `extern alias`; a
+`using` target inside a namespace that an outer alias, import or `global
+using` may answer; a type declared in a file the engine cannot parse or
+reads two ways; and a name written verbatim (`@Foo`) in the call's path, in
+a `using` directive or namespace name of the calling file, in a `global
+using`, or in the declaration of a type, value or namespace the lookup
+considers. A file whose parse fails is reported as a partial failure.
+
+## Go composite literals
+
+In the fast and full profiles, the Rust engine links a named composite
+literal to its type with `CONSTRUCTS`. For example, `&Batch[Item]{First: Item{}}`
+constructs both `Batch` and `Item`. The enclosing function, method or type
+declaration owns the edge. A package initializer or an alias declaration
+without its own symbol uses the file as its owner.
+An alias to a named type resolves to that type in the alias's declaration scope.
+
+Repeated literals from the same owner to the same type share one edge.
+When a conversion already produces that `CONSTRUCTS` edge, it retains its
+evidence alongside the literal sites. A qualified conversion reported as
+`CALLS` keeps its separate edge. In full, `composite_literal` evidence records
+the line and spelling of the written name, up to eight items per edge.
+
+The type must resolve to one visible declaration in lexical scope, the
+package or an imported package. A type parameter hides a package type with
+the same name. An empty `[]Item{}` constructs no `Item`, and an elided
+element such as `{}` in `[]Item{{}}` has no written name to resolve.
+
 ## OCaml local bindings
 
 The Rust engine resolves unqualified calls within lexical scope. Function
@@ -180,11 +264,288 @@ when they define functions. In a nonrecursive `let`, the right-hand side
 can still call an earlier definition. For example, the call in
 `let solo x = solo x` resolves to the preceding `let solo x = x`.
 
+## OCaml qualified calls
+
+The Rust engine binds a module-qualified call such as `Square.make 1` to
+the member of the module the qualifier names, and every name of the
+qualifier counts: `Circle.make` never reaches `Square.make`, and
+`Geo.Square.make` reaches only `make` in module `Square` of `geo.ml`, never
+`Geo.Circle.make` or a top-level `make` of `geo.ml`. Nested modules are
+followed one name at a time, as in `Outer.Inner.make`.
+
+The first name is looked up in scope at the call. A local open that holds
+the call (`let open Geo in`, `Geo.( ... )`) comes first, the innermost
+first: when its module provides the name, as `Geo.(Square.make 2)` does with
+`Geo.Square`, that module is meant. Otherwise the latest item before the
+call that binds it decides: a module declared as an item of the file or of a
+module that encloses the call (a functor's body included), or an `open` or
+`include` of a module that provides that name. Such a module hides another
+file of the same name. Over a module of the file, an open that may provide
+the name, a module outside the repository included, leaves the call without
+an edge. Without a module of the file in play, and in a file with a syntax
+error, the qualifier names another file, as in `Geo.Square.make`. A module inside a
+functor argument, a first-class module, a constrained module expression or a
+signature declares nothing in scope. A call into a module of the same file
+binds at confidence 0.92 (0.8 from top-level code such as `let () = ...`),
+into another file's module at 0.90.
+
+An alias declared in the file (`module S = Square`) is followed to its
+target, in the file or in another file (`module G = Geo.Square`). A call into
+a functor application declared in the file (`module Ten = Make (Arg)`, then
+`Ten.scale`) binds to the member of the functor's body when the functor is in
+the repository, in the file or in another file; a functor outside the
+repository, such as one from a library, gives no edge. An alias or a functor
+application declared in another file's module is not followed: `Geo.S.make`
+gives no edge when `geo.ml` declares `module S = Square`.
+
+A bare call binds as the language scopes it, walking from the call outward.
+Local names (parameters, `let`, pattern variables) and local opens
+(`let open Square in`, `Square.( ... )`) come first, whichever holds the call
+nearer: `Square.(make 1)` means `Square.make`, also over a file-level
+`make`, and `let make = ... in` inside the open shadows it. Then the latest of
+the `let` bindings of the file or of a module that encloses the call and the
+`open` or `include` items before the call decides, so `open Square` after
+`let area` makes `area` mean `Square.area`, a later `open Circle` shadows
+`open Square` for `make`, and a `let make` after both shadows them. An open
+of a module of the file or of another file offers that module's own
+bindings, so `open Geo` offers the top-level `make` of `geo.ml` but not
+`Geo.Square.make`; when that module lacks the name the walk goes on outward.
+Such a call binds at confidence 0.84 with resolution `import_resolved`.
+
+Some calls get no `CALLS` edge:
+
+- calls into a functor itself, or into an application whose member the
+  functor takes from its parameter
+- calls through a module name that a local open of a module outside the
+  repository, a `let module`, a `(module M : S)` pattern, a functor
+  parameter, or an `open` or `include` inside an anonymous structure such as
+  `include struct ... end` may have rebound (a `let module`, pattern or
+  parameter hides only the name it binds); a `let module`, pattern or
+  parameter of that name also hides another file of the name. Each hides
+  the name only in the code it covers, as the language scopes it: `let
+  (module M : S) = e1 in e2` and `let module M = me in e2` in `e2`, not in
+  `e1` or `me`; a parameter in its function, method or class body; a match
+  or `try` case pattern in that case; a functor parameter in the functor's
+  body; a `let (module M : S) = ...` of the file from the end of the item on.
+  Value names (`let`, `let rec`, parameters, case patterns) are scoped the
+  same way, `let rec` in its initializer as well
+- calls inside a `struct ... end` (a `let module` or a first-class module)
+  that is itself inside a local open, when the name reaches that open: the
+  structure's own items come first and are not resolved
+- calls to a member that a later `include` in its module may replace
+- bare calls that reach an open, item or local, whose module may provide the
+  name: a module outside the repository (`List.(map f xs)`), a functor
+  parameter, a module whose own binding a later `include` may replace, or an
+  open of a module expression other than a path, such as `open Make (Arg)`
+- calls in code held by more than 64 nested local opens or 64 nested
+  modules, and calls whose qualifier passes through more than 64 module
+  paths that are each resolved inside another; the rest of the file still
+  binds. A chain of `include` items, aliases or functor applications of any
+  length declared one after the other is followed to its end.
+
+A module's members are decided in item order, the latest first: a binding
+after an `include` whose contents are unknown, such as `include Set.Make
+(String)`, is the module's own, in the file or in another file. A module
+that has no member of that name but holds a single `include` of a plain
+path is followed through it. `module Square = Square` declares nothing
+new.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including
 methods in nested classes and modules. In the full profile, a resolved
 `Invoice.new` call targets the class’s `initialize` method.
+
+## Ruby `self.class` calls
+
+In the full profile, `self.class.limit` in an instance method declared
+directly in a class body calls the class method `limit` of that class, or of
+the nearest superclass that defines it. The edge is emitted only when, for
+each class from the enclosing one up to the one that defines `limit`, in all
+its reopenings:
+
+- every superclass written is exactly one class in the repository;
+- every module it includes, extends or prepends is one repository module
+  that defines no hook, no `limit` and no `class`, keeps to the same rule for
+  calls in its body, and mixes in only such modules;
+- it defines no instance method `class`, no hook as a class method, and
+  `limit` only as `def self.limit` or in `class << self`;
+- no call on it, from its body or outside, uses metaprogramming such as
+  `define_method`, `class_eval`, `send` with a computed name, or
+  `class_attribute :limit`;
+- its body, and its `class << self`, call on the class itself, bare or on
+  `self`, as a statement or inside any expression, only the core helpers
+  `private`, `protected`, `public`, `private_constant`, `public_constant`,
+  `attr`, `attr_reader`,
+  `attr_writer`, `attr_accessor`, `alias_method`, `include`, `extend`,
+  `prepend`, `lambda`, `proc` and the conversions `Integer`, `Float`,
+  `String`, `Array`, `Hash`, `Rational` and `Complex`, and none of these is
+  a method that the class, its superclasses or a module it mixes in defines.
+  Any other call there, such as `has_many`, `validates` or a macro the
+  repository defines, leaves the call unbound; so does reading a local
+  variable by a bare name, except a parameter of the enclosing block or
+  lambda;
+- none of its instance methods makes a metaprogramming call on `self`, such
+  as `define_singleton_method(:class)`, `extend` or `class << self`, which may
+  change the instance's `class`.
+
+How receivers are read:
+
+- `self` and `self.class` are the same receivers inside any parentheses, as
+  in `(self).define_singleton_method`, `((self))` or `(self).class.limit`.
+- In the class body and its methods, a metaprogramming call on any other
+  receiver that is not a constant counts as one on `self`, since it may be
+  `self` under another name: a local variable assigned from `self`,
+  `itself`, a block parameter of `then`, or the result of `send` with a
+  computed name.
+- Where `self` is the class (the body, its blocks, `class << self` and
+  singleton methods), handing `self` to other code counts as
+  metaprogramming on the class, as `Registry.register(self)`, `ME = self`,
+  `[self].each { |k| }`, `x == self`, `self || x` and `yield self` do.
+  `self` hands nothing on as the receiver of a call, as the left operand of
+  another operator, in `class << self`, `def self.x` and `self::NAME`, or
+  as the value a method returns as its last statement.
+- In the body, a call on a value with an instance, class or global variable
+  in it, as in `[@me].first.has_many :items`, or on the constant that names
+  the class, as `C.has_many :items` in `class C`, counts as a call on the
+  class by the rule for the body. Text, symbols and numbers are values of
+  their own, so a constant list such as `%w[a b].freeze` changes nothing,
+  and code that only uses the class, such as `Client.new` in a spec, a
+  script or another class's body, leaves it bound.
+
+The repository's superclasses above the defining class, reopenings of
+`Object`, `BasicObject`, `Kernel`, `Module` and `Class`, and top-level code
+must not define `class` or a hook either, nor a method named like a core
+helper the chain calls, nor make a metaprogramming call, in a top-level
+method too. A module whose instance methods make a metaprogramming call on
+`self` counts as one that makes it on itself, since such a method runs on
+whatever extends or includes the module. A module from outside the
+repository, such as `include Comparable`, leaves the call unbound.
+
+Any Ruby file the analysis does not read in full leaves every `self.class`
+call in the repository unbound, since it may reopen or change any class: a
+file skipped as minified, too large or in an undecodable encoding, one that
+does not parse within the time budget, one with a syntax error, and one that
+is not valid UTF-8. When a file read has a `self.class` call, the run then
+reports one `E_RUBY_SELF_CLASS_UNBOUND` partial failure without a file path
+(effect scope `snapshot`), language `Ruby`, whose detail names the first such
+file and says that `self.class` call binding is off for the repository. A
+class or module whose lexical path is longer than 1,024 bytes, has more than
+64 segments, or is nested in 64 or more declarations cannot be placed, which
+leaves calls in every class of that name unbound.
+
+Stated limits, which the analysis does not see:
+
+- a superclass outside the repository above the defining class;
+- a change made through a variable that holds another class, or by
+  top-level code outside a method through a variable;
+- a change to an instance from code outside its class, such as a method of
+  another class it is passed to that calls
+  `define_singleton_method(:class)` on it;
+- a change to the class through its constant handed to other code as a
+  value, as in `Hooks.each(C) { |k| }`;
+- a method that evaluates the calling block with another `self`;
+- a subclass that redefines the class method, which is not followed.
+
+## Rust calls on a value built in the same expression
+
+In the full profile, a Rust method call whose receiver is a struct literal or
+an associated function's result, such as `Foo {}.bar()`, `Foo::new().bar()`
+or `Item::make().only_item()`, links to the method of the receiver's type.
+`Self` names the type of the enclosing `impl`, and parentheses and references
+around the receiver (`(&Baz::new()).bar()`) are seen through. A type
+written `r#Foo` is the type `Foo`; a raw method or function name such as
+`r#type` is matched as declared.
+
+A type written as a path resolves through the whole path from the scope where
+it is written: the inline modules and blocks of the file, `self::`, `super::`,
+`crate::` and the `use` declarations in scope, aliases included
+(`use m::Gear as Cog`). A type declared in a block shadows one of the same
+name outside it. A path into another file of the crate names a module as the
+Rust import resolver places files, from the crate's `Cargo.toml` (`src/a/b.rs`
+or `src/a/b/mod.rs` is the module `a::b`, a `[lib] path` moves the root, and
+`tests/`, `examples/`, `benches/` and `src/bin/` files are crates of their
+own). A path whose first segment names a package of this repository, by its
+`[package] name` with `-` read as `_` or by its `[lib] name`, resolves inside
+that crate the same way, as `use other_crate::Widget;` or
+`::other_crate::Widget::new()`. When no type of that name is declared at that
+module, as for a re-export, the call links only if the repository declares
+one Rust type of that name outside the file (inside the named crate, for a
+path into another package). A name brought in by a glob
+import from another file must be declared at that module. Beside glob imports
+of crates no package of the repository is, as in a test module with
+`use super::*;` and another crate's prelude, the one glob import of the
+repository that supplies the name names the type; two glob imports of the
+repository that may both supply it give no edge. A type from a crate
+no package of the repository is, or one that two packages are named, a
+prelude name such as `Vec`, a name no declaration or import in scope
+provides, a type parameter, a type alias or a name declared twice (as under
+`#[cfg]`) gives no edge, and so does any path for which more than one type
+remains possible.
+
+For the type of the value a call is made on, the syntax tree gives one of
+three answers, and both the chained form (`Foo::make().bar()`) and the
+let-bound form (`let x = Foo::make(); x.bar()`) act on it alike:
+
+- **Known**: a repository type. The call links to that type's method.
+- **Outside**: certainly no repository type. The call gets no edge. This is
+  the answer for a path into a crate no package of the repository is (as
+  `othercrate::Widget::new()`, though the repository declares a `Widget`),
+  a type parameter, a declared `Result` or `Option` that is not unwrapped,
+  and a function with no return type, a unit, primitive, tuple, array,
+  slice, raw pointer, function or never return type, or an `async fn`.
+- **Unknown**: anything else the tree cannot decide. The call is resolved as
+  it was before the tree read it, by the receiver's name, so it keeps or
+  lacks the edge it had then.
+
+An associated call's result has the type its declaration names, resolved
+where the function is declared, so the type may be imported there and not at
+the call. Type arguments are dropped (`Wrapper` for `-> Wrapper<Item>`). A
+reference, `Box<T>`, `Rc<T>`, `Arc<T>` and `Pin<P>` are seen through, nested
+too (`-> Arc<Self>` and `-> Pin<Box<Self>>` are `Self`), because a method call
+dereferences them. `Self::Output` is the type the enclosing `impl` declares
+for `Output`. A declared `Result<T, E>` or `Option<T>`, as the prelude's or
+under a path or alias of that name in another crate such as `io::Result<T>`,
+has the type `T` once `?`, `.unwrap()`
+or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
+`let x = Foo::open().unwrap();`). The answer is Unknown for `impl Trait`,
+`dyn Trait`, a type alias, any other generic type of another crate such as
+`Vec<Self>` or `Cow<Foo>` (it may dereference to a repository type), a
+`Result`, `Option`, `Box`, `Rc`, `Arc` or `Pin` that the scope may resolve to
+a type or alias of the repository rather than the prelude or another crate
+(a declaration, an import or a glob import of the repository that supplies
+the name, also a repository alias of the standard `Result`), an
+associated type the `impl` does not declare, a function the type does not
+declare (such as a derived `default()`), a crate that two packages of the
+repository are named, a prelude name, a name declared twice (as under
+`#[cfg]`), a name two glob imports may supply and one a glob the module
+cannot follow may supply. `extern crate a as b;` makes `b::` a path into `a`.
+A method a `Box`, `Rc`, `Arc` or `Pin` answers itself, such as `clone` on a
+function returning `Arc<Self>`, is Unknown, in the chained form and on a value
+bound with `let` alike, and is resolved as before; other methods on that
+value stay Known, whether it is bound directly (`let x = Held::shared();`) or
+through `&` or parentheses (`let x = &Held::shared();`). `Self` in a
+trait or in a function item nested in a body names nothing. A call inside a nested function
+item is attributed to that item only, not to the function around it.
+
+Inside a macro invocation, the tree reads call chains only in the arguments
+of the standard macros that evaluate them as expressions: the printing and
+formatting family (`print!`, `println!`, `eprint!`, `eprintln!`, `format!`,
+`format_args!`, `write!`, `writeln!`), the assertion family (`assert!`,
+`assert_eq!`, `assert_ne!` and their `debug_` forms), `dbg!`, `vec!`, the
+scrutinee and the guard of `matches!`, the messages of `panic!`, `todo!`,
+`unimplemented!` and `unreachable!`, and `try!`. A bare name counts unless
+the file defines or imports a macro of that name or a `macro_rules!` macro
+anywhere in the repository declares it; a path through `std`, `core` or
+`alloc` (`std::println!`) counts unless the file declares a module or import
+of that name, and `::std::` always counts. The tokens of the standard macros
+that do not evaluate them (`stringify!`, `concat!`, `env!`, `include!` and
+the like), under the same conditions, of a `macro_rules!` body and of
+attributes give no call-chain edge. The tokens of any other macro, a
+`macro_rules!` macro of the repository, a macro of another crate or a name the
+repository defines nowhere, are not known to be expressions: calls in them are
+resolved as before the tree read them. Call chains outside every macro are
+read as before.
 
 ## Overrides and interface calls
 
@@ -214,6 +575,81 @@ the same resolution and evidence rules as JSX. Use the explicit `.astro` or
 `.svelte` extension when importing a component. Astro component tags inside
 expressions also count as renders. Other template expressions, style blocks
 and browser-side script tags in Astro are outside this analysis.
+
+## Shell scripts
+
+In Bash, a command that names a script file (`./b.sh`, `bash b.sh`) is a
+`CALLS` edge from the caller to that file, and `source` or `.` of a file is an
+`IMPORTS` edge through which its functions resolve. A literal path resolves
+beside the calling script, then from the repository root.
+
+A path built from the script's own directory resolves beside the script and
+nowhere else: `"$(dirname "$0")/b.sh"`, or `"$here/b.sh"` and
+`"${SCRIPT_DIR}/b.sh"` after `here=$(dirname "$0")` or
+`SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"`. This holds for
+commands, `source` and `.`, and interpreter arguments. The edge's evidence
+shows the path as the script spells it. A path to a file that does not exist
+there gives no edge. The engine gives such an edge only when the file alone
+shows the path holds the directory, and none when it cannot tell:
+
+- No path in a file has such an edge when the file anywhere runs `eval` or,
+  in this shell, a command whose name is computed (a name with a literal `/`,
+  such as `"$here/b.sh"`, runs a file and is not computed unless an unquoted
+  expansion comes first, as in `$here/b.sh`, which may split; `exec`, `env`,
+  `nohup`, `sudo` and `xargs` run another process), assigns `CDPATH` or
+  `BASH_ARGV0` (a prefix such as `CDPATH= cd` is fine), sources a here-document
+  or a here-string, writes a variable whose name it computes (also through a computed
+  option of `printf` or `wait` followed by more words) or a destination
+  with a subscript (`printf -v 'arr[i]'`), uses a nameref or an integer variable (`declare -i`), sets
+  `trap` code that is computed or does not parse, defines an `alias` or a
+  function named `dirname`, `pwd` or `cd`, or runs `bind`, `complete`,
+  `compgen` or `mapfile -C`. `command -v`, `command -V`, `type`, `hash` and `which` only look
+  a name up. An unquoted path such as `bash $here/b.sh` gives no edge: it
+  splits on a space in the directory or on any `IFS`; so does a bare
+  `dirname $0` or `cd $(dirname "$0")`.
+- A variable holds the directory only when every mention of its name in the
+  file is an assignment of the directory or a read. Any other assignment,
+  `unset`, a name in arithmetic (`(( ))`, `$(( ))`, `let`, a subscript,
+  `${x:off:len}`, `[[ a -lt b ]]`), a name argument of a builtin that takes
+  variable names (`read`, `printf -v`, `getopts`, `mapfile`, `wait -p`,
+  `declare` and the like), and a `readonly here` or `declare -r here`
+  without a value count as writes. A bare word argument of any other
+  command is no mention: `echo here` changes nothing. A name the shell
+  assigns itself (`REPLY`, `OPTARG`, `PWD`, `BASH_*`, ...) never holds it.
+- The assignment reaches the read: earlier at the top level, or earlier in
+  the read's own function. One in a child shell (a subshell, a pipeline
+  stage, a command substitution or a background job) is a write; a `local`
+  one stays in its function, where a `local here` without a value hides the
+  directory from every other function; one in a branch of `if`, `case`,
+  `&&` or `||`, or in a loop, reaches only that branch; a prefix such as
+  `here=... cmd` sets nothing.
+- A function body may run at any point from its definition on, whether and
+  wherever it is called; literal `trap` code may run at any point from its
+  `trap` on. Code for `EXIT` alone that is computed runs after every
+  top-level path, so it changes no earlier top-level read:
+  `trap "rm -f $tmp" EXIT` keeps the edge, but a path in a function, which
+  it may call, gets none.
+- `$(dirname "$0")` is relative to the working directory where it runs. A
+  form evaluated after a `cd`, `pushd` or `popd` that may have run, in a
+  child shell or not, or later in a loop around it, gives no edge; an
+  absolute value (`$(cd "$(dirname "$0")" && pwd)`) assigned before any move
+  keeps its directory, and a relative one holds only for reads before any
+  move.
+- A path after a `source` or `.` holds the directory only when the file
+  resolves to a shell script in the repository that, with the files it
+  sources in turn, leaves alone the variable and, for a relative directory,
+  the working directory, and defines no `dirname`, `pwd` or `cd`. In a file
+  that is itself sourced, `$0` names the script that sourced it, so
+  `BASH_SOURCE` is the exact form there.
+
+`python`, `python2`, `python3`, `node`, `nodejs`, `ruby`, `bash` and `sh`
+followed by a script path as their first argument are a `CALLS` edge to that
+file when it exists in the interpreter's language (Python, JavaScript, Ruby
+or Bash). An option before the path, as in `python3 -u tool.py`, gives no
+edge. A function or alias of the command's name anywhere in the script or in
+a file it sources may run instead: `python3() { ...; }` and `python3 tool.py`
+give no edge to the file, in either order, and the same holds for `bash`,
+`sh`, `source` and `.`.
 
 ## Verilog and SystemVerilog
 
@@ -412,7 +848,69 @@ outside this parser's scope.
 
 GDScript (`.gd`) indexes script classes, functions and signals. It follows
 `extends` and literal script paths in `preload` and `load`, including
-repository-root `res://` paths. Godot scene files are outside this parser's scope.
+repository-root `res://` paths. A call on a receiver of known class binds to
+that class's method. A parameter, local, loop variable, constant or member of
+the calling class holds a class when it is declared with one (`e: Class`,
+also with `@onready` or any initializer): the annotation fixes the class for
+its whole scope, whatever is assigned. Anything else is inferred from an
+initializer, and holds only for a name written once, by its declaration: no
+other assignment, compound assignment, loop or pattern variable of that name
+anywhere in the scope where it is in effect, before or after the call, in a
+nested block or in a lambda. That covers the class of `var e = Class.new()`
+or `var e := Class.new()`, the script of `var S = preload("x.gd")` and the
+class built through it (`var e = S.new()`, which needs both `S` and `e`
+written once); a name written twice holds none of them. A built-in or unknown
+declared type gives no edge. The same rule holds for locals and members; a
+member is written once only when no method of its class writes it, bare or
+through `self`. A `const` is never written. A member of another script, such
+as a parent's, names no script through a `var`, since writes in other scripts
+are not read, while its `const` does. A constant that preloads a script names
+that script's class, also inside a function, and `Class.new().name()` binds
+as well. A receiver `e` is the innermost variable
+of that name, from its statement onward in its block, also after a `;` or in
+a one-line body; an untyped one, or an inferred one written twice, gives no
+edge rather than reaching an outer one. `self.e` is always the member; one
+that holds no class binds by its name as the bare member does, so a member
+that preloads a script names that script. A receiver in a node
+path (`$e`, `%e`, `$A/e`) or read from another value (`other.e`) binds to
+nothing by its name, while a division or remainder (`x / e.hurt()`) is no
+node path. `super.name()`
+starts at the parent script, and a method the class does not declare is
+looked up in its parents. Classes are found as inner classes of the same
+script, by `class_name` or by script path; a script without `class_name`
+cannot be named, and an untyped receiver gives no edge. A class written `A`
+or `A.B` names a class only where no parameter, local, loop, lambda or
+pattern variable, nor a member, named `A` is in effect where it is written;
+otherwise its constructor, static call or typed or inferred receiver gives no
+edge, since `A` may hold any value. Inline headers
+(`if a: if b: ...`) are read to any depth; past 64 lambdas nested on one
+line, the rest of that line gives no edge and the file reports an
+`E_PARSE_ERROR` partial failure, while its other lines keep their relations.
+A body written on the signature line is read like the same statements on the
+following lines, preloads into its variables included.
+
+The full profile records a connected signal as `LISTENS_ON` from the handler
+method to the signal declaration: `hit.connect(on_hit)`,
+`connect("hit", on_hit)`, the older `connect("hit", self, "on_hit")`, and
+`Callable(self, "on_hit")` as the handler, also in a one-line function body
+and with arguments spread over several lines. The signal is declared by the
+script or a parent, by the class of a typed receiver or member
+(`enemy.hit.connect`, `enemy.connect("hit", on_hit)`, with `self.enemy` always
+the member), or by an autoload singleton; the handler is a method of
+the connecting script or a parent. A local of the same name hides a bare
+signal or handler name but not `self.hit` or `self.on_hit`. A lambda, a bound
+or computed callable, or a signal or method name that is not a literal gives
+no edge.
+
+An autoload singleton resolves to its script: `GameState.save()` binds to
+`save` of the script that `[autoload]` in the nearest `project.godot` above the
+calling script declares as `GameState="*res://game_state.gd"`, with the path
+relative to that project file. Each project file applies to its own subtree.
+Only enabled entries (`*`) are global names. A scene entry, a missing
+script, a local, parameter or loop variable of the same name, a member the
+calling class declares or inherits from a parent script, or a class that code
+can name the same way gives no edge. Editing `project.godot` re-resolves the
+scripts. Godot scene files are outside this parser's scope.
 
 Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
 and Library settings create imports. Calls can match keywords in imported
@@ -521,6 +1019,87 @@ Any other receiver, such as `super`, an `id`, a nested message or a call, gets
 no edge, and so does a selector that several methods answer unless exactly one
 of them is in the caller's file. The legacy Go engine
 keeps its own naming.
+
+## Zig nested types and qualified calls
+
+A Zig container (`struct`, `enum`, `union`), a function body and a test body,
+also a test inside a container, are scopes. In the full profile a bare type
+name, as in `Inner.init()` or a parameter or return type `Inner`, binds to the
+declaration in the innermost scope that encloses the use and declares that
+name, then outwards to the file level. The first scope that declares the name
+decides, whatever the declaration is: a container's own `Inner` hides a
+file-level `const Inner = @import("helper.zig");`, which still decides outside
+that container. Two declarations of the name in one scope leave it unknown.
+Two structs that each declare a nested `Inner` therefore keep their
+`Inner.init` calls and type relations apart. A same-file type declared only in
+a scope that does not enclose the use is out of scope there: a type relation
+gets no edge, and a call through it is unknown, so the general rules decide
+as before. So does a call through a value, such as a parameter `x: Inner` in
+`x.init()`. A container declared in a function body or
+block is visible from its declaration to the end of that block, as a local
+constant is: `L.m()` after `const L = struct { ... };` in the same body binds
+to that `L`'s `m`, also where the file declares another `L`, and gives no edge
+when that `L` lacks `m`. Before its declaration the name is looked up further
+out. A call `T.m()` through a type that two
+sibling blocks of one function each declare binds to the `m` of the block
+that encloses the call. The declaration `fn m()` of such a container is not a
+call of a file-level `m`. Where scopes cannot tell candidates apart (the file
+declares the name once, or a signature names a type that equally deep scopes
+declare), and for a name the file does not declare, the general lookup
+decides as before.
+
+A call or a signature type through a path binds only to what the path names,
+read from the syntax tree, in every profile that resolves it:
+
+- a member of a container declared in the file: `A.Inner.init()` and a return
+  type `A.Inner` bind to the `Inner` of `A`, never to another `Inner` or to a
+  file-level `init`;
+- a member of a file `@import` brings in when the path leads there, also
+  through a `const` alias the imported file declares: `util.eql()` after
+  `const util = @import("util.zig");` binds to `util.zig`'s `eql`;
+- a path through a `const` alias of a path is that path: `mem.eql()` after
+  `const mem = std.mem;` is `std.mem.eql()`, and `@This()` is the container
+  that encloses it, or the file at file level;
+- a member a container or file brings in with `usingnamespace`: where the
+  operand names a file `@import` brings in or a container of the file, also
+  through an alias or a further `usingnamespace`, `T.m()` binds to the `m`
+  declared there.
+
+A prefix type operator or parentheses before a path in a signature apply to
+the whole path: `?A.Inner`, `!A.Inner`, `E!A.Inner`, `*const A.Inner`,
+`[*]A.Inner`, `[]const A.Inner`, `[4]A.Inner`, `(A).Inner` and any nesting of
+them name `A.Inner`, as `A.Inner` does. The names an error set such as
+`error{X}` lists are not types.
+
+The lookup gives one of three answers for a path, each with one consequence:
+
+- Known: the path names a declaration of the repository, which is bound, or
+  names none, as a member no container or file declares and no
+  `usingnamespace` there brings in: no edge.
+- Outside: the root certainly names something outside the repository: no
+  edge, never a local function or type of the same last name. That is a path
+  rooted in `@import("builtin")`, or in `@import("std")` where the files read
+  hold none in a directory named `std` (a standard library of the repository
+  itself), so `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never
+  bind to a local `eql`, `init` or `ArenaAllocator`, and a parameter of type
+  `std.mem.Allocator` never to a local `Allocator`; a file path that climbs
+  above the repository's root; and a member a container could only bring in
+  through a `usingnamespace` of such a path, as `usingnamespace std.mem;`.
+- Unknown: every other path the lookup cannot resolve; the general rules
+  decide as before. That is a path rooted in a value (a variable, parameter
+  or field, as in `list.append()` or `self.helper()`) or in a call
+  (`Gen(u8).Inner`), a member that is a variable, field or constant a
+  container or file declares (`N.cache.clear()`), a file path in the
+  repository that names no Zig file the inventory read (a generated file, a
+  skipped one, a `.zon` file, a spelling that differs only in case), a
+  committed link to a Zig file in another directory (a link beside its
+  target names the target), a package or module (`@import("mylib")`), since
+  the build step that maps it to a file of the repository may be anywhere,
+  `@import("root")`, the build's root source file, two equally near
+  declarations of the name, and a path past a walk limit, also in a file the
+  walk limit cut off.
+
+A bare call such as `eql(...)` still binds to the local `eql`.
 
 ## Source encodings
 

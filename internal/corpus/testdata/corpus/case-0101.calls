@@ -1,0 +1,2 @@
+Zsh resolves helpers from a sourced sibling script
++ Zsh:main.zsh:function:run -> Zsh:lib.zsh:function:helper
