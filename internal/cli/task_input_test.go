@@ -126,13 +126,21 @@ func TestTaskInputParity(t *testing.T) {
 		if got := run(t, unused, "explain", "--head", "--input-file", path); got != echoed || !strings.HasPrefix(got, log) {
 			t.Errorf("echoed file got %q, want %q", got, echoed)
 		}
-		write(t, inputs, "wide.log", utf16Input(t, unicode.LittleEndian, log))
-		if got := run(t, unused, "explain", "--head", "--input-file", filepath.Join(inputs, "wide.log"), "--no-echo"); got != want {
-			t.Errorf("UTF-16 file got %q, want %q", got, want)
-		}
-		stream := iotest.OneByteReader(strings.NewReader(utf16Input(t, unicode.BigEndian, log)))
-		if got := run(t, stream, "explain", "--head"); got != echoed {
-			t.Errorf("UTF-16 stdin got %q, want %q", got, echoed)
+		for _, order := range []unicode.Endianness{unicode.LittleEndian, unicode.BigEndian} {
+			wide := utf16Input(t, order, log)
+			write(t, inputs, "wide.log", wide)
+			widePath := filepath.Join(inputs, "wide.log")
+			if got := run(t, unused, "explain", "--head", "--input-file", widePath, "--no-echo"); got != want {
+				t.Errorf("UTF-16 file got %q, want %q", got, want)
+			}
+			prefix := wide
+			if order == unicode.LittleEndian {
+				prefix += "\n" // the final byte in the log is zero
+			}
+			stream := iotest.OneByteReader(strings.NewReader(wide))
+			if got := run(t, stream, "explain", "--head"); got != prefix+want {
+				t.Errorf("UTF-16 stdin got %q, want original bytes followed by %q", got, want)
+			}
 		}
 	})
 }
@@ -201,7 +209,7 @@ func TestTaskInputInterruptsEmbeddedStream(t *testing.T) {
 		defer cancel()
 		done := make(chan error, 1)
 		go func() {
-			_, err := readTaskInput(ctx, "-", in)
+			_, err := readTaskInput(ctx, "-", StdinWithReadDeadline(in, time.Time{}))
 			done <- err
 		}()
 		synctest.Wait() // the reader is blocked, with no bytes available
@@ -221,6 +229,48 @@ func TestTaskInputInterruptsEmbeddedStream(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestTaskInputRestoresCallerDeadline(t *testing.T) {
+	repo := t.TempDir()
+	for _, cmd := range []struct{ name, flag string }{{"query", "--query-file"}, {"context", "--task-file"}} {
+		for _, mode := range []string{"explicit", "borrowed"} {
+			t.Run(cmd.name+"/"+mode, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					in, writer := net.Pipe()
+					defer in.Close()
+					defer writer.Close()
+					due := time.Now().Add(time.Second)
+					if err := in.SetReadDeadline(due); err != nil {
+						t.Fatal(err)
+					}
+					opts := Options{Stdin: in, Env: EntireEnv{RepoRoot: repo}}
+					if mode == "explicit" {
+						opts.Stdin = StdinWithReadDeadline(in, due)
+					}
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					done := make(chan error, 1)
+					go func() { done <- Run(ctx, opts, []string{cmd.name, cmd.flag, "-"}) }()
+					synctest.Wait()
+					cancel()
+					timer := time.AfterFunc(2*time.Second, func() { writer.Close() })
+					defer timer.Stop()
+					if err := <-done; !errors.Is(err, context.Canceled) {
+						t.Fatalf("expected cancellation, got %v", err)
+					}
+					if mode == "explicit" && !time.Now().Before(due) {
+						t.Fatal("cancellation waited for the caller's deadline")
+					}
+					// A stale interrupt would fail early. Clearing the deadline
+					// would leave the read blocked until the writer closes.
+					if _, err := in.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) || !time.Now().Equal(due) {
+						t.Fatalf("read finished at %v with %v, want timeout at %v", time.Now(), err, due)
+					}
+				})
+			})
+		}
+	}
 }
 
 func TestTaskInputMarkedText(t *testing.T) {
@@ -250,6 +300,35 @@ func TestExplainStreamsShortUnmarkedInput(t *testing.T) {
 	}
 	if out.String() != probe.head+probe.tail {
 		t.Fatalf("echoed %q", out.String())
+	}
+}
+
+func TestExplainEchoesOriginalBytes(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct{ name, input, echo string }{
+		{"UTF8 BOM", "\xef\xbb\xbfx\n", "\xef\xbb\xbfx\n"},
+		{"UTF16 BE", "\xfe\xff\x00x\x00\n", "\xfe\xff\x00x\x00\n"},
+		{"UTF16 LE", "\xff\xfex\x00\n\x00", "\xff\xfex\x00\n\x00\n"},
+		{"BOM only", "\xef\xbb\xbf", "\xef\xbb\xbf\n"},
+		{"CRLF", "x\r\n", "x\r\n"},
+		{"unterminated", "x", "x\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write(t, dir, "build.log", tc.input)
+			for _, args := range [][]string{
+				{"explain"}, {"explain", "--input-file=-"},
+				{"explain", "--input-file", filepath.Join(dir, "build.log")},
+			} {
+				var out bytes.Buffer
+				opts := Options{Stdin: iotest.OneByteReader(strings.NewReader(tc.input)), Stdout: &out}
+				if err := Run(t.Context(), opts, args); err != nil {
+					t.Fatalf("%v: %v", args, err)
+				}
+				if out.String() != tc.echo {
+					t.Errorf("%v echoed %x, want %x", args, out.Bytes(), tc.echo)
+				}
+			}
+		})
 	}
 }
 

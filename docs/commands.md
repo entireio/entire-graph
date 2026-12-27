@@ -46,13 +46,14 @@ read the entire file or pipe as one task, including embedded newlines.
 They reject blank input and tasks over 1 MiB before or after decoding.
 An interrupt cancels a task even while its stdin pipe is still open.
 
-All three commands accept UTF-8 and UTF-16 with a byte order mark.
-Unmarked input stays unchanged. Marked input is decoded to UTF-8, including
-the output echoed by `explain`.
+All three commands accept UTF-8 and byte-order-marked UTF-16. They decode
+marked input for task ranking and diagnostic lookup.
 
-`explain` still reads stdin by default. It streams the log and echoes it
-before the declarations unless you specify `--no-echo`. The task size
-limit does not apply to logs.
+`explain` still reads stdin by default. It echoes the original bytes,
+including the byte order mark, before the declarations. As with a piped
+log, it appends a newline if the last byte is not a line feed. Use
+`--no-echo` for declarations alone. The task size limit does not apply
+to logs.
 
 ## Exit status
 

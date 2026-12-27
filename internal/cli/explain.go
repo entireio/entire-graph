@@ -261,14 +261,14 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	// unbounded input, on the exact command whose job is to survive a build that went wrong. The tee
 	// below echoes each read as it happens and the scan keeps only one line plus a bounded name set,
 	// so peak memory no longer depends on how much the build printed.
+	// Echo the original bytes, including any byte order mark. Only the
+	// diagnostic scanner needs the UTF-8 view of the log.
 	echo := &explainEchoWriter{out: opts.Stdout}
-	source, err := decodeTextInput(input)
-	if err != nil {
-		return fmt.Errorf("reading build output from %s: %w", inputName, err)
-	}
+	var raw io.Reader = input
 	if flags.Echo {
-		source = io.TeeReader(source, echo)
+		raw = io.TeeReader(raw, echo)
 	}
+	source := decodeTextInput(raw)
 	candidates, scanned, scanErr := explainCandidates(source, flags.MaxSymbols)
 	// Drain anything the scan did not reach before deciding anything. The scan now runs to end of
 	// input on its own, so on the ordinary path this copies nothing — it stays because the echo rides

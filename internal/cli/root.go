@@ -32,6 +32,9 @@ type Options struct {
 	Stderr  io.Writer
 	// Stdin supplies build output to explain by default. Query and context
 	// read it only when the caller explicitly selects "-" as the input file.
+	// OS files support cancellation directly. For a deadline-capable stream
+	// use StdinWithReadDeadline to allow interruption. A plain reader can
+	// only observe cancellation between reads.
 	Stdin io.Reader
 	// Only Execute sets this hook. Library callers of Run must never change
 	// the process-wide GC limit or join the standalone command budget.
