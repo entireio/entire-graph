@@ -130,6 +130,11 @@ constructors and TypeScript mixin classes. The Go fallback retains its
 previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
 records in the Rust stream.
 
+For file-based TypeScript routes, Rust derives a `route` from the path and
+keeps the handler's source span and ID when available. A path alone does
+not declare a `workflow`. Workflow declarations in YAML files are independent
+of route names.
+
 Both engines read the same identity revisions: one per language and one
 core revision in `internal/identity/revisions`, which `build.rs` turns into
 constants for the companion. Before they were split, global revision 23

@@ -1,0 +1,13 @@
+fixture-archive v1
+file "demo/src/app/api/internal/items/[key]/classify-ads/route.tsx" 77
+function prepare() { return 5 }
+
+export function GET() {
+  return prepare()
+}
+file "src/app/api/internal/feed-crawler/tick/route.ts" 77
+function prepare() { return 0 }
+
+export function GET() {
+  return prepare()
+}
