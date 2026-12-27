@@ -448,7 +448,8 @@ fn group_call_parts(node: Node, src: &str) -> Option<(Node, Node)> {
         return None;
     }
     let sel = fun.field(b"field")?;
-    if &src[sel.start()..sel.end()] != "Group" {
+    // chi's `Route` returns the sub-router mounted at its path, like `Group`.
+    if !matches!(&src[sel.start()..sel.end()], "Group" | "Route") {
         return None;
     }
     let recv = unparen(fun.field(b"operand")?);
@@ -1642,6 +1643,8 @@ struct Resolver<'a> {
     bindings: Vec<Binding<'a>>,
     scopes: Vec<Scope<'a>>,
     param_origins: HashMap<(&'a str, &'a str, usize), OriginId>,
+    /// Functions with router parameters referenced other than as a call.
+    param_value_use: HashSet<&'a str>,
     param_args: HashMap<(&'a str, &'a str, usize), Vec<Binding<'a>>>,
     method_param_targets: HashMap<&'a str, Vec<(&'a str, usize)>>,
     rewritten_decls: HashSet<usize>,
@@ -1935,6 +1938,9 @@ impl<'a> Resolver<'a> {
             let name = self.text(expr);
             if let Some(src_id) = self.lookup_id(name) {
                 let mut b = self.bindings[src_id].clone();
+                // As in the Go implementation, a variable copied from a
+                // constant is not a constant: its path is not followed.
+                b.const_val = None;
                 b.local = true;
                 b.fn_depth = depth;
                 b.source_binding = Some(src_id);
@@ -2098,6 +2104,46 @@ impl<'a> Resolver<'a> {
                 .push(target_oid);
         }
         ok
+    }
+
+    /// Port of the Go resolver's `paramValueUse`: a top-level function with a
+    /// router parameter whose name appears other than as the callee of a call
+    /// or its own declaration (aliased, passed, stored, returned) may be
+    /// called with any router, so its parameter routes are opaque.
+    fn collect_param_value_use(&mut self, root: Node) -> bool {
+        let funcs: HashSet<&'a str> = self
+            .param_origins
+            .keys()
+            .filter(|k| k.0.is_empty())
+            .map(|k| k.1)
+            .collect();
+        if funcs.is_empty() {
+            return true;
+        }
+        let mut stack = vec![(root, false)];
+        while let Some((n, skip)) = stack.pop() {
+            if !charge(&mut self.budget, 1) {
+                return false;
+            }
+            if n.ty() == b"identifier" {
+                let name = self.text(n);
+                if !skip && funcs.contains(name) {
+                    self.param_value_use.insert(name);
+                }
+                continue;
+            }
+            let callee = match n.ty() {
+                b"call_expression" => n.field(b"function"),
+                b"function_declaration" => n.field(b"name"),
+                _ => None,
+            };
+            for c in n.children() {
+                let is_callee =
+                    callee.is_some_and(|f| f.start() == c.start() && f.end() == c.end());
+                stack.push((c, is_callee));
+            }
+        }
+        true
     }
 
     fn build_pkg_scope(&mut self, root: Node) -> bool {
@@ -2424,8 +2470,6 @@ impl<'a> Resolver<'a> {
         for (i, l) in lhs.into_iter().enumerate() {
             let l = unparen(l);
             if l.ty() != b"identifier" {
-                // A field or element written: the variable holding it changed.
-                self.invalidate_root(l);
                 continue;
             }
             let name = self.text(l);
@@ -2528,48 +2572,20 @@ impl<'a> Resolver<'a> {
         self.write_log.push((bid, old));
     }
 
-    /// A known value survives only while every write to its variable is
-    /// visible to the walk. From the moment one can happen out of sight the
-    /// value is unknown (strings, routers, middleware and handlers alike) until
-    /// a visible assignment makes it known again. The ways out of sight:
-    /// 1. its address is taken (`&v`), anywhere: in a composite literal, a call
-    ///    argument or an assignment (`step_expr`, `unary_expression`);
-    /// 2. a field or element of it has its address taken (`&v.f`, `&v[i]`) or
-    ///    is written (`v.f = x`, `v[i]++`), including through a pointer: the
-    ///    root variable is invalidated (`invalidate_root`);
-    /// 3. a method with a pointer receiver is called on it: the walk tracks no
-    ///    state inside the values it follows (strings, routers, middleware
-    ///    functions), and router methods are read as registrations, so this
-    ///    needs no case of its own;
-    /// 4. a function literal that captured it writes it: `write_state` calls
-    ///    `mark_rewritten`, which also suppresses earlier routes of that
-    ///    variable, since the closure may run at any time;
-    /// 5. it is passed to a call as a pointer, slice or map: a pointer is case
-    ///    1; slices and maps hold no state the walk tracks.
-    /// Routes registered before that point keep their snapshot.
+    /// Makes a variable's value unknown in place, following the Go
+    /// implementation's rules for writes the walk cannot see:
+    /// - an address taken of the variable itself (`&v`): unknown from here on,
+    ///   as the Go implementation's rewrite analysis of addressed names does;
+    /// - a field or element written (`v.f = x`, `v.f++`): not an invalidation,
+    ///   as in the Go implementation, which only walks such a target;
+    /// - a pointer-receiver method call, or `v` passed as a slice or map: no
+    ///   invalidation, as in the Go implementation;
+    /// - a write from a closure that captured `v`: `write_state` invalidates
+    ///   and `mark_rewritten` suppresses the variable's earlier routes;
+    /// - `v++`/`v--`: a visible write of an unknown value.
     fn invalidate(&mut self, bid: BindingId) {
         let b = self.unknown_like(bid, false);
         self.write_state(bid, b);
-    }
-
-    /// Invalidates the variable at the root of `v`, `v.f`, `v[i]` or `v[a:b]`.
-    fn invalidate_root(&mut self, mut node: Node) {
-        loop {
-            node = unparen(node);
-            match node.ty() {
-                b"identifier" => break,
-                b"selector_expression" | b"index_expression" | b"slice_expression" => {
-                    match node.field(b"operand") {
-                        Some(op) => node = op,
-                        None => return,
-                    }
-                }
-                _ => return,
-            }
-        }
-        if let Some(bid) = self.lookup_id(self.text(node)) {
-            self.invalidate(bid);
-        }
     }
 
     /// An unknown value in place of `old`, keeping what is known about it as
@@ -2750,8 +2766,11 @@ impl<'a> Resolver<'a> {
             b"inc_dec_statement" => {
                 if let Some(op) = node.children().into_iter().find(|c| c.ty() != b"comment") {
                     let op = unparen(op);
-                    self.invalidate_root(op);
-                    if op.ty() != b"identifier" {
+                    if op.ty() == b"identifier" {
+                        if let Some(bid) = self.lookup_id(self.text(op)) {
+                            self.invalidate(bid);
+                        }
+                    } else {
                         stack.push(WalkTask::Expr(op));
                     }
                 }
@@ -2922,8 +2941,10 @@ impl<'a> Resolver<'a> {
                     if let Some(operand) = node.field(b"operand").map(unparen) {
                         if operand.ty() == b"identifier" {
                             self.mark_escaped(operand, false);
+                            if let Some(bid) = self.lookup_id(self.text(operand)) {
+                                self.invalidate(bid);
+                            }
                         }
-                        self.invalidate_root(operand);
                     }
                 }
             }
@@ -3442,7 +3463,8 @@ impl<'a> Resolver<'a> {
                 if self.origins[oid].opaque {
                     continue;
                 }
-                let mut bad = false;
+                // A function used other than as a call hides its callers.
+                let mut bad = self.param_value_use.contains(key.1);
                 let mut unplaced = false;
                 if let Some(args) = self.param_args.get(&key) {
                     for arg in args {
@@ -3681,6 +3703,7 @@ pub(super) fn go(
         chain_nodes: Vec::new(),
         pending_callbacks: Vec::new(),
         param_origins: HashMap::new(),
+        param_value_use: HashSet::new(),
         param_args: HashMap::new(),
         method_param_targets: HashMap::new(),
         rewritten_decls: HashSet::new(),
@@ -3745,6 +3768,10 @@ pub(super) fn go(
         }
     }
 
+    if !r.collect_param_value_use(root) {
+        emit_budget(reg, named);
+        return;
+    }
     // Single statement/expression walk over every top-level declaration body and var initializer.
     for fdecl in top_decls {
         match fdecl.ty() {
