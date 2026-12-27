@@ -1762,10 +1762,7 @@ fn a_class_folder_method_file_calls_on_its_object() {
     let run = "function run(obj)\nobj.audit();\nend\n";
     assert_eq!(
         edges(&[("@C/C.m", class), ("@C/run.m", run)]),
-        ["C.run CALLS C.audit"]
-            .iter()
-            .map(|s| s.replace("C.run", "run"))
-            .collect::<Vec<_>>()
+        ["run CALLS C.audit"]
     );
     // An inherited method, called the same way.
     let base = "classdef B < handle\n methods\n  function audit(obj)\n  end\n end\nend\n";

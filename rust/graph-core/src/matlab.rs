@@ -2427,8 +2427,6 @@ impl<'a> Project<'a> {
         self.lookup(unit, r)
     }
 
-    // What a name answers in MATLAB's order: a variable, a nested or local
-    // function, a private file, the caller's own object, then the path.
     // The caller's own object and its class: a method's object parameter,
     // or the first parameter of a class folder's method file and of the
     // functions nested in it.
@@ -2443,6 +2441,8 @@ impl<'a> Project<'a> {
         }
     }
 
+    // What a name answers in MATLAB's order: a variable, a nested or local
+    // function, a private file, the caller's own object, then the path.
     // A read script answers nothing: it binds no edge.
     fn lookup(&self, unit: usize, r: &Reference) -> Option<(usize, usize)> {
         let u = &self.units[unit];

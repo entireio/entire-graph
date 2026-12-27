@@ -136,18 +136,23 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
             continue;
         }
         let next_brace = || lines[k + 1..].iter().find(|l| !l.is_empty()) == Some(&"{");
-        // A line-start `%` after an unfinished line (one that does not end
-        // with `;`, `{`, `}`, `:` or `...` and is no `%` line) continues a C
-        // expression: a modulo, no evidence.
+        // A line-start `%` that continues an unfinished C line is a modulo,
+        // no evidence. Before the file reads as C only a line that begins
+        // with `return` or ends with a binary operator, `(` or `,` is
+        // unfinished; once it does, any line that does not end with `;`,
+        // `{`, `}`, `:` or `...` and is no `%` line.
         let continues_c = || {
             lines[..k]
                 .iter()
                 .rev()
                 .find(|l| !l.is_empty())
                 .is_some_and(|p| {
-                    !p.starts_with('%')
+                    let narrow = p.starts_with("return")
+                        || (!p.ends_with("...") && p.ends_with(|c| "+-*/&|^<>=%?:(,".contains(c)));
+                    let wide = !p.starts_with('%')
                         && !p.ends_with("...")
-                        && !p.ends_with(|c| ";{}:".contains(c))
+                        && !p.ends_with(|c| ";{}:".contains(c));
+                    narrow || (objc && wide)
                 })
         };
         if hit(objc_line, line) {
@@ -368,6 +373,11 @@ impl Plan {
             by_dir.entry(dir(p)).or_default().push(of(p));
         }
         let votes = ms.iter().any(|p| of(p).is_some());
+        // Each folder's majority, computed once.
+        let dir_majority: BTreeMap<&str, Option<&'static str>> = by_dir
+            .iter()
+            .map(|(d, n)| (*d, majority(n.iter().copied())))
+            .collect();
         let repo_majority = majority(ms.iter().map(|p| of(p)));
         for p in &ms {
             let verdict = match of(p) {
@@ -377,7 +387,7 @@ impl Plan {
                     tier: Tier::File,
                 },
                 // No strong evidence: the verdict of its scope.
-                None => scope(p, &folders, repo, &by_dir, repo_majority, votes),
+                None => scope(p, &folders, repo, &dir_majority, repo_majority, votes),
             };
             decided.insert(p.clone(), verdict);
         }
@@ -393,7 +403,7 @@ fn scope(
     p: &str,
     folders: &BTreeMap<String, Evidence>,
     repo: Evidence,
-    by_dir: &BTreeMap<&str, Vec<Option<bool>>>,
+    dir_majority: &BTreeMap<&str, Option<&'static str>>,
     repo_majority: Option<&'static str>,
     votes: bool,
 ) -> Verdict {
@@ -420,7 +430,7 @@ fn scope(
         folder = (!f.is_empty()).then(|| dir(f));
     }
     let own = dir(p);
-    if let Some(language) = by_dir.get(own).and_then(|n| majority(n.iter().copied())) {
+    if let Some(language) = dir_majority.get(own).copied().flatten() {
         let tier = if own.is_empty() {
             Tier::RepoContent
         } else {
@@ -566,6 +576,12 @@ mod tests {
             (b"#define N 3\n", StrongObjc),
             (b"#define N 4\nint r = (8 * 3)\n    % N;\n", StrongObjc),
             (b"% header\nx = 1\n% note\n", StrongMatlab),
+            // MATLAB statements need no `;`: a `%` after them is a comment.
+            (
+                b"clc\nclear\n% load data\nx = load('a.txt');\nplot(x)\n",
+                StrongMatlab,
+            ),
+            (b"hold on\n% note\n", StrongMatlab),
             (b"[self run];\n", None),
             // A comment opened mid-line suppresses what it holds.
             (
@@ -835,6 +851,22 @@ mod tests {
             tier: Tier::Folder,
         };
         assert_eq!(read_as(objc, FUNCTION), OBJECTIVE_C);
+    }
+
+    #[test]
+    fn majorities_are_computed_once() {
+        // 50,000 files without evidence in one folder.
+        let names: Vec<String> = (0..50_000).map(|k| format!("d/f{k}.m")).collect();
+        let named: BTreeMap<String, Option<bool>> =
+            names.iter().map(|n| (n.clone(), Option::None)).collect();
+        let start = std::time::Instant::now();
+        let v = plan(names.iter().map(String::as_str)).decide_classified(&named);
+        assert_eq!(v.len(), 50_000);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]
