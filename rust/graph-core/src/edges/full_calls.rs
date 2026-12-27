@@ -502,7 +502,12 @@ impl Calls<'_> {
         } else if lang == "PHP" {
             self.php_names(from, block, true, emit, tokens.as_mut())
         } else if lang == "Scala" {
-            self.scala_names(block, offset, tokens.as_mut())
+            self.scala_names(
+                block,
+                offset,
+                index.scala.consumed.get(self.source.path.as_str()),
+                tokens.as_mut(),
+            )
         } else {
             // These grammars have their own call syntax. Their dedicated
             // passes distinguish commands and forms from declarations.

@@ -342,17 +342,7 @@ pub(crate) struct ScalaCall {
 fn scala_callee(n: Node, children: &[Node]) -> Option<Node> {
     if n.ty() == b"infix_expression" {
         let op = n.field(b"operator").filter(|op| op.ty() == b"identifier")?;
-        // In `this save(1).toInt` the selection belongs to the right
-        // operand. Follow only its receiver or callee, never its arguments.
-        let mut right = n.field(b"right")?;
-        loop {
-            right = match right.ty() {
-                b"parenthesized_expression" | b"tuple_expression" | b"unit" => return Some(op),
-                b"field_expression" => right.field(b"value")?,
-                b"call_expression" | b"generic_function" => right.field(b"function")?,
-                _ => return None,
-            };
-        }
+        return scala::infix_arguments(n.field(b"right")?).map(|_| op);
     }
     if !matches!(n.ty(), b"instance_expression" | b"call_expression")
         || n.field(b"arguments")?.ty() != b"arguments"

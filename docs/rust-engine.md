@@ -58,15 +58,20 @@ supply calls while the file reports `E_PARSE_ERROR`. Restoring cached Scala
 call sites shares the bounded parse retry. A persistent timeout keeps the
 cached symbols and reports that direct relations may be missing.
 
-In the full profile, an explicit Scala call such as `this.go()` first
-checks the enclosing type. For `class Both extends Root with Left with Right`,
-an override in `Right` wins over one in `Left`. If both traits extend
-`Root` and only `Left` overrides `go`, the shared `Root` comes after
-`Left` in the linearization. Only parsed parent types participate.
-Comments, constructor arguments and type arguments cannot add parents.
-When a missing or ambiguous parent leaves the order uncertain, lookup
-keeps only the unambiguous single-parent chain before the first fork.
-A cycle prevents inherited lookup. A concrete local override still wins.
+The full profile checks Scala calls on `this` in linearization order.
+In `class Both extends Root with Left with Right`, an override in `Right`
+wins over one in `Left`. If both traits extend `Root` and only `Left`
+overrides `go`, the shared `Root` comes after `Left`. The same order
+applies to `this.go()`, `(this).go()`, `this go ()` and an unshadowed
+call to an inherited `go()`. Only parsed parent types participate.
+A nearer nested type takes precedence over an outer import.
+
+An override can inherit default arguments from its base signature.
+Named arguments and literal types can rule out overloads. If several
+targets remain equally applicable, the resolver emits no call. A missing
+final mixin blocks lookup through it, but an external ancestor above a
+known winner does not hide that winner. A cycle prevents inherited lookup.
+An unambiguous local override still wins.
 
 In the multilang-relations fixture, the Kotlin declaration
 `class Session(val token: String)` does not instantiate `Session`.

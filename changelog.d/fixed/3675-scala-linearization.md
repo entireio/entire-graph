@@ -1,4 +1,4 @@
-The full profile resolves Scala `this.go()` calls in trait linearization
-order. In `class Both extends Root with Left with Right`, an override
-in `Right` wins. An uncertain parent order leaves the inherited call
-unresolved. Scala revision 6 refreshes cached graphs for this change.
+The full profile resolves Scala calls on `this` in trait linearization
+order. In `class Both extends Root with Left with Right`, an override in
+`Right` wins even when it inherits a default argument. Ambiguous calls
+stay unresolved. Scala revision 7 refreshes cached calls for this change.

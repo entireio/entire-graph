@@ -1619,6 +1619,7 @@ impl Calls<'_> {
         &self,
         block: &'a str,
         offset: usize,
+        consumed: Option<&HashSet<usize>>,
         mut tokens: Option<&mut scip::Tokens>,
     ) -> std::collections::BTreeMap<&'a str, bool> {
         let mut names = std::collections::BTreeMap::new();
@@ -1632,6 +1633,9 @@ impl Calls<'_> {
             let site = &call.name;
             if site.end > offset + block.len() {
                 break;
+            }
+            if consumed.is_some_and(|sites| sites.contains(&site.start)) {
+                continue;
             }
             let start = site.start - offset;
             // The file-level block has its declarations blanked in place.
@@ -1708,7 +1712,7 @@ impl Calls<'_> {
         } else if lang == "PHP" {
             self.php_names(from, block, false, emit, None)
         } else if lang == "Scala" {
-            self.scala_names(block, offset, None)
+            self.scala_names(block, offset, None, None)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };

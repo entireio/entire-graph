@@ -610,6 +610,10 @@ impl<'a> Calls<'a> {
         offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
+        if from.language == "Scala" && !is_type(from) {
+            // Infix and bare applications do not require a dot.
+            idx.scala.emit(self, from, block, offset, emit);
+        }
         if is_type(from)
             || (!matches!(from.language.as_str(), "Ruby" | "Kotlin")
                 && !block.contains('.')
@@ -617,9 +621,6 @@ impl<'a> Calls<'a> {
                 && !(matches!(from.language.as_str(), "Rust" | "PHP") && block.contains("::")))
         {
             return;
-        }
-        if from.language == "Scala" {
-            idx.scala.emit(self, from, block, offset, emit);
         }
         let stripped = match from.language.as_str() {
             "Ruby" => ruby::mask(block),
