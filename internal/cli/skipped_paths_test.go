@@ -502,7 +502,8 @@ func TestCheckoutMissingPinAndUnknownNames(t *testing.T) {
 	}
 	for _, name := range []string{"", ".", "../dep", "parts/../dep", ".git", "dep", "dep/inside", "absent", "app.ts", filepath.ToSlash(repo)} {
 		err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()}}, []string{"snapshot", "--nested-repo", name})
-		if err == nil || !strings.Contains(err.Error(), "nested repository") {
+		// An empty name is refused before the command runs, as every empty path value is.
+		if err == nil || !strings.Contains(err.Error(), "nested repository") && !(name == "" && strings.Contains(err.Error(), "--nested-repo requires a non-empty value")) {
 			t.Errorf("nested name %q: %v", name, err)
 		}
 	}

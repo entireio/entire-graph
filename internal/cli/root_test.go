@@ -1486,13 +1486,14 @@ func TestOptionShapedRevisionCannotWriteFiles(t *testing.T) {
 		args func(target string) []string
 	}{
 		{"diff --base", func(target string) []string {
-			return []string{"diff", "--repo", repo, "--base", "--output=" + target, "--head", "HEAD"}
+			// The "=" form: written apart, the normalizer refuses --output=FILE as the value of --base.
+			return []string{"diff", "--repo", repo, "--base=--output=" + target, "--head", "HEAD"}
 		}},
 		{"diff --head", func(target string) []string {
-			return []string{"diff", "--repo", repo, "--base", "HEAD~1", "--head", "--output=" + target}
+			return []string{"diff", "--repo", repo, "--base", "HEAD~1", "--head=--output=" + target}
 		}},
 		{"analyze --base", func(target string) []string {
-			return []string{"analyze", "--repo", repo, "--base", "--output=" + target}
+			return []string{"analyze", "--repo", repo, "--base=--output=" + target}
 		}},
 		{"commit revision", func(target string) []string {
 			return []string{"commit", "--repo", repo, "--output=" + target}
