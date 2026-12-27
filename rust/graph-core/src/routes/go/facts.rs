@@ -872,13 +872,16 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
         .chain(facts.pkg_routers.keys().cloned())
         .collect();
 
+    // Collect all function router parameter signatures before scanning bodies
+    // so forward calls (e.g. `serve` calling a later-declared `register(mux)`)
+    // always see the callee's parameter bindings.
     for pf in parsed {
         if pf.malformed {
             continue;
         }
         let src = pf.src;
         for decl in pf.root.children() {
-            if !matches!(decl.ty(), b"function_declaration" | b"method_declaration") {
+            if decl.ty() != b"function_declaration" {
                 continue;
             }
             let Some((recv_ty, fname)) = fn_key(decl, src) else {
@@ -889,40 +892,71 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
             } else {
                 FnKey::method(recv_ty, fname)
             };
-            if decl.ty() == b"function_declaration" {
-                if let Some(params) = decl.field(b"parameters") {
-                    let mut slot = 0;
-                    for p in params
-                        .children()
-                        .into_iter()
-                        .filter(|n| n.ty() == b"parameter_declaration")
-                    {
-                        let (names, ty) = param_names_and_type(p, src);
-                        if let Some(t) = ty {
-                            if t.trim_start_matches('*').trim() == "http.ServeMux"
-                                || t.trim_start_matches('*').trim() == "fiber.App"
-                                || t.trim_start_matches('*').trim() == "chi.Mux"
-                            {
-                                for (i, pname) in names.iter().enumerate() {
-                                    parameters
-                                        .insert((fkey.clone(), slot + i), (*pname).to_owned());
-                                }
+            if let Some(params) = decl.field(b"parameters") {
+                let mut slot = 0;
+                for p in params
+                    .children()
+                    .into_iter()
+                    .filter(|n| n.ty() == b"parameter_declaration")
+                {
+                    let (names, ty) = param_names_and_type(p, src);
+                    if let Some(t) = ty {
+                        if t.trim_start_matches('*').trim() == "http.ServeMux"
+                            || t.trim_start_matches('*').trim() == "fiber.App"
+                            || t.trim_start_matches('*').trim() == "chi.Mux"
+                        {
+                            for (i, pname) in names.iter().enumerate() {
+                                parameters.insert((fkey.clone(), slot + i), (*pname).to_owned());
                             }
                         }
-                        slot += names.len().max(1);
+                    }
+                    slot += names.len().max(1);
+                }
+            }
+        }
+    }
+
+    for pf in parsed {
+        if pf.malformed {
+            continue;
+        }
+        let src = pf.src;
+        // Collect both function/method declarations and top-level var initializer
+        // closures so writes/escapes inside `var _ = func() { ... }()` are seen.
+        let mut bodies: Vec<(FnKey, Option<&str>, Option<Node>, Node)> = Vec::new();
+        for decl in pf.root.children() {
+            if matches!(decl.ty(), b"function_declaration" | b"method_declaration") {
+                let Some((recv_ty, fname)) = fn_key(decl, src) else {
+                    continue;
+                };
+                let fkey = if recv_ty.is_empty() {
+                    FnKey::func(fname)
+                } else {
+                    FnKey::method(recv_ty, fname)
+                };
+                let Some(body) = decl.field(b"body") else {
+                    continue;
+                };
+                let rname = method_receiver_info(decl, src).0;
+                bodies.push((fkey, rname, decl.field(b"parameters"), body));
+            } else if decl.ty() == b"var_declaration" {
+                let mut scan = vec![decl];
+                while let Some(cur) = scan.pop() {
+                    if cur.ty() == b"func_literal" {
+                        bodies.push((FnKey::func(""), None, cur.field(b"parameters"), cur));
+                    } else {
+                        scan.extend(cur.children());
                     }
                 }
             }
-
-            let Some(body) = decl.field(b"body") else {
-                continue;
-            };
+        }
+        for (fkey, rname, params_opt, body) in bodies {
             let mut fact_scopes: Vec<HashSet<&str>> = vec![HashSet::new()];
             let mut strip_mw_scopes: Vec<HashSet<&str>> = vec![HashSet::new()];
-            if let (Some(rname), _) = method_receiver_info(decl, src) {
+            if let Some(rname) = rname {
                 fact_scopes[0].insert(rname);
             }
-            if let Some(params) = decl.field(b"parameters") {
+            if let Some(params) = params_opt {
                 for p in params
                     .children()
                     .into_iter()

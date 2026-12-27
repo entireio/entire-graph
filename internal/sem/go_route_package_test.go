@@ -1426,6 +1426,89 @@ func registerZero() {
 		if !slices.Contains(rel.WarningCodes, "ROUTE_PREFIX_UNRESOLVED") {
 			t.Fatalf("expected ROUTE_PREFIX_UNRESOLVED on unserved zero-value mux /ready, got: %#v", rel)
 		}
+		if _, ok := findCallsRelation(snapshot, "ready", "health"); ok {
+			t.Fatalf("top-level var closure leaked CALLS edge from preceding function ready -> health (calls: %v)", callsRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("pkg_var_mutated_in_var_initializer_closure", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "app.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+var prefix = "/old"
+var _ = func() bool {
+	prefix = dynamicPrefix()
+	return true
+}()
+
+func dynamicPrefix() string { return "/dyn" }
+func h(c *gin.Context) {}
+
+func register(r *gin.Engine) {
+	g := r.Group(prefix)
+	g.GET("/x", h)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/old/x") {
+			t.Fatalf("mutated var in initializer closure emitted stale /old/x (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("forward_declared_strip_prefix_hides_later_register", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "app.go", `package app
+
+import "net/http"
+
+func h(w http.ResponseWriter, r *http.Request) {}
+
+func serve() {
+	mux := http.NewServeMux()
+	register(mux)
+	http.Handle("/", http.StripPrefix("/api", mux))
+}
+
+func register(m *http.ServeMux) {
+	m.HandleFunc("/child", h)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/child") {
+			t.Fatalf("forward-declared StripPrefix failed to hide later-declared register (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("self_shadowing_group_short_var_decl", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "app.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func list(c *gin.Context) {}
+
+func register(r *gin.Engine) {
+	if true {
+		r := r.Group("/api")
+		r.GET("/items", list)
+	}
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "list", "/api/items"); !ok {
+			t.Fatalf("self-shadowing r := r.Group(\"/api\") lost /api/items (routes: %v)", routeRelationKeys(snapshot))
+		}
 	})
 
 	t.Run("mount_prefix_param_shadows_package_const", func(t *testing.T) {

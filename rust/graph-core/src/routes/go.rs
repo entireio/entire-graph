@@ -158,6 +158,7 @@ pub(super) struct FileOutput {
 
 const MAX_MOUNT_DEPTH: usize = 16;
 const MAX_FACTORY_EXPANSIONS: usize = 1024;
+const MAX_FACTORY_EDGES: usize = 8192;
 const MAX_PATH_LEN: usize = 2048;
 const CALL_REASON: &str = "Go route registration binds handler function";
 
