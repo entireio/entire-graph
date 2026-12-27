@@ -139,6 +139,9 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
+	"local reassigned to a stripping helper before it is stored into a field":               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"local given a stripping helper in a branch before it is stored into a field":           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"var-declared stripping local stored into a field":                                      "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"local stripping closure stored into a field in a later function":                       "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"literal parameter shadowing a mux inside StripPrefix":                                  "kept as on main: a function literal's own parameter is not the outer mux; the Go engine drops the route",
 	"stripping field assigned in a function walked after its use":                           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -3839,6 +3842,89 @@ func main() {
 }
 `,
 			want: []string{"/api/ (inline)"},
+		},
+		{
+			name: "local reassigned to a stripping helper before it is stored into a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func (s *S) init() {
+	strip := pass
+	strip = stripAPI
+	s.strip = strip
+}
+`,
+		},
+		{
+			name: "local given a stripping helper in a branch before it is stored into a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func (s *S) init() {
+	strip := pass
+	if s != nil {
+		strip = stripAPI
+	}
+	s.strip = strip
+}
+`,
+		},
+		{
+			name: "var-declared stripping local stored into a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{ strip func(http.Handler) http.Handler }
+func (s *S) routes(r *chi.Mux) {
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+func (s *S) init() {
+	var strip = func(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+	s.strip = strip
+}
+`,
+		},
+		{
+			name: "forwarded router rewritten by a closure and served behind StripPrefix",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *chi.Mux) { m.Get("/x", xH) }
+func main() {
+	r := chi.NewRouter()
+	later := func() { register(r) }
+	func() { r = chi.NewRouter() }()
+	later()
+	http.ListenAndServe(":1", http.StripPrefix("/api", r))
+}
+`,
 		},
 	}, nil)
 }
