@@ -1976,23 +1976,19 @@ impl<'a> Project<'a> {
                 .push(owner);
         }
         project.units = units;
-        // A body whose name lookup answers a read script, as a statement or
-        // a command, runs it in its own workspace.
+        // A body that may run a read script, as a statement or a command,
+        // runs it in its own workspace.
         let mut callers = HashSet::new();
         for (i, u) in project.units.iter().enumerate() {
             let s = &u.scan;
-            let commands = s.commands.iter().map(|(caller, name)| Reference {
-                caller: *caller,
-                path: vec![name.clone()],
-                line: 0,
-                first_arg: None,
-                sole_arg: false,
-            });
-            for r in s.references.iter().cloned().chain(commands) {
-                let mut script = false;
-                project.lookup(i, &r, &mut script);
-                if script {
-                    callers.insert((i, s.roots[r.caller]));
+            let named = s.references.iter().map(|r| (r.caller, &r.path[..])).chain(
+                s.commands
+                    .iter()
+                    .map(|(c, n)| (*c, std::slice::from_ref(n))),
+            );
+            for (caller, path) in named {
+                if project.runs_script(i, caller, path) {
+                    callers.insert((i, s.roots[caller]));
                 }
             }
         }
@@ -2238,19 +2234,83 @@ impl<'a> Project<'a> {
         s.is_opaque(caller) || self.script_callers.contains(&(unit, s.roots[caller]))
     }
 
+    // Whether a name the caller writes may run a read script, in two steps.
+    // A nearer binding takes the name first: a variable, a nested or local
+    // function, a private file (a private script runs). Otherwise any read
+    // script the name reaches on the path or in its package counts, however
+    // many files share the name and whatever class defines it as a method.
+    fn runs_script(&self, unit: usize, caller: usize, path: &[String]) -> bool {
+        let s = &self.units[unit].scan;
+        let head = path[0].as_str();
+        if s.is_variable(caller, head) {
+            return false;
+        }
+        let is_script = |k: usize| matches!(self.target(k), Some(Target::Script));
+        if let [_] = path {
+            if self.visible(unit, caller, head).is_some() {
+                return false;
+            }
+            if let Some(p) = self.private_file(unit, head) {
+                return is_script(p);
+            }
+            return self
+                .by_stem
+                .get(head)
+                .into_iter()
+                .flatten()
+                .any(|&k| is_script(k));
+        }
+        let (name, packages) = path.split_last().unwrap();
+        let prefix: String = packages.iter().map(|p| format!("+{p}/")).collect();
+        self.packaged
+            .get(&format!("{prefix}{name}.m"))
+            .into_iter()
+            .flatten()
+            .any(|&k| is_script(k))
+    }
+
+    // The nested or local function of the caller's file a name calls: the
+    // caller's own nested functions, those of each enclosing function, then
+    // the file's local functions.
+    fn visible(&self, unit: usize, caller: usize, head: &str) -> Option<usize> {
+        let s = &self.units[unit].scan;
+        let mut scope = Some(caller);
+        while let Some(f) = scope {
+            if let Some(n) = s.child(Some(f), head) {
+                return Some(n);
+            }
+            scope = s.defs[f]
+                .parent
+                .filter(|&p| s.defs[p].kind != DefKind::Class);
+        }
+        s.child(None, head)
+    }
+
+    // The file of the caller's `private/` folder a name calls.
+    fn private_file(&self, unit: usize, head: &str) -> Option<usize> {
+        let folder = dir(&self.units[unit].file.path);
+        let private = if folder == "private" || folder.ends_with("/private") {
+            format!("{folder}/{head}.m")
+        } else if folder.is_empty() {
+            format!("private/{head}.m")
+        } else {
+            format!("{folder}/private/{head}.m")
+        };
+        self.by_path.get(private.as_str()).copied()
+    }
+
     fn resolve_reference(&self, unit: usize, r: &Reference) -> Option<(usize, usize)> {
         let s = &self.units[unit].scan;
         if s.uncertain || s.defs[r.caller].kind == DefKind::Script || self.opaque(unit, r.caller) {
             return None;
         }
-        self.lookup(unit, r, &mut false)
+        self.lookup(unit, r)
     }
 
     // What a name answers in MATLAB's order: a variable, a nested or local
     // function, a private file, the caller's own object, then the path.
-    // `script` tells whether the answer is a read script, which binds no
-    // edge.
-    fn lookup(&self, unit: usize, r: &Reference, script: &mut bool) -> Option<(usize, usize)> {
+    // A read script answers nothing: it binds no edge.
+    fn lookup(&self, unit: usize, r: &Reference) -> Option<(usize, usize)> {
         let u = &self.units[unit];
         let s = &u.scan;
         let caller = r.caller;
@@ -2275,8 +2335,7 @@ impl<'a> Project<'a> {
             }
             match self.in_package(&r.path) {
                 Some(Target::Function(a, b) | Target::Class(a, b)) => found.push((a, b)),
-                Some(Target::Script) => *script = true,
-                None => {}
+                Some(Target::Script) | None => {}
             }
             if let Some(class) = self
                 .class_named(&r.path[..r.path.len() - 1])
@@ -2291,36 +2350,13 @@ impl<'a> Project<'a> {
                 _ => None,
             };
         }
-        // Nested functions visible from the caller: its own, and those of
-        // each enclosing function.
-        let mut scope = Some(caller);
-        while let Some(f) = scope {
-            if let Some(n) = s.child(Some(f), head) {
-                return Some((unit, n));
-            }
-            scope = s.defs[f]
-                .parent
-                .filter(|&p| s.defs[p].kind != DefKind::Class);
-        }
-        if let Some(n) = s.child(None, head) {
+        if let Some(n) = self.visible(unit, caller, head) {
             return Some((unit, n));
         }
-        let folder = dir(&u.file.path);
-        let private = if folder == "private" || folder.ends_with("/private") {
-            format!("{folder}/{head}.m")
-        } else if folder.is_empty() {
-            format!("private/{head}.m")
-        } else {
-            format!("{folder}/private/{head}.m")
-        };
-        if let Some(&p) = self.by_path.get(private.as_str()) {
+        if let Some(p) = self.private_file(unit, head) {
             return match self.target(p)? {
                 Target::Function(a, b) => Some((a, b)),
-                Target::Class(..) => None,
-                Target::Script => {
-                    *script = true;
-                    None
-                }
+                Target::Class(..) | Target::Script => None,
             };
         }
         if let (Some(o), Some(class)) = (own, own_class) {
@@ -2341,10 +2377,7 @@ impl<'a> Project<'a> {
         }
         match self.on_path(head)? {
             Target::Function(a, b) | Target::Class(a, b) => Some((a, b)),
-            Target::Script => {
-                *script = true;
-                None
-            }
+            Target::Script => None,
         }
     }
 }

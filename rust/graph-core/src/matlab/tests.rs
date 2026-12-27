@@ -1602,3 +1602,34 @@ fn a_local_or_private_function_named_like_a_script_binds() {
         ["caller CALLS setup", "caller CALLS helper"]
     );
 }
+
+#[test]
+fn a_script_any_file_of_the_name_may_be_makes_the_body_opaque() {
+    let setup = "helper = [1 2];\n";
+    let helper = "function r = helper(x)\nr = x;\nend\n";
+    let caller = "function caller()\nsetup;\nhelper(1);\nend\n";
+    let method = "classdef Box < handle\n methods\n  function setup(obj)\n  end\n end\nend\n";
+    let function = "function setup()\nend\n";
+    for (case, extra) in [
+        (
+            "two scripts of the name",
+            vec![("a/setup.m", setup), ("b/setup.m", setup)],
+        ),
+        (
+            "a script and a class method of the name",
+            vec![("setup.m", setup), ("Box.m", method)],
+        ),
+        (
+            "a script and a function file of the name",
+            vec![("a/setup.m", setup), ("b/setup.m", function)],
+        ),
+    ] {
+        let mut files = vec![("helper.m", helper), ("caller.m", caller)];
+        files.extend(extra);
+        let got: Vec<_> = edges(&files)
+            .into_iter()
+            .filter(|e| e.starts_with("caller "))
+            .collect();
+        assert!(got.is_empty(), "{case}: {got:?}");
+    }
+}
