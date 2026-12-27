@@ -576,6 +576,14 @@ jobs:
     outputs:
       shard-matrix: ${{ steps.shard-matrix.outputs.value }}
     steps:
+      # Count checkout, restore, compilation and upload against the 15-minute
+      # job. Reserve two minutes for runner setup, cancellation and cleanup.
+      - name: Set the cache save deadline
+        if: ${{ github.event_name == 'push' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "CACHE_SAVE_DEADLINE_MS=$([Environment]::TickCount64 + 13 * 60000)" >> $env:GITHUB_ENV
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -650,12 +658,22 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
-      # Shards need the uploaded bundle, but only future runs use this cache.
-      # Bound archiving separately so a slow save cannot consume the usual
-      # ten minutes left in the job after compilation and upload.
-      - name: Save the build cache for later runs
+      # Only future runs use this cache. Give the save at most eight whole
+      # minutes and skip it if less than one remains after the bundle upload.
+      - name: Calculate the remaining cache save time
+        id: cache-budget
         if: ${{ github.event_name == 'push' }}
-        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $remaining = [long]$env:CACHE_SAVE_DEADLINE_MS - [Environment]::TickCount64
+          $minutes = [Math]::Floor($remaining / 60000)
+          if ($minutes -gt 0) {
+            "minutes=$([Math]::Min(8, [int]$minutes))" >> $env:GITHUB_OUTPUT
+          }
+      - name: Save the build cache for later runs
+        if: ${{ github.event_name == 'push' && steps.cache-budget.outputs.minutes != '' }}
+        timeout-minutes: ${{ fromJSON(steps.cache-budget.outputs.minutes) }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
