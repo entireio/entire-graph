@@ -5,6 +5,7 @@ use regex::Regex;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 mod resources;
+mod run_scripts;
 mod services;
 mod workflows;
 

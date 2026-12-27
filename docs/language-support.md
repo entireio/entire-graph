@@ -651,6 +651,28 @@ a file it sources may run instead: `python3() { ...; }` and `python3 tool.py`
 give no edge to the file, in either order, and the same holds for `bash`,
 `sh`, `source` and `.`.
 
+### CI workflow steps
+
+A GitHub Actions workflow job whose step runs a repository script by a
+literal path in its `run:` text has a `CALLS` edge from the job to that file,
+resolution `exact`, with `github_actions_run` evidence on the line of the
+command. The text is parsed as Bash and read like a Bash file: a script run
+directly by a path with a `/` (`./scripts/build.sh`), or as the first
+argument of `bash`, `sh`, `python`, `node` or `ruby` (`bash scripts/lint.sh`,
+`python tools/report.py`), on any line of a literal `run: |` block. The path
+resolves from the repository root, or under a literal `working-directory` of
+the step, of the job's `defaults: run:` or of the workflow's, and the file
+must exist there (in the interpreter's language, if one runs it). A path
+built from a variable, a `${{ }}` expression, a command substitution or a
+glob gives no edge, nor does a path in a comment, a here-document or an
+argument of another command (`echo ./scripts/x.sh`), nor a bare name such as
+`build.sh`, which the shell looks up on the search path. A step gives none
+when its working directory is computed, when its `shell` is not `bash` or
+`sh`, when its text is folded (`>`) or quoted with escapes, does not parse,
+changes directory (`cd`, `pushd`, `popd`), runs code the engine does not
+follow (`eval`, a computed command name), or defines a function of the
+interpreter's name.
+
 ## Verilog and SystemVerilog
 
 The default Rust engine advertises `optional_local_only_features.rust_verilog`

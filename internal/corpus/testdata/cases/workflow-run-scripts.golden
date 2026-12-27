@@ -1,0 +1,32 @@
+stats files=8 parsed=8 symbols=4 relations=13 partial_failures=0 completeness=ok
+languages Bash=semantic Python=semantic YAML=semantic
+file ".github/workflows/ci.yml" YAML
+file "app/build.sh" Bash
+file "scripts/build.sh" Bash
+file "scripts/commented.sh" Bash
+file "scripts/dynamic.sh" Bash
+file "scripts/echoed.sh" Bash
+file "scripts/lint.sh" Bash
+file "tools/report.py" Python
+external external:config:github-actions/build config "github-actions/build"
+external external:config:github-actions/ci config "github-actions/ci"
+external external:config:github-actions/computed config "github-actions/computed"
+external external:config:github-actions/on config "github-actions/on"
+symbol YAML:.github/workflows/ci.yml:workflow:ci 1-23 "workflow ci"
+symbol YAML:.github/workflows/ci.yml:section:on 1-1 "section on" in YAML:.github/workflows/ci.yml:workflow:ci
+symbol YAML:.github/workflows/ci.yml:job:jobs.build 3-15 "job jobs.build" qualified "jobs.build"
+symbol YAML:.github/workflows/ci.yml:job:jobs.computed 16-23 "job jobs.computed" qualified "jobs.computed"
+CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:app/build.sh exact 0.9 workspace/file
+CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/build.sh exact 0.9 workspace/file
+CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/lint.sh exact 0.9 workspace/file
+CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:tools/report.py exact 0.9 workspace/file
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/build pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.computed -> external:config:github-actions/computed pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85 external/config
+CONTAINS YAML:.github/workflows/ci.yml:workflow:ci -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.computed exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1 file/symbol
+records sha256 4637e0df27931c9e255a0670e424492e42127a03041666750189baa14840a84f

@@ -1,0 +1,52 @@
+fixture-archive v1
+file ".github/workflows/ci.yml" 570
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./scripts/build.sh
+      - name: checks
+        run: |
+          set -e
+          # ./scripts/commented.sh
+          bash scripts/lint.sh "${{ inputs.mode }}"
+          python tools/report.py
+          echo ./scripts/echoed.sh
+      - run: ./build.sh
+        working-directory: app
+  computed:
+    runs-on: ubuntu-latest
+    steps:
+      - run: bash "$GITHUB_WORKSPACE/scripts/dynamic.sh"
+      - run: ./scripts/*.sh
+      - run: ${{ inputs.script }}
+      - run: bash $(pwd)/scripts/dynamic.sh
+
+file "app/build.sh" 19
+#!/bin/sh
+echo app
+
+file "scripts/build.sh" 21
+#!/bin/sh
+echo build
+
+file "scripts/commented.sh" 21
+#!/bin/sh
+echo never
+
+file "scripts/dynamic.sh" 21
+#!/bin/sh
+echo never
+
+file "scripts/echoed.sh" 21
+#!/bin/sh
+echo never
+
+file "scripts/lint.sh" 20
+#!/bin/sh
+echo lint
+
+file "tools/report.py" 16
+print("report")
+

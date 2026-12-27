@@ -1,0 +1,9 @@
+A workflow job is linked to each repository script a step's run text runs by a literal path, directly or through bash or python, inside a multi-line block and under a literal working directory; a script named only in a comment or as an echoed argument, or reached through a variable, a glob, an expression or a command substitution, gets no link
++ YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/build.sh exact
++ YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/lint.sh exact
++ YAML:.github/workflows/ci.yml:job:jobs.build -> file:tools/report.py exact
++ YAML:.github/workflows/ci.yml:job:jobs.build -> file:app/build.sh exact
+- YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/commented.sh
+- YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/echoed.sh
+- YAML:.github/workflows/ci.yml:job:jobs.computed -> file:scripts/dynamic.sh
+- YAML:.github/workflows/ci.yml:job:jobs.computed -> file:scripts/build.sh
