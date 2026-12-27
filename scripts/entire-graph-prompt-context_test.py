@@ -124,6 +124,20 @@ class T(unittest.TestCase):
         for flag, val in (("--format", "json"), ("--max-context-bytes", "2048"), ("--profile", "full"), ("--repo", self.d)):
             self.assertEqual(a[a.index(flag) + 1], val)
         self.assertIn("VERIFY=", a)
+
+    def test_query_cutoff_does_not_create_a_name_boundary(self):
+        prefix = "x" * (pc.QUERY_CHARS - len(" Handler")) + " Handler"
+        for suffix in ("Factory", "_value", "é", "()", ""):
+            rc, out = self.run_hook(self.ev(prefix + suffix, "cutoff-" + suffix))
+            self.assertEqual(rc, 0)
+            args = Path(self.args).read_text().splitlines()
+            self.assertEqual(args[args.index("--query") + 1], prefix)
+            context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+            if suffix in ("()", ""):
+                self.assertIn("src/a.go:10 Handler", context)
+            else:
+                self.assertEqual(context, pc.QUERY_HINT, suffix)
+
     def test_once_per_session(self):
         self.assertTrue(self.run_hook(self.ev())[1])
         self.assertEqual(self.run_hook(self.ev(prompt="another request"))[1], "")
@@ -367,7 +381,8 @@ class T(unittest.TestCase):
     def test_non_user_events_do_not_claim_the_first_prompt(self):
         for fields in ({"hook_event_name": "Notification"}, {"hook_event_name": "SessionStart"},
                        {"type": "system"}, {"prompt_type": "notification"}, {"role": "system"},
-                       {"isMeta": True}, {"notification_type": "idle_prompt"},
+                       {"isMeta": True}, {"isSystem": True}, {"isNotification": True},
+                       {"notification_type": "idle_prompt"},
                        {"user_input": "\n <task-notification id='a'>Handler</task-notification>"},
                        {"prompt": "<system-reminder>Handler</system-reminder>"},
                        {"prompt": "<notification>Handler</notification>"}):
@@ -423,7 +438,8 @@ class T(unittest.TestCase):
                     self.assertNotIn("--head", call.args[0])
                     self.assertIn("--format", call.args[0])
                     self.assertLessEqual(call.kwargs["timeout"], pc.TIMEOUT_S)
-                self.assertIn("new code.go:4", run.call_args.args[0])
+                args = run.call_args.args[0]
+                self.assertEqual(args[args.index("--symbol") + 1], symbol["id"])
         for miss in (dict(card, path="sub/" + path.name), dict(card, symbols=[]), {"found": False}):
             with patch.object(pc, "run_bounded", return_value=response(miss)) as run:
                 self.assertIn("entire graph impact", self.run_hook(event, env)[1])
@@ -454,6 +470,10 @@ class T(unittest.TestCase):
             self.assertEqual(rc, 0)
             return out
         for cmd in ("rg 'Handler' src/", "grep -n 'name' a.go", "git grep -n Handler -- internal",
+                    "rg --color never 'Handler'", "rg --color=never Handler src",
+                    "rg -n --regexp='a b' src", "rg -n --regexp 'a b' src",
+                    "grep -n -e'foo bar' src/one.go", 'rg --regexp="x && y" src',
+                    "rg -nC2 Handler src 2>&1 | head", "rg -n Handler src;\necho done",
                     "rg -g '*.{ts,tsx}' Widget", "git status | rg Widget src",
                     "cd lib && rg -g '*.py' 'a b' .", "env LANG=C /usr/bin/grep -Rn foo . | head -5",
                     "rg -n Widget internal/cli", "git -C . grep Foo -- src", "rg Foo foo.ts 2>/dev/null",
@@ -463,6 +483,16 @@ class T(unittest.TestCase):
             self.assertEqual(json.loads(output), {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "additionalContext": pc.QUERY_HINT}})
         for cmd in ("echo 'grep -R foo src'", 'printf "%s" "text; rg foo ."', "git commit -m 'foo && rg x src'",
+                    "rg --color never 'grep Handler src/retry.go' README.md",
+                    "rg --color=never 'grep Handler src/retry.go' README.md",
+                    "printf data | rg --color always 'rg Handler src/retry.go'",
+                    "rg --replace replacement 'rg Handler src/retry.go' README.md",
+                    "rg -r replacement 'rg Handler src/retry.go' README.md",
+                    "printf data | grep -nC 2 'src/retry.go'",
+                    "printf data | rg -tgo Handler 2>/dev/null",
+                    "rg -g '*.go' 'grep Handler src/retry.go' README.md",
+                    "rg --field-match-separator ' : ' 'rg Handler src/retry.go' README.md",
+                    "rg --regexp='a b; rg Handler src' README.md",
                     'echo "&&" rg foo src', 'sh -c "rg x src"', "echo ok # rg foo src", "'rg foo src'",
                     "cat <<'EOF'\nrg x src\nEOF", "rg 'unclosed", "rg -n Handler README.md", "rg --files",
                     "rg -g'*.md' foo", "rg -tmd value", "grep Foo README.md > out.go", "rg foo -g*.txt",

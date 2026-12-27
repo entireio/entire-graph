@@ -53,6 +53,10 @@ class RealRenderer(unittest.TestCase):
         (self.repo / "retry.go").write_text(source.replace("return retries <= 0", "return false // WORKTREE_ONLY")
                                             + "func EditedBudget() bool { return RetryBudgetExhausted(2) }\n")
         (self.repo / "empty.go").write_text("package fixture\n")
+        (self.repo / "parcel.go").write_text("package fixture\ntype Parcel struct { Value int }\n")
+        (self.repo / "consumer.go").write_text(
+            "package fixture\nfunc Take(item Parcel) int { return item.Value }\n"
+            "func Use() int { return Take(Parcel{}) }\n")
 
     def test_committed_source_survives_cleaning_and_injection(self):
         query = "RetryBudgetExhausted"
@@ -112,6 +116,11 @@ class RealRenderer(unittest.TestCase):
                     self.assertIn("TestRetryBudgetExhausted (retry_test.go:", context)
                 elif expected == "impact_hint":
                     self.assertEqual(context.splitlines(), [pc.IMPACT_HINT])
+                elif expected == "same_line":
+                    self.assertIn("parcel.go:2 Parcel", context)
+                    self.assertIn("parcel.go:2 Value", context)
+                    self.assertIn("Use (consumer.go:3)", context)
+                    self.assertIn("Take (consumer.go:2)", context)
                 else:
                     self.assertEqual(expected, "query")
                     self.assertEqual(context.splitlines(), [pc.QUERY_HINT])

@@ -43,7 +43,7 @@ def enabled(env, flag="ENTIRE_GRAPH_PROMPT_CONTEXT"):
 def first_line(prompt):
     for line in prompt.splitlines():
         if line.strip():
-            return line.strip()[:QUERY_CHARS]
+            return line.strip()
     return ""
 
 
@@ -186,7 +186,7 @@ BACKGROUND = re.compile(
 
 def user_query(event):
     if event.get("role", "user") != "user" or any(event.get(k) for k in (
-            "is_meta", "isMeta", "is_system", "is_notification", "notification_type")):
+            "is_meta", "isMeta", "is_system", "isSystem", "is_notification", "isNotification", "notification_type")):
         return ""
     for key in ("type", "message_type", "prompt_type", "source"):
         if text_field(event, key).strip().lower().replace("_", "-") in (
@@ -209,11 +209,15 @@ def context(heading, lines, budget):
 def prompt_context(response, query, budget):
     # A ranked body, path, or even a "symbol-name" signal can be a partial
     # match. Only a complete name in the actual prompt qualifies its snippet.
+    # Keep one character of lookahead so the search cutoff cannot end a word.
+    window = query[:QUERY_CHARS + 1]
     lines = []
     for hit in response["results"]:
         name = text_field(hit, "symbol_name")
-        if not name or len(name) > len(query) or not re.search(
-                r"(?<!\w)" + re.escape(name) + r"(?!\w)", query, re.IGNORECASE):
+        if not name or len(name) > len(window):
+            continue
+        match = re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", window, re.IGNORECASE)
+        if not match or match.end() > QUERY_CHARS:
             continue
         path, start = text_field(hit, "file_path"), hit.get("start_line")
         if not path or not isinstance(start, int) or start < 1:
@@ -252,7 +256,7 @@ def prompt_hook(event, repo, env, budget):
     write_marker(marker, state)
     if state["probe"] != "ok":
         return
-    result = search(argv, query, repo, str(budget), env, TIMEOUT_S)
+    result = search(argv, query[:QUERY_CHARS], repo, str(budget), env, TIMEOUT_S)
     if result is None or result.returncode not in (0, 2):
         return
     response = json.loads(result.stdout)
@@ -276,8 +280,8 @@ def edited_path(event, repo):
 
 
 def impact_lines(card, answers):
-    # File lookup also supports suffix matches. A line lookup can resolve an
-    # enclosing definition, or the file can change between the two reads.
+    # File lookup also supports suffix matches, and the file can change
+    # between the two reads.
     # Bind each answer to the exact definition on the edited file's card.
     symbols = {s["id"]: s for s in card["symbols"] if s.get("id") and s.get("name")}
     lines = []
@@ -341,12 +345,14 @@ def edit_hook(event, repo, env, budget):
     card = json.loads(raw)
     if not card["found"] or card["path"] != path:
         return IMPACT_HINT
-    locations = {s["start_line"] for s in card["symbols"] if s.get("name") and s.get("file_path") == path}
-    if not locations:
+    # A type and its fields may share a line. The card's stable IDs identify
+    # each definition separately, even when names also repeat.
+    ids = [s["id"] for s in card["symbols"] if s.get("id") and s.get("name") and s.get("file_path") == path]
+    if not ids:
         return IMPACT_HINT
     args = ["impact", "--depth", "1", "--limit", "3"]
-    for line in sorted(locations):
-        args.extend(["--symbol", f"{path}:{line}"])
+    for symbol_id in ids:
+        args.extend(["--symbol", symbol_id])
     raw = lookup(*args)
     if not raw:
         return
@@ -379,32 +385,59 @@ def source_target(path):
     return name == "." or not SOURCE_DIRS.isdisjoint(parts)
 
 
+# Recognize operators before unquoting. A word can join unquoted and quoted
+# parts (--regexp='a b'), and a quoted '&&' is data, never a command boundary.
+SHELL_TOKEN = re.compile(
+    r"""(?P<skip>[ \t\r]+|#[^\n]*|[0-9]+>&[0-9]+(?=\s|[|;&]|$))"""
+    r"""|(?P<redirect>[0-9]*>>?|&>)|(?P<operator>\|\||&&|[|&;\n])"""
+    r"""|(?P<word>(?:[^\s'"\\|&;()<>`]|'[^']*'|"(?:[^"\\`]|\\.)*"|\\.)+)""")
+
+
 def shell_commands(command):
-    # Preserve quoted operator tokens (e.g. echo '&&' rg ...) until after
-    # splitting commands. Parse words only, never evaluate or recursively
-    # interpret a string. Unsupported shell constructs get no hint.
-    lexer = shlex.shlex(command, posix=False, punctuation_chars="|&;\n()<>")
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
     commands, words, piped = [], [], False
-    for token in lexer:
-        if token in ("|", "||", "&&", ";", "&", "\n"):
+    offset, redirect = 0, False
+    while offset < len(command):
+        token = SHELL_TOKEN.match(command, offset)
+        if not token:  # Unsupported shell construct or incomplete quoting.
+            return []
+        offset = token.end()
+        if token["skip"]:
+            continue
+        if token["word"]:
+            if redirect:  # An output file is not a search target.
+                redirect = False
+            else:
+                word, = shlex.split(token["word"])
+                words.append(word)
+        elif redirect:
+            return []
+        elif token["redirect"]:
+            redirect = True
+        else:
             if words:
                 commands.append((words, piped))
-            words, piped = [], token == "|"
-        elif token in (">", ">>", "&>"):
-            # A redirected output file is not a search target.
-            dest = next(lexer, "")
-            if not dest or dest[0] in lexer.punctuation_chars:
-                return []
-        elif token[0] in lexer.punctuation_chars or "`" in token:
-            return []
-        else:
-            word, = shlex.split(token)
-            words.append(word)
+            words, piped = [], token["operator"] == "|"
+    if redirect:
+        return []
     if words:
         commands.append((words, piped))
     return commands
+
+
+PATTERN_FLAGS = frozenset(("-e", "--regexp", "-f", "--file"))
+SOURCE_FLAGS = frozenset(("-g", "--glob", "--iglob", "--include", "-t", "--type"))
+# Consume option values before classifying positional patterns and paths.
+# In particular, -r is a replacement in rg and a recursive switch in grep.
+GREP_VALUES = PATTERN_FLAGS | SOURCE_FLAGS | frozenset("""
+    -A -B -C -m --context --after-context --before-context --max-count --exclude --exclude-dir
+    --max-depth --threads
+""".split())
+RG_VALUES = GREP_VALUES | frozenset("""
+    -d -E -j -M -r -T --color --colors --context-separator --dfa-size-limit --encoding --engine
+    --field-context-separator --field-match-separator --hostname-bin --hyperlink-format --ignore-file
+    --max-columns --max-filesize --path-separator --pre --pre-glob --regex-size-limit --replace
+    --sort --sortr --type-add --type-clear --type-not
+""".split())
 
 
 def grep_source(words, piped):
@@ -423,29 +456,38 @@ def grep_source(words, piped):
         return False
     pattern, options, recursive = False, True, False
     paths, filters = [], []
+    takes_value = RG_VALUES if program == "rg" else GREP_VALUES
     args = iter(args)
     for arg in args:
         if options and arg == "--":
             options = False
         elif options and arg.startswith("-") and arg != "-":
-            flag, equals, attached = arg.partition("=")
-            if len(arg) > 2 and arg[:2] in ("-g", "-t", "-e", "-f"):
-                flag, equals, attached = arg[:2], "=", arg[2:]
-            if flag in ("--files", "--help", "--version", "--type-list"):
+            if arg.startswith("--"):
+                flag, equals, attached = arg.partition("=")
+            else:
+                # A short option taking a value consumes the rest of its group
+                # or the next word, as in -nC2 and -nC 2.
+                for i, option in enumerate(arg[1:], 1):
+                    flag = "-" + option
+                    if flag in takes_value:
+                        attached = arg[i + 1:]
+                        equals = bool(attached)
+                        break
+                    if option in "rR":
+                        recursive = True
+                else:
+                    continue
+            if flag in ("--files", "--help", "--version", "--type-list", "--generate"):
                 return False
-            if flag in ("-g", "--glob", "--iglob", "--include", "-t", "--type"):
-                value = attached if equals else next(args, "")
-                if not value.startswith("!"):
-                    filters.append(value.lower() in SOURCE_TYPES or source_target(value))
-            elif flag in ("-e", "--regexp", "-f", "--file"):
-                if not equals and next(args, None) is None:
+            if flag in takes_value:
+                value = attached if equals else next(args, None)
+                if value is None:
                     return False
-                pattern = True
-            elif flag in ("-A", "-B", "-C", "-m", "--context", "--max-count", "--exclude", "--exclude-dir",
-                          "--max-depth", "-T", "--type-not"):
-                if not equals:
-                    next(args, None)
-            elif flag == "--recursive" or re.fullmatch(r"-[a-zA-Z]*[rR][a-zA-Z]*", flag):
+                if flag in PATTERN_FLAGS:
+                    pattern = True
+                elif flag in SOURCE_FLAGS and not value.startswith("!"):
+                    filters.append(value.lower() in SOURCE_TYPES or source_target(value))
+            elif flag == "--recursive":
                 recursive = True
         elif not pattern:
             pattern = True
@@ -455,7 +497,8 @@ def grep_source(words, piped):
     if not pattern or paths == ["-"] or (piped and not paths and program != "git"):
         return False
     if filters:
-        return any(filters)
+        # A source glob can qualify a directory, but not an explicit README.md.
+        return any(filters) and (not paths or any(source_target(p) or not os.path.splitext(p)[1] for p in paths))
     if paths:
         return any(source_target(path) for path in paths)
     return program in ("git", "rg") or recursive
