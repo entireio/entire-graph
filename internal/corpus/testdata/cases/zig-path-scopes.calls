@@ -1,0 +1,12 @@
+A Zig name is looked up from the innermost enclosing scope outwards, so a container's own Inner hides a file-level import alias of that name, a call through a generic type path keeps the general rules, and @This() in an anonymous container never names an enclosing named type
++ Zig:shadowfile.zig:method:B.make -> Zig:shadowfile.zig:method:Inner.init exact
+- Zig:shadowfile.zig:method:B.make -> Zig:helper.zig:function:init
++ Zig:shadowfile.zig:function:top -> Zig:helper.zig:function:init import_resolved
+- Zig:shadowfile.zig:function:top -> Zig:shadowfile.zig:method:Inner.init
++ Zig:shadowstd.zig:method:B.make -> Zig:shadowstd.zig:method:Inner.init exact
++ Zig:gen.zig:function:b -> Zig:gen.zig:method:Inner.init exact
++ Zig:gen.zig:function:b2 -> Zig:gen.zig:method:Inner.init exact
++ Zig:gen2.zig:function:c -> Zig:gen2.zig:method:Inner.start exact
++ Zig:gen2.zig:function:c -> Zig:gen2.zig:method:Wrap.Gen exact
+- Zig:this.zig:method:Outer.run -> Zig:this.zig:method:Outer.helper
++ Zig:this.zig:method:Named.use -> Zig:this.zig:method:Named.tool exact

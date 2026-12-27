@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,7 +27,11 @@ func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
 	// A corpus small enough to build in milliseconds but wide enough to
 	// populate every table: nested (Local) and overload-style symbols, calls,
 	// types, aliases via a tool registration, a decorated function (a declaration
-	// line), and a second language.
+	// line), a test marked by its decorator, and a second language.
+	if err := os.Mkdir(filepath.Join(dir, "tests"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write("tests/test_util.py", "from util import fetch\n\n@istest\ndef fetches():\n    assert fetch(\"x\")\n")
 	write("main.go", "package sample\n\ntype Widget struct{ Name string }\n\nfunc NewWidget(name string) *Widget { return &Widget{Name: name} }\n\nfunc Render(w *Widget) string {\n\thelper := func() string { return w.Name }\n\treturn helper()\n}\n")
 	write("util.py", "import functools\n\ndef fetch(url):\n    return url\n\n@functools.cache\ndef main():\n    v = fetch(\"x\")\n    return v\n")
 	write("menu.js", "export const Menu = { Item() { return null } }")
@@ -74,6 +79,9 @@ func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
 	if !reflect.DeepEqual(fromStore, fromJSON) {
 		t.Fatal(diffSearchStoreCaches(t, fromStore, fromJSON))
 	}
+	if !slices.ContainsFunc(fromStore.Snapshot.Symbols, func(s SymbolRecord) bool { return s.Name == "fetches" && s.testMarker }) {
+		t.Fatalf("the decorated test lost its marker: %v", fromStore.TestMarkerSymbolIDs)
+	}
 }
 
 func diffSearchStoreCaches(t *testing.T, g, w cachedSearchSnapshot) string {
@@ -103,6 +111,7 @@ func diffSearchStoreCaches(t *testing.T, g, w cachedSearchSnapshot) string {
 	check("local ids", g.LocalSymbolIDs, w.LocalSymbolIDs)
 	check("bodyless ids", g.BodylessSymbolIDs, w.BodylessSymbolIDs)
 	check("provider stream order", g.StreamOrder, w.StreamOrder)
+	check("test marker ids", g.TestMarkerSymbolIDs, w.TestMarkerSymbolIDs)
 	return report
 }
 

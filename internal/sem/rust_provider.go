@@ -26,6 +26,7 @@ type rustProvider struct {
 	count            int
 	reused           int
 	full             bool
+	captureFacts     bool
 	flowBufferBudget int
 	scip             *scipSiteSink
 }
@@ -90,7 +91,7 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceContext, spec profileSpec, maxBytes, workers int) error {
 	enc := json.NewEncoder(w)
 	header := map[string]any{
-		"version": rustProviderProtocol, "key": rustWirePath(sc.key), "profile": spec.name, "workers": boundedProviderWorkerCount(workers),
+		"version": rustProviderProtocol, "key": rustWirePath(sc.key), "profile": spec.name, "workers": workers,
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
 	}
 	if p.scip != nil {
@@ -105,8 +106,13 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		}
 		header["aliases"] = aliases
 	}
-	if p.extraction != nil && p.full {
+	// Both relation profiles cache parsed import sites, even for a file
+	// without declarations. Only full indexes carry resolution frames.
+	p.captureFacts = p.extraction != nil && spec.name != ProfileSyntaxOnly
+	if p.captureFacts {
 		header["capture_facts"] = true
+	}
+	if p.extraction != nil && p.full {
 		header["capture_resolution"] = true
 		header["compact_relations"] = true
 	}
@@ -161,7 +167,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			} else if r.reused {
 				for _, s := range r.symbols {
 					m := rustSymbol{
-						Symbol: s, Local: s.Local, Bodyless: s.bodyless, Linkage: s.cLinkage,
+						Symbol: s, Local: s.Local, Bodyless: s.bodyless, Linkage: s.cLinkage, Test: s.testMarker,
 						Start: s.sourceStartByte, End: s.sourceEndByte,
 						JSBlock:       [2]uint32{s.jsBlock.start, s.jsBlock.end},
 						JSObjectOwner: s.jsObjectOwner,
@@ -218,6 +224,7 @@ type rustSymbol struct {
 	Vue                           json.RawMessage `json:"Vue,omitempty"`
 	Symbol                        SymbolRecord
 	Local, Bodyless, Linkage      bool
+	Test                          bool `json:",omitempty"`
 	Start, End, Line, Declaration int
 	JSBlock                       [2]uint32 `json:"js_block"`
 	JSObjectOwner                 uint32    `json:"js_object_owner,omitempty"`
@@ -229,7 +236,7 @@ type rustSymbol struct {
 func (m rustSymbol) record() SymbolRecord {
 	s := m.Symbol
 	s.declarationLine = m.Declaration
-	s.Local, s.bodyless, s.cLinkage = m.Local, m.Bodyless, m.Linkage
+	s.Local, s.bodyless, s.cLinkage, s.testMarker = m.Local, m.Bodyless, m.Linkage, m.Test
 	s.sourceStartByte, s.sourceEndByte, s.nameLine = m.Start, m.End, m.Line
 	s.jsBlock = jsBlockScope{m.JSBlock[0], m.JSBlock[1]}
 	s.jsObjectOwner = m.JSObjectOwner
@@ -260,6 +267,12 @@ func (p *rustProvider) decode(ctx context.Context, v any) error {
 		return fmt.Errorf("Rust provider response: %w", err)
 	}
 	return nil
+}
+
+// The companion classifies ambiguous sources it parses and also inspects
+// the prefix of a skipped Pascal include.
+func (r *providerFileResult) mayBeUnclassified() bool {
+	return pascalInclude(r.path, r.language) || (r.parsed && rustMayDeclineSource(r.path, r.language))
 }
 
 func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult) error) error {
@@ -294,8 +307,7 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 				return err
 			}
 			if f.Unclassified {
-				canDecline := pascalInclude(r.path, r.language) || (r.parsed && rustMayDeclineSource(r.path, r.language))
-				if rustHostPath(f.ID) != r.file.ID || !canDecline || r.reused || f.Language != "" || f.Count == nil || *f.Count != 0 {
+				if rustHostPath(f.ID) != r.file.ID || !r.mayBeUnclassified() || r.reused || f.Language != "" || f.Count == nil || *f.Count != 0 {
 					return fmt.Errorf("unexpected unclassified Rust source %q", r.path)
 				}
 				// Flow ordinals cover only the files retained for resolution.
@@ -380,6 +392,13 @@ func mergeRustWarnings(cached, companion []ProviderWarning) []ProviderWarning {
 // with comments. Its aliases are lost for every source the config governs.
 const TSConfigParseCode = "E_TSCONFIG_PARSE"
 
+// RubySelfClassUnboundCode is the partial failure the Rust engine reports
+// once per run when a Ruby file was not read in full while another has a
+// self.class call: no such call in the repository gets an edge. Its detail
+// names the first such file; it has no file path, so health counts and
+// selective views treat it as a record about the whole snapshot.
+const RubySelfClassUnboundCode = "E_RUBY_SELF_CLASS_UNBOUND"
+
 // TSConfigPatternLimitCode is the partial failure the Rust engine reports for
 // a tsconfig or jsconfig whose include or exclude patterns exceed the limits;
 // the patterns over them are not applied.
@@ -439,7 +458,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 			}
 			p.extraction.addResolution(row.Path, row.ResolutionData)
 		case "facts":
-			if p.extraction == nil || !p.full || finished != p.count {
+			if !p.captureFacts || (p.full && finished != p.count) {
 				return rustDiagnostics{}, fmt.Errorf("unexpected Rust file facts")
 			}
 			p.extraction.addFacts(row.Path, row.Facts)
@@ -509,7 +528,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send func(string, string) error) error {
 	read := cancellableReader(ctx, sc.read)
 	selected := make(map[string]bool)
-	var goPaths, rustPaths, dartPaths, jsPaths []string
+	var goPaths, rustPaths, dartPaths, godotPaths, jsPaths []string
 	for _, r := range p.pending {
 		if r.file == nil {
 			continue
@@ -524,11 +543,13 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 			rustPaths = append(rustPaths, r.path)
 		case "Dart":
 			dartPaths = append(dartPaths, r.path)
+		case "GDScript":
+			godotPaths = append(godotPaths, r.path)
 		}
 		switch filepath.Ext(r.path) {
 		case ".json", ".toml", ".xml", ".kts", ".gradle", ".cfg", ".yaml":
 			selected[r.path] = true
 		}
 	}
-	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, jsPaths, selected, read, send)
+	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, godotPaths, jsPaths, selected, read, send)
 }

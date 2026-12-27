@@ -181,7 +181,7 @@ func TestPathFindsShortestRecordedChain(t *testing.T) {
 	for _, step := range response.Steps {
 		chain = append(chain, step.From.Name+">"+step.To.Name)
 	}
-	if !response.Found || response.Direction != "forward" || !slices.Equal(chain, []string{"main>Start", "Start>Helper", "Helper>Leaf"}) {
+	if !response.Found || response.Direction != "forward" || response.ViaExternal || !slices.Equal(chain, []string{"main>Start", "Start>Helper", "Helper>Leaf"}) {
 		t.Fatalf("path: %+v", response)
 	}
 	if response.Steps[0].Detail != "a.Start" || response.Steps[0].Line != 11 {
@@ -190,7 +190,7 @@ func TestPathFindsShortestRecordedChain(t *testing.T) {
 
 	// A path that only runs the other way is shown and marked reverse.
 	reverse := decodeLookup[pathResponse](t, mustLookup(t, repo, "path", "--from", "Leaf", "--to", "Start", "--format", "json"))
-	if !reverse.Found || reverse.Direction != "reverse" || reverse.Hops != 2 {
+	if !reverse.Found || reverse.Direction != "reverse" || reverse.Hops != 2 || reverse.ViaExternal {
 		t.Fatalf("reverse: %+v", reverse)
 	}
 
@@ -212,6 +212,106 @@ func TestPathFindsShortestRecordedChain(t *testing.T) {
 	text := mustLookup(t, repo, "path", "--from", "main", "--to", "Leaf")
 	if !strings.Contains(text, "Path from main to Leaf, 3 hop(s):") || !strings.Contains(text, "-CALLS-> Start (pkg/a/a.go:5)") {
 		t.Fatalf("text path:\n%s", text)
+	}
+}
+
+func TestPathUndirectedSharedCallees(t *testing.T) {
+	const both = `import relay
+
+def north():
+    relay.send()
+    fold()
+
+def south():
+    relay.send()
+    fold()
+
+def fold():
+    pass
+`
+	const external = `import relay
+
+def north():
+    relay.send()
+
+def south():
+    relay.send()
+`
+	// The local route via stage and fold takes three hops.
+	shorterExternal := strings.Replace(both, "    fold()", "    stage()", 1) + "\ndef stage():\n    fold()\n"
+	separate := strings.Replace(external, "relay.send()", "relay.receive()", 1)
+	for _, tc := range []struct {
+		name, source, via string
+	}{
+		{"local tie", both, "fold"},
+		{"only external", external, "relay.send"},
+		{"shorter external", shorterExternal, "relay.send"},
+		{"no shared callee", separate, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newRiskScopeRepo(t, map[string]string{"routes.py": tc.source})
+			args := []string{"path", "--from", "north", "--to", "south", "--undirected"}
+			raw, code := runLookup(t, repo, append(args, "--format", "json")...)
+			path := decodeLookup[pathResponse](t, raw)
+			text, textCode := runLookup(t, repo, args...)
+			if tc.via == "" {
+				if code != ExitNoMatch || textCode != ExitNoMatch || path.Found || len(path.Steps) != 0 ||
+					!strings.Contains(text, "No recorded path") || strings.Contains(raw, `"via_external"`) {
+					t.Fatalf("no path: exits %d/%d\n%s\n%s", code, textCode, raw, text)
+				}
+				return
+			}
+			if code != 0 || textCode != 0 || !path.Found || path.Direction != "undirected" || path.Hops != 2 ||
+				len(path.Steps) != 2 || path.Steps[0].To.QualifiedName != tc.via || !path.Steps[1].Against ||
+				!strings.Contains(text, "-CALLS-> "+tc.via+" (") {
+				t.Fatalf("want two hops through %s: exits %d/%d\n%s\n%s", tc.via, code, textCode, raw, text)
+			}
+			wantExternal := tc.via == "relay.send"
+			if path.Steps[0].To.External != wantExternal || path.ViaExternal != wantExternal ||
+				strings.Contains(text, "(external symbol)") != wantExternal {
+				t.Fatalf("want external = %t\n%s\n%s", wantExternal, raw, text)
+			}
+			// Sharing a callee never makes one caller reach the other.
+			raw, code = runLookup(t, repo, "path", "--from", "north", "--to", "south", "--format", "json")
+			if code != ExitNoMatch || decodeLookup[pathResponse](t, raw).Found || strings.Contains(raw, `"via_external"`) {
+				t.Fatalf("directed path: exit %d\n%s", code, raw)
+			}
+		})
+	}
+}
+
+func TestPathUndirectedPrefersLocalBeforeRoutesRejoin(t *testing.T) {
+	// Both first hops are local. The two routes rejoin at bridge, so the
+	// choice of prefix matters even before the search reaches south.
+	repo := newRiskScopeRepo(t, map[string]string{"routes.py": `import relay
+
+def north():
+    first()
+    second()
+
+def first():
+    relay.send()
+
+def second():
+    fold()
+
+def fold():
+    pass
+
+def bridge():
+    relay.send()
+    fold()
+
+def south():
+    bridge()
+`})
+	path := decodeLookup[pathResponse](t, mustLookup(t, repo, "path", "--from", "north", "--to", "south", "--undirected", "--max-depth", "4", "--format", "json"))
+	var chain []string
+	for _, step := range path.Steps {
+		chain = append(chain, step.To.QualifiedName)
+	}
+	if path.ViaExternal || !slices.Equal(chain, []string{"second", "fold", "bridge", "south"}) {
+		t.Fatalf("expected the local four-hop path, got %v", chain)
 	}
 }
 

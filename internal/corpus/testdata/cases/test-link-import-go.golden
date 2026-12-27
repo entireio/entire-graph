@@ -1,0 +1,36 @@
+stats files=3 parsed=3 symbols=9 relations=20 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "calc/calc.go" Go
+file "calc/calc_test.go" Go
+file "go.mod" Go Module
+external external:import:testing import "testing"
+symbol Go:calc/calc.go:function:Add 3-5 "func Add(a, b int) int"
+symbol Go:calc/calc.go:function:Mul 7-9 "func Mul(a, b int) int"
+symbol Go:calc/calc.go:function:Unused 11-13 "func Unused() int"
+symbol Go:calc/calc_test.go:function:TestAdd 9-13 "func TestAdd(t *testing.T)"
+symbol Go:calc/calc_test.go:function:TestSumOfTwo 15-19 "func TestSumOfTwo(t *testing.T)"
+symbol Go:calc/calc_test.go:function:check 21-23 "func check(a, b int) int"
+symbol Go:calc/calc_test.go:function:TestProduct 25-29 "func TestProduct(t *testing.T)"
+symbol Go:calc/calc_test.go:function:TestMentionsOnly 31-34 "func TestMentionsOnly(t *testing.T)"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+CALLS Go:calc/calc_test.go:function:TestAdd -> Go:calc/calc.go:function:Add import_resolved 0.84 module/symbol
+CALLS Go:calc/calc_test.go:function:TestProduct -> Go:calc/calc_test.go:function:check exact 0.92 file/symbol
+CALLS Go:calc/calc_test.go:function:TestSumOfTwo -> Go:calc/calc.go:function:Add import_resolved 0.84 module/symbol
+CALLS Go:calc/calc_test.go:function:check -> Go:calc/calc.go:function:Mul import_resolved 0.84 module/symbol
+DATA_FLOWS Go:calc/calc_test.go:function:check -> Go:calc/calc.go:function:Mul package 0.7 module/symbol
+DEFINES file:calc/calc.go -> Go:calc/calc.go:function:Add exact 1 file/symbol
+DEFINES file:calc/calc.go -> Go:calc/calc.go:function:Mul exact 1 file/symbol
+DEFINES file:calc/calc.go -> Go:calc/calc.go:function:Unused exact 1 file/symbol
+DEFINES file:calc/calc_test.go -> Go:calc/calc_test.go:function:TestAdd exact 1 file/symbol
+DEFINES file:calc/calc_test.go -> Go:calc/calc_test.go:function:TestMentionsOnly exact 1 file/symbol
+DEFINES file:calc/calc_test.go -> Go:calc/calc_test.go:function:TestProduct exact 1 file/symbol
+DEFINES file:calc/calc_test.go -> Go:calc/calc_test.go:function:TestSumOfTwo exact 1 file/symbol
+DEFINES file:calc/calc_test.go -> Go:calc/calc_test.go:function:check exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+IMPORTS file:calc/calc_test.go -> external:import:testing name_only 0.8 external/external
+IMPORTS file:calc/calc_test.go -> file:calc/calc.go import_resolved 0.93 module/file
+SIMILAR_TO Go:calc/calc_test.go:function:TestAdd -> Go:calc/calc_test.go:function:TestSumOfTwo pattern 0.86 workspace/symbol
+TESTS Go:calc/calc_test.go:function:TestAdd -> Go:calc/calc.go:function:Add name_only 0.8 module/symbol
+TESTS Go:calc/calc_test.go:function:TestProduct -> Go:calc/calc.go:function:Mul import_resolved 0.8 module/symbol
+TESTS Go:calc/calc_test.go:function:TestSumOfTwo -> Go:calc/calc.go:function:Add import_resolved 0.8 module/symbol
+records sha256 8c2ec3f3242d6a4fb46a048b818788f1b6e6289a98bfcd9c4093cc02cb011905

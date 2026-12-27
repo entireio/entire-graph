@@ -3,6 +3,7 @@ name: release
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - .github/workflows/release.yml
       - scripts/release.sh
@@ -34,13 +35,14 @@ env:
 # A tag push and a nightly's explicit dispatch can both build the same release.
 # Serialize them by release version so an existing draft is completed in place.
 concurrency:
-  group: release-${{ github.ref_name }}
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && 'pr-release' || 'release' }}-${{ github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The publish job attests whatever the earlier jobs produce, so every action
   # in this workflow must be pinned to a commit, never a movable tag.
   pins:
+    if: ${{ !github.event.pull_request.draft }}
     name: action pins
     runs-on: ubuntu-24.04
     steps:
@@ -60,6 +62,7 @@ jobs:
           /usr/bin/python3 scripts/check-action-pins.py .github/workflows/release.yml
 
   build:
+    if: ${{ !github.event.pull_request.draft }}
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})
     strategy:
       fail-fast: false

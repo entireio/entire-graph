@@ -1,4 +1,4 @@
-stats files=13 parsed=13 symbols=14 relations=26 partial_failures=0 completeness=ok
+stats files=13 parsed=13 symbols=14 relations=25 partial_failures=0 completeness=ok
 languages JavaScript=semantic TypeScript=semantic
 file "a_lazy.tsx" TypeScript
 file "b_await.ts" TypeScript
@@ -49,8 +49,7 @@ IMPORTS file:c_tmpl.ts -> file:pages/Page.tsx import_resolved 0.95 module/file
 IMPORTS file:d_type.ts -> file:pages/Page.tsx import_resolved 0.95 module/file
 IMPORTS file:e_then.ts -> file:pages/Page.tsx import_resolved 0.95 module/file
 IMPORTS file:eq.ts -> file:lib/config.js import_resolved 0.95 module/file
-IMPORTS file:f_shadow.js -> file:lib/config.js import_resolved 0.95 module/file
 IMPORTS file:h_inner.js -> file:lib/config.js import_resolved 0.95 module/file
 IMPORTS file:server.js -> file:lib/config.js import_resolved 0.95 module/file
 IMPORTS file:static.ts -> file:pages/Page.tsx import_resolved 0.95 module/file
-records sha256 53ddb687e3aa2ab177e71da5d1799c0416cfac19f7d372d46942df07ffadc8bb
+records sha256 b8a3e111d968745343734693e7898555f4d9699785311914661273d491a72ccb

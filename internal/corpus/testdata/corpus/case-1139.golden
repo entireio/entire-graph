@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=9 relations=25 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=9 relations=28 partial_failures=0 completeness=ok
 languages Python=semantic
 file "other.py" Python
 file "report.py" Python
@@ -38,7 +38,10 @@ IMPORTS file:tests/test_other.py -> file:other.py import_resolved 0.88 module/fi
 IMPORTS file:tests/test_report.py -> external:import:report.SelectionReport name_only 0.8 external/external
 IMPORTS file:tests/test_report.py -> external:import:report.parse name_only 0.8 external/external
 IMPORTS file:tests/test_report.py -> file:report.py import_resolved 0.88 module/file
+TESTS Python:tests/test_other.py:function:test_other_parse -> Python:other.py:function:parse import_resolved 0.8 module/symbol
 TESTS Python:tests/test_report.py:function:test_parse -> Python:report.py:function:parse import_resolved 0.8 module/symbol
+TESTS Python:tests/test_report.py:function:test_render -> Python:report.py:class:SelectionReport import_resolved 0.8 module/symbol
 TESTS Python:tests/test_report.py:function:test_render -> Python:report.py:method:SelectionReport.render name_only 0.8 module/symbol
+TESTS Python:tests/test_report.py:function:test_total -> Python:report.py:class:SelectionReport import_resolved 0.8 module/symbol
 TESTS Python:tests/test_report.py:function:test_total -> Python:report.py:method:SelectionReport.total name_only 0.8 module/symbol
-records sha256 cdeb4cc95e272cf8562b6f477e6c40a54dc49200a925a357d11b07a0059d4246
+records sha256 fa9f58b788e7f91131be5d81f1ff4c6b00e4242996bf9fdb9d9f19a88b01bc4e

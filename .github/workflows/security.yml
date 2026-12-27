@@ -6,6 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
@@ -19,6 +20,7 @@ concurrency:
 
 jobs:
   cargo-deny:
+    if: ${{ !github.event.pull_request.draft }}
     name: cargo deny (advisories, licences, sources)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -37,6 +39,7 @@ jobs:
         run: python3 -B scripts/cargo-deny-canary.py
 
   unwrap-allowlist:
+    if: ${{ !github.event.pull_request.draft }}
     name: No new unwrap in the engine
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -50,6 +53,7 @@ jobs:
           python3 -B scripts/unwrap-allowlist.py check
 
   action-pins:
+    if: ${{ !github.event.pull_request.draft }}
     name: Actions pinned by commit
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -62,3 +66,5 @@ jobs:
           # The runner's system Python carries PyYAML (python3-yaml).
           /usr/bin/python3 -B scripts/check-action-pins-test.py
           /usr/bin/python3 -B scripts/check-action-pins.py .github/workflows/*.yml .github/actions/*/action.yml action.yml
+      - name: Check pull request readiness guards
+        run: /usr/bin/python3 -I scripts/ready-ci-test.py

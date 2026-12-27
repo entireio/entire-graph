@@ -1,4 +1,4 @@
-stats files=14 parsed=14 symbols=57 relations=169 partial_failures=0 completeness=ok
+stats files=14 parsed=14 symbols=58 relations=173 partial_failures=0 completeness=ok
 languages Python=semantic
 file "app/util.py" Python
 file "hard/__init__.py" Python
@@ -16,7 +16,6 @@ file "hard/shadowed.py" Python
 file "hard/stdlib_shadow.py" Python
 external external:import:functools import "functools"
 external external:symbol:functools.wraps symbol "functools.wraps"
-external external:symbol:hard.reexport_mid.original_function symbol "hard.reexport_mid.original_function"
 symbol Python:app/util.py:function:count 1-2 "def count(xs)"
 symbol Python:app/util.py:function:read 4-5 "def read(p)"
 symbol Python:hard/aliased.py:function:via_alias 7-8 "def via_alias(n: int) -> int"
@@ -59,6 +58,7 @@ symbol Python:hard/inheritance.py:method:Derived.shared 22-23 "def shared(self) 
 symbol Python:hard/inheritance.py:class:Leaf 26-30 "class Leaf(Derived)"
 symbol Python:hard/inheritance.py:method:Leaf.run 29-30 "def run(self, n: int) -> int" qualified "Leaf.run" in Python:hard/inheritance.py:class:Leaf
 symbol Python:hard/reexport_base.py:function:original_function 4-5 "def original_function(x: int) -> int"
+symbol Python:hard/reexport_base.py:variable:ORIGINAL_CONST 8-8 "ORIGINAL_CONST"
 symbol Python:hard/reexport_leaf.py:function:uses_reexported 10-11 "def uses_reexported(n: int) -> int"
 symbol Python:hard/self_recursive.py:function:factorial 4-5 "def factorial(n: int) -> int"
 symbol Python:hard/self_recursive.py:function:even 8-9 "def even(n: int) -> bool"
@@ -102,8 +102,9 @@ CALLS Python:hard/deep_chain.py:function:step_18 -> Python:hard/deep_chain.py:fu
 CALLS Python:hard/deep_chain.py:function:step_19 -> Python:hard/deep_chain.py:function:step_18 exact 0.92 file/symbol
 CALLS Python:hard/inheritance.py:method:Leaf.run -> Python:hard/inheritance.py:method:Derived.shared type_inferred 0.82 file/symbol
 CALLS Python:hard/inheritance.py:method:Leaf.run -> Python:hard/inheritance.py:method:Middle.compute type_inferred 0.82 file/symbol
-CALLS Python:hard/reexport_leaf.py:function:uses_reexported -> external:symbol:hard.reexport_mid.original_function import_external 0.78 external/external
+CALLS Python:hard/reexport_leaf.py:function:uses_reexported -> Python:hard/reexport_base.py:function:original_function import_resolved 0.86 module/symbol
 CALLS Python:hard/self_recursive.py:function:even -> Python:hard/self_recursive.py:function:odd exact 0.92 file/symbol
+CALLS Python:hard/self_recursive.py:function:factorial -> Python:hard/self_recursive.py:function:factorial exact 0.92 file/symbol
 CALLS Python:hard/self_recursive.py:function:odd -> Python:hard/self_recursive.py:function:even exact 0.92 file/symbol
 CALLS Python:hard/self_recursive.py:function:triple_a -> Python:hard/self_recursive.py:function:triple_b exact 0.92 file/symbol
 CALLS Python:hard/self_recursive.py:function:triple_b -> Python:hard/self_recursive.py:function:triple_c exact 0.92 file/symbol
@@ -164,6 +165,8 @@ DATA_FLOWS Python:hard/deep_chain.py:function:step_19 -> Python:hard/deep_chain.
 DATA_FLOWS Python:hard/deep_chain.py:function:step_19 -> Python:hard/deep_chain.py:function:step_18 exact 0.7 file/symbol
 DATA_FLOWS Python:hard/reexport_base.py:function:original_function -> Python:hard/aliased.py:function:via_alias import_resolved 0.75 module/symbol
 DATA_FLOWS Python:hard/reexport_base.py:function:original_function -> Python:hard/conditional.py:function:maybe name_only 0.68 module/symbol
+DATA_FLOWS Python:hard/reexport_base.py:function:original_function -> Python:hard/reexport_leaf.py:function:uses_reexported import_resolved 0.75 module/symbol
+DATA_FLOWS Python:hard/reexport_leaf.py:function:uses_reexported -> Python:hard/reexport_base.py:function:original_function import_resolved 0.7 module/symbol
 DATA_FLOWS Python:hard/shadow_other.py:function:process -> Python:hard/shadow_other.py:function:other_caller exact 0.75 file/symbol
 DATA_FLOWS Python:hard/shadowed.py:function:process -> Python:hard/conditional.py:function:function_local_import import_resolved 0.75 module/symbol
 DATA_FLOWS Python:hard/shadowed.py:function:process -> Python:hard/shadowed.py:function:caller exact 0.75 file/symbol
@@ -210,6 +213,7 @@ DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:method:Derived.sh
 DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:method:Leaf.run exact 1 file/symbol
 DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:method:Middle.compute exact 1 file/symbol
 DEFINES file:hard/reexport_base.py -> Python:hard/reexport_base.py:function:original_function exact 1 file/symbol
+DEFINES file:hard/reexport_base.py -> Python:hard/reexport_base.py:variable:ORIGINAL_CONST exact 1 file/symbol
 DEFINES file:hard/reexport_leaf.py -> Python:hard/reexport_leaf.py:function:uses_reexported exact 1 file/symbol
 DEFINES file:hard/self_recursive.py -> Python:hard/self_recursive.py:function:even exact 1 file/symbol
 DEFINES file:hard/self_recursive.py -> Python:hard/self_recursive.py:function:factorial exact 1 file/symbol
@@ -243,4 +247,4 @@ PARAM_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_sh
 SIMILAR_TO Python:hard/decorated.py:function:deco -> Python:hard/decorated.py:function:retrying pattern 0.83 workspace/symbol
 SIMILAR_TO Python:hard/inheritance.py:method:Base.shared -> Python:hard/inheritance.py:method:Derived.shared pattern 1 workspace/symbol
 USES_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_shadow.py:class:dict name_only 0.75 module/symbol
-records sha256 982ec2e227f5aef1cf76ce70a1e5700498bffd13788b55644b9f9045de766c78
+records sha256 b165680db51e15184b313e4e84bfbb58475fd52f64b94d3a89aba0c073ce5834

@@ -1,5 +1,6 @@
 //! Collect static module references before the native tree is released.
 //! Byte ranges keep call ownership precise even on shared lines.
+use super::bash_scopes::{self, Base, Shell};
 use super::*;
 use std::{collections::HashMap, ops::Range};
 
@@ -14,6 +15,8 @@ pub(crate) struct Sites {
     pub calls: Vec<Call>,
     pub locals: HashMap<String, Vec<Local>>,
     pub clauses: HashMap<usize, std::ops::RangeInclusive<usize>>,
+    // The own-directory analysis of a Bash file.
+    pub shell: Option<Shell>,
 }
 
 #[derive(Debug)]
@@ -26,9 +29,14 @@ pub(crate) struct Local {
 #[derive(Debug)]
 pub(crate) struct Import {
     pub spec: String,
+    pub deferred: Option<import_context::Site>,
     pub filters: Vec<(bool, Vec<String>)>,
     pub alias: String,
     pub scope: Range<usize>,
+    pub base: Base,
+    // The shell command that runs or sources the file, such as `python3`
+    // or `source`: a shell function or alias of that name replaces it.
+    pub runner: Option<String>,
 }
 
 #[derive(Debug)]
@@ -37,11 +45,16 @@ pub(crate) struct Call {
     pub span: Range<usize>,
     pub line: usize,
     pub script: bool,
+    // The language of a script run through an interpreter such as
+    // `python3 tool.py`. Without one a script is in the caller's language.
+    pub language: Option<&'static str>,
     pub arity: Option<usize>,
     pub awaited: bool,
+    pub base: Base,
+    pub runner: Option<String>,
 }
 
-fn literal(s: &str) -> Option<&str> {
+pub(super) fn literal(s: &str) -> Option<&str> {
     let raw = match s.chars().next()? {
         quote @ ('\'' | '"') => s.strip_prefix(quote)?.strip_suffix(quote)?,
         _ => s,
@@ -55,6 +68,16 @@ pub(super) fn masked(lang: Language, src: &[u8]) -> std::borrow::Cow<'_, [u8]> {
         Language::Dart => mask::dart(src).into(),
         _ => src.into(),
     }
+}
+
+/// The text a cold parse parses: the masks above, then the identifier
+/// mask the grammar needs. Every byte offset is kept.
+pub(super) fn parse_text(lang: Language, src: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let mut text = masked(lang, src);
+    if let Some(names) = mask::names_for(lang).filter(|_| !text.is_ascii()) {
+        mask::identifiers(text.to_mut(), names);
+    }
+    text
 }
 
 fn supported(lang: Language) -> bool {
@@ -73,10 +96,7 @@ pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
     }
     let mut parser = Parser::new(grammar);
     // Parse what a cold parse parses: the identifier mask as well.
-    let mut text = masked(lang, &f.content);
-    if let Some(names) = mask::names_for(lang).filter(|_| !text.is_ascii()) {
-        mask::identifiers(text.to_mut(), names);
-    }
+    let mut text = parse_text(lang, &f.content);
     let Some(tree) = super::dialect::parse(&mut parser, (lang, &f.path), &f.content, &mut text)
     else {
         f.failures.push(diagnostic(
@@ -134,8 +154,18 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
     let mut sites = Sites::default();
     let mut lua_loaders = Vec::new();
-    let mut stack = vec![(root, root, root.end(), 0)];
-    while let Some((n, parent, end, depth)) = stack.pop() {
+    let analysis = (lang == Bash).then(|| bash_scopes::analyze(root, src));
+    // A static path: a literal word, or one under the script's own
+    // directory, spelled as the source spells it.
+    let path = |node: Node| {
+        let literal = literal(text(node)).map(|spec| (spec.to_owned(), Base::Caller));
+        literal.or_else(|| {
+            let (path, site) = analysis.as_ref()?.path(node)?;
+            Some((text(node).to_owned(), Base::OwnDir { path, site }))
+        })
+    };
+    let mut stack = vec![(root, root, root.end(), 0, false)];
+    while let Some((n, parent, end, depth, deferred)) = stack.pop() {
         if depth >= LIMIT {
             continue;
         }
@@ -164,11 +194,20 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             {
                 branch_end = child.start();
             }
-            stack.push((child, n, branch_end, depth + 1));
+            let body = matches!((lang, child.ty()), (Lua, b"function_body"))
+                || lang == Bash
+                    && n.ty() == b"function_definition"
+                    && n.field(b"body")
+                        .is_some_and(|body| body.start() == child.start());
+            stack.push((child, n, branch_end, depth + 1, deferred || body));
         }
         let mut import = |spec: &str, alias: &str| {
             sites.imports.push(Import {
                 spec: spec.to_owned(),
+                deferred: deferred.then(|| import_context::Site {
+                    reason: import_context::Reason::Function,
+                    line: unsafe { ts_node_start_point(n).row as usize + 1 },
+                }),
                 filters: Vec::new(),
                 alias: alias.to_owned(),
                 scope: if lang == Lua && parent.ty() == b"variable_declaration" {
@@ -176,6 +215,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 } else {
                     n.start()
                 }..end,
+                base: Base::Caller,
+                runner: None,
             });
         };
         let mut call = |name: String, span: Range<usize>, script: bool| {
@@ -194,6 +235,9 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 span,
                 line,
                 script,
+                language: None,
+                base: Base::Caller,
+                runner: None,
                 awaited: lang == Dart && parent.ty() == b"await_expression",
                 arity: (lang == Elixir).then(|| {
                     let piped = parent.ty() == b"binary_operator"
@@ -254,9 +298,12 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         .collect();
                     sites.exports.push(Import {
                         spec: spec.to_owned(),
+                        deferred: None,
                         filters,
                         alias: String::new(),
                         scope: 0..0,
+                        base: Base::Caller,
+                        runner: None,
                     });
                 }
             }
@@ -523,21 +570,41 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 let Some(cmd) = n.field(b"name") else {
                     continue;
                 };
+                let arg = n.field(b"argument").and_then(|a| path(a).map(|s| (a, s)));
                 let Some(name) = literal(text(cmd)) else {
-                    continue;
-                };
-                let arg = n
-                    .field(b"argument")
-                    .and_then(|a| literal(text(a)).map(|s| (a, s)));
-                match name {
-                    "source" | "." => {
-                        if let Some((_, spec)) = arg {
-                            import(spec, "")
+                    // `"$here/b.sh"` runs a script under the script's own
+                    // directory. Any other computed command stays unknown.
+                    if let Some((spec, base)) = path(cmd) {
+                        call(spec, cmd.start()..cmd.end(), true);
+                        if let Some(script) = sites.calls.last_mut() {
+                            script.base = base;
                         }
                     }
-                    "bash" | "sh" => {
-                        if let Some((a, spec)) = arg {
-                            call(spec.into(), a.start()..a.end(), true)
+                    continue;
+                };
+                match name {
+                    "source" | "." => {
+                        if let Some((_, (spec, base))) = arg {
+                            import(&spec, "");
+                            if let Some(sourced) = sites.imports.last_mut() {
+                                sourced.base = base;
+                                sourced.runner = Some(name.into());
+                            }
+                        }
+                    }
+                    _ if bash_scopes::interpreter(name).is_some() => {
+                        // Keep the `python3` call so a shell function of that
+                        // name still resolves; `bash` and `sh` never had one.
+                        if !matches!(name, "bash" | "sh") {
+                            call(name.into(), cmd.start()..cmd.end(), false);
+                        }
+                        if let Some((a, (spec, base))) = arg {
+                            call(spec, a.start()..a.end(), true);
+                            if let Some(script) = sites.calls.last_mut() {
+                                script.language = bash_scopes::interpreter(name).flatten();
+                                script.base = base;
+                                script.runner = Some(name.into());
+                            }
                         }
                     }
                     _ => call(
@@ -568,6 +635,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             });
         }
     }
+    sites.shell = analysis.map(|a| a.shell);
     Some(Box::new(sites))
 }
 

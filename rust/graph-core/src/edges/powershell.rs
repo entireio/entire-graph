@@ -9,6 +9,7 @@ type Loader<'a> = (&'a File, usize);
 #[derive(Default)]
 pub(super) struct Index<'a> {
     paths: HashMap<String, Option<&'a File>>,
+    directories: HashSet<String>,
     modules: HashMap<String, Option<String>>,
     scope_ids: HashMap<&'a str, Option<usize>>,
     scopes: Vec<Names<'a>>,
@@ -34,16 +35,76 @@ fn bind<'a, K: std::hash::Hash + Eq>(
 }
 
 struct LiteralPath {
+    name: String,
     path: String,
     script_relative: bool,
 }
 
+impl LiteralPath {
+    fn module(import: &ModuleImport) -> Option<Self> {
+        let mut spec = static_path(&import.path)?;
+        spec.script_relative |= import.using && spec.path.contains('/');
+        Some(spec)
+    }
+
+    // A rooted or drive-qualified path is a literal dependency, but it
+    // cannot be looked up relative to the repository.
+    fn is_relative(&self) -> bool {
+        !self.path.starts_with('/') && !self.path.contains(':')
+    }
+
+    fn repository_path(&self, from: &File) -> String {
+        // The working directory stays at the repository root even when
+        // dot-sourcing changes the script that supplies $PSScriptRoot.
+        let base = if self.script_relative {
+            directory(&from.path)
+        } else {
+            ""
+        };
+        modules::clean(&base.to_lowercase(), &self.path)
+    }
+
+    fn names_directory(&self) -> bool {
+        matches!(self.path.rsplit('/').next(), Some("" | "." | ".."))
+    }
+
+    fn unbound_key(&self, from: &File) -> String {
+        if !self.is_relative() || !self.path.contains('/') {
+            return self.name.to_lowercase();
+        }
+        // Keep a path distinct from a bare name, and a directory-only
+        // import distinct from one that can infer a sibling file.
+        let mut key = format!("./{}", self.repository_path(from));
+        if self.names_directory() && !key.ends_with('/') {
+            key.push('/');
+        }
+        key
+    }
+}
+
 fn literal(text: &str) -> Option<LiteralPath> {
-    let path = match text.chars().next()? {
-        quote @ ('\'' | '"') => text[1..].strip_suffix(quote)?,
-        _ => text,
+    static_path(text).filter(LiteralPath::is_relative)
+}
+
+fn static_path(text: &str) -> Option<LiteralPath> {
+    let mut name = match text.chars().next()? {
+        quote @ ('\'' | '"') => {
+            // Only the matching delimiter needs doubling. A lone inner
+            // delimiter would mean this is not a single string literal.
+            let mut chars = text[1..].strip_suffix(quote)?.chars();
+            let mut value = String::new();
+            while let Some(ch) = chars.next() {
+                if ch == quote && chars.next() != Some(quote) {
+                    return None;
+                }
+                value.push(ch);
+            }
+            value
+        }
+        _ if text.contains(['"', '\'']) => return None,
+        _ => text.to_owned(),
     };
-    let mut path = path.replace('\\', "/").to_lowercase();
+    let mut path = name.replace('\\', "/").to_lowercase();
     let mut script_relative = false;
     if !text.starts_with('\'') {
         for prefix in ["$psscriptroot/", "${psscriptroot}/"] {
@@ -55,11 +116,18 @@ fn literal(text: &str) -> Option<LiteralPath> {
                 break;
             }
         }
+        if path.contains(['$', '`']) {
+            // Check the raw escapes before decoding. A quoted `$ is literal,
+            // but a second backtick or an unescaped variable is not.
+            if !text.starts_with('"') || path.split("`$").any(|part| part.contains(['$', '`'])) {
+                return None;
+            }
+            name = name.replace("`$", "$");
+            path = path.replace("`$", "$");
+        }
     }
-    (!path.is_empty()
-        && !path.starts_with('/')
-        && !path.contains(['$', '`', '*', '?', ':', '"', '\'']))
-    .then_some(LiteralPath {
+    (!path.is_empty() && !path.contains(['*', '?'])).then_some(LiteralPath {
+        name,
         path,
         script_relative,
     })
@@ -142,6 +210,17 @@ impl<'a> Index<'a> {
                 .and_modify(|v| *v = None)
                 .or_insert(Some(file));
         }
+        if index.paths.is_empty() {
+            return index;
+        }
+        // Every inventory path establishes its parent directories. For example,
+        // Rates/Readme.md blocks ./Rates from falling back to Rates.psm1.
+        for file in &inv.files {
+            let mut parent = directory(&file.path);
+            while !parent.is_empty() && index.directories.insert(parent.to_lowercase()) {
+                parent = directory(parent);
+            }
+        }
         index.index_scopes();
         index
     }
@@ -155,56 +234,66 @@ impl<'a> Index<'a> {
             .unwrap_or_default()
     }
 
+    fn module_at(&self, base: &str) -> Option<&'a File> {
+        *self
+            .paths
+            .get(&format!("{base}.psd1"))
+            .or_else(|| self.paths.get(&format!("{base}.psm1")))?
+    }
+
     fn target(&self, from: &File, invocation: &Invocation) -> Option<&'a File> {
-        let (spec, module) = match invocation {
+        let (literal_path, module) = match invocation {
             Invocation::Source(path) => (literal(path)?, false),
-            Invocation::Module(import) => (literal(&import.path)?, true),
+            Invocation::Module(import) => {
+                let spec = LiteralPath::module(import).filter(LiteralPath::is_relative)?;
+                // Without a separator the entire literal is a module
+                // name. Never retry it as a filename or a shorter name.
+                if import.using && !spec.path.contains('/') {
+                    let base = self.modules.get(&spec.path)?.as_deref()?;
+                    return self.module_at(base);
+                }
+                (spec, true)
+            }
             Invocation::Call(_) => return None,
         };
-        // The static execution model starts at the repository root.
-        // Dot-sourcing changes $PSScriptRoot, not the working directory.
-        let base = if spec.script_relative {
-            directory(&from.path)
-        } else {
-            ""
-        };
-        let spec = spec.path;
-        let path = modules::clean(&base.to_lowercase(), &spec);
+        let spec = literal_path.path.as_str();
+        // Import-Module accepts both names and filenames. Check uniqueness
+        // before trying the working directory to avoid preferring a root copy.
+        if module && !spec.contains('/') {
+            let name = spec
+                .strip_suffix(".psm1")
+                .or_else(|| spec.strip_suffix(".psd1"))
+                .unwrap_or(spec);
+            if let Some(location) = self.modules.get(name) {
+                let base = location.as_ref()?;
+                let suffix = &spec[name.len()..];
+                if !suffix.is_empty() {
+                    return *self.paths.get(&format!("{base}{suffix}"))?;
+                }
+                return self.module_at(base);
+            }
+        }
+        let path = literal_path.repository_path(from);
+        // Cleaning drops a trailing separator. A directory selects its own
+        // same-named manifest or script, never a file beside the directory.
+        if module && (literal_path.names_directory() || self.directories.contains(&path)) {
+            let name = path.rsplit('/').next()?;
+            return self.module_at(&format!("{path}/{name}"));
+        }
         if let Some(target) = self.paths.get(&path) {
             if !module && path.ends_with(".psd1") {
                 return None;
             }
             return *target;
         }
-        if module {
-            let name = spec.rsplit('/').next()?;
-            for candidate in [
-                format!("{path}.psd1"),
-                format!("{path}.psm1"),
-                format!("{path}/{name}.psd1"),
-                format!("{path}/{name}.psm1"),
-            ] {
-                if let Some(target) = self.paths.get(&candidate) {
-                    return *target;
-                }
-            }
-            if !spec.contains('/') {
-                let (name, ext) = if let Some(name) = spec.strip_suffix(".psm1") {
-                    (name, "psm1")
-                } else if let Some(name) = spec.strip_suffix(".psd1") {
-                    (name, "psd1")
-                } else {
-                    (spec.as_str(), "")
-                };
-                let base = self.modules.get(name)?.as_ref()?;
-                if !ext.is_empty() {
-                    return *self.paths.get(&format!("{base}.{ext}"))?;
-                }
-                return *self
-                    .paths
-                    .get(&format!("{base}.psd1"))
-                    .or_else(|| self.paths.get(&format!("{base}.psm1")))?;
-            }
+        // After checking directories and exact files, Import-Module can
+        // append an extension only to an undotted final component. Even
+        // ./Contoso.Tools is a filename here. Bare Contoso.Tools uses the
+        // module index above.
+        if matches!(invocation, Invocation::Module(import) if !import.using)
+            && !path.rsplit('/').next()?.contains('.')
+        {
+            return self.module_at(&path);
         }
         None
     }
@@ -515,6 +604,7 @@ impl<'a> Index<'a> {
         let default_global = file.path.to_ascii_lowercase().ends_with(".ps1");
         let mut globals = HashMap::<usize, Vec<(String, &Symbol)>>::new();
         let mut imported = HashSet::new();
+        let mut unbound = HashSet::new();
         let mut bindings = HashMap::<(Option<usize>, String), Option<&Symbol>>::new();
         let ids: HashMap<_, _> = file
             .symbols
@@ -546,6 +636,35 @@ impl<'a> Index<'a> {
         }
         for cmd in &script.commands {
             let Some(target) = self.target(file, &cmd.kind) else {
+                // A literal module specifier is still a dependency when
+                // it has no unique local target. Never install its names.
+                let Invocation::Module(import) = &cmd.kind else {
+                    continue;
+                };
+                let Some(spec) = LiteralPath::module(import) else {
+                    continue;
+                };
+                let key = spec.unbound_key(file);
+                let to_id = format!("external:import:{key}");
+                if !unbound.insert(key) {
+                    continue;
+                }
+                emit(Relation {
+                    record_type: "relation",
+                    from_id: file.id.clone(),
+                    to_id,
+                    kind: "IMPORTS".into(),
+                    confidence: 0.8,
+                    reason: "PowerShell module has no unique repository target".into(),
+                    relation_scope: "external".into(),
+                    resolution: "name_only".into(),
+                    target_kind: "external".into(),
+                    evidence: vec![Evidence::new(
+                        "import", &file.path, cmd.line, cmd.line, &spec.name,
+                    )],
+                    provenance: "EXTRACTED".into(),
+                    ..Default::default()
+                });
                 continue;
             };
             if target.id == file.id {
@@ -679,6 +798,13 @@ mod tests {
     use super::*;
 
     fn run(sources: &[(&str, &str)]) -> Vec<Relation> {
+        run_with_files(sources, [])
+    }
+
+    fn run_with_files(
+        sources: &[(&str, &str)],
+        extra: impl IntoIterator<Item = File>,
+    ) -> Vec<Relation> {
         let mut inv = Inventory {
             files: sources
                 .iter()
@@ -689,6 +815,7 @@ mod tests {
                     content: source.as_bytes().to_vec(),
                     ..Default::default()
                 })
+                .chain(extra)
                 .collect(),
             ..Default::default()
         };
@@ -789,12 +916,18 @@ Import-Module "$PSScriptRoot/Local.psm1"
                 ("tools/common.ps1", "function Read-Local {}"),
                 ("tools/Tools.psm1", "function Use-Tool {}"),
             ]);
-            for kind in ["IMPORTS", "CALLS"] {
-                assert_eq!(
-                    edges.iter().filter(|r| r.kind == kind).count(),
-                    expected,
-                    "{base} {kind}: {edges:?}",
-                );
+            if expected == 0 {
+                assert_eq!(edges.len(), 1, "{edges:?}");
+                assert_eq!(edges[0].to_id, "external:import:./tools.psm1");
+                assert_eq!(edges[0].evidence[0].detail, "./Tools.psm1");
+            } else {
+                for kind in ["IMPORTS", "CALLS"] {
+                    assert_eq!(
+                        edges.iter().filter(|r| r.kind == kind).count(),
+                        expected,
+                        "{base} {kind}: {edges:?}",
+                    );
+                }
             }
         }
     }
@@ -829,7 +962,599 @@ function Run { get-job | Send-Result }
     }
 
     #[test]
-    fn no_dynamic_external_or_unrelated_commands() {
+    fn using_module_loads_exports_relative_to_the_script() {
+        let edges = run(&[
+            (
+                "scripts/run.ps1",
+                r#"# first directive
+using namespace Example
+UsInG MoDuLe '.\My Tools.psm1' # comment
+using module More
+function Invoke-Test { Get-ItemCount; Get-More; Hidden }"#,
+            ),
+            (
+                "scripts/My Tools.psm1",
+                "function Get-ItemCount {}\nfunction Hidden {}\nExport-ModuleMember Get-ItemCount",
+            ),
+            ("My Tools.psm1", "function Get-ItemCount {}"),
+            ("lib/More.psm1", "function Get-More {}"),
+        ]);
+        let targets: Vec<_> = edges
+            .iter()
+            .map(|r| (r.kind.as_str(), r.to_id.as_str()))
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                ("IMPORTS", "scripts/My Tools.psm1"),
+                ("IMPORTS", "lib/More.psm1"),
+                (
+                    "CALLS",
+                    ":PowerShell:scripts/My Tools.psm1:function:Get-ItemCount"
+                ),
+                ("CALLS", ":PowerShell:lib/More.psm1:function:Get-More"),
+            ]
+        );
+        assert_eq!(edges[0].evidence[0].start_line, 3);
+        assert!(edges.iter().all(|r| r.resolution == "import_resolved"));
+    }
+
+    #[test]
+    fn explicit_using_module_paths_select_siblings_among_duplicates() {
+        let edges = run(&[
+            (
+                "scripts/run.ps1",
+                "using module ./Weights.psm1\nusing module \".\\Rates.PSD1\"\nGet-Weight\nGet-Rate",
+            ),
+            ("scripts/Weights.psm1", "function Get-Weight {}"),
+            ("other/Weights.psm1", "function Get-Weight {}"),
+            ("scripts/Rates.psd1", "@{RootModule='Values.psm1'}"),
+            ("scripts/Values.psm1", "function Get-Rate {}"),
+            ("Rates.psd1", "@{RootModule='Other.psm1'}"),
+            ("Other.psm1", "function Get-Rate {}"),
+        ]);
+        let targets: Vec<_> = edges
+            .iter()
+            .map(|r| (r.kind.as_str(), r.to_id.as_str()))
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                ("IMPORTS", "scripts/Weights.psm1"),
+                ("IMPORTS", "scripts/Rates.psd1"),
+                (
+                    "CALLS",
+                    ":PowerShell:scripts/Weights.psm1:function:Get-Weight"
+                ),
+                ("CALLS", ":PowerShell:scripts/Values.psm1:function:Get-Rate"),
+            ]
+        );
+        assert!(edges.iter().all(|r| r.resolution == "import_resolved"));
+    }
+
+    #[test]
+    fn explicit_using_module_files_must_exist_as_written() {
+        let edges = run(&[
+            (
+                "scripts/run.ps1",
+                "using module ./Weights.psm1\nusing module './Rates.psd1'\nGet-Weight\nGet-Rate",
+            ),
+            ("other/Weights.psm1", "function Get-Weight {}"),
+            ("scripts/Weights.psm1.psm1", "function Get-Weight {}"),
+            ("Rates.psd1", "@{RootModule='Other.psm1'}"),
+            ("Other.psm1", "function Get-Rate {}"),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (edge, name, key) in [
+            (&edges[0], "./Weights.psm1", "./scripts/weights.psm1"),
+            (&edges[1], "./Rates.psd1", "./scripts/rates.psd1"),
+        ] {
+            assert_eq!(edge.kind, "IMPORTS");
+            assert_eq!(edge.to_id, format!("external:import:{key}"));
+            assert_eq!(edge.evidence[0].detail, name);
+            assert_eq!(edge.resolution, "name_only");
+        }
+    }
+
+    #[test]
+    fn missing_module_files_do_not_acquire_a_second_extension() {
+        for command in ["Import-Module", "Import-Module -Name", "using module"] {
+            let edges = run(&[
+                (
+                    "run.ps1",
+                    &format!("{command} ./Rates.psm1\n{command} ./Fees.psd1\nGet-Rate\nGet-Fee"),
+                ),
+                ("Rates.psm1.psm1", "function Get-Rate {}"),
+                ("Fees.psd1.psm1", "function Get-Fee {}"),
+            ]);
+            assert_eq!(edges.len(), 2, "{command}: {edges:?}");
+            for (edge, path) in edges.iter().zip(["./rates.psm1", "./fees.psd1"]) {
+                assert_eq!(edge.kind, "IMPORTS");
+                assert_eq!(edge.to_id, format!("external:import:{path}"));
+                assert_eq!(edge.resolution, "name_only");
+            }
+        }
+    }
+
+    #[test]
+    fn module_directories_select_the_contained_module() {
+        for command in ["using module", "Import-Module"] {
+            for spec in ["./Rates/", r"'.\Rates\'", "./Rates/.", "./Rates"] {
+                let script = format!("{command} {spec}\nfunction Show-Rate {{ Get-Rate }}");
+                let files = [
+                    ("run.ps1", script.as_str()),
+                    ("Rates/Rates.psm1", "function Get-Rate { 17 }"),
+                    ("Rates.psm1", "function Get-Rate { 42 }"),
+                ];
+                for sources in [&files[..2], &files[..]] {
+                    let edges = run(sources);
+                    assert_eq!(edges.len(), 2, "{sources:?}: {edges:?}");
+                    assert_eq!(edges[0].kind, "IMPORTS");
+                    assert_eq!(edges[0].to_id, "Rates/Rates.psm1");
+                    assert_eq!(edges[1].kind, "CALLS");
+                    assert_eq!(
+                        edges[1].to_id,
+                        ":PowerShell:Rates/Rates.psm1:function:Get-Rate"
+                    );
+                    assert!(edges
+                        .iter()
+                        .all(|edge| edge.resolution == "import_resolved"));
+                }
+            }
+        }
+    }
+
+    fn assert_rate_import(edges: &[Relation], target: &str) {
+        assert_eq!(edges.len(), 2, "{target}: {edges:?}");
+        assert_eq!(edges[0].kind, "IMPORTS");
+        assert_eq!(edges[0].from_id, "run.ps1");
+        assert_eq!(edges[0].to_id, target);
+        assert_eq!(edges[1].kind, "CALLS");
+        assert_eq!(edges[1].from_id, ":PowerShell:run.ps1:function:Show-Rate");
+        assert_eq!(
+            edges[1].to_id,
+            format!(":PowerShell:{target}:function:Get-Rate")
+        );
+        assert!(edges
+            .iter()
+            .all(|edge| edge.resolution == "import_resolved"));
+    }
+
+    #[test]
+    fn dotted_module_paths_are_distinct_from_bare_names() {
+        for command in ["Import-Module", "using module"] {
+            // Use separate consumers so an explicit import cannot supply
+            // the call target for an unresolved path in the same scope.
+            let load = |spec: &str| {
+                let script = format!("{command} {spec}\nfunction Show-Rate {{ Get-Rate }}");
+                run(&[
+                    ("run.ps1", &script),
+                    ("Contoso.Tools.psm1", "function Get-Rate { 12 }"),
+                ])
+            };
+            let edges = load("./Contoso.Tools");
+            assert_eq!(edges.len(), 1, "{command}: {edges:?}");
+            assert_eq!(edges[0].kind, "IMPORTS");
+            assert_eq!(edges[0].resolution, "name_only");
+            assert_eq!(edges[0].to_id, "external:import:./contoso.tools");
+            assert_eq!(edges[0].evidence[0].detail, "./Contoso.Tools");
+
+            assert_rate_import(&load("Contoso.Tools"), "Contoso.Tools.psm1");
+            assert_rate_import(&load("./Contoso.Tools.psm1"), "Contoso.Tools.psm1");
+        }
+    }
+
+    #[test]
+    fn dotted_directories_do_not_block_module_lookup() {
+        for command in ["Import-Module", "using module"] {
+            let script = format!("{command} ./Contoso.Tools\nfunction Show-Rate {{ Get-Rate }}");
+            let edges = run(&[
+                ("run.ps1", &script),
+                ("Contoso.Tools.psm1", "function Get-Rate { 12 }"),
+                (
+                    "Contoso.Tools/Contoso.Tools.psm1",
+                    "function Get-Rate { 29 }",
+                ),
+            ]);
+            assert_rate_import(&edges, "Contoso.Tools/Contoso.Tools.psm1");
+        }
+
+        let load = |command: &str| {
+            let script = format!("{command} ./v1.2/Rates\nfunction Show-Rate {{ Get-Rate }}");
+            run(&[
+                ("run.ps1", &script),
+                ("v1.2/Rates.psm1", "function Get-Rate {}"),
+            ])
+        };
+        assert_rate_import(&load("Import-Module"), "v1.2/Rates.psm1");
+        let edges = load("using module");
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].kind, "IMPORTS");
+        assert_eq!(edges[0].to_id, "external:import:./v1.2/rates");
+        assert_eq!(edges[0].resolution, "name_only");
+    }
+
+    #[test]
+    fn extension_inference_respects_module_paths() {
+        let edges = run(&[
+            (
+                "run.ps1",
+                "using module ./Weights\nImport-Module ./Rates\nImport-Module ./Fees\nGet-Weight\nGet-Rate\nGet-Fee",
+            ),
+            ("Weights.psm1", "function Get-Weight {}"),
+            ("Rates.psm1", "function Get-Rate {}"),
+            ("Fees.psm1", "function Get-Fee {}"),
+            ("Fees/Other.psm1", "function Get-Other {}"),
+        ]);
+        let targets: Vec<_> = edges
+            .iter()
+            .map(|edge| (edge.kind.as_str(), edge.to_id.as_str()))
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                ("IMPORTS", "external:import:./weights"),
+                ("IMPORTS", "Rates.psm1"),
+                ("IMPORTS", "external:import:./fees"),
+                ("CALLS", ":PowerShell:Rates.psm1:function:Get-Rate"),
+            ]
+        );
+    }
+
+    #[test]
+    fn module_directories_include_non_powershell_and_skipped_children() {
+        for (path, language, skip) in [
+            ("Rates/Readme.md", "Markdown", false),
+            ("Rates/other.ts", "TypeScript", false),
+            ("Rates/docs/guide.md", "Markdown", false),
+            ("Rates/Other.psm1", "PowerShell", true),
+        ] {
+            let child = File {
+                id: path.into(),
+                path: path.into(),
+                language: language.into(),
+                skip,
+                ..Default::default()
+            };
+            let edges = run_with_files(
+                &[
+                    (
+                        "run.ps1",
+                        "Import-Module ./Rates\nfunction Show-Rate { Get-Rate }",
+                    ),
+                    ("Rates.psm1", "function Get-Rate { 42 }"),
+                ],
+                [child],
+            );
+            assert_eq!(edges.len(), 1, "{path}: {edges:?}");
+            assert_eq!(edges[0].kind, "IMPORTS");
+            assert_eq!(edges[0].to_id, "external:import:./rates");
+            assert_eq!(edges[0].resolution, "name_only");
+        }
+    }
+
+    #[test]
+    fn module_directory_manifests_and_missing_directories_never_use_siblings() {
+        for command in ["using module", "Import-Module"] {
+            let edges = run(&[
+                (
+                    "run.ps1",
+                    &format!("{command} ./Rates/\n{command} ./Fees/\nGet-Rate\nGet-Fee"),
+                ),
+                ("Rates/Rates.psd1", "@{RootModule='Impl.psm1'}"),
+                ("Rates/Impl.psm1", "function Get-Rate {}"),
+                ("Rates/Rates.psm1", "function Get-Rate {}"),
+                ("Rates.psm1", "function Get-Rate {}"),
+                ("Fees.psm1", "function Get-Fee {}"),
+            ]);
+            let targets: Vec<_> = edges
+                .iter()
+                .map(|edge| (edge.kind.as_str(), edge.to_id.as_str()))
+                .collect();
+            assert_eq!(
+                targets,
+                [
+                    ("IMPORTS", "Rates/Rates.psd1"),
+                    ("IMPORTS", "external:import:./fees/"),
+                    ("CALLS", ":PowerShell:Rates/Impl.psm1:function:Get-Rate"),
+                ],
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn bare_using_names_never_bind_to_matching_filenames() {
+        for dir in ["scripts/", "", "other/"] {
+            let edges = run(&[
+                (
+                    "scripts/run.ps1",
+                    "using module Weights.psm1\nusing module 'Rates.PSD1'\nusing module WEIGHTS.PSM1\nGet-Weight\nGet-Rate",
+                ),
+                (&format!("{dir}Weights.psm1"), "function Get-Weight {}"),
+                (&format!("{dir}Rates.psd1"), "@{RootModule='Values.psm1'}"),
+                (&format!("{dir}Values.psm1"), "function Get-Rate {}"),
+            ]);
+            assert_eq!(edges.len(), 2, "{dir}: {edges:?}");
+            for (edge, name, key) in [
+                (&edges[0], "Weights.psm1", "weights.psm1"),
+                (&edges[1], "Rates.PSD1", "rates.psd1"),
+            ] {
+                assert_eq!(edge.kind, "IMPORTS");
+                assert_eq!(edge.to_id, format!("external:import:{key}"));
+                assert_eq!(edge.resolution, "name_only");
+                assert_eq!(edge.evidence[0].detail, name);
+            }
+        }
+    }
+
+    #[test]
+    fn bare_using_names_include_the_suffix_in_module_lookup() {
+        let edges = run(&[
+            (
+                "scripts/run.ps1",
+                "using module \"Weights.psm1\"\nGet-Weight\nGet-Sibling",
+            ),
+            ("scripts/Weights.psm1", "function Get-Sibling {}"),
+            (
+                "lib/Weights.psm1/Weights.psm1.psm1",
+                "function Get-Weight {}",
+            ),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert_eq!(edges[0].to_id, "lib/Weights.psm1/Weights.psm1.psm1");
+        assert_eq!(
+            edges[1].to_id,
+            ":PowerShell:lib/Weights.psm1/Weights.psm1.psm1:function:Get-Weight"
+        );
+        assert!(edges.iter().all(|r| r.resolution == "import_resolved"));
+    }
+
+    #[test]
+    fn missing_modules_keep_one_unbound_import_per_literal() {
+        let edges = run(&[
+            ("main.ps1", "using module Absent\nImport-Module -Name 'Absent'\nImport-Module ./missing.psm1\nGet-Value"),
+            ("other/missing.psm1", "function Get-Value {}"),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (edge, name, key, line) in [
+            (&edges[0], "Absent", "absent", 1),
+            (&edges[1], "./missing.psm1", "./missing.psm1", 3),
+        ] {
+            assert_eq!(edge.kind, "IMPORTS");
+            assert_eq!(edge.from_id, "main.ps1");
+            assert_eq!(edge.to_id, format!("external:import:{key}"));
+            assert_eq!(edge.resolution, "name_only");
+            assert_eq!(edge.target_kind, "external");
+            assert_eq!(edge.evidence[0].start_line, line);
+            assert_eq!(edge.evidence[0].detail, name);
+        }
+    }
+
+    #[test]
+    fn missing_script_relative_imports_are_keyed_by_repository_path() {
+        let script = r#"using module ./Util.psm1
+Import-Module "$PSScriptRoot/Other.psm1"
+Import-Module ./Util.psm1
+Import-Module Missing
+Get-Util
+Get-Other"#;
+        let edges = run(&[("a/run.ps1", script), ("b/run.ps1", script)]);
+        assert_eq!(edges.len(), 8, "{edges:?}");
+        for (dir, imports) in ["a", "b"].into_iter().zip(edges.chunks_exact(4)) {
+            let file = format!("{dir}/run.ps1");
+            for (edge, (key, detail)) in imports.iter().zip([
+                (format!("./{dir}/util.psm1"), "./Util.psm1"),
+                (format!("./{dir}/other.psm1"), "$PSScriptRoot/Other.psm1"),
+                ("./util.psm1".into(), "./Util.psm1"),
+                ("missing".into(), "Missing"),
+            ]) {
+                assert_eq!(edge.from_id, file);
+                assert_eq!(edge.kind, "IMPORTS");
+                assert_eq!(edge.resolution, "name_only");
+                assert_eq!(edge.to_id, format!("external:import:{key}"));
+                assert_eq!(edge.evidence[0].detail, detail);
+            }
+        }
+    }
+
+    #[test]
+    fn equivalent_missing_paths_share_an_id_across_scripts() {
+        let edges = run(&[
+            (
+                "A/run.ps1",
+                r#"using module '.\Util.psm1'
+Import-Module "$PSScriptRoot/./UTIL.psm1""#,
+            ),
+            (
+                "b/run.ps1",
+                r#"using module ../A/Util.psm1
+Import-Module "${PSScriptRoot}\..\a\util.psm1""#,
+            ),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (edge, file) in edges.iter().zip(["A/run.ps1", "b/run.ps1"]) {
+            assert_eq!(edge.from_id, file);
+            assert_eq!(edge.to_id, "external:import:./a/util.psm1");
+            assert_eq!(edge.resolution, "name_only");
+        }
+    }
+
+    #[test]
+    fn unbound_module_ids_ignore_case_across_files() {
+        let edges = run(&[
+            ("a.ps1", "Import-Module IcePetal\nImport-Module ICEPETAL"),
+            ("b.ps1", "using module 'iCEpETAL'"),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (edge, file, name) in [
+            (&edges[0], "a.ps1", "IcePetal"),
+            (&edges[1], "b.ps1", "iCEpETAL"),
+        ] {
+            assert_eq!(edge.kind, "IMPORTS");
+            assert_eq!(edge.from_id, file);
+            assert_eq!(edge.to_id, "external:import:icepetal");
+            assert_eq!(edge.resolution, "name_only");
+            assert_eq!(edge.evidence[0].detail, name);
+            assert_eq!(edge.evidence[0].start_line, 1);
+        }
+    }
+
+    #[test]
+    fn ambiguous_and_rooted_imports_never_select_a_local_module() {
+        let edges = run(&[
+            (
+                "main.ps1",
+                r#"using module Tools
+Import-Module 'C:\Tools.psm1'
+Import-Module /modules/Tools.psm1
+Get-Thing"#,
+            ),
+            ("modules/Tools.psm1", "function Get-Thing {}"),
+            ("other/Tools.psm1", "function Get-Thing {}"),
+        ]);
+        let targets: Vec<_> = edges.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(
+            targets,
+            [
+                "external:import:tools",
+                r"external:import:c:\tools.psm1",
+                "external:import:/modules/tools.psm1",
+            ]
+        );
+    }
+
+    #[test]
+    fn bare_module_names_do_not_prefer_a_root_copy() {
+        for (command, name, key) in [
+            ("using module", "Mosaic", "mosaic"),
+            ("Import-Module -Name", "MOSAIC", "mosaic"),
+            ("Import-Module", "Mosaic.psm1", "mosaic.psm1"),
+        ] {
+            for root in ["Mosaic.psm1", "Mosaic/Mosaic.psm1"] {
+                let edges = run(&[
+                    ("run.ps1", &format!("{command} {name}\nGet-Tile")),
+                    (root, "function Get-Tile {}"),
+                    ("nested/Mosaic.psm1", "function Get-Tile {}"),
+                ]);
+                assert_eq!(edges.len(), 1, "{command}, {root}: {edges:?}");
+                assert_eq!(edges[0].kind, "IMPORTS");
+                assert_eq!(edges[0].resolution, "name_only");
+                assert_eq!(edges[0].to_id, format!("external:import:{key}"));
+                assert_eq!(edges[0].evidence[0].detail, name);
+            }
+        }
+        let edges = run(&[
+            ("run.ps1", "Import-Module ./Mosaic.psm1\nGet-Tile"),
+            ("Mosaic.psm1", "function Get-Tile {}"),
+            ("nested/Mosaic.psm1", "function Get-Tile {}"),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert_eq!(edges[0].to_id, "Mosaic.psm1");
+        assert_eq!(edges[1].to_id, ":PowerShell:Mosaic.psm1:function:Get-Tile");
+    }
+
+    #[test]
+    fn quoted_module_paths_preserve_literal_characters() {
+        for command in ["using module", "Import-Module", "Import-Module -Name"] {
+            let edges = run(&[
+                (
+                    "run.ps1",
+                    &format!(
+                        r#"{command} "./O'Brien.psm1"
+{command} './With$Tag.psm1'
+{command} './Can''t$Find.psm1'
+Get-Book
+Get-Tag"#
+                    ),
+                ),
+                ("O'Brien.psm1", "function Get-Book {}"),
+                ("With$Tag.psm1", "function Get-Tag {}"),
+            ]);
+            let targets: Vec<_> = edges
+                .iter()
+                .map(|r| (r.kind.as_str(), r.to_id.as_str()))
+                .collect();
+            assert_eq!(
+                targets,
+                [
+                    ("IMPORTS", "O'Brien.psm1"),
+                    ("IMPORTS", "With$Tag.psm1"),
+                    ("IMPORTS", "external:import:./can't$find.psm1"),
+                    ("CALLS", ":PowerShell:O'Brien.psm1:function:Get-Book"),
+                    ("CALLS", ":PowerShell:With$Tag.psm1:function:Get-Tag"),
+                ],
+                "{command}"
+            );
+            assert_eq!(edges[2].evidence[0].detail, "./Can't$Find.psm1");
+        }
+    }
+
+    #[test]
+    fn escaped_dollars_are_literal_but_interpolation_is_not() {
+        for command in ["using module", "Import-Module", "Import-Module -Name"] {
+            let edges = run(&[
+                (
+                    "run.ps1",
+                    &format!(
+                        r#"{command} "./One`$Coin.psm1"
+{command} "./Two`$Coin$Var.psm1"
+{command} "./Two``$Coin.psm1"
+{command} "./Missing`$Coin.psm1"
+function Show-Rate {{ Get-Rate; Get-Other }}"#
+                    ),
+                ),
+                ("One$Coin.psm1", "function Get-Rate {}"),
+                ("Two$Coin$Var.psm1", "function Get-Other {}"),
+                ("Two`$Coin.psm1", "function Get-Other {}"),
+            ]);
+            assert_eq!(edges.len(), 3, "{command}: {edges:?}");
+            assert_eq!(edges[0].kind, "IMPORTS");
+            assert_eq!(edges[0].to_id, "One$Coin.psm1");
+            assert_eq!(edges[1].to_id, "external:import:./missing$coin.psm1");
+            assert_eq!(edges[1].evidence[0].detail, "./Missing$Coin.psm1");
+            assert_eq!(edges[2].kind, "CALLS");
+            assert_eq!(
+                edges[2].to_id,
+                ":PowerShell:One$Coin.psm1:function:Get-Rate"
+            );
+        }
+    }
+
+    #[test]
+    fn only_static_module_arguments_and_standalone_directives_are_imports() {
+        let edges = run(&[
+            (
+                "run.ps1",
+                r#"using namespace Tools
+using assembly Tools
+using module $variable
+using module @{ModuleName='Tools'}
+using module "$PSScriptRoot/Tools.psm1"
+using module "./With$Tag.psm1"
+# using module Tools
+& using module Tools
+Write-Output 'using module Tools'
+using module Tools
+function Test { using module Tools }
+Write-Output 1 | using module Tools
+Import-Module (Get-Name)
+Import-Module @options
+Import-Module -Name @{ModuleName='Tools'}
+Import-Module "$dir/Tools.psm1"
+Import-Module "./With$Tag.psm1"
+Import-Module -Name "./With$Tag.psm1"
+Get-Tag
+Get-Thing"#,
+            ),
+            ("Tools.psm1", "function Get-Thing {}"),
+            ("With$Tag.psm1", "function Get-Tag {}"),
+        ]);
+        assert!(edges.is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn no_dynamic_or_unrelated_commands() {
         let edges = run(&[
             (
                 "deploy.ps1",
@@ -839,6 +1564,7 @@ function Run { get-job | Send-Result }
 Import-Module $target
 Import-Module Missing
 Import-Module $PSScriptRoot/Other.psm1
+Import-Module ./Other.psm1
 function Test-Local { Write-Host "Invoke-Hidden" }
 function Run {
     & 'Test-Local'
@@ -851,7 +1577,12 @@ function Run {
             ("unrelated.ps1", "function Invoke-Hidden {}"),
             ("src/Other.psm1", "function Invoke-Other {}"),
         ]);
-        assert!(edges.is_empty(), "{edges:?}");
+        let targets: Vec<_> = edges.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(
+            targets,
+            ["external:import:missing", "external:import:./other.psm1"]
+        );
+        assert_eq!(edges[1].evidence[0].detail, "$PSScriptRoot/Other.psm1");
     }
 
     #[test]

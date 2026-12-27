@@ -85,7 +85,7 @@ resolution the Rust engine emits.
 | `exact` | 0.7 | 1 | The target was identified uniquely without an import, usually in the same file. Structural facts such as `DEFINES` and `CONTAINS` are `exact` at 1. |
 | `import_resolved` | 0.7 | 1 | The target was found in another file through an import, module path or cross-file binding. |
 | `import_external` | 0.78 | 0.78 | The call goes through an import whose target lies outside the repository; the endpoint is external. |
-| `package` | 0.75 | 0.8 | The one matching target in the same package. |
+| `package` | 0.7 | 0.8 | The one matching target in the same package. |
 | `type_inferred` | 0.7 | 0.9 | The target was chosen from an inferred receiver or value type. |
 | `name_only` | 0.55 | 0.85 | Only the name matched; the target may be wrong, or external. |
 | `pattern` | 0.65 | 1 | A pattern pass found the association (configuration keys, routes, similarity), whatever its target resolution. |

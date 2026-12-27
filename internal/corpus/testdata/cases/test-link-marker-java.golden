@@ -1,0 +1,35 @@
+stats files=2 parsed=2 symbols=8 relations=22 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/main/java/app/Calc.java" Java
+file "src/test/java/app/CalcTest.java" Java
+symbol Java:src/main/java/app/Calc.java:class:Calc 3-11 "public class Calc"
+symbol Java:src/main/java/app/Calc.java:method:Calc.add 4-6 "public static int add(int a, int b)" qualified "Calc.add" in Java:src/main/java/app/Calc.java:class:Calc
+symbol Java:src/main/java/app/Calc.java:method:Calc.unused 8-10 "public static int unused()" qualified "Calc.unused" in Java:src/main/java/app/Calc.java:class:Calc
+symbol Java:src/test/java/app/CalcTest.java:class:CalcTest 6-26 "public class CalcTest"
+symbol Java:src/test/java/app/CalcTest.java:method:CalcTest.sumsTwoNumbers 7-10 "@Test void sumsTwoNumbers()" qualified "CalcTest.sumsTwoNumbers" in Java:src/test/java/app/CalcTest.java:class:CalcTest
+symbol Java:src/test/java/app/CalcTest.java:method:CalcTest.sumsWithAQualifiedMarker 12-15 "@org.example.check.Test void sumsWithAQualifiedMarker()" qualified "CalcTest.sumsWithAQualifiedMarker" in Java:src/test/java/app/CalcTest.java:class:CalcTest
+symbol Java:src/test/java/app/CalcTest.java:method:CalcTest.mentionsOnly 17-21 "@Test void mentionsOnly()" qualified "CalcTest.mentionsOnly" in Java:src/test/java/app/CalcTest.java:class:CalcTest
+symbol Java:src/test/java/app/CalcTest.java:method:CalcTest.doubled 23-25 "int doubled(int a)" qualified "CalcTest.doubled" in Java:src/test/java/app/CalcTest.java:class:CalcTest
+CALLS Java:src/test/java/app/CalcTest.java:method:CalcTest.doubled -> Java:src/main/java/app/Calc.java:method:Calc.add import_resolved 0.86 module/symbol
+CALLS Java:src/test/java/app/CalcTest.java:method:CalcTest.sumsTwoNumbers -> Java:src/main/java/app/Calc.java:method:Calc.add import_resolved 0.86 module/symbol
+CALLS Java:src/test/java/app/CalcTest.java:method:CalcTest.sumsWithAQualifiedMarker -> Java:src/main/java/app/Calc.java:method:Calc.add import_resolved 0.86 module/symbol
+CONTAINS Java:src/main/java/app/Calc.java:class:Calc -> Java:src/main/java/app/Calc.java:method:Calc.add exact 1 file/symbol
+CONTAINS Java:src/main/java/app/Calc.java:class:Calc -> Java:src/main/java/app/Calc.java:method:Calc.unused exact 1 file/symbol
+CONTAINS Java:src/test/java/app/CalcTest.java:class:CalcTest -> Java:src/test/java/app/CalcTest.java:method:CalcTest.doubled exact 1 file/symbol
+CONTAINS Java:src/test/java/app/CalcTest.java:class:CalcTest -> Java:src/test/java/app/CalcTest.java:method:CalcTest.mentionsOnly exact 1 file/symbol
+CONTAINS Java:src/test/java/app/CalcTest.java:class:CalcTest -> Java:src/test/java/app/CalcTest.java:method:CalcTest.sumsTwoNumbers exact 1 file/symbol
+CONTAINS Java:src/test/java/app/CalcTest.java:class:CalcTest -> Java:src/test/java/app/CalcTest.java:method:CalcTest.sumsWithAQualifiedMarker exact 1 file/symbol
+DATA_FLOWS Java:src/main/java/app/Calc.java:method:Calc.add -> Java:src/test/java/app/CalcTest.java:method:CalcTest.doubled import_resolved 0.75 module/symbol
+DATA_FLOWS Java:src/test/java/app/CalcTest.java:method:CalcTest.doubled -> Java:src/main/java/app/Calc.java:method:Calc.add import_resolved 0.7 module/symbol
+DEFINES file:src/main/java/app/Calc.java -> Java:src/main/java/app/Calc.java:class:Calc exact 1 file/symbol
+DEFINES file:src/main/java/app/Calc.java -> Java:src/main/java/app/Calc.java:method:Calc.add exact 1 file/symbol
+DEFINES file:src/main/java/app/Calc.java -> Java:src/main/java/app/Calc.java:method:Calc.unused exact 1 file/symbol
+DEFINES file:src/test/java/app/CalcTest.java -> Java:src/test/java/app/CalcTest.java:class:CalcTest exact 1 file/symbol
+DEFINES file:src/test/java/app/CalcTest.java -> Java:src/test/java/app/CalcTest.java:method:CalcTest.doubled exact 1 file/symbol
+DEFINES file:src/test/java/app/CalcTest.java -> Java:src/test/java/app/CalcTest.java:method:CalcTest.mentionsOnly exact 1 file/symbol
+DEFINES file:src/test/java/app/CalcTest.java -> Java:src/test/java/app/CalcTest.java:method:CalcTest.sumsTwoNumbers exact 1 file/symbol
+DEFINES file:src/test/java/app/CalcTest.java -> Java:src/test/java/app/CalcTest.java:method:CalcTest.sumsWithAQualifiedMarker exact 1 file/symbol
+IMPORTS file:src/test/java/app/CalcTest.java -> file:src/main/java/app/Calc.java import_resolved 0.9 module/file
+TESTS Java:src/test/java/app/CalcTest.java:method:CalcTest.sumsTwoNumbers -> Java:src/main/java/app/Calc.java:method:Calc.add import_resolved 0.8 module/symbol
+TESTS Java:src/test/java/app/CalcTest.java:method:CalcTest.sumsWithAQualifiedMarker -> Java:src/main/java/app/Calc.java:method:Calc.add import_resolved 0.8 module/symbol
+records sha256 82c846c13f0adf3e0d045f7f64efc90468abd9c656fb76e4653a6d61a8cb4029

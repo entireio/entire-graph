@@ -2,6 +2,8 @@
 //! Facts belong to their declaring class or method, never to the member name alone.
 use super::*;
 
+mod java;
+
 // Rust conventionally uses lowercase modules and uppercase enum names.
 // Only the immediate qualifier matters in models::Shape::Circle { ... }.
 fn rust_variant_prefix(prefix: &str) -> bool {
@@ -14,6 +16,73 @@ fn rust_variant_prefix(prefix: &str) -> bool {
                 .next()
         })
         .is_some_and(crate::unicode::capitalised)
+}
+
+// Every Rust file parsed for its chain facts, in order, so a test can
+// count how often each one was.
+#[cfg(test)]
+pub(super) static RUST_FACT_PARSES: std::sync::Mutex<Vec<String>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// What the syntax tree tells of the type of a Rust value. The chained
+/// form (`Foo::new().bar()`) and the let form (`let x = Foo::new();
+/// x.bar()`) read it the same way and act on it alike.
+#[derive(Clone, Copy, Debug)]
+enum Answer<'a> {
+    /// The repository type it is: the method call binds to it.
+    Known(&'a Symbol),
+    /// Certainly no type of this repository: a path into a crate no
+    /// package of this repository is, a type parameter, a `Result` or
+    /// `Option` not unwrapped, or a unit, primitive or other built-in
+    /// return. No edge.
+    Outside,
+    /// Nothing the tree can decide: the call is resolved as it was before
+    /// the tree read it.
+    Unknown,
+}
+
+/// Whether `Box`, `Rc`, `Arc` and `Pin` answer a method of this name
+/// themselves.
+pub(super) fn pointer_method(name: &str) -> bool {
+    POINTER_METHODS.contains(&name)
+}
+
+/// Methods that `Box`, `Rc`, `Arc` and `Pin` answer themselves, inherently
+/// or through a standard trait, before a call dereferences them:
+/// `Foo::shared().clone()` clones the `Arc`, not the `Foo`.
+const POINTER_METHODS: &[&str] = &[
+    "as_mut",
+    "as_ptr",
+    "as_ref",
+    "borrow",
+    "borrow_mut",
+    "clone",
+    "cmp",
+    "deref",
+    "deref_mut",
+    "eq",
+    "fmt",
+    "ge",
+    "get_mut",
+    "get_ref",
+    "gt",
+    "hash",
+    "into",
+    "into_ref",
+    "le",
+    "lt",
+    "ne",
+    "partial_cmp",
+    "set",
+    "to_owned",
+    "to_string",
+    "try_into",
+    "type_id",
+];
+
+// A matched method name and its offset in the scanned block.
+fn token(m: regex::Match<'_>) -> (&str, usize) {
+    (m.as_str(), m.start())
 }
 
 pub(super) struct PhpProperties<'a> {
@@ -36,7 +105,7 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     php_requirements: HashSet<&'a str>,
     late_static: HashSet<&'a str>,
     params: HashMap<&'a str, variables::Types>,
-    java_params: HashMap<&'a str, Option<Vec<crate::syntax::java_scopes::Parameter>>>,
+    java: java::Declarations<'a>,
 }
 
 impl<'a> Index<'a> {
@@ -219,20 +288,13 @@ impl<'a> Declarations<'a> {
         if !matches!(file.language.as_str(), "PHP" | "Java") {
             return;
         }
-        let source = crate::edges::edge_source(file);
         if file.language == "Java" {
-            if (source.contains("->") || source.contains("catch"))
-                && file.symbols.iter().any(|s| s.kind == "field")
-            {
-                let params = crate::syntax::java_scopes::parameters(file, &source, budget)
-                    .map_err(|diagnostic| failures.push(diagnostic))
-                    .ok();
-                self.java_params.insert(&file.path, params);
-            }
+            self.java.index_java(file);
             if !file.symbols.iter().any(|s| s.kind == "enum") {
                 return;
             }
         }
+        let source = crate::edges::edge_source(file);
         let php = if file.language == "PHP"
             && (source.contains("/**") || re!(r"(?i)\b(?:use\b|new\s+class\b)").is_match(&source))
         {
@@ -465,9 +527,14 @@ impl<'a> Calls<'a> {
         if member.is_empty() || self.python_singleton(idx, member, module).is_some() {
             return None;
         }
+        let origin = self.modules.python_origin(&from.file_path, module, member);
+        let member = origin.map_or(member, |(_, original)| original);
         let matches = python_module(&from.file_path, module);
         let mut classes = self.named(member).filter(|s| {
-            s.kind == "class" && !s.local && s.container_id.is_empty() && matches(&s.file_path)
+            s.kind == "class"
+                && !s.local
+                && s.container_id.is_empty()
+                && origin.map_or_else(|| matches(&s.file_path), |(path, _)| path == s.file_path)
         });
         let (Some(class), None) = (classes.next(), classes.next()) else {
             return None;
@@ -475,9 +542,178 @@ impl<'a> Calls<'a> {
         idx.lookup(&class.id, method).map(|(to, _)| to)
     }
 
-    // An associated function, including new, can return any type.
-    // Look up its signature on the actual impl.
-    fn rust_factory(&self, idx: &Index<'_>, owner: &'a Symbol, method: &str) -> Option<&'a Symbol> {
+    /// The chained calls and return types of a Rust file, parsed on first
+    /// use and cached for the whole run, which every source file shares:
+    /// each Rust file is parsed for them at most once. `None` when the file
+    /// cannot be parsed in time: its chained calls, and calls that need a
+    /// return type declared in it, are then `Unknown` and the parse failure
+    /// is recorded.
+    fn rust_facts(&self, path: &str) -> Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>> {
+        if let Some(found) = self.rust_facts.borrow().get(path) {
+            return found.clone();
+        }
+        let file = if path == self.source.path {
+            Some(self.source)
+        } else {
+            self.modules.file(path)
+        };
+        let facts = file.filter(|f| f.language == "Rust").and_then(|f| {
+            #[cfg(test)]
+            RUST_FACT_PARSES
+                .lock()
+                .unwrap()
+                .push(path.to_owned());
+            let source = String::from_utf8_lossy(&f.content);
+            let module = self.modules.rust_place(path).map(|(_, module)| module);
+            let workspace = |head: &str| self.modules.rust_declares_crate(path, head);
+            match crate::syntax::rust_receivers::facts(
+                f,
+                &source,
+                self.scope_timeout,
+                module,
+                &workspace,
+            ) {
+                Ok(facts) => Some(std::rc::Rc::new(facts)),
+                Err(mut d) => {
+                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result that depend on this file are resolved by the receiver's name".into();
+                    self.scope_failures
+                        .borrow_mut()
+                        .entry(path.to_owned())
+                        .or_insert(d);
+                    None
+                }
+            }
+        });
+        self.rust_facts
+            .borrow_mut()
+            .insert(path.to_owned(), facts.clone());
+        facts
+    }
+
+    /// What the declaration of `owner`'s associated function `function`
+    /// tells of the type it returns, or, when `tried`, of the type `?`
+    /// unwraps from it, for a call on the result of a method a smart
+    /// pointer answers itself when `own`.
+    fn rust_returned(
+        &self,
+        idx: &Index<'_>,
+        owner: &'a Symbol,
+        function: &str,
+        tried: bool,
+        own: bool,
+    ) -> Answer<'a> {
+        use crate::syntax::rust_receivers::Returns;
+        let Some((declared, _)) = idx.lookup(&owner.id, function) else {
+            return Answer::Unknown;
+        };
+        let range = declared.source_start_byte..declared.source_end_byte;
+        let Some((returns, pointed)) = self
+            .rust_facts(&declared.file_path)
+            .and_then(|facts| Some((facts.returns(range.clone())?.clone(), facts.pointed(range))))
+        else {
+            return Answer::Unknown;
+        };
+        // The smart pointer may answer the method itself.
+        if pointed && own {
+            return Answer::Unknown;
+        }
+        let returns = match (returns, tried) {
+            (Returns::Tried(held), true) => *held,
+            // A `Result` or an `Option` itself.
+            (Returns::Tried(_), false) | (Returns::Outside, _) => return Answer::Outside,
+            // `?` on a type that is neither.
+            (_, true) => return Answer::Unknown,
+            (returns, false) => returns,
+        };
+        match returns {
+            Returns::SelfType => Answer::Known(owner),
+            // Resolved where the function is declared: its file may import
+            // the type under a name the caller's file does not.
+            Returns::Named(ty) => self.rust_answer(&declared.file_path, &ty),
+            Returns::Outside => Answer::Outside,
+            Returns::Tried(_) | Returns::Unknown => Answer::Unknown,
+        }
+    }
+
+    /// What the syntax tree of `file` tells of the type a path written in it
+    /// names: the repository type, or certainly none when the path leads
+    /// into a crate no package of this repository is.
+    fn rust_answer(&self, file: &str, ty: &crate::syntax::rust_receivers::TypeRef) -> Answer<'a> {
+        use crate::syntax::rust_receivers::{Root, TypeRef};
+        if let Some(found) = self.rust_type(file, ty) {
+            return Answer::Known(found);
+        }
+        match ty {
+            TypeRef::Elsewhere {
+                module: (Root::Crate(head), _),
+                ..
+            } if !self.modules.rust_declares_crate(file, head) => Answer::Outside,
+            _ => Answer::Unknown,
+        }
+    }
+
+    /// What the syntax tree tells of the type of a value built from the
+    /// type a path names: a struct literal is of that type, an associated
+    /// call of the type the function's declaration returns. A function the
+    /// owner does not declare, such as a derived `default()`, may return
+    /// anything.
+    fn rust_value(
+        &self,
+        idx: &Index<'_>,
+        owner: &crate::syntax::rust_receivers::Owner,
+        built: &crate::syntax::rust_receivers::Built,
+        own: bool,
+    ) -> Answer<'a> {
+        use crate::syntax::rust_receivers::{Built, Owner};
+        let owner = match owner {
+            Owner::Type(ty) => self.rust_answer(&self.source.path, ty),
+            Owner::Parameter => Answer::Outside,
+            Owner::Unknown => Answer::Unknown,
+        };
+        let Answer::Known(owner) = owner else {
+            return owner;
+        };
+        match built {
+            Built::Literal => Answer::Known(owner),
+            Built::Call(function) => self.rust_returned(idx, owner, function, false, own),
+            Built::Tried(function) => self.rust_returned(idx, owner, function, true, own),
+        }
+    }
+
+    /// How a call on the value the `let` initializer starting at file
+    /// offset `at` binds types it, read as `rust_chains` reads a receiver
+    /// built the same way: of an ordinary method, then of one a smart
+    /// pointer answers itself. A Known type is kept as its symbol's id, an
+    /// Outside value has no type; `None` where the tree cannot decide, or
+    /// does not read the initializer.
+    fn rust_bound(&self, idx: &Index<'_>, at: usize) -> [Option<(String, Source)>; 2] {
+        use crate::syntax::rust_receivers::Built;
+        let facts = self.rust_facts(&self.source.path);
+        let Some(bound) = facts.as_ref().and_then(|facts| facts.bound(at)) else {
+            return [None, None];
+        };
+        let source = match bound.built {
+            Built::Literal => Source::Local,
+            Built::Call(_) | Built::Tried(_) => Source::Factory,
+        };
+        [false, true].map(
+            |own| match self.rust_value(idx, &bound.ty, &bound.built, own) {
+                Answer::Known(ty) => Some((ty.id.clone(), source)),
+                Answer::Outside => Some((String::new(), Source::Local)),
+                Answer::Unknown => None,
+            },
+        )
+    }
+
+    /// The type an associated function's signature names after `->`, found
+    /// by name nearest the owner: how a let binding is typed when the
+    /// syntax tree cannot tell its type, as before the tree read it.
+    fn rust_signature_return(
+        &self,
+        idx: &Index<'_>,
+        owner: &'a Symbol,
+        method: &str,
+    ) -> Option<&'a Symbol> {
         let (ctor, _) = idx.lookup(&owner.id, method)?;
         let result = ctor.signature.split_once("->")?.1.trim();
         let ty = re!(r"^(?:\w+::)*(\w+)(?:<.*>)?(?:\s+where\s+.*)?$").captures(result)?;
@@ -488,19 +724,220 @@ impl<'a> Calls<'a> {
         }
     }
 
+    /// The type symbol a Rust type path written in `file` names. A type of
+    /// another file is found by its crate and module path, as the Rust
+    /// module registry places files and names this repository's crates, or
+    /// else, for a path that names that module, as the one Rust type of
+    /// that name outside `file`; when several remain, none. A path into a
+    /// crate this repository does not declare names nothing.
+    fn rust_type(
+        &self,
+        file: &str,
+        ty: &crate::syntax::rust_receivers::TypeRef,
+    ) -> Option<&'a Symbol> {
+        use crate::syntax::rust_receivers::{Root, TypeRef};
+        fn one<'s>(mut found: impl Iterator<Item = &'s Symbol>) -> Option<&'s Symbol> {
+            match (found.next(), found.next()) {
+                (Some(ty), None) => Some(ty),
+                _ => None,
+            }
+        }
+        // `r#Foo` and `Foo` are one name; a declaration keeps the `r#`.
+        let named = |name: &str| {
+            let raw = format!("r#{name}");
+            self.named(name)
+                .chain(self.named(&raw).collect::<Vec<_>>())
+                .filter(|s| is_type(s))
+        };
+        match ty {
+            TypeRef::Here { name, end } => {
+                one(named(name).filter(|s| s.file_path == file && s.source_end_byte == *end))
+            }
+            TypeRef::Elsewhere {
+                name,
+                module: (root, path),
+                exact,
+            } => {
+                let krate = match root {
+                    Root::Own => self.modules.rust_place(file).map(|(krate, _)| krate),
+                    Root::Crate(head) => self.modules.rust_crate(file, head),
+                }?;
+                let others = named(name).filter(|s| s.language == "Rust" && s.file_path != file);
+                // Only a file whose module the path leads through is parsed.
+                let mut at_path = others.clone().filter(|s| {
+                    let Some((k, module)) = self.modules.rust_place(&s.file_path) else {
+                        return false;
+                    };
+                    k == krate
+                        && path.starts_with(&module)
+                        && self.rust_facts(&s.file_path).is_some_and(|facts| {
+                            facts
+                                .inline_path(s.source_end_byte)
+                                .is_some_and(|inline| path[module.len()..] == *inline)
+                        })
+                });
+                match (at_path.next(), at_path.next()) {
+                    (Some(ty), None) => Some(ty),
+                    // Re-exported, or declared under a path attribute: the
+                    // one Rust type of that name outside this file, within
+                    // the named crate for a path into another package,
+                    // which may re-export a dependency's namesake.
+                    (None, _) if !exact => match root {
+                        Root::Own => one(others),
+                        Root::Crate(_) => one(others.filter(|s| {
+                            self.modules
+                                .rust_place(&s.file_path)
+                                .is_some_and(|(k, _)| k == krate)
+                        })),
+                    },
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    /// Whether a Rust method name at file offset `at` is called on a value
+    /// built in the same expression whose type the syntax tree decides,
+    /// which `rust_chains` resolves. A call whose type it cannot decide, or
+    /// in the arguments of a macro a `macro_rules!` of the repository may
+    /// stand for, is left to the passes that resolved it before the tree
+    /// read it.
+    pub(super) fn rust_chain_at(&self, idx: &Index<'_>, at: usize) -> bool {
+        self.rust_facts(&self.source.path).is_some_and(|facts| {
+            facts
+                .chains
+                .binary_search_by_key(&at, |c| c.method.start)
+                .is_ok_and(|i| {
+                    let c = &facts.chains[i];
+                    !self.rust_shadowed(&facts, at)
+                        && !matches!(
+                            self.rust_value(idx, &c.ty, &c.built, pointer_method(&c.name)),
+                            Answer::Unknown
+                        )
+                })
+        })
+    }
+
+    /// Whether file offset `at` lies in Rust tokens that are not evaluated
+    /// where they are written: the arguments of a standard macro that does
+    /// not evaluate them, a `macro_rules!` body or an attribute. A binary
+    /// search over the file's facts, which the tree pass parses once per
+    /// run. The tokens of any other macro are left to the passes that read
+    /// the source as text.
+    pub(super) fn rust_unread_at(&self, at: usize) -> bool {
+        self.rust_facts(&self.source.path)
+            .is_some_and(|facts| facts.unread_at(at) && !self.rust_shadowed(&facts, at))
+    }
+
+    /// Whether file offset `at` lies in the arguments of a standard macro
+    /// invoked by a bare name that a `macro_rules!` macro of the
+    /// repository also declares: which of the two is invoked, and so what
+    /// it does with its tokens, is not known.
+    fn rust_shadowed(&self, facts: &crate::syntax::rust_receivers::Facts, at: usize) -> bool {
+        facts.shadowed_at(at, self.rust_macros())
+    }
+
+    /// The names the `macro_rules!` definitions of the repository's Rust
+    /// files declare, read from their facts once per run. A file that
+    /// cannot be parsed in time adds none.
+    fn rust_macros(&self) -> &HashSet<String> {
+        self.rust_macros.get_or_init(|| {
+            let mut macros = HashSet::new();
+            for f in self.modules.rust_files() {
+                if let Some(facts) = self.rust_facts(&f.path) {
+                    macros.extend(facts.macros.iter().cloned());
+                }
+            }
+            macros
+        })
+    }
+
+    /// The method calls in `from` on a value built in the same expression
+    /// whose type the syntax tree knows: the receiver's type, the method
+    /// name, its offset in `block` and the call's text. A struct literal is
+    /// of its type. An associated call is of the type its declaration
+    /// returns.
+    fn rust_chains<'s>(
+        &'s self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+    ) -> Vec<(&'a Symbol, &'s str, usize, &'s str)> {
+        let Some(facts) = self.rust_facts(&self.source.path) else {
+            return Vec::new();
+        };
+        let chains = &facts.chains;
+        let content = &self.source.content;
+        let text = |r: &std::ops::Range<usize>| std::str::from_utf8(content.get(r.clone())?).ok();
+        let first = chains.partition_point(|c| c.method.start < offset);
+        let mut out = Vec::new();
+        for c in chains[first..]
+            .iter()
+            .take_while(|c| c.method.end <= offset + block.len())
+        {
+            // The tree read a lossy copy of the source. The name must be at
+            // the same offset in the original bytes, so a drifted offset
+            // only drops the call.
+            let (Some(name), Some(detail)) = (text(&c.method), text(&c.call)) else {
+                continue;
+            };
+            if name != c.name {
+                continue;
+            }
+            let at = c.method.start - offset;
+            // The block masks what this symbol's scan must not read, such as
+            // the bodies of other symbols, and a function nested in this one
+            // owns its own calls.
+            if block.get(at..at + name.len()) != Some(name)
+                || c.function.as_ref().is_some_and(|f| {
+                    from.source_end_byte > from.source_start_byte && f.end != from.source_end_byte
+                })
+            {
+                continue;
+            }
+            if self.rust_shadowed(&facts, c.method.start) {
+                continue;
+            }
+            if let Answer::Known(ty) =
+                self.rust_value(idx, &c.ty, &c.built, pointer_method(&c.name))
+            {
+                out.push((ty, name, at, detail));
+            }
+        }
+        out
+    }
+
     // A let binding becomes visible only after its initializer. Delimiters
     // inside a struct literal or a call must not end the surrounding scope.
-    fn rust_locals(&self, idx: &Index<'_>, from: &Symbol, block: &str, vars: &mut Variables) {
+    // A call on a binding takes the type a chained call on its initializer
+    // binds; where the syntax tree cannot decide that type, the binding
+    // reads as it did before the tree read it.
+    fn rust_locals(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        vars: &mut Variables,
+    ) {
         if !block.contains("let") {
             return;
         }
+        type Typed = Option<(String, Source)>;
         #[derive(Default)]
         struct Scope<'s> {
-            pending: Option<(&'s str, String, Source)>,
+            pending: Option<(&'s str, [Typed; 2], Typed)>,
             active: Vec<(&'s str, usize)>,
         }
         let mut scopes = vec![Scope::default()];
+        // The names whose bindings a call reads, and among them those the
+        // name scan types, as it did before the tree read them.
         let mut tracked = HashSet::new();
+        let mut scanned = HashSet::new();
+        // Each binding: its name, its shadow, the tree's two answers and
+        // the name scan's type, when the scan types it.
+        let mut lets = Vec::new();
         let ctor =
             re!(r"^((?:\w+\s*::\s*)*)([A-Z]\w*)\s*(?:::\s*(\w+)(?:\s*::\s*<[^>\n]*>)?\s*\(|\{)");
         let returns = idx.returns.get(from.file_path.as_str());
@@ -510,46 +947,51 @@ impl<'a> Calls<'a> {
             let token = c.get(0).unwrap();
             if let Some(name) = c.get(1) {
                 let name = name.as_str();
-                let mut ty = String::new();
-                let mut source = Source::Local;
                 let value = &block[token.end()..];
-                if let Some(init) = ctor.captures(value) {
-                    tracked.insert(name);
-                    if let Some(method) = init.get(3) {
-                        if let Some(ret) = self
+                // The name scan: the owner and its signature by name.
+                let scan = if let Some(init) = ctor.captures(value) {
+                    Some(if let Some(method) = init.get(3) {
+                        match self
                             .nearest(idx, from, &init[2], None)
-                            .and_then(|t| self.rust_factory(idx, t, method.as_str()))
+                            .and_then(|t| self.rust_signature_return(idx, t, method.as_str()))
                         {
-                            ty = ret.name.clone();
-                            source = Source::Factory;
-                        } else {
-                            // Preserve the existing owner fallback when
-                            // the factory signature is unavailable.
-                            ty = init[2].to_owned();
+                            Some(ret) => (ret.name.clone(), Source::Factory),
+                            None => (init[2].to_owned(), Source::Local),
                         }
                     } else if !rust_variant_prefix(&init[1]) {
-                        ty = init[2].to_owned();
-                    }
-                } else if let Some(ret) = returns.and_then(|types| {
-                    let factory = re!(r"^([a-z_]\w*)\s*\(").captures(value)?;
-                    types.get(&factory[1])?.first()
-                }) {
-                    tracked.insert(name);
-                    ty = ret.clone();
-                    source = Source::Factory;
+                        (init[2].to_owned(), Source::Local)
+                    } else {
+                        (String::new(), Source::Local)
+                    })
+                } else {
+                    returns
+                        .and_then(|types| {
+                            let factory = re!(r"^([a-z_]\w*)\s*\(").captures(value)?;
+                            types.get(&factory[1])?.first()
+                        })
+                        .map(|ret| (ret.clone(), Source::Factory))
+                };
+                let tree = self.rust_bound(idx, offset + token.end());
+                if scan.is_some() {
+                    scanned.insert(name);
                 }
-                scopes.last_mut().unwrap().pending = Some((name, ty, source));
+                if scan.is_some() || tree.iter().any(Option::is_some) {
+                    tracked.insert(name);
+                }
+                scopes.last_mut().unwrap().pending = Some((name, tree, scan));
             } else if matches!(token.as_str(), "{" | "(" | "[") {
                 scopes.push(Scope::default());
             } else if token.as_str() == ";" {
                 let scope = scopes.last_mut().unwrap();
-                if let Some((name, ty, source)) = scope.pending.take() {
+                if let Some((name, tree, scan)) = scope.pending.take() {
                     let entries = vars.shadows.entry(name.to_owned()).or_default();
                     scope.active.push((name, entries.len()));
+                    lets.push((name, entries.len(), tree, scan));
                     entries.push(variables::Shadow {
                         range: token.end()..block.len(),
-                        ty,
-                        source,
+                        ty: String::new(),
+                        source: Source::Local,
+                        rust: None,
                     });
                 }
             } else if scopes.len() > 1 {
@@ -558,14 +1000,31 @@ impl<'a> Calls<'a> {
                 }
             }
         }
-        // Other kinds of assignments keep their existing inference. Restore
-        // parameters hidden by the file-wide assignment scan outside a let.
+        // What the tree cannot decide reads as before: the name scan's type,
+        // no type for a binding of a name it types elsewhere, or else the
+        // file-wide assignment scan's type, as for a name never tracked.
+        for (name, index, tree, scan) in lets {
+            let before = scan.or_else(|| {
+                scanned
+                    .contains(name)
+                    .then(|| (String::new(), Source::Local))
+            });
+            let rust = tree.map(|answer| answer.or_else(|| before.clone()));
+            let Some(shadow) = vars.shadows.get_mut(name).and_then(|s| s.get_mut(index)) else {
+                continue;
+            };
+            (shadow.ty, shadow.source) = rust[0].clone().unwrap_or((String::new(), Source::Local));
+            shadow.rust = Some(rust);
+        }
         vars.shadows
             .retain(|name, _| tracked.contains(name.as_str()));
-        if !tracked.is_empty() {
+        // Restore parameters hidden by the file-wide assignment scan outside
+        // a let, for the names the name scan types; any other name keeps
+        // the file-wide type it read before.
+        if !scanned.is_empty() {
             let mut parameters = variables::Types::new();
             variables::parameter_types(&from.signature, &mut parameters);
-            for name in tracked {
+            for name in scanned {
                 vars.methods.remove(name);
                 if let Some(param) = parameters.remove(name) {
                     vars.methods.insert(name.to_owned(), param);
@@ -593,8 +1052,7 @@ impl<'a> Calls<'a> {
         } else {
             from.container_id.as_str()
         };
-        let mut send = |container: &str, token: regex::Match<'_>, detail: &str| {
-            let name = token.as_str();
+        let mut send = |container: &str, (name, at): (&str, usize), detail: &str| {
             let Some((to, _)) = idx.lookup(container, name) else {
                 return;
             };
@@ -612,15 +1070,15 @@ impl<'a> Calls<'a> {
             );
             evidence(&mut r, from, "call_site", detail);
             if let Some(output) = self.sites {
-                output.token(&r, name, offset + token.start());
+                output.token(&r, name, offset + at);
             }
             emit(r);
         };
         if matches!(lang, "Java" | "C++" | "Rust") {
             if lang == "Rust" {
-                self.rust_locals(idx, from, block, vars);
+                self.rust_locals(idx, from, block, offset, vars);
             } else {
-                let params = idx.declared.java_params.get(from.file_path.as_str());
+                let params = idx.declared.java.parameters(self);
                 // A timeout means we cannot prove that a bare field is
                 // visible. Explicit this.field accesses remain available.
                 if !matches!(params, Some(None)) {
@@ -646,6 +1104,7 @@ impl<'a> Calls<'a> {
                                 range: p.range.start - offset..p.range.end - offset,
                                 ty: ty.split_whitespace().collect(),
                                 source: Source::Parameter,
+                                rust: None,
                             });
                     }
                 }
@@ -666,7 +1125,7 @@ impl<'a> Calls<'a> {
                         .map(|p| p.0)
                         .or_else(|| vars.methods.get(&c[1]).map(|p| p.0.as_str()))
                         .unwrap_or(&c[1]);
-                    let Some(parent) = self.nearest(idx, from, ty, None) else {
+                    let Some(parent) = self.receiver_owner(idx, from, ty, None) else {
                         continue;
                     };
                     &parent.id
@@ -677,40 +1136,63 @@ impl<'a> Calls<'a> {
                     .get(parent)
                     .is_some_and(|values| values.contains(&c[2]))
                 {
-                    send(parent, c.get(3).unwrap(), c[0].trim_end_matches('('));
+                    send(parent, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
                 } else if let Some(ty) = idx.field_declaration(parent, &c[2]).and_then(|field| {
                     self.nearest(idx, field, extensions::field_type(field)?, None)
                 }) {
-                    send(&ty.id, c.get(3).unwrap(), c[0].trim_end_matches('('));
+                    send(&ty.id, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
                 }
             }
         }
         match lang {
-            "Rust" | "C#" => {
-                let pattern = if lang == "Rust" {
-                    re!(r"\b([A-Z]\w*)\s*(?:::new\s*\([^()]*\)|\{[^{}]*\})\s*\.\s*(\w+)\s*\(")
-                } else {
-                    re!(r"\bnew\s+([A-Z]\w*)\s*<[^;{}()]+>\s*\([^()]*\)\s*\.\s*(\w+)\s*\(")
-                };
+            "Rust" => {
+                for (ty, name, at, detail) in self.rust_chains(idx, from, block, offset) {
+                    send(&ty.id, (name, at), detail);
+                }
+                // A call on a literal or a `new()` whose type the syntax
+                // tree cannot decide, or that it does not read (such as in
+                // another crate's macro), is resolved as before the tree
+                // read it: the receiver's type by name. Tokens that are not
+                // evaluated hold no call.
+                let pattern =
+                    re!(r"\b([A-Z]\w*)\s*(?:::new\s*\([^()]*\)|\{[^{}]*\})\s*\.\s*(\w+)\s*\(");
                 for c in pattern.captures_iter(block) {
-                    let name = c.get(1).unwrap();
-                    let literal =
-                        lang == "Rust" && block[name.end()..].trim_start().starts_with('{');
+                    let (Some(name), Some(method)) = (c.get(1), c.get(2)) else {
+                        continue;
+                    };
+                    if self.rust_chain_at(idx, offset + method.start())
+                        || [name, method]
+                            .iter()
+                            .any(|m| self.rust_unread_at(offset + m.start()))
+                    {
+                        continue;
+                    }
+                    let literal = block[name.end()..].trim_start().starts_with('{');
                     if literal && rust_variant_prefix(&block[..name.start()]) {
                         continue;
                     }
-                    let Some(ty) = self.nearest(idx, from, &c[1], None) else {
+                    let Some(ty) = self.nearest(idx, from, name.as_str(), None) else {
                         continue;
                     };
-                    let ty = if lang == "Rust" && !literal {
-                        let Some(ret) = self.rust_factory(idx, ty, "new") else {
+                    let ty = if literal {
+                        ty
+                    } else {
+                        let Some(ret) = self.rust_signature_return(idx, ty, "new") else {
                             continue;
                         };
                         ret
-                    } else {
-                        ty
                     };
-                    send(&ty.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
+                    send(&ty.id, token(method), c[0].trim_end_matches('('));
+                }
+            }
+            "C#" => {
+                let pattern =
+                    re!(r"\bnew\s+([A-Z]\w*)\s*<[^;{}()]+>\s*\([^()]*\)\s*\.\s*(\w+)\s*\(");
+                for c in pattern.captures_iter(block) {
+                    let Some(ty) = self.nearest(idx, from, &c[1], None) else {
+                        continue;
+                    };
+                    send(&ty.id, token(c.get(2).unwrap()), c[0].trim_end_matches('('));
                 }
             }
             "Objective-C" if block.contains("self.") => {
@@ -733,13 +1215,13 @@ impl<'a> Calls<'a> {
                     if let Some(target) =
                         ty.and_then(|p| self.nearest(idx, from, &p[1], Some(&c[2])))
                     {
-                        send(&target.id, c.get(2).unwrap(), &c[0]);
+                        send(&target.id, token(c.get(2).unwrap()), &c[0]);
                     }
                 }
             }
             "C++" if from.container_id.is_empty() && !owner.is_empty() => {
                 for c in re!(r"\bthis\s*->\s*(\w+)\s*\(").captures_iter(block) {
-                    send(owner, c.get(1).unwrap(), c[0].trim_end_matches('('));
+                    send(owner, token(c.get(1).unwrap()), c[0].trim_end_matches('('));
                 }
             }
             "PHP" => {
@@ -773,13 +1255,13 @@ impl<'a> Calls<'a> {
                         .lookup(class, &c[2])
                         .is_some_and(|(m, _)| idx.declared.late_static.contains(m.id.as_str()))
                     {
-                        send(class, c.get(3).unwrap(), c[0].trim_end_matches('('));
+                        send(class, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
                     }
                 }
                 for c in
                     re!(r"\bnew\s+static\s*\([^()]*\)\s*\)?\s*->\s*(\w+)\s*\(").captures_iter(block)
                 {
-                    send(owner, c.get(1).unwrap(), c[0].trim_end_matches('('));
+                    send(owner, token(c.get(1).unwrap()), c[0].trim_end_matches('('));
                 }
             }
             "JavaScript" | "TypeScript" if block.contains("this") || block.contains("new") => {
@@ -808,6 +1290,7 @@ impl<'a> Calls<'a> {
                                     range: range.start..visible,
                                     ty: String::new(),
                                     source: Source::Local,
+                                    rust: None,
                                 });
                             }
                             shadows.push(variables::Shadow {
@@ -823,6 +1306,7 @@ impl<'a> Calls<'a> {
                                     _ => entry.ty.clone(),
                                 },
                                 source: Source::Local,
+                                rust: None,
                             });
                         }
                     }
@@ -881,7 +1365,11 @@ impl<'a> Calls<'a> {
                             })
                     });
                     if let (Some(target), None) = (targets.next(), targets.next()) {
-                        send(&target.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
+                        send(
+                            &target.id,
+                            token(c.get(2).unwrap()),
+                            c[0].trim_end_matches('('),
+                        );
                     }
                     continue;
                 }
@@ -913,7 +1401,11 @@ impl<'a> Calls<'a> {
                         }
                 });
                 if let (Some(target), None) = (targets.next(), targets.next()) {
-                    send(&target.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
+                    send(
+                        &target.id,
+                        token(c.get(2).unwrap()),
+                        c[0].trim_end_matches('('),
+                    );
                 }
             }
         }

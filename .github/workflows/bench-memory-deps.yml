@@ -20,6 +20,7 @@ on:
       - ".github/workflows/bench-memory-deps.yml"
       - ".github/workflows/locomo-nightly.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - "bench/memory/**"
       - ".github/workflows/bench-memory-deps.yml"
@@ -29,8 +30,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: bench-memory-deps-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   bench-memory-deps:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

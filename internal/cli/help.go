@@ -47,6 +47,8 @@ type flagDoc struct {
 	desc string
 }
 
+var workersFlagDoc = flagDoc{name: "--workers", arg: "n", desc: "Set parser workers (default: physical cores, subject to CPU and memory limits). Overrides " + envWorkers}
+
 type argDoc struct {
 	name string // e.g. "<checkpoint-id>"
 	desc string
@@ -80,6 +82,7 @@ var commandDocs = []commandDoc{
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--json", desc: "Emit structured health JSON instead of text"},
+			workersFlagDoc,
 			{name: "--refresh", desc: "Rebuild even when a matching index exists"},
 			{name: "--strict", desc: "Exit 4 when any file failed to analyze or health is not ok; the report is still printed"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Index profile"},
@@ -96,19 +99,35 @@ var commandDocs = []commandDoc{
 	{
 		name:    "setup",
 		group:   groupSetup,
-		summary: "Install the coding-agent guide into AGENTS.md/CLAUDE.md",
-		usage:   []string{"entire graph setup [--repo path] [--strict | --normal] [--no-claude-hook] [--statusline | --no-statusline] [--dry-run]"},
-		long:    "Writes one shared operating guide and managed AGENTS.md/CLAUDE.md references. Preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal. A file that already holds the rendered bytes is not rewritten or opened for writing, a managed block that differs only by blank lines at its edges is kept, an AGENTS.md or CLAUDE.md that is not UTF-8 is refused, and the row says when the guide it replaced held hand edits. Without --repo the home folder is never taken as the repository.\n\nAlso registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user .claude/settings.local.json (in a linked worktree, the main checkout's, which Claude Code reads there, unless the main checkout is the home folder), merged into existing settings and added once. When no repository ignore rule matches that file, setup adds it to .git/info/exclude so it stays untracked. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\nThe Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.\n\n--dry-run runs the same checks and decisions and lists, as absolute paths, every file and directory a real run with the same flags would create or change, the exclude file included, then writes nothing. A repository setup refuses is refused the same way. It never asks: a status line setup would ask about is named as undecided, and --statusline or --no-statusline decides it.",
+		summary: "Install the shared agent guide or manage a Codex-only installation",
+		usage: []string{
+			"entire graph setup [--repo path] [--strict | --normal] [--no-claude-hook] [--statusline | --no-statusline] [--dry-run]",
+			"entire graph setup detect",
+			"entire graph setup install codex [--repo path] [--dry-run]",
+			"entire graph setup uninstall codex [--repo path] [--dry-run]",
+		},
+		long: "setup detect checks for codex on PATH without running it. You can install or remove the guide even if Codex is absent.\n\n" +
+			"setup install codex manages AGENTS.md and .entire/agent-guide.md. setup uninstall codex undoes only what that installation owns. " +
+			"Each action leaves CLAUDE.md, Claude Code settings and .git/info/exclude alone. Use --dry-run to preview which paths it would create, update or remove.\n\n" +
+			"Standard setup writes a shared guide and managed references in AGENTS.md and CLAUDE.md. It preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal. A file that already holds the rendered bytes is not rewritten or opened for writing, a managed block that differs only by blank lines at its edges is kept, an AGENTS.md or CLAUDE.md that is not UTF-8 is refused, and the row says when the guide it replaced held hand edits. Without --repo the home folder is never taken as the repository.\n\n" +
+			"Standard setup also registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user .claude/settings.local.json (in a linked worktree, the main checkout's, which Claude Code reads there, unless the main checkout is the home folder), merged into existing settings and added once. When no repository ignore rule matches that file, setup adds it to .git/info/exclude so it stays untracked. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\n" +
+			"The Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.\n\n" +
+			"For standard setup, --dry-run lists the absolute paths that setup would create or change, including .git/info/exclude when needed. It performs the same checks without writing or prompting. If setup would ask about the status line, the preview marks it undecided. Pass --statusline or --no-statusline to choose.",
 		flags: []flagDoc{
-			{name: "--repo", arg: "path", desc: "Repository to install into (default: current repo)"},
+			{name: "--repo", arg: "path", desc: "Repository to update (default: current repo)"},
 			{name: "--strict", desc: "Save strict guidance for all enabled products (exclusive with --normal)"},
 			{name: "--normal", desc: "Save normal guidance for all enabled products (exclusive with --strict)"},
 			{name: "--no-claude-hook", desc: "Do not register the Claude Code SubagentStart hook in .claude/settings.local.json"},
 			{name: "--statusline", desc: "Install the status line without asking, even when .claude/settings.json or ~/.claude/settings.json defines another (exclusive with --no-statusline)"},
 			{name: "--no-statusline", desc: "Do not install the Claude Code status line in .claude/settings.local.json"},
-			{name: "--dry-run", desc: "List every path setup would create or change, and write nothing"},
+			{name: "--dry-run", desc: "List the paths this action would create, update or remove without writing"},
 		},
-		examples: []string{"entire graph setup --repo .", "entire graph setup --repo . --dry-run"},
+		examples: []string{
+			"entire graph setup --repo .",
+			"entire graph setup --repo . --dry-run",
+			"entire graph setup install codex --repo . --dry-run",
+			"entire graph setup uninstall codex --repo . --dry-run",
+		},
 	},
 	{
 		name:     "hook",
@@ -148,13 +167,14 @@ var commandDocs = []commandDoc{
 		name:    "index",
 		group:   groupSetup,
 		summary: "Build/warm a committed-tree cache variant for matching queries",
-		usage:   []string{"entire graph index --repo . [--head] [--force] [--strict] [--profile syntax-only|fast|full] [--cache-dir path] [--report GRAPH_REPORT.md] [--format text|json|auto]"},
+		usage:   []string{"entire graph index --repo . [--head] [--force] [--strict] [--workers n] [--profile syntax-only|fast|full] [--cache-dir path] [--report GRAPH_REPORT.md] [--format text|json|auto]"},
 		long: "Prebuilds a durable, complete committed-tree snapshot. Later --head searches/neighbors can reuse it when caching is enabled and they resolve the same cache directory, profile, and ordered ignore/include inputs, with unchanged input-file contents and .graphignore. index defaults to full while query defaults to fast, so a default index does not warm a default query --head. Re-running index refreshes that cache variant: an unchanged tree hits, while a changed tree rebuilds. Pass --force to rebuild and overwrite the entry even when the tree is unchanged.\n\n" +
 			"At a terminal it draws a live progress bar on stderr (only when it actually builds — a cache hit returns instantly) and prints a readable summary; piped or with --format json it emits the schema-versioned JSON summary that agents and CI consume. --report writes a human-readable GRAPH_REPORT.md rendered from the snapshot, so the same tree always renders the same bytes. The cache defaults to the platform per-user cache dir (macOS ~/Library/Caches/entire-graph; XDG_CACHE_HOME or ~/.cache elsewhere); --cache-dir and ENTIRE_PLUGIN_DATA_DIR override it.\n\n" +
 			"A repo-root .graphignore (gitignore syntax) is honored by every graph command, on top of .gitignore. It must be UTF-8 text (a UTF-16 or other non-UTF-8 file is an error), and its rules match non-ASCII names in either Unicode normal form. Use it for tracked-but-vendored/generated sources — e.g. tree-sitter parser.c blobs — that otherwise surface as E_FILE_TOO_LARGE/E_PARSE_ERROR partial failures and a \"degraded\" completeness. Oversized/minified skips also no longer count toward \"degraded\" on their own.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository to index (default: current repo)"},
 			{name: "--head", desc: "Accepted for symmetry with the query commands; index is always HEAD-only, so this is a no-op"},
+			workersFlagDoc,
 			{name: "--force", desc: "Rebuild from scratch and overwrite the cache even if the tree is unchanged"},
 			{name: "--strict", desc: "Exit 4 when any file failed to analyze or health is not ok; the partial graph is still cached and reported"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth; full favors call-graph correctness"},
@@ -225,7 +245,7 @@ var commandDocs = []commandDoc{
 		group:   groupInspect,
 		summary: "Find the code for a task from a plain-language query (start here)",
 		usage: []string{
-			`entire graph query --query "issue or concept" --repo . [--top-k 10] [--format text|json|ndjson|agent] [--head] [--profile fast|full] [--deep]`,
+			`entire graph query --query "issue or concept" --repo . [--in <dir>] [--top-k 10] [--format text|json|ndjson|agent] [--head] [--profile fast|full] [--deep]`,
 			`entire graph query [flags] "issue or concept"`,
 		},
 		long: "Ranked source regions for a plain-language description, with source and file:line inline, budgeted to drop straight into context. This is the first move for almost every locate task.\n\n" +
@@ -236,6 +256,7 @@ var commandDocs = []commandDoc{
 		flags: []flagDoc{
 			{name: "--query", arg: "text", desc: "The task or bug in one plain sentence; alternatively supply one final argument"},
 			{name: "--repo", arg: "path", desc: "Repository to search (default: current repo)"},
+			{name: "--in", arg: "dir", desc: "Search under this repository-relative directory before ranking. Exit 1 if no files are indexed there"},
 			{name: "--top-k", arg: "n", def: "10", desc: "Maximum normal results, including related/covering entries (--callee-hop may add helpers)"},
 			{name: "--format", arg: "text|json|ndjson|agent", def: "json", desc: "Output format; text is tiered for reading, agent is compact"},
 			{name: "--head", desc: "Search committed objects directly. The default checks working-tree inputs before reusing the committed cache"},
@@ -260,19 +281,21 @@ var commandDocs = []commandDoc{
 			`entire graph query --repo . --format text "token refresh returns 401"`,
 			`entire graph query --repo . --query "token refresh returns 401" --format text --top-k 8`,
 			`entire graph query --repo . --query "csv export ordering" --profile full`,
+			`entire graph query --repo . --in internal/cli --top-k 3 "parse arguments"`,
 		},
 	},
 	{
 		name:    "neighbors",
 		group:   groupInspect,
 		summary: "Who calls this / what does it call (targeted relations)",
-		usage:   []string{"entire graph neighbors --symbol NAME|<file>:<line> --repo . [--relation TYPE[,TYPE...]] [--direction both|in|out] [--depth 1|2] [--limit 20]"},
+		usage:   []string{"entire graph neighbors --symbol NAME|<file>:<line> --repo . [--in <dir>] [--relation TYPE[,TYPE...]] [--direction both|in|out] [--depth 1|2] [--limit 20]"},
 		long: "Direct incoming/outgoing relations for one symbol, with definition locations, plus bounded two-hop paths at --depth 2. Use it when you want one specific relation/direction; for the full blast radius of a change, prefer impact.\n\n" +
 			"Select a definition with --symbol <file>:<line>, or --symbol NAME plus --file/--line/--kind when a name is ambiguous. The ambiguity error prints the exact selector for each definition it found.\n\n" +
 			"Repeat --symbol to ask about several symbols in one call: each is answered as its own lookup, in order (JSON one object per line, text under a \"== name ==\" header), and --max-context-bytes is shared evenly. JSON answers carry next_steps: follow-up commands derived from the answer." + relationFilterNote,
 		flags: []flagDoc{
 			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Symbol to inspect (required; repeatable)"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+			{name: "--in", arg: "dir", desc: "Limit definitions and neighbors to this repository-relative directory. Exit 1 if no files are indexed there"},
 			{name: "--file", arg: "path", desc: "Disambiguate an ambiguous name by file"},
 			{name: "--line", arg: "n", desc: "Disambiguate by line"},
 			{name: "--kind", arg: "kind", desc: "Disambiguate by symbol kind"},
@@ -292,6 +315,7 @@ var commandDocs = []commandDoc{
 		examples: []string{
 			"entire graph neighbors --repo . --symbol validateToken --relation CALLS --direction in",
 			"entire graph neighbors --repo . --symbol validateToken --direction out --depth 2",
+			"entire graph neighbors --repo . --in internal/cli --symbol parseNeighborFlags --direction in",
 		},
 	},
 	{
@@ -341,7 +365,7 @@ var commandDocs = []commandDoc{
 		group:   groupInspect,
 		summary: "The shortest recorded path between two symbols",
 		usage:   []string{"entire graph path --from NAME|<file>:<line> --to NAME|<file>:<line> --repo . [--relation TYPE[,TYPE...]] [--max-depth 8] [--undirected]"},
-		long:    "Breadth-first search over recorded relations from --from to --to, reporting each hop's relation, confidence, resolution and, for a call, its line in the caller. Both ends resolve exactly as neighbors does; a name with several definitions starts from all of them. The default relations are the call family (CALLS, CONSTRUCTS, ASYNC_CALLS). When no path runs from --from to --to but one runs the other way, that path is shown and marked reverse. --undirected crosses relations in either direction. A missing path is not proof that none exists: static relations can be incomplete. JSON answers carry next_steps." + relationFilterNote,
+		long:    "Breadth-first search over recorded relations from --from to --to, reporting each hop's relation, confidence, resolution and, for a call, its line in the caller. Both ends resolve exactly as neighbors does; a name with several definitions starts from all of them. The default relations are the call family (CALLS, CONSTRUCTS, ASYNC_CALLS). When no path runs from --from to --to but one runs the other way, that path is shown and marked reverse. --undirected crosses relations in either direction and prefers a path inside the repository among equally short paths. If the chosen path crosses an external symbol, text labels it and JSON sets via_external to true. A missing path is not proof that none exists: static relations can be incomplete. JSON answers carry next_steps." + relationFilterNote,
 		flags: append([]flagDoc{
 			{name: "--from", arg: "NAME|<file>:<line>", desc: "Start symbol (required)"},
 			{name: "--to", arg: "NAME|<file>:<line>", desc: "End symbol (required)"},
@@ -363,6 +387,17 @@ var commandDocs = []commandDoc{
 			{name: "--exclude-tests", desc: "Drop entry points in test code"},
 		}, graphLookupFlagDocs...),
 		examples: []string{"entire graph entry-points --repo .", "entire graph entry-points --repo . --kind route --format json"},
+	},
+	{
+		name:    "cycles",
+		group:   groupInspect,
+		summary: "File import cycles and single edges between components",
+		usage:   []string{"entire graph cycles --repo . [--condensed] [--format text|json] [--head]"},
+		long:    "Lists each cyclic strongly connected component and its internal file imports. A breakable label means the graph has evidence of a function-local import or a positive Python TYPE_CHECKING guard. The condensed view groups all indexed files and highlights component pairs joined by one file edge. Reads the working tree by default. Uses the full profile for import evidence. Finding no cycles is a successful result. JSON answers carry next_steps.",
+		flags: append([]flagDoc{
+			{name: "--condensed", desc: "Show every component once and count imports between components"},
+		}, graphLookupDocs("full")...),
+		examples: []string{"entire graph cycles --repo .", "entire graph cycles --head --condensed --format json"},
 	},
 	{
 		name:    "def",
@@ -536,7 +571,7 @@ var commandDocs = []commandDoc{
 		group:   groupAnalyze,
 		summary: "Relation-level change list between two views of the repository",
 		usage:   []string{"entire graph relation-diff --repo . [--base REV] [--head REV] [--relation TYPE[,TYPE...]] [--file path] [--limit 100] [--format text|json]"},
-		long:    "Compares the relations of two views, keyed by relation type and the stable IDs of both ends: added, removed, and changed (same relation, different confidence or resolution). --base defaults to HEAD and --head to the working tree, so the default answer is what uncommitted edits did to the graph; give two revisions to compare commits. HEAD's commit is read from the index cache; any other commit is built from its tree without a cache, which takes as long as a cold index. DEFINES, CONTAINS and FILE_CHANGES_WITH are not compared unless --relation names them: the first two restate the symbol list diff already compares, and the third comes from history. --file keeps relations with an end in the file. Stable IDs survive ordinary edits, so a moved function keeps its relations; a renamed one shows removed and added relations. JSON answers carry next_steps." + relationFilterNote,
+		long:    "Compares the relations of two views, keyed by relation type and the stable IDs of both ends: added, removed, and changed (same relation, different confidence or resolution). --base defaults to HEAD and --head to the working tree, so the default answer is what uncommitted edits did to the graph; give two revisions to compare commits. HEAD's commit is read from the index cache; any other commit is built from its tree without a cache, which takes as long as a cold index. DEFINES, CONTAINS and FILE_CHANGES_WITH are not compared unless --relation names them: the first two restate the symbol list diff already compares, and the third comes from history. --file keeps relations with an end in the file. Stable IDs survive ordinary edits, so a moved function keeps its relations; a renamed one shows removed and added relations. JSON answers carry next_steps. --repo must name the checkout root; subdirectories are rejected." + relationFilterNote,
 		flags: []flagDoc{
 			{name: "--base", arg: "REV", def: "HEAD", desc: "Base revision"},
 			{name: "--head", arg: "REV", desc: "Head revision (default: the working tree)"},
@@ -559,7 +594,7 @@ var commandDocs = []commandDoc{
 		summary: "Classify a changeset's graph-derived risk and recommend tests",
 		usage:   []string{"entire graph risk [--base <rev> --head <rev> [--merge-base] | <base>..<head> | <base>...<head> | --checkpoint <id>] [--format text|json|markdown] [--fail-on low|medium|high] [--max-dependents n] [--max-entities n] [--repo path]"},
 		long: "Composes semantic diff and per-entity impact analysis into a bounded changeset risk report. Graph evidence (callers, type consumers, and locations) is printed separately from the deterministic risk inference. Tests that call a changed entity are listed apart and never raise its level. When nothing in the change could be judged (an empty range, or only languages the graph inventories), the report says NOT ASSESSED and why, instead of a level. Test recommendations come only from graph caller and co-change paths and must be verified by running them.\n\n" +
-			"Gate: --fail-on and --max-dependents make the command exit 5 after writing the whole report when the change is above a threshold. --fail-on compares the overall level (low < medium < high); a NOT ASSESSED change never meets it. --max-dependents compares each analyzed entity's graph dependents: its production direct callers plus the distinct production symbols that use it as a type (types the entity itself uses do not count), not the diff's short-name dependent count. An entity the graph did not resolve has no count to compare; JSON marks it graph_resolved false. Both cases, and entities left out by --max-entities, are named as gate notes. Exit 0 means no threshold was exceeded; 1 is an error. --format markdown writes a summary for a pull-request comment or job summary, with repository text escaped and the body kept under 60,000 bytes." + diffComparisonNote,
+			"Gate: --fail-on and --max-dependents make the command exit 5 after writing the whole report when the change is above a threshold. --fail-on compares the overall level (low < medium < high); a NOT ASSESSED change never meets it. --max-dependents compares each analyzed entity's graph dependents: its production direct callers plus the distinct production symbols that use it as a type (types the entity itself uses do not count), not the diff's short-name dependent count. An entity the graph did not resolve has no count to compare; JSON marks it graph_resolved false. Both cases, and entities left out by --max-entities, are named as gate notes. Exit 0 means no threshold was exceeded; 1 is an error. --format markdown writes a summary for a pull-request comment or job summary, with repository text escaped and the body kept under 60,000 bytes. --repo must name the checkout root; subdirectories are rejected." + diffComparisonNote,
 		flags: []flagDoc{
 			{name: "--base", arg: "rev", def: "HEAD~1", desc: "Base revision"},
 			{name: "--head", arg: "rev", def: "HEAD", desc: "Head revision"},
@@ -581,11 +616,12 @@ var commandDocs = []commandDoc{
 		group:   groupAnalyze,
 		summary: "Observed follow-up of graph results, plus a signed modeled balance; not measured savings",
 		usage:   []string{"entire graph stats [--repo .] [--since 30d|7d|all] [--verbose] [--format text|json] [--sessions-dir path|--transcript path]"},
-		long: "A local, read-only report for humans (agents should not run it as part of a task). It reads the coding-agent session transcripts already on disk (~/.claude/projects/<path-slug>/*.jsonl, or under $CLAUDE_CONFIG_DIR/projects/ when that is set).\n\n" +
+		long: "A local, read-only report for humans (agents should not run it as part of a task). It reads the coding-agent session transcripts already on disk (~/.claude/projects/<path-slug>/*.jsonl, or under $CLAUDE_CONFIG_DIR/projects/ when that is set). It also finds Codex rollouts for the checkout under $CODEX_HOME/sessions/ (default ~/.codex/sessions/). Codex subagents are separate sessions.\n\n" +
+			"Codex batches count distinct literal commands and use one follow-up slot. Polls and waits do not start new lookups. The window starts at completion. Incomplete and ambiguous output is reported separately and excluded from the model. A shell command is counted only in an allowed shape: a simple command of literal words and simple variables, optionally piped into head or tail with a count or grep with one pattern, reached at the top level through statements and && or || lists whose other members are cd, pushd, popd, true, : or a redirected echo or printf, after statements of those kinds, export of literals or other counted commands. Anything else, such as a function definition, set, exit, exec, a branch, loop, group, subshell or substitution, leaves it unconfirmed: its batch contributes unattributed bytes only. Codex rollouts over 256 MiB are reported and skipped, or rejected when selected with --transcript.\n\n" +
 			"By DEFAULT it prints one line: OBSERVED FOLLOW-UP rates for graph locate results, then a signed modeled balance with its assumption and population. It is an observational proxy, not measured savings. Negative sessions remain in the total; a missing comparison is unavailable rather than zero. --verbose adds observed graph/exploration counts, result bytes, transcript-reported usage, every follow-up class, the legacy 1:1 model and assumptions.\n\n" +
 			"Observed follow-up: each graph locate result (query/search/neighbors/impact) is classified by the next 5 tool calls issued AFTER the result was delivered, in the same transcript. ERROR (the result was an error) and INELIGIBLE (empty, or named no file) located nothing. RE-QUERY: another graph lookup, Grep, Glob or shell search came first. FOLLOW-UP READ: the agent first read a file whose path overlaps one the result named, sub-bucketed as overlapping lines, a different region, unknown span, or shared (the same read was span-attributed to another result). CENSORED: the transcript ended before 5 calls and nothing qualified. NO FOLLOW-UP: 5 calls were observed and none qualified. Absence of a follow-up is not an observed avoided call. Every class is counted; the modeled balance ASSUMES each no-follow-up result replaced one average exploration result of its session, and subtracts every locate result's bytes. Limits: path overlap is a suffix match on extension-bearing paths named in result rows (extensionless files are missed; a same-named file elsewhere can match; coverage diagnostics, VERIFY and \"No search results.\" name nothing); delivered line spans are known only when the whole output parsed as a search response; anything after the 5-call window is invisible; one read is span-attributed to one result and is a shared read for any other result naming that file; subagent work is not in the caller's window.\n\n" +
 			"The legacy 1:1 model (--verbose, and the estimated_savings_* JSON keys) assumes each observed graph locate result (query/search/neighbors/impact) replaces ONE exploration result at the same session's average bytes/result, then subtracts graph bytes and converts bytes/4 to estimated tokens. Larger graph results contribute a modeled loss. The substitution and token conversion are assumptions, not evidence of causal or billed-token savings. Legacy positive-only JSON fields remain unchanged.\n\n" +
-			"--transcript narrows the whole report to ONE session (that transcript plus its subagent transcripts) instead of a whole project directory. Summaries of unchanged transcripts are memoised under the cache directory, keyed on file identity; --no-cache turns that off.",
+			"--transcript narrows the whole report to ONE session (that transcript plus any Claude Code subagent transcripts) instead of a whole project directory. Summaries of unchanged transcripts are memoised under the cache directory, keyed on file identity; --no-cache turns that off.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository whose sessions to report on (default: current repo)"},
 			{name: "--since", arg: "30d|7d|all", def: "30d", desc: "Lookback window per call and usage record (<n>h|<n>d|<n>w, or all). Replays keep their original date. Retained transcripts include undated records."},
@@ -603,10 +639,10 @@ var commandDocs = []commandDoc{
 	{
 		name:     "help",
 		group:    groupMeta,
-		summary:  "Show this command listing",
-		usage:    []string{"entire graph help"},
-		long:     "Prints the grouped command listing. Run `entire graph <command> --help` for details on any single command.",
-		examples: []string{"entire graph help"},
+		summary:  "List commands or show help for one command",
+		usage:    []string{"entire graph help [command]"},
+		long:     "Without a command, prints the grouped command listing. With a command, shows the same details as `entire graph <command> --help`.",
+		examples: []string{"entire graph help", "entire graph help setup"},
 	},
 	{
 		name:    "doctor",
@@ -663,21 +699,26 @@ var commandDocs = []commandDoc{
 
 // graphLookupFlagDocs are the flags the whole-graph lookups share
 // (graphLookupFlags).
-var graphLookupFlagDocs = []flagDoc{
-	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
-	{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
-	{name: "--head", desc: "Query the committed tree (cached)"},
-	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
-	{name: "--cache-dir", arg: "path", desc: "Override the shared index cache directory"},
-	{name: "--no-cache", desc: "Do not read or write the index cache"},
-	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
-	{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
+var graphLookupFlagDocs = graphLookupDocs("syntax-only|fast|full")
+
+func graphLookupDocs(profiles string) []flagDoc {
+	return []flagDoc{
+		{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+		{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
+		{name: "--head", desc: "Query the committed tree (cached)"},
+		{name: "--profile", arg: profiles, def: "full", desc: "Parsing depth"},
+		{name: "--cache-dir", arg: "path", desc: "Override the shared index cache directory"},
+		{name: "--no-cache", desc: "Do not read or write the index cache"},
+		{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+		{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
+	}
 }
 
 // providerFlagDocs are shared by the snapshot/symbols/edges bulk-stream commands.
 var providerFlagDocs = []flagDoc{
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 	{name: "--format", arg: "ndjson", def: "ndjson", desc: "Required output format"},
+	workersFlagDoc,
 	{name: "--worktree", desc: "Stream working-tree bytes directly, bypassing the stream cache"},
 	{name: "--progress", desc: "Report cache hits and build progress on stderr"},
 	{name: "--cache-dir", arg: "path", desc: "Use this directory for the shared index and record streams"},
@@ -692,6 +733,7 @@ var providerFlagDocs = []flagDoc{
 var snapshotFlagDocs = []flagDoc{
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 	{name: "--format", arg: "ndjson|compact-ndjson|scip", def: "ndjson", desc: "Output format; compact and scip require a complete snapshot"},
+	workersFlagDoc,
 	{name: "--worktree", desc: "Stream working-tree bytes directly, bypassing the stream cache"},
 	{name: "--progress", desc: "Report cache hits and build progress on stderr (unavailable with scip)"},
 	{name: "--cache-dir", arg: "path", desc: "Use this directory for the shared index and record streams"},

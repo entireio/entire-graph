@@ -1,0 +1,3 @@
+Rust dependency paths disambiguate same-named functions in different crates
+- Rust:ctl/src/lib.rs:function:a -> Rust:cache/src/lib.rs:function:connect
++ Rust:ctl/src/lib.rs:function:a -> Rust:storage/src/lib.rs:function:connect

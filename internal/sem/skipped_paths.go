@@ -187,6 +187,12 @@ const (
 // in the tree and are not searched. At most maxSkippedMentions paths are
 // returned; total counts every file that matched.
 func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure, name string) ([]SkippedPath, int, error) {
+	return SkippedNameMentionsIn(ctx, repo, opts, failures, name, "")
+}
+
+// SkippedNameMentionsIn restricts the eligible paths before counting and
+// capping the hints so an out-of-scope mention cannot displace a local one.
+func SkippedNameMentionsIn(ctx context.Context, repo string, opts ProviderSnapshotOptions, failures []PartialFailure, name string, dir DirectoryScope) ([]SkippedPath, int, error) {
 	word := mentionWord(name)
 	if word == "" {
 		return nil, 0, nil
@@ -205,7 +211,7 @@ func SkippedNameMentions(ctx context.Context, repo string, opts ProviderSnapshot
 	byPath := make(map[string]SkippedPath)
 	var files []string
 	add := func(s SkippedPath) {
-		if _, seen := byPath[s.Path]; seen || s.Path == "" {
+		if _, seen := byPath[s.Path]; seen || s.Path == "" || !dir.Contains(s.Path) {
 			return
 		}
 		byPath[s.Path] = s
@@ -383,6 +389,9 @@ func sharedScriptIndexed(sc sourceContext, path, language string) bool {
 // shebangRouted reports whether the provider would route path by its #! line,
 // as readProviderFile does for a file its name does not classify.
 func shebangRouted(sc sourceContext, path string) bool {
+	if sc.emptyFiles[path] {
+		return false
+	}
 	if prefix, ok := sc.readPrefix(path, shebangSniffLimit); ok {
 		_, routed := languageForShebang(decodeSourcePrefix(prefix))
 		return routed

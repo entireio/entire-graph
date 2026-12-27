@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=11 relations=32 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=11 relations=33 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "handler.go" Go
@@ -19,6 +19,7 @@ CALLS Go:handler.go:function:named -> Go:server.go:method:Server.Stop type_infer
 CALLS Go:handler.go:function:ok -> Go:server.go:method:Server.Stop type_inferred 0.85 module/symbol
 CALLS Go:handler.go:function:shadow -> Go:server.go:function:other package 0.8 module/symbol
 CALLS Go:handler.go:function:shadow -> Go:server.go:method:Client.Start type_inferred 0.77 module/symbol
+CONSTRUCTS Go:server.go:function:other -> Go:server.go:type:Client exact 0.92 file/symbol
 CONTAINS Go:server.go:type:Client -> Go:server.go:method:Client.Start exact 1 file/symbol
 CONTAINS Go:server.go:type:Server -> Go:server.go:method:Server.Start exact 1 file/symbol
 CONTAINS Go:server.go:type:Server -> Go:server.go:method:Server.Stop exact 1 file/symbol
@@ -46,4 +47,4 @@ USES_TYPE Go:server.go:function:other -> Go:server.go:type:Client exact 0.85 fil
 USES_TYPE Go:server.go:method:Client.Start -> Go:server.go:type:Client exact 0.85 file/symbol
 USES_TYPE Go:server.go:method:Server.Start -> Go:server.go:type:Server exact 0.85 file/symbol
 USES_TYPE Go:server.go:method:Server.Stop -> Go:server.go:type:Server exact 0.85 file/symbol
-records sha256 013ce9d76c185b989231b1a01a0cfffc98091e8acfa259d4f3645e8b3cfe0abc
+records sha256 e406989003ace2397ae25c2010b6994ff9a049e10242595c232750458b9c46f4

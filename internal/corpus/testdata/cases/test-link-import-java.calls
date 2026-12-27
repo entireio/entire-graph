@@ -1,0 +1,5 @@
+A Java test method links to the static method it calls through a static import, directly or through a helper method of its own class, even when the names do not match; a name-matched test keeps its link, and a method that is imported but only named in a comment or string gets none
++ TESTS Java:src/test/java/app/CalcTest.java:method:CalcTest.test_add -> Java:src/main/java/app/Calc.java:method:Calc.add
++ TESTS Java:src/test/java/app/CalcTest.java:method:CalcTest.testSumOfTwo -> Java:src/main/java/app/Calc.java:method:Calc.add import_resolved
++ TESTS Java:src/test/java/app/CalcTest.java:method:CalcTest.testProduct -> Java:src/main/java/app/Calc.java:method:Calc.mul import_resolved
+- TESTS Java:src/test/java/app/CalcTest.java:method:CalcTest.testMentionsOnly -> Java:src/main/java/app/Calc.java:method:Calc.unused

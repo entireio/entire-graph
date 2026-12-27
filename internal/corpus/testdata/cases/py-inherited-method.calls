@@ -1,0 +1,2 @@
+Python finds an inherited method on a newly constructed child
++ Python:shapes.py:function:use_child -> Python:shapes.py:method:Base.run

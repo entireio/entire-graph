@@ -1,0 +1,3 @@
+Kotlin lambda parameters and receiver scopes take precedence over Host members
+- Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:method:Svc.handle
+- Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:method:Host.handle

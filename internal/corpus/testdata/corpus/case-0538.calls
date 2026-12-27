@@ -1,0 +1,3 @@
+C# delegate fields shadow unrelated methods with matching names
+- C#:A.cs:method:U.Go -> C#:A.cs:method:Handle.Pause
+- C#:A.cs:method:U.Go -> C#:B.cs:method:Far.Delegate

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/entireio/entire-graph/internal/physicalcpu"
 )
 
 // providerFileResult is the ordered handoff between independent file workers
@@ -29,6 +31,23 @@ type providerFileResult struct {
 	// warnings are per-file diagnostics that are not coverage failures (a Go
 	// grammar gap). The reducer replays them in path order like failures.
 	warnings []ProviderWarning
+}
+
+// Prefer one parser per physical core. Explicit limits can use sibling
+// hardware threads, still subject to the process and memory budgets.
+func snapshotWorkerCount(requested int) int {
+	return chooseWorkers(requested, runtime.GOMAXPROCS(0), runtime.NumCPU(), physicalcpu.Count)
+}
+
+func chooseWorkers(requested, procs, logical int, physical func() int) int {
+	limit := min(procs, logical)
+	if requested <= 0 {
+		requested = physical()
+	}
+	if requested <= 0 {
+		return limit
+	}
+	return min(requested, limit)
 }
 
 func defaultProviderWorkerCount() int {
@@ -70,8 +89,26 @@ func processProviderFile(
 	return readProviderFile(ctx, sc, spec, maxParseBytes, index, path, false)
 }
 
-func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, maxParseBytes, index int, path string, forRust bool) providerFileResult {
-	result := providerFileResult{index: index, path: path}
+func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, maxParseBytes, index int, path string, forRust bool) (result providerFileResult) {
+	result = providerFileResult{index: index, path: path}
+	// Preserve the inventory even on a panic before the content is available.
+	// Never send partially populated symbols or resolver inputs to the reducer.
+	file := FileRecord{RecordType: "file", Path: path}
+	defer func() {
+		if reason := recover(); reason != nil {
+			if file.ID == "" {
+				file.ID = fileID(sc.key, path)
+				if file.Language == "" {
+					file.Language = "Unknown"
+				}
+			}
+			result = providerFileResult{index: index, path: path, file: &file, language: file.Language, failures: []PartialFailure{{
+				Code: "E_PARSE_ERROR", Severity: "warning", FilePath: path, Language: file.Language,
+				EffectScope: EffectScopeFile, EffectOnCompleteness: "file worker failed; semantic facts may be missing",
+				Detail: fmt.Sprintf("file worker panicked: %v", reason),
+			}}}
+		}
+	}()
 	// The worker context carries both the caller's cancellation and the
 	// pipeline's own (a reduce error, or shutdown). Every stop below drops the
 	// file whole; the pipeline then returns the context's error, so nothing a
@@ -83,16 +120,14 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	var routedLanguage languageSpec
 	var routedLanguageOK bool
 	var routedOversize *oversizeFile
-	// Path-based routing first; files the path cannot classify (extensionless
-	// executables like pyenv's libexec/* scripts) get one bounded prefix read
-	// to route by shebang before being declared unsupported. Git blob reads
-	// are all-or-nothing, so an oversized committed blob can never satisfy
-	// that bounded prefix read directly; route it instead from the prefix
-	// already captured for free while streaming its digest, when the source
-	// kept one, so it does not fall through to "unsupported" purely because
-	// of its size.
+	// Files the path cannot classify can still be scripts. A listed empty
+	// file has no shebang, but can still need an unsupported-language
+	// diagnostic. Keep it in the listing and skip only the probe.
+	// For oversized Git blobs, use the prefix captured while streaming
+	// the digest if the bounded prefix reader cannot supply one.
 	pathSpec, pathKnown := languageForPathWithEngine(path, func() bool { return forRust })
-	if !pathKnown {
+	file.Language = pathSpec.language
+	if !pathKnown && !sc.emptyFiles[path] {
 		if sc.readPrefix != nil {
 			if prefix, prefixOK := sc.readPrefix(path, shebangSniffLimit); prefixOK {
 				routedLanguage, routedLanguageOK = languageForShebangWithEngine(decodeSourcePrefix(prefix), forRust)
@@ -106,18 +141,19 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				}
 			}
 		}
-		if !routedLanguageOK {
-			if hint := unsupportedLanguageHint(path); hint != "" {
-				result.failures = append(result.failures, PartialFailure{
-					Code:                 "E_UNSUPPORTED_LANGUAGE",
-					Severity:             "warning",
-					FilePath:             path,
-					EffectOnCompleteness: "file omitted because no parser is available",
-					Detail:               hint,
-				})
-			}
-			return result
+		file.Language = routedLanguage.language
+	}
+	if !pathKnown && !routedLanguageOK {
+		if hint := unsupportedLanguageHint(path); hint != "" {
+			result.failures = append(result.failures, PartialFailure{
+				Code:                 "E_UNSUPPORTED_LANGUAGE",
+				Severity:             "warning",
+				FilePath:             path,
+				EffectOnCompleteness: "file omitted because no parser is available",
+				Detail:               hint,
+			})
 		}
+		return result
 	}
 
 	// Checked BEFORE the read, not by wrapping sc.read in cancellableReader. A
@@ -267,7 +303,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if language == "Go" && !goFileMatchesDefaultBuild(path, view) {
 		return result
 	}
-	file := FileRecord{
+	file = FileRecord{
 		RecordType: "file",
 		ID:         fileID(sc.key, path),
 		Path:       path,

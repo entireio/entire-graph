@@ -415,6 +415,1303 @@ fn direct_unknown(){ models::Shape::Circle { r: 1 }.hit(); }
 }
 
 #[test]
+fn rust_values_built_in_the_call_expression() {
+    check(
+        "Rust",
+        &[
+            (
+                "src/other.rs",
+                r#"
+pub struct Other {}
+impl Other { pub fn only_other(&self){} }
+"#,
+            ),
+            (
+                "src/item.rs",
+                r#"
+use crate::other::Other;
+pub struct Item {}
+impl Item {
+ pub fn make() -> Item { Item {} }
+ pub fn other() -> Other { Other {} }
+ pub fn hit(&self){}
+}
+"#,
+            ),
+            (
+                "src/lib.rs",
+                r#"
+mod item;
+mod other;
+use crate::item::Item;
+struct Foo {}
+impl Foo {
+ fn new() -> Self { Foo {} }
+ fn opaque() -> impl std::fmt::Debug { 0 }
+ fn hit(&self){}
+ fn self_literal(&self){ Self {}.hit(); }
+ fn self_new(&self){ Self::new().hit(); }
+ fn self_closure(&self){ let f = || Self::new().hit(); f(); }
+ fn return_unknown(&self){ Self::opaque().hit(); }
+ fn nested_unknown(&self){ fn inner(){ Baz::new().hit(); } inner(); }
+}
+struct Baz {}
+impl Baz {
+ fn new() -> Baz { Baz {} }
+ fn hit(&self){}
+}
+trait Shape {
+ fn new() -> Self;
+ fn draw_unknown(&self){ Self::new().hit(); }
+ fn hit(&self){}
+}
+fn reference(){ (&Baz::new()).hit(); }
+fn parenthesized(){ (&mut (Baz {})).hit(); }
+fn imported(){ Item::make().hit(); }
+fn returned_elsewhere(){ Item::other().only_other(); }
+fn function_unknown(){ Item::missing().hit(); }
+impl Clone for Foo { fn clone(&self) -> Self { Self::new().hit(); Foo {} } }
+trait Make { type Output; fn make() -> Self::Output; }
+struct Output {}
+impl Output { fn hit(&self){} }
+struct T {}
+impl T { fn hit(&self){} }
+struct Maker {}
+impl Make for Maker { type Output = Baz; fn make() -> Self::Output { Baz {} } }
+impl Maker {
+ fn unit() {}
+ fn get<T: Default>() -> T { T::default() }
+}
+fn associated(){ Maker::make().hit(); }
+fn unit_unknown(){ Maker::unit().hit(); }
+fn generic_unknown(){ Maker::get::<Baz>().hit(); }
+"#,
+            ),
+        ],
+        &[
+            ("Foo.self_literal", "Foo.hit"),
+            ("Foo.self_new", "Foo.hit"),
+            ("Foo.self_closure", "Foo.hit"),
+            ("Foo.clone", "Foo.hit"),
+            ("Foo.nested_unknown.inner", "Baz.hit"),
+            ("reference", "Baz.hit"),
+            ("parenthesized", "Baz.hit"),
+            ("imported", "Item.hit"),
+            ("returned_elsewhere", "Other.only_other"),
+            // `Self::Output` is the `Baz` the impl declares for it.
+            ("associated", "Baz.hit"),
+        ],
+    );
+}
+
+/// The Rust CALLS edges from `from` functions, each target spelled by its
+/// qualified name, file and line, so that namesakes stay apart. A
+/// `Cargo.toml` among the sources is a manifest.
+fn rust_calls(sources: &[(&str, &[u8])]) -> Vec<(String, String)> {
+    rust_call_records(sources)
+        .into_iter()
+        .map(|(from, to, _, _)| (from, to))
+        .collect()
+}
+
+/// The Rust calls of `sources` with each edge's confidence and reason.
+fn rust_call_records(sources: &[(&str, &[u8])]) -> Vec<(String, String, f64, String)> {
+    let (manifests, sources): (Vec<_>, Vec<_>) = sources
+        .iter()
+        .partition(|(path, _)| path.ends_with("Cargo.toml"));
+    let files = sources
+        .iter()
+        .map(|&&(path, text)| File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: "Rust".into(),
+            content: text.to_vec(),
+            ..Default::default()
+        })
+        .collect();
+    let mut inv = Inventory {
+        files,
+        full: true,
+        ..Default::default()
+    };
+    for &&(path, text) in &manifests {
+        inv.manifests.insert(path.to_owned(), text.to_vec());
+    }
+    crate::populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols = inv
+        .files
+        .iter()
+        .flat_map(|f| &f.symbols)
+        .map(|s| (s.id.as_str(), s))
+        .collect::<HashMap<_, _>>();
+    let mut edges = Vec::new();
+    let mut seen = HashSet::new();
+    crate::edges::resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" && seen.insert(crate::edge_key(&r)) {
+            let (Some(from), Some(to)) = (
+                symbols.get(r.from_id.as_str()),
+                symbols.get(r.to_id.as_str()),
+            ) else {
+                return;
+            };
+            edges.push((
+                from.qualified_name.clone(),
+                format!("{}@{}:{}", to.qualified_name, to.file_path, to.start_line),
+                r.confidence,
+                r.reason.clone(),
+            ));
+        }
+    });
+    edges.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    edges
+}
+
+fn calls_from(edges: &[(String, String)], from: &str) -> Vec<String> {
+    edges
+        .iter()
+        .filter(|(f, _)| f == from)
+        .map(|(_, to)| to.clone())
+        .collect()
+}
+
+#[test]
+fn rust_qualified_receivers_bind_the_type_their_path_names() {
+    let lib = br#"
+mod x;
+mod y;
+pub mod a {
+ pub struct Dup {}
+ impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+}
+pub mod b {
+ pub struct Dup {}
+ impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+}
+pub struct Foo {}
+impl Foo {
+ pub fn to_b() -> b::Dup { b::Dup {} }
+ pub fn to_a() -> crate::a::Dup { a::Dup {} }
+}
+pub struct Gear {}
+impl Gear { pub fn new() -> Gear { Gear {} } pub fn go(&self) {} }
+mod m {
+ pub struct Gear {}
+ impl Gear { pub fn new() -> Gear { Gear {} } pub fn go(&self) {} }
+}
+use m::Gear as Cog;
+pub fn dup_make_b() { b::Dup::make().go(); }
+pub fn dup_make_a() { a::Dup::make().go(); }
+pub fn dup_literal_b() { b::Dup {}.go(); }
+pub fn returned_b() { Foo::to_b().go(); }
+pub fn returned_a() { Foo::to_a().go(); }
+pub fn outer_gear() { Gear::new().go(); }
+pub fn local_gear() {
+ struct Gear {}
+ impl Gear { fn new() -> Gear { Gear {} } fn go(&self) {} }
+ Gear::new().go();
+}
+pub fn aliased() { Cog::new().go(); }
+pub fn cross_y() { crate::y::Dup::make().go(); }
+pub fn cross_x() { x::Dup {}.go(); }
+pub fn bare_unknown() { Dup::make().go(); }
+"#;
+    let x = br#"
+pub struct Dup {}
+impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+"#;
+    let y = br#"
+pub struct Dup {}
+impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+"#;
+    let geo = br#"
+pub struct Vec3 {}
+impl Vec3 { pub fn new() -> Self { Vec3 {} } pub fn len(&self) {} }
+pub struct Boxed {}
+"#;
+    let other_crate = br#"
+use glam::Vec3;
+pub fn external() { Vec3::new().len(); }
+pub fn prelude() { Vec::new().push(1); }
+"#;
+    let edges = rust_calls(&[
+        ("src/lib.rs", lib),
+        ("src/x.rs", x),
+        ("src/y.rs", y),
+        ("src/geo.rs", geo),
+        ("src/ext.rs", other_crate),
+    ]);
+    // `glam::Vec3` is another crate's, not the repository's only `Vec3`.
+    assert!(!calls_from(&edges, "external")
+        .iter()
+        .any(|to| to.contains(".len@")));
+    let go = |from: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".go@"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(go("dup_make_b"), ["Dup.go@src/lib.rs:10"]);
+    assert_eq!(go("dup_make_a"), ["Dup.go@src/lib.rs:6"]);
+    assert_eq!(go("dup_literal_b"), ["Dup.go@src/lib.rs:10"]);
+    assert_eq!(go("returned_b"), ["Dup.go@src/lib.rs:10"]);
+    assert_eq!(go("returned_a"), ["Dup.go@src/lib.rs:6"]);
+    assert_eq!(go("outer_gear"), ["Gear.go@src/lib.rs:18"]);
+    assert_eq!(go("local_gear"), ["Gear.go@src/lib.rs:32"]);
+    assert_eq!(go("aliased"), ["Gear.go@src/lib.rs:21"]);
+    assert_eq!(go("cross_y"), ["Dup.go@src/y.rs:3"]);
+    assert_eq!(go("cross_x"), ["Dup.go@src/x.rs:3"]);
+    // No `Dup` is visible at the crate root and four are declared.
+    assert_eq!(go("bare_unknown"), Vec::<String>::new());
+}
+
+#[test]
+fn rust_let_bound_values_take_the_type_the_chained_call_binds() {
+    let lib = br#"
+pub mod a {
+ pub struct Dup {}
+ impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+}
+pub mod b {
+ pub struct Dup {}
+ impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+}
+pub struct Conv {}
+impl Conv { pub fn to_b() -> b::Dup { b::Dup {} } }
+pub struct Gear {}
+impl Gear { pub fn new() -> Gear { Gear {} } pub fn go(&self) {} }
+mod m {
+ pub struct Gear {}
+ impl Gear { pub fn new() -> Gear { Gear {} } pub fn go(&self) {} }
+}
+use b as other;
+use m::Gear as Cog;
+pub struct Lamp {}
+impl Lamp {
+ pub fn make() -> Self { Lamp {} }
+ pub fn go(&self) {}
+ pub fn self_chain(&self) { Self::make().go(); }
+ pub fn self_let(&self) { let x = Self::make(); x.go(); }
+}
+pub fn qualified_chain() { b::Dup::make().go(); }
+pub fn qualified_let() { let x = b::Dup::make(); x.go(); }
+pub fn returned_chain() { Conv::to_b().go(); }
+pub fn returned_let() { let x = Conv::to_b(); x.go(); }
+pub fn shadow_chain() {
+ struct Gear {}
+ impl Gear { fn new() -> Gear { Gear {} } fn go(&self) {} }
+ Gear::new().go();
+}
+pub fn shadow_let() {
+ struct Gear {}
+ impl Gear { fn new() -> Gear { Gear {} } fn go(&self) {} }
+ let x = Gear::new(); x.go();
+}
+pub fn alias_chain() { other::Dup::make().go(); Cog::new().go(); }
+pub fn alias_let() { let x = other::Dup::make(); x.go(); let y = Cog::new(); y.go(); }
+"#;
+    let edges = rust_calls(&[("src/lib.rs", lib)]);
+    let go = |from: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".go@"))
+            .collect::<Vec<_>>()
+    };
+    // Each shape binds one exact target, the same chained and let-bound:
+    // the path qualifier, a block-local type, a `use ... as` alias, a
+    // declared return type and `Self` all count.
+    for (shape, want) in [
+        ("Lamp.self_", &["Lamp.go@src/lib.rs:23"][..]),
+        ("qualified_", &["Dup.go@src/lib.rs:8"]),
+        ("returned_", &["Dup.go@src/lib.rs:8"]),
+        ("alias_", &["Dup.go@src/lib.rs:8", "Gear.go@src/lib.rs:16"]),
+    ] {
+        for form in ["chain", "let"] {
+            assert_eq!(go(&format!("{shape}{form}")), want, "{shape}{form}");
+        }
+    }
+    assert_eq!(go("shadow_chain"), ["Gear.go@src/lib.rs:33"]);
+    assert_eq!(go("shadow_let"), ["Gear.go@src/lib.rs:38"]);
+}
+
+/// The three answers the syntax tree gives for the type of a Rust value,
+/// each acted on alike in the chained form (`Foo::f().m()`) and the let
+/// form (`let x = Foo::f(); x.m()`): `Known` binds that type, `Outside`
+/// gives no edge, `Unknown` resolves the call as before the tree read it.
+#[test]
+fn rust_three_answers_act_alike_chained_and_let_bound() {
+    const MANIFEST: &[u8] = br#"[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+"#;
+    const LIB: &[u8] = br#"pub mod pointers;
+pub mod outside;
+pub mod unknown;
+pub mod macros;
+"#;
+    const POINTERS: &[u8] = br#"use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::Arc;
+
+pub struct Foo {}
+
+impl Foo {
+    pub fn shared() -> Arc<Self> {
+        Arc::new(Foo {})
+    }
+    pub fn boxed() -> Box<Self> {
+        Box::new(Foo {})
+    }
+    pub fn counted() -> Rc<Self> {
+        Rc::new(Foo {})
+    }
+    pub fn pinned() -> Pin<Box<Self>> {
+        Box::pin(Foo {})
+    }
+    pub fn borrowed() -> &'static Self {
+        &Foo {}
+    }
+    pub fn bar(&self) {}
+}
+
+pub trait Make {
+    type Output;
+    fn make() -> Self::Output;
+}
+
+pub struct Maker {}
+
+impl Make for Maker {
+    type Output = Foo;
+    fn make() -> Self::Output {
+        Foo {}
+    }
+}
+
+pub fn shared_chain() {
+    Foo::shared().bar();
+}
+pub fn shared_let() {
+    let x = Foo::shared();
+    x.bar();
+}
+pub fn boxed_chain() {
+    Foo::boxed().bar();
+}
+pub fn boxed_let() {
+    let x = Foo::boxed();
+    x.bar();
+}
+pub fn counted_chain() {
+    Foo::counted().bar();
+}
+pub fn counted_let() {
+    let x = Foo::counted();
+    x.bar();
+}
+pub fn pinned_chain() {
+    Foo::pinned().bar();
+}
+pub fn pinned_let() {
+    let x = Foo::pinned();
+    x.bar();
+}
+pub fn borrowed_chain() {
+    Foo::borrowed().bar();
+}
+pub fn borrowed_let() {
+    let x = Foo::borrowed();
+    x.bar();
+}
+pub fn associated_chain() {
+    Maker::make().bar();
+}
+pub fn associated_let() {
+    let x = Maker::make();
+    x.bar();
+}
+"#;
+    const OUTSIDE: &[u8] = br#"use othercrate::Gear;
+
+pub struct Widget {}
+
+impl Widget {
+    pub fn new() -> Self {
+        Widget {}
+    }
+    pub fn spin(&self) {}
+}
+
+pub struct Opened {}
+
+impl Opened {
+    pub fn open() -> Result<Self, ()> {
+        Ok(Opened {})
+    }
+    pub fn unit() {}
+    pub fn count() -> usize {
+        0
+    }
+    pub fn len(&self) -> usize {
+        0
+    }
+}
+
+pub struct T {}
+
+impl T {
+    pub fn create() -> T {
+        T {}
+    }
+    pub fn poke(&self) {}
+}
+
+pub fn path_chain() {
+    othercrate::Widget::new().spin();
+}
+pub fn path_let() {
+    let x = othercrate::Widget::new();
+    x.spin();
+}
+pub fn imported_chain() {
+    Gear::new().spin();
+}
+pub fn imported_let() {
+    let x = Gear::new();
+    x.spin();
+}
+pub fn result_chain() {
+    Opened::open().len();
+}
+pub fn result_let() {
+    let x = Opened::open();
+    x.len();
+}
+pub fn unit_chain() {
+    Opened::unit().len();
+}
+pub fn unit_let() {
+    let x = Opened::unit();
+    x.len();
+}
+pub fn primitive_chain() {
+    Opened::count().len();
+}
+pub fn primitive_let() {
+    let x = Opened::count();
+    x.len();
+}
+pub fn param_chain<T: Default>() {
+    T::create().poke();
+}
+pub fn param_let<T: Default>() {
+    let x = T::create();
+    x.poke();
+}
+"#;
+    const UNKNOWN: &[u8] = br#"pub trait Fooish {
+    fn bar2(&self);
+}
+
+pub type Same = Foo;
+
+#[derive(Default)]
+pub struct Foo {}
+
+impl Foo {
+    pub fn hidden() -> impl Fooish {
+        Foo {}
+    }
+    pub fn dynamic() -> Box<dyn Fooish> {
+        Box::new(Foo {})
+    }
+    pub fn aliased() -> Same {
+        Foo {}
+    }
+    pub fn all() -> Vec<Self> {
+        Vec::new()
+    }
+    pub fn bar(&self) {}
+    pub fn bar2(&self) {}
+}
+
+impl Fooish for Foo {
+    fn bar2(&self) {}
+}
+
+pub fn hidden_chain() {
+    Foo::hidden().bar2();
+}
+pub fn hidden_let() {
+    let x = Foo::hidden();
+    x.bar2();
+}
+pub fn dynamic_chain() {
+    Foo::dynamic().bar2();
+}
+pub fn dynamic_let() {
+    let x = Foo::dynamic();
+    x.bar2();
+}
+pub fn aliased_chain() {
+    Foo::aliased().bar();
+}
+pub fn aliased_let() {
+    let x = Foo::aliased();
+    x.bar();
+}
+pub fn generic_chain() {
+    Foo::all().bar();
+}
+pub fn generic_let() {
+    let x = Foo::all();
+    x.bar();
+}
+pub fn derived_chain() {
+    Foo::default().bar();
+}
+pub fn derived_let() {
+    let x = Foo::default();
+    x.bar();
+}
+"#;
+    const MACROS: &[u8] = br#"pub struct Holder {}
+
+impl Holder {
+    pub fn make() -> Holder {
+        Holder {}
+    }
+    pub fn hold(&self) {}
+    pub fn ok(&self) -> bool {
+        true
+    }
+}
+
+macro_rules! drop_all {
+    ($($t:tt)*) => {};
+}
+
+pub fn guarded(value: u8) -> bool {
+    matches!(value, _ if Holder {}.ok())
+}
+pub fn guarded_new(value: u8) -> bool {
+    matches!(value, _ if Holder::make().ok())
+}
+pub fn logged() {
+    othercrate::debug!("{:?}", Holder {}.hold());
+}
+pub fn bare_unknown() {
+    undefined_here!(Holder {}.hold());
+}
+pub fn repository_macro() {
+    drop_all!(Holder {}.hold());
+}
+pub fn text() -> &'static str {
+    stringify!(Holder {}.hold())
+}
+pub fn debug_asserted() {
+    debug_assert!(Holder {}.ok());
+}
+"#;
+    let edges = rust_calls(&[
+        ("Cargo.toml", MANIFEST),
+        ("src/lib.rs", LIB),
+        ("src/pointers.rs", POINTERS),
+        ("src/outside.rs", OUTSIDE),
+        ("src/unknown.rs", UNKNOWN),
+        ("src/macros.rs", MACROS),
+    ]);
+    let calls = |from: &str, method: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(&format!(".{method}@")))
+            .collect::<Vec<_>>()
+    };
+    enum Answer {
+        Known(&'static str),
+        Outside,
+        // What each form resolved before the tree read it, chained then
+        // let-bound.
+        Unknown(&'static [&'static str], &'static [&'static str]),
+    }
+    use Answer::*;
+    const FOO_BAR: &str = "Foo.bar@src/pointers.rs:23";
+    for (row, method, answer) in [
+        // A reference and the smart pointers a method call derefs.
+        ("shared", "bar", Known(FOO_BAR)),
+        ("boxed", "bar", Known(FOO_BAR)),
+        ("counted", "bar", Known(FOO_BAR)),
+        ("pinned", "bar", Known(FOO_BAR)),
+        ("borrowed", "bar", Known(FOO_BAR)),
+        // `Self::Output`, which the impl declares as `Foo`.
+        ("associated", "bar", Known(FOO_BAR)),
+        // A path into a crate no package of this repository is, though a
+        // `Widget` of this repository declares `spin`.
+        ("path", "spin", Outside),
+        // A `Result` not unwrapped, no return type, a primitive.
+        ("result", "len", Outside),
+        ("unit", "len", Outside),
+        ("primitive", "len", Outside),
+        // A type parameter, though a struct `T` declares `poke`.
+        ("param", "poke", Outside),
+        // `impl Trait`, `dyn Trait`, an alias, another generic type and a
+        // function the owner does not declare.
+        (
+            "hidden",
+            "bar2",
+            Unknown(
+                &["Fooish.bar2@src/unknown.rs:2"],
+                &["Foo.bar2@src/unknown.rs:24"],
+            ),
+        ),
+        (
+            "dynamic",
+            "bar2",
+            Unknown(
+                &["Fooish.bar2@src/unknown.rs:2"],
+                &["Foo.bar2@src/unknown.rs:24"],
+            ),
+        ),
+        (
+            "aliased",
+            "bar",
+            Unknown(&[], &["Foo.bar@src/unknown.rs:23"]),
+        ),
+        (
+            "generic",
+            "bar",
+            Unknown(&[], &["Foo.bar@src/unknown.rs:23"]),
+        ),
+        (
+            "derived",
+            "bar",
+            Unknown(&[], &["Foo.bar@src/unknown.rs:23"]),
+        ),
+    ] {
+        let chain = calls(&format!("{row}_chain"), method);
+        let bound = calls(&format!("{row}_let"), method);
+        match answer {
+            Known(target) => {
+                assert_eq!(chain, [target], "{row}_chain");
+                assert_eq!(bound, chain, "{row}_let");
+            }
+            Outside => {
+                assert_eq!(chain, Vec::<String>::new(), "{row}_chain");
+                assert_eq!(bound, chain, "{row}_let");
+            }
+            Unknown(chained, let_bound) => {
+                assert_eq!(chain, chained, "{row}_chain");
+                assert_eq!(bound, let_bound, "{row}_let");
+            }
+        }
+    }
+    // A standard macro's evaluated arguments, `matches!` guards included,
+    // and the macros whose tokens are not known to be expressions: another
+    // crate's, a name defined nowhere and a `macro_rules!` macro of this
+    // repository resolve as before; `stringify!` evaluates nothing.
+    for (from, method, want) in [
+        ("guarded", "ok", &["Holder.ok@src/macros.rs:8"][..]),
+        ("guarded_new", "ok", &["Holder.ok@src/macros.rs:8"]),
+        ("debug_asserted", "ok", &["Holder.ok@src/macros.rs:8"]),
+        ("logged", "hold", &["Holder.hold@src/macros.rs:7"]),
+        ("bare_unknown", "hold", &["Holder.hold@src/macros.rs:7"]),
+        ("repository_macro", "hold", &["Holder.hold@src/macros.rs:7"]),
+        ("text", "hold", &[]),
+    ] {
+        assert_eq!(calls(from, method), want, "{from}");
+    }
+}
+
+#[test]
+fn rust_cases_the_tree_cannot_decide_resolve_as_before() {
+    let app = br#"
+extern crate widgets as w;
+use std::borrow::Cow;
+pub mod models {
+ pub struct Gadget {}
+ impl Gadget { pub fn new() -> Self { Gadget {} } pub fn spin(&self) {} }
+}
+use crate::models::*;
+pub struct Foo {}
+impl Foo {
+ pub fn new() -> Self { Foo {} }
+ pub fn cow() -> Cow<'static, Foo> { todo!() }
+ pub fn bar(&self) {}
+}
+pub fn alias_chain() { w::Widget::new().spin(); }
+pub fn alias_let() { let x = w::Widget::new(); x.spin(); }
+pub fn cow_let() { let x = Foo::cow(); x.bar(); }
+pub fn reference_chain() { (&Foo::new()).bar(); }
+pub fn reference_let() { let x = &Foo::new(); x.bar(); }
+pub fn outside_reference_let() { let x = &othercrate::Foo::new(); x.bar(); }
+pub fn logged() { info!("{:?}", Foo {}.bar()); }
+pub struct Held {}
+impl Held { pub fn shared() -> std::sync::Arc<Self> { todo!() } pub fn touch(&self) {} }
+impl Clone for Held { fn clone(&self) -> Self { Held {} } }
+pub fn held_clone() { Held::shared().clone(); }
+pub fn held_touch() { Held::shared().touch(); }
+pub fn held_clone_let() { let x = Held::shared(); x.clone(); }
+pub fn held_touch_let() { let x = Held::shared(); x.touch(); }
+pub fn held_both_let() { let x = Held::shared(); x.touch(); x.clone(); }
+#[cfg(test)]
+mod tests {
+ use super::*;
+ use outside::prelude::*;
+ fn tests_chain() { Gadget::new().spin(); }
+ fn tests_let() { let g = Gadget::new(); g.spin(); }
+}
+"#;
+    let widgets = br#"
+pub struct Widget {}
+impl Widget { pub fn new() -> Self { Widget {} } pub fn spin(&self) {} }
+macro_rules! info { ($($t:tt)*) => {}; }
+"#;
+    let sources: &[(&str, &[u8])] = &[
+        (
+            "Cargo.toml",
+            b"[workspace]\nmembers = [\"app\", \"widgets\"]\n",
+        ),
+        ("app/Cargo.toml", b"[package]\nname = \"app\"\n"),
+        ("app/src/lib.rs", app),
+        ("widgets/Cargo.toml", b"[package]\nname = \"widgets\"\n"),
+        ("widgets/src/lib.rs", widgets),
+    ];
+    let edges = rust_calls(sources);
+    let calls = |from: &str, method: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(&format!(".{method}@")))
+            .collect::<Vec<_>>()
+    };
+    // `extern crate widgets as w` names the package `widgets`: Known.
+    for from in ["alias_chain", "alias_let"] {
+        assert_eq!(
+            calls(from, "spin"),
+            ["Widget.spin@widgets/src/lib.rs:3"],
+            "{from}"
+        );
+    }
+    // Another crate's generic type is Unknown: the let form binds by name.
+    assert_eq!(calls("cow_let", "bar"), ["Foo.bar@app/src/lib.rs:13"]);
+    // A let value read through `&` agrees with the chained form.
+    for from in ["reference_chain", "reference_let"] {
+        assert_eq!(calls(from, "bar"), ["Foo.bar@app/src/lib.rs:13"], "{from}");
+    }
+    assert_eq!(calls("outside_reference_let", "bar"), Vec::<String>::new());
+    // Another crate's `info!`, though a package of the repository defines a
+    // `macro_rules! info`: its tokens are resolved as before.
+    assert_eq!(calls("logged", "bar"), ["Foo.bar@app/src/lib.rs:13"]);
+    // `clone` on an `Arc<Held>` is the `Arc`'s own: Unknown, resolved as
+    // before (no edge); a method only `Held` declares binds through it.
+    assert_eq!(calls("held_clone", "clone"), Vec::<String>::new());
+    assert_eq!(
+        calls("held_touch", "touch"),
+        ["Held.touch@app/src/lib.rs:23"]
+    );
+    // The let form alike: `clone` on the binding is Unknown and resolved as
+    // before, by the owner's name (an edge, as the let form had), while
+    // `touch` binds the Known type the chained form binds.
+    let records = rust_call_records(sources);
+    let record = |from: &str, method: &str| {
+        records
+            .iter()
+            .filter(|(f, to, _, _)| f.ends_with(from) && to.contains(&format!(".{method}@")))
+            .map(|(_, to, confidence, reason)| (to.as_str(), *confidence, reason.as_str()))
+            .collect::<Vec<_>>()
+    };
+    for from in ["held_clone_let", "held_both_let"] {
+        assert_eq!(
+            record(from, "clone"),
+            [(
+                "Held.clone@app/src/lib.rs:24",
+                0.85,
+                "method call resolved via inferred receiver type"
+            )],
+            "{from}"
+        );
+    }
+    for from in ["held_touch_let", "held_both_let"] {
+        assert_eq!(
+            record(from, "touch"),
+            [(
+                "Held.touch@app/src/lib.rs:23",
+                0.77,
+                "method call resolved via assigned returned receiver type"
+            )],
+            "{from}"
+        );
+    }
+    // `super::*` brings what the parent's own glob supplies.
+    for from in ["tests_chain", "tests_let"] {
+        assert_eq!(
+            calls(from, "spin"),
+            ["Gadget.spin@app/src/lib.rs:6"],
+            "{from}"
+        );
+    }
+}
+
+#[test]
+fn rust_a_test_module_glob_beside_another_crates_glob_keeps_its_name() {
+    let lib = br#"
+pub struct Foo {}
+impl Foo { pub fn new() -> Self { Foo {} } pub fn bar(&self) {} }
+pub mod inner {
+ pub struct Foo {}
+ impl Foo { pub fn new() -> Self { Foo {} } pub fn bar(&self) {} }
+}
+#[cfg(test)]
+mod tests {
+ use super::*;
+ use outside::prelude::*;
+ fn tests_chained() { Foo::new().bar(); }
+ fn tests_bound() { let x = Foo::new(); x.bar(); }
+}
+mod both {
+ use super::*;
+ use super::inner::*;
+ fn both_chained() { Foo::new().bar(); }
+}
+"#;
+    let edges = rust_calls(&[("src/lib.rs", lib)]);
+    let bar = |from: &str| {
+        edges
+            .iter()
+            .filter(|(f, to)| f.ends_with(from) && to.contains(".bar@"))
+            .map(|(_, to)| to.clone())
+            .collect::<Vec<_>>()
+    };
+    // `outside` is no package of this repository: `Foo` can come only from
+    // `super::*`.
+    assert_eq!(bar("tests_chained"), ["Foo.bar@src/lib.rs:3"]);
+    assert_eq!(bar("tests_bound"), ["Foo.bar@src/lib.rs:3"]);
+    // Two globs of this repository both supply a `Foo`: the tree cannot
+    // decide which, so the call is resolved by name, as before it read it.
+    assert_eq!(bar("both_chained"), ["Foo.bar@src/lib.rs:3"]);
+}
+
+#[test]
+fn rust_tokens_a_macro_does_not_evaluate_are_no_calls() {
+    let lib = br#"
+pub struct Foo {}
+impl Foo { pub fn new() -> Self { Foo {} } pub fn bar(&self) {} }
+pub struct Holder {}
+impl Holder { pub fn make() -> Holder { Holder {} } pub fn hold(&self) {} }
+pub struct Baz {}
+impl Baz { pub fn new() -> Self { Baz {} } pub fn bar(&self) {} }
+impl Foo { pub fn strself(&self) -> &'static str { stringify!(Self::new().bar()) } }
+pub fn stringify_make() -> &'static str { stringify!(Holder::make().hold()) }
+pub fn macro_rules_def() { macro_rules! m { () => { Holder::make().hold() }; } }
+pub fn printed() { println!("{}", Holder::make().hold()); }
+pub fn asserted() { assert_eq!(Foo::new().bar(), ()); }
+"#;
+    let edges = rust_calls(&[("src/lib.rs", lib)]);
+    for from in ["Foo.strself", "stringify_make", "macro_rules_def"] {
+        let wrong = calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".bar@") || to.contains(".hold@"))
+            .collect::<Vec<_>>();
+        assert!(wrong.is_empty(), "{from}: {wrong:?}");
+    }
+    assert!(calls_from(&edges, "printed").contains(&"Holder.hold@src/lib.rs:5".to_owned()));
+    assert!(calls_from(&edges, "asserted").contains(&"Foo.bar@src/lib.rs:3".to_owned()));
+}
+
+#[test]
+fn rust_repository_macros_resolve_as_main() {
+    // What a `macro_rules!` macro of the repository does with its tokens is
+    // not read: a call in its arguments is Unknown and gets exactly the
+    // edges the engine gave before the tree read macros, whether the macro
+    // evaluates them, discards them or shadows a standard macro's name, in
+    // this file or another. Each list below is that earlier output.
+    let lib = br#"pub struct Holder {}
+impl Holder { pub fn make() -> Holder { Holder {} } pub fn hold(&self) {} }
+macro_rules! check { ($e:expr) => { assert!($e) }; }
+macro_rules! drop_all { ($($t:tt)*) => {}; }
+macro_rules! println { ($($t:tt)*) => {}; }
+pub fn evaluates() { check!(Holder::make().hold() == ()); }
+pub fn evaluates_literal() { check!(Holder {}.hold() == ()); }
+pub fn by_path() { crate::check!(Holder::make().hold() == ()); }
+pub fn discards() { drop_all!(Holder::make().hold()); }
+pub fn discards_literal() { drop_all!(Holder {}.hold()); }
+pub fn shadows() { println!("{:?}", Holder::make().hold()); }
+pub fn shadows_literal() { println!("{:?}", Holder {}.hold()); }
+pub mod defs;
+pub mod uses;
+"#;
+    let defs = br#"macro_rules! vec { ($($t:tt)*) => {}; }
+macro_rules! stringify { ($($t:tt)*) => {}; }
+"#;
+    let uses = br#"use crate::Holder;
+pub fn far_shadow() { let _ = vec![Holder::make().hold()]; }
+pub fn far_shadow_literal() { let _ = vec![Holder {}.hold()]; }
+pub fn far_text() -> &'static str { stringify!(Holder::make().hold()) }
+pub fn far_text_literal() -> &'static str { stringify!(Holder {}.hold()) }
+pub fn standard() { dbg!(Holder::make().hold()); }
+pub fn standard_literal() { dbg!(Holder {}.hold()); }
+"#;
+    let edges = rust_calls(&[
+        ("src/lib.rs", lib),
+        ("src/defs.rs", defs),
+        ("src/uses.rs", uses),
+    ]);
+    const HOLD: &str = "Holder.hold@src/lib.rs:2";
+    for (from, before) in [
+        ("evaluates", &[HOLD][..]),
+        ("evaluates_literal", &[HOLD]),
+        ("by_path", &[HOLD]),
+        ("discards", &[HOLD]),
+        ("discards_literal", &[HOLD]),
+        ("shadows", &[HOLD]),
+        ("shadows_literal", &[HOLD]),
+        // `vec!` and `stringify!` are also the names of the repository's
+        // macros in `defs.rs`: which one is invoked is not known.
+        ("far_shadow", &[]),
+        ("far_shadow_literal", &[HOLD]),
+        ("far_text", &[]),
+        ("far_text_literal", &[HOLD]),
+        ("standard_literal", &[HOLD]),
+    ] {
+        assert_eq!(calls_from(&edges, from), before, "{from}");
+    }
+    // Control: `dbg!`, which no macro of the repository shadows, evaluates
+    // its argument, so the tree binds the call it reads there (before, none).
+    assert_eq!(calls_from(&edges, "standard"), [HOLD]);
+}
+
+#[test]
+fn rust_repository_types_named_like_the_standard_wrappers_resolve_as_main() {
+    // A `Result` or `Box` of this repository is not the standard wrapper
+    // whose name it shares: what the call is made on is Unknown, and the
+    // call gets exactly the edge it had before the tree read it, the
+    // owner's signature read by name. The standard wrappers, written as
+    // paths into `std`, are still read through.
+    let lib = br#"pub mod types;
+use crate::types::{Boxed as Box, Result};
+pub struct Foo {}
+impl Foo { pub fn touch(&self) {} }
+pub struct Maker {}
+impl Maker {
+    pub fn make() -> Result<Foo> { todo!() }
+    pub fn boxed() -> Box<Foo> { todo!() }
+    pub fn standard() -> std::result::Result<Foo, ()> { todo!() }
+    pub fn pointer() -> std::boxed::Box<Foo> { todo!() }
+}
+pub fn result_chain() { Maker::make().touch(); }
+pub fn result_let() { let x = Maker::make(); x.touch(); }
+pub fn boxed_chain() { Maker::boxed().touch(); }
+pub fn boxed_let() { let x = Maker::boxed(); x.touch(); }
+pub fn standard_chain() -> std::result::Result<(), ()> { Maker::standard()?.touch(); Ok(()) }
+pub fn pointer_chain() { Maker::pointer().touch(); }
+"#;
+    let types = br#"pub struct Result<T> { pub value: T }
+impl<T> Result<T> { pub fn touch(&self) {} }
+pub struct Boxed<T> { pub value: T }
+impl<T> Boxed<T> { pub fn touch(&self) {} }
+"#;
+    let records = rust_call_records(&[("src/lib.rs", lib), ("src/types.rs", types)]);
+    let touch = |from: &str| {
+        records
+            .iter()
+            .filter(|(f, to, _, _)| f == from && to.contains(".touch@"))
+            .map(|(_, to, confidence, reason)| (to.as_str(), *confidence, reason.as_str()))
+            .collect::<Vec<_>>()
+    };
+    const FOO: &str = "Foo.touch@src/lib.rs:4";
+    const RETURNED: &str = "method call resolved via returned receiver type";
+    for (from, before) in [
+        ("result_chain", vec![(FOO, 0.78, RETURNED)]),
+        (
+            "result_let",
+            vec![(
+                "Result.touch@src/types.rs:2",
+                0.77,
+                "method call resolved via assigned returned receiver type",
+            )],
+        ),
+        ("boxed_chain", vec![(FOO, 0.78, RETURNED)]),
+        ("boxed_let", vec![]),
+    ] {
+        assert_eq!(touch(from), before, "{from}");
+    }
+    const DECLARED: &str = "method call resolved from declared receiver type";
+    for from in ["standard_chain", "pointer_chain"] {
+        assert_eq!(touch(from), [(FOO, 0.81, DECLARED)], "{from}");
+    }
+}
+
+#[test]
+fn rust_chain_edges_respect_type_parameters_futures_and_later_hops() {
+    let lib = br#"
+pub struct T {}
+impl T { pub fn make() -> T { T {} } pub fn bar(&self) {} }
+pub struct Output {}
+impl Output { pub fn bar(&self) {} }
+pub trait Make { type Output; fn make() -> Self::Output; }
+impl<T: Default> Make for Vec<T> { type Output = T; fn make() -> T { T::default() } }
+pub struct Holder {}
+impl Holder { pub fn assoc<U: Make>() -> U::Output { todo!() } }
+pub struct Foo {}
+impl Foo {
+ pub fn build() -> Foo { Foo {} }
+ pub async fn fut() -> Foo { Foo {} }
+ pub fn child(&self) -> Child { Child {} }
+ pub fn bar(&self) {}
+}
+pub struct Child {}
+impl Child { pub fn leaf(&self) {} }
+pub fn param<T: Make>() { T::make().bar(); }
+impl Foo { pub fn open() -> Result<Self, ()> { Ok(Foo {}) } }
+pub fn tried_local() -> Result<(), ()> { let x = Foo::open()?; x.bar(); Ok(()) }
+pub fn tried_chain() -> Result<(), ()> { Foo::open()?.bar(); Ok(()) }
+pub fn untried_local() { let x = Foo::open(); x.bar(); }
+pub fn unwrapped_local() { let x = Foo::open().unwrap(); x.bar(); }
+pub fn expected_local() { let x = Foo::open().expect("x"); x.bar(); }
+pub fn untried_chain() { Foo::open().bar(); }
+pub fn assoc_chain() { Holder::assoc::<Vec<T>>().bar(); }
+pub fn assoc_local() { let x = Holder::assoc::<Vec<T>>(); x.bar(); }
+pub fn future() { Foo::fut().bar(); }
+pub fn future_local() { let x = Foo::fut(); x.bar(); }
+pub fn hops() { Foo::build().child().leaf(); }
+"#;
+    let mut invalid = b"// \xff\xfe\n".to_vec();
+    invalid.extend_from_slice(
+        br#"pub struct Drift {}
+impl Drift { pub fn make() -> Drift { Drift {} } pub fn bar(&self) {} pub fn other(&self) {} }
+pub fn drifted() { Drift::make().bar(); }
+"#,
+    );
+    let edges = rust_calls(&[("src/lib.rs", lib), ("src/drift.rs", &invalid)]);
+    // A type parameter, its associated type (here `U::Output`, though a
+    // struct `Output` declares `bar`) and a future name no declared type,
+    // whether the call is chained or its result bound first.
+    for from in [
+        "param",
+        "assoc_chain",
+        "assoc_local",
+        "future",
+        "future_local",
+    ] {
+        let bar = calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".bar@"))
+            .collect::<Vec<_>>();
+        assert!(bar.is_empty(), "{from}: {bar:?}");
+    }
+    // `?` unwraps a declared `Result<Self, _>`; without it the value is
+    // the `Result`.
+    for from in [
+        "tried_local",
+        "tried_chain",
+        "unwrapped_local",
+        "expected_local",
+    ] {
+        let bar = calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".bar@"))
+            .collect::<Vec<_>>();
+        assert_eq!(bar, ["Foo.bar@src/lib.rs:15"], "{from}");
+    }
+    for from in ["untried_local", "untried_chain"] {
+        let bar = calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".bar@"))
+            .collect::<Vec<_>>();
+        assert!(bar.is_empty(), "{from}: {bar:?}");
+    }
+    let hops = calls_from(&edges, "hops");
+    assert!(
+        hops.contains(&"Foo.child@src/lib.rs:14".to_owned()),
+        "{hops:?}"
+    );
+    assert!(
+        hops.contains(&"Child.leaf@src/lib.rs:18".to_owned()),
+        "{hops:?}"
+    );
+    // Offsets read from a lossy copy of the source do not match the
+    // original bytes: the tree's edge is dropped, never moved.
+    let drifted = calls_from(&edges, "drifted");
+    assert!(
+        !drifted.iter().any(|to| to.contains(".other@")),
+        "{drifted:?}"
+    );
+}
+
+/// The value shapes a chained Rust call reads, each nested once in the
+/// next: the shape, the chained call `V.m()` and the let form
+/// `let x = V; x.m()`, for an ordinary method and for one a smart pointer
+/// answers itself, each written bare and in the arguments of a macro that
+/// evaluates them.
+fn rust_receiver_sweep() -> Vec<(String, String, String)> {
+    let bases = ["Held::new()", "Held {}", "Held::make()", "Held::shared()"];
+    let wraps: [fn(&str) -> String; 6] = [
+        |v| v.to_owned(),
+        |v| format!("&{v}"),
+        |v| format!("({v})"),
+        |v| format!("&({v})"),
+        |v| format!("(&{v})"),
+        |v| format!("dbg!({v})"),
+    ];
+    let mut pairs = Vec::new();
+    for base in bases {
+        for wrap in wraps {
+            let value = wrap(base);
+            for method in ["touch", "clone"] {
+                for evaluated in [false, true] {
+                    let call = |receiver: &str| {
+                        let call = format!("{receiver}.{method}()");
+                        if evaluated {
+                            format!("let _ = format!(\"{{:?}}\", {call});")
+                        } else {
+                            format!("{call};")
+                        }
+                    };
+                    let shape = format!(
+                        "{value}.{method}(){}",
+                        if evaluated { " in format!" } else { "" }
+                    );
+                    pairs.push((
+                        shape,
+                        call(&value),
+                        format!("let x = {value}; {}", call("x")),
+                    ));
+                }
+            }
+        }
+    }
+    pairs
+}
+
+/// The chained form and the let form give the same answer for the same
+/// value: the same target with the same kind of evidence, or no edge. The
+/// let form scores its evidence as a let binding does, the chained form as
+/// a declared receiver; the kind is the same.
+#[test]
+fn rust_chained_and_let_bound_forms_agree_on_every_value_shape() {
+    let pairs = rust_receiver_sweep();
+    let mut lib = String::from(
+        r#"use std::sync::Arc;
+#[derive(Debug)]
+pub struct Held {}
+impl Held {
+    pub fn new() -> Held { Held {} }
+    pub fn make() -> Self { Held {} }
+    pub fn shared() -> Arc<Self> { Arc::new(Held {}) }
+    pub fn touch(&self) {}
+    pub fn clone(&self) -> Held { Held {} }
+}
+"#,
+    );
+    for (i, (_, chained, bound)) in pairs.iter().enumerate() {
+        lib.push_str(&format!(
+            "pub fn chained_{i}() {{ {chained} }}\npub fn bound_{i}() {{ {bound} }}\n"
+        ));
+    }
+    let records = rust_call_records(&[("src/lib.rs", lib.as_bytes())]);
+    const TYPED: &[&str] = &[
+        "method call resolved from declared receiver type",
+        "method call resolved via inferred receiver type",
+        "method call resolved via assigned returned receiver type",
+    ];
+    // The calls of the pair's method: the target and the kind of
+    // evidence, a typed receiver whichever form typed it, or the reason.
+    let answer = |from: &str, method: &str| {
+        records
+            .iter()
+            .filter(|(f, to, _, _)| f == from && to.starts_with(&format!("Held.{method}@")))
+            .map(|(_, to, _, reason)| {
+                let kind = if TYPED.contains(&reason.as_str()) {
+                    "typed receiver"
+                } else {
+                    reason.as_str()
+                };
+                format!("{to} {kind}")
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut differ = Vec::new();
+    let mut bound = HashMap::new();
+    for (i, (shape, _, _)) in pairs.iter().enumerate() {
+        let method = if shape.contains(".touch()") {
+            "touch"
+        } else {
+            "clone"
+        };
+        let chained = answer(&format!("chained_{i}"), method);
+        let let_bound = answer(&format!("bound_{i}"), method);
+        if chained != let_bound {
+            differ.push(format!("{shape}: chained {chained:?}, let {let_bound:?}"));
+        }
+        bound.insert(shape.clone(), let_bound);
+    }
+    assert_eq!(pairs.len(), 96);
+    // `Arc` answers `clone` itself, so the tree decides neither form and
+    // both resolve as before it read them, each as its own pass did: the
+    // chained call has no pass for an associated call other than `new`,
+    // and the let form types `x` by its owner's name, as `Arc<Self>` names
+    // no type of the repository.
+    assert_eq!(
+        differ,
+        [
+            r#"Held::shared().clone(): chained [], let ["Held.clone@src/lib.rs:9 typed receiver"]"#,
+            r#"Held::shared().clone() in format!: chained [], let ["Held.clone@src/lib.rs:9 typed receiver"]"#,
+        ],
+    );
+    // Through `&` or parentheses, the pointee's methods bind its type and
+    // the pointer's own methods have no edge, chained or let-bound.
+    for shape in ["&Held::shared()", "(Held::shared())", "(&Held::shared())"] {
+        assert_eq!(
+            bound[&format!("{shape}.touch()")],
+            ["Held.touch@src/lib.rs:8 typed receiver"],
+            "{shape}"
+        );
+        assert!(bound[&format!("{shape}.clone()")].is_empty(), "{shape}");
+    }
+}
+
+/// A binding through `&` or parentheses beside other bindings of its name:
+/// a name the name scan also types, a parameter, an inner block. Each call
+/// keeps main's edge, a pointee method binds the pointee, and no pointer
+/// method binds `Held.clone`.
+#[test]
+fn rust_bindings_through_a_reference_keep_their_neighbours_main_edges() {
+    let lib = br#"use std::sync::Arc;
+pub struct Held {}
+impl Held {
+    pub fn new() -> Held { Held {} }
+    pub fn shared() -> Arc<Self> { Arc::new(Held {}) }
+    pub fn touch(&self) {}
+    pub fn clone(&self) -> Held { Held {} }
+}
+pub struct Other {}
+impl Other {
+    pub fn touch(&self) {}
+    pub fn clone(&self) -> Other { Other {} }
+}
+pub fn mixed() { let x = Held::new(); x.touch(); let x = &Held::shared(); x.touch(); x.clone(); }
+pub fn param(x: &Other) { x.touch(); let x = &Held::new(); x.touch(); }
+pub fn param_own(x: &Other) { x.clone(); let x = &Held::shared(); x.clone(); }
+pub fn nested() { let x = &Held::shared(); { let x = Other {}; x.touch(); } x.touch(); x.clone(); }
+pub fn later() { let y = Other {}; y.touch(); let y = (Held::shared()); y.touch(); y.clone(); }
+"#;
+    let edges = rust_calls(&[("src/lib.rs", lib)]);
+    let methods = |from: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".touch@") || to.contains(".clone@"))
+            .collect::<Vec<_>>()
+    };
+    const HELD: &str = "Held.touch@src/lib.rs:6";
+    const OTHER: &str = "Other.touch@src/lib.rs:11";
+    assert_eq!(methods("mixed"), [HELD]);
+    assert_eq!(methods("param"), [HELD, OTHER]);
+    assert_eq!(methods("param_own"), ["Other.clone@src/lib.rs:12"]);
+    assert_eq!(methods("nested"), [HELD, OTHER]);
+    assert_eq!(methods("later"), [HELD, OTHER]);
+}
+
+#[test]
 fn cpp_references_and_out_of_line_members() {
     check(
         "C++",
@@ -2714,5 +4011,208 @@ function absent(NoImplementation $n) { $n->hit(); }",
             ("requirement", "base.php"),
             ("userCall", "base.php"),
         ],
+    );
+}
+
+#[test]
+fn rust_paths_into_workspace_crates_name_their_types() {
+    let app = br#"
+use other_crate::Widget;
+use kernel::Engine;
+use serde::Gear;
+use twin::Cog;
+pub fn imported() { Widget::new().spin(); }
+pub fn qualified() { other_crate::Widget {}.spin(); }
+pub fn absolute() { ::other_crate::Widget::new().spin(); }
+pub fn by_lib_name() { Engine::new().run(); }
+pub fn outside_crate() { Gear::new().turn(); }
+pub fn twin_crate() { Cog::new().turn(); }
+pub fn local_binding() { let w = Widget::new(); w.spin(); }
+pub fn reexported() { kernel::Motor::new().hum(); }
+"#;
+    let widget = br#"
+pub struct Widget {}
+impl Widget { pub fn new() -> Self { Widget {} } pub fn spin(&self) {} }
+pub struct Gear {}
+impl Gear { pub fn new() -> Self { Gear {} } pub fn turn(&self) {} }
+"#;
+    let engine = br#"
+pub use dependency::Motor;
+pub struct Engine {}
+impl Engine { pub fn new() -> Self { Engine {} } pub fn run(&self) {} }
+"#;
+    let cog = br#"
+pub struct Cog {}
+impl Cog { pub fn new() -> Self { Cog {} } pub fn turn(&self) {} }
+pub struct Motor {}
+impl Motor { pub fn new() -> Self { Motor {} } pub fn hum(&self) {} }
+"#;
+    let edges = rust_calls(&[
+        (
+            "Cargo.toml",
+            b"[workspace]\nmembers = [\"app\", \"other\", \"core\", \"t1\", \"t2\"]\n",
+        ),
+        ("app/Cargo.toml", b"[package]\nname = \"app\"\n"),
+        ("app/src/lib.rs", app),
+        ("other/Cargo.toml", b"[package]\nname = \"other-crate\"\n"),
+        ("other/src/lib.rs", widget),
+        (
+            "core/Cargo.toml",
+            b"[package]\nname = \"engine-core\"\n[lib]\nname = \"kernel\"\n",
+        ),
+        ("core/src/lib.rs", engine),
+        ("t1/Cargo.toml", b"[package]\nname = \"twin\"\n"),
+        ("t1/src/lib.rs", cog),
+        ("t2/Cargo.toml", b"[package]\nname = \"twin\"\n"),
+        ("t2/src/lib.rs", b"pub fn nothing() {}\n"),
+    ]);
+    let to = |from: &str, method: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(&format!(".{method}@")))
+            .collect::<Vec<_>>()
+    };
+    for from in ["imported", "qualified", "absolute", "local_binding"] {
+        assert_eq!(
+            to(from, "spin"),
+            ["Widget.spin@other/src/lib.rs:3"],
+            "{from}"
+        );
+    }
+    assert_eq!(to("by_lib_name", "run"), ["Engine.run@core/src/lib.rs:4"]);
+    // `serde` is no package of this repository, though one declares a
+    // `Gear`: certainly none of its types.
+    assert_eq!(to("outside_crate", "turn"), Vec::<String>::new());
+    // A re-export the tree does not follow, and a crate two packages are
+    // named: it cannot decide the type, so the call is resolved by name,
+    // as before it read it.
+    assert_eq!(to("reexported", "hum"), ["Motor.hum@t1/src/lib.rs:5"]);
+    assert_eq!(to("twin_crate", "turn"), ["Cog.turn@t1/src/lib.rs:3"]);
+}
+
+#[test]
+fn rust_raw_identifiers_name_the_same_type() {
+    let lib = br#"
+pub struct Gear {}
+impl Gear { pub fn new() -> Self { Gear {} } pub fn spin(&self) {} }
+pub struct r#Cog {}
+impl r#Cog { pub fn new() -> Self { r#Cog {} } pub fn turn(&self) {} }
+pub fn raw_call() { r#Gear::new().spin(); }
+pub fn raw_declared() { Cog::new().turn(); }
+pub struct Kind {}
+impl Kind { pub fn r#new() -> Self { Kind {} } pub fn r#type(&self) {} pub fn go(&self) {} }
+pub fn raw_method() { Kind {}.r#type(); }
+pub fn raw_function() { Kind::r#new().go(); }
+"#;
+    let edges = rust_calls(&[("src/lib.rs", lib)]);
+    assert!(
+        calls_from(&edges, "raw_method").contains(&"Kind.r#type@src/lib.rs:9".to_owned()),
+        "{edges:?}"
+    );
+    assert!(
+        calls_from(&edges, "raw_function").contains(&"Kind.go@src/lib.rs:9".to_owned()),
+        "{edges:?}"
+    );
+    assert!(calls_from(&edges, "raw_call").contains(&"Gear.spin@src/lib.rs:3".to_owned()));
+    assert!(calls_from(&edges, "raw_declared").contains(&"r#Cog.turn@src/lib.rs:5".to_owned()));
+}
+
+#[test]
+fn rust_chain_facts_are_parsed_once_per_run() {
+    // Every file refers to `Item` and `Error`, declared in other files and
+    // under the same name in several: each file is still parsed once.
+    let mut sources = vec![(
+        "parsecount/Cargo.toml".to_owned(),
+        "[package]\nname = \"parsecount\"\n".to_owned(),
+    ), (
+        "parsecount/src/item.rs".to_owned(),
+        "pub struct Item {}\nimpl Item { pub fn make() -> crate::error::Error { todo!() } pub fn go(&self) {} }\n"
+            .to_owned(),
+    )];
+    for n in 0..3 {
+        sources.push((
+            format!("parsecount/src/error{n}.rs"),
+            "pub struct Error {}\nimpl Error { pub fn go(&self) {} }\n".to_owned(),
+        ));
+    }
+    sources.push((
+        "parsecount/src/error.rs".to_owned(),
+        "pub struct Error {}\nimpl Error { pub fn go(&self) {} }\n".to_owned(),
+    ));
+    let mut lib = String::from("mod item; mod error; mod error0; mod error1; mod error2;\n");
+    for n in 0..4 {
+        lib.push_str(&format!(
+            "pub fn user{n}() {{ crate::item::Item::make().go(); crate::item::Item {{}}.go(); crate::error::Error {{}}.go(); }}\n"
+        ));
+    }
+    sources.push(("parsecount/src/lib.rs".to_owned(), lib));
+    for n in 0..4 {
+        sources.push((
+            format!("parsecount/src/caller{n}.rs"),
+            "use crate::item::Item;\npub fn call() { Item::make().go(); crate::error::Error {}.go(); }\n".to_owned(),
+        ));
+    }
+    let borrowed: Vec<(&str, &[u8])> = sources
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_bytes()))
+        .collect();
+    let edges = rust_calls(&borrowed);
+    assert!(
+        calls_from(&edges, "user0").contains(&"Error.go@parsecount/src/error.rs:2".to_owned()),
+        "{edges:?}"
+    );
+    let parses = super::declared::RUST_FACT_PARSES.lock().unwrap().clone();
+    let mut counts = HashMap::new();
+    for path in parses.iter().filter(|p| p.starts_with("parsecount/")) {
+        *counts.entry(path.as_str()).or_insert(0) += 1;
+    }
+    assert!(!counts.is_empty());
+    assert!(counts.values().all(|&n| n == 1), "{counts:?}");
+}
+
+#[test]
+fn rust_chain_facts_that_cannot_be_parsed_in_time_report_it_and_resolve_as_before() {
+    let src = format!(
+        "pub struct Foo {{}}\nimpl Foo {{ pub fn new() -> Self {{ Foo {{}} }} pub fn bar(&self) {{}} }}\npub fn user() {{\n{}}}\n",
+        "Foo::new().bar();\n".repeat(4000)
+    );
+    let mut inv = Inventory {
+        key: "local/unit".into(),
+        full: true,
+        files: vec![File {
+            path: "src/lib.rs".into(),
+            language: "Rust".into(),
+            content: src.into_bytes(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    inv.scope_timeout = Some((1, "1µs".into()));
+    let mut chained = 0;
+    let failures = crate::edges::resolve_masked(
+        &inv,
+        &mut |r| {
+            if r.kind == "CALLS"
+                && r.from_id.ends_with(":function:user")
+                && r.to_id.ends_with("Foo.bar")
+            {
+                chained += 1;
+            }
+        },
+        &Default::default(),
+        &Default::default(),
+    );
+    // Without the tree, each call is resolved by name, as before it read it.
+    assert_eq!(chained, 4000);
+    let failure = failures
+        .iter()
+        .find(|f| f.code == "E_PARSE_TIMEOUT" && f.file_path == "src/lib.rs")
+        .unwrap_or_else(|| panic!("{failures:?}"));
+    assert!(
+        failure
+            .effect_on_semantic_completeness
+            .contains("Rust method calls on a struct literal or an associated call's result"),
+        "{failure:?}"
     );
 }
