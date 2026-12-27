@@ -6,6 +6,8 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -283,8 +285,10 @@ class Scoring(unittest.TestCase):
         hit = dict(file_path="a.py", kind="function", symbol_start_line=1, qualified_name="fill")
         miss = dict(commit=PIN, profile="full", partial_failures=[], query="empty", results=[])
         partial = dict(miss, query="add", results=[hit], partial_failures=[{}])
+        # One revision selection (update-ref and an absent policy), then two queries.
+        responses = ["", "", json.dumps(miss), json.dumps(partial)]
         with tempfile.TemporaryDirectory() as scratch, \
-                patch.object(recall, "run", side_effect=["", json.dumps(miss), json.dumps(partial)]):
+                patch.object(recall, "run", side_effect=responses):
             row = recall.evaluate(Path(scratch) / "fixture", {}, "graph", LOCAL, "commit-subject", cases)
         self.assertEqual(row["queries"], 2)
         self.assertEqual(row["queries_with_partial_failures"], 1)
@@ -383,6 +387,101 @@ class LocalHistory(unittest.TestCase):
         self.assertEqual(len({r["cases_sha256"] for r in rows[1::2]}), 1)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.pin)
         self.assertFalse(list(self.scratch.glob("graph-recall-*")))
+
+    def test_revision_policy_applies_to_labels_and_search(self):
+        self.write("samples/sample.go", "package samples\nfunc SampleCounter() int { return 1 }\n")
+        self.write("samples/sample_test.go", 'package samples\nimport "testing"\n'
+                   'func TestSampleCounterStartsAtOne(t *testing.T) { SampleCounter() }\n')
+        included = self.commit("SampleCounter")
+        self.write(".graphignore", "samples/\n")
+        self.write("counter.go", "package limits\nfunc UniqueCounter() int { return 1 }\n")
+        visible = self.commit("UniqueCounter")
+        self.write("samples/sample.go", "package samples\nfunc SampleCounter() int { return 2 }\n"
+                   "func LimitsOverflow() int { return 3 }\n")
+        pin = self.commit("Only examples changed")
+        fixture = recall.Corpus("graph", "Go", self.source.as_uri(), pin)
+        seen = []
+        score = recall.recall
+
+        def observe(case, answer):
+            paths = [hit["file_path"] for hit in answer["results"]]
+            seen.append((case.commit, case.query, paths))
+            return score(case, answer)
+
+        with patch.object(recall, "HISTORY", 3), \
+                patch.object(recall, "recall", side_effect=observe):
+            rows = recall.measure(fixture, self.graph, self.graph, self.scratch, frozenset())
+        self.assertEqual([row["queries"] for row in rows], [1, 2])
+        self.assertEqual([(rev, query) for rev, query, _ in seen],
+                         [(pin, "limits overflow"), (visible, "UniqueCounter"),
+                          (included, "SampleCounter")])
+        for _, _, paths in seen[:2]:
+            self.assertFalse(any(path.startswith("samples/") for path in paths))
+        self.assertIn("counter.go", seen[1][2])
+        self.assertIn("samples/sample.go", seen[2][2])
+        self.assertEqual([p.name for p in (self.scratch / "graph").iterdir()], [".git"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), pin)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_revision_policy_is_a_bounded_regular_blob(self):
+        path = self.source / ".graphignore"
+        rules = b"samples/\r\n# comment\r\n"
+        path.write_bytes(rules)
+        regular = self.commit("Record root policy")
+        path.write_bytes(b"#" * ((1 << 20) + 1))
+        oversized = self.commit("Oversized policy")
+        # Build the link in Git only. Its target must never become policy text.
+        oid = self.git("rev-parse", regular + ":.graphignore")
+        self.git("update-index", "--cacheinfo", f"120000,{oid},.graphignore")
+        linked = self.git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                          "commit-tree", self.git("write-tree"), "-p", oversized, "-m", "Link")
+        self.git("update-ref", "refs/heads/link", linked)
+        repo = self.scratch / "policy"
+        self.git("clone", "--quiet", "--no-checkout", self.source.as_uri(), repo)
+        recall.select_revision(repo, self.env, regular)
+        self.assertEqual((repo / ".graphignore").read_bytes(), rules)
+        for commit in (oversized, linked):
+            with self.subTest(commit=commit), self.assertRaisesRegex(ValueError, "graphignore"):
+                recall.select_revision(repo, self.env, commit)
+            self.assertFalse((repo / ".graphignore").exists())
+        self.assertEqual([p.name for p in repo.iterdir()], [".git"])
+
+    @unittest.skipUnless(os.name == "posix", "requires catchable SIGTERM")
+    def test_termination_stops_child_and_removes_clone(self):
+        scratch = self.scratch / "temporary"
+        scratch.mkdir()
+        pid = self.scratch / "active"
+        graph = self.scratch / "waiting-graph"
+        graph.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, signal, time\n"
+            "from pathlib import Path\n"
+            f"assert Path('.git/HEAD').read_text().strip() == {self.pin!r}\n"
+            f"Path({str(pid)!r}).write_text(str(os.getpid()))\n"
+            "os.kill(os.getppid(), signal.SIGTERM)\n"
+            "time.sleep(30)\n", encoding="utf-8")
+        graph.chmod(0o700)
+        command = (
+            "import recall\n"
+            f"recall.corpora = lambda env: [recall.Corpus('local', 'Go', "
+            f"{self.source.as_uri()!r}, {self.pin!r})]\n"
+            "recall.main()\n")
+        try:
+            result = subprocess.run([sys.executable, "-B", "-c", command, "--graph", graph],
+                                    cwd=Path(recall.__file__).parent, capture_output=True,
+                                    env=dict(self.env, TMPDIR=str(scratch)), timeout=15)
+            self.assertEqual(result.returncode, -signal.SIGTERM, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(list(scratch.iterdir()), [])
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pid.read_text()), 0)
+            pid.unlink()
+        finally:
+            if pid.exists():
+                try:
+                    os.kill(int(pid.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
     def test_merges_do_not_shorten_the_commit_window(self):
         def revision(subject, *parents):

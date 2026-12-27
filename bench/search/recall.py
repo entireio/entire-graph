@@ -3,12 +3,14 @@
 
 import argparse
 from collections import defaultdict
+from contextlib import suppress
 import hashlib
 from itertools import groupby
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -69,12 +71,54 @@ def exclusions(path):
     return hashes
 
 
-def run(cwd, env, *args, ok=(0,)):
-    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, encoding="utf-8")
-    if result.returncode not in ok:
-        raise RuntimeError(f"{Path(args[0]).name} {args[1]} failed ({result.returncode}): "
-                           f"{result.stderr.strip()}")
-    return result.stdout
+# The command runs one subprocess at a time. Defer termination until the
+# child is reaped and the temporary directories have unwound.
+_active = None
+_terminating = False
+
+
+def stop_child(child):
+    if child.returncode is not None:
+        return
+    with suppress(ProcessLookupError):
+        if os.name == "posix":
+            os.killpg(child.pid, signal.SIGKILL)
+        else:
+            child.kill()
+
+
+def terminate(signum, frame):
+    global _terminating
+    if _terminating:
+        return
+    _terminating = True
+    if _active is not None:
+        stop_child(_active)
+
+
+def run(cwd, env, *args, ok=(0,), binary=False):
+    global _active
+    if _terminating:
+        raise SystemExit(128 + signal.SIGTERM)
+    with subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=os.name == "posix") as child:
+        _active = child
+        try:
+            if _terminating:  # The signal may have arrived during process creation.
+                raise SystemExit(128 + signal.SIGTERM)
+            stdout, stderr = child.communicate()
+        except BaseException:
+            stop_child(child)
+            child.wait()
+            raise
+        finally:
+            _active = None
+    if _terminating:
+        raise SystemExit(128 + signal.SIGTERM)
+    if child.returncode not in ok:
+        raise RuntimeError(f"{Path(args[0]).name} {args[1]} failed ({child.returncode}): "
+                           f"{stderr.decode('utf-8', errors='replace').strip()}")
+    return stdout if binary else stdout.decode("utf-8")
 
 
 def environment(scratch):
@@ -270,10 +314,23 @@ def commit_case(diff, parent, commit, subject, symbols):
     return Case(commit, subject, tuple(sorted(targets)))
 
 
-def revision_symbols(repo, env, labels, commit):
-    # Read the postimage, including unchanged overloads. Only the disposable
-    # clone moves. Do not check out code or retain a stream for every commit.
+def select_revision(repo, env, commit):
+    # Graph reads the root policy from disk even for committed-tree commands.
+    # Read only a regular, bounded blob. Never check out code or follow a link.
     run(repo, env, "git", "update-ref", "--no-deref", "HEAD", commit)
+    entry = run(repo, env, "git", "ls-tree", "-l", "HEAD", "--", ".graphignore")
+    policy = repo / ".graphignore"
+    policy.unlink(missing_ok=True)
+    if entry:
+        mode, kind, oid, size, _ = entry.split()
+        if mode not in {"100644", "100755"} or kind != "blob" or int(size) > 1 << 20:
+            raise ValueError(f"{commit}: expected a regular .graphignore of at most 1 MiB")
+        with policy.open("xb") as file:
+            file.write(run(repo, env, "git", "cat-file", "blob", oid, binary=True))
+
+
+def revision_symbols(repo, env, labels, commit):
+    # Read the same postimage as the diff, including unchanged overloads.
     with tempfile.TemporaryDirectory(dir=repo.parent) as scratch:
         path = Path(scratch) / "symbols.ndjson"
         run(repo, dict(env, XDG_CACHE_HOME=scratch), labels, "symbols",
@@ -297,6 +354,7 @@ def commit_cases(repo, env, labels, excluded):
         subject = subject.strip()
         if not parent or not subject:
             continue
+        select_revision(repo, env, commit)
         diff = json.loads(run(repo, env, labels, "diff", "--repo", ".", "--base", parent,
                               "--head", commit, "--max-seconds", "0", "--json"))
         if warnings := diff.get("warnings"):
@@ -342,7 +400,7 @@ def evaluate(repo, env, graph, corpus, kind, cases):
     for commit, group in groupby(cases, key=lambda case: case.commit):
         # Only the throwaway clone moves. Reuse the pin's index across tests,
         # but release each historical index before building the next.
-        run(repo, env, "git", "update-ref", "--no-deref", "HEAD", commit)
+        select_revision(repo, env, commit)
         with tempfile.TemporaryDirectory(dir=repo.parent) as cache:
             for case in group:
                 answer = json.loads(run(
@@ -370,9 +428,9 @@ def fetch_pin(repo, env, corpus):
     while True:
         run(repo, dict(env, GIT_ALLOW_PROTOCOL=protocol), "git", "fetch", "--quiet",
             "--no-tags", "--no-recurse-submodules", f"--depth={depth}", corpus.source, corpus.pin)
-        run(repo, env, "git", "update-ref", "--no-deref", "HEAD", "FETCH_HEAD")
-        if run(repo, env, "git", "rev-parse", "HEAD").strip() != corpus.pin:
+        if run(repo, env, "git", "rev-parse", "FETCH_HEAD").strip() != corpus.pin:
             raise ValueError("clone is not at the requested pin")
+        select_revision(repo, env, corpus.pin)
         # Fetch depth counts merges. Git log treats a shallow boundary as a root,
         # even when it is a merge, so deepen until the entire window is clear.
         if not shallow.exists():
@@ -404,6 +462,7 @@ def measure(corpus, graph, labels, scratch, excluded):
 
 
 def main():
+    global _terminating
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--graph", type=Path, default=ROOT / "entire-graph",
                         help="Graph binary to score (default: ./entire-graph)")
@@ -415,10 +474,19 @@ def main():
     graph = args.graph.resolve(strict=True)
     labels = args.labels.resolve(strict=True) if args.labels else graph
     rows = []
-    with tempfile.TemporaryDirectory(prefix="graph-recall-") as tmp:
-        for corpus in corpora(environment(Path(tmp))):
-            with tempfile.TemporaryDirectory(dir=tmp) as scratch:
-                rows.extend(measure(corpus, graph, labels, Path(scratch), excluded))
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        with tempfile.TemporaryDirectory(prefix="graph-recall-") as tmp:
+            for corpus in corpora(environment(Path(tmp))):
+                with tempfile.TemporaryDirectory(dir=tmp) as scratch:
+                    rows.extend(measure(corpus, graph, labels, Path(scratch), excluded))
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        if _terminating:
+            _terminating = False
+            if previous == signal.SIG_DFL:
+                signal.raise_signal(signal.SIGTERM)
+            raise SystemExit(128 + signal.SIGTERM)
     print(json.dumps(rows, indent=2))
 
 

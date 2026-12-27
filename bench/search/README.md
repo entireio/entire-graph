@@ -11,11 +11,17 @@ python3 bench/search/recall.py
 
 This command uses the local Graph history and fetches **two public Git
 histories** over HTTPS. It creates shallow, temporary clones without checking
-out files or running any code from them. Only the acquisition step needs
-network access. All three pins, their indexes and the intermediate snapshots
-stay in temporary storage and are cleaned up on success or failure. The
-provider itself remains offline. Allow space for one repository and its
-index at a time. The command queries historical trees and can take a while.
+out or running source code. For each revision, the harness copies only its
+root `.graphignore` into the temporary worktree. Snapshots, diffs, symbol
+lists and searches use the policy of the revision being searched. A revision
+without that file clears the previous policy. Links and files over 1 MiB
+are rejected.
+
+Only acquisition needs network access. The provider stays offline. Allow
+space for one repository and its index at a time. Temporary clones, indexes
+and snapshots are removed on success or failure. On POSIX, SIGTERM stops
+the active process group and cleans up before exit. The command prints
+the report only after all repositories finish.
 
 The Graph pin is `8bfe798bf94b692206a96df8112173521ac464b7`. The Python and
 Java pins in [recall.py](recall.py) identify two entries in
