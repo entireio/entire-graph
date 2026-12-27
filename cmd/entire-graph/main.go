@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"syscall"
 
 	"github.com/entireio/entire-graph/internal/cli"
@@ -17,6 +18,13 @@ import (
 var version = "dev"
 
 func main() {
+	// A check must distinguish an unwritable report from its rule result.
+	// Let the writers observe EPIPE even on standard output and error.
+	check := len(os.Args) > 1 && os.Args[1] == "check-imports" ||
+		len(os.Args) > 2 && os.Args[1] == "help" && os.Args[2] == "check-imports"
+	if check {
+		signal.Ignore(syscall.SIGPIPE)
+	}
 	err := cli.Execute(version, os.Args[1:])
 	if err != nil {
 		// Escape by VALUE, not by wrapping os.Stderr. Error text is not
@@ -46,7 +54,12 @@ func main() {
 		// string, nothing at this sink can tell which of them git wrote. A
 		// one-line report that is honest about its breaks beats a multi-line
 		// one a repository can append to.
-		fmt.Fprintln(os.Stderr, termsafe.Line(err.Error()))
+		if _, writeErr := fmt.Fprintln(os.Stderr, termsafe.Line(err.Error())); check && writeErr != nil {
+			var result *cli.ResultError
+			if errors.As(err, &result) {
+				err = writeErr
+			}
+		}
 	}
 	atExit()
 	os.Exit(exitCode(err))

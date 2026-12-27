@@ -354,8 +354,7 @@ func Run(ctx context.Context, opts Options, args []string) error {
 	// help's own detail view rather than the root listing. A bare `--help` has
 	// no command word and is handled above.
 	if doc, ok := findCommandDoc(args[0]); ok && wantsHelp(doc, args[1:]) {
-		renderCommandHelp(opts.Stdout, args[0])
-		return nil
+		return renderCommandHelp(opts.Stdout, args[0])
 	}
 
 	normalized, err := normalizeCommandArgs(args[0], args[1:])
@@ -422,6 +421,8 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		budgeted = runEntryPoints
 	case "cycles":
 		budgeted = runCycles
+	case "check-imports":
+		budgeted = runCheckImports
 	case "relation-diff":
 		budgeted = runRelationDiff
 	case "risk":
@@ -448,8 +449,7 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		return nil
 	case "help", "--help", "-h":
 		if args[0] == "help" && len(args) == 2 {
-			renderCommandHelp(opts.Stdout, args[1])
-			return nil
+			return renderCommandHelp(opts.Stdout, args[1])
 		}
 		printHelp(opts.Stdout)
 		return nil

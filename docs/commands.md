@@ -20,7 +20,7 @@ Flags accept `--flag value` or `--flag=value` and may come in any order with
 positional arguments. A flag that takes one value may be given once; only
 flags documented as repeatable, such as `--ignore-file`, may repeat.
 Every command that reads a repository's graph (`query`, `neighbors`, `impact`,
-`def`, `explain`, `file`, `path`, `entry-points`, `cycles`, `symbols`,
+`def`, `explain`, `file`, `path`, `entry-points`, `cycles`, `check-imports`, `symbols`,
 `edges`, `snapshot`, `index`, `context`, `store`, `health`, `diff`, `commit`,
 `checkpoint`, `relation-diff` and `risk`) takes the same repeatable
 `--ignore-file` and `--include-file` inputs, so a command reads the index that
@@ -32,12 +32,12 @@ was built with the same policy.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command succeeded. This includes `cycles` finding no cycles. |
+| 0 | The command succeeded. This includes `cycles` finding no cycles and `check-imports` finding no forbidden imports. |
 | 1 | Error: bad arguments (an unknown `--relation` type among them), no repository, no commits, a failed build. |
-| 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, and `entry-points` no entry point. |
+| 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, and `entry-points` no entry point. A `check-imports` path matched no indexed file in a complete inventory. |
 | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
-| 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. |
-| 5 | Threshold exceeded: `risk --fail-on` or `risk --max-dependents` judged the change above the gate. The whole report is still written. |
+| 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. For `check-imports` the inventory or relevant import coverage was incomplete. |
+| 5 | Threshold exceeded: `risk --fail-on` or `risk --max-dependents` judged the change above the gate, or `check-imports` found a forbidden import. The whole report is still written. |
 | 130 | Interrupted (128 plus the signal number for other signals). |
 
 Codes 2 to 5 are reported after the full answer, in every format, with a
@@ -135,7 +135,8 @@ These read the full graph of the working tree by default, or the committed
 tree with `--head`, through the same cache as `neighbors`. Each takes
 `--format text|json` (default text), `--profile`, `--cache-dir`, `--no-cache`
 and the policy files. `file` and `entry-points` accept `--limit`, and `path`
-accepts `--max-depth`. `cycles` needs the full profile for import evidence.
+accepts `--max-depth`. `cycles` and `check-imports` require `--profile full` (the
+default) for import evidence.
 
 | Command | What it does |
 | --- | --- |
@@ -143,6 +144,7 @@ accepts `--max-depth`. `cycles` needs the full profile for import evidence.
 | `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`. `--undirected` crosses relations either way and breaks ties in favor of a path entirely inside the repository. If every shortest path crosses an external symbol, text labels the external symbol and JSON sets `via_external` to `true`. Exit 2 when no path is recorded within `--max-depth` (default 8). |
 | `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`, and file-based routes such as Next.js `src/app/**/route.ts`) with their handlers, tools (`HANDLES_TOOL` and tool symbols), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
 | `cycles` | File import cycles, grouped by strongly connected component. `--condensed` shows every component and highlights pairs joined by a single edge. |
+| `check-imports --from PATH --forbid-import PATH` | Check one direct import rule. Report each violating file pair once and exit 5 if any are found. |
 
 Run `entire graph cycles --repo .` to see which files can reach one another
 through recorded `IMPORTS`. A group lists every internal file edge, so loops
@@ -169,6 +171,48 @@ numbers, so cycle numbers can have gaps. Each indexed file appears in one compon
 including isolated files. Each link's `edge_count` counts distinct importing
 and imported file pairs. When it is one, `single_edge` identifies the exact
 import to inspect. In text this link carries the label `[single edge]`.
+
+**Check an import boundary**
+
+Run the example from the repository root with the installed plugin.
+
+```sh
+entire graph check-imports --repo internal/cli/testdata/import-check --from ui --forbid-import storage
+entire graph check-imports --repo internal/cli/testdata/import-check --from ui/safe.ts --forbid-import storage
+```
+
+The first command prints `"ui/panel.ts" -> "storage/db.ts"` and exits 5.
+The second exits 0 with empty stdout. The public interface imported by
+`ui/safe.ts` imports storage indirectly. Only recorded direct `IMPORTS`
+between indexed files count, including those attached to symbols.
+External and unresolved endpoints are excluded.
+
+Both paths are required. Use a repository-relative file or directory with
+`/` separators, or `.` for the whole repository. Matching is case-sensitive
+and respects path components, so `storage` excludes `storage_public`.
+Colons inside names are valid. Drive prefixes and backslashes are rejected.
+
+For a cached check of the committed tree, use
+`entire graph check-imports --repo . --head --from ui --forbid-import storage --json`.
+`W_HEAD_WORKTREE_DIFFERS` names changed indexed files in either scope.
+Text lists sorted, quoted file pairs on stdout and sends warnings, relevant
+partial failures and missing paths to stderr. JSON includes `from`,
+`forbid_import`, `violations` (each with `from` and `to`), `incomplete`
+and `partial_failures`, plus `warnings`, `missing` and `next_steps` when
+applicable. A nonzero result also gives a one-line reason on stderr.
+
+The first applicable condition determines the exit status.
+
+1. Invalid arguments, analysis errors and failed writes exit 1.
+2. A known violation exits 5 even when coverage is incomplete.
+3. An incomplete inventory exits 4. A file limit, unreadable directory or
+   ignore policy, skipped mount or incomplete Git directory discovery can
+   hide either path, so the check cannot establish that it is absent.
+4. A path matching no indexed file in a complete inventory exits 2, even
+   when the other path has parse failures.
+5. A partial failure affecting either scope or the whole snapshot exits 4.
+6. Otherwise the check exits 0. Working-tree and policy exclusion warnings
+   alone do not change the result.
 
 For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
 including every card and body. A positive budget smaller than the number of names

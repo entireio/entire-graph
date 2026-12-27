@@ -12,7 +12,6 @@ local      cmd/grammar-refresh/patch_test.go
 local      cmd/grammar-refresh/refresh_test.go
 robustness cmd/graph-bench/main_test.go
 robustness cmd/graph-bench/offline_git_test.go
-local      cmd/graph-check/main_test.go
 local      internal/agentsetup/activation_test.go
 local      internal/agentsetup/adapter_test.go
 local      internal/agentsetup/agents_reparse_test.go
@@ -109,6 +108,7 @@ local      internal/cli/impact_scope_test.go
 local      internal/cli/impact_test.go
 local      internal/cli/impact_text_test.go
 local      internal/cli/impact_through_test.go
+local      internal/cli/import_check_test.go
 local      internal/cli/import_scope_chain_test.go
 cache      internal/cli/index_run_warning_test.go
 cache      internal/cli/index_test.go

@@ -47,6 +47,7 @@ type commandArgSpec struct {
 
 var (
 	policyFlags       = []string{"--ignore-file", "--include-file"}
+	importValueFlags  = []string{"--repo", "--format", "--profile", "--cache-dir", "--ignore-file", "--include-file"}
 	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--workers", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation", "--min-confidence", "--confidence-below", "--resolution", "--provenance"}
 	analyzeArgValues  = []string{"--max-seconds", "--repo", "--base", "--head", "--ignore-file", "--include-file"}
 )
@@ -107,7 +108,12 @@ var commandArgSpecs = map[string]commandArgSpec{
 		json:       jsonViaFormat,
 	},
 	"cycles": {
-		values:     []string{"--repo", "--format", "--profile", "--cache-dir", "--ignore-file", "--include-file"},
+		values:     importValueFlags,
+		repeatable: policyFlags,
+		json:       jsonViaFormat,
+	},
+	"check-imports": {
+		values:     append([]string{"--from", "--forbid-import"}, importValueFlags...),
 		repeatable: policyFlags,
 		json:       jsonViaFormat,
 	},
