@@ -33,7 +33,10 @@ a surprising hit can be audited instead of trusted.
 Each parsed function or method is one lexical document. Query words can
 match in different parts of its name, attached comment and body. A long
 function still contributes one score when only a short region around the
-best matching line fits in the result.
+best matching line fits in the result. A partial name match earns a
+bonus proportional to the share of distinct query words the name covers.
+Repeated and absent words do not dilute that share. An exact symbol match
+keeps its full bonus.
 
 Generated files carry the `generated-prior` signal and are placed in the
 `docs-and-fixtures` section rather than the primary ranking, unless the query

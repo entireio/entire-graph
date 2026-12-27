@@ -4475,6 +4475,7 @@ func scoreSparseCandidates(
 		return
 	}
 	averageLength := float64(maxInt(1, documentLength)) / float64(documentCount)
+	nameQuery := searchNameQuery(q, documentFrequency)
 	for i := range candidates {
 		candidate := &candidates[i]
 		candidate.score += searchPathPrior(q, candidate.result.FilePath)
@@ -4493,6 +4494,7 @@ func scoreSparseCandidates(
 			})
 			candidate.score += nameScore
 			candidate.result.Signals = appendUnique(candidate.result.Signals, nameSignals...)
+			candidate.score -= partialSearchNameDiscount(candidate.result, nameQuery)
 		}
 		for _, term := range q.terms {
 			frequency := candidate.termCounts[term]
@@ -4693,6 +4695,7 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 	if len(candidates) == 0 {
 		return
 	}
+	nameQuery := searchNameQuery(q, fileDF)
 	averageLength := 0.0
 	for _, candidate := range candidates {
 		averageLength += float64(maxInt(1, candidate.docLength))
@@ -4742,10 +4745,17 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 		// when the query is ABOUT this declaration — its name covers most of
 		// the query's terms (definition-lookup intent) — the declaration is
 		// the target, not a bystander.
+		// Preserve the original subject test for exact names, including
+		// compound identifiers whose parts are not separate written words.
+		subject := nameQuery
+		if len(subject.terms) == 0 || searchResultHasSignal(candidate.result, "exact-symbol") {
+			subject = q
+		}
+		coversQuery := searchNameCoversQuery(candidate.result, subject)
 		if searchKindClass(candidate.result.Kind) == searchKindData &&
 			candidate.result.EndLine-candidate.result.StartLine <= 3 &&
 			!searchResultHasSignal(candidate.result, "exact-symbol") &&
-			!searchNameCoversQuery(candidate.result, q) {
+			!coversQuery {
 			bm25 *= 0.4
 			codeTokenBonus *= 0.5
 		}
@@ -4754,12 +4764,13 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 			coverage = coveredWeight / queryWeight
 		}
 		candidate.score = candidate.baseScore + bm25 + 7*coverage + minFloat64(24, codeTokenBonus)
+		candidate.score -= partialSearchNameDiscount(candidate.result, nameQuery)
 		candidate.score += searchNameCoverageWeight * searchNameTermCoverage(candidate.result, q, idf)
 		// trail 18's kind/subject/dotted-call structural bonuses (orthogonal to the
 		// caller-degree boost that trail 10 applies as a separate step). Centrality was
 		// dropped in the merge: trail 10's caller-boost is the reviewed successor of the
 		// same inbound-degree signal, so keeping both would double-count it.
-		candidate.score += searchStructuralAdjustment(candidate, q)
+		candidate.score += searchStructuralAdjustment(candidate, q, coversQuery)
 		bonus, signals := searchCandidateAgreementCached(candidate, q.constraints)
 		candidate.score += bonus
 		candidate.result.Signals = appendUnique(candidate.result.Signals, signals...)
@@ -5254,7 +5265,7 @@ func searchKindClass(kind string) searchKindClassValue {
 //   - symbols the query names directly (identifier-like terms matching the
 //     qualified name path) outrank incidental body matches — issues name
 //     their subject far more reliably than they describe its mechanism.
-func searchStructuralAdjustment(candidate *searchCandidate, q searchQuery) float64 {
+func searchStructuralAdjustment(candidate *searchCandidate, q searchQuery, coversQuery bool) float64 {
 	adjustment := 0.0
 	switch searchKindClass(candidate.result.Kind) {
 	case searchKindExec:
@@ -5264,7 +5275,7 @@ func searchStructuralAdjustment(candidate *searchCandidate, q searchQuery) float
 	}
 	// Subject bonus: when the symbol's own name covers most of the query, the
 	// query is about this symbol (find/define intent) — any kind wins that.
-	if searchNameCoversQuery(candidate.result, q) {
+	if coversQuery {
 		adjustment += 4
 	}
 	qualified := strings.ToLower(candidate.result.QualifiedName)
@@ -7806,6 +7817,48 @@ func searchQueryWordSequence(rawLower string) []string {
 	return words
 }
 
+// Only distinct words the caller wrote and the corpus contains compete for
+// a share of the name bonus. Inferred aliases and stems add no words.
+func searchNameQuery(q searchQuery, df map[string]int) searchQuery {
+	words := make([]string, 0, len(q.terms))
+	for _, term := range q.terms {
+		if q.words[term] && df[term] > 0 {
+			words = append(words, term)
+		}
+	}
+	q.terms = words
+	return q
+}
+
+func searchNameWordBonus(q searchQuery, symbol SymbolRecord, lower, term string) float64 {
+	if lower == term {
+		return 6 * q.weights[term]
+	}
+	if searchSymbolNameScoreMatches(q, symbol, term) {
+		return 3 * q.weights[term]
+	}
+	return 0
+}
+
+// The initial scan can see a name before document frequencies are known.
+// Once they are final, retain the fraction of its word bonus it covers.
+func partialSearchNameDiscount(r SearchResult, q searchQuery) float64 {
+	if len(q.terms) < 2 || !searchResultHasSignal(r, "symbol-name") || searchResultHasSignal(r, "exact-symbol") {
+		return 0
+	}
+	symbol := SymbolRecord{Name: r.SymbolName, QualifiedName: r.QualifiedName, Kind: r.Kind}
+	lower := strings.ToLower(symbol.Name)
+	var total float64
+	matches := 0
+	for _, term := range q.terms {
+		if bonus := searchNameWordBonus(q, symbol, lower, term); bonus > 0 {
+			total += bonus
+			matches++
+		}
+	}
+	return total * float64(len(q.terms)-matches) / float64(len(q.terms))
+}
+
 func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
 	name := strings.ToLower(symbol.Name)
 	signature := strings.ToLower(symbol.Signature)
@@ -7827,16 +7880,11 @@ func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
 		signals = append(signals, "exact-symbol")
 	}
 	for _, term := range q.terms {
-		weight := q.weights[term]
-		switch {
-		case name == term:
-			score += 6 * weight
+		if bonus := searchNameWordBonus(q, symbol, name, term); bonus > 0 {
+			score += bonus
 			signals = append(signals, "symbol-name")
-		case searchSymbolNameScoreMatches(q, symbol, term):
-			score += 3 * weight
-			signals = append(signals, "symbol-name")
-		case searchQueryTermMatches(q, symbol.Signature, signature, term):
-			score += 1.5 * weight
+		} else if searchQueryTermMatches(q, symbol.Signature, signature, term) {
+			score += 1.5 * q.weights[term]
 			signals = append(signals, "signature")
 		}
 	}

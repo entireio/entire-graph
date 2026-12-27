@@ -79,3 +79,44 @@ func TestSearchFunctionDocumentBounds(t *testing.T) {
 		t.Fatalf("got %d candidates for one function", hits)
 	}
 }
+
+func TestSearchPartialNameCoverage(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "units.go", `package sampler
+func Harbor() {}
+// Retrieve the harbor tide chart.
+func Compass() {}
+`)
+	checkFunctionLookup(t, repo, "Harbor", "Compass")
+	results := queryFunctionFixture(t, repo, "harbor tide chart")
+	if len(results) == 0 || results[0].SymbolName != "Compass" {
+		t.Errorf("wanted Compass first for a complete description, got %d results", len(results))
+	}
+}
+
+func TestSearchNameBonusCountsDistinctPresentWords(t *testing.T) {
+	symbol := SymbolRecord{ID: "unit", Name: "HarborWatch", Kind: "function", StartLine: 1, EndLine: 1}
+	score := func(query string) float64 {
+		t.Helper()
+		df := map[string]int{"harbor": 1, "tide": 1, "chart": 1}
+		q := buildSearchQuery(query).withCorpusPresence(df)
+		c, ok := makeSearchCandidate(q, "units.go", "Go", []string{"func HarborWatch() {}"}, 1, 1, symbol, 1)
+		if !ok {
+			t.Fatalf("missing candidate for %q", query)
+		}
+		// Isolate the name contribution from BM25 and body coverage.
+		c.termCounts = nil
+		candidates := []searchCandidate{c}
+		scoreSearchCandidates(candidates, q, df, 1)
+		return candidates[0].score
+	}
+	one, half, third := score("harbor"), score("harbor tide"), score("harbor tide chart")
+	if !(one > half && half > third) {
+		t.Errorf("one name word at 1/1, 1/2, 1/3 coverage scored %v, %v, %v", one, half, third)
+	}
+	for _, query := range []string{"harbor tide tide", "harbor tide xyzzy", "the harbor tide"} {
+		if got := score(query); got != half {
+			t.Errorf("%q score = %v, want %v", query, got, half)
+		}
+	}
+}
