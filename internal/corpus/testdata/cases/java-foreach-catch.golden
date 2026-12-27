@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=15 relations=45 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=15 relations=49 partial_failures=0 completeness=ok
 languages Java=semantic
 file "p/Ann.java" Java
 file "p/Err.java" Java
@@ -22,10 +22,14 @@ symbol Java:p/Use.java:method:Use.twrVar 8-8 "void twrVar()" qualified "Use.twrV
 symbol Java:p/Use.java:method:Use.each 9-9 "void each(List<Foo> xs)" qualified "Use.each" in Java:p/Use.java:class:Use
 symbol Java:p/Use.java:method:Use.caught 10-10 "void caught()" qualified "Use.caught" in Java:p/Use.java:class:Use
 symbol Java:p/Use.java:method:Use.arr 11-11 "void arr(Foo[] fs)" qualified "Use.arr" in Java:p/Use.java:class:Use
+CALLS Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
+CALLS Java:p/Use.java:method:Use.caught -> Java:p/Err.java:method:Err.report type_inferred 0.83 module/symbol
+CALLS Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
 CALLS Java:p/Use.java:method:Use.twrVar -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
 CALLS Java:p/Use.java:method:Use.twr -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
 CALLS Java:p/Use.java:method:Use.typed -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
 CALLS Java:p/Use.java:method:Use.varLocal -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
+CALLS Java:p/Use.java:method:Use.varargs -> Java:p/Foo.java:method:Foo.go type_inferred 0.83 module/symbol
 CONSTRUCTS Java:p/Use.java:method:Use.twrVar -> Java:p/Foo.java:class:Foo import_resolved 0.86 module/symbol
 CONSTRUCTS Java:p/Use.java:method:Use.twr -> Java:p/Foo.java:class:Foo import_resolved 0.86 module/symbol
 CONSTRUCTS Java:p/Use.java:method:Use.typed -> Java:p/Foo.java:class:Foo import_resolved 0.86 module/symbol
@@ -67,4 +71,4 @@ SIMILAR_TO Java:p/Foo.java:method:Foo.close -> Java:p/Foo.java:method:Foo.go pat
 USES_TYPE Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
 USES_TYPE Java:p/Use.java:method:Use.each -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
 USES_TYPE Java:p/Use.java:method:Use.varargs -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
-records sha256 d0f065edf50e846521e77d13ceb43e87cb17de6b9b110fef3361615a121fdaee
+records sha256 b424e6fe6947cde721eef56d90c4c8e886fc4fb66b16bc723d7299d5634b57d7

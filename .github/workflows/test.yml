@@ -4,24 +4,28 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels that pull request's superseded run; its
-# checks belong to the old head commit, so they can never read as passing on the
-# new one. Every other run (a push to main, a manual dispatch) gets a group of
-# its own and always completes: a shared group would let a newer run on main
-# replace an older one that is still waiting.
+# A new head or a return to draft cancels this PR's previous run.
+# Main pushes and manual runs each have a group of their own.
 concurrency:
   group: test-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# A skipped required check can satisfy branch protection. Give skipped
+# draft jobs distinct names so they cannot supply a ready head's results.
+# Required jobs with dependencies must still report failure on cancellation.
+# Stop the work inside those jobs and keep only the final failure checks.
+# The original event's draft flag stays false when a ready run is superseded.
 jobs:
   # Compile in parallel with the Go test inventory. Every consumer gets
   # the companion for this run, even on a cold Actions cache.
   linux-test-core:
+    if: ${{ !github.event.pull_request.draft }}
     name: Rust companion (linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -45,6 +49,7 @@ jobs:
           retention-days: 1
 
   windows-test-core:
+    if: ${{ !github.event.pull_request.draft }}
     name: Rust companion (windows)
     runs-on: windows-latest
     timeout-minutes: 15
@@ -68,6 +73,7 @@ jobs:
           retention-days: 1
 
   macos-test-core:
+    if: ${{ !github.event.pull_request.draft }}
     name: Rust companion (macos)
     runs-on: macos-latest
     timeout-minutes: 15
@@ -91,6 +97,7 @@ jobs:
           retention-days: 1
 
   rust-tests:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +110,7 @@ jobs:
 
   locate-benchmark-guards:
     needs: linux-test-core
-    if: always() && !cancelled()
+    if: always() && !cancelled() && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     env:
       GIT_CONFIG_GLOBAL: /dev/null
@@ -135,17 +142,22 @@ jobs:
       - run: python3 bench/locate/seal_run.py --test
 
   lint:
+    name: lint${{ github.event.pull_request.draft && ' (draft)' || '' }}
     needs: linux-test-core
-    if: always() && !cancelled()
+    if: ${{ always() && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: success() && !cancelled()
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: success() && !cancelled()
         with: { go-version-file: go.mod }
       - run: go vet ./...
-      - run: |
+        if: success() && !cancelled()
+      - if: success() && !cancelled()
+        run: |
           unformatted=$(gofmt -l -s .)
           if [ -n "$unformatted" ]; then
             echo "::error::unformatted files:"
@@ -157,22 +169,29 @@ jobs:
       # TestDefaultBuildCompilesStreamingCacheEncoder fails if one ever does not. This step
       # keeps the buffering fallback (cache_encode_legacy.go) compiled and byte-identical.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: success() && !cancelled()
         with:
           name: linux-core
           path: ${{ runner.temp }}/core
       - shell: bash
+        if: success() && !cancelled()
         run: |
           chmod +x "$RUNNER_TEMP/core/standalone-graph"
           echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - name: cache encoder fallback (GOEXPERIMENT=nojsonv2)
+        if: success() && !cancelled()
         env: { GOEXPERIMENT: nojsonv2 }
         run: go test -count=1 -run 'Cache|EncodeCacheValue' ./internal/sem
+      - name: Reject a cancelled run
+        if: cancelled()
+        run: exit 1
 
   # Release archives are immutable once published, so third-party attribution
   # has to be correct before a tag, not after it. This regenerates NOTICES from
   # the vendored license files and the resolved module graph and fails on any
   # drift.
   notices:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,6 +202,7 @@ jobs:
       - run: sh scripts/gen-notices.sh --check
 
   build:
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
@@ -195,7 +215,7 @@ jobs:
             runner: windows-2025
     # The explicit name keeps matrix.runner out of the default display name:
     # "build (<os>)" is a required check on main.
-    name: build (${{ matrix.os }})
+    name: build (${{ matrix.os }})${{ github.event.pull_request.draft && ' (draft)' || '' }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -208,6 +228,7 @@ jobs:
   # Linux uses the same compile-once plan and coverage verifier as macOS.
   # Seed the first plan with macOS timings until Linux measurements are available.
   linux-test-prepare:
+    if: ${{ !github.event.pull_request.draft }}
     name: test (ubuntu-latest) / compile and plan
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -408,40 +429,42 @@ jobs:
   # The aggregate keeps the former matrix check identity: "test (ubuntu-latest)" is a
   # required check on main. It also runs the verifier itself rather than waiting
   # for a separate verify job, which saves one runner start at the end of the
-  # critical path. The verifier runs whenever the plan exists, so a failed shard
+  # critical path. In a live run with a plan, even a failed shard
   # still gets a coverage report; the last step then requires every component.
   linux-test:
-    name: test (ubuntu-latest)
+    name: test (ubuntu-latest)${{ github.event.pull_request.draft && ' (draft)' || '' }}
     needs:
       [linux-test-prepare, linux-test-core, linux-test-shards, linux-test-other]
-    if: always()
+    if: ${{ always() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: success() && !cancelled()
         with:
           persist-credentials: false
           sparse-checkout: tools/ci-bench/windows-production
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: success() && !cancelled()
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.linux-test-prepare.result == 'success' }}
         with:
           name: linux-test-bundle
           path: ${{ runner.temp }}/linux-test-bundle
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.linux-test-prepare.result == 'success' }}
         with:
           pattern: linux-test-shard-*
           path: ${{ runner.temp }}/linux-test-shards
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.linux-test-prepare.result == 'success' }}
         with:
           name: linux-test-other
           path: ${{ runner.temp }}/linux-test-other
       - name: Verify exact root, package, process, and artifact coverage
-        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.linux-test-prepare.result == 'success' }}
         run: |
           python -B tools/ci-bench/windows-production/verify_results.py \
             --target linux/amd64 \
@@ -451,7 +474,7 @@ jobs:
             --output "${{ runner.temp }}/linux-test-verification.json" \
             --expected-repository-sha '${{ github.sha }}'
       - name: Upload verification report
-        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.linux-test-prepare.result == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-test-verification
@@ -459,11 +482,14 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - name: Require the fixture corpus replay
-        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.linux-test-prepare.result == 'success' }}
         run: |
           python -B tools/ci-bench/windows-production/corpus_replay.py \
             --shard-results "${{ runner.temp }}/linux-test-shards" \
             --other-results "${{ runner.temp }}/linux-test-other"
+      - name: Reject a cancelled run
+        if: cancelled()
+        run: exit 1
       - name: Require every Linux test component
         if: always()
         env:
@@ -484,7 +510,7 @@ jobs:
   # the test job has no -race). It runs alone here so its time is visible.
   equivalence-guard-race:
     needs: linux-test-core
-    if: always() && !cancelled()
+    if: always() && !cancelled() && !github.event.pull_request.draft
     name: equivalence guard (-race)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -540,6 +566,7 @@ jobs:
   #   - compile-and-plan and vet have no package budget; 15 and 10 minutes are
   #     several times their cold-cache worst case (about four and three).
   windows-test-prepare:
+    if: ${{ !github.event.pull_request.draft }}
     name: test (windows-latest) / compile and plan
     runs-on: windows-latest
     timeout-minutes: 15
@@ -752,6 +779,7 @@ jobs:
           retention-days: 3
 
   windows-test-vet:
+    if: ${{ !github.event.pull_request.draft }}
     name: test (windows-latest) / vet
     runs-on: windows-latest
     timeout-minutes: 10
@@ -767,40 +795,42 @@ jobs:
   # The aggregate keeps the former matrix check identity: "test (windows-latest)" is a
   # required check on main. It also runs the verifier itself rather than waiting
   # for a separate verify job, which saves one runner start at the end of the
-  # critical path. The verifier runs whenever the plan exists, so a failed shard
+  # critical path. In a live run with a plan, even a failed shard
   # still gets a coverage report; the last step then requires every component.
   windows-test:
-    name: test (windows-latest)
+    name: test (windows-latest)${{ github.event.pull_request.draft && ' (draft)' || '' }}
     needs:
       [windows-test-prepare, windows-test-core, windows-test-shards, windows-test-other, windows-test-vet]
-    if: always()
+    if: ${{ always() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: success() && !cancelled()
         with:
           persist-credentials: false
           sparse-checkout: tools/ci-bench/windows-production
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: success() && !cancelled()
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.windows-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.windows-test-prepare.result == 'success' }}
         with:
           name: windows-test-bundle
           path: ${{ runner.temp }}/windows-test-bundle
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.windows-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.windows-test-prepare.result == 'success' }}
         with:
           pattern: windows-test-shard-*
           path: ${{ runner.temp }}/windows-test-shards
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.windows-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.windows-test-prepare.result == 'success' }}
         with:
           name: windows-test-other
           path: ${{ runner.temp }}/windows-test-other
       - name: Verify exact root, package, process, and artifact coverage
-        if: ${{ always() && needs.windows-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.windows-test-prepare.result == 'success' }}
         run: |
           python -B tools/ci-bench/windows-production/verify_results.py \
             --bundle "${{ runner.temp }}/windows-test-bundle" \
@@ -809,7 +839,7 @@ jobs:
             --output "${{ runner.temp }}/windows-test-verification.json" \
             --expected-repository-sha '${{ github.sha }}'
       - name: Upload verification report
-        if: ${{ always() && needs.windows-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.windows-test-prepare.result == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-test-verification
@@ -817,11 +847,14 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - name: Require the fixture corpus replay
-        if: ${{ always() && needs.windows-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.windows-test-prepare.result == 'success' }}
         run: |
           python -B tools/ci-bench/windows-production/corpus_replay.py \
             --shard-results "${{ runner.temp }}/windows-test-shards" \
             --other-results "${{ runner.temp }}/windows-test-other"
+      - name: Reject a cancelled run
+        if: cancelled()
+        run: exit 1
       - name: Require every Windows test component
         if: always()
         env:
@@ -850,6 +883,7 @@ jobs:
   # tools/ci-bench/windows-production/settings.darwin-arm64.json alongside
   # max-parallel below and compare queue times under concurrent PR load.
   macos-test-prepare:
+    if: ${{ !github.event.pull_request.draft }}
     name: test (macos-latest) / compile and plan
     runs-on: macos-latest
     timeout-minutes: 15
@@ -1055,40 +1089,42 @@ jobs:
   # The aggregate keeps the former matrix check identity: "test (macos-latest)" is a
   # required check on main. It also runs the verifier itself rather than waiting
   # for a separate verify job, which saves one runner start at the end of the
-  # critical path. The verifier runs whenever the plan exists, so a failed shard
+  # critical path. In a live run with a plan, even a failed shard
   # still gets a coverage report; the last step then requires every component.
   macos-test:
-    name: test (macos-latest)
+    name: test (macos-latest)${{ github.event.pull_request.draft && ' (draft)' || '' }}
     needs:
       [macos-test-prepare, macos-test-core, macos-test-shards, macos-test-other]
-    if: always()
+    if: ${{ always() && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: success() && !cancelled()
         with:
           persist-credentials: false
           sparse-checkout: tools/ci-bench/windows-production
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: success() && !cancelled()
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.macos-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.macos-test-prepare.result == 'success' }}
         with:
           name: macos-test-bundle
           path: ${{ runner.temp }}/macos-test-bundle
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.macos-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.macos-test-prepare.result == 'success' }}
         with:
           pattern: macos-test-shard-*
           path: ${{ runner.temp }}/macos-test-shards
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ always() && needs.macos-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.macos-test-prepare.result == 'success' }}
         with:
           name: macos-test-other
           path: ${{ runner.temp }}/macos-test-other
       - name: Verify exact root, package, process, and artifact coverage
-        if: ${{ always() && needs.macos-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.macos-test-prepare.result == 'success' }}
         run: |
           python -B tools/ci-bench/windows-production/verify_results.py \
             --target darwin/arm64 \
@@ -1098,7 +1134,7 @@ jobs:
             --output "${{ runner.temp }}/macos-test-verification.json" \
             --expected-repository-sha '${{ github.sha }}'
       - name: Upload verification report
-        if: ${{ always() && needs.macos-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.macos-test-prepare.result == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-test-verification
@@ -1106,11 +1142,14 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - name: Require the fixture corpus replay
-        if: ${{ always() && needs.macos-test-prepare.result == 'success' }}
+        if: ${{ !cancelled() && needs.macos-test-prepare.result == 'success' }}
         run: |
           python -B tools/ci-bench/windows-production/corpus_replay.py \
             --shard-results "${{ runner.temp }}/macos-test-shards" \
             --other-results "${{ runner.temp }}/macos-test-other"
+      - name: Reject a cancelled run
+        if: cancelled()
+        run: exit 1
       - name: Require every macOS test component
         if: always()
         env:
@@ -1132,6 +1171,7 @@ jobs:
   # harness unit tests to fail, so a guarantee cannot silently lose its test. It
   # takes about a minute and nothing waits for it.
   harness-mutation-check:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1144,6 +1184,7 @@ jobs:
       - run: python -B tools/ci-bench/windows-production/mutation_check.py
 
   bm25-adapter:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1158,6 +1199,7 @@ jobs:
   # The LoCoMo nightly's scoreability gate is Python and carries its own suite;
   # `go test` never runs it, so nothing exercised it until this job.
   locomo-summary-gate:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1171,6 +1213,7 @@ jobs:
   # The status line's compatibility shim is a POSIX shell script with its own shell suite, run
   # against fake binaries; `go test` never runs it. No windows-latest: the script targets /bin/sh.
   statusline:
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       # Let both platforms finish so a failure preserves independent diagnostics.
       fail-fast: false
@@ -1183,7 +1226,7 @@ jobs:
             runner: macos-latest
     # The explicit name keeps matrix.runner out of the default display name:
     # "statusline (<os>)" is a required check on main.
-    name: statusline (${{ matrix.os }})
+    name: statusline (${{ matrix.os }})${{ github.event.pull_request.draft && ' (draft)' || '' }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1196,7 +1239,7 @@ jobs:
   # python3 ships on both runners, so no setup-python.
   prompt-context-hook:
     needs: [linux-test-core, macos-test-core]
-    if: always() && !cancelled()
+    if: always() && !cancelled() && !github.event.pull_request.draft
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]

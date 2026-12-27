@@ -893,7 +893,9 @@ fn parse_masked(
                 continue;
             }
         }
-        if let ParseMode::Scip { cached } = mode {
+        if lang == Language::Scala && call_sites::needed(lang, src) {
+            parsed.call_exclusions = call_sites::scala_calls(root);
+        } else if let ParseMode::Scip { cached } = mode {
             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
             if cached {
                 parsed.module_sites = module_sites::collect(root, src, lang);

@@ -140,12 +140,12 @@ pushing with
   review split from behavior changes.
 - Describe how you verified the change, including the command you ran. A claim
   with no command behind it will be asked for one.
-- GitHub does not run the test workflow for a pull request that conflicts with
-  its base branch. The `merge-conflict` workflow's check "Merges cleanly into
-  the base branch" fails in that case and names the conflicting files. Merge
-  the base branch, resolve and push: only a push starts the test run. If the
-  base branch changes so that the conflict disappears on its own, re-running
-  the failed check turns it green, but the tests still need a push.
+- GitHub can suppress pull request checks when a branch conflicts with its
+  base. For a ready pull request from this repository, a scheduled check
+  can post a neutral `Merge conflict observed on PR #N` notice. When a pull
+  request run starts, the file diagnostic can still name conflicts with a
+  changed base or another ready base. Resolve any conflicts and push to the
+  ready pull request, or mark a draft ready to start checks on its head.
 - Report a suspected vulnerability privately as described in
   [SECURITY.md](SECURITY.md), not in a public issue.
 

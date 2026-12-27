@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=11 relations=25 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=11 relations=26 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Base.java" Java
 file "Child.java" Java
@@ -15,6 +15,7 @@ symbol Java:Ctl.java:method:Ctl.audit 4-4 "void audit()" qualified "Ctl.audit" i
 symbol Java:Ctl.java:method:Ctl.pay 5-5 "public void pay()" qualified "Ctl.pay" in Java:Ctl.java:class:Ctl
 symbol Java:Gateway.java:class:Gateway 2-2 "public class Gateway"
 symbol Java:Gateway.java:method:Gateway.charge 2-2 "public void charge()" qualified "Gateway.charge" in Java:Gateway.java:class:Gateway
+CALLS Java:Child.java:method:Child.pay -> Java:Base.java:method:Base.audit type_inferred 0.82 module/symbol
 CALLS Java:Ctl.java:method:Ctl.pay -> Java:Ctl.java:method:Ctl.audit exact 0.92 file/symbol
 CALLS Java:Ctl.java:method:Ctl.pay -> Java:Gateway.java:method:Gateway.charge type_inferred 0.8 module/symbol
 CONTAINS Java:Base.java:class:Base -> Java:Base.java:field:Base.gateway exact 1 file/symbol
@@ -40,4 +41,4 @@ INHERITS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85
 SIMILAR_TO Java:Child.java:method:Child.pay -> Java:Ctl.java:method:Ctl.pay pattern 1 workspace/symbol
 USES_TYPE Java:Base.java:class:Base -> Java:Gateway.java:class:Gateway import_resolved 0.85 module/symbol
 USES_TYPE Java:Ctl.java:class:Ctl -> Java:Gateway.java:class:Gateway import_resolved 0.85 module/symbol
-records sha256 c5a872668b719505e8bea5b4c978590b7767148d92df67b590415526ea1e7da1
+records sha256 bb625edf262352c6d3c8a87ff31655661881f1d87b75b8429cb8e6e0a60364ef

@@ -806,6 +806,7 @@ pub(crate) fn resolve_masked_with_sites(
                         | "Clojure"
                         | "ClojureScript"
                         | "Kotlin"
+                        | "Scala"
                         | "PHP"
                         | "SQL"
                 )
@@ -895,6 +896,11 @@ pub(crate) fn resolve_masked_with_sites(
                 .as_deref()
                 .or(own_executable.as_deref())
                 .unwrap_or(executable);
+            let java = extra
+                .as_ref()
+                .filter(|_| f.language == "Java")
+                .and_then(|idx| calls.java_receivers(idx, from, call_block, range.start, emit));
+            let call_block = java.as_deref().unwrap_or(call_block);
             if f.language == "Erlang" {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
                     erlang::scan(from, block, &global, &erlang_modules, emit)
@@ -1185,6 +1191,9 @@ pub(crate) fn resolve_masked_with_sites(
             // The paired instance is next in the same file. Its own
             // declarations and imports take precedence over this outer scope.
             module_bindings = Some(bindings);
+        }
+        if let Some(index) = extra.as_mut().filter(|_| f.language == "Java") {
+            index.finish_java_file(&f.path);
         }
         // Only reopened namespaces are consulted after a file's turn.
         if js(&f.language)
@@ -1559,6 +1568,51 @@ impl Calls<'_> {
         true
     }
 
+    fn scala_names<'a>(
+        &self,
+        block: &'a str,
+        offset: usize,
+        mut tokens: Option<&mut scip::Tokens>,
+    ) -> std::collections::BTreeMap<&'a str, bool> {
+        let mut names = std::collections::BTreeMap::new();
+        let crate::syntax::call_sites::Exclusions::ScalaCalls(calls) = &self.source.call_exclusions
+        else {
+            return names;
+        };
+        let first = calls.partition_point(|call| call.name.start < offset);
+        for call in &calls[first..] {
+            let site = &call.name;
+            if site.end > offset + block.len() {
+                break;
+            }
+            let start = site.start - offset;
+            // The file-level block has its declarations blanked in place.
+            let Some(name) = block.get(start..site.end - offset) else {
+                continue;
+            };
+            if self.source.content.get(site.clone()) != Some(name.as_bytes())
+                || resolver::ignored_call(name.as_bytes(), false)
+            {
+                continue;
+            }
+            // Like a callback, an infix operator can target a method but
+            // cannot instantiate a same-named type. Keep ordinary calls
+            // eligible even when both forms occur in the same block.
+            if call.infix {
+                if let Some(tokens) = tokens.as_deref_mut() {
+                    tokens.push_callback(name, start);
+                }
+                names.entry(name).or_insert(true);
+            } else {
+                if let Some(tokens) = tokens.as_deref_mut() {
+                    tokens.push(name, start);
+                }
+                names.insert(name, false);
+            }
+        }
+        names
+    }
+
     fn scan(
         &self,
         from: Option<&Symbol>,
@@ -1605,6 +1659,8 @@ impl Calls<'_> {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
             self.php_names(from, block, false, emit, None)
+        } else if lang == "Scala" {
+            self.scala_names(block, offset, None)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };

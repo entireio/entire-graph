@@ -8,6 +8,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   schedule:
     - cron: "23 6 * * 3"
   branch_protection_rule:
@@ -22,6 +23,7 @@ concurrency:
 
 jobs:
   analysis:
+    if: ${{ !github.event.pull_request.draft }}
     name: Scorecard analysis
     runs-on: ubuntu-24.04
     timeout-minutes: 15
