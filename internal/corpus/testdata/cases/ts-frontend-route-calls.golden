@@ -1,0 +1,63 @@
+stats files=3 parsed=3 symbols=14 relations=35 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "server/app.ts" TypeScript
+file "web/client.ts" TypeScript
+file "web/config.ts" TypeScript
+external external:import:axios import "axios"
+external external:import:express import "express"
+external external:route:/api/items/:id route "/api/items/:id"
+external external:route:/api/items/latest route "/api/items/latest"
+external external:route:/api/users route "/api/users"
+external external:route:/api/users/ route "/api/users/"
+external external:route:/api/users/:id route "/api/users/:id"
+external external:symbol:axios.get symbol "axios.get"
+symbol TypeScript:server/app.ts:function:listUsers 3-3 "function listUsers(req, res)"
+symbol TypeScript:server/app.ts:function:createUser 4-4 "function createUser(req, res)"
+symbol TypeScript:server/app.ts:function:getUser 5-5 "function getUser(req, res)"
+symbol TypeScript:server/app.ts:function:getItem 6-6 "function getItem(req, res)"
+symbol TypeScript:server/app.ts:function:latestItem 7-7 "function latestItem(req, res)"
+symbol TypeScript:web/client.ts:function:loadUsers 4-4 "async function loadUsers()"
+symbol TypeScript:web/client.ts:function:addUser 5-5 "async function addUser(u)"
+symbol TypeScript:web/client.ts:function:loadUser 6-6 "async function loadUser(id)"
+symbol TypeScript:web/client.ts:function:loadUserByAxios 7-7 "async function loadUserByAxios(id)"
+symbol TypeScript:web/client.ts:function:removeUser 8-8 "async function removeUser(id)"
+symbol TypeScript:web/client.ts:function:latest 9-9 "async function latest()"
+symbol TypeScript:web/client.ts:function:billingUsers 10-10 "async function billingUsers()"
+symbol TypeScript:web/client.ts:function:pairUser 11-11 "async function pairUser(a, b)"
+symbol TypeScript:web/config.ts:variable:API 1-1 "API = \"/api\""
+CALLS TypeScript:web/client.ts:function:addUser -> TypeScript:server/app.ts:function:createUser pattern 0.72 workspace/symbol
+CALLS TypeScript:web/client.ts:function:loadUserByAxios -> external:symbol:axios.get import_external 0.78 external/external
+CALLS TypeScript:web/client.ts:function:loadUserByAxios -> TypeScript:server/app.ts:function:getUser pattern 0.72 workspace/symbol
+CALLS TypeScript:web/client.ts:function:loadUser -> TypeScript:server/app.ts:function:getUser pattern 0.72 workspace/symbol
+CALLS TypeScript:web/client.ts:function:loadUsers -> TypeScript:server/app.ts:function:listUsers pattern 0.7 workspace/symbol
+DEFINES file:server/app.ts -> TypeScript:server/app.ts:function:createUser exact 1 file/symbol
+DEFINES file:server/app.ts -> TypeScript:server/app.ts:function:getItem exact 1 file/symbol
+DEFINES file:server/app.ts -> TypeScript:server/app.ts:function:getUser exact 1 file/symbol
+DEFINES file:server/app.ts -> TypeScript:server/app.ts:function:latestItem exact 1 file/symbol
+DEFINES file:server/app.ts -> TypeScript:server/app.ts:function:listUsers exact 1 file/symbol
+DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:addUser exact 1 file/symbol
+DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:billingUsers exact 1 file/symbol
+DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:latest exact 1 file/symbol
+DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:loadUser exact 1 file/symbol
+DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:loadUserByAxios exact 1 file/symbol
+DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:loadUsers exact 1 file/symbol
+DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:pairUser exact 1 file/symbol
+DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:removeUser exact 1 file/symbol
+DEFINES file:web/config.ts -> TypeScript:web/config.ts:variable:API exact 1 file/symbol
+HANDLES_ROUTE TypeScript:server/app.ts:function:createUser -> external:route:/api/users exact 0.82 external/route
+HANDLES_ROUTE TypeScript:server/app.ts:function:getItem -> external:route:/api/items/:id exact 0.82 external/route
+HANDLES_ROUTE TypeScript:server/app.ts:function:getUser -> external:route:/api/users/:id exact 0.82 external/route
+HANDLES_ROUTE TypeScript:server/app.ts:function:latestItem -> external:route:/api/items/latest exact 0.82 external/route
+HANDLES_ROUTE TypeScript:server/app.ts:function:listUsers -> external:route:/api/users exact 0.82 external/route
+HTTP_CALLS TypeScript:web/client.ts:function:latest -> external:route:/api/items/latest pattern 0.7 external/route
+HTTP_CALLS TypeScript:web/client.ts:function:loadUserByAxios -> external:route:/api/users/ pattern 0.7 external/route
+HTTP_CALLS TypeScript:web/client.ts:function:loadUsers -> external:route:/api/users pattern 0.7 external/route
+IMPORTS file:server/app.ts -> external:import:express name_only 0.8 external/external
+IMPORTS file:web/client.ts -> external:import:axios name_only 0.8 external/external
+IMPORTS file:web/client.ts -> file:web/config.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:web/client.ts:function:addUser -> TypeScript:web/config.ts:variable:API import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:web/client.ts:function:loadUser -> TypeScript:web/config.ts:variable:API import_resolved 0.85 module/symbol
+SIMILAR_TO TypeScript:server/app.ts:function:createUser -> TypeScript:server/app.ts:function:getItem pattern 0.83 workspace/symbol
+SIMILAR_TO TypeScript:server/app.ts:function:createUser -> TypeScript:server/app.ts:function:getUser pattern 0.83 workspace/symbol
+SIMILAR_TO TypeScript:server/app.ts:function:getUser -> TypeScript:server/app.ts:function:latestItem pattern 0.83 workspace/symbol
+records sha256 4f69aa617f5763f25d2a597cb3d034ed4c5bbfb3deb637cac70a4ff7286a78bf

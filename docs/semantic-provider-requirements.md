@@ -463,6 +463,20 @@ Relation vocabulary:
   that static route has a local handler/boundary in the snapshot, the provider
   also emits a direct pattern-resolved `CALLS` edge from the client symbol to
   that handler/boundary symbol.
+  In the full profile, JavaScript and TypeScript `fetch(url[, init])` and
+  `axios.<verb>(url)` calls are also read from the parse tree and matched to
+  routes registered on a file-level `const` initialised by `express()` with a
+  plain handler name. The method must match (the init object's literal
+  `method`, else GET); a route parameter (`:id`, `{id}`, `<id>`) takes one
+  literal or one interpolated segment; a name in the URL counts as text only
+  when it is a `const` string declared once in the file, or exported by a
+  relative module it is imported from. The edge has evidence kind
+  `frontend_route_match`. No edge is emitted when two routes could serve the
+  call (a route the tree cannot split, or one another scan found with no
+  method, counts), when more than one segment is computed or a segment mixes
+  text and a value, or when the URL names a host; the shared-endpoint edge is
+  withheld too when the tree shows a call and an Express route of the same
+  path but another method, or more than one route for it.
 - `EMITS` / `LISTENS_ON` — pub/sub and event-emitter calls
   (`emit`/`publish`/`dispatch` and `on`/`subscribe`/`addEventListener`). Emitter
   and listener of the same name share an `external:channel:<name>` node. In Vue
