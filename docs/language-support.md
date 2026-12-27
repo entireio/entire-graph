@@ -991,6 +991,11 @@ are defined and does not expand include files or evaluate compiler expressions.
 
 ## Objective-C methods and messages
 
+A `.m` file is read as Objective-C when its repository holds Objective-C
+evidence only (headers, Xcode projects, pods), when its folder does in a
+repository that mixes both, or by its own content in a folder that mixes
+both; see the shared extensions below.
+
 The default Rust engine qualifies an Objective-C method by its class and full
 selector: `Cache.refresh` for a unary method and
 `Cache.moveLayout:intoGroupType:` for one with keyword parameters. The symbol's
@@ -1023,8 +1028,8 @@ keeps its own naming.
 
 ## MATLAB
 
-The Rust engine reads `.m` files that carry MATLAB markers, and `.matlab`
-files, as MATLAB. A function file records its primary function, its local
+The Rust engine reads `.m` files its repository, folder or content decides
+are MATLAB (see the shared extensions below), and `.matlab` files, as MATLAB. A function file records its primary function, its local
 functions and its nested functions (`outer.inner`); a function without `end`
 closes where the next one starts. A `classdef` file records the class, its
 properties, its methods (`Class.method`, accessors as `Class.get.Name`, all
@@ -1221,14 +1226,28 @@ Go engine keeps its own routing for these names and shebangs.
 
 The Rust engine reads the source of shared extensions before choosing the
 language. Markers count only outside the other language's comments and
-strings. A `.m` file is MATLAB when it has MATLAB markers, such as a
+A `.m` file is MATLAB or Objective-C by its repository first. Listing
+evidence needs no file read: Objective-C headers (`.h`), `.mm`, `.pch`, `.xib`,
+`.storyboard`, Xcode projects and workspaces, `.podspec` and `Podfile` for
+Objective-C; `.mat`, `.mlx`, `.fig`, `.slx`, `.mlapp`, `.prj` and `.m` files
+in `+package`, `@class` or `private` folders for MATLAB. Evidence for one
+language makes every `.m` file of the repository that language. Without any,
+the `.m` files' content decides when every file that names a language
+agrees, and the repository is Objective-C when none does. With evidence for
+both, each folder goes by its own evidence, then the nearest parent folder
+with one-sided evidence, then the majority of decided folders (a tie is
+Objective-C); only a folder with evidence for both decides each file by its
+content, as below. The verdict and the tier that decided it are part of a
+`.m` file's cache key, so a file whose verdict changes is read again.
+
+Within a folder with evidence for both, a `.m` file is MATLAB when it has MATLAB markers, such as a
 `function` or `classdef` line or a `%` comment, and no C preprocessor line,
 Objective-C directive or C comment. Without either, its statements decide: a
 script with an assignment, a control line or `end` and no C code (a brace
 opening or closing a body, a method or typed declaration, an Objective-C
 literal or message) is MATLAB; calls alone decide nothing. Otherwise, an
 empty file or one of calls alone for example, it is
-Objective-C. Only the file's own content counts, never its folder. A `.fs` file
+Objective-C. A `.fs` file
 is GLSL when it has a `#version` line. Without one, any F# declaration keeps
 it F#, and only GLSL markers or Forth colon definitions, backslash comments or
 stack comments select GLSL or Forth. A `.gs` file is GLSL with a `#version`

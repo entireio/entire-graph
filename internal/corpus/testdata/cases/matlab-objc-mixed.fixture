@@ -1,11 +1,9 @@
 fixture-archive v1
-file "analysis/Bridge.m" 132
-#include "mex.h"
-// An Objective-C file in a MATLAB folder
-@implementation Bridge
-- (void)run { [self stop]; }
-- (void)stop {}
-@end
+file "analysis/calls.m" 16
+X(red)
+X(green)
+
+file "analysis/data.mat" 0
 
 file "analysis/empty.m" 0
 
@@ -31,6 +29,8 @@ file "app/Widget.m" 97
 - (void)layout {}
 @end
 
+file "app/assets.mat" 0
+
 file "app/calibrate.m" 120
 function c = calibrate(x)
 % MATLAB beside Objective-C sources
@@ -41,7 +41,23 @@ function o = offset(x)
 o = x - 1;
 end
 
-file "app/show.m" 38
-r = calibrate(4);
-fprintf('%d\n', r);
+file "ios/Bridge.h" 34
+@interface Bridge : NSObject
+@end
+
+file "ios/Bridge.m" 93
+#include "Bridge.h"
+@implementation Bridge
+- (void)run { [self stop]; }
+- (void)stop {}
+@end
+
+file "ios/Looks.m" 33
+function y = looks(x)
+y = x;
+end
+
+file "misc/table.m" 15
+X(red)
+X(blue)
 
