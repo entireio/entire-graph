@@ -96,6 +96,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     let mut open = Vec::<usize>::new();
     let mut out = Vec::<Symbol>::with_capacity(entities.len());
     let mut names = HashMap::<&str, usize>::new();
+    // File-local Lua tables have their own bindings. A nested function
+    // with the same name must neither replace a table nor borrow its members.
+    let mut lua_tables = HashMap::<usize, usize>::new();
     // Pascal folds only lookup keys. Public names, signatures and IDs
     // retain the spelling used at the declaration or implementation.
     let mut pascal_names = HashMap::<String, usize>::new();
@@ -163,6 +166,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             && e.start_line > 0
             && e.end_line >= e.start_line
             && !(lang == "OCaml" && e.local)
+            // Lua tables own only proven members. A same-line child can
+            // sort before its parent, so handle lexical nesting after IDs.
+            && !(lang == "Lua" && matches!(e.kind.as_str(), "module" | "function"))
         {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
@@ -240,11 +246,14 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 .unwrap_or(&e.name);
             (owner, name)
         } else {
-            let owner = match parent(&e.name) {
-                Some(p) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
+            let owner = match (e.lua_owner, parent(&e.name)) {
+                // A same-line alias can sort before its table. Wait until
+                // every table has an ID before resolving explicit owners.
+                (Some(_), _) => None,
+                (_, Some(p)) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
                 // A MATLAB property accessor `Class.get.Name` is a method of
                 // `Class`, also beside a method named `get`.
-                Some(p)
+                (_, Some(p))
                     if lang == "MATLAB"
                         && e.kind == "method"
                         && names.get(p).is_none_or(|&j| entities[j].kind != "class") =>
@@ -254,8 +263,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                         .and_then(|class| names.get(class).copied())
                         .filter(|&j| entities[j].kind == "class")
                 }
-                Some(p) => names.get(p).copied(),
-                None => lexical,
+                (_, Some(p)) => names.get(p).copied(),
+                (_, None) => lexical,
             };
             let name = e.name.rsplit('.').next().unwrap();
             // An Objective-C method is qualified by its full selector and
@@ -299,6 +308,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         };
         if lang == "Pascal" {
             pascal_names.insert(e.name.to_lowercase(), i);
+        } else if lang == "Lua" && e.kind == "module" {
+            lua_tables.insert(e.source_end_byte, i);
         } else if !dependency {
             names.insert(&e.name, i);
         }
@@ -335,6 +346,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             test_marker: e.test_marker,
         });
     }
+    if file.language == "Lua" {
+        lua_function_containers(&entities, &mut out, &lua_tables, &mut containers);
+    }
     if file.language == "OCaml" {
         // Keep local lets in the signature counts and ordinals above so
         // surviving symbols retain their compound IDs. Never index them.
@@ -342,6 +356,45 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     }
     crate::boundaries::append(key, file, &mut out);
     out
+}
+
+// Walk just the function spans in source order. Preserve symbol order,
+// duplicate ordinals and explicit table ownership.
+fn lua_function_containers(
+    entities: &[Entity],
+    symbols: &mut [Symbol],
+    tables: &HashMap<usize, usize>,
+    containers: &mut HashMap<usize, SharedText>,
+) {
+    let mut functions: Vec<_> = (0..symbols.len())
+        .filter(|&i| symbols[i].kind == "function")
+        .collect();
+    functions.sort_unstable_by_key(|&i| symbols[i].source_start_byte);
+    let mut open = Vec::<usize>::new();
+    for i in functions {
+        while open.last().is_some_and(|&j| {
+            symbols[j].source_start_byte >= symbols[i].source_start_byte
+                || symbols[j].source_end_byte <= symbols[i].source_end_byte
+        }) {
+            open.pop();
+        }
+        let owner = match entities[i].lua_owner {
+            Some(at) => tables.get(&at),
+            None if parent(&symbols[i].qualified_name).is_none()
+                && symbols[i].container_id.is_empty() =>
+            {
+                open.last()
+            }
+            None => None,
+        };
+        if let Some(&j) = owner {
+            symbols[i].container_id = containers
+                .entry(j)
+                .or_insert_with(|| symbols[j].id.as_str().into())
+                .clone();
+        }
+        open.push(i);
+    }
 }
 
 fn directory(path: &str) -> &str {

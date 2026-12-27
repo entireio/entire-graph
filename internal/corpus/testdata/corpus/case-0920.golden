@@ -1,17 +1,23 @@
-stats files=1 parsed=1 symbols=5 relations=8 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=6 relations=13 partial_failures=0 completeness=ok
 languages Lua=semantic
 file "animal.lua" Lua
-symbol Lua:animal.lua:function:Animal.other 2-3 "function Animal:other() end" qualified "Animal.other"
-symbol Lua:animal.lua:function:Animal.helper 3-4 "function Animal.helper() end" qualified "Animal.helper"
-symbol Lua:animal.lua:function:Animal.speak 4-8 "function Animal:speak()" qualified "Animal.speak"
+symbol Lua:animal.lua:module:Animal 1-1 "local Animal"
+symbol Lua:animal.lua:function:Animal.other 2-3 "function Animal:other() end" qualified "Animal.other" in Lua:animal.lua:module:Animal
+symbol Lua:animal.lua:function:Animal.helper 3-4 "function Animal.helper() end" qualified "Animal.helper" in Lua:animal.lua:module:Animal
+symbol Lua:animal.lua:function:Animal.speak 4-8 "function Animal:speak()" qualified "Animal.speak" in Lua:animal.lua:module:Animal
 symbol Lua:animal.lua:function:unrelated 8-9 "function unrelated() end"
-symbol Lua:animal.lua:function:Animal.walk 9-12 "function Animal:walk(o)" qualified "Animal.walk"
+symbol Lua:animal.lua:function:Animal.walk 9-12 "function Animal:walk(o)" qualified "Animal.walk" in Lua:animal.lua:module:Animal
 CALLS Lua:animal.lua:function:Animal.speak -> Lua:animal.lua:function:Animal.helper exact 0.92 file/symbol
 CALLS Lua:animal.lua:function:Animal.speak -> Lua:animal.lua:function:Animal.other exact 0.92 file/symbol
 CALLS Lua:animal.lua:function:Animal.walk -> Lua:animal.lua:function:unrelated exact 0.92 file/symbol
+CONTAINS Lua:animal.lua:module:Animal -> Lua:animal.lua:function:Animal.helper exact 1 file/symbol
+CONTAINS Lua:animal.lua:module:Animal -> Lua:animal.lua:function:Animal.other exact 1 file/symbol
+CONTAINS Lua:animal.lua:module:Animal -> Lua:animal.lua:function:Animal.speak exact 1 file/symbol
+CONTAINS Lua:animal.lua:module:Animal -> Lua:animal.lua:function:Animal.walk exact 1 file/symbol
 DEFINES file:animal.lua -> Lua:animal.lua:function:Animal.helper exact 1 file/symbol
 DEFINES file:animal.lua -> Lua:animal.lua:function:Animal.other exact 1 file/symbol
 DEFINES file:animal.lua -> Lua:animal.lua:function:Animal.speak exact 1 file/symbol
 DEFINES file:animal.lua -> Lua:animal.lua:function:Animal.walk exact 1 file/symbol
 DEFINES file:animal.lua -> Lua:animal.lua:function:unrelated exact 1 file/symbol
-records sha256 1abb2f33d018db201bbd99b0eb89168403cd89b59c795694a1b0aac9bf11bb12
+DEFINES file:animal.lua -> Lua:animal.lua:module:Animal exact 1 file/symbol
+records sha256 4e28b8c46ab109ec1580824f21ea92ab1312554ba4b0cf04068e041866799934

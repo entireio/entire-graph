@@ -1,0 +1,39 @@
+fixture-archive v1
+file "fields.lua" 157
+local Rates = {
+    base = function() return 2 end,
+}
+local cache = {}
+cache[key] = function() end
+-- function cache.reset() end
+local text = "return cache"
+
+file "invoice.lua" 176
+local Invoice = {}
+local data = { amount = 3 }
+function Invoice.total(self)
+    return self.amount
+end
+function Invoice:net()
+    return Invoice.total(self)
+end
+return Invoice
+
+file "options.lua" 90
+local Options = { currency = "USD" }
+local internal = { option = Options }
+return Options
+
+file "receipt.luau" 283
+export type Item = { price: number }
+local Receipt: any = {}
+local values = { price = 7 }
+function Receipt.total(item: Item): number
+    return item.price
+end
+Receipt.read = function(item: Item): number
+    return Receipt.total(item)
+end
+local function sample()
+    return values
+end

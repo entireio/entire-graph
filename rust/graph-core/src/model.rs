@@ -77,6 +77,10 @@ pub struct Entity {
     pub js_block: std::ops::Range<u32>,
     #[serde(skip)]
     pub js_object_owner: u32,
+    /// Declaration end byte of the Lua table that owns this member.
+    /// Only needed until container IDs are assigned.
+    #[serde(skip)]
+    pub lua_owner: Option<usize>,
     pub name_line: usize,
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
