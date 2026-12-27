@@ -408,16 +408,30 @@ pub(super) fn resolve_package_with_budget(
 
                     // Skip top-level declarations already indexed in `facts`.
                     let at_top_level = scopes.scopes.len() == 1;
-                    if at_top_level
-                        && matches!(
+                    if at_top_level {
+                        if matches!(
                             n.ty(),
-                            b"const_declaration"
-                                | b"var_declaration"
-                                | b"type_declaration"
-                                | b"import_declaration"
-                        )
-                    {
-                        continue;
+                            b"const_declaration" | b"type_declaration" | b"import_declaration"
+                        ) {
+                            continue;
+                        }
+                        if n.ty() == b"var_declaration" {
+                            // Do not bind top-level var names into file scope (they live in `facts`),
+                            // but still walk executable func_literal initializers inside them.
+                            let mut scan = vec![n];
+                            let mut closures = Vec::new();
+                            while let Some(cur) = scan.pop() {
+                                if cur.ty() == b"func_literal" {
+                                    closures.push(cur);
+                                } else {
+                                    scan.extend(cur.children());
+                                }
+                            }
+                            for closure in closures {
+                                stack.push(WalkStep::Enter(closure, depth));
+                            }
+                            continue;
+                        }
                     }
 
                     let enters_scope = is_scope_node(n.ty());
@@ -1023,7 +1037,22 @@ fn bind_local_rhs<'a>(
         }
     }
     let Some(rhs_node) = rhs_node else {
-        if declared_ty.is_some() {
+        if let Some(t) = declared_ty {
+            if t == "http.ServeMux" {
+                let bkey = (current_fn.clone(), name.to_owned());
+                let state = if let Some((prefix, _)) = facts.mounted_path(bkey.clone()) {
+                    LocalRouter::Known(RouterState {
+                        framework: "http".into(),
+                        prefix: Some(prefix),
+                        is_http: true,
+                        unplaced: !facts.served.contains(&bkey),
+                        factory: None,
+                    })
+                } else {
+                    LocalRouter::Unknown
+                };
+                scopes.cur().routers.insert(name, state);
+            }
             return;
         }
         scopes.cur().routers.insert(name, LocalRouter::Unknown);

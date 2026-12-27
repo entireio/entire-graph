@@ -1182,7 +1182,13 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                             if let Some(prefix) = eval_go_string_node(
                                                 args[0],
                                                 src,
-                                                &|id| facts.pkg_consts.get(id).cloned(),
+                                                &|id| {
+                                                    if fact_is_shadowed(&fact_scopes, id) {
+                                                        None
+                                                    } else {
+                                                        facts.pkg_consts.get(id).cloned()
+                                                    }
+                                                },
                                                 0,
                                             )
                                             .filter(|p| p.starts_with('/'))

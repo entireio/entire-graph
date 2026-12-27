@@ -974,13 +974,18 @@ func bad(
             "package p\nimport \"net/http\"\nfunc hB(w http.ResponseWriter, r *http.Request) {}\nfunc regB() { m := http.NewServeMux(); m.HandleFunc(\"/b\", hB); http.ListenAndServe(\":2\", m) }\n",
         );
         let mut reg = Registered::default();
-        // Force a tiny budget that exhausts while walking the first file.
+        // Force a tiny budget that exhausts while walking both files independently.
         let out = walk::resolve_package_with_budget(&[&a, &b], &mut reg, Some(10));
         assert!(reg
             .failures
             .iter()
-            .all(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"));
-        assert!(reg.failures.iter().any(|d| d.file_path == "a.go"));
+            .any(|d| d.file_path == "a.go" && d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"));
+        assert!(reg
+            .failures
+            .iter()
+            .any(|d| d.file_path == "b.go" && d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"));
+        assert!(out.per_file[0].named.is_empty());
+        assert!(out.per_file[1].named.is_empty());
         // Verify a single file exceeding budget does not poison its sibling when
         // the sibling fits within its own per-file budget.
         let big = make_file(
@@ -1002,7 +1007,6 @@ func bad(
             .named
             .iter()
             .any(|r| r.to_id == "external:route:/b"));
-        let _ = out;
     }
 
     #[test]

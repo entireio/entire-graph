@@ -1387,4 +1387,76 @@ func otelHandler(h http.Handler, name string) http.Handler { return h }
 			t.Fatalf("expected ROUTE_PREFIX_UNRESOLVED on wrapped-return /healthz, got: %#v", rel)
 		}
 	})
+
+	t.Run("top_level_var_closure_and_zero_value_servemux", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "app.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
+
+func health(c *gin.Context) {}
+func ready(w http.ResponseWriter, r *http.Request) {}
+
+var router = func() *gin.Engine {
+	r := gin.New()
+	r.GET("/health", health)
+	return r
+}()
+
+func registerZero() {
+	var mux http.ServeMux
+	mux.HandleFunc("/ready", ready)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "health", "/health"); !ok {
+			t.Fatalf("missing /health from top-level var closure (routes: %v)", routeRelationKeys(snapshot))
+		}
+		rel, ok := findHandlesRoute(snapshot, "ready", "/ready")
+		if !ok {
+			t.Fatalf("missing /ready from zero-value var mux http.ServeMux (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if !slices.Contains(rel.WarningCodes, "ROUTE_PREFIX_UNRESOLVED") {
+			t.Fatalf("expected ROUTE_PREFIX_UNRESOLVED on unserved zero-value mux /ready, got: %#v", rel)
+		}
+	})
+
+	t.Run("mount_prefix_param_shadows_package_const", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "consts.go", `package app
+
+const prefix = "/pkg"
+`)
+		writeFile(t, repo, "mount.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+
+func mountDynamic(prefix string) {
+	root := chi.NewRouter()
+	child := chi.NewRouter()
+	child.Get("/ping", ping)
+	root.Mount(prefix, child)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/pkg/ping") {
+			t.Fatalf("param shadowing const prefix leaked /pkg/ping (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
 }
