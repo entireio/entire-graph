@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -13,6 +14,135 @@ import (
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 )
+
+// Exercise the production sink without running the indexer. The repeated
+// directory-swap tests also supply the boundary to avoid Git on each attempt.
+func writeOutputFile(ctx context.Context, repoRoot, path string, data []byte, perm os.FileMode) error {
+	return writeOutputFileUnderAny(ctx, confinementRoots(ctx, repoRoot), path, data, perm)
+}
+
+func writeOutputFileUnder(confinement, path string, data []byte, perm os.FileMode) error {
+	return writeOutputFileUnderAny(context.Background(), []string{confinement}, path, data, perm)
+}
+
+func writeOutputFileUnderAny(ctx context.Context, roots []string, path string, data []byte, perm os.FileMode) error {
+	out, err := openOutputFileUnderAny(roots, path, perm)
+	if err != nil {
+		return err
+	}
+	defer out.discard()
+	if _, err := out.Write(data); err != nil {
+		return err
+	}
+	return out.publish(ctx, nil)
+}
+
+func TestOutputFilePreservesDestinationOnFailure(t *testing.T) {
+	for _, failure := range []string{"canceled", "closed", "replaced", "appeared"} {
+		t.Run(failure, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "saved")
+			want := "previous contents"
+			if failure != "appeared" {
+				write(t, dir, "saved", want)
+			}
+			out, err := openOutputFileUnderAny([]string{dir}, path, 0o644)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			func() {
+				defer out.discard()
+				if _, err := out.Write([]byte("new contents")); err != nil {
+					t.Fatal(err)
+				}
+				switch failure {
+				case "canceled":
+					cancel()
+				case "closed":
+					if err := out.file.Close(); err != nil {
+						t.Fatal(err)
+					}
+				case "appeared", "replaced":
+					want = "newer contents"
+					write(t, dir, "other", want)
+					if err := os.Rename(filepath.Join(dir, "other"), path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := out.publish(ctx, nil); err == nil {
+					t.Fatal("published despite a failed write or a changed destination")
+				}
+			}()
+			assertVictimIntact(t, path, want)
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+				t.Fatalf("staging file left behind: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestIndexForceDoesNotFollowRepositoryLinkToCreateParents(t *testing.T) {
+	requireSymlinkSupport(t)
+	repo := outputPathRepo(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(repo, "reports")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(repo, "reports", "nested", "report.md")
+	err := Run(t.Context(), Options{Stdout: &bytes.Buffer{}}, []string{
+		"index", "--repo", repo, "--cache-dir", t.TempDir(), "--force", "--report", path,
+	})
+	if err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Fatalf("expected refusal of repository link with --force, got %v", err)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("created directories through a repository link: %v, %v", entries, err)
+	}
+}
+
+func TestOutputFileDoesNotCreateDirectoryCanceledByDotDotInLink(t *testing.T) {
+	requireSymlinkSupport(t)
+	dir := t.TempDir()
+	write(t, dir, "keep", "unchanged")
+	missing := filepath.Join(dir, "missing")
+	link := filepath.Join(dir, "out")
+	if err := os.Symlink(dotDotPath(missing, "keep"), link); err != nil {
+		t.Fatal(err)
+	}
+	// The caller's spelling has no "..". Only expanding the link reveals
+	// that creating "missing" would make it point at an unrelated file.
+	err := writeOutputFileUnder(t.TempDir(), link, []byte("new"), 0o644)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("expected missing directory error, got %v", err)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Errorf("created a directory the route steps back out of: %v", err)
+	}
+	assertVictimIntact(t, filepath.Join(dir, "keep"), "unchanged")
+}
+
+func TestOutputFileComparesAcrossChunks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "records")
+	data := bytes.Repeat([]byte{0, 0xff}, 40000)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := markOutputTime(t, path)
+	if err := writeOutputFileUnder(dir, path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertOutputUnchanged(t, path, before)
+	data[len(data)-1] = 1
+	if err := writeOutputFileUnder(dir, path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := os.ReadFile(path); err != nil || !bytes.Equal(saved, data) {
+		t.Fatalf("failed to replace a stream differing only in the last chunk: %v", err)
+	}
+}
 
 // These cover the caller-named output file — `index --report` — in BOTH
 // directions, because the fix is a conditional rule and either half alone

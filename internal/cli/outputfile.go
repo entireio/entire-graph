@@ -1,0 +1,193 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+)
+
+// outputFile holds the checked parent across the entire write. No operation
+// after the directory walk reopens the caller's path by name.
+type outputFile struct {
+	dir      *os.Root
+	name     string
+	previous os.FileInfo
+	perm     os.FileMode
+	temp     string
+	file     *os.File
+}
+
+func newOutputFile(parent *os.Root, name, given string, perm os.FileMode) (*outputFile, error) {
+	previous, err := parent.Lstat(name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if previous != nil {
+		if previous.Mode()&os.ModeSymlink != 0 {
+			return nil, symlinkedComponentError(name, given)
+		}
+		if !previous.Mode().IsRegular() {
+			return nil, fmt.Errorf("refusing to replace %s: not a regular file", given)
+		}
+		// In particular, never widen a private destination to the default 0644.
+		perm = previous.Mode().Perm()
+	}
+	dir, err := parent.OpenRoot(".")
+	if err != nil {
+		return nil, err
+	}
+	return &outputFile{dir: dir, name: name, previous: previous, perm: perm}, nil
+}
+
+// Stage on the first record so a worktree scan cannot inventory its own
+// temporary file. An empty successful stream still publishes an empty file.
+func (o *outputFile) start() error {
+	if o.file != nil {
+		return nil
+	}
+	name := ".entire-graph-" + rand.Text() + ".tmp"
+	file, err := o.dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, o.perm)
+	if err != nil {
+		return err
+	}
+	o.temp, o.file = name, file
+	return nil
+}
+
+func (o *outputFile) Write(p []byte) (int, error) {
+	if err := o.start(); err != nil {
+		return 0, err
+	}
+	return o.file.Write(p)
+}
+
+// Always deferred, including when the producer fails partway through a stream.
+func (o *outputFile) discard() {
+	if o.file != nil {
+		o.file.Close()
+	}
+	if o.temp != "" {
+		o.dir.Remove(o.temp)
+	}
+	o.dir.Close()
+}
+
+// publish is called only after a successful producer. Check both directory
+// entries again before renaming to catch changes made during streaming.
+func (o *outputFile) publish(ctx context.Context, check func(io.Reader) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := o.start(); err != nil {
+		return err
+	}
+	staged, err := o.file.Stat()
+	if err != nil {
+		return err
+	}
+	same := false
+	if o.previous != nil {
+		// Do not open a replacement (which might no longer be a regular
+		// file) just to find out that the destination changed.
+		if err := o.checkDestination(); err != nil {
+			return err
+		}
+		same, err = o.compare(ctx, staged.Size(), check)
+		if err != nil {
+			return err
+		}
+	}
+	err = o.file.Close()
+	o.file = nil
+	if err != nil {
+		return err
+	}
+	if err := o.checkDestination(); err != nil {
+		return err
+	}
+	if same {
+		return nil
+	}
+	named, err := o.dir.Lstat(o.temp)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(staged, named) {
+		o.temp = "" // The entry now at this name is not ours to discard.
+		return fmt.Errorf("temporary file for %q changed during output", o.name)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := o.dir.Rename(o.temp, o.name); err != nil {
+		return err
+	}
+	o.temp = ""
+	return nil
+}
+
+func (o *outputFile) checkDestination() error {
+	current, err := o.dir.Lstat(o.name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if !o.unchanged(current) {
+		return fmt.Errorf("destination %q changed during output", o.name)
+	}
+	return nil
+}
+
+func (o *outputFile) unchanged(info os.FileInfo) bool {
+	if info == nil || o.previous == nil {
+		return info == nil && o.previous == nil
+	}
+	return os.SameFile(o.previous, info) && o.previous.Size() == info.Size() &&
+		o.previous.ModTime().Equal(info.ModTime()) && o.previous.Mode() == info.Mode()
+}
+
+// Compare without loading a snapshot into memory or trusting size alone.
+func (o *outputFile) compare(ctx context.Context, size int64, check func(io.Reader) error) (bool, error) {
+	old, err := o.dir.Open(o.name)
+	if err != nil {
+		return false, err
+	}
+	defer old.Close()
+	info, err := old.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !o.unchanged(info) {
+		return false, fmt.Errorf("destination %q changed during output", o.name)
+	}
+	if check != nil {
+		if err := check(io.NewSectionReader(old, 0, info.Size())); err != nil {
+			return false, err
+		}
+	}
+	if size != info.Size() {
+		return false, nil
+	}
+	var a, b [32 * 1024]byte
+	for off := int64(0); off < size; {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		n := min(int64(len(a)), size-off)
+		if _, err := old.ReadAt(a[:n], off); err != nil {
+			return false, err
+		}
+		if _, err := o.file.ReadAt(b[:n], off); err != nil {
+			return false, err
+		}
+		if !bytes.Equal(a[:n], b[:n]) {
+			return false, nil
+		}
+		off += n
+	}
+	return true, nil
+}

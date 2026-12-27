@@ -281,8 +281,18 @@ is printed after the text or agent answer and never counts toward coverage;
 the quoted lines are then not the file's own bytes, so read the file before
 using one as an edit anchor.
 
-`index --report <path>` additionally writes a Markdown summary of the built
-graph for human review.
+`index --report <path>` writes a Markdown summary of the built graph for
+human review. A filename such as `[read](dest).go` appears as literal text.
+The command recognizes a previous report by its generated header and can
+refresh it at the same path. To replace a different file, pass `--force`
+after checking the path. This also rebuilds the index.
+
+Both `--report` and the record streams' `--output` create missing parent
+directories and leave an identical file and its modification time untouched.
+They write to a temporary file in the destination directory and rename it
+into place only after the write succeeds. A failed write leaves the previous
+file intact. [The checkout's symlink rules](trust-and-security.md) apply
+even with `--force`.
 
 A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
 a snapshot that carries one is never stored, whether built by `index`, a

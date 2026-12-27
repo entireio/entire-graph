@@ -2,10 +2,14 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 // TestSnapshotOutputWritesTheRecordsItself closes the saved-snapshot flow the
@@ -141,14 +145,15 @@ func TestSnapshotOutputRefusalsLeaveNoFile(t *testing.T) {
 	})
 
 	t.Run("a path that cannot be created is named", func(t *testing.T) {
-		missing := filepath.Join(t.TempDir(), "no-such-directory", "graph.compact.ndjson")
-		err := run("snapshot", "--format", "compact-ndjson", "--repo", repo, "--output", missing)
-		if err == nil {
-			t.Fatal("writing into a directory that does not exist must fail")
+		blocked := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(blocked, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		if !strings.Contains(err.Error(), "--output") {
+		err := run("snapshot", "--format", "compact-ndjson", "--repo", repo, "--output", filepath.Join(blocked, "graph.compact.ndjson"))
+		if err == nil || !strings.Contains(err.Error(), "--output") {
 			t.Fatalf("the failure must name the flag that caused it: %v", err)
 		}
+		assertVictimIntact(t, blocked, "keep")
 	})
 
 	t.Run("the flag requires a value", func(t *testing.T) {
@@ -156,6 +161,109 @@ func TestSnapshotOutputRefusalsLeaveNoFile(t *testing.T) {
 			t.Fatalf("a trailing --output must be refused: %v", err)
 		}
 	})
+}
+
+func TestSnapshotOutputPublication(t *testing.T) {
+	repo := truncatedSnapshotRepo(t)
+	cache := t.TempDir()
+	path := filepath.Join(t.TempDir(), "new", "nested", "snapshot.ndjson")
+	run := func(extra ...string) error {
+		args := []string{"snapshot", "--repo", repo, "--format", "ndjson", "--cache-dir", cache, "--output", path}
+		return Run(t.Context(), Options{Version: "test", Stdout: &bytes.Buffer{}}, append(args, extra...))
+	}
+	if err := run(); err != nil {
+		t.Fatalf("create missing output parents: %v", err)
+	}
+	before := markOutputTime(t, path)
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	assertOutputUnchanged(t, path, before)
+	if err := run("--profile", "invalid"); err == nil {
+		t.Fatal("invalid profile unexpectedly succeeded")
+	}
+	assertOutputUnchanged(t, path, before)
+
+	contents, err := os.ReadFile(path)
+	if err != nil || len(contents) == 0 {
+		t.Fatalf("missing initial records: %v", err)
+	}
+	previous := filepath.Join(filepath.Dir(path), "previous")
+	if err := os.Link(path, previous); err != nil {
+		t.Fatal(err)
+	}
+	// Same length, different last byte. A size-only check would miss it.
+	changed := bytes.Clone(contents)
+	changed[len(changed)-1] ^= 1
+	if err := os.WriteFile(path, changed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	assertVictimIntact(t, previous, string(changed))
+	assertVictimIntact(t, path, string(contents))
+}
+
+func TestSnapshotOutputDiscardsPartialStream(t *testing.T) {
+	repo := truncatedSnapshotRepo(t)
+	dir := t.TempDir()
+	saved := filepath.Join(dir, "snapshot.ndjson")
+	failure := errors.New("stop after the first record")
+	for _, exists := range []bool{false, true} {
+		const previous = "earlier snapshot\n"
+		if exists {
+			if err := os.WriteFile(saved, []byte(previous), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := Run(t.Context(), Options{
+			Stdout: &bytes.Buffer{},
+			streamSnapshot: func(_ context.Context, _, _ string, _ sem.ProviderSnapshotOptions, emit func(any) error) error {
+				if err := emit(sem.SnapshotHeader{}); err != nil {
+					return err
+				}
+				if exists {
+					assertVictimIntact(t, saved, previous)
+				} else if _, err := os.Stat(saved); !os.IsNotExist(err) {
+					t.Fatalf("partial output became visible: %v", err)
+				}
+				return failure
+			},
+		}, []string{"snapshot", "--repo", repo, "--format", "ndjson", "--output", saved, "--no-cache"})
+		if !errors.Is(err, failure) {
+			t.Fatalf("stream error lost: %v", err)
+		}
+		want := 0
+		if exists {
+			assertVictimIntact(t, saved, previous)
+			want = 1
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != want {
+			t.Fatalf("failed stream left files: %v, %v", entries, err)
+		}
+	}
+}
+
+func TestSnapshotWorktreeDoesNotIncludeStagedOutput(t *testing.T) {
+	repo := truncatedSnapshotRepo(t)
+	path := filepath.Join(repo, "results", "graph.ndjson")
+	run := func(extra ...string) []byte {
+		t.Helper()
+		var stdout bytes.Buffer
+		args := []string{"snapshot", "--worktree", "--repo", repo, "--format", "ndjson", "--no-cache"}
+		if err := Run(t.Context(), Options{Version: "test", Stdout: &stdout}, append(args, extra...)); err != nil {
+			t.Fatal(err)
+		}
+		return stdout.Bytes()
+	}
+	want := run()
+	if len(want) == 0 || len(run("--output", path)) != 0 {
+		t.Fatal("expected records on stdout only for the reference stream")
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("worktree changed while saving the stream: %v\n%s\nwant:\n%s", err, got, want)
+	}
 }
 
 // TestEdgesOutputWritesTheMatchedRelationsToAFile covers the fourth writer.

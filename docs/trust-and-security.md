@@ -322,9 +322,10 @@ these rules existed misses instead of re-emitting the paths it named.
   implicates was chosen by the repository, not by you, so a committed symlink
   on that path -- at any depth -- is refused rather than followed, and the
   write goes through `os.Root`, which cannot be made to leave the repository
-  root. A destination outside every such checkout is yours; it is written as
-  before, symlinked parent directories included, which is what `/tmp` is on
-  macOS.
+  root. The writer creates missing directories and stages the replacement
+  in the checked parent directory. Outside every such checkout it follows
+  caller-owned links, including symlinked parent directories such as `/tmp`
+  on macOS. The [report overwrite rule](operations.md) still applies there.
 
 No other command family writes into the repository unless a caller-provided
 command does so.

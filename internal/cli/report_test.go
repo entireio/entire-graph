@@ -5,9 +5,157 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
+
+func TestIndexReportEscapesRepositoryText(t *testing.T) {
+	// Use the renderer directly so paths with characters forbidden by the
+	// host filesystem are still checked on every platform.
+	header := sem.SnapshotHeader{
+		RepoKey: "local/a`b\n# title", ProviderVersion: "<dev>",
+		Warnings: []sem.ProviderWarning{{Code: "a|b"}},
+	}
+	files := map[string]int{
+		"<em>&.go": 1, "[read](dest).go": 2, "__name__.go": 3,
+		"a\\|b.go": 4, "normal.go": 5, "![image](url).go": 6,
+		"https://example.invalid": 7, "www.example.invalid": 8,
+	}
+	report := renderGraphReport(header, sem.IndexSymbolCounts{Files: files})
+	for _, want := range []string{
+		"| &lt;em&gt;&amp;.go | 1 |", `| \[read\]\(dest\).go | 2 |`,
+		`| \_\_name\_\_.go | 3 |`, `| a\\\|b.go | 4 |`, "| normal.go | 5 |",
+		`| \!\[image\]\(url\).go | 6 |`, `| a\|b | 1 |`, "&lt;dev&gt;", "- Repository: ``local/a`b",
+		"| https&#58;//example.invalid | 7 |", "| www&#46;example.invalid | 8 |",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("missing literal %q in report:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "\n# title") {
+		t.Error("repository name started another heading")
+	}
+}
+
+func TestIndexReportPublication(t *testing.T) {
+	repo := outputPathRepo(t)
+	report := filepath.Join(repo, "new", "nested", "report.md")
+	cache := t.TempDir()
+	render := func(extra ...string) error {
+		t.Helper()
+		args := []string{"index", "--repo", repo, "--cache-dir", cache, "--report", report, "--format", "json"}
+		return Run(t.Context(), Options{Version: "test", Stdout: &bytes.Buffer{}}, append(args, extra...))
+	}
+	if err := render(); err != nil {
+		t.Fatalf("create missing parents: %v", err)
+	}
+	before := markOutputTime(t, report)
+	if err := render(); err != nil {
+		t.Fatal(err)
+	}
+	assertOutputUnchanged(t, report, before)
+
+	// The original generated file stays readable under its other name.
+	// A truncate-and-rewrite would change both names.
+	original := filepath.Join(t.TempDir(), "original.md")
+	if err := os.Link(report, original); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "next.go", "package auth\nfunc Next() {}\n")
+	git(t, repo, "add", "next.go")
+	git(t, repo, "commit", "-m", "next")
+	if err := render(); err != nil {
+		t.Fatalf("refresh a previous report without --force: %v", err)
+	}
+	old, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := os.ReadFile(report)
+	if err != nil || bytes.Contains(old, []byte("next.go")) || !bytes.Contains(fresh, []byte("next.go")) {
+		t.Fatalf("report was not replaced intact: %v\nold:\n%s\nnew:\n%s", err, old, fresh)
+	}
+	assertOutputUnchanged(t, original, before)
+}
+
+func TestIndexReportProtectsOtherFiles(t *testing.T) {
+	repo := outputPathRepo(t)
+	cache := t.TempDir()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "notes.md")
+	args := []string{"index", "--repo", repo, "--cache-dir", cache, "--report", path, "--format", "json"}
+	run := func(extra ...string) error {
+		return Run(t.Context(), Options{Version: "test", Stdout: &bytes.Buffer{}}, append(args, extra...))
+	}
+	for _, contents := range []string{"", "private notes\n", "# Graph report\n\n- Repository: `local/repo`\nHandwritten notes\n"} {
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := markOutputTime(t, path)
+		if err := run(); err == nil || !strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), path) {
+			t.Fatalf("expected a refusal naming the file and --force, got %v", err)
+		}
+		assertVictimIntact(t, path, contents)
+		assertOutputUnchanged(t, path, before)
+	}
+	if err := run("--force"); err != nil {
+		t.Fatalf("explicit overwrite: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || !bytes.HasPrefix(data, []byte("# Graph report\n")) {
+		t.Fatalf("forced report: %q, %v", data, err)
+	}
+	if info, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("forced replacement changed private permissions: %v, %v", info, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected report directory contents: %v, %v", entries, err)
+	}
+}
+
+func TestIndexReportRefreshesEarlierFormat(t *testing.T) {
+	const earlier = "# Graph report\n\n- Repository: `local/repo`\n" +
+		"- Commit: `067498574a277b2a86bc586b899c0f6f44969b15`\n" +
+		"- Tree: `e99b58f350ea274b6d354ee54145afc91a4323bd`\n" +
+		"- Provider: `entire-graph` dev, schema `1.6`, profile `full`\n" +
+		"- Completeness: **ok** (1 of 1 files parsed, 0 partial failures)\n" +
+		"- Graph: **1 symbols**, **1 relations**\n\n## Languages\n\n" +
+		"| Language | Tier | Files | Symbols |\n| --- | --- | --- | --- |\n| Go | semantic | 1 | 1 |\n\n" +
+		"## Top files by symbol count\n\n| File | Count |\n| --- | --- |\n| <em>.go | 1 |\n"
+	dir := t.TempDir()
+	write(t, dir, "previous.md", earlier)
+	path := filepath.Join(dir, "previous.md")
+	if err := runIndexReport(t, outputPathRepo(t), path); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || !bytes.HasPrefix(data, []byte("# Graph report\n")) || bytes.Contains(data, []byte("<em>.go")) {
+		t.Fatalf("earlier report was not refreshed: %s, %v", data, err)
+	}
+}
+
+func markOutputTime(t *testing.T, path string) os.FileInfo {
+	t.Helper()
+	stamp := time.Unix(1600000000, 0)
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info
+}
+
+func assertOutputUnchanged(t *testing.T, path string, before os.FileInfo) {
+	t.Helper()
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatalf("%s was rewritten: before %v, after %v, err %v", path, before, after, err)
+	}
+}
 
 // TestIndexReportIsDeterministicAndSummarizesTheSnapshot covers the one property a
 // generated report has to have to be worth anything: the same tree renders the

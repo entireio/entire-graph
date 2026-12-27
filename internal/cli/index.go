@@ -23,8 +23,8 @@ type indexFlags struct {
 	// Report is the optional path for the Markdown report. Only this
 	// mode collects symbol-kind and file counts during indexing.
 	Report string
-	// Force rebuilds the committed-tree snapshot from scratch and overwrites the
-	// cache entry even when a valid one already exists for this tree.
+	// Force rebuilds the committed-tree snapshot and permits --report to
+	// replace a regular file that is not a previous graph report.
 	Force bool
 	// Strict turns any structural failure into exit status ExitIncomplete,
 	// after the partial graph has been cached and reported as usual.
@@ -211,12 +211,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		return strictIndexOutcome(command, flags.Strict, response)
 	}
 	if flags.Report != "" {
-		// writeOutputFile, not os.WriteFile: --report names a path anywhere on the
-		// machine, but the in-repo spelling this verb prints puts the destination
-		// under the control of the scanned repository, which may have committed a
-		// symlink there. ctx is passed because the boundary is the checkout's git
-		// top level, which --repo does not have to name. See outputpath.go.
-		if err := writeOutputFile(ctx, repo, flags.Report, []byte(renderGraphReport(header, counts)), 0o644); err != nil {
+		if err := writeReportFile(ctx, repo, flags.Report, renderGraphReport(header, counts), flags.Force); err != nil {
 			return fmt.Errorf("write graph report %q: %w", flags.Report, err)
 		}
 	}

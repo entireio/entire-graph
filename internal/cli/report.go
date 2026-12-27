@@ -1,13 +1,54 @@
 package cli
 
 import (
+	"bufio"
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
+
+func writeReportFile(ctx context.Context, repo, path, report string, force bool) error {
+	out, err := openOutputFile(ctx, repo, path, 0o644)
+	if err != nil {
+		return err
+	}
+	defer out.discard()
+	if _, err := io.WriteString(out, report); err != nil {
+		return err
+	}
+	var check func(io.Reader) error
+	if !force {
+		check = requireGraphReport
+	}
+	return out.publish(ctx, check)
+}
+
+// Recognize the generated preamble, including reports from before Markdown
+// escaping. A heading alone is common in handwritten notes. Scan only these
+// lines, even when the caller accidentally points --report at a large file.
+func requireGraphReport(previous io.Reader) error {
+	lines := bufio.NewScanner(previous)
+	for _, prefix := range []string{
+		"# Graph report", "", "- Repository: `", "- Commit: `", "- Tree: `",
+		"- Provider: `" + sem.ProviderName + "` ", "- Completeness: **", "- Graph: **",
+		"", "## Languages", "", "| Language | Tier | Files | Symbols |", "| --- | --- | --- | --- |",
+	} {
+		if lines.Scan() {
+			line := lines.Text()
+			if line == prefix || strings.HasPrefix(prefix, "- ") && strings.HasPrefix(line, prefix) {
+				continue
+			}
+		}
+		return errors.Join(errors.New("file is not a generated graph report. Use --force to replace it"), lines.Err())
+	}
+	return nil
+}
 
 // renderGraphReport renders a snapshot as GRAPH_REPORT.md: the thirty-second
 // answer to "what did this tool find in my repository?", for a human deciding
@@ -18,12 +59,13 @@ func renderGraphReport(header sem.SnapshotHeader, counts sem.IndexSymbolCounts) 
 	stats := header.Stats
 	var out strings.Builder
 	out.WriteString("# Graph report\n\n")
-	fmt.Fprintf(&out, "- Repository: `%s`\n- Commit: `%s`\n- Tree: `%s`\n",
-		header.RepoKey, header.Commit, header.Tree)
-	fmt.Fprintf(&out, "- Provider: `%s` %s, schema `%s`, profile `%s`\n",
-		header.Provider, header.ProviderVersion, header.SchemaVersion, header.Profile)
+	code := func(value string) string { return codeSpan(termsafe.Line(value)) }
+	fmt.Fprintf(&out, "- Repository: %s\n- Commit: %s\n- Tree: %s\n",
+		code(header.RepoKey), code(header.Commit), code(header.Tree))
+	fmt.Fprintf(&out, "- Provider: %s %s, schema %s, profile %s\n",
+		code(header.Provider), markdownTableCell(header.ProviderVersion), code(header.SchemaVersion), code(header.Profile))
 	fmt.Fprintf(&out, "- Completeness: **%s** (%d of %d files parsed, %d partial failures)\n",
-		stats.CompletenessLevel, stats.ParsedFiles, stats.Files, stats.PartialFailures)
+		markdownTableCell(stats.CompletenessLevel), stats.ParsedFiles, stats.Files, stats.PartialFailures)
 	fmt.Fprintf(&out, "- Graph: **%d symbols**, **%d relations**\n", stats.Symbols, stats.Relations)
 
 	// Languages carry their fidelity tier, because counting an inventory-only
@@ -46,7 +88,7 @@ func renderGraphReport(header sem.SnapshotHeader, counts sem.IndexSymbolCounts) 
 			tier = "unknown"
 		}
 		completeness := header.Completeness.Languages[name]
-		fmt.Fprintf(&out, "| %s | %s | %d | %d |\n", name, tier, completeness.Files, completeness.Symbols)
+		fmt.Fprintf(&out, "| %s | %s | %d | %d |\n", markdownTableCell(name), markdownTableCell(tier), completeness.Files, completeness.Symbols)
 	}
 
 	writeCountTable(&out, "Symbol kinds", "Kind", counts.Kinds, 0)
@@ -61,20 +103,18 @@ func renderGraphReport(header sem.SnapshotHeader, counts sem.IndexSymbolCounts) 
 	return out.String()
 }
 
-// markdownTableCell renders one repository-controlled value as a single Markdown table cell.
-//
-// One key here is a Git pathname — the file column of "Top files by symbol count" — and a Git
-// pathname may hold any byte but NUL and '/'. termsafe.Line takes the control bytes: a newline in a
-// filename would otherwise end the table row and make the REPOSITORY the author of a whole line of a
-// file the caller asked this tool to write. But the cell separator is not a control byte. A file
-// named `a|b.go` is valid on every filesystem Git supports, and printed raw it splits one row into
-// three columns and corrupts the table from that row down — the caller's generated report, committed
-// and reviewed, restructured by a filename. GFM's own escape for that is a backslash, so the
-// backslash goes first (otherwise this would escape the escapes it just wrote) and the pipe second.
+// Escape in one pass so a filename cannot supply Markdown syntax or
+// re-escape a replacement. Entities also break up bare URLs and email
+// addresses that a renderer could otherwise turn into links.
+var reportEscapes = strings.NewReplacer(
+	"&", "&amp;", "<", "&lt;", ">", "&gt;",
+	`\`, `\\`, "|", `\|`, "`", "\\`", "*", `\*`, "_", `\_`, "~", `\~`,
+	"[", `\[`, "]", `\]`, "(", `\(`, ")", `\)`, "!", `\!`,
+	":", "&#58;", "@", "&#64;", "www.", "www&#46;",
+)
+
 func markdownTableCell(value string) string {
-	cell := termsafe.Line(value)
-	cell = strings.ReplaceAll(cell, `\`, `\\`)
-	return strings.ReplaceAll(cell, "|", `\|`)
+	return reportEscapes.Replace(termsafe.Line(value))
 }
 
 // countBy tallies one field read from each of n records.

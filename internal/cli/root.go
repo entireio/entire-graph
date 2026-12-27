@@ -636,7 +636,7 @@ func runCapabilities(opts Options, args []string) error {
 	return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(sem.Capabilities())
 }
 
-func runProviderRecords(ctx context.Context, opts Options, args []string, mode string) (err error) {
+func runProviderRecords(ctx context.Context, opts Options, args []string, mode string) error {
 	flags, rest, err := parseProviderFlags(args)
 	if err != nil {
 		return err
@@ -673,37 +673,30 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	if err != nil {
 		return err
 	}
-	// --output is opened after every flag combination has been judged, so a
-	// rejected invocation never truncates a file, and after the repository is
-	// known, because the destination is judged against it. `--output
-	// graph.compact.ndjson` is the in-repo spelling the documentation shows,
-	// and a path inside the scanned checkout was chosen by the repository
-	// rather than by the caller, so a committed symlink there is refused
-	// instead of followed. That is `index --report`'s rule and literally its
-	// code (openOutputFile, internal/cli/outputpath.go); a second caller-named
-	// destination with its own answer would be the one that gets it wrong.
-	//
-	// The destination replaces stdout for the record stream alone: progress,
-	// warnings and the SCIP omission note are stderr's, as they are without
-	// the flag, and the bytes written here are the same ones stdout would have
-	// received -- terminal safety wrap included -- so a file saved either way
-	// is identical.
-	recordsOut := opts.Stdout
-	if flags.Output != "" {
-		file, openErr := openOutputFile(ctx, repo, flags.Output, 0o644)
-		if openErr != nil {
-			return fmt.Errorf("open --output file: %w", openErr)
-		}
-		recordsOut = file
-		defer func() {
-			// A close error on a regular file is where a lost final write
-			// surfaces, so it fails the command. It never masks the real
-			// error on a path that already has one.
-			if closeErr := file.Close(); closeErr != nil && err == nil {
-				err = fmt.Errorf("close --output file: %w", closeErr)
-			}
-		}()
+	// Only the records follow --output. Warnings, progress and the SCIP
+	// omission note stay on stderr. The stream may fail after emitting records,
+	// so publish the staged file only when the entire producer returns success.
+	if flags.Output == "" {
+		return writeProviderRecords(ctx, opts, repo, mode, flags, opts.Stdout)
 	}
+	file, err := openOutputFile(ctx, repo, flags.Output, 0o644)
+	if err != nil {
+		return fmt.Errorf("open --output file %q: %w", flags.Output, err)
+	}
+	defer file.discard()
+	if err := writeProviderRecords(ctx, opts, repo, mode, flags, file); err != nil {
+		return err
+	}
+	if err := file.publish(ctx, nil); err != nil {
+		return fmt.Errorf("write --output file %q: %w", flags.Output, err)
+	}
+	return nil
+}
+
+func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, flags providerFlags, recordsOut io.Writer) error {
+	filterActive := flags.relationFilterActive()
+	compact := flags.Format == "compact-ndjson"
+	scip := flags.Format == "scip"
 	profile, err := parseProfile(flags.Profile)
 	if err != nil {
 		return err
