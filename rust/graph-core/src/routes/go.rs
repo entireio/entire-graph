@@ -2106,41 +2106,108 @@ impl<'a> Resolver<'a> {
         ok
     }
 
-    /// Port of the Go resolver's `paramValueUse`: a top-level function with a
-    /// router parameter whose name appears other than as the callee of a call
-    /// or its own declaration (aliased, passed, stored, returned) may be
-    /// called with any router, so its parameter routes are opaque.
+    /// Port of the Go resolver's `paramValueUse`, decision for decision.
+    /// Candidates are the functions and methods with a body and a router
+    /// parameter (Go's `rootParamFuncs`; methods also form `rootParamMethods`).
+    /// Every identifier spelled like a candidate is a value use, except:
+    /// - the callee of a call: `f(...)`, or the selected name of `x.f(...)`;
+    /// - the name of a function or method declaration;
+    /// - a name in a parameter, result or struct field list, and an interface
+    ///   method name (Go's `ast.Field` names, in `notValues`);
+    /// - a composite-literal key (`T{f: 1}`, in `notValues`);
+    /// - the selected name of a selector (`x.f`) unless `f` is a candidate
+    ///   method: then `s.f` is a method value and counts.
+    /// A parenthesised callee `(f)(x)` and every other position count, as in
+    /// Go, where only an identifier or selector callee is recorded as called.
     fn collect_param_value_use(&mut self, root: Node) -> bool {
-        let funcs: HashSet<&'a str> = self
+        let funcs: HashSet<&'a str> = self.param_origins.keys().map(|k| k.1).collect();
+        let methods: HashSet<&'a str> = self
             .param_origins
             .keys()
-            .filter(|k| k.0.is_empty())
+            .filter(|k| !k.0.is_empty())
             .map(|k| k.1)
             .collect();
         if funcs.is_empty() {
             return true;
         }
-        let mut stack = vec![(root, false)];
-        while let Some((n, skip)) = stack.pop() {
+        let same = |a: Node, b: Node| a.start() == b.start() && a.end() == b.end();
+        // (node, excluded, is a selector's selected name)
+        let mut stack = vec![(root, false, false)];
+        while let Some((n, excluded, selected)) = stack.pop() {
             if !charge(&mut self.budget, 1) {
                 return false;
             }
-            if n.ty() == b"identifier" {
+            if matches!(n.ty(), b"identifier" | b"field_identifier") {
                 let name = self.text(n);
-                if !skip && funcs.contains(name) {
+                if !excluded
+                    && funcs.contains(name)
+                    && (n.ty() == b"identifier" || (selected && methods.contains(name)))
+                {
                     self.param_value_use.insert(name);
                 }
                 continue;
             }
-            let callee = match n.ty() {
-                b"call_expression" => n.field(b"function"),
-                b"function_declaration" => n.field(b"name"),
-                _ => None,
-            };
+            // Children that are never value uses.
+            let mut skip: Vec<Node> = Vec::new();
+            let mut sel: Option<Node> = None;
+            // A selector callee: its selected name is the called one.
+            let mut callee_selector: Option<Node> = None;
+            match n.ty() {
+                b"call_expression" => {
+                    if let Some(f) = n.field(b"function") {
+                        match f.ty() {
+                            b"identifier" => skip.push(f),
+                            b"selector_expression" => callee_selector = Some(f),
+                            _ => {}
+                        }
+                    }
+                }
+                b"selector_expression" => {
+                    sel = n.field(b"field");
+                    if excluded {
+                        skip.extend(sel);
+                    }
+                }
+                b"function_declaration"
+                | b"method_declaration"
+                | b"method_spec"
+                | b"method_elem" => skip.extend(n.field(b"name")),
+                b"parameter_declaration" | b"variadic_parameter_declaration" => {
+                    let ty_start = n.field(b"type").map_or(n.end(), |t| t.start());
+                    skip.extend(n.children().into_iter().filter(|c| c.start() < ty_start));
+                }
+                b"field_declaration" => {
+                    let ty_start = n.field(b"type").map_or(n.end(), |t| t.start());
+                    skip.extend(n.children().into_iter().filter(|c| c.start() < ty_start));
+                }
+                b"keyed_element" => {
+                    if let Some(key) = n.children().into_iter().find(|c| c.ty() != b"comment") {
+                        let inner = key.children().into_iter().find(|c| c.ty() != b"comment");
+                        skip.push(key);
+                        skip.extend(inner);
+                    }
+                }
+                _ => {}
+            }
             for c in n.children() {
-                let is_callee =
-                    callee.is_some_and(|f| f.start() == c.start() && f.end() == c.end());
-                stack.push((c, is_callee));
+                if callee_selector.is_some_and(|f| same(f, c)) {
+                    stack.push((c, true, false));
+                    continue;
+                }
+                let is_sel = sel.is_some_and(|f| same(f, c));
+                let skipped = skip.iter().any(|&k| same(k, c));
+                // A keyed element's key holds the identifier one level down.
+                if skipped && !matches!(c.ty(), b"identifier" | b"field_identifier") {
+                    stack.push((c, false, false));
+                    if let Some(inner) = c.children().into_iter().find(|x| x.ty() != b"comment") {
+                        if matches!(inner.ty(), b"identifier" | b"field_identifier") {
+                            stack.pop();
+                            stack.push((inner, true, false));
+                        }
+                    }
+                    continue;
+                }
+                stack.push((c, skipped, is_sel));
             }
         }
         true
@@ -2574,8 +2641,9 @@ impl<'a> Resolver<'a> {
 
     /// Makes a variable's value unknown in place, following the Go
     /// implementation's rules for writes the walk cannot see:
-    /// - an address taken of the variable itself (`&v`): unknown from here on,
-    ///   as the Go implementation's rewrite analysis of addressed names does;
+    /// - an address taken of the variable itself (`&v`): the variable escapes,
+    ///   as in the Go resolver's `escape`: every route through it, registered
+    ///   before or after, is dropped (`rewritten_decls`);
     /// - a field or element written (`v.f = x`, `v.f++`): not an invalidation,
     ///   as in the Go implementation, which only walks such a target;
     /// - a pointer-receiver method call, or `v` passed as a slice or map: no
@@ -2942,6 +3010,10 @@ impl<'a> Resolver<'a> {
                         if operand.ty() == b"identifier" {
                             self.mark_escaped(operand, false);
                             if let Some(bid) = self.lookup_id(self.text(operand)) {
+                                // As the Go resolver's `escape`: every use of
+                                // the variable, before or after, is unknown.
+                                let decl = self.bindings[bid].decl_start;
+                                self.rewritten_decls.insert(decl);
                                 self.invalidate(bid);
                             }
                         }

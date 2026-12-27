@@ -1974,56 +1974,6 @@ func main() {
 			want: []string{"/x -> xH"},
 		},
 		{
-			name: "path whose address is taken before registering gives no route",
-			content: `package p
-import "github.com/gin-gonic/gin"
-const initial = "/a"
-func xH() {}
-func set(q *string) { *q = "/b" }
-func main() {
-	r := gin.New()
-	p := initial
-	set(&p)
-	r.GET(p, xH)
-	r.Run()
-}
-`,
-		},
-		{
-			name: "path copied from a constant is not followed, address taken after registering",
-			content: `package p
-import "github.com/gin-gonic/gin"
-const initial = "/a"
-func xH() {}
-func set(q *string) { *q = "/b" }
-func main() {
-	r := gin.New()
-	p := initial
-	r.GET(p, xH)
-	set(&p)
-	r.Run()
-}
-`,
-		},
-		{
-			name: "path copied from a constant is not followed, reassigned after its address is taken",
-			content: `package p
-import "github.com/gin-gonic/gin"
-const initial = "/a"
-const other = "/c"
-func xH() {}
-func set(q *string) { *q = "/b" }
-func main() {
-	r := gin.New()
-	p := initial
-	set(&p)
-	p = other
-	r.GET(p, xH)
-	r.Run()
-}
-`,
-		},
-		{
 			name: "plain copy of a constant path is not followed",
 			content: `package p
 import "github.com/gin-gonic/gin"
@@ -2174,6 +2124,160 @@ func main() {
 }
 `,
 			want: []string{"/x -> xH"},
+		},
+		{
+			name: "router whose address is taken before registering gives no route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func wrap(r **chi.Mux) {}
+func main() {
+	r := chi.NewRouter()
+	wrap(&r)
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "router whose address is taken stays unknown after a visible reassignment",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func wrap(r **chi.Mux) {}
+func main() {
+	r := chi.NewRouter()
+	wrap(&r)
+	r = chi.NewRouter()
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "control router beside an addressed one keeps its route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func wrap(r **chi.Mux) {}
+func main() {
+	r := chi.NewRouter()
+	other := chi.NewRouter()
+	wrap(&other)
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "method used as a value hides its callers",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type S struct{}
+func (s *S) register(m *chi.Mux) { m.Get("/x", xH) }
+func use(f func(*chi.Mux)) {}
+func main() {
+	s := &S{}
+	use(s.register)
+}
+`,
+		},
+		{
+			name: "unrelated parameter named like the function keeps its route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *chi.Mux) { m.Get("/x", xH) }
+func other(register int) {}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "composite-literal key named like the function keeps its route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *chi.Mux) { m.Get("/x", xH) }
+type T struct{ register int }
+var t = T{register: 1}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "struct field named like the function keeps its route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *chi.Mux) { m.Get("/x", xH) }
+type T struct{ register int }
+func get(t T) int { return t.register }
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "function passed as an argument hides its callers",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *chi.Mux) { m.Get("/x", xH) }
+func use(f func(*chi.Mux)) {}
+func main() { use(register) }
+`,
+		},
+		{
+			name: "function stored in a map hides its callers",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *chi.Mux) { m.Get("/x", xH) }
+var table = map[string]func(*chi.Mux){"a": register}
+`,
+		},
+		{
+			name: "function only ever called keeps its route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *chi.Mux) { m.Get("/x", xH) }
+func main() {
+	r := chi.NewRouter()
+	register(r)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
 		},
 	}, nil)
 }

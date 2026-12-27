@@ -31,3 +31,8 @@ are supported, with same-file caller taint propagation (for example, passing
 
 Go identity revision rises from 4 to 5, so cached Go graphs are rebuilt once
 with the corrected routes.
+
+A variable copied from a constant (`p := initial`) is not followed as a
+route path, as in the Go fallback: such a route is no longer emitted. A
+function or method with a router parameter that is used as a value (aliased,
+passed or stored) leaves its parameter routes out.
