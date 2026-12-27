@@ -220,6 +220,46 @@ func TestSearchNameBonusCountsDistinctPresentWords(t *testing.T) {
 	}
 }
 
+func TestSearchPartialNameOutranksSignature(t *testing.T) {
+	// Equal sparse passages. Moving a word from the parameter list to the
+	// name should help, even in a description with several other words.
+	df := map[string]int{"orchard": 1, "frost": 1, "ribbon": 1, "ledger": 1}
+	for _, query := range []string{"orchard", "orchard frost", "orchard frost ribbon ledger"} {
+		candidates := []searchCandidate{
+			{result: SearchResult{SymbolID: "a", Kind: "function", SymbolName: "MeasureOrchard", Signature: "func MeasureOrchard(size int)"}},
+			{result: SearchResult{SymbolID: "b", Kind: "function", SymbolName: "MeasureSize", Signature: "func MeasureSize(orchard int)"}},
+		}
+		scoreSparseCandidates(candidates, buildSparseSearchQuery(query), df, 1, 1)
+		if named, parameter := candidates[0].score, candidates[1].score; named <= parameter {
+			t.Errorf("%q scored a name match %v, want more than a parameter match %v", query, named, parameter)
+		}
+	}
+}
+
+func TestSearchNameSubjectIncludesIdentifierParts(t *testing.T) {
+	// A qualifier does not become the subject just because the other
+	// words are written together as an identifier.
+	df := map[string]int{"orchard": 1, "frost": 1, "orchardfrost": 1, "ribbon": 1}
+	score := func(query string) float64 {
+		t.Helper()
+		q := buildSearchQuery(query).withCorpusPresence(df)
+		symbol := SymbolRecord{ID: "unit", Kind: "function", Name: "TieRibbon", StartLine: 1, EndLine: 1}
+		c, ok := makeSearchCandidate(q, "units.go", "Go", []string{"func TieRibbon() {}"}, 1, 1, symbol, 1)
+		if !ok {
+			t.Fatalf("missing candidate for %q", query)
+		}
+		c.termCounts = nil // compare the name and subject signals alone
+		candidates := []searchCandidate{c}
+		scoreSearchCandidates(candidates, q, df, 1)
+		return candidates[0].score
+	}
+	// Both names match one of two written words, so their proportional
+	// bonuses are identical. Only the shorter query is half about ribbon.
+	if compound, short := score("OrchardFrost ribbon"), score("orchard ribbon"); compound >= short {
+		t.Errorf("incidental qualifier scored %v, want less than a subject match %v", compound, short)
+	}
+}
+
 func TestSearchCoveringName(t *testing.T) {
 	// A real two-file commit exercises the same target through both the
 	// in-memory graph and the committed store, including a target with

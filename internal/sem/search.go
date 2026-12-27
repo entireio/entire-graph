@@ -4787,6 +4787,7 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 	averageLength /= float64(len(candidates))
 	queryWeight := 0.0
 	idf := make(map[string]float64, len(q.terms))
+	presentTerms := make([]string, 0, len(q.terms))
 	for _, term := range q.terms {
 		df := fileDF[term]
 		weight := math.Log(1+(float64(fileCount-df)+0.5)/(float64(df)+0.5)) * q.weights[term]
@@ -4800,6 +4801,7 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 			// contributes zero (BM25), never a penalty.
 			continue
 		}
+		presentTerms = append(presentTerms, term)
 		queryWeight += weight
 	}
 	for i := range candidates {
@@ -4829,11 +4831,12 @@ func scoreSearchCandidates(candidates []searchCandidate, q searchQuery, fileDF m
 		// when the query is ABOUT this declaration — its name covers most of
 		// the query's terms (definition-lookup intent) — the declaration is
 		// the target, not a bystander.
-		// Preserve the original subject test for exact names, including
-		// compound identifiers whose parts are not separate written words.
-		subject := nameQuery
-		if len(subject.terms) == 0 || searchResultHasSignal(candidate.result, "exact-symbol") {
-			subject = q
+		// Subject detection needs the searchable parts of an identifier.
+		// Only the proportional name bonus counts written words. Keep the
+		// original subject test for exact names.
+		subject := q
+		if len(presentTerms) > 0 && !searchResultHasSignal(candidate.result, "exact-symbol") {
+			subject.terms = presentTerms
 		}
 		coversQuery := searchNameCoversQuery(candidate.result, subject)
 		if searchKindClass(candidate.result.Kind) == searchKindData &&
@@ -7928,6 +7931,8 @@ func searchNameQuery(q searchQuery, df map[string]int) searchQuery {
 	return q
 }
 
+const searchSignatureWeight = 1.5
+
 func searchNameWordBonus(q searchQuery, symbol SymbolRecord, lower, term string) float64 {
 	if lower == term {
 		return 6 * q.weights[term]
@@ -7939,22 +7944,24 @@ func searchNameWordBonus(q searchQuery, symbol SymbolRecord, lower, term string)
 }
 
 // The initial scan can see a name before document frequencies are known.
-// Once they are final, retain the fraction of its word bonus it covers.
+// A name match earns at least the same credit as a signature match.
+// Scale only the extra credit for naming the word. Otherwise moving a
+// word from a parameter to the name can lower a long query's score.
 func partialSearchNameDiscount(r SearchResult, q searchQuery) float64 {
 	if len(q.terms) < 2 || !searchResultHasSignal(r, "symbol-name") || searchResultHasSignal(r, "exact-symbol") {
 		return 0
 	}
 	symbol := SymbolRecord{Name: r.SymbolName, QualifiedName: r.QualifiedName, Kind: r.Kind}
 	lower := strings.ToLower(symbol.Name)
-	var total float64
+	var premium float64
 	matches := 0
 	for _, term := range q.terms {
 		if bonus := searchNameWordBonus(q, symbol, lower, term); bonus > 0 {
-			total += bonus
+			premium += bonus - searchSignatureWeight*q.weights[term]
 			matches++
 		}
 	}
-	return total * float64(len(q.terms)-matches) / float64(len(q.terms))
+	return premium * float64(len(q.terms)-matches) / float64(len(q.terms))
 }
 
 func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
@@ -7982,7 +7989,7 @@ func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
 			score += bonus
 			signals = append(signals, "symbol-name")
 		} else if searchQueryTermMatches(q, symbol.Signature, signature, term) {
-			score += 1.5 * q.weights[term]
+			score += searchSignatureWeight * q.weights[term]
 			signals = append(signals, "signature")
 		}
 	}

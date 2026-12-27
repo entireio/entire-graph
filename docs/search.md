@@ -32,9 +32,12 @@ a surprising hit can be audited instead of trusted.
 
 For a descriptive query, each parsed function or method is one lexical
 document. Words can match in its name, attached comment and body even
-when only a short region fits in the result. A partial name match earns
-a bonus proportional to the share of distinct query words the name
-covers. Repeated and absent words do not dilute that share.
+when only a short region fits in the result. A match in a name earns
+the same credit as a match in the signature, plus a bonus proportional
+to the share of distinct query words the name covers. Repeated and
+absent words do not dilute that share. When deciding whether a query
+is about a declaration, search also considers the indexed parts of
+compound identifiers.
 
 A direct lookup by name keeps the usual scoring window and exact-name
 bonus. Extra comment lines, inflected spellings and covering test names
