@@ -667,9 +667,13 @@ no gross covered bytes.
 `pushd` and `popd` print the directory stack, so their batch output is
 unattributed.
 
-Complete attributable results include all their delivered chunks. For Codex,
-JSON reports `incomplete_calls` and `partial_returned_bytes` for commands
-awaiting completion. If a cumulative command snapshot does not extend an
+Complete attributable results include all their delivered chunks. When Codex
+splits output across `input_text` blocks in `exec` and `wait`, stats joins the
+text in delivery order without adding separators. A file path split across
+blocks can still match a later read.
+
+For Codex, JSON reports `incomplete_calls` and `partial_returned_bytes` for
+commands awaiting completion. If a cumulative command snapshot does not extend an
 earlier one, the call stays incomplete. `conflicting_snapshots` counts these
 calls, and only the known partial bytes count. `orphan_results` counts deliveries
 without a matching call. Their bytes are unattributed. A matching copy of
