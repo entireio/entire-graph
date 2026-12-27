@@ -10,6 +10,7 @@ pub(in crate::edges) struct Files<'a> {
     by_path: HashMap<&'a str, Unit<'a>>,
     namespaces: HashMap<&'a str, Vec<&'a Symbol>>,
     types: HashSet<&'a str>,
+    classes: HashMap<&'a str, &'a Symbol>,
     files: &'a [File],
     paths: Arc<structure::Index>,
 }
@@ -51,6 +52,9 @@ impl<'a> Files<'a> {
                     .push(symbol);
             } else if super::is_type(symbol) {
                 self.types.insert(&symbol.qualified_name);
+                if matches!(symbol.kind.as_str(), "class" | "struct" | "union") {
+                    self.classes.insert(&symbol.id, symbol);
+                }
             }
         }
         self.by_path.insert(
@@ -92,6 +96,44 @@ impl<'a> Files<'a> {
             unit.expansion
                 .get_or_init(|| Box::new(self.expand(unit.file, sites))),
         )
+    }
+
+    // A miss in the indexed methods is conclusive only if member lookup
+    // visited every declared base, including the bases of those classes.
+    fn complete_bases(
+        &self,
+        owner: &str,
+        supers: &HashMap<&str, Vec<&str>>,
+        expansion: &Expansion,
+    ) -> Option<()> {
+        let mut pending = vec![owner];
+        let mut seen = HashSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let class = self.classes.get(id)?;
+            let unit = self.get(&class.file_path)?;
+            let Some(clause) = namespaces::sites(unit)?.bases.get(&class.source_start_byte) else {
+                continue;
+            };
+            let bases = clause.as_ref()?;
+            let resolved = supers.get(id)?;
+            if bases.len() != resolved.len() {
+                return None;
+            }
+            let at = expansion.position(&unit.path, class.source_start_byte)?;
+            for (path, &base) in bases.iter().zip(resolved) {
+                let target = self.classes.get(base)?;
+                if target.name != *path && target.qualified_name != path.trim_start_matches('.')
+                    || expansion.position(&target.file_path, target.source_start_byte)? >= at
+                {
+                    return None;
+                }
+                pending.push(base);
+            }
+        }
+        Some(())
     }
 
     // Enter each resolved header once, then resume its parent at the end
@@ -450,6 +492,8 @@ pub(in crate::edges) fn argument_dependent_lookup<'a>(
     file: &File,
     from: &Symbol,
     call: &namespaces::Call,
+    owner: Option<&str>,
+    supers: &HashMap<&str, Vec<&str>>,
     symbols: impl Fn(&str) -> Option<&'a [&'a Symbol]>,
 ) -> Option<&'a Symbol> {
     if call.arguments.is_empty() {
@@ -511,7 +555,13 @@ pub(in crate::edges) fn argument_dependent_lookup<'a>(
             return None;
         }
     }
-    params.next().is_none().then_some(target)
+    if params.next().is_some() {
+        return None;
+    }
+    if let Some(owner) = owner {
+        files.complete_bases(owner, supers, expansion)?;
+    }
+    Some(target)
 }
 
 pub(in crate::edges) fn choose<'a>(

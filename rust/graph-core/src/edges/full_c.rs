@@ -346,6 +346,8 @@ impl<'a> Resolver<'a> {
                             file,
                             from,
                             call,
+                            self.index.class_owner(from),
+                            self.supers,
                             |key| self.index.by_name.get(key).map(Bucket::all),
                         ) {
                             send(

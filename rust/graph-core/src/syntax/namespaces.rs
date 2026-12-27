@@ -75,6 +75,9 @@ pub(crate) struct Sites {
     pub includes: Vec<Include>,
     pub named: bool,
     pub class_alias_lines: Vec<usize>,
+    // No entry for a class without bases. None for a forward declaration
+    // or a clause that cannot establish all non-dependent base names.
+    pub bases: HashMap<usize, Option<Vec<String>>>,
     calls: Vec<Call>,
     pub variables: HashMap<String, Vec<Variable>>,
     pub signatures: HashMap<usize, Vec<(bool, String)>>,
@@ -706,6 +709,58 @@ fn cpp_forward(n: Node, src: &[u8], sites: &mut Sites) {
     }
 }
 
+fn cpp_bases(clause: Node, src: &[u8]) -> Option<Vec<String>> {
+    if clause.has_error() {
+        return None;
+    }
+    let mut bases = Vec::new();
+    for part in clause.all_children() {
+        if matches!(
+            part.ty(),
+            b":" | b"," | b"virtual" | b"access_specifier" | b"comment"
+        ) {
+            continue;
+        }
+        // cpp_path normally erases template arguments. Doing so here could
+        // mistake a dependent specialization for an indexed class.
+        let mut name = part;
+        while name.ty() == b"qualified_identifier" {
+            if name
+                .field(b"scope")
+                .is_some_and(|s| s.ty() == b"template_type")
+            {
+                return None;
+            }
+            name = name.field(b"name")?;
+        }
+        if name.ty() != b"type_identifier" {
+            return None;
+        }
+        bases.push(cpp_path(part, src)?);
+    }
+    // A template parameter can hide a class with the very same spelling.
+    let scopes = std::iter::successors(clause.parent(), |n| n.parent());
+    for template in scopes.filter(|s| s.ty() == b"template_declaration") {
+        for param in template.field(b"parameters")?.children() {
+            let id = param.field(b"name").or_else(|| {
+                param
+                    .children()
+                    .into_iter()
+                    .find(|c| c.ty() == b"type_identifier")
+            });
+            let Some(id) = id else { continue };
+            if bases.iter().any(|base| {
+                base.split('.')
+                    .next()
+                    .is_some_and(|name| name.as_bytes() == id.text(src))
+            }) {
+                return None;
+            }
+        }
+    }
+    (!bases.is_empty()).then_some(bases)
+}
+
 pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
     let mut sites = Sites::default();
     // The walk visits declarations before uses. Even locals with no
@@ -716,6 +771,11 @@ pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
     while let Some(n) = pending.pop() {
         match n.ty() {
             b"namespace_definition" if cpp_name(n, src).is_some() => sites.named = true,
+            b"base_class_clause" => {
+                if let Some(class) = n.parent() {
+                    sites.bases.insert(class.start(), cpp_bases(n, src));
+                }
+            }
             b"for_range_loop" => {
                 for decl in c_family::declarators(n) {
                     hide(&mut hidden, decl, src, n.end());
@@ -734,6 +794,7 @@ pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
                 sites.class_alias_lines.push(line(n));
             }
             b"class_specifier" | b"struct_specifier" if n.field(b"body").is_none() => {
+                sites.bases.insert(n.start(), None);
                 cpp_forward(n, src, &mut sites);
             }
             b"declaration" => {

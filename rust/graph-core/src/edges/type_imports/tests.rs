@@ -6048,6 +6048,97 @@ void qualified(n::C& c) { n::consume(c); }
 }
 
 #[test]
+fn cpp_argument_lookup_requires_complete_inheritance() {
+    let source = r#"
+namespace n { struct C {}; void update(C&) {} }
+#include "support.hpp"
+struct W : ext::Base { void f(n::C& c) { update(c); } void later(n::C& c); };
+void W::later(n::C& c) { update(c); }
+struct Child : W { void run(n::C& c) { update(c); } };
+struct Empty {};
+struct Mixed : Empty, ext::Base { void run(n::C& c) { update(c); } };
+struct NoBase { void good(n::C& c) { update(c); } };
+struct Complete : public Empty { void good(n::C& c) { update(c); } };
+struct Parent { void update(n::C&) {} };
+struct Inherited : Parent { void run(n::C& c) { update(c); } };
+void free_call(n::C& c) { update(c); }
+"#;
+    let rows = fixture(true, &[("lookup.cpp", "C++", source)]);
+    assert_eq!(
+        cpp_call_edges(&rows, "lookup.cpp"),
+        [
+            ("function:free_call", "function:n.update", "type_inferred"),
+            ("method:Complete.good", "function:n.update", "type_inferred"),
+            (
+                "method:Inherited.run",
+                "method:Parent.update",
+                "type_inferred"
+            ),
+            ("method:NoBase.good", "function:n.update", "type_inferred"),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_does_not_bypass_an_unlinked_header_base() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "support.hpp",
+                "C++",
+                "namespace ext { struct Base { void update(n::C&) {} }; }",
+            ),
+            (
+                "lookup.cpp",
+                "C++",
+                r#"
+namespace n { struct C {}; void update(C&) {} }
+#include "support.hpp"
+struct W : ext::Base {
+    void inherited(n::C& c) { update(c); }
+    void explicit_call(n::C& c) { n::update(c); }
+};
+void free_call(n::C& c) { update(c); }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "lookup.cpp"),
+        [
+            ("function:free_call", "function:n.update", "type_inferred"),
+            (
+                "method:W.explicit_call",
+                "function:n.update",
+                "import_resolved"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_rejects_dependent_bases_even_with_indexed_namesakes() {
+    let source = r#"
+namespace n { struct C {}; void update(C&) {} }
+struct T {};
+template<class T> struct Direct : T { void f(n::C& c) { update(c); } };
+template<class T> struct Base {};
+template<class T> struct Derived : Base<T> { void f(n::C& c) { update(c); } };
+struct Plain : T { void f(n::C& c) { update(c); } };
+template<class U = T> struct Known : T { void f(n::C& c) { update(c); } };
+"#;
+    let rows = fixture(true, &[("dependent.cpp", "C++", source)]);
+    assert_eq!(
+        cpp_call_edges(&rows, "dependent.cpp"),
+        [
+            ("method:Known.f", "function:n.update", "type_inferred"),
+            ("method:Plain.f", "function:n.update", "type_inferred"),
+        ]
+    );
+}
+
+#[test]
 fn cpp_argument_lookup_requires_one_visible_associated_target() {
     let rows = fixture(
         true,
