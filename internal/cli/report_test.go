@@ -265,15 +265,64 @@ func TestIndexReportOverwriteIndependentOfRebuild(t *testing.T) {
 	}
 }
 
+// Earlier output from a four-file repository before report checksums.
+const originalGraphReport = "# Graph report\n" +
+	"\n" +
+	"- Repository: `local/repo`\n" +
+	"- Commit: `067498574a277b2a86bc586b899c0f6f44969b15`\n" +
+	"- Tree: `e99b58f350ea274b6d354ee54145afc91a4323bd`\n" +
+	"- Provider: `entire-graph` dev, schema `1.6`, profile `full`\n" +
+	"- Completeness: **ok** (4 of 4 files parsed, 0 partial failures)\n" +
+	"- Graph: **4 symbols**, **4 relations**\n" +
+	"\n" +
+	"## Languages\n" +
+	"\n" +
+	"| Language | Tier | Files | Symbols |\n" +
+	"| --- | --- | --- | --- |\n" +
+	"| Go | semantic | 4 | 4 |\n" +
+	"\n" +
+	"## Symbol kinds\n" +
+	"\n" +
+	"| Kind | Count |\n" +
+	"| --- | --- |\n" +
+	"| function | 4 |\n" +
+	"\n" +
+	"## Relations\n" +
+	"\n" +
+	"| Relation | Count |\n" +
+	"| --- | --- |\n" +
+	"| DEFINES | 4 |\n" +
+	"\n" +
+	"## Top files by symbol count\n" +
+	"\n" +
+	"| File | Count |\n" +
+	"| --- | --- |\n" +
+	"| <em>.go | 1 |\n" +
+	"| [read](dest).go | 1 |\n" +
+	"| __name__.go | 1 |\n" +
+	"| normal.go | 1 |\n"
+
+func TestEarlierReportMissingCountTables(t *testing.T) {
+	prefix, _, kinds := strings.Cut(originalGraphReport, "## Symbol kinds")
+	_, top, files := strings.Cut(originalGraphReport, "## Top files by symbol count")
+	if !kinds || !files {
+		t.Fatal("expected both tables in earlier report")
+	}
+	edited := prefix + "## Top files by symbol count" + top
+	dir := t.TempDir()
+	path := filepath.Join(dir, "previous.md")
+	write(t, dir, "previous.md", edited)
+	before := markOutputTime(t, path)
+	err := runIndexReport(t, outputPathRepo(t), path)
+	if err == nil || !strings.Contains(err.Error(), "--force-report") {
+		t.Errorf("expected refusal after removing both tables, got %v", err)
+	}
+	assertVictimIntact(t, path, edited)
+	assertOutputUnchanged(t, path, before)
+}
+
 func TestIndexReportRefreshesEarlierFormat(t *testing.T) {
-	const earlier = "# Graph report\n\n- Repository: `local/repo`\n" +
-		"- Commit: `067498574a277b2a86bc586b899c0f6f44969b15`\n" +
-		"- Tree: `e99b58f350ea274b6d354ee54145afc91a4323bd`\n" +
-		"- Provider: `entire-graph` dev, schema `1.6`, profile `full`\n" +
-		"- Completeness: **ok** (1 of 1 files parsed, 0 partial failures)\n" +
-		"- Graph: **1 symbols**, **1 relations**\n\n## Languages\n\n" +
-		"| Language | Tier | Files | Symbols |\n| --- | --- | --- | --- |\n| Go | semantic | 1 | 1 |\n\n" +
-		"## Top files by symbol count\n\n| File | Count |\n| --- | --- |\n| <em>.go | 1 |\n"
+	const earlier = originalGraphReport
 	for _, note := range []string{"| Review | 1 |\n", "\n| File | Count |\n| --- | --- |\n| Notes | 1 |\n"} {
 		if err := requireGraphReport(strings.NewReader(earlier + note)); err == nil {
 			t.Errorf("accepted an annotated earlier report ending in %q", note)

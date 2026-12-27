@@ -164,11 +164,7 @@ func legacyReportTables(lines *bufio.Scanner, metadata []string) bool {
 		{"Warnings", "Code", -1, warningCode}, // No warning total in the header.
 		{"Partial failures", "Code", failures, failureCode},
 	}
-	// Accept the compact format that went straight to the file ranking.
-	// Otherwise each positive total requires its own complete table.
-	if heading == "## Top files by symbol count" {
-		sections = sections[2:]
-	}
+	// Each positive total requires its own complete table.
 	for _, section := range sections {
 		if heading != "## "+section.title {
 			if section.total > 0 {

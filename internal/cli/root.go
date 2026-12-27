@@ -699,7 +699,13 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		return fmt.Errorf(`open --output file "%s": %w`, termsafe.Line(flags.Output), err)
 	}
 	defer file.discard()
-	if err = writeProviderRecords(ctx, opts, repo, mode, flags, stream, file); err == nil {
+	sink := &errCapturingWriter{w: file}
+	producerErr := writeProviderRecords(ctx, opts, repo, mode, flags, stream, sink)
+	if sink.err != nil {
+		err = sink.err
+	} else if producerErr != nil {
+		return producerErr
+	} else {
 		err = file.publish(ctx, nil)
 	}
 	if err != nil {

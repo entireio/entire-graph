@@ -237,6 +237,33 @@ func TestSnapshotOutputPublication(t *testing.T) {
 	assertVictimIntact(t, path, string(contents))
 }
 
+func TestRecordOutputProducerFailure(t *testing.T) {
+	repo := truncatedSnapshotRepo(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "records.ndjson")
+	write(t, dir, "records.ndjson", "keep")
+	before := markOutputTime(t, path)
+	failure := errors.New("snapshot producer stopped")
+	for _, started := range []bool{false, true} {
+		opts := Options{Stdout: &bytes.Buffer{}, streamSnapshot: func(_ context.Context, _, _ string, _ sem.ProviderSnapshotOptions, emit func(any) error) error {
+			if started {
+				if err := emit(sem.SnapshotHeader{}); err != nil {
+					return err
+				}
+			}
+			return failure
+		}}
+		args := []string{"snapshot", "--repo", repo, "--no-cache"}
+		stdoutErr := Run(t.Context(), opts, args)
+		fileErr := Run(t.Context(), opts, append(args, "--output", path))
+		if stdoutErr != failure || fileErr != stdoutErr {
+			t.Errorf("emitted=%t: stdout=%v file=%v", started, stdoutErr, fileErr)
+		}
+		assertVictimIntact(t, path, "keep")
+		assertOutputUnchanged(t, path, before)
+	}
+}
+
 func TestSnapshotOutputDiscardsPartialStream(t *testing.T) {
 	repo := truncatedSnapshotRepo(t)
 	dir := t.TempDir()
