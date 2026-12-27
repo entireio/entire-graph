@@ -235,6 +235,9 @@ type preloadedCompleteSnapshot struct {
 	snapshot        ProviderSnapshot
 	generation      string
 	generationKnown bool
+	// Only a query that just enumerated the committed source can supply
+	// this selection. A standalone preload still needs its own inventory.
+	selection *searchFileSelection
 	// Only query may defer materializing the records until preselection.
 	// When set, snapshot contains the full header, files and fresh history.
 	store *searchSelectionStore
@@ -294,17 +297,24 @@ func loadSearchPreindex(
 		return preloadedCompleteSnapshot{}, false, nil
 	}
 	options = capturedOptions
-	commit, tree, headErr := resolveCommittedHEAD(ctx, absRepo)
+	// As in preindexProviderSnapshotWithPersistenceVerifier, the identity
+	// and key form a single setup. Do not carry this receipt across the
+	// cache read into history refresh or subsequent source preparation.
+	setup, setupErr := WithGitMetadataValidationForSetup(ctx, absRepo)
+	if setupErr != nil {
+		return preloadedCompleteSnapshot{}, false, nil
+	}
+	commit, tree, headErr := resolveCommittedHEAD(setup, absRepo)
 	if headErr != nil {
 		return preloadedCompleteSnapshot{}, false, nil
 	}
-	repositoryKey := repoKey(ctx, absRepo)
+	repositoryKey := repoKey(setup, absRepo)
 	fullOptions := options
 	fullOptions.OnlyFiles = nil
 	if fullOptions.Profile == "" {
 		fullOptions.Profile = ProfileFull
 	}
-	fullKey, keyErr := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, fullOptions, ctx)
+	fullKey, keyErr := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, fullOptions, setup)
 	if keyErr != nil {
 		return preloadedCompleteSnapshot{}, false, keyErr
 	}
@@ -437,14 +447,20 @@ func loadOrBuildSearchSnapshotNoting(
 		return uncached()
 	}
 	options = capturedOptions
-	commit, tree, headErr := resolveCommittedHEAD(ctx, absRepo)
+	// Start a fresh setup after preselection. Never reuse the preindex
+	// receipt here: HEAD, checkout scope or Git metadata may have changed.
+	setup, setupErr := WithGitMetadataValidationForSetup(ctx, absRepo)
+	if setupErr != nil {
+		return uncached()
+	}
+	commit, tree, headErr := resolveCommittedHEAD(setup, absRepo)
 	if headErr != nil {
 		return uncached()
 	}
 	// Every uncached route has returned by now, so this query really uses the
 	// cache: record that, and reclaim older version directories nothing uses.
 	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion())
-	repositoryKey := repoKey(ctx, absRepo)
+	repositoryKey := repoKey(setup, absRepo)
 	// A selective snapshot is DERIVED from the complete one for the same tree, so
 	// it is addressed beneath the complete entry rather than beside it. That is
 	// what lets a forced rebuild of the complete entry discard the views built
@@ -453,7 +469,10 @@ func loadOrBuildSearchSnapshotNoting(
 	// had asked to be rid of.
 	completeOptions := options
 	completeOptions.OnlyFiles = nil
-	completeKey, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, completeOptions, ctx)
+	if completeOptions.indexScope == "" {
+		completeOptions.indexScope = cacheCheckoutScope(absRepo, setup)
+	}
+	completeKey, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, completeOptions, setup)
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
@@ -475,10 +494,11 @@ func loadOrBuildSearchSnapshotNoting(
 	// invalidation, so both are skipped and the query takes the build path.
 	generationKnown := true
 	key := completeKey
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
+	fullEntry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
+	entry := fullEntry
 	if len(options.OnlyFiles) > 0 {
 		generation, generationErr := readCacheGeneration(cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
 		if generationErr != nil {
@@ -487,7 +507,9 @@ func loadOrBuildSearchSnapshotNoting(
 			generationKnown = false
 		}
 		derivedFrom = generation
-		key, err = searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
+		keyOptions := options
+		keyOptions.indexScope = completeOptions.indexScope
+		key, err = searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, keyOptions, setup)
 		if err != nil {
 			return ProviderSnapshot{}, false, err
 		}
@@ -512,8 +534,20 @@ func loadOrBuildSearchSnapshotNoting(
 	// even when that is not the one derived from the build.
 	var completeStoreErr error
 	if len(options.OnlyFiles) > 0 {
-		deriveFromFull := func(full ProviderSnapshot, store *searchSelectionStore) (ProviderSnapshot, bool) {
-			selective, deriveErr := deriveSelectiveSearchSnapshot(ctx, absRepo, providerVersion, options, full, store)
+		deriveFromFull := func(full ProviderSnapshot, store *searchSelectionStore, selected *searchFileSelection) (ProviderSnapshot, bool) {
+			var selective ProviderSnapshot
+			var deriveErr error
+			if selected != nil && selected.repoRoot == absRepo && selected.repoKey == repositoryKey &&
+				selected.commit == commit && selected.tree == tree && slices.Equal(selected.files, options.OnlyFiles) {
+				// Preselection just enumerated and filtered this immutable tree.
+				// Only carry forward the inventory and its diagnostics, never
+				// the already closed readers or a Git validation receipt.
+				sc := sourceContext{absRepo: absRepo, key: repositoryKey, commit: commit, tree: tree,
+					paths: selected.files, warnings: selected.warnings}
+				selective, deriveErr = deriveSearchView(ctx, sc, providerVersion, options, full, store)
+			} else {
+				selective, deriveErr = deriveSelectiveSearchSnapshot(ctx, absRepo, providerVersion, options, full, store)
+			}
 			if deriveErr != nil {
 				// Provenance or internal-metadata mismatches make this complete
 				// snapshot unsuitable for derivation. Fall through instead of
@@ -521,9 +555,7 @@ func loadOrBuildSearchSnapshotNoting(
 				return ProviderSnapshot{}, false
 			}
 			if validateBuiltSearchSnapshot(selective, repositoryKey, providerVersion, tree, options) != nil {
-				// The derivation reopens the repository to enumerate the selective
-				// source. If identity or HEAD moved since this transaction was keyed,
-				// discard the result and take the ordinary build path below.
+				// A reopened source may have moved since this transaction was keyed.
 				return ProviderSnapshot{}, false
 			}
 			// The view is not persisted. Writing it cost a warm query 0.5-0.7s,
@@ -549,16 +581,16 @@ func loadOrBuildSearchSnapshotNoting(
 		// falling through costs a decode and keeps the guarantee.
 		if generationKnown && preloadedFull != nil &&
 			preloadedFull.generationKnown && preloadedFull.generation == derivedFrom {
-			if selective, ok := deriveFromFull(preloadedFull.snapshot, preloadedFull.store); ok {
+			var selected *searchFileSelection
+			if preloadedFull.entry.relative == fullEntry.relative {
+				selected = preloadedFull.selection
+			}
+			if selective, ok := deriveFromFull(preloadedFull.snapshot, preloadedFull.store, selected); ok {
 				return selective, true, nil
 			}
 		}
-		fullEntry, entryErr := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
-		if entryErr != nil {
-			return ProviderSnapshot{}, false, entryErr
-		}
 		if cached, ok := loadCachedSearchSnapshot(fullEntry, absRepo, commit, repositoryKey, providerVersion, tree, completeOptions, ctx); ok {
-			if selective, ok := deriveFromFull(cached.Snapshot, nil); ok {
+			if selective, ok := deriveFromFull(cached.Snapshot, nil, nil); ok {
 				return selective, true, nil
 			}
 		}
@@ -593,7 +625,7 @@ func loadOrBuildSearchSnapshotNoting(
 				}
 				defer lock.release()
 				if cached, ok := loadCachedSearchSnapshot(fullEntry, absRepo, commit, repositoryKey, providerVersion, tree, completeOptions, ctx); ok {
-					if selective, ok := deriveFromFull(cached.Snapshot, nil); ok {
+					if selective, ok := deriveFromFull(cached.Snapshot, nil, nil); ok {
 						return selective, true, true, nil
 					}
 				}
@@ -617,7 +649,7 @@ func loadOrBuildSearchSnapshotNoting(
 					// The query reports the complete header (onCompleteDerivation),
 					// so a rebuild of a damaged complete entry is said there too.
 					full = options.cacheDamage.annotate(full)
-					if selective, ok := deriveFromFull(full, nil); ok {
+					if selective, ok := deriveFromFull(full, nil, nil); ok {
 						return selective, false, true, nil
 					}
 				}
@@ -1364,6 +1396,13 @@ func deriveSelectiveSearchSnapshot(
 	if sc.close != nil {
 		defer sc.close()
 	}
+	return deriveSearchView(ctx, sc, providerVersion, options, full, store)
+}
+
+func deriveSearchView(ctx context.Context, sc sourceContext, providerVersion string, options ProviderSnapshotOptions,
+	full ProviderSnapshot, store *searchSelectionStore,
+) (ProviderSnapshot, error) {
+	var err error
 	// Tree (not commit) determines whether the cached full snapshot is a valid
 	// derivation source: two different commits sharing a tree parse identically.
 	if sc.tree != full.Header.Tree || sc.key != full.Header.RepoKey {

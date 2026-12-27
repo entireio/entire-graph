@@ -676,6 +676,9 @@ type ProviderSnapshotOptions struct {
 	// Deliberately unexported: it is an internal wiring detail, not a documented
 	// option, and is not part of the cache key (it changes no snapshot content).
 	trackRepoIgnored bool
+	// Committed query preselection can retain the unfiltered Git names
+	// for negative verification probes. Never use these to admit a file.
+	searchInventory *committedSearchInventory
 	// rustSnapshotSymbols lets the accumulating sink share its final symbol
 	// array with the Rust evidence index. External streaming sinks stay nil.
 	rustSnapshotSymbols *[]SymbolRecord
@@ -2491,6 +2494,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	}
 	opened, err := openSource(ctx, absRepo, committedRevision, sourceOptions{
 		indexReaders:     indexReaders,
+		searchInventory:  options.searchInventory,
 		ignoreFiles:      options.IgnoreFiles,
 		includeFiles:     options.IncludeFiles,
 		cachePolicy:      options.cachePolicy,
@@ -14428,6 +14432,7 @@ type sourceOptions struct {
 	// trackRepoIgnored opts into building a real repoIgnoreLedger. See
 	// ProviderSnapshotOptions.trackRepoIgnored for why this defaults to off.
 	trackRepoIgnored bool
+	searchInventory  *committedSearchInventory
 }
 
 // openedSource is what openSource resolves: the file list, the per-file readers,
@@ -14495,7 +14500,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// Preserve the unfiltered tree for negative manifest probes, including
 		// excluded manifests and symlinks. The filtered paths below are mutated.
 		var listed map[string]bool
-		if options.indexReaders > 0 {
+		if options.indexReaders > 0 || options.searchInventory != nil {
 			listed = make(map[string]bool, len(paths)+len(links))
 			for _, p := range paths {
 				listed[p] = true
@@ -14529,6 +14534,9 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		treePathPrefix, err := gitutil.RepoPrefix(ctx, repo)
 		if err != nil {
 			return openedSource{}, err
+		}
+		if options.searchInventory != nil {
+			*options.searchInventory = committedSearchInventory{paths: listed, atRoot: treePathPrefix == ""}
 		}
 		batch, err := gitutil.NewBatchFileReader(ctx, repo, committedRevision)
 		if err != nil {

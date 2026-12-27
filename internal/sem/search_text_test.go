@@ -2,15 +2,99 @@ package sem
 
 import (
 	"bytes"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/redact"
 )
+
+func TestCommittedSearchInventoryPrecedesFiltering(t *testing.T) {
+	repo := aliasGrepFixture(t, map[string]string{
+		".graphignore": "go.mod\n",
+		"go.mod":       "module sample\n",
+		"sub/leaf.go":  "package sub\nfunc Leaf() {}\n",
+	})
+	// A manifest excluded from ranking is not proof of a missing file.
+	var root committedSearchInventory
+	sc, err := prepareSource(t.Context(), repo, ProviderSnapshotOptions{searchInventory: &root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sc.close()
+	if !root.atRoot || !root.paths["go.mod"] || slices.Contains(sc.paths, "go.mod") {
+		t.Fatalf("lost the distinction between listed and admitted paths: %+v, %v", root, sc.paths)
+	}
+	var nested committedSearchInventory
+	sub, err := prepareSource(t.Context(), filepath.Join(repo, "sub"), ProviderSnapshotOptions{searchInventory: &nested})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.close()
+	if nested.atRoot || !nested.paths["leaf.go"] {
+		t.Fatalf("subdirectory must still consult the parent scope: %+v", nested)
+	}
+}
+
+// File read counters miss redundant Git inventory walks and empty readers.
+// Count those operations on a real selective hit, without a timing assertion.
+func TestWarmQueryReusesFilteredInventory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX Git observer")
+	}
+	files := map[string]string{
+		"focus.go":  "package p\nfunc FindQuartzSpindle() int { return 7 }\n",
+		"caller.go": "package p\nfunc ReadPivot() int { return FindQuartzSpindle() }\n",
+	}
+	for n := range 12 {
+		files[fmt.Sprintf("part%d.go", n)] = fmt.Sprintf("package p\nfunc Part%d() int { return %d }\n", n, n)
+	}
+	repo, cache := aliasGrepFixture(t, files), t.TempDir()
+	if _, _, err := PreindexProviderSnapshot(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull}, cache); err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	t.Setenv("QUERY_TEST_GIT", realGit)
+	t.Setenv("QUERY_TEST_LOG", log)
+	const script = `#!/bin/sh
+case "$1 $2 $3 $4" in
+  "ls-tree -r -z --end-of-options") echo inventory >> "$QUERY_TEST_LOG" ;;
+  "cat-file --batch-command "*) echo reader >> "$QUERY_TEST_LOG" ;;
+esac
+exec "$QUERY_TEST_GIT" "$@"
+`
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	got, err := SearchRepository(t.Context(), repo, "test", "FindQuartzSpindle", SearchOptions{CacheDir: cache, Profile: ProfileFull, TopK: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Stats.IndexCacheHit || got.Stats.IndexTextReads == 0 || got.Stats.FilesIndexed >= len(files) ||
+		len(got.Results) != 1 || got.Results[0].FilePath != "focus.go" {
+		t.Fatalf("expected a selective index hit, got %+v", got.Stats)
+	}
+	calls, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(calls), "inventory") != 1 || strings.Count(string(calls), "reader") > 1 {
+		t.Fatalf("repeated committed source setup: %s", calls)
+	}
+}
 
 // removeSearchText leaves the complete graph in place. Tests for the Git
 // fallback must exercise that route even when a current index built both.

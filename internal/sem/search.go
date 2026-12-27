@@ -1543,6 +1543,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	indexLatency := preindexLoadLatency
 	if cacheHit && len(snapshotOptions.OnlyFiles) > 0 {
+		if !options.Worktree && options.verified == nil {
+			preindexBinding.selection = &selection
+		}
 		// The preindexed complete snapshot never serves a selective query
 		// directly: the loader reuses the per-query selective cache entry, only
 		// derives from the complete snapshot on a miss, and falls back to an
@@ -1613,14 +1616,42 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	diagnostics := searchDiagnosticsHeader(snapshot, derivedFromComplete, preindexedSnapshot, preindexCacheHit)
 	queryStarted := time.Now()
 	useHead := !options.Worktree && snapshot.Header.Commit != ""
-	read, closeSource, err := openSearchContentReader(
-		ctx, repo, snapshot.Header.Commit, useHead, options.IgnoreFiles, options.IncludeFiles, options.MaxParseBytes,
-	)
-	if err != nil {
-		return SearchResponse{}, err
-	}
-	if closeSource != nil {
-		defer closeSource()
+	// A complete text index normally supplies every ranking and snippet
+	// read. Start a bounded Git reader only if a member actually needs it.
+	var closeSource func() error
+	var openErr error
+	open := sync.OnceValue(func() contentReader {
+		var raw contentReader
+		raw, closeSource, openErr = openSearchContentReader(
+			ctx, repo, snapshot.Header.Commit, useHead, options.IgnoreFiles, options.IncludeFiles, options.MaxParseBytes,
+		)
+		return raw
+	})
+	defer func() {
+		if closeSource != nil {
+			_ = closeSource()
+		}
+	}()
+	var read contentReader
+	if useHead && options.searchText != nil {
+		read = func(path string) (string, bool) {
+			// A missing manifest or mirror test need not start Git. This
+			// listing precedes all policy, directory and file-count filters.
+			// Keep the normal bounded fallback for every possible member.
+			if paths := selection.inventory.paths; paths != nil && !paths[path] && gitutil.IsCanonicalGitTreePath(path) {
+				return "", false
+			}
+			raw := open()
+			if openErr != nil {
+				return "", false
+			}
+			return raw(path)
+		}
+	} else {
+		read = open()
+		if openErr != nil {
+			return SearchResponse{}, openErr
+		}
 	}
 	queryReads := &searchContentReadTracker{read: read}
 	read = cachedContentReader(decodedContentReader(options.searchText.reader(queryReads.Read)))
@@ -2208,11 +2239,14 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// makes anyway — a repo-wide grep, a fumbled test invocation, and the read that discovers a
 	// switch it forgot to extend — which is the property the reference blocks above lack. They are
 	// additive and separately capped; see search_blocks.go.
-	verifyAboveScope, closeVerifyAboveScope := newSearchVerifyAboveScope(ctx, repo, snapshot.Header.Commit, useHead)
-	defer closeVerifyAboveScope()
 	verifyEvidence := searchVerifyEvidence{
 		read: read, files: selection.allFiles, prefix: options.VerifyPrefix, preFixStatus: options.VerifyPreFixStatus,
-		aboveScope: verifyAboveScope,
+	}
+	// An empty Git prefix already established that no parent scope exists.
+	if !useHead || !selection.inventory.atRoot {
+		verifyAboveScope, closeVerifyAboveScope := newSearchVerifyAboveScope(ctx, repo, snapshot.Header.Commit, useHead)
+		defer closeVerifyAboveScope()
+		verifyEvidence.aboveScope = verifyAboveScope
 	}
 	// The three agent-asked blocks read files the RANKING never asked for: a bounded set of files
 	// containing one literal, a handful of switch sites, and the build manifests above the top hit.
@@ -2358,6 +2392,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	stats.RepoIgnoredFiles = repoIgnoredFileCount(selection.repoIgnored)
 	if results == nil {
 		results = []SearchResult{}
+	}
+	if openErr != nil {
+		return SearchResponse{}, openErr
 	}
 	if graph != nil && graph.err != nil {
 		return SearchResponse{}, errLazySearchGraph
@@ -2783,7 +2820,13 @@ func applySearchFileCoverage(files []searchFileCandidate, q searchQuery, matched
 	}
 }
 
+type committedSearchInventory struct {
+	paths  map[string]bool
+	atRoot bool
+}
+
 type searchFileSelection struct {
+	inventory committedSearchInventory
 	// Size before --in. A complete directory is still a selective snapshot,
 	// and the cost of building a whole-tree cache depends on the whole tree.
 	repositoryFiles           int
@@ -2872,7 +2915,12 @@ func preselectSearchFiles(
 	// other caller discards it, so this is where the ledger's accounting cost is
 	// worth paying.
 	snapshotOptions.trackRepoIgnored = true
+	var inventory committedSearchInventory
+	if !options.Worktree && options.searchText != nil {
+		snapshotOptions.searchInventory = &inventory
+	}
 	source, err := prepareSource(ctx, repo, snapshotOptions)
+	snapshotOptions.searchInventory = nil
 	if err != nil {
 		return searchFileSelection{}, err
 	}
@@ -2901,6 +2949,7 @@ func preselectSearchFiles(
 	// it name a path the corpus listing denied, even when caching is bypassed.
 	ignores := source.ignores
 	selection := searchFileSelection{
+		inventory:                 inventory,
 		repositoryFiles:           repositoryFiles,
 		ignores:                   ignores,
 		repoRoot:                  source.absRepo,
