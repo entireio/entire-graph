@@ -34,6 +34,8 @@ pub(crate) struct Import {
     pub alias: String,
     pub scope: Range<usize>,
     pub base: Base,
+    // A function loaded in a child shell cannot supply a parent command.
+    pub child_shell: bool,
     // The shell command that runs or sources the file, such as `python3`
     // or `source`: a shell function or alias of that name replaces it.
     pub runner: Option<String>,
@@ -165,6 +167,9 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     // A static path: a literal word, or one under the script's own
     // directory, spelled as the source spells it.
     let path = |node: Node| {
+        if lang == Zsh && bash_scopes::process_substitution(node, src) {
+            return None;
+        }
         let literal = literal(text(node)).map(|spec| (spec.to_owned(), Base::Caller));
         literal.or_else(|| {
             let (path, site) = analysis.as_ref()?.path(node)?;
@@ -223,6 +228,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     n.start()
                 }..end,
                 base: Base::Caller,
+                child_shell: false,
                 runner: None,
             });
         };
@@ -310,6 +316,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         alias: String::new(),
                         scope: 0..0,
                         base: Base::Caller,
+                        child_shell: false,
                         runner: None,
                     });
                 }
@@ -606,6 +613,13 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                             if let Some(sourced) = sites.imports.last_mut() {
                                 sourced.base = base;
                                 sourced.runner = Some(name.into());
+                                if let Some(&end) = analysis
+                                    .as_ref()
+                                    .and_then(|a| a.child_sources.get(&n.start()))
+                                {
+                                    sourced.scope.end = sourced.scope.end.min(end);
+                                    sourced.child_shell = true;
+                                }
                             }
                         }
                     }

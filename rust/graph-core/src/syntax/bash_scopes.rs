@@ -85,6 +85,8 @@ pub(crate) struct Effects {
 /// The analysis of one file: its `Shell`, and where its paths are.
 pub(super) struct Analysis {
     pub shell: Shell,
+    // A Zsh source in a child shell makes its functions visible only there.
+    pub child_sources: HashMap<usize, usize>,
     // Each path under the script's own directory, by the start of its word:
     // the path below the directory, and its site.
     paths: HashMap<usize, (String, usize)>,
@@ -134,6 +136,7 @@ pub(super) fn analyze(root: Node, src: &str, lang: Language) -> Analysis {
             effects: events.effects(),
         },
         paths: events.paths,
+        child_sources: events.child_sources,
     }
 }
 
@@ -150,8 +153,19 @@ struct Form {
 impl Form {
     // Zsh's default FUNCTION_ARGZERO makes $0 the function name inside
     // a function. BASH_SOURCE is an ordinary variable throughout Zsh.
-    fn trusted_in_zsh(self, scope: &Scope) -> bool {
-        self.zero && scope.function.is_none()
+    fn trusted_in_zsh(self, facts: &Facts, site: &Event) -> bool {
+        self.zero
+            && site.scope.function.is_none()
+            && !facts.names.get("0").is_some_and(|writes| {
+                writes.iter().any(|w| {
+                    w.scope.function.is_none()
+                        && w.scope
+                            .child
+                            .as_ref()
+                            .is_none_or(|child| child.contains(&site.at))
+                        && facts.before(place_of(w), place(site.at, &site.scope), true)
+                })
+            })
     }
 }
 
@@ -162,7 +176,7 @@ struct Scope {
     function: Option<Range<usize>>,
     // In a child shell: a subshell, a substitution, a pipeline stage or a
     // command that `&` sends to the background.
-    child: bool,
+    child: Option<Range<usize>>,
     // In an own-directory form, whose `cd` moves only its child shell.
     form: bool,
     // The innermost part that may not run: a branch of `if` or `case`, the
@@ -232,6 +246,7 @@ struct Events {
     defines: HashSet<String>,
     loops: Vec<Range<usize>>,
     sources: Vec<Option<(String, Base)>>,
+    child_sources: HashMap<usize, usize>,
     paths: HashMap<usize, (String, usize)>,
     sites: usize,
     // The sites whose path is not quoted, which splits on a space in the
@@ -342,12 +357,18 @@ impl Events {
                 }
             }
             for child in n.children().into_iter().rev() {
+                // Zsh runs the last foreground pipeline stage in the caller.
+                let separate = background.contains(&child.start())
+                    || (n.ty() == b"pipeline" && (!ev.zsh || child.end() != n.end()));
                 let scope = Scope {
                     function: function.clone(),
-                    child: scope.child
-                        || inner
-                        || n.ty() == b"pipeline"
-                        || background.contains(&child.start()),
+                    child: if separate {
+                        Some(child.start()..child.end())
+                    } else if inner {
+                        Some(span.clone())
+                    } else {
+                        scope.child.clone()
+                    },
                     form,
                     branch: narrower(scope.branch.clone(), branch(n, child)),
                     onward: false,
@@ -475,6 +496,10 @@ impl Events {
                     let mut keeps = true;
                     let mut readonly = keyword == b"readonly";
                     for c in n.children() {
+                        if ev.zsh && assigns_zero(c, src) {
+                            ev.push(c.start()..c.end(), &scope, Kind::Write { name: "0".into() });
+                            continue;
+                        }
                         match c.ty() {
                             b"word" => {
                                 let Some(flag) =
@@ -586,7 +611,7 @@ impl Events {
                     };
                     let plain = n.all_children().iter().any(|c| c.ty() == b"=");
                     let form = value.and_then(|v| own_dir(v, src).map(|f| (f, v)));
-                    let keeps = keeps.filter(|_| plain && !scope.child);
+                    let keeps = keeps.filter(|_| plain && scope.child.is_none());
                     let (Some(local), Some((form, value))) = (keeps, form) else {
                         ev.push(span, &scope, Kind::Write { name });
                         continue;
@@ -641,6 +666,14 @@ impl Events {
                 }
                 b"command" => {
                     if let Some(cmd) = n.field(b"name") {
+                        if ev.zsh && assigns_zero(unwrap(cmd, b"command_name"), src) {
+                            ev.push(
+                                cmd.start()..cmd.end(),
+                                &scope,
+                                Kind::Write { name: "0".into() },
+                            );
+                            continue;
+                        }
                         ev.site(cmd, src, &scope, &mut claimed);
                         let runs = literal(text(cmd)).is_some_and(|c| {
                             matches!(c, "source" | ".") || interpreter(c).is_some()
@@ -797,7 +830,13 @@ impl Events {
             "eval" => opaque = true,
             "source" | "." if fed => opaque = true,
             "source" | "." => {
+                if let Some(child) = scope.child.as_ref().filter(|_| self.zsh) {
+                    self.child_sources.insert(span.start, child.end);
+                }
                 let target = args.first().and_then(|a| {
+                    if self.zsh && process_substitution(*a, src) {
+                        return None;
+                    }
                     let spec = text(*a);
                     match literal(spec) {
                         Some(spec) => Some((spec.to_owned(), Base::Caller)),
@@ -1027,7 +1066,7 @@ impl Events {
                     sites[*site] = Site {
                         trusted: !facts.blocked
                             && !facts.moved(q)
-                            && (!self.zsh || form.trusted_in_zsh(&e.scope)),
+                            && (!self.zsh || form.trusted_in_zsh(facts, e)),
                         guard: (facts.sources_before(q, value.start).into_iter())
                             .map(|i| (i, need.clone()))
                             .collect(),
@@ -1305,9 +1344,9 @@ impl<'a> Facts<'a> {
         // a top-level capture unless a conditional or deferred capture may
         // replace it with an untrusted value.
         if zsh
-            && (!form.trusted_in_zsh(&last.scope)
+            && (!form.trusted_in_zsh(self, last)
                 || captures.iter().any(|(c, form, ..)| {
-                    !form.trusted_in_zsh(&c.scope)
+                    !form.trusted_in_zsh(self, c)
                         && self.before(place_of(c), q, true)
                         && (c.end > last.at
                             || c.scope.onward
@@ -1320,6 +1359,41 @@ impl<'a> Facts<'a> {
         let moved = captures.iter().any(|(.., v, _)| self.moved(*v)) || (relative && self.moved(q));
         site(!hidden && !moved)
     }
+}
+
+// The Zsh grammar parses a numeric assignment as a command word. Only a
+// leading, unquoted word can supply the assignment operator, even when
+// the value continues in a quoted string or expansion.
+fn assigns_zero(node: Node, src: &str) -> bool {
+    let first = if node.ty() == b"concatenation" {
+        let Some(first) = node.children().into_iter().next() else {
+            return false;
+        };
+        first
+    } else {
+        node
+    };
+    first.ty() == b"word"
+        && src
+            .get(first.start()..first.end())
+            .is_some_and(|word| word.starts_with("0=") || word.starts_with("0+="))
+}
+
+// The Zsh grammar may split a process substitution from the adjacent
+// literal prefix, and parses =(...) as an unquoted word.
+pub(super) fn process_substitution(node: Node, src: &str) -> bool {
+    let dynamic = |n: Node| {
+        n.ty() == b"process_substitution"
+            || (n.ty() == b"word"
+                && src
+                    .get(n.start()..n.end())
+                    .is_some_and(|word| word.starts_with("=(")))
+    };
+    dynamic(node)
+        || (node.ty() == b"concatenation" && node.children().into_iter().any(dynamic))
+        || node
+            .sibling(true)
+            .is_some_and(|next| next.start() == node.end() && next.ty() == b"process_substitution")
 }
 
 // A name the shell itself assigns, which never holds a directory the script

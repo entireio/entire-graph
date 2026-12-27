@@ -649,7 +649,16 @@ and `. "$here/sub/lib.zsh"` use the library in `sub`. The assignment must
 reach the command. A function can use a directory captured at the top
 level. Inside a function, Zsh sets `$0` to the function name by default,
 so evaluating `dirname "$0"` there cannot establish the script directory.
-Neither can a later assignment or a value taken from `$BASH_SOURCE`.
+The same applies when the script has already reassigned `$0`. A directory
+captured before that write remains usable. Assigning `here` after the
+source command or using `$BASH_SOURCE` cannot establish the directory.
+
+Zsh records the file import in `( . ./lib.zsh; helper )` and resolves
+`helper` inside the subshell. The imported function goes out of scope
+when the subshell exits. This also applies to command and process
+substitutions. In `source <(emit)` the generated input has no static
+filename. Quoting the same characters, as in `source '<(emit)'`, names
+a literal file.
 
 For missing or dynamic source paths the shells intentionally differ.
 Zsh suppresses name-only matches for commands in the affected scope.
