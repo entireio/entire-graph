@@ -1,5 +1,7 @@
 Java selects two-argument overloads on fields, parameters and implicit receivers
 - Java:Svc.java:method:Svc.put2 -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
 - Java:Svc.java:method:Svc.param -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
-+ Java:Svc.java:method:Svc.render#sig:48ea42459de3127e -> Java:Svc.java:method:Svc.render#sig:c5b17a0f4fb62f2b
-+ Java:Svc.java:method:Svc.put -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
++ Java:Svc.java:method:Svc.render#sig:48ea42459de3127e -> Java:Svc.java:method:Svc.render#sig:c5b17a0f4fb62f2b type_inferred
++ Java:Svc.java:method:Svc.put -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed type_inferred
++ Java:Svc.java:method:Svc.put2 -> Java:Store.java:method:Store.save#sig:689ed34c3bcaad47 type_inferred
++ Java:Svc.java:method:Svc.param -> Java:Store.java:method:Store.save#sig:689ed34c3bcaad47 type_inferred

@@ -1,6 +1,7 @@
 Java resolves enhanced-for variables, caught exceptions and vararg elements by their element type
-+ Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go
-+ Java:p/Use.java:method:Use.caught -> Java:p/Err.java:method:Err.report
-+ Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:method:Foo.go
-+ Java:p/Use.java:method:Use.twr -> Java:p/Foo.java:method:Foo.go
-+ Java:p/Use.java:method:Use.typed -> Java:p/Foo.java:method:Foo.go
++ Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go type_inferred
++ Java:p/Use.java:method:Use.caught -> Java:p/Err.java:method:Err.report type_inferred
++ Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:method:Foo.go type_inferred
++ Java:p/Use.java:method:Use.twr -> Java:p/Foo.java:method:Foo.go type_inferred
++ Java:p/Use.java:method:Use.typed -> Java:p/Foo.java:method:Foo.go type_inferred
++ Java:p/Use.java:method:Use.varargs -> Java:p/Foo.java:method:Foo.go type_inferred

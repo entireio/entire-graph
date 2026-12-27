@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Tests for scripts/merge-conflict-check.py against throwaway Git repositories
-and, for the base selection, a fake `gh`.
+and, for the base selection, a fake `gh` that applies the real filter with jq.
 
 Usage: python3 -I scripts/merge-conflict-check-test.py
 """
+import json
 import os
 import subprocess
 import sys
@@ -22,6 +23,10 @@ GIT_ENV = {
 }
 
 
+def pull(base, *, draft=False):
+    return {"base": {"ref": base}, "draft": draft}
+
+
 @unittest.skipIf(os.name == "nt", "the check runs only on the Linux CI runner")
 class MergeConflictCheckTest(unittest.TestCase):
     def setUp(self):
@@ -30,6 +35,7 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.summary = os.path.join(self.tmp.name, "summary.md")
         self.env = dict(os.environ, **GIT_ENV)
         self.env.pop("GITHUB_STEP_SUMMARY", None)
+        self.env.pop("GITHUB_EVENT_NAME", None)
         os.mkdir(self.repo)
         self.git("init", "-q", "-b", "main")
         self.write("shared.txt", "one\ntwo\nthree\n")
@@ -69,9 +75,8 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.git("commit", "-q", "-m", message)
         return self.git("rev-parse", "HEAD").strip()
 
-    def run_check(self, base, head, summary=True, branch=None, open_bases="", lookup_status=0):
-        """Run the script. With branch, it picks the bases itself from a fake
-        `gh` that prints open_bases and exits with lookup_status; base is unused."""
+    def run_check(self, base, head, summary=True, branch=None, pulls=(), lookup_status=0):
+        """With branch, let the script select bases from the supplied open PRs."""
         env = dict(self.env)
         if summary:
             env["GITHUB_STEP_SUMMARY"] = self.summary
@@ -80,24 +85,23 @@ class MergeConflictCheckTest(unittest.TestCase):
         else:
             args = ["--head", head, "--branch", branch, "--head-owner", "owner",
                     "--repository", "owner/repo", "--default-branch", "main"]
-            env["PATH"] = self.fake_gh(open_bases, lookup_status) + os.pathsep + env["PATH"]
+            env["PATH"] = self.fake_gh(pulls, lookup_status) + os.pathsep + env["PATH"]
         proc = subprocess.run([sys.executable, "-I", SCRIPT, *args],
                               cwd=self.repo, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE)
         return proc.returncode, proc.stdout.decode()
 
-    def fake_gh(self, output, status):
-        """Write a `gh` that records its arguments, one per line, and prints
-        output; return its directory."""
+    def fake_gh(self, pulls, status):
+        """Record the CLI arguments and filter the same JSON the API returns."""
         bin_dir = os.path.join(self.tmp.name, "bin")
         os.makedirs(bin_dir, exist_ok=True)
         with open(os.path.join(self.tmp.name, "gh-output"), "w", encoding="utf-8") as out:
-            out.write(output)
+            json.dump(pulls, out)
         gh = os.path.join(bin_dir, "gh")
         with open(gh, "w", encoding="utf-8") as out:
-            out.write("#!/bin/sh\n"
+            out.write("#!/bin/bash\nset -eu\n"
                       f"printf '%s\\n' \"$@\" > '{self.tmp.name}/gh-args'\n"
-                      f"cat '{self.tmp.name}/gh-output'\n"
+                      f"jq -r \"${{!#}}\" '{self.tmp.name}/gh-output'\n"
                       f"exit {status}\n")
         os.chmod(gh, 0o755)
         return bin_dir
@@ -162,9 +166,9 @@ class MergeConflictCheckTest(unittest.TestCase):
 
         self.assertEqual(status, 1, out)
         self.assertIn("cannot be merged into main cleanly: 3 files conflict", out)
-        self.assertIn("no test has run on this commit", out)
+        self.assertIn("GitHub skips new pull request test runs", out)
         self.assertIn("Merge main into this branch", out)
-        self.assertIn("the test workflow still needs a push", out)
+        self.assertIn("mark a draft ready to start the tests", out)
         self.assertIn("  - shared.txt (contents)\n", out)
         self.assertIn("  - gone.txt (modify/delete)\n", out)
         self.assertIn("  - dir, with: comma/notes.txt (contents)\n", out)
@@ -223,11 +227,11 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.assertIn("::error file=zeta.txt,title=Conflicts with main::", out)
         self.assertIn("  - caf\\xe9.txt (contents)\n", out)
         self.assertIn("  - zeta.txt (contents)\n", out)
-        self.assertIn("the test workflow still needs a push", out.splitlines()[-1])
+        self.assertIn("mark a draft ready to start the tests", out.splitlines()[-1])
         summary = self.read_summary()
         self.assertIn("- <code>caf\\xe9.txt</code> (contents)", summary)
         self.assertIn("- <code>zeta.txt</code> (contents)", summary)
-        self.assertIn("the test workflow still needs a push", summary)
+        self.assertIn("mark a draft ready to start the tests", summary)
 
     def test_conflict_without_summary_file_still_reports(self):
         self.branch_pr()
@@ -269,6 +273,7 @@ class MergeConflictCheckTest(unittest.TestCase):
 
 
     def test_no_open_pull_request_checks_the_default_branch(self):
+        self.env["GITHUB_EVENT_NAME"] = "push"
         head = self.branches()
 
         status, out = self.run_check(None, head, branch="pr")
@@ -280,19 +285,42 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.assertIn("No pull request is open from pr: checking against the default branch main", out)
         self.assertIn("This branch cannot be merged into main cleanly: 1 file conflicts", out)
 
+    def test_pull_request_checks_only_ready_bases(self):
+        self.env["GITHUB_EVENT_NAME"] = "pull_request"
+        head = self.branches()
+
+        status, out = self.run_check(None, head, branch="pr",
+                                     pulls=[pull("main", draft=True), pull("release")])
+
+        self.assertEqual(status, 0, out)
+        self.assertEqual(self.gh_args()[-2:], ["--jq", ".[] | select(.draft == false) | .base.ref"])
+        self.assertIn("Merges into release without conflicts", out)
+        self.assertNotIn("main", out)
+
+    def test_return_to_draft_does_not_check_the_default_branch(self):
+        self.env["GITHUB_EVENT_NAME"] = "pull_request"
+        head = self.branches()
+
+        status, out = self.run_check(None, head, branch="pr", pulls=[pull("main", draft=True)])
+
+        self.assertEqual(status, 0, out)
+        self.assertIn("No open pull request from pr is ready for review", out)
+        self.assertNotIn("main", out)
+
     def test_one_open_pull_request_is_checked_against_its_base_only(self):
         head = self.branches()
 
-        status, out = self.run_check(None, head, branch="pr", open_bases="release\n")
+        status, out = self.run_check(None, head, branch="pr", pulls=[pull("release")])
 
         self.assertEqual(status, 0, out)
         self.assertIn("Merges into release without conflicts", out)
         self.assertNotIn("main", out)
 
     def test_several_bases_are_each_checked_and_one_conflict_fails(self):
+        self.env["GITHUB_EVENT_NAME"] = "pull_request"
         head = self.branches()
 
-        status, out = self.run_check(None, head, branch="pr", open_bases="release\nmain\n")
+        status, out = self.run_check(None, head, branch="pr", pulls=[pull("release"), pull("main")])
 
         self.assertEqual(status, 1, out)
         self.assertIn("Merges into release without conflicts", out)
@@ -303,7 +331,7 @@ class MergeConflictCheckTest(unittest.TestCase):
     def test_a_base_shared_by_two_pull_requests_is_checked_once(self):
         head = self.branches()
 
-        status, out = self.run_check(None, head, branch="pr", open_bases="release\nrelease\n")
+        status, out = self.run_check(None, head, branch="pr", pulls=[pull("release"), pull("release")])
 
         self.assertEqual(status, 0, out)
         self.assertEqual(out.count("Merges into release without conflicts"), 1, out)
@@ -312,7 +340,7 @@ class MergeConflictCheckTest(unittest.TestCase):
         head = self.branches()
 
         status, out = self.run_check(None, head, branch="pr",
-                                     open_bases="gone-base\nmain\nrelease\n")
+                                     pulls=[pull("gone-base"), pull("main"), pull("release")])
 
         # An error outranks the conflict on main; both are reported, and the
         # clean base is still checked.

@@ -20,6 +20,7 @@ name: merge-base compare
 # head that predates the tool is compared like any other.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -37,6 +38,7 @@ env:
 
 jobs:
   build:
+    if: ${{ !github.event.pull_request.draft }}
     name: merge-base compare / build ${{ matrix.side }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -97,6 +99,7 @@ jobs:
   # The comparison tool, built once from the workflow's own commit and handed
   # to the shards and the report, which check that commit before running it.
   tool:
+    if: ${{ !github.event.pull_request.draft }}
     name: merge-base compare / build tool
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -186,7 +189,7 @@ jobs:
   report:
     name: merge-base compare
     needs: compare
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

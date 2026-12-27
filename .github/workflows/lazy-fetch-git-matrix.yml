@@ -8,6 +8,7 @@ name: lazy-fetch git matrix
 # variable) and 2.44.1, a backport, must be admitted and start no fetch.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - "internal/gitutil/**"
       - "internal/sem/provider.go"
@@ -25,8 +26,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: lazy-fetch-git-matrix-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   boundary-gits:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

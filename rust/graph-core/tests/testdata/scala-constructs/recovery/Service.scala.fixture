@@ -1,0 +1,5 @@
+class Box[A](value: A)
+class Service {
+  def save(i: Int): Int = i
+  def incomplete = { if new Box[Int](save(1)) }
+}

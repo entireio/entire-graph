@@ -500,6 +500,8 @@ impl Calls<'_> {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
             self.php_names(from, block, true, emit, tokens.as_mut())
+        } else if lang == "Scala" {
+            self.scala_names(block, offset, tokens.as_mut())
         } else {
             // These grammars have their own call syntax. Their dedicated
             // passes distinguish commands and forms from declarations.

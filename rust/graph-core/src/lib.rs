@@ -160,7 +160,10 @@ fn parse_declarations(
     full: bool,
     scip_sites: bool,
 ) -> (Parsed, Option<fallback::components::View>) {
-    if scip_sites && syntax::call_sites::needs_validation(&f.language) {
+    if f.cached {
+        debug_assert_eq!(f.language, "Scala");
+        (syntax::call_sites::cached_scala(f), None)
+    } else if scip_sites && syntax::call_sites::needs_validation(&f.language) {
         (syntax::parse_for_sites(f), None)
     } else if matches!(f.language.as_str(), "Svelte" | "Astro") {
         let (parsed, view) = fallback::components::parse(f);
@@ -191,6 +194,19 @@ fn apply_declarations(
     f: &mut File,
     (parsed, view): (Parsed, Option<fallback::components::View>),
 ) -> Vec<Diagnostic> {
+    if f.cached {
+        // Only Scala's positive call list needed parsing. The host owns
+        // the cached declarations and any syntax diagnostics.
+        debug_assert_eq!(f.language, "Scala");
+        f.call_exclusions = parsed.call_exclusions;
+        for mut failure in parsed.failures {
+            failure.effect_on_semantic_completeness =
+                "cached Scala symbols retained; direct calls and constructions may be missing"
+                    .into();
+            f.failures.push(failure);
+        }
+        return parsed.warnings;
+    }
     if let Some(view) = view {
         if !syntax_only {
             view.apply(f);
@@ -265,11 +281,16 @@ fn populate_stream<R>(
         workers,
         read,
         |f| {
-            if f.cached {
-                if !f.declaration_frame.is_empty() && provider::restore_declarations(f).is_err() {
-                    f.cached = false;
-                    return (Vec::new(), None);
-                }
+            if f.cached
+                && !f.declaration_frame.is_empty()
+                && provider::restore_declarations(f).is_err()
+            {
+                f.cached = false;
+                return (Vec::new(), None);
+            }
+            // A failed Scala restore would lose every direct call. Let it
+            // use the bounded retry below, keeping its cached symbols.
+            if f.cached && (syntax_only || f.language != "Scala") {
                 // Import sites are file-local facts. They survive even
                 // when a changed neighbor invalidates resolution replay.
                 if !syntax_only {
@@ -304,7 +325,7 @@ fn populate_stream<R>(
             let parsed = parse_declarations(f, full, scip_sites);
             #[cfg(test)]
             let parsed = timeout_hook::apply(f, parsed, grouped);
-            if grouped && parse_timed_out(&parsed.0) {
+            if (grouped || f.cached) && parse_timed_out(&parsed.0) {
                 return (Vec::new(), Some(Box::new(parsed)));
             }
             (apply_declarations(key, syntax_only, f, parsed), None)
