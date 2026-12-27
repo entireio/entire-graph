@@ -1188,6 +1188,13 @@ mod tests {
             for (script, visible) in [
                 (format!("( {load} )\nhelper"), false),
                 (format!("( {load}; helper )"), true),
+                (format!("( {load} <<< input )\nhelper"), false),
+                (format!("( {load} <<< input\nhelper )"), true),
+                (format!("( {load} <<EOF\ninput\nEOF\n)\nhelper"), false),
+                (format!("( {load} <<EOF\ninput\nEOF\nhelper )"), true),
+                (format!("{load} 0<<< input | cat\nhelper"), false),
+                (format!("true | {load} <<< input\nhelper"), true),
+                (format!("{load}\n( {load} <<< input )\nhelper"), true),
                 (format!("( {load} )\n( helper )"), false),
                 (format!("helper\n( {load} )"), false),
                 (format!("( ( {load} ); helper )"), false),

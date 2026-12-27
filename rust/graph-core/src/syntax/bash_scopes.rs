@@ -826,13 +826,18 @@ impl Events {
         // starts with.
         let mut writes = Vec::<String>::new();
         let mut opaque = false;
+        // Even a redirected source only loads functions into its own shell.
+        if let Some(child) = scope
+            .child
+            .as_ref()
+            .filter(|_| self.zsh && matches!(name, "source" | "."))
+        {
+            self.child_sources.insert(span.start, child.end);
+        }
         match name {
             "eval" => opaque = true,
             "source" | "." if fed => opaque = true,
             "source" | "." => {
-                if let Some(child) = scope.child.as_ref().filter(|_| self.zsh) {
-                    self.child_sources.insert(span.start, child.end);
-                }
                 let target = args.first().and_then(|a| {
                     if self.zsh && process_substitution(*a, src) {
                         return None;
