@@ -20596,6 +20596,31 @@ func unquoteGitCStyle(input string) (string, int, bool) {
 // Git has a chance to interpret them. Callers that do any Git work before
 // provider construction must invoke this first; provider construction invokes
 // it too.
+// RepoRootRedirectsOffVolume reports whether the same-volume resolver behind
+// EnsureGitMetadataSafeForSubprocess refuses repo itself because one of its
+// components redirects off its volume (on Windows a junction or symlink to a
+// UNC share, say). The resolver walks repo one component at a time and refuses
+// such a redirect before following it, so a caller can ask this before any
+// stat of repo would follow the redirect. Every other failure, a missing path
+// among them, reports false.
+func RepoRootRedirectsOffVolume(repo string) bool {
+	repoAbs, err := filepath.Abs(repo)
+	if err != nil {
+		return false
+	}
+	resolver, err := newSameVolumePathResolver(repoAbs)
+	if err != nil {
+		return gitCeilingPathResolution(err) == GitCeilingPathUnsafe
+	}
+	defer resolver.Close()
+	opened, _, err := resolver.open(repoAbs)
+	if err != nil {
+		return gitCeilingPathResolution(err) == GitCeilingPathUnsafe
+	}
+	_ = opened.Close()
+	return false
+}
+
 func EnsureGitMetadataSafeForSubprocess(repo string) error {
 	if gitMetadataSafeForSubprocess(repo) {
 		return nil

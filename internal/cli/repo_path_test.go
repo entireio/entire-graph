@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -12,8 +13,8 @@ import (
 )
 
 // repoPathCommands is every command that takes --repo, with the other
-// arguments it needs to reach repository resolution. The --repo value is
-// appended by the caller.
+// arguments it needs to reach repository resolution. The --repo value, when
+// the path comes from the flag, is appended by the caller.
 func repoPathCommands(t *testing.T) [][]string {
 	t.Helper()
 	scratch := t.TempDir()
@@ -55,93 +56,96 @@ func repoPathCommands(t *testing.T) [][]string {
 		{"setup", "install", "codex", "--dry-run"},
 		{"setup", "uninstall", "codex", "--dry-run"},
 		{"cache", "prune", "--dry-run", "--cache-dir", cacheDir},
+		// A relative cache root is placed at the repository, so a failure
+		// of the chosen path must not fall back to the working directory.
+		{"cache", "prune", "--dry-run", "--cache-dir", "rel"},
+		{"doctor", "--cache-dir", cacheDir},
 	}
 }
 
-// TestRepoPathThatNamesNoDirectoryFailsEveryCommand pins that a --repo which
-// does not exist, or names a file, fails every command with one message and
-// exit status 1, before any Git subprocess or repository discovery could word
-// it differently, and that stats and cache prune no longer succeed on it. A
-// query answered from a pre-delivered payload never resolves the repository;
-// TestSearchEchoesPreDeliveredPayload pins that.
-func TestRepoPathThatNamesNoDirectoryFailsEveryCommand(t *testing.T) {
-	t.Parallel()
+// badRepoPaths are paths that cannot be confirmed to be a directory: a
+// missing one, a file, and a symlink loop where the platform can make one.
+func badRepoPaths(t *testing.T) map[string]string {
+	t.Helper()
 	root := t.TempDir()
 	file := filepath.Join(root, "afile")
 	if err := os.WriteFile(file, []byte("x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []struct{ name, path string }{
-		{"missing", filepath.Join(root, "nonexistent", "dir")},
-		{"file", file},
-	} {
-		for _, command := range repoPathCommands(t) {
-			args := append(append([]string{}, command...), "--repo", bad.path)
-			t.Run(bad.name+"/"+strings.Join(command[:min(2, len(command))], " "), func(t *testing.T) {
-				t.Parallel()
-				var out bytes.Buffer
-				err := Run(t.Context(), Options{Version: "test", Stdout: &out, Stderr: &out}, args)
-				want := bad.path + ": no such directory"
-				if err == nil || err.Error() != want {
-					t.Fatalf("%v = %v\n%s\nwant error %q", args, err, out.String(), want)
-				}
-				if !errors.Is(err, agentsetup.ErrNoSuchDirectory) || ExitCode(err) != ExitError {
-					t.Fatalf("%v error %v: errors.Is ErrNoSuchDirectory=%t, exit %d, want true and %d",
-						args, err, errors.Is(err, agentsetup.ErrNoSuchDirectory), ExitCode(err), ExitError)
-				}
-			})
-		}
+	paths := map[string]string{"missing": filepath.Join(root, "nonexistent", "dir"), "file": file}
+	loop := filepath.Join(root, "loop")
+	if err := os.Symlink(loop, loop); err == nil {
+		paths["loop"] = loop
+	} else if runtime.GOOS != "windows" {
+		t.Fatalf("create symlink loop: %v", err)
 	}
+	return paths
 }
 
-// TestRepoPathFromEnvironmentThatNamesNoDirectoryFails applies the same rule to
-// ENTIRE_REPO_ROOT, which resolveRepo takes when --repo is absent.
-func TestRepoPathFromEnvironmentThatNamesNoDirectoryFails(t *testing.T) {
+// TestRepoPathThatNamesNoDirectoryFailsEveryCommand pins that a chosen
+// repository path, from --repo or ENTIRE_REPO_ROOT, that cannot be confirmed
+// to be a directory fails every command with one message and exit status 1,
+// before any Git subprocess or repository discovery could word it
+// differently, and that stats and cache prune no longer succeed on it. doctor
+// reports everything before it fails, so it is checked by its report. A query
+// answered from a pre-delivered payload never resolves the repository;
+// TestSearchEchoesPreDeliveredPayload pins that.
+func TestRepoPathThatNamesNoDirectoryFailsEveryCommand(t *testing.T) {
 	t.Parallel()
-	missing := filepath.Join(t.TempDir(), "nonexistent")
-	for _, args := range [][]string{
-		{"symbols"},
-		{"stats"},
-		{"cache", "prune", "--dry-run", "--cache-dir", t.TempDir()},
-		{"agent-guide"},
-		{"setup", "--dry-run"},
-	} {
-		var out bytes.Buffer
-		err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: missing}, Stdout: &out, Stderr: &out}, args)
-		if want := missing + ": no such directory"; err == nil || err.Error() != want {
-			t.Fatalf("ENTIRE_REPO_ROOT=%s %v = %v, want %q", missing, args, err, want)
-		}
-	}
-}
-
-// TestDoctorReportsRepoPathThatNamesNoDirectory keeps doctor's contract of
-// reporting everything before it fails: the bad path is the repo_error and a
-// problem naming where it came from, and the command exits non-zero.
-func TestDoctorReportsRepoPathThatNamesNoDirectory(t *testing.T) {
-	t.Parallel()
-	missing := filepath.Join(t.TempDir(), "nonexistent")
-	for _, tc := range []struct {
-		source string
-		env    EntireEnv
-		args   []string
-	}{
-		{"--repo", EntireEnv{}, []string{"--repo", missing}},
-		{"ENTIRE_REPO_ROOT", EntireEnv{RepoRoot: missing}, nil},
-	} {
-		var out bytes.Buffer
-		err := Run(t.Context(), Options{Version: "test", Env: tc.env, Stdout: &out, Stderr: &out},
-			append([]string{"doctor", "--cache-dir", t.TempDir()}, tc.args...))
-		if err == nil {
-			t.Fatalf("doctor with %s %s succeeded:\n%s", tc.source, missing, out.String())
-		}
-		for _, want := range []string{
-			"repo_error=" + missing + ": no such directory\n",
-			"problem: " + tc.source + " " + missing + ": no such directory\n",
-		} {
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("doctor with %s lacks %q:\n%s", tc.source, want, out.String())
+	for name, bad := range badRepoPaths(t) {
+		for _, source := range []string{"--repo", "ENTIRE_REPO_ROOT"} {
+			for _, command := range repoPathCommands(t) {
+				args := append([]string{}, command...)
+				var env EntireEnv
+				if source == "--repo" {
+					args = append(args, "--repo", bad)
+				} else {
+					env.RepoRoot = bad
+				}
+				t.Run(name+"/"+source+"/"+strings.Join(command[:min(2, len(command))], " "), func(t *testing.T) {
+					t.Parallel()
+					var out bytes.Buffer
+					err := Run(t.Context(), Options{Version: "test", Env: env, Stdout: &out, Stderr: &out}, args)
+					want := bad + ": no such directory"
+					if command[0] == "doctor" {
+						for _, line := range []string{"repo_error=" + want + "\n", "problem: " + source + " " + want + "\n"} {
+							if !strings.Contains(out.String(), line) {
+								t.Errorf("%v lacks %q:\n%s", args, line, out.String())
+							}
+						}
+					} else if err == nil || err.Error() != want || !errors.Is(err, agentsetup.ErrNoSuchDirectory) {
+						t.Fatalf("%v = %v\n%s\nwant error %q", args, err, out.String(), want)
+					}
+					if ExitCode(err) != ExitError {
+						t.Fatalf("%v error %v: exit %d, want %d", args, err, ExitCode(err), ExitError)
+					}
+				})
 			}
 		}
+	}
+}
+
+// TestChosenRepoAsksTheRedirectGuardFirst pins the order in checkChosenRepo:
+// a path the metadata guard's resolver refuses as an off-volume redirect gets
+// the guard's refusal, not the directory check, which would stat the path and
+// follow the redirect. The redirect itself needs a network share to build, so
+// the resolver's answer is supplied here.
+func TestChosenRepoAsksTheRedirectGuardFirst(t *testing.T) {
+	t.Parallel()
+	missing := filepath.Join(t.TempDir(), "nonexistent")
+	var asked []string
+	err := checkChosenRepo(missing, func(path string) bool {
+		asked = append(asked, path)
+		return true
+	})
+	if len(asked) != 1 || asked[0] != missing {
+		t.Fatalf("redirect guard asked %q, want [%q]", asked, missing)
+	}
+	if err == nil || errors.Is(err, agentsetup.ErrNoSuchDirectory) || !strings.Contains(err.Error(), "refuse Git subprocesses") {
+		t.Fatalf("checkChosenRepo on a refused redirect = %v, want the metadata guard's refusal", err)
+	}
+	if err := checkChosenRepo(missing, func(string) bool { return false }); !errors.Is(err, agentsetup.ErrNoSuchDirectory) {
+		t.Fatalf("checkChosenRepo on a missing path = %v, want ErrNoSuchDirectory", err)
 	}
 }
 

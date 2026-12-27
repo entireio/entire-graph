@@ -1890,8 +1890,8 @@ func requireRangeRepoRoot(ctx context.Context, repo, command string) error {
 }
 
 func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, error) {
-	if chosen := cmp.Or(explicit, env.RepoRoot); chosen != "" {
-		if err := agentsetup.RequireDirectory(chosen); err != nil {
+	if chosen := chosenRepo(env, explicit); chosen != "" {
+		if err := checkChosenRepo(chosen, sem.RepoRootRedirectsOffVolume); err != nil {
 			return "", err
 		}
 		return chosen, nil
@@ -1920,6 +1920,25 @@ func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, e
 		return "", explainNotARepository("", err)
 	}
 	return root, nil
+}
+
+// chosenRepo is the repository path the caller chose, --repo before
+// ENTIRE_REPO_ROOT, or "" when the command is left to discover one.
+func chosenRepo(env EntireEnv, explicit string) string {
+	return cmp.Or(explicit, env.RepoRoot)
+}
+
+// checkChosenRepo applies the one rule for a chosen repository path: it must
+// be confirmed to be a directory. The metadata guard's same-volume resolver
+// asks first, so a path it refuses as an off-volume redirect keeps the guard's
+// refusal and is never stat'ed, which would follow the redirect.
+func checkChosenRepo(chosen string, redirectsOffVolume func(string) bool) error {
+	if redirectsOffVolume(chosen) {
+		if err := sem.EnsureGitMetadataSafeForSubprocess(chosen); err != nil {
+			return err
+		}
+	}
+	return agentsetup.RequireDirectory(chosen)
 }
 
 // discoverImplicitCheckoutRoot applies an inherited ceiling without a Git

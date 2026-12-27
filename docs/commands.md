@@ -16,14 +16,18 @@ require `--repo` to name the checkout root: subdirectories are rejected with
 exit 1 before any snapshot is built. Run from inside a subdirectory with no
 `--repo` to analyze the whole checkout with root-relative paths.
 
-`--repo`, or `ENTIRE_REPO_ROOT` when `--repo` is not given, must name an
-existing directory; it need not be a Git checkout. Any other path, a missing
-one or a file, fails every command with `<path>: no such directory` and
-exit 1 before any repository work, `cache prune` and `stats` with
-`--transcript` or `--sessions-dir` included. Flag errors are still reported
-first, and a `query` answered from a pre-delivered payload
-(`ENTIRE_GRAPH_PRESEARCH`) never reads the repository. `doctor` reports it as
-`repo_error` and a problem, and exits non-zero.
+`--repo`, or `ENTIRE_REPO_ROOT` when `--repo` is not given, must be
+confirmed to be a directory; it need not be a Git checkout. A path that
+cannot be, for any reason (missing, a file, a symlink loop, too long, below a
+parent that cannot be searched), fails every command with
+`<path>: no such directory` and exit 1 before any repository work. A path
+whose components redirect off its volume (on Windows, a junction or symlink
+to a network share) is refused by the Git metadata guard instead, with its
+own message and without following the redirect. Both hold for `cache prune`,
+and for `stats` with `--transcript` or `--sessions-dir`. Flag errors are
+still reported first, and a `query` answered from a pre-delivered payload
+(`ENTIRE_GRAPH_PRESEARCH`) never reads the repository. `doctor` reports the
+failure as `repo_error` and a problem, and exits non-zero.
 
 Flags accept `--flag value` or `--flag=value` and may come in any order with
 positional arguments. A flag that takes one value may be given once; only
