@@ -996,6 +996,9 @@ type searchQuery struct {
 	termSet        map[string]bool
 	weights        map[string]float64
 	inflections    searchInflections
+	// symbolSources records which original terms can earn a name or
+	// signature match through each spelling. Nil without inferred terms.
+	symbolSources []uint64
 	// A lookup by declaration name must keep the same BM25 population
 	// across files, including documents that only mention the name.
 	declarationLookup bool
@@ -7472,6 +7475,7 @@ func buildSearchQuery(query string) searchQuery {
 		termSet:               termSet,
 		weights:               weights,
 		inflections:           searchTextInflections(terms, weights),
+		symbolSources:         searchSymbolTermSources(terms, weights),
 		inferredAbbreviations: inferredAbbreviations,
 		aliasTokens:           searchAliasTokenIndex(terms, inferredAbbreviations),
 		words:                 searchQueryWords(rawLower),
@@ -7632,6 +7636,7 @@ func buildSparseSearchQueryExpanded(query string, expanded searchQuery) searchQu
 		termSet:               termSet,
 		weights:               weights,
 		inflections:           expanded.inflections,
+		symbolSources:         searchSymbolTermSources(terms, weights),
 		inferredAbbreviations: aliases,
 		aliasTokens:           searchAliasTokenIndex(terms, aliases),
 		words:                 searchQueryWords(rawLower),
@@ -8325,6 +8330,27 @@ func partialSearchNameDiscount(c *searchCandidate, q searchQuery, words []search
 	return (premium*(total-matches) - wholeNameFloor*support) / total
 }
 
+// Both query builders retain at most 64 terms and put full-weight terms
+// before inferred spellings. Link only the retained alternatives, so an
+// explicitly requested stem stays an independent word. Several words can
+// generate the same spelling.
+func searchSymbolTermSources(terms []string, weights map[string]float64) []uint64 {
+	first := slices.IndexFunc(terms, func(term string) bool { return weights[term] < 1 })
+	if first < 0 {
+		return nil
+	}
+	sources := make([]uint64, len(terms))
+	for i, term := range terms[:first] {
+		for _, form := range append(morphologicalSearchTerms(term), searchAbbreviations(term)...) {
+			if j := slices.Index(terms[first:], form); j >= 0 {
+				sources[i] = 1 << i
+				sources[first+j] |= sources[i]
+			}
+		}
+	}
+	return sources
+}
+
 func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
 	name := strings.ToLower(symbol.Name)
 	signature := strings.ToLower(symbol.Signature)
@@ -8345,13 +8371,41 @@ func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
 		score += exactSymbolBonus(q, symbol)
 		signals = append(signals, "exact-symbol")
 	}
-	for _, term := range q.terms {
+	addSignature := func(term string) {
+		score += searchSignatureWeight * q.weights[term]
+		signals = append(signals, "signature")
+	}
+	var credited, pending uint64
+	for i, term := range q.terms {
+		var sources uint64
+		if q.symbolSources != nil && !q.declarationLookup {
+			sources = q.symbolSources[i]
+			if credited&sources != 0 {
+				continue
+			}
+		}
 		if bonus := searchNameWordBonus(q, symbol, name, term); bonus > 0 {
 			score += bonus
 			signals = append(signals, "symbol-name")
+			credited |= sources
 		} else if searchQueryTermMatches(q, symbol.Signature, signature, term) {
-			score += searchSignatureWeight * q.weights[term]
-			signals = append(signals, "signature")
+			// An alternate spelling may still match the name. Give it
+			// priority over a parameter that uses the literal spelling.
+			if sources != 0 {
+				pending |= 1 << i
+			} else {
+				addSignature(term)
+			}
+		}
+	}
+	if pending != 0 {
+		// The literal comes first. Even a shared stem can be a
+		// substring of that same match, so don't count it again.
+		for i, sources := range q.symbolSources {
+			if pending&(1<<i) != 0 && credited&sources == 0 {
+				addSignature(q.terms[i])
+				credited |= sources
+			}
 		}
 	}
 	// Registration-table aliases (e.g. a command verb bound to this handler) match

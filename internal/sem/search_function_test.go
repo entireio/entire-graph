@@ -408,6 +408,102 @@ func TestSearchWholeNameInDescription(t *testing.T) {
 	})
 }
 
+func TestSearchWholeNameWithParameterVariants(t *testing.T) {
+	// Only the variable spelling changes. A suffix must not let a single
+	// matching parameter outrank the whole name and the same body evidence.
+	const source = `class Wheel {
+    // Rapid motion across a spindle.
+    int roll(int speed) {
+        int height = speed;
+        return height;
+    }
+    // Rapid motion across a spindle.
+    int rollDraft(int height) {
+        int speed = height;
+        return speed;
+    }
+}`
+	for _, word := range []string{"height", "radius", "meters"} {
+		t.Run(word, func(t *testing.T) {
+			files := map[string]string{"Wheel.java": strings.ReplaceAll(source, "height", word)}
+			checkScoringModes(t, files, "roll "+word+" motion spindle", func(t *testing.T, hits []SearchResult) {
+				if len(hits) < 2 || hits[0].SymbolName != "roll" || hits[1].SymbolName != "rollDraft" {
+					t.Fatalf("expected roll then rollDraft, got %v", hits)
+				}
+				if !searchResultHasSignal(hits[1], "signature") {
+					t.Error("lost the parameter match")
+				}
+				for _, hit := range hits[:2] {
+					if !searchResultHasSignal(hit, "all-query-terms") {
+						t.Errorf("incomplete evidence for %s", hit.SymbolName)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestSearchSymbolSpellingCredit(t *testing.T) {
+	// One written word earns one signature match. An inferred spelling
+	// can supply it when the literal is missing, even with two possible stems.
+	for _, tc := range []struct {
+		query, parameter string
+		credit           float64
+	}{
+		{"height", "height", 1},
+		{"radius", "radius", 1},
+		{"meters", "meters", 1},
+		{"meters", "meter", searchMorphologyWeight},
+		{"meters", "meter, meters", 1},
+		{"moving", "moving", 1},
+		{"moving", "move", searchMorphologyWeight},
+		{"folded", "folded", 1},
+		{"folded", "fold", searchMorphologyWeight},
+		{"authentication", "authentication", 1},
+		{"authentication", "authentication, auth", 1},
+		{"authentication", "auth", searchAbbreviationTermWeight},
+		{"authentication", "author", 0},
+		{"folded folding", "fold", searchMorphologyWeight},
+		{"folded folding", "folded", 1},
+		{"folded folding", "folded, folding", 2},
+		{"radius meters", "radius, meters", 2},
+		{"meter meters", "meter, meters", 2},
+	} {
+		t.Run(tc.query+"/"+tc.parameter, func(t *testing.T) {
+			q := buildSearchQuery(tc.query)
+			symbol := SymbolRecord{Name: "Probe", Kind: "method"}
+			base, _ := symbolSearchScore(q, symbol)
+			symbol.Signature = "Probe(" + tc.parameter + ")"
+			got, signals := symbolSearchScore(q, symbol)
+			if want := base + searchSignatureWeight*tc.credit; got != want || slices.Contains(signals, "signature") != (tc.credit > 0) {
+				t.Errorf("score %g with %v, want %g", got, signals, want)
+			}
+		})
+	}
+}
+
+func TestSearchAlternateNameBeforeSignature(t *testing.T) {
+	// The name is stronger evidence than a matching parameter, even if
+	// the query's literal spelling occurs only in that parameter.
+	for _, tc := range []struct {
+		query searchQuery
+		name  string
+		word  string
+	}{
+		{buildSearchQuery("moving surface"), "Move", "moving"},
+		{buildSearchQuery("authentication surface"), "Auth", "authentication"},
+		{buildSparseSearchQuery("authentication surface"), "Auth", "authentication"},
+	} {
+		symbol := SymbolRecord{Name: tc.name, Kind: "method"}
+		alone, _ := symbolSearchScore(tc.query, symbol)
+		symbol.Signature = tc.name + "(" + tc.word + ")"
+		together, signals := symbolSearchScore(tc.query, symbol)
+		if together != alone || !slices.Contains(signals, "symbol-name") {
+			t.Errorf("%q name %g, with parameter %g %v", tc.query.rawLower, alone, together, signals)
+		}
+	}
+}
+
 func TestSearchSparseWholeNameCredit(t *testing.T) {
 	// Both passages supply the same words. The whole name should stay
 	// ahead of one component plus a parameter, by less as coverage falls.

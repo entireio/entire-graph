@@ -52,6 +52,11 @@ word never counts for as much as two. Repeated and absent words do not
 dilute that share. When deciding whether a query is about a declaration,
 search also considers the indexed parts of compound identifiers.
 
+In a description, a word earns one match across a symbol's name and
+signature. A name match takes priority. A stem or abbreviation can stand
+in for a missing word, but cannot earn a second match for it. If the
+query explicitly includes both spellings, each can contribute.
+
 When a query word matches the whole symbol name, the other words in the
 same result help distinguish it from a match inside a longer name. Each
 word outside the qualified name contributes once, with partial credit
