@@ -859,12 +859,57 @@ call, `script:` and `global:` look the name up at file scope (`global:`
 only finds a function declared `global:`), and `local:` and `private:`
 look only in the current scope.
 Drive-qualified names such as `function:` keep their written name.
-Fast and full profiles resolve static dot-sourcing and
-`Import-Module` within the repository, including `$PSScriptRoot` paths.
-Graph assumes the working directory is the repository root throughout
-execution. Relative paths such as `./helpers.ps1` use this directory even
-inside a dot-sourced script. `$PSScriptRoot` uses the directory of the
-script containing the reference. Runtime directory changes are not modeled.
+
+The fast and full profiles record `Import-Module ./Rates.psm1`, a leading
+`using module ./Rates.psm1` directive and dot-sourcing (`. ./helpers.ps1`)
+as `IMPORTS` edges to repository files. A call to a visible function in
+an imported file gets a `CALLS` edge with `import_resolved` resolution.
+If a literal module name or path has no unique repository target, Graph
+records a `name_only` import without binding any calls to that module.
+Bare names share a lowercase ID such as `external:import:absentrates`.
+For a relative path, the ID uses the same base as file lookup. For example,
+in `a/run.ps1`, both `using module ./Util.psm1` and
+`Import-Module "$PSScriptRoot/Util.psm1"` refer to
+`external:import:./a/util.psm1` when the file is missing.
+`Import-Module ./Util.psm1` refers to `external:import:./util.psm1` at the
+repository root. The full profile keeps the original spelling in the
+import evidence.
+
+Relative paths in `using module` use the declaring script's directory.
+Use `./Rates.psm1` or `.\Rates.psd1` to select a file beside the script.
+A bare specifier such as `Rates` or `Rates.psm1` names a module. Graph
+looks up the whole name, including any suffix, and requires a unique
+module location in the repository.
+
+For example, `Import-Module Contoso.Tools` and `using module Contoso.Tools`
+look up a module by name. Graph uses the repository index for this lookup.
+At runtime the module must be discoverable on the module search path.
+With only a sibling `Contoso.Tools.psm1`, the relative path `./Contoso.Tools`
+produces a `name_only` import and no call to the sibling's functions.
+Use `./Contoso.Tools.psm1` to select the file. If `./Contoso.Tools` is a
+directory, both commands look inside it first.
+
+Only `Import-Module` infers an extension for a relative path, and only
+when the final component has no dot. For example, `Import-Module ./v1.2/Rates`
+can load `v1.2/Rates.psm1`. The corresponding `using module` directive
+requires the filename or a module directory.
+
+Both `using module` and `Import-Module` honor an explicit filename.
+If `./Rates.psm1` is missing, `Rates.psm1.psm1` cannot supply its functions.
+A directory path such as `./Rates/` selects `Rates/Rates.psd1` or
+`Rates/Rates.psm1`, even when `Rates.psm1` sits beside the directory.
+Any indexed file under `Rates/` identifies the directory, including
+`Rates/Readme.md`. In that case `Import-Module ./Rates` also looks inside
+the directory and stays unbound if neither module file exists there.
+In a double-quoted path, a backtick before a dollar sign makes it literal.
+For example, ``"./One`$Coin.psm1"`` selects the same file as `'./One$Coin.psm1'`.
+
+For `Import-Module` and dot-sourcing, Graph assumes the working directory
+is the repository root, even inside a dot-sourced script. In those two
+forms, `$PSScriptRoot` uses the directory of the script containing the
+reference. Graph skips variable expressions in `using module` and does
+not model runtime directory changes.
+
 For a manifest import, the import edge targets the `.psd1` file. Graph
 follows a literal `RootModule` or `ModuleToProcess` to find functions.
 Without either key, Graph records the import without inferring a script.
@@ -872,9 +917,9 @@ It follows top-level dot-sources transitively and applies static
 `Export-ModuleMember -Function` and `FunctionsToExport` restrictions to
 module imports. Dot-sourced scripts share their caller's scope. Lookup
 walks enclosing functions before file scope and compares command names
-case-insensitively. Graph skips external
-cmdlets, dynamic invocations and ambiguous targets. It never runs
-PowerShell or loads installed modules.
+case-insensitively. Graph skips external cmdlets, dynamic invocations
+and ambiguous call targets. It never runs PowerShell or loads installed
+modules.
 
 ## Templates
 
