@@ -2019,7 +2019,10 @@ function Run {
         assert_eq!(imports, ["lib.ps1", "Tools.ps1"], "{edges:?}");
         assert_eq!(
             calls(&edges),
-            [(4, "Start-Work", "import_resolved"), (5, "Get-Tool", "import_resolved")]
+            [
+                (4, "Start-Work", "import_resolved"),
+                (5, "Get-Tool", "import_resolved")
+            ]
         );
     }
 
@@ -2070,7 +2073,11 @@ function Run {
         let source = "function global:Helper {}\nglobal:Helper\nHelper\n& 'global:Helper'\n";
         assert_eq!(
             calls(&run(&[("a.ps1", source)])),
-            [(2, "Helper", "exact"), (3, "Helper", "exact"), (4, "Helper", "exact")]
+            [
+                (2, "Helper", "exact"),
+                (3, "Helper", "exact"),
+                (4, "Helper", "exact")
+            ]
         );
     }
 
