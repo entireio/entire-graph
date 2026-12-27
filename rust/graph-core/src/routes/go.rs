@@ -164,6 +164,25 @@ enum Holder {
 // replaces a field before a caller is visited.
 type HolderSlot<'a> = (FnKey<'a>, Option<usize>);
 type FieldValues<'a> = Vec<(&'a str, OriginId)>;
+type HolderUpdates<'a> = HashMap<(BindingId, &'a str), OriginId>;
+// Reserve the work item, visited key and links before expanding either
+// side of a many-to-many field projection.
+const WORK_PER_FIELD_LINK: usize = 64;
+
+// Pointer parameters may name one storage slot at a call. Keep the
+// versions in walk order so a read only sees writes that preceded it.
+#[derive(Default)]
+struct FieldAccess {
+    writes: Vec<OriginId>,
+    reads: Vec<(OriginId, OriginId)>,
+}
+
+struct FieldExit {
+    site: usize,
+    input: OriginId,
+    written: Option<OriginId>,
+    access: FieldAccess,
+}
 
 struct HolderParam<'a> {
     ty: &'a str,
@@ -341,6 +360,7 @@ enum WalkTask {
         is_short: bool,
     },
     FinishRangeOrRecv(Node),
+    PublishHolderFields,
     MarkEscapedReturn(Node),
     /// A branch of an `if`: its own scope, region and write log.
     Branch(Node),
@@ -2177,6 +2197,10 @@ struct Resolver<'a> {
     // The same helper can be called with unrelated owners. Substitute
     // its incoming fields at the particular call that consumed them.
     holder_inputs: HashMap<(usize, OriginId), OriginId>,
+    pending_holder_fields: Vec<HolderUpdates<'a>>,
+    replaced_fields: HashSet<(BindingId, &'a str)>,
+    pointer_fields: HashMap<(BindingId, &'a str), FieldAccess>,
+    last_field_write: HashMap<&'a str, OriginId>,
     field_sources: HashMap<OriginId, Vec<(OriginId, bool)>>,
     possible_inputs: Vec<(OriginId, OriginId)>,
     embedded_routers: HashMap<&'a str, &'static str>,
@@ -2422,6 +2446,24 @@ impl<'a> Resolver<'a> {
 
     fn field_origin(&mut self, owner: BindingId, field: &'a str, shared: OriginId) -> OriginId {
         if let Some(&oid) = self.field_origins.get(&(owner, field)) {
+            // Only a write through a different pointer could change this
+            // read. Defer that choice until we know the caller's owners.
+            if let Some(&last) = self.last_field_write.get(field).filter(|&&n| n > oid) {
+                if let Some(access) = self.pointer_fields.get(&(owner, field)) {
+                    if let Some(&(read, previous)) = access.reads.last() {
+                        if read > last && previous == oid {
+                            return read;
+                        }
+                    }
+                    let read = self.new_field_origin(shared);
+                    self.pointer_fields
+                        .entry((owner, field))
+                        .or_default()
+                        .reads
+                        .push((read, oid));
+                    return read;
+                }
+            }
             return oid;
         }
         let oid = self.new_field_origin(shared);
@@ -2513,6 +2555,9 @@ impl<'a> Resolver<'a> {
             }
             for &(field, oid) in &param.fields {
                 self.field_origins.insert((id, field), oid);
+                if param.by_pointer {
+                    self.pointer_fields.entry((id, field)).or_default();
+                }
             }
         }
     }
@@ -2560,7 +2605,13 @@ impl<'a> Resolver<'a> {
         self.field_sources.insert(target, vec![(src, false)]);
     }
 
-    fn pass_holder(&mut self, site: usize, key: HolderSlot<'a>, arg: Node) -> bool {
+    fn pass_holder(
+        &mut self,
+        site: usize,
+        key: HolderSlot<'a>,
+        arg: Node,
+        updates: &mut HolderUpdates<'a>,
+    ) -> bool {
         let Some(param) = self.holder_params.get(&key) else {
             return true;
         };
@@ -2581,14 +2632,15 @@ impl<'a> Resolver<'a> {
         let Some(fields) = fields else {
             return false;
         };
-        // A later declaration may replace a field through this pointer.
-        // Keep the caller's entry snapshot intact until all bodies are known.
+        // All operands must read the pre-call fields. Two pointers to one
+        // object share a single outgoing slot, even for receiver calls.
         let caller = owner.filter(|_| by_pointer).map(|owner| {
             let mut outputs = Vec::with_capacity(fields.len());
             for &(field, _) in &fields {
-                let output = self.new_field_origin(self.router_fields[field]);
-                self.store_field(owner, field, output);
-                outputs.push(output);
+                let output = updates
+                    .entry((owner, field))
+                    .or_insert_with(|| self.new_field_origin(self.router_fields[field]));
+                outputs.push(*output);
             }
             HolderCall {
                 owner,
@@ -2613,6 +2665,7 @@ impl<'a> Resolver<'a> {
         recv: Node,
         method: &'a str,
         args: &[Node],
+        updates: &mut HolderUpdates<'a>,
     ) -> bool {
         let base = receiver_base(recv, self.src);
         let method_expr = base.ty() == b"identifier"
@@ -2634,11 +2687,11 @@ impl<'a> Resolver<'a> {
             return true;
         }
         let key = (ty, method);
-        self.pass_holder(site, (key, None), receiver)
+        self.pass_holder(site, (key, None), receiver, updates)
             && values
                 .iter()
                 .enumerate()
-                .all(|(i, &value)| self.pass_holder(site, (key, Some(i)), value))
+                .all(|(i, &value)| self.pass_holder(site, (key, Some(i)), value, updates))
     }
 
     // Intern one binding per field along the path. A closure writing an
@@ -3003,6 +3056,14 @@ impl<'a> Resolver<'a> {
             }
         }
         Some((b, source, fields))
+    }
+
+    fn note_field_write(&mut self, owner: BindingId, field: &'a str, value: OriginId) {
+        if let Some(access) = self.pointer_fields.get_mut(&(owner, field)) {
+            self.replaced_fields.insert((owner, field));
+            access.writes.push(value);
+            self.last_field_write.insert(field, value);
+        }
     }
 
     fn store_field(&mut self, owner: BindingId, field: &'a str, value: OriginId) {
@@ -4378,6 +4439,15 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 WalkTask::FinishRangeOrRecv(node) => self.finish_range_or_recv(node),
+                WalkTask::PublishHolderFields => {
+                    if let Some(updates) = self.pending_holder_fields.pop() {
+                        let mut ordered: Vec<_> = updates.into_iter().collect();
+                        ordered.sort_unstable_by_key(|&(_, oid)| oid);
+                        for ((owner, field), output) in ordered {
+                            self.store_field(owner, field, output);
+                        }
+                    }
+                }
                 WalkTask::MarkEscapedReturn(item) => {
                     self.mark_escaped(item, true);
                     if let Some(lit) = self.scopes.last().and_then(|s| s.literal) {
@@ -4553,6 +4623,7 @@ impl<'a> Resolver<'a> {
                             let name = self.text(name);
                             if let Some(&group) = self.router_fields.get(name) {
                                 let target = self.new_field_origin(group);
+                                self.note_field_write(owner, name, target);
                                 self.store_field(owner, name, target);
                                 if let Some(&src) = stored.get(&i) {
                                     self.copy_field(target, src);
@@ -4761,6 +4832,9 @@ impl<'a> Resolver<'a> {
             if old != new {
                 let joined = self.new_field_origin(self.router_fields[key.1]);
                 self.field_origins.insert(key, joined);
+                if self.replaced_fields.contains(&key) {
+                    self.note_field_write(key.0, key.1, joined);
+                }
                 self.holder_links.extend([(joined, old), (joined, new)]);
                 self.field_sources
                     .insert(joined, vec![(old, true), (new, true)]);
@@ -4956,6 +5030,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn walk_func(&mut self, func: Node, recv_ty: &'a str, fn_name: &'a str) -> bool {
+        self.last_field_write = HashMap::new();
         self.push_scope(true);
         if let Some(recv) = func.field(b"receiver") {
             for p in recv
@@ -5446,6 +5521,7 @@ impl<'a> Resolver<'a> {
                 && self.imports.contains_key(self.text(rn))
         });
         let mut param_consumed = vec![false; args.len()];
+        let mut updates = HolderUpdates::new();
         match fun.ty() {
             b"func_literal" => {
                 // A directly invoked literal has exactly one argument list.
@@ -5477,7 +5553,7 @@ impl<'a> Resolver<'a> {
             }
             b"identifier" if !self.is_local_declared(method) => {
                 for (i, &arg) in args.iter().enumerate() {
-                    if !self.pass_holder(node.end(), (("", method), Some(i)), arg) {
+                    if !self.pass_holder(node.end(), (("", method), Some(i)), arg, &mut updates) {
                         return false;
                     }
                     if self.param_origins.contains_key(&("", method, i)) {
@@ -5495,7 +5571,7 @@ impl<'a> Resolver<'a> {
             }
             b"selector_expression" if !is_pkg_call => {
                 if let Some(rn) = recv_node.filter(|_| !self.holder_params.is_empty()) {
-                    if !self.pass_method_holders(node.end(), rn, method, &args) {
+                    if !self.pass_method_holders(node.end(), rn, method, &args, &mut updates) {
                         return false;
                     }
                 }
@@ -5659,6 +5735,10 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+        if !updates.is_empty() {
+            self.pending_holder_fields.push(updates);
+            stack.push(WalkTask::PublishHolderFields);
+        }
         push_call_operands(stack, callee, args);
         true
     }
@@ -5749,7 +5829,7 @@ impl<'a> Resolver<'a> {
     // A closure assigning a field changes the storage, not the router
     // previously read from it. Only pointer parameters share that storage.
     fn propagate_field_writes(&mut self) -> bool {
-        if self.rewritten_decls.is_empty() || self.holder_params.is_empty() {
+        if self.holder_params.is_empty() {
             return true;
         }
         let mut writes = HashSet::new();
@@ -5758,7 +5838,7 @@ impl<'a> Resolver<'a> {
                 writes.insert(key);
             }
         }
-        if writes.is_empty() {
+        if writes.is_empty() && self.replaced_fields.is_empty() {
             return true;
         }
         let mut callers = HashMap::new();
@@ -5779,7 +5859,8 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        if !spread(&mut writes, &callers, &mut self.budget)
+        if !spread(&mut self.replaced_fields, &callers, &mut self.budget)
+            || !spread(&mut writes, &callers, &mut self.budget)
             || !spread(&mut writes, &callees, &mut self.budget)
         {
             return false;
@@ -5792,29 +5873,85 @@ impl<'a> Resolver<'a> {
         true
     }
 
+    // Collect reads and writes by the caller's outgoing slot. Value
+    // arguments never publish writes, even if they contain the same router.
+    fn holder_exits(&mut self) -> Option<HashMap<OriginId, FieldExit>> {
+        let mut exits = HashMap::new();
+        for param in self.holder_params.values() {
+            let Some(id) = param.pointer else { continue };
+            for (index, &(field, formal)) in param.fields.iter().enumerate() {
+                let key = (id, field);
+                let access = &self.pointer_fields[&key];
+                if param.callers.is_empty() {
+                    for &(read, previous) in &access.reads {
+                        self.holder_links
+                            .extend([(read, previous), (previous, read)]);
+                    }
+                }
+                for call in &param.callers {
+                    let work = access.writes.len().saturating_add(access.reads.len());
+                    if !charge(&mut self.budget, work.saturating_mul(WORK_PER_FIELD_LINK)) {
+                        return None;
+                    }
+                    let exit = exits
+                        .entry(call.outputs[index])
+                        .or_insert_with(|| FieldExit {
+                            site: call.site,
+                            input: formal,
+                            written: None,
+                            access: FieldAccess::default(),
+                        });
+                    if self.replaced_fields.contains(&key) {
+                        let value = self.field_origins[&key];
+                        exit.written = exit.written.max(Some(value));
+                    }
+                    exit.access.writes.extend_from_slice(&access.writes);
+                    exit.access.reads.extend_from_slice(&access.reads);
+                }
+            }
+        }
+        Some(exits)
+    }
+
     // Resolve pointer writes after walking every body, independent of
-    // declaration order. Follow copies and branch alternatives backwards
-    // from the exit field. A formal input stands for the actual router at
+    // declaration order. A formal input stands for the actual router at
     // this call, while a fresh router carries the callee's own effects.
     fn link_holder_outputs(&mut self) -> bool {
+        let Some(exits) = self.holder_exits() else {
+            return false;
+        };
         let mut pending = Vec::new();
-        for param in self.holder_params.values() {
-            for call in &param.callers {
-                for (&(field, formal), &out) in param.fields.iter().zip(&call.outputs) {
-                    let exit = param
-                        .pointer
-                        .map_or(formal, |id| self.field_origins[&(id, field)]);
-                    pending.push((exit, call.site, out, false));
-                }
+        for (out, mut exit) in exits {
+            // An unchanged argument cannot restore the entry router over
+            // a write through another pointer to the same storage.
+            let value = exit.written.unwrap_or(exit.input);
+            pending.push((value, exit.site, out, false));
+            if exit.access.reads.is_empty() {
+                continue;
+            }
+            exit.access.writes.sort_unstable();
+            let mut versions = HashMap::from([(value, out)]);
+            for (read, previous) in exit.access.reads {
+                let before = exit.access.writes.partition_point(|&w| w < read);
+                let source = exit.access.writes[..before]
+                    .last()
+                    .map_or(previous, |&w| w.max(previous));
+                // Keep an intermediate router separate if another write
+                // followed this read. Only this invocation sees the effect.
+                let actual = *versions.entry(source).or_insert_with(|| {
+                    let group = self.origins[out].field_group.unwrap_or(out);
+                    let version = self.new_field_origin(group);
+                    pending.push((source, exit.site, version, false));
+                    version
+                });
+                self.holder_inputs.insert((exit.site, read), actual);
+                self.holder_links.push((read, actual));
             }
         }
         // A helper can itself pass the holder to another helper. When a
         // returned value acquires a source, revisit only the uses waiting
         // for that value. Each projection runs once, even for recursion.
         // The initial items were charged when the fields were projected.
-        // Reserve space for the work item, visited key and new links before
-        // expanding either side of a many-to-many projection.
-        const WORK_PER_LINK: usize = 64;
         let mut uses: HashMap<OriginId, HashSet<(usize, OriginId, bool)>> = HashMap::new();
         while let Some((value, site, out, conditional)) = pending.pop() {
             if !uses
@@ -5839,7 +5976,7 @@ impl<'a> Resolver<'a> {
                 if let Some(waiting) = uses.get(&out) {
                     if !charge(
                         &mut self.budget,
-                        waiting.len().saturating_mul(WORK_PER_LINK),
+                        waiting.len().saturating_mul(WORK_PER_FIELD_LINK),
                     ) {
                         return false;
                     }
@@ -5852,7 +5989,7 @@ impl<'a> Resolver<'a> {
                 if let Some(sources) = self.field_sources.get(&value) {
                     if !charge(
                         &mut self.budget,
-                        sources.len().saturating_mul(WORK_PER_LINK),
+                        sources.len().saturating_mul(WORK_PER_FIELD_LINK),
                     ) {
                         return false;
                     }
@@ -6250,6 +6387,10 @@ pub(super) fn go(
         holder_params: HashMap::new(),
         holder_links: Vec::new(),
         holder_inputs: HashMap::new(),
+        pending_holder_fields: Vec::new(),
+        replaced_fields: HashSet::new(),
+        pointer_fields: HashMap::new(),
+        last_field_write: HashMap::new(),
         field_sources: HashMap::new(),
         possible_inputs: Vec::new(),
         embedded_routers: facts.embedded,
@@ -6630,6 +6771,53 @@ func bind(r *chi.Mux) {{
     fn route_ids(src: &str) -> Vec<String> {
         let (_, rows) = resolve_source(src.to_owned());
         rows.into_iter().map(|r| r.to_id).collect()
+    }
+
+    #[test]
+    fn aliased_arguments_observe_writes_in_call_order() {
+        let src = r#"package docs
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+type Folder struct { Index *chi.Mux }
+func page(http.ResponseWriter, *http.Request) {}
+func cut(h http.Handler) http.Handler { return http.StripPrefix("/docs", h) }
+
+func (dst *Folder) install(view *Folder) {
+    dst.Index = chi.NewRouter()
+    view.Index.Use(cut)
+}
+func reset(dst *Folder, saved *chi.Mux) {
+    dst.Index = chi.NewRouter()
+    saved.Use(cut)
+}
+func register(s, first, second, changed *Folder) {
+    saved := s.Index
+    s.install(s)
+    s.Index.Get("/private", page)
+    saved.Get("/saved", page)
+
+    first.install(second)
+    first.Index.Get("/public", page)
+    second.Index.Get("/separate", page)
+
+    old := changed.Index
+    reset(changed, changed.Index)
+    changed.Index.Get("/fresh", page)
+    old.Get("/old", page)
+}
+"#;
+        let mut ids = route_ids(src);
+        ids.sort();
+        assert_eq!(
+            ids,
+            [
+                "external:route:/fresh",
+                "external:route:/public",
+                "external:route:/saved"
+            ]
+        );
     }
 
     #[test]

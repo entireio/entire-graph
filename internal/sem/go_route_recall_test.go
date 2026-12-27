@@ -152,6 +152,7 @@ func goRouteSnapshotSet(t *testing.T, repo string, byOwner bool) []string {
 // goRouteEngineDifferences explains each deliberate difference in route
 // recovery or handler attribution between the two engines.
 var goRouteEngineDifferences = map[string]string{
+	"aliased holder arguments":                                                              "Repeated arguments read the same incoming router. Only the shared field sees a replacement, leaving saved routers and independent inputs intact.",
 	"pointer aliases and helper replacements":                                               "Saved pointers keep the old owner. Replacing a field through a pointer affects registrations on the new router alone.",
 	"linked and separate router holders":                                                    "Stripping follows a shared router pointer. Replacing a field in a value copy leaves the original router alone.",
 	"parenthesized selector":                                                                "Rust recognizes the parsed method even without an adjacent opening parenthesis.",
@@ -232,6 +233,7 @@ var goRouteEngineDifferences = map[string]string{
 // goRouteGoEngineWant pins the Go engine's expected routes for the detail
 // runner and for snapshot cases with explicit per-engine controls.
 var goRouteGoEngineWant = map[string][]string{
+	"aliased holder arguments":                      nil,
 	"pointer aliases and helper replacements":       nil,
 	"linked and separate router holders":            {"/preview -> page [unplaced]"},
 	"parenthesized selector":                        nil,
@@ -5055,6 +5057,34 @@ func keep(h http.Handler) http.Handler { return h }
 		{name: "parenthesized selector with unrelated comment", content: parens + hint, want: info},
 		{name: "comment before arguments", content: comment, want: info},
 		{name: "comment before arguments with unrelated comment", content: comment + hint, want: info},
+		{
+			name: "aliased holder arguments",
+			content: middleware + `
+type Folder struct { Index *chi.Mux }
+
+func copyIndex(dst, src *Folder) { dst.Index = src.Index }
+func reset(dst, view *Folder) {
+	dst.Index = chi.NewRouter()
+	dst.Index.Use(trim)
+}
+
+func register(s, changed, clean *Folder) {
+	s.Index.Use(trim)
+	copyIndex(s, s)
+	s.Index.Get("/private", page)
+
+	saved := changed.Index
+	alias := changed
+	reset(changed, alias)
+	changed.Index.Get("/wrapped", page)
+	saved.Get("/saved", page)
+
+	copyIndex(changed, clean)
+	changed.Index.Get("/public", page)
+}
+`,
+			want: []string{"/saved -> page [unplaced]", "/public -> page [unplaced]"},
+		},
 		{
 			name: "pointer aliases and helper replacements",
 			content: middleware + `
