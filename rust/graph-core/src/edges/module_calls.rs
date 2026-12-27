@@ -332,15 +332,13 @@ impl Modules<'_> {
         let Some(sites) = &f.module_sites else {
             return Cow::Borrowed(source);
         };
-        // Leave Zsh scripts without imports to the ordinary shell call pass.
-        if f.language == "Zsh" && sites.imports.is_empty() {
-            return Cow::Borrowed(source);
-        }
-        let mut masked = None;
-        let lang = f.language.as_str();
-        // A Zsh source with an unknown directory or missing script must
-        // not let a later command bind by name to an unrelated file.
-        let unknown_sources: Vec<_> = if lang == "Zsh" {
+        let unknown_sources: Vec<_> = if f.language == "Zsh" {
+            // Leave scripts without imports to the ordinary shell call pass.
+            if sites.imports.is_empty() {
+                return Cow::Borrowed(source);
+            }
+            // An unknown directory or missing script must not let a later
+            // command bind by name to an unrelated file.
             sites
                 .imports
                 .iter()
@@ -350,6 +348,8 @@ impl Modules<'_> {
         } else {
             Vec::new()
         };
+        let mut masked = None;
+        let lang = f.language.as_str();
         let mut owners = f
             .symbols
             .iter()
