@@ -1067,6 +1067,106 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_unconditional_functions_keep_their_export_binding() {
+        for (declaration, expected) in [
+            ("local ping; do function ping() end end", Some("ping")),
+            ("local ping; function ping() end", Some("ping")),
+            (
+                "local ping; do function ping<T>(v: T): T return v end end",
+                Some("ping"),
+            ),
+            ("function ping() end", Some("ping")),
+            (
+                "local ping; do do function ping() end end end",
+                Some("ping"),
+            ),
+            ("local ping; do local function ping() end end", None),
+            ("local ping; if flag then function ping() end end", None),
+            ("local ping; do function ping() end; ping = nil end", None),
+            ("local ping; do function ping() end end; ping = other", None),
+            (
+                "local function ping() end; do local ping = nil end",
+                Some("ping"),
+            ),
+        ] {
+            let source = format!("{declaration}; local M = {{ ping = ping }}; return M");
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+    }
+
+    #[test]
+    fn lua_loop_carried_aliases_invalidate_exports() {
+        for statements in [
+            "while c do x.ping = nil; x = M end",
+            "while c do x.ping = nil; x = M; if stop then break end end",
+            "for i = 1, 2 do x['ping'] = nil; x = M end",
+            "repeat x[key] = nil; x = M until done",
+            "for k, v in iter() do function x:ping() end; x = M end",
+            "while c do local a = x; a.ping = nil; if flag then x = M end end",
+            "local y = {}; while c do x.ping = nil; x = y; y = M end",
+            "local y = {}; while c do x, y = y, M end; x.ping = nil",
+            "while c do do x.ping = nil end; x = M end",
+            "while c do while d do x.ping = nil end; x = M end",
+        ] {
+            let source = format!(
+                "local M = {{}}; function M.ping() end; local x = {{}}; {statements}; return M"
+            );
+            assert_lua_require("ping", &[(&source, None)]);
+        }
+    }
+
+    #[test]
+    fn lua_loop_writes_respect_shadowing_and_rebinding() {
+        for statements in [
+            "x.ping = nil; x = M",
+            "while c do x.ping = nil; x = M; break end",
+            "while c do x.ping = nil; x = M; do break end end",
+            "while c do x.other = nil; x = M end",
+            "while c do x.other = nil; x = M; if done then return M end end",
+            "while c do x = {}; x.ping = nil; x = M end",
+            "while c do local x = {}; x.ping = nil; x = M end",
+            "while c do x.ping = nil; do local x = M end end",
+            "for x in iter() do x.ping = nil; x = M end",
+            "while c do x.ping = nil; x = M; x = {} end",
+        ] {
+            let source = format!(
+                "local M = {{}}; function M.ping() end; local x = {{}}; {statements}; return M"
+            );
+            assert_lua_require("ping", &[(&source, Some("M.ping"))]);
+        }
+    }
+
+    #[test]
+    fn lua_loop_revisits_preserve_declarations_and_unrelated_paths() {
+        let source = "local M = { sub = {} }; function M.sub.ping() end; \
+                      local x = { sub = {} }; while c do \
+                      x.sub['ping'] = nil; x = M; M.during = function() end end; \
+                      M.after = function() end; return M";
+        assert_lua_require("sub.ping", &[(source, None)]);
+        assert_lua_require("after", &[(source, Some("M.after"))]);
+        let restored = "local function send() end; local M = {}; function M.ping() end; \
+                        local x = {}; while c do x.ping = nil; x = M end; \
+                        M.ping = send; return M";
+        assert_lua_require("ping", &[(restored, Some("send"))]);
+        for path in ["lib.lua", "lib.luau"] {
+            let (inv, _) = fixture("Lua", true, &[(path, source)]);
+            let symbols = &inv.files[0].symbols;
+            let module = symbols.iter().find(|s| s.qualified_name == "M");
+            let Some(module) = module else {
+                panic!("missing module in {path}")
+            };
+            for name in ["M.during", "M.after"] {
+                let mut found = symbols.iter().filter(|s| s.qualified_name == name);
+                assert_eq!(
+                    found.next().map(|s| s.container_id.as_str()),
+                    Some(module.id.as_str())
+                );
+                assert!(found.next().is_none(), "duplicate {name} in {path}");
+            }
+        }
+    }
+
+    #[test]
     fn lua_require_follows_explicit_function_references() {
         let cases = [
             (

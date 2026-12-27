@@ -100,6 +100,9 @@ struct Bindings<'a, 'd> {
     names: HashMap<&'a [u8], Value>,
     tables: Vec<Table>,
     scopes: Vec<Scope<'a>>,
+    // Each loop accumulates entry receivers from a finite set of file-level
+    // tables. Keep inner loops' inputs across visits to their outer loop.
+    loop_inputs: HashMap<usize, HashMap<&'a [u8], BTreeSet<usize>>>,
     owners: Owners,
     returned: Option<Value>,
     terminal: bool,
@@ -115,6 +118,8 @@ struct Scope<'a> {
     shadows: HashMap<&'a [u8], Option<Value>>,
     writes: HashMap<&'a [u8], Write>,
     may_skip_write: bool,
+    loop_node: Option<Node>,
+    revisit: bool,
     conditional: bool,
     // A block can guarantee a return only if it covers every path and
     // each completed branch returned. Track the current branch separately.
@@ -170,33 +175,79 @@ impl<'a> Bindings<'a, '_> {
         }
     }
 
-    fn leave(&mut self) {
-        if let Some(scope) = self.scopes.pop() {
-            if scope.exhaustive && scope.terminal {
-                self.mark_terminal();
-            }
-            for (name, old) in scope.shadows {
-                self.restore(name, old);
-            }
-            for (name, mut write) in scope.writes {
-                let current = self.names.remove(name).unwrap_or(Value::Unknown);
-                let value = if scope.conditional {
-                    write.possible.extend(current.tables());
-                    if write.possible.is_empty() {
-                        Value::Unknown
-                    } else {
-                        Value::Possible(write.possible.into_iter().collect())
-                    }
-                } else if !current.tables().is_empty() {
-                    // A do block executes unconditionally.
-                    current
-                } else {
-                    Value::Unknown
-                };
-                self.restore(name, write.old);
-                self.bind(name, value, false);
+    fn enter(&mut self, stmt: Node, children: &[Node]) {
+        let exhaustive = stmt.ty() == b"do_statement"
+            || (stmt.ty() == b"if_statement"
+                && !stmt.has_error()
+                && children.iter().any(|c| c.ty() == b"if_else"));
+        let mut scope = Scope {
+            conditional: stmt.ty() != b"do_statement",
+            may_skip_write: !exhaustive,
+            exhaustive,
+            ..Default::default()
+        };
+        if matches!(
+            stmt.ty(),
+            b"while_statement" | b"for_statement" | b"repeat_statement"
+        ) {
+            scope.loop_node = Some(stmt);
+            if let Some(inputs) = self.loop_inputs.get(&stmt.start()) {
+                scope.revisit = true;
+                for (&name, tables) in inputs {
+                    let mut possible = tables.clone();
+                    possible.extend(self.names.get(name).into_iter().flat_map(Value::tables));
+                    let entry = Value::Possible(possible.iter().copied().collect());
+                    let old = self.names.insert(name, entry);
+                    scope.writes.insert(name, Write { old, possible });
+                }
             }
         }
+        self.scopes.push(scope);
+    }
+
+    fn leave(&mut self) -> Option<Node> {
+        let scope = self.scopes.pop()?;
+        let mut repeat = None;
+        if scope.exhaustive && scope.terminal {
+            self.mark_terminal();
+        }
+        for (name, old) in scope.shadows {
+            self.restore(name, old);
+        }
+        for (name, mut write) in scope.writes {
+            let current = self.names.remove(name).unwrap_or(Value::Unknown);
+            let value = if scope.conditional {
+                let before = write.possible.len();
+                write.possible.extend(current.tables());
+                // A write near the start can see an assignment at the end
+                // of a previous iteration. Revisit only for new identities.
+                if let Some(node) = scope
+                    .loop_node
+                    .filter(|_| !scope.terminal && write.possible.len() > before)
+                {
+                    self.loop_inputs
+                        .entry(node.start())
+                        .or_default()
+                        .insert(name, write.possible.clone());
+                    repeat = Some(node);
+                }
+                if write.possible.is_empty() {
+                    Value::Unknown
+                } else {
+                    Value::Possible(write.possible.into_iter().collect())
+                }
+            } else {
+                // A do block executes unconditionally.
+                current
+            };
+            self.restore(name, write.old);
+            self.bind(name, value, false);
+        }
+        repeat
+    }
+
+    fn revisiting(&self) -> bool {
+        self.scopes.iter().any(|s| s.revisit)
     }
 
     fn mark_terminal(&mut self) {
@@ -241,8 +292,9 @@ impl<'a> Bindings<'a, '_> {
         let Ok(key) = std::str::from_utf8(key) else {
             return;
         };
-        if self.returned == Some(Value::Table(table)) {
-            // An earlier path returns before this write.
+        if self.returned == Some(Value::Table(table)) && !self.revisiting() {
+            // An earlier path returns before this write. Revisiting a loop
+            // only removes matching exports, so other paths stay valid.
             self.returned = Some(Value::Unknown);
         }
         let members = &mut self.tables[table].members;
@@ -270,6 +322,9 @@ impl<'a> Bindings<'a, '_> {
         receiver: Option<&[u8]>,
         function: Option<Node>,
     ) -> Option<usize> {
+        if self.revisiting() {
+            return None;
+        }
         let out = self.out.as_deref_mut()?;
         let row = self.tables[table].row?;
         // Aliases share exports, but only a direct member declaration
@@ -292,6 +347,10 @@ impl<'a> Bindings<'a, '_> {
         value: Option<Node>,
         src: &[u8],
     ) {
+        // The first visit already emitted declarations and ownership.
+        if self.revisiting() {
+            return self.member(table, key, None);
+        }
         let end = match value {
             Some(n) if n.ty() == b"function" => {
                 let row = self.promote(table, name, Some(n));
@@ -520,7 +579,14 @@ impl<'a> Bindings<'a, '_> {
         let Some(name) = stmt.field(b"name").filter(|n| !n.has_error()) else {
             return;
         };
-        if let Some(id) = identifier(name, src) {
+        // A local function has a bare identifier. An ordinary function
+        // wraps even an unqualified name in a function_name node.
+        let parts = tokens(name);
+        let (base, path) = parts.split_first().unwrap_or((&name, &[]));
+        let Some(id) = identifier(*base, src) else {
+            return;
+        };
+        if path.is_empty() {
             self.bind(
                 id,
                 Value::Function(stmt.end()),
@@ -528,13 +594,6 @@ impl<'a> Bindings<'a, '_> {
             );
             return;
         }
-        let parts = tokens(name);
-        let Some((base, path)) = parts.split_first() else {
-            return;
-        };
-        let Some(id) = identifier(*base, src) else {
-            return;
-        };
         let Some(key) = member_path(path, src) else {
             return;
         };
@@ -672,10 +731,14 @@ pub(in crate::syntax) fn modules(
     };
     let mut stack = vec![root.children().into_iter()];
     while let Some(block) = stack.last_mut() {
-        let Some(stmt) = block.next() else {
+        let stmt = if let Some(stmt) = block.next() {
+            stmt
+        } else {
             stack.pop();
-            bindings.leave();
-            continue;
+            let Some(node) = bindings.leave() else {
+                continue;
+            };
+            node
         };
         match stmt.ty() {
             b"do_statement" | b"if_statement" | b"while_statement" | b"for_statement"
@@ -688,19 +751,17 @@ pub(in crate::syntax) fn modules(
                     return Default::default();
                 }
                 let children = stmt.children();
-                let exhaustive = stmt.ty() == b"do_statement"
-                    || (stmt.ty() == b"if_statement"
-                        && !stmt.has_error()
-                        && children.iter().any(|c| c.ty() == b"if_else"));
-                bindings.scopes.push(Scope {
-                    conditional: stmt.ty() != b"do_statement",
-                    may_skip_write: !exhaustive,
-                    exhaustive,
-                    ..Default::default()
-                });
+                bindings.enter(stmt, &children);
                 stack.push(children.into_iter());
             }
             b"if_else" | b"if_elseif" => bindings.next_branch(),
+            b"break_statement" => {
+                // A direct break, including through do blocks, prevents a
+                // back edge. A conditional break still permits another pass.
+                if let Some(scope) = bindings.scopes.iter_mut().rev().find(|s| s.conditional) {
+                    scope.loop_node = None;
+                }
+            }
             b"for_numeric" | b"for_generic" => {
                 let names = if stmt.ty() == b"for_numeric" {
                     stmt.child(b"identifier").into_iter().collect()
