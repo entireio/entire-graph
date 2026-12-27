@@ -221,7 +221,10 @@ var commandDocs = []commandDoc{
 		name:    "context",
 		group:   groupSetup,
 		summary: "Task-relevant symbols, relations, and test suggestions from the committed-tree store (JSON)",
-		usage:   []string{`entire graph context --repo . --task "<task text>" [--limit N] [--tests-limit N] [--relations-limit N] [--allow-ancestor N] [--profile full] [--cache-dir path] [--ignore-file path] [--include-file path]`},
+		usage: []string{
+			`entire graph context --repo . --task "<task text>" [--limit N] [--tests-limit N] [--relations-limit N] [--allow-ancestor N] [--profile full] [--cache-dir path] [--ignore-file path] [--include-file path]`,
+			`entire graph context --repo . --task-file <path|-> [flags]`,
+		},
 		long: "The delegation surface for downstream consumers such as Entire Brain's brief: task text in, the store's ranked task-relevant symbols plus their relation fan-out and test suggestions out, as one JSON document. It reads ONLY the committed tree's sqlite store sidecar — it never parses and never builds — so latency is bounded by indexed reads (measured ~0.5s on a 52k-symbol repository).\n\n" +
 			"The store sidecar is written by default when the cache variant is built (`entire graph index --head`, or a cold `--head` lookup); ENTIRE_GRAPH_SEARCH_STORE=0 disables automatic reads and writes. This command can still read an existing store. Without one (or with a stale one), the response carries store_unavailable=true with empty lists, so a consumer degrades exactly as it would with the plugin absent instead of paying a parse.\n\n" +
 			"--allow-ancestor N (opt-in, at most 5) answers an exact miss from the newest of the N nearest first-parent ancestors that has a store under the same provider version and ignore policy, provided the paths changed since then are known completely and number at most 5% of its indexed files. Every symbol, test and relation in a changed file is withheld, and the response carries a typed stale block (ancestor_commit, ancestor_tree, commits_behind, changed_files, excluded_records). Without the block the answer is exact. A refused ancestor returns the exact miss unchanged. `graph store` never serves an ancestor.",
@@ -229,7 +232,8 @@ var commandDocs = []commandDoc{
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--ignore-file", arg: "path", desc: "Additional ignore file; repeatable, must match the indexed policy"},
 			{name: "--include-file", arg: "path", desc: "Additional include file; repeatable, must match the indexed policy"},
-			{name: "--task", arg: "text", desc: "Task text to find context for (required)"},
+			{name: "--task", arg: "text", desc: "Task text to find context for"},
+			{name: "--task-file", arg: "path", desc: "Read the task from a file or - for stdin (up to 1 MiB). Use in place of --task"},
 			{name: "--limit", arg: "N", def: "12", desc: "Maximum symbols returned"},
 			{name: "--tests-limit", arg: "N", def: "6", desc: "Maximum test suggestions returned"},
 			{name: "--relations-limit", arg: "N", def: "200", desc: "Maximum relations returned; highest confidence kept, relations_truncated signals a cut"},
@@ -237,7 +241,10 @@ var commandDocs = []commandDoc{
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Indexing profile of the store to read (match the index that built it)"},
 			{name: "--cache-dir", arg: "path", desc: "Cache directory holding the store (default: plugin data dir, else user cache dir)"},
 		},
-		examples: []string{`entire graph context --repo . --task "add a kind filter flag to the recall command"`},
+		examples: []string{
+			`entire graph context --repo . --task "add a kind filter flag to the recall command"`,
+			`entire graph context --repo . --task-file - < task.txt`,
+		},
 	},
 	{name: "search", aliasOf: "query", hidden: true},
 	{
@@ -246,6 +253,7 @@ var commandDocs = []commandDoc{
 		summary: "Find the code for a task from a plain-language query (start here)",
 		usage: []string{
 			`entire graph query --query "issue or concept" --repo . [--in <dir>] [--top-k 10] [--format text|json|ndjson|agent] [--head] [--profile fast|full] [--deep]`,
+			`entire graph query --query-file <path|-> [flags]`,
 			`entire graph query [flags] "issue or concept"`,
 		},
 		long: "Ranked source regions for a plain-language description, with source and file:line inline, budgeted to drop straight into context. This is the first move for almost every locate task.\n\n" +
@@ -255,6 +263,7 @@ var commandDocs = []commandDoc{
 			"Ranking returns one region per unit, which is right for code and wrong for whole prose documents: one markdown document can hold the answer across several distant regions. So for prose the unit is the SECTION, not the file — a document's headed sections are ranked against every other section on their own scores, exactly as independent files would be (--document-resolution ranks a document as one unit instead). Separately, and on prose of any shape including headed documents, when fewer distinct units match than --top-k asked for, the spare slots are spent returning finer regions of the same document as results of their own (multi-resolution retrieval) — strictly additive, so it never displaces a unit and never breaches --max-context-bytes. --single-resolution turns that off. The two stack: a headed document can be ranked by section AND have spare slots filled with promoted passages, so a prose payload may carry both.",
 		flags: []flagDoc{
 			{name: "--query", arg: "text", desc: "The task or bug in one plain sentence; alternatively supply one final argument"},
+			{name: "--query-file", arg: "path", desc: "Read the query from a file or - for stdin (up to 1 MiB). Use in place of inline text"},
 			{name: "--repo", arg: "path", desc: "Repository to search (default: current repo)"},
 			{name: "--in", arg: "dir", desc: "Search under this repository-relative directory before ranking. Exit 1 if no files are indexed there"},
 			{name: "--top-k", arg: "n", def: "10", desc: "Maximum normal results, including related/covering entries (--callee-hop may add helpers)"},
@@ -279,6 +288,7 @@ var commandDocs = []commandDoc{
 		},
 		examples: []string{
 			`entire graph query --repo . --format text "token refresh returns 401"`,
+			`entire graph query --repo . --query-file task.txt --format text`,
 			`entire graph query --repo . --query "token refresh returns 401" --format text --top-k 8`,
 			`entire graph query --repo . --query "csv export ordering" --profile full`,
 			`entire graph query --repo . --in internal/cli --top-k 3 "parse arguments"`,
@@ -427,10 +437,11 @@ var commandDocs = []commandDoc{
 		group:   groupInspect,
 		summary: "Resolve symbols named by a failing build or test",
 		usage: []string{
-			"entire graph explain --repo . [--profile full] [--format text|json|agent] [--max-symbols 8] [--max-context-bytes 2048]",
+			"entire graph explain --repo . [--input-file <path|->] [--profile full] [--format text|json|agent] [--max-symbols 8] [--max-context-bytes 2048]",
 		},
-		long: "Reads failing build or test output from stdin, passes that output through by default, and appends declarations for the symbols named by the failure. It queries the working tree by default so the declarations match the code that just failed. The command is local and deterministic; it does not call a model or network service. The example and VERIFY wrapper use POSIX sh, including on Windows. Replace only `" + explainExampleCommand + "` with your command. The wrapper streams output and preserves your command's failure status.",
+		long: "Reads failing build or test output from stdin or a file, passes that output through by default, and appends declarations for the symbols named by the failure. It queries the working tree by default so the declarations match the code that just failed. The command runs locally and deterministically without calling a model or network service. The VERIFY wrapper below uses POSIX sh, including on Windows. Replace only `" + explainExampleCommand + "` with your command. The wrapper streams output and preserves your command's failure status.",
 		flags: []flagDoc{
+			{name: "--input-file", arg: "path", desc: "Stream build or test output from a file or - for stdin (default)"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
 			{name: "--cache-dir", arg: "path", desc: "Override the committed-tree cache directory"},
@@ -445,6 +456,7 @@ var commandDocs = []commandDoc{
 			{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
 		},
 		examples: []string{
+			`entire graph explain --repo . --input-file build.log --no-echo`,
 			explainExample,
 		},
 	},
