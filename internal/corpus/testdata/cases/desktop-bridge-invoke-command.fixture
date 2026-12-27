@@ -1,0 +1,66 @@
+fixture-archive v1
+file "src-tauri/src/files.rs" 40
+#[tauri::command]
+pub fn duplicate() {}
+
+file "src-tauri/src/main.rs" 269
+mod files;
+
+#[tauri::command]
+fn greet(name: String) -> String {
+    format!("Hello, {name}")
+}
+
+#[tauri::command(rename = "save_file")]
+fn write_file(path: String) {
+    let _ = path;
+}
+
+#[tauri::command]
+fn duplicate() {}
+
+fn helper() {}
+
+fn main() {
+    helper();
+}
+
+file "src/app.ts" 487
+import { invoke } from "@tauri-apps/api/core";
+
+export function greetUser(name: string) {
+  return invoke("greet", { name });
+}
+
+export function saveFile(path: string) {
+  return invoke("save_file", { path });
+}
+
+export function byOriginalName() {
+  return invoke("write_file");
+}
+
+export function computedName(command: string) {
+  return invoke(command);
+}
+
+export function ambiguousName() {
+  return invoke("duplicate");
+}
+
+export function notACommand() {
+  return invoke("helper");
+}
+
+file "src/ipc.ts" 56
+export function invoke(name: string) {
+  return name;
+}
+
+file "src/local.ts" 93
+import { invoke } from "./ipc";
+
+export function localInvoke() {
+  return invoke("greet");
+}
+
