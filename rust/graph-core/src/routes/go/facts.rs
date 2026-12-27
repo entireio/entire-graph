@@ -264,6 +264,11 @@ impl<'a> PackageFacts<'a> {
             }
             if let Some((recv_ident, recv_ty)) = scopes.method_receiver {
                 if recv == recv_ident {
+                    // Confirm the innermost binding for `recv` still refers to the
+                    // enclosing method receiver (not a shadowed local variable).
+                    if scopes.lookup_type(recv, self).as_deref() != Some(recv_ty) {
+                        return None;
+                    }
                     if let Some(cands) = self.methods_by_type.get(&(recv_ty, member)) {
                         if let Some((_, s)) = cands.iter().find(|(i, _)| *i == file_idx) {
                             return Some(*s);
@@ -1212,6 +1217,51 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                                 && var_names.contains(id)
                                             {
                                                 var_written.insert(id.to_owned());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            b"composite_literal" => {
+                                // Direct `http.Server{Handler: mux}` serves `mux` directly.
+                                if let Some(ty) = n.field(b"type") {
+                                    if node_text(src, ty).trim() == "http.Server" {
+                                        if let Some(body) = n.field(b"body") {
+                                            for elem in body.children() {
+                                                if elem.ty() != b"keyed_element" {
+                                                    continue;
+                                                }
+                                                let mut parts = elem
+                                                    .children()
+                                                    .into_iter()
+                                                    .filter(|c| c.ty() == b"literal_element");
+                                                let (Some(k), Some(v)) =
+                                                    (parts.next(), parts.next())
+                                                else {
+                                                    continue;
+                                                };
+                                                if node_text(src, k).trim() != "Handler" {
+                                                    continue;
+                                                }
+                                                if let Some(val_node) =
+                                                    v.children().into_iter().next()
+                                                {
+                                                    if let Some(ttext) =
+                                                        unwrap_addr_ident(val_node, src)
+                                                    {
+                                                        facts.served.insert((
+                                                            fkey.clone(),
+                                                            ttext.to_owned(),
+                                                        ));
+                                                        if !fact_is_shadowed(&fact_scopes, ttext)
+                                                            && var_names.contains(ttext)
+                                                        {
+                                                            facts
+                                                                .served_pkg_routers
+                                                                .insert(ttext.to_owned());
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

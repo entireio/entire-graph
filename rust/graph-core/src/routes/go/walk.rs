@@ -289,6 +289,7 @@ pub(super) fn resolve_package_with_budget(
         let mut pending_closures: HashMap<usize, RouterState> = HashMap::new();
         let mut in_factory = false;
         let mut closure_depth = 0usize;
+        let mut fn_body_depth = 0usize;
         let mut stack = vec![WalkStep::Enter(pf.root, 0usize)];
 
         while let Some(step) = stack.pop() {
@@ -346,6 +347,7 @@ pub(super) fn resolve_package_with_budget(
                                     &pf.imports,
                                     &current_fn,
                                     in_factory && closure_depth == 0,
+                                    scopes.scopes.len() <= fn_body_depth,
                                     &returned_names,
                                     &wrapped_returned_names,
                                     &mut scopes,
@@ -369,6 +371,7 @@ pub(super) fn resolve_package_with_budget(
                                 &pf.imports,
                                 &current_fn,
                                 in_factory && closure_depth == 0,
+                                scopes.scopes.len() <= fn_body_depth,
                                 &returned_names,
                                 &wrapped_returned_names,
                                 &mut scopes,
@@ -512,6 +515,7 @@ pub(super) fn resolve_package_with_budget(
                                 .map(|s| s.id.clone())
                                 .unwrap_or_default();
                             in_factory = facts.factories.contains_key(&current_fn);
+                            fn_body_depth = scopes.scopes.len() + 1;
                             let (direct, wrapped) = n
                                 .field(b"body")
                                 .map(|b| returned_router_names(b, src))
@@ -1095,6 +1099,7 @@ fn bind_local_rhs<'a>(
     imports: &HashSet<&'a str>,
     current_fn: &FnKey,
     in_factory: bool,
+    at_fn_body_scope: bool,
     returned_names: &HashSet<&'a str>,
     wrapped_returned_names: &HashSet<&'a str>,
     scopes: &mut ScopeStack<'a>,
@@ -1122,8 +1127,8 @@ fn bind_local_rhs<'a>(
         let rhs = node_text(src, rhs_node).trim();
         if let Some(fw) = constructor_framework_node(rhs_node, src) {
             let bkey = (current_fn.clone(), name.to_owned());
-            let is_wrapped = wrapped_returned_names.contains(name);
-            let is_returned = returned_names.contains(name);
+            let is_wrapped = wrapped_returned_names.contains(name) && at_fn_body_scope;
+            let is_returned = returned_names.contains(name) && at_fn_body_scope;
             if is_wrapped {
                 if in_factory {
                     if let Some(summary) = facts.factories.get_mut(current_fn) {
@@ -1165,7 +1170,10 @@ fn bind_local_rhs<'a>(
                     facts.mounted_path(bkey.clone())
                 };
                 Some(if let Some((prefix, root_name)) = mount_info {
-                    if in_factory && returned_names.contains(root_name.as_str()) {
+                    if in_factory
+                        && root_name != name
+                        && returned_names.contains(root_name.as_str())
+                    {
                         let root_tainted = wrapped_returned_names.contains(root_name.as_str())
                             || facts.hidden.contains(&(current_fn.clone(), root_name))
                             || facts.factories.get(current_fn).is_some_and(|s| s.tainted);
@@ -1180,6 +1188,12 @@ fn bind_local_rhs<'a>(
                                 factory: Some((current_fn.clone(), pidx)),
                             })
                         }
+                    } else if in_factory
+                        && !is_returned
+                        && root_name == name
+                        && is_mountable_framework(fw)
+                    {
+                        LocalRouter::Unknown
                     } else {
                         let unplaced = if fw == "http" {
                             !facts.served.contains(&bkey)

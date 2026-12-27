@@ -1846,6 +1846,118 @@ func main() {
 		}
 	})
 
+	t.Run("shadowed_method_receiver_does_not_resolve_server_method", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "server.go", `package app
+
+import "net/http"
+
+type Server struct{}
+
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {}
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+type Other struct{}
+
+func (s *Server) register(r *gin.Engine, other *Other) {
+	{
+		s := other
+		r.GET("/x", s.ready)
+	}
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "Server.ready", "/x"); ok {
+			t.Fatalf("shadowed receiver s resolved to Server.ready (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findCallsRelation(snapshot, "Server.register", "Server.ready"); ok {
+			t.Fatalf("shadowed receiver s emitted CALLS to Server.ready (calls: %v)", callsRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("http_server_handler_field_marks_mux_placed", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "server.go", `package app
+
+import "net/http"
+
+func health(w http.ResponseWriter, r *http.Request) {}
+
+func start() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", health)
+	srv := &http.Server{Handler: mux}
+	srv.ListenAndServe()
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, ok := findHandlesRoute(snapshot, "health", "/health")
+		if !ok {
+			t.Fatalf("missing /health for http.Server{Handler: mux} (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if slices.Contains(rel.WarningCodes, "ROUTE_PREFIX_UNRESOLVED") {
+			t.Fatalf("http.Server{Handler: mux} should be placed, got: %#v", rel)
+		}
+	})
+
+	t.Run("factory_block_shadow_r_does_not_leak_route", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func okHandler(w http.ResponseWriter, r *http.Request) {}
+func debugHandler(w http.ResponseWriter, r *http.Request) {}
+
+func newSub(dbg bool) *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/ok", okHandler)
+	if dbg {
+		r := chi.NewRouter()
+		r.Get("/debug", debugHandler)
+	}
+	return r
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/api", newSub(true))
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "okHandler", "/api/ok"); !ok {
+			t.Fatalf("missing /api/ok (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/api/debug") {
+			t.Fatalf("block-shadowed r := chi.NewRouter() leaked /api/debug (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
 	t.Run("reassigned_factory_router_drops_stale_routes", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "sub.go", `package app
