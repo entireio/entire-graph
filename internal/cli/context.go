@@ -19,10 +19,12 @@ import (
 // its latency is bounded by indexed reads, and a missing store is a clean
 // machine-readable degradation signal rather than a multi-second surprise.
 type contextFlags struct {
+	checkoutFlags
 	IgnoreFiles    storeStringList
 	IncludeFiles   storeStringList
 	Repo           string
 	Task           string
+	TaskFile       string
 	Limit          int
 	TestsLimit     int
 	RelationsLimit int
@@ -35,10 +37,15 @@ func parseContextFlags(args []string) (contextFlags, error) {
 	flags := contextFlags{}
 	set := flag.NewFlagSet("context", flag.ContinueOnError)
 	set.SetOutput(io.Discard)
+	flags.register(set)
 	set.Var(&flags.IgnoreFiles, "ignore-file", "extra ignore file")
 	set.Var(&flags.IncludeFiles, "include-file", "extra include file")
 	set.StringVar(&flags.Repo, "repo", "", "repository path (default: current repo)")
-	set.StringVar(&flags.Task, "task", "", "task text to find context for (required)")
+	// FlagSet accepts both -name and --name. Keep every occurrence, even
+	// an empty one, so a later spelling cannot silently replace the source.
+	var tasks, taskFiles storeStringList
+	set.Var(&tasks, "task", "task text to find context for")
+	set.Var(&taskFiles, "task-file", "read task text from a file or - for stdin")
 	set.IntVar(&flags.Limit, "limit", 12, "maximum symbols returned")
 	set.IntVar(&flags.TestsLimit, "tests-limit", 6, "maximum test suggestions returned")
 	set.IntVar(&flags.RelationsLimit, "relations-limit", 200, "maximum relations returned (highest confidence kept; relations_truncated signals a cut)")
@@ -51,8 +58,22 @@ func parseContextFlags(args []string) (contextFlags, error) {
 	if flags.AllowAncestor < 0 || flags.AllowAncestor > sem.MaxStoreContextAncestorDistance {
 		return contextFlags{}, fmt.Errorf("--allow-ancestor must be between 0 and %d, got %d", sem.MaxStoreContextAncestorDistance, flags.AllowAncestor)
 	}
-	if flags.Task == "" {
-		return contextFlags{}, errors.New("context requires --task")
+	switch {
+	case len(tasks) > 1:
+		return contextFlags{}, errors.New("context --task was given more than once")
+	case len(taskFiles) > 1:
+		return contextFlags{}, errors.New("context --task-file was given more than once")
+	case len(tasks) == 1 && len(taskFiles) == 1:
+		return contextFlags{}, errors.New("pass only one of --task and --task-file")
+	case len(taskFiles) == 1:
+		if taskFiles[0] == "" {
+			return contextFlags{}, errors.New("--task-file requires a path or -")
+		}
+		flags.TaskFile = taskFiles[0]
+	case len(tasks) == 1 && tasks[0] != "":
+		flags.Task = tasks[0]
+	default:
+		return contextFlags{}, errors.New("context requires --task or --task-file")
 	}
 	if set.NArg() > 0 {
 		return contextFlags{}, fmt.Errorf("context takes no positional arguments, got %q", set.Args())
@@ -87,13 +108,19 @@ func runContext(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return err
 	}
 	profile, err := parseProfile(flags.Profile)
 	if err != nil {
 		return err
+	}
+	if flags.TaskFile != "" {
+		flags.Task, err = readTaskInput(ctx, flags.TaskFile, opts.Stdin)
+		if err != nil {
+			return fmt.Errorf("reading --task-file: %w", err)
+		}
 	}
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	started := time.Now()

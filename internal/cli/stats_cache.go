@@ -40,7 +40,8 @@ import (
 // v6: native Codex calls, delivery order, incomplete and unsplit batch output.
 // v7: preserve orphan deliveries, snapshot conflicts and wrapper notifications.
 // v8: retain cumulative Codex usage so partial replays cannot overlap.
-const statsCacheSchema = "v8"
+// v9: distinguish Cursor sessions and classify their tool calls and results.
+const statsCacheSchema = "v9"
 
 // Small scopes skip memo overhead only when both their file count and total size are small.
 const statsCacheMinTranscripts = 8

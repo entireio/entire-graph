@@ -11,16 +11,32 @@
   },
   "Entities": [
     {
+      "kind": "namespace",
+      "name": "lib",
+      "signature": "namespace lib",
+      "start_line": 1,
+      "end_line": 1,
+      "body_hash": "ed033d5fe22d8557",
+      "fingerprint": "cb2828d804010c58"
+    },
+    {
       "kind": "function",
-      "name": "read",
+      "name": "lib.read",
       "signature": "int read(int x)",
       "start_line": 1,
       "end_line": 1,
       "body_hash": "041a3575ab3fc2d3",
-      "fingerprint": "111fdfd6e15de390"
+      "fingerprint": "2b76ce462b8efbc7"
     }
   ],
   "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 1,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    },
     {
       "DeclarationLine": 0,
       "NameLine": 1,

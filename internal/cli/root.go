@@ -30,9 +30,11 @@ type Options struct {
 	Env     EntireEnv
 	Stdout  io.Writer
 	Stderr  io.Writer
-	// Stdin is where `explain` reads a failing build's output from. It is the only command that takes
-	// piped input, because it is the only one whose question ("what are these names the build is
-	// complaining about") is asked by composing with another command rather than by naming a symbol.
+	// Stdin supplies build output to explain by default. Query and context
+	// read it only when the caller explicitly selects "-" as the input file.
+	// OS files support cancellation directly. For a deadline-capable stream
+	// use StdinWithReadDeadline to allow interruption. A plain reader can
+	// only observe cancellation between reads.
 	Stdin io.Reader
 	// Only Execute sets this hook. Library callers of Run must never change
 	// the process-wide GC limit or join the standalone command budget.
@@ -648,7 +650,14 @@ func runCapabilities(opts Options, args []string) error {
 	return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(sem.Capabilities())
 }
 
-func runProviderRecords(ctx context.Context, opts Options, args []string, mode string) (err error) {
+// Validate the stream settings once, before opening a caller-named file.
+// The encoder uses the same decisions for stdout and staged output.
+type recordStreamOptions struct {
+	profile                     sem.Profile
+	filterActive, compact, scip bool
+}
+
+func runProviderRecords(ctx context.Context, opts Options, args []string, mode string) error {
 	flags, rest, err := parseProviderFlags(args)
 	if err != nil {
 		return err
@@ -663,70 +672,74 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	if mode != "snapshot" && mode != "symbols" && mode != "edges" {
 		return fmt.Errorf("unknown provider record mode %q", mode)
 	}
-	filterActive := flags.relationFilterActive()
-	compact := flags.Format == "compact-ndjson"
-	scip := flags.Format == "scip"
-	if flags.Format != "ndjson" && !compact && !scip {
+	stream := recordStreamOptions{
+		filterActive: flags.relationFilterActive(),
+		compact:      flags.Format == "compact-ndjson",
+		scip:         flags.Format == "scip",
+	}
+	if flags.Format != "ndjson" && !stream.compact && !stream.scip {
 		if mode == "snapshot" {
 			return fmt.Errorf("%s requires --format ndjson, compact-ndjson, or scip", mode)
 		}
 		return fmt.Errorf("%s requires --format ndjson", mode)
 	}
-	if (compact || scip) && mode != "snapshot" {
+	if (stream.compact || stream.scip) && mode != "snapshot" {
 		return fmt.Errorf("--format %s is only valid for snapshot", flags.Format)
 	}
-	if (compact || scip) && filterActive {
+	if (stream.compact || stream.scip) && stream.filterActive {
 		return fmt.Errorf("--format %s requires a complete snapshot; remove the relation filters (--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance)", flags.Format)
 	}
-	if scip && flags.Progress {
+	if stream.scip && flags.Progress {
 		return errors.New("--format scip cannot be combined with --progress; stderr is reserved for the JSON omission note")
 	}
+	stream.profile, err = parseProfile(flags.Profile)
+	if err != nil {
+		return err
+	}
+	if stream.filterActive && mode == "symbols" {
+		return fmt.Errorf("--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance filter relations; use `edges` (not `symbols`)")
+	}
 	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	if err == nil {
+		ctx, err = sem.WithCheckouts(ctx, repo, flags.submodules, flags.nested)
+	}
 	if err != nil {
 		return err
 	}
-	// --output is opened after every flag combination has been judged, so a
-	// rejected invocation never truncates a file, and after the repository is
-	// known, because the destination is judged against it. `--output
-	// graph.compact.ndjson` is the in-repo spelling the documentation shows,
-	// and a path inside the scanned checkout was chosen by the repository
-	// rather than by the caller, so a committed symlink there is refused
-	// instead of followed. That is `index --report`'s rule and literally its
-	// code (openOutputFile, internal/cli/outputpath.go); a second caller-named
-	// destination with its own answer would be the one that gets it wrong.
-	//
-	// The destination replaces stdout for the record stream alone: progress,
-	// warnings and the SCIP omission note are stderr's, as they are without
-	// the flag, and the bytes written here are the same ones stdout would have
-	// received -- terminal safety wrap included -- so a file saved either way
-	// is identical.
-	recordsOut := opts.Stdout
-	if flags.Output != "" {
-		file, openErr := openOutputFile(ctx, repo, flags.Output, 0o644)
-		if openErr != nil {
-			return fmt.Errorf("open --output file: %w", openErr)
-		}
-		recordsOut = file
-		defer func() {
-			// A close error on a regular file is where a lost final write
-			// surfaces, so it fails the command. It never masks the real
-			// error on a path that already has one.
-			if closeErr := file.Close(); closeErr != nil && err == nil {
-				err = fmt.Errorf("close --output file: %w", closeErr)
-			}
-		}()
+	// Only records follow --output. Ordinary files publish after the whole
+	// stream succeeds. Existing pipes and character devices receive it live.
+	if flags.Output == "" {
+		return writeProviderRecords(ctx, opts, repo, mode, flags, stream, opts.Stdout)
 	}
-	profile, err := parseProfile(flags.Profile)
+	file, err := openOutputFile(ctx, repo, flags.Output, 0o644)
 	if err != nil {
-		return err
+		return fmt.Errorf(`open --output file "%s": %w`, termsafe.Line(flags.Output), err)
 	}
+	defer file.discard()
+	sink := &errCapturingWriter{w: file}
+	producerErr := writeProviderRecords(ctx, opts, repo, mode, flags, stream, sink)
+	if sink.err != nil {
+		err = sink.err
+	} else if producerErr != nil {
+		return producerErr
+	} else {
+		err = file.publish(ctx, nil)
+	}
+	if err != nil {
+		return fmt.Errorf(`write --output file "%s": %w`, termsafe.Line(flags.Output), err)
+	}
+	return nil
+}
+
+func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, flags providerFlags, stream recordStreamOptions, recordsOut io.Writer) error {
+	filterActive, compact, scip := stream.filterActive, stream.compact, stream.scip
 	options := sem.ProviderSnapshotOptions{
 		Workers:      flags.Workers,
 		NoNetwork:    flags.NoNetwork,
 		Worktree:     flags.Worktree,
 		IgnoreFiles:  flags.IgnoreFiles,
 		IncludeFiles: flags.IncludeFiles,
-		Profile:      profile,
+		Profile:      stream.profile,
 	}
 	if flags.Progress {
 		options.Progress = func(event sem.ProgressEvent) {
@@ -811,9 +824,6 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		}
 	}
 
-	if filterActive && mode == "symbols" {
-		return fmt.Errorf("--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance filter relations; use `edges` (not `symbols`)")
-	}
 	streamSnapshot := opts.streamSnapshot
 	if streamSnapshot == nil {
 		streamSnapshot = sem.StreamSnapshot
@@ -858,6 +868,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	}
 	var recordsCache *sem.ProviderRecordsCacheTransaction
 	if useCache {
+		var err error
 		recordsCache, err = sem.BeginProviderRecordsCache(cacheContext, repo, opts.Version, commit, tree, cacheMode, cacheDir, options)
 		if err != nil {
 			// Cache setup is optional. The uncached stream below will surface any
@@ -1167,6 +1178,7 @@ type commonFlags struct {
 }
 
 type providerFlags struct {
+	checkoutFlags
 	Workers      int
 	Repo         string
 	Format       string
@@ -1343,6 +1355,12 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 				return flags, nil, errors.New("--ignore-file requires a value")
 			}
 			flags.IgnoreFiles = append(flags.IgnoreFiles, args[i])
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, i)
+			if err != nil {
+				return flags, nil, err
+			}
+			i = next
 		case "--include-file":
 			i++
 			if i >= len(args) {

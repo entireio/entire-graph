@@ -88,6 +88,39 @@ output for a language may change only together with that language's
 revision or the core revision, because a release does not key its caches
 on the companion's bytes (see `writeCacheEngine` and AGENTS.md).
 
+### PHP and C++ namespaces
+
+The Rust parser emits named namespaces in all three profiles. A PHP
+semicolon declaration owns the statements up to the next namespace.
+A braced declaration owns its body, and `namespace { ... }` selects the
+global scope. C++ nesting and `namespace shop::billing` both yield
+`shop` and `shop.billing`. Reopening a namespace creates a separate
+source range. Each member belongs to the block that declared it.
+
+In `fast` and `syntax-only`, C++ files with a named namespace use
+the grammar for declaration ranges and ownership. These files can
+therefore list methods, overloads and aliases that the line scanner
+omits in plain files. A `using namespace` directive alone does not
+switch readers. If the namespace probe times out, the scanner or the
+original C header reader still supplies declarations.
+
+`Invoice` in `shop.billing` has the qualified name `shop.billing.Invoice`.
+The class owns its inline methods. An out-of-line definition written in
+that namespace keeps the class path, as in `shop.billing.Invoice.~Invoice`,
+and belongs to the block where it appears.
+
+The full profile follows PHP `use` and C++ `using` declarations when
+selecting a type for a signature, a construction or a receiver. A PHP
+import takes effect after its declaration in that section. A C++ import
+at namespace scope remains visible when the namespace reopens in the
+same file. A literal file-level include also makes the included
+header's namespace-scope imports visible after the include, including
+imports from nested headers. A block-local import ends with its block.
+An out-of-line definition uses its written scope for lookup, and an
+inline namespace can be omitted when calling its functions. The namespace
+participates in the compound ID. Files without namespaces keep their
+existing IDs.
+
 ## Syntax recovery
 
 Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension

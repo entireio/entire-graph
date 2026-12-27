@@ -99,7 +99,13 @@ func runCheckImports(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
+	// A rule covers one tree. Resolve the repository without opting into
+	// child checkouts through local configuration.
+	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	if err != nil {
+		return err
+	}
+	snapshot, _, err := loadRepoLookupSnapshot(ctx, opts, repo, flags.graphLookupFlags)
 	if err != nil {
 		return err
 	}

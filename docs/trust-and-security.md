@@ -144,7 +144,9 @@ a loopback host, for its tests). The analysis it runs stays local.
   `~/.claude/projects/<path-slug>/*.jsonl` or, when configured,
   `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. It also checks local
   rollout headers under `$CODEX_HOME/sessions/` (default `~/.codex/sessions/`)
-  to find Codex sessions for the selected checkout. Transcript commands are
+  to find Codex sessions for the selected checkout and reads Cursor JSONL
+  under `~/.cursor/projects/<path-slug>/agent-transcripts/` for that checkout.
+  Cursor discovery skips symbolic links. Transcript commands are
   inspected as data and never executed. Use `--sessions-dir` or
   `--transcript` to override discovery. The command leaves transcripts
   unchanged. Pass `--no-cache` to disable local summary caching.
@@ -322,9 +324,12 @@ these rules existed misses instead of re-emitting the paths it named.
   implicates was chosen by the repository, not by you, so a committed symlink
   on that path -- at any depth -- is refused rather than followed, and the
   write goes through `os.Root`, which cannot be made to leave the repository
-  root. A destination outside every such checkout is yours; it is written as
-  before, symlinked parent directories included, which is what `/tmp` is on
-  macOS.
+  root. The writer creates missing directories and stages regular files
+  in the checked parent directory. For an existing named pipe or character
+  device, `--output` verifies the open handle against the checked destination
+  before streaming. Outside every such checkout the writer follows
+  caller-owned links, including symlinked parent directories such as `/tmp`
+  on macOS. The [report overwrite rule](operations.md) still applies there.
 
 No other command family writes into the repository unless a caller-provided
 command does so.

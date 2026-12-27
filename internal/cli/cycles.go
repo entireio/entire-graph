@@ -53,7 +53,7 @@ func (flags *graphLookupFlags) parseImportOptions(command string, args []string,
 			i = next
 			continue
 		}
-		next, ok, err := flags.parseShared(args, i)
+		next, ok, err := flags.parseShared(command, args, i)
 		if err != nil {
 			return err
 		}
@@ -100,7 +100,7 @@ func runCycles(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	snapshot, _, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
+	snapshot, ctx, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
 	if err != nil {
 		return err
 	}

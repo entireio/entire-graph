@@ -281,8 +281,36 @@ is printed after the text or agent answer and never counts toward coverage;
 the quoted lines are then not the file's own bytes, so read the file before
 using one as an edit anchor.
 
-`index --report <path>` additionally writes a Markdown summary of the built
-graph for human review.
+`index --report <path>` writes a Markdown summary of the built graph for
+human review. A filename such as `[read](dest).go` appears as literal text.
+The command checks a hidden checksum before refreshing a generated report.
+For earlier reports without a checksum, it checks the metadata, table order,
+row formats and totals. Incomplete tables and inconsistent counts block the
+write. Edits that still form a valid earlier report can be indistinguishable
+from generated text.
+
+To replace an unrelated file or an annotated report, check the path and
+pass `--force-report`. This can reuse a warm index. The separate `--force`
+flag rebuilds the index and keeps the report overwrite guard in place.
+
+Both `--report` and the record streams' `--output` create missing parent
+directories and leave an identical readable file and its modification time
+untouched. For a write-only destination, `--output` and `--force-report`
+replace the file without comparing contents unless both files are empty.
+Without `--force-report`, the previous report must be readable for validation.
+
+For regular files, both options write to a temporary file in the destination
+directory and rename it into place only after the write succeeds. A failed
+write leaves the previous file intact and removes empty directories created
+for that write. Replacing a file preserves its permission bits. New files
+respect the process umask.
+Read-only files and [the checkout's symlink rules](trust-and-security.md)
+remain protected even with `--force-report`.
+
+`--report` requires a regular file even with `--force-report`. For an existing
+named pipe or character device such as `/dev/null`, `--output` sends records
+directly to the checked destination. The writer never renames or removes
+the sink. A failed stream can leave the reader with a partial result.
 
 A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
 a snapshot that carries one is never stored, whether built by `index`, a
@@ -404,7 +432,7 @@ A read shared by multiple results is a follow-up for all of them, with its span
 attributed to one result. All classes reconcile to the observed-result denominator.
 An absent follow-up is not proof of an avoided call.
 
-### Claude Code and Codex discovery
+### Transcript discovery
 
 Stats reads Claude Code's project directory and checks rollout headers under
 `$CODEX_HOME/sessions/` (default `~/.codex/sessions/`). It includes Codex sessions
@@ -414,6 +442,26 @@ files without a recognizable header or absolute working directory. Use
 `--sessions-dir <path>` to scan a directory tree explicitly, including other
 checkouts, or `--transcript <path>` for a single rollout. Codex subagents have
 separate session IDs. A Claude transcript still includes its subagent files.
+
+Stats also reads Cursor JSONL under the checkout's
+`~/.cursor/projects/<path-slug>/agent-transcripts/` directory. It tries the
+checkout's spelling first, then a spelling with punctuation replaced by
+hyphens. If neither directory exists, it tries the resolved checkout path.
+Only the first matching directory is used. When automatic discovery finds
+no matching directory, `--verbose` says so and JSON includes
+`cursor_sessions_dir_missing: true`. Each file is a separate session.
+The reader recognizes structured tool uses and results in
+role messages, plus `tool_call` streams with `started` and `completed` events.
+Matching call IDs keep a repeated start or completion from counting twice.
+Only structured commands and tool inputs count. A message that just quotes a
+command contributes no call. Transcripts without usage data contribute no
+reported tokens.
+
+Use `--verbose` for counts by host or read `by_host` in the JSON report.
+Each entry reports `sessions`, `graph_calls`, `exploration_calls`,
+`graph_returned_bytes`, `exploration_returned_bytes` and `session_tokens`
+after applying the same time window and session grouping as the totals.
+An empty report has an empty `by_host` object.
 
 Automatic Codex discovery opens headers of files modified within the
 `--since` window. When one of them matches, it also opens the headers of older

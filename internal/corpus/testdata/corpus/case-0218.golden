@@ -1,60 +1,75 @@
-stats files=5 parsed=5 symbols=13 relations=39 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=18 relations=49 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Client.php" PHP
 file "Session.php" PHP
 file "Session2.php" PHP
 file "a.php" PHP
 file "b.php" PHP
-symbol PHP:Client.php:class:Client 3-3 "class Client"
-symbol PHP:Client.php:method:Client.get 3-3 "public function get(): void" qualified "Client.get" in PHP:Client.php:class:Client
-symbol PHP:Session.php:class:Session 3-3 "class Session"
-symbol PHP:Session.php:method:Session.id 3-3 "public function id(): void" qualified "Session.id" in PHP:Session.php:class:Session
-symbol PHP:Session2.php:class:Session 3-3 "class Session"
-symbol PHP:Session2.php:method:Session.id 3-3 "public function id(): void" qualified "Session.id" in PHP:Session2.php:class:Session
-symbol PHP:Session2.php:method:Session.shop 3-3 "public function shop(): void" qualified "Session.shop" in PHP:Session2.php:class:Session
-symbol PHP:a.php:class:A 4-4 "class A"
-symbol PHP:a.php:method:A.f 4-4 "public function f(Client $c): void" qualified "A.f" in PHP:a.php:class:A
-symbol PHP:b.php:class:B 6-10 "class B"
-symbol PHP:b.php:method:B.f 7-7 "public function f(HttpClient $c): void" qualified "B.f" in PHP:b.php:class:B
-symbol PHP:b.php:method:B.g 8-8 "public function g(LocalSession $l, ShopifySession $s): void" qualified "B.g" in PHP:b.php:class:B
-symbol PHP:b.php:method:B.h 9-9 "public function h(): void" qualified "B.h" in PHP:b.php:class:B
-CALLS PHP:a.php:method:A.f -> PHP:Client.php:method:Client.get type_inferred 0.83 module/symbol
-CALLS PHP:b.php:method:B.f -> PHP:Client.php:method:Client.get type_inferred 0.83 module/symbol
-CALLS PHP:b.php:method:B.g -> PHP:Session.php:method:Session.id type_inferred 0.83 module/symbol
-CALLS PHP:b.php:method:B.g -> PHP:Session2.php:method:Session.id type_inferred 0.83 module/symbol
-CONSTRUCTS PHP:b.php:method:B.h -> PHP:Session2.php:class:Session import_resolved 0.86 module/symbol
-CONTAINS PHP:Client.php:class:Client -> PHP:Client.php:method:Client.get exact 1 file/symbol
-CONTAINS PHP:Session.php:class:Session -> PHP:Session.php:method:Session.id exact 1 file/symbol
-CONTAINS PHP:Session2.php:class:Session -> PHP:Session2.php:method:Session.id exact 1 file/symbol
-CONTAINS PHP:Session2.php:class:Session -> PHP:Session2.php:method:Session.shop exact 1 file/symbol
-CONTAINS PHP:a.php:class:A -> PHP:a.php:method:A.f exact 1 file/symbol
-CONTAINS PHP:b.php:class:B -> PHP:b.php:method:B.f exact 1 file/symbol
-CONTAINS PHP:b.php:class:B -> PHP:b.php:method:B.g exact 1 file/symbol
-CONTAINS PHP:b.php:class:B -> PHP:b.php:method:B.h exact 1 file/symbol
-DEFINES file:Client.php -> PHP:Client.php:class:Client exact 1 file/symbol
-DEFINES file:Client.php -> PHP:Client.php:method:Client.get exact 1 file/symbol
-DEFINES file:Session.php -> PHP:Session.php:class:Session exact 1 file/symbol
-DEFINES file:Session.php -> PHP:Session.php:method:Session.id exact 1 file/symbol
-DEFINES file:Session2.php -> PHP:Session2.php:class:Session exact 1 file/symbol
-DEFINES file:Session2.php -> PHP:Session2.php:method:Session.id exact 1 file/symbol
-DEFINES file:Session2.php -> PHP:Session2.php:method:Session.shop exact 1 file/symbol
-DEFINES file:a.php -> PHP:a.php:class:A exact 1 file/symbol
-DEFINES file:a.php -> PHP:a.php:method:A.f exact 1 file/symbol
-DEFINES file:b.php -> PHP:b.php:class:B exact 1 file/symbol
-DEFINES file:b.php -> PHP:b.php:method:B.f exact 1 file/symbol
-DEFINES file:b.php -> PHP:b.php:method:B.g exact 1 file/symbol
-DEFINES file:b.php -> PHP:b.php:method:B.h exact 1 file/symbol
+symbol PHP:Client.php:namespace:GuzzleHttp 2-3 "namespace GuzzleHttp"
+symbol PHP:Client.php:class:GuzzleHttp.Client 3-3 "class Client" qualified "GuzzleHttp.Client" in PHP:Client.php:namespace:GuzzleHttp
+symbol PHP:Client.php:method:GuzzleHttp.Client.get 3-3 "public function get(): void" qualified "GuzzleHttp.Client.get" in PHP:Client.php:class:GuzzleHttp.Client
+symbol PHP:Session.php:namespace:App.Models 2-3 "namespace App\\Models" qualified "App.Models"
+symbol PHP:Session.php:class:App.Models.Session 3-3 "class Session" qualified "App.Models.Session" in PHP:Session.php:namespace:App.Models
+symbol PHP:Session.php:method:App.Models.Session.id 3-3 "public function id(): void" qualified "App.Models.Session.id" in PHP:Session.php:class:App.Models.Session
+symbol PHP:Session2.php:namespace:Shopify.Auth 2-3 "namespace Shopify\\Auth" qualified "Shopify.Auth"
+symbol PHP:Session2.php:class:Shopify.Auth.Session 3-3 "class Session" qualified "Shopify.Auth.Session" in PHP:Session2.php:namespace:Shopify.Auth
+symbol PHP:Session2.php:method:Shopify.Auth.Session.id 3-3 "public function id(): void" qualified "Shopify.Auth.Session.id" in PHP:Session2.php:class:Shopify.Auth.Session
+symbol PHP:Session2.php:method:Shopify.Auth.Session.shop 3-3 "public function shop(): void" qualified "Shopify.Auth.Session.shop" in PHP:Session2.php:class:Shopify.Auth.Session
+symbol PHP:a.php:namespace:App.A 2-4 "namespace App\\A" qualified "App.A"
+symbol PHP:a.php:class:App.A.A 4-4 "class A" qualified "App.A.A" in PHP:a.php:namespace:App.A
+symbol PHP:a.php:method:App.A.A.f 4-4 "public function f(Client $c): void" qualified "App.A.A.f" in PHP:a.php:class:App.A.A
+symbol PHP:b.php:namespace:App.B 2-10 "namespace App\\B" qualified "App.B"
+symbol PHP:b.php:class:App.B.B 6-10 "class B" qualified "App.B.B" in PHP:b.php:namespace:App.B
+symbol PHP:b.php:method:App.B.B.f 7-7 "public function f(HttpClient $c): void" qualified "App.B.B.f" in PHP:b.php:class:App.B.B
+symbol PHP:b.php:method:App.B.B.g 8-8 "public function g(LocalSession $l, ShopifySession $s): void" qualified "App.B.B.g" in PHP:b.php:class:App.B.B
+symbol PHP:b.php:method:App.B.B.h 9-9 "public function h(): void" qualified "App.B.B.h" in PHP:b.php:class:App.B.B
+CALLS PHP:a.php:method:App.A.A.f -> PHP:Client.php:method:GuzzleHttp.Client.get type_inferred 0.83 module/symbol
+CALLS PHP:b.php:method:App.B.B.f -> PHP:Client.php:method:GuzzleHttp.Client.get type_inferred 0.83 module/symbol
+CALLS PHP:b.php:method:App.B.B.g -> PHP:Session.php:method:App.Models.Session.id type_inferred 0.83 module/symbol
+CALLS PHP:b.php:method:App.B.B.g -> PHP:Session2.php:method:Shopify.Auth.Session.id type_inferred 0.83 module/symbol
+CONSTRUCTS PHP:b.php:method:App.B.B.h -> PHP:Session2.php:class:Shopify.Auth.Session import_resolved 0.86 module/symbol
+CONTAINS PHP:Client.php:class:GuzzleHttp.Client -> PHP:Client.php:method:GuzzleHttp.Client.get exact 1 file/symbol
+CONTAINS PHP:Client.php:namespace:GuzzleHttp -> PHP:Client.php:class:GuzzleHttp.Client exact 1 file/symbol
+CONTAINS PHP:Session.php:class:App.Models.Session -> PHP:Session.php:method:App.Models.Session.id exact 1 file/symbol
+CONTAINS PHP:Session.php:namespace:App.Models -> PHP:Session.php:class:App.Models.Session exact 1 file/symbol
+CONTAINS PHP:Session2.php:class:Shopify.Auth.Session -> PHP:Session2.php:method:Shopify.Auth.Session.id exact 1 file/symbol
+CONTAINS PHP:Session2.php:class:Shopify.Auth.Session -> PHP:Session2.php:method:Shopify.Auth.Session.shop exact 1 file/symbol
+CONTAINS PHP:Session2.php:namespace:Shopify.Auth -> PHP:Session2.php:class:Shopify.Auth.Session exact 1 file/symbol
+CONTAINS PHP:a.php:class:App.A.A -> PHP:a.php:method:App.A.A.f exact 1 file/symbol
+CONTAINS PHP:a.php:namespace:App.A -> PHP:a.php:class:App.A.A exact 1 file/symbol
+CONTAINS PHP:b.php:class:App.B.B -> PHP:b.php:method:App.B.B.f exact 1 file/symbol
+CONTAINS PHP:b.php:class:App.B.B -> PHP:b.php:method:App.B.B.g exact 1 file/symbol
+CONTAINS PHP:b.php:class:App.B.B -> PHP:b.php:method:App.B.B.h exact 1 file/symbol
+CONTAINS PHP:b.php:namespace:App.B -> PHP:b.php:class:App.B.B exact 1 file/symbol
+DEFINES file:Client.php -> PHP:Client.php:class:GuzzleHttp.Client exact 1 file/symbol
+DEFINES file:Client.php -> PHP:Client.php:method:GuzzleHttp.Client.get exact 1 file/symbol
+DEFINES file:Client.php -> PHP:Client.php:namespace:GuzzleHttp exact 1 file/symbol
+DEFINES file:Session.php -> PHP:Session.php:class:App.Models.Session exact 1 file/symbol
+DEFINES file:Session.php -> PHP:Session.php:method:App.Models.Session.id exact 1 file/symbol
+DEFINES file:Session.php -> PHP:Session.php:namespace:App.Models exact 1 file/symbol
+DEFINES file:Session2.php -> PHP:Session2.php:class:Shopify.Auth.Session exact 1 file/symbol
+DEFINES file:Session2.php -> PHP:Session2.php:method:Shopify.Auth.Session.id exact 1 file/symbol
+DEFINES file:Session2.php -> PHP:Session2.php:method:Shopify.Auth.Session.shop exact 1 file/symbol
+DEFINES file:Session2.php -> PHP:Session2.php:namespace:Shopify.Auth exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:App.A.A exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:App.A.A.f exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:namespace:App.A exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:class:App.B.B exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:method:App.B.B.f exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:method:App.B.B.g exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:method:App.B.B.h exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:namespace:App.B exact 1 file/symbol
 IMPORTS file:a.php -> file:Client.php import_resolved 0.87 module/file
 IMPORTS file:b.php -> file:Client.php import_resolved 0.87 module/file
 IMPORTS file:b.php -> file:Session.php import_resolved 0.87 module/file
 IMPORTS file:b.php -> file:Session2.php import_resolved 0.87 module/file
-PARAM_TYPE PHP:a.php:method:A.f -> PHP:Client.php:class:Client import_resolved 0.85 module/symbol
-PARAM_TYPE PHP:b.php:method:B.f -> PHP:Client.php:class:Client import_resolved 0.85 module/symbol
-PARAM_TYPE PHP:b.php:method:B.g -> PHP:Session.php:class:Session import_resolved 0.85 module/symbol
-PARAM_TYPE PHP:b.php:method:B.g -> PHP:Session2.php:class:Session import_resolved 0.85 module/symbol
-SIMILAR_TO PHP:Session2.php:method:Session.id -> PHP:Session2.php:method:Session.shop pattern 1 workspace/symbol
-USES_TYPE PHP:a.php:method:A.f -> PHP:Client.php:class:Client import_resolved 0.85 module/symbol
-USES_TYPE PHP:b.php:method:B.f -> PHP:Client.php:class:Client import_resolved 0.85 module/symbol
-USES_TYPE PHP:b.php:method:B.g -> PHP:Session.php:class:Session import_resolved 0.85 module/symbol
-USES_TYPE PHP:b.php:method:B.g -> PHP:Session2.php:class:Session import_resolved 0.85 module/symbol
-records sha256 5729aa652ee75b9101445b19877b90eba1ffd8fcab43388eff4f602a07d52fc4
+PARAM_TYPE PHP:a.php:method:App.A.A.f -> PHP:Client.php:class:GuzzleHttp.Client import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:b.php:method:App.B.B.f -> PHP:Client.php:class:GuzzleHttp.Client import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:b.php:method:App.B.B.g -> PHP:Session.php:class:App.Models.Session import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:b.php:method:App.B.B.g -> PHP:Session2.php:class:Shopify.Auth.Session import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:Session2.php:method:Shopify.Auth.Session.id -> PHP:Session2.php:method:Shopify.Auth.Session.shop pattern 1 workspace/symbol
+USES_TYPE PHP:a.php:method:App.A.A.f -> PHP:Client.php:class:GuzzleHttp.Client import_resolved 0.85 module/symbol
+USES_TYPE PHP:b.php:method:App.B.B.f -> PHP:Client.php:class:GuzzleHttp.Client import_resolved 0.85 module/symbol
+USES_TYPE PHP:b.php:method:App.B.B.g -> PHP:Session.php:class:App.Models.Session import_resolved 0.85 module/symbol
+USES_TYPE PHP:b.php:method:App.B.B.g -> PHP:Session2.php:class:Shopify.Auth.Session import_resolved 0.85 module/symbol
+records sha256 12d837ee913a198f645354febbcc38b68fc8edbb3aa739f5bc439aa2606a3161

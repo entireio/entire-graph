@@ -80,6 +80,9 @@ pub struct Entity {
     pub name_line: usize,
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
+    /// Callables carry (parameter types, return type). SystemVerilog interface
+    /// ports carry (interface name, internal signal), with an empty signal
+    /// unless the header exposes the signal under an external name.
     pub signature_types: Option<Box<(String, String)>>,
     /// A test marker (annotation, attribute or decorator) makes this
     /// callable a test whatever its name.
@@ -101,6 +104,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
     pub legacy: Option<Box<crate::legacy::References>>,
     pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
     pub call_exclusions: crate::syntax::call_sites::Exclusions,
@@ -169,6 +173,9 @@ pub(crate) mod lazy_facts {
 #[derive(Default, Debug, Serialize)]
 pub struct File {
     #[serde(skip)]
+    pub(crate) namespace_sites:
+        std::sync::OnceLock<Result<Box<crate::syntax::namespaces::Sites>, Box<Diagnostic>>>,
+    #[serde(skip)]
     pub(crate) declaration_frame: Vec<u8>,
     // The dialect projection the relation scans read, computed once.
     #[serde(skip)]
@@ -222,6 +229,9 @@ pub struct File {
 }
 #[derive(Default, Debug)]
 pub struct Inventory {
+    /// The language of each `.m` file, decided for the repository, a
+    /// folder or the file (`inventory::m_verdict`).
+    pub(crate) m_verdicts: std::collections::BTreeMap<String, crate::inventory::m_verdict::Verdict>,
     pub workers: usize,
     pub stream_flows: bool,
     pub scope_timeout: Option<(u64, String)>,
@@ -298,6 +308,9 @@ pub struct Symbol {
     pub vue: Option<Box<VueDeclaration>>,
     pub name_line: usize,
     pub declaration_line: usize,
+    /// Preserves `Entity::signature_types` through overlays. For an interface
+    /// port the pair is (interface name, internal signal or empty), and the
+    /// callable signature pass skips it.
     pub signature_types: Option<Box<(String, String)>>,
     pub parameter_names: Option<Box<[String]>>,
     #[serde(skip)]

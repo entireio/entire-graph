@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,6 +23,24 @@ func TestMain(m *testing.M) {
 		os.Exit(23)
 	}
 	os.Exit(testenv.OfflineGit(m.Run))
+}
+
+// Windows can give a repository a short temporary-directory prefix while
+// the held Git metadata handles report the long path.
+func TestCheckoutShortParentPath(t *testing.T) {
+	repo, pin, named := checkoutFixture(t)
+	path, err := syscall.UTF16PtrFromString(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, 32768)
+	n, err := syscall.GetShortPathName(path, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) >= len(buf) {
+		t.Fatalf("short parent path length %d: %v", n, err)
+	}
+	short := syscall.UTF16ToString(buf[:n])
+	text := runGraph(t, short, "snapshot", "--submodules", "--nested-repo", "parts/first")
+	checkCheckoutSnapshot(t, text, pin, named, true, true)
 }
 
 func installCLIFakeGitMarker(t *testing.T) string {

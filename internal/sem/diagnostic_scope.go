@@ -74,6 +74,7 @@ var snapshotDiagnosticPreservesInventory = map[string]bool{
 	"W_GITDIR_SWEEP_UNREADABLE_DIRECTORY": false,
 	"W_INDEX_POLICY_CHANGED":              true,
 	"W_INVENTORY_MENTIONS_UNMODELLED":     true,
+	mLanguageFallbackCode:                 true,
 	"W_MERGE_BASE_COMPARISON":             true,
 	"W_MERGED_BRANCH_FALLBACK":            true,
 	"W_MOVE_AMBIGUOUS":                    true,

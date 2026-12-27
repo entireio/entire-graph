@@ -1,0 +1,5 @@
+A nested module shadows the global module only inside its enclosing module.
++ CONSTRUCTS SystemVerilog:a.sv:module:Outer -> SystemVerilog:a.sv:module:Outer.Leaf exact
++ CONSTRUCTS SystemVerilog:a.sv:module:Global -> SystemVerilog:a.sv:module:Leaf exact
+- CONSTRUCTS SystemVerilog:a.sv:module:Outer -> SystemVerilog:a.sv:module:Leaf
+- CONSTRUCTS SystemVerilog:a.sv:module:Global -> SystemVerilog:a.sv:module:Outer.Leaf

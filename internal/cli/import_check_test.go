@@ -67,6 +67,8 @@ func TestCheckArguments(t *testing.T) {
 		{"--from", "ui", "--forbid-import", "storage", "--profile", "syntax-only"},
 		{"--from", "ui", "--forbid-import", "storage", "--limit", "1"},
 		{"--from", "ui", "--forbid-import", "storage", "--condensed"},
+		{"--from", "ui", "--forbid-import", "storage", "--submodules"},
+		{"--from", "ui", "--forbid-import", "storage", "--nested-repo", "parts/first"},
 	} {
 		var out bytes.Buffer
 		err := Run(t.Context(), Options{Stdout: &out}, append([]string{"check-imports"}, args...))
@@ -242,6 +244,28 @@ func TestCheckWriteErrors(t *testing.T) {
 	err := Run(t.Context(), Options{Stderr: checkClosedWriter{}}, args)
 	if ExitCode(err) != 1 || !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("unwritable incomplete diagnostic: %v", err)
+	}
+}
+
+func TestCheckImportsKeepsParentScope(t *testing.T) {
+	repo, _, _ := checkoutFixture(t)
+	git(t, repo, "config", "--local", "graph.submodules", "true")
+	git(t, repo, "config", "--local", "graph.nestedRepo", "parts/first")
+
+	// app.ts imports both configured children and one file in the parent.
+	// A repository-wide rule must still catch just the parent import.
+	cache := t.TempDir()
+	for _, view := range []string{"--head", "--worktree"} {
+		var out bytes.Buffer
+		args := []string{"check-imports", "--repo", repo, view, "--cache-dir", cache, "--json", "--from", "app.ts", "--forbid-import", "."}
+		err := Run(t.Context(), Options{Version: "test", Stdout: &out}, args)
+		if ExitCode(err) != ExitThreshold {
+			t.Fatalf("%s: expected a parent violation, got %v", view, err)
+		}
+		got := decodeLookup[importCheckResponse](t, out.String())
+		if got.Incomplete || !slices.Equal(got.Violations, []importViolation{{From: "app.ts", To: "control.ts"}}) {
+			t.Errorf("%s: unexpected import scope: %s", view, out.String())
+		}
 	}
 }
 

@@ -28,6 +28,33 @@ was built with the same policy.
 `--format json` selects JSON output on every command that has it, and
 `--json` is accepted as the same thing.
 
+## Read text from a file or stdin
+
+Use a file to keep quotes, backticks and `$()` out of the shell's argument
+parsing. Each of these flags also accepts `-` to read standard input. Paths
+are relative to the working directory where you run the command.
+
+```sh
+entire graph query --repo . --query-file task.txt
+entire graph context --repo . --task-file - < task.txt
+entire graph explain --repo . --input-file build.log --no-echo
+```
+
+For `query`, supply exactly one of `--query-file`, `--query` or a positional
+query. For `context`, use either `--task-file` or `--task`. Both commands
+read the entire file or pipe as one task, including embedded newlines.
+They reject blank input and tasks over 1 MiB before or after decoding.
+An interrupt cancels a task even while its stdin pipe is still open.
+
+All three commands accept UTF-8 and byte-order-marked UTF-16. They decode
+marked input for task ranking and diagnostic lookup.
+
+`explain` still reads stdin by default. It echoes the original bytes,
+including the byte order mark, before the declarations. If a nonempty
+log lacks a final line feed, `explain` appends one in the log's encoding,
+preserving UTF-16 byte order. Use `--no-echo` for declarations alone.
+The task size limit does not apply to logs.
+
 ## Exit status
 
 | Code | Meaning |
@@ -60,6 +87,17 @@ them. A dotted module path that names no definition, such as
 `pkg.util.strings`, lists the top-level definitions of the file it names
 (`pkg/util/strings.py`), and `pkg.util.strings.slugify` the definition in
 that file; both are fuzzy answers and exit 2.
+
+PHP and C++ declarations keep their short name and carry a dotted
+namespace path in `qualified_name`. For example, two `Invoice` classes
+under different namespaces are separate matches. `def Invoice` reports
+the ambiguity (exit 3). Select one with its dotted path or a native
+spelling such as `def 'Shop\Billing\Invoice'` or `def 'billing::Invoice'`.
+A leading backslash selects the PHP global scope. A leading `::`
+does the same for C++. Each namespace declaration lists its own direct
+members. If a namespace reopens in the same file or in another file,
+`def` lists the separate declarations and exits 3. Use `--file` or
+`--line` to select a block.
 
 `query` reads words in any script. A run of Chinese, Japanese or Korean
 letters is also split into overlapping two-letter segments, so a sentence
@@ -186,6 +224,9 @@ The second exits 0 with empty stdout. The public interface imported by
 `ui/safe.ts` imports storage indirectly. Only recorded direct `IMPORTS`
 between indexed files count, including those attached to symbols.
 External and unresolved endpoints are excluded.
+The rule covers only the parent repository. Both the working-tree and
+committed checks ignore local `graph.submodules` and `graph.nestedRepo`
+settings and reject `--submodules` and `--nested-repo`.
 
 Both paths are required. Use a repository-relative file or directory with
 `/` separators, or `.` for the whole repository. Matching is case-sensitive
@@ -551,6 +592,86 @@ default is UTF-16LE. `snapshot-query` refuses such a file by name.
 Stream and record formats are specified in
 [snapshot format](snapshot-format.md).
 
+### Include local checkouts
+
+In a Git repository, Graph skips submodules and nested clones by default. Run
+`entire graph health --repo . --json` to see the paths and reasons. Both
+committed and worktree snapshots list disabled submodules in the header.
+A committed snapshot uses the parent tree for this list. A worktree snapshot
+uses the Git index, so staging a gitlink adds it to the list and staging its
+removal takes it off.
+
+Use either selection independently, or combine them. Repeat `--nested-repo`
+for each nested clone you want to include.
+
+```sh
+entire graph snapshot --repo . --submodules
+entire graph index --repo . --head --submodules --nested-repo components/lib
+entire graph impact --repo . --head --symbol load --submodules --nested-repo components/lib
+```
+
+- `--submodules` reads each initialized submodule at the exact commit recorded
+  by the parent's HEAD. A missing checkout or unavailable pin is reported in
+  [`checkouts`](snapshot-format.md#streaming-ndjson) and skipped. Graph never
+  initializes, updates or fetches a submodule. Linked worktrees can use
+  initialized modules in their private or shared Git directory.
+- `--nested-repo <path>` reads a named local checkout at its own committed
+  HEAD. Use a clean slash-separated path relative to the parent repository
+  root. Missing names, symlink traversal and overlaps with tracked paths,
+  submodules or other selected roots are errors. Worktree views also check
+  the parent index. Staging a file under a named root or staging the root
+  as a gitlink blocks that selection until the overlap is removed.
+
+In a plain directory with sibling clones, use a worktree view and name
+each clone you want to include.
+
+```sh
+entire graph snapshot --repo . --worktree --nested-repo consumer --nested-repo library
+```
+
+Graph reads ordinary workspace files and the named commits. The snapshot
+header lists unselected sibling clones as `nested_repository` entries with
+`"skipped": "disabled"` and no commit. Ignored clone roots stay out of the
+header even when a deeper directory contains its own `.graphignore`.
+The parent commit and tree stay empty. Without a selection, the filesystem
+walk still reads live files in these directories. A plain workspace has no
+parent Git configuration or submodule pins.
+
+Child reads always use those commits, including when the parent uses
+`--worktree`. For a `--head` answer, `W_HEAD_WORKTREE_DIFFERS` compares each
+child file with its selected commit. A clean submodule checked out at a
+different commit can still differ from the pin.
+
+The selection is one level deep. Child paths are prefixed with
+the checkout path, so references can resolve across the combined file list.
+The parent's ignore policy and the child's committed `.graphignore` apply.
+In a plain workspace, a rule in `parts/.graphignore` that excludes `first/`
+also excludes the files and commit of `--nested-repo parts/first`. An
+explicit `--include-file` entry for `parts/first/lib.ts` reopens only that
+file. The commit appears in the header only if a reopened file exists and
+the child's committed policy allows it.
+
+To make the selection local to this repository, run either or both commands
+at its root.
+
+```sh
+git config --local graph.submodules true
+git config --local --add graph.nestedRepo components/lib
+```
+
+Flags add to the local selection. Duplicate names count once. Git interprets
+`graph.submodules` as a boolean. An invalid value stops the command. To stop
+following submodules, set `graph.submodules` to `false`. To clear the named
+list, run `git config --local --unset-all graph.nestedRepo`. Global config,
+included config files and checked-in manifests cannot opt you in.
+
+Use the same selection for `index`, `health`, `snapshot`, `symbols`, `edges`,
+`query`, `def`, `neighbors`, `impact`, `explain`, `file`, `path`, `entry-points`,
+`cycles`, `store` and `context`. Cache entries distinguish the paths and
+commits used.
+Ancestor context requires matching child selections and commits. Revision
+comparisons ignore local checkout settings on both sides.
+
 ## Diagnostics
 
 | Command | What it does |
@@ -567,6 +688,12 @@ Stream and record formats are specified in
 | --- | --- |
 | `statusline` | Renders index status, session token estimates, and context window usage when available. Claude Code runs it when you [opt in](agents.md). |
 | `stats` | Reports Graph and exploration usage in local coding-agent transcripts for humans. It can cache summaries locally unless you pass `--no-cache`. |
+
+`stats --verbose` shows session and call counts for Claude Code, Codex and Cursor.
+With `--format json`, `by_host` maps each contributing host (`claude`, `codex`,
+`cursor`) to its session count, graph and exploration calls, returned bytes and
+reported token usage. The top-level totals cover the same sessions.
+See [transcript discovery](operations.md#transcript-discovery) for input formats.
 
 The `stats` headline shows observed follow-up rates and a signed modeled balance with
 its assumption and comparison population. An absent follow-up does not prove

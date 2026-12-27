@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=23 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=26 partial_failures=0 completeness=ok
 languages HCL=semantic
 file "main.tf" HCL
 file "net.tf" HCL
@@ -9,6 +9,9 @@ external external:config:data.aws_ami.ubuntu config "data.aws_ami.ubuntu"
 external external:config:locals config "locals"
 external external:config:module.vpc config "module.vpc"
 external external:config:output.ip config "output.ip"
+external external:config:terraform:attribute:.:aws_instance.web.public_ip config "terraform:attribute:.:aws_instance.web.public_ip"
+external external:config:terraform:attribute:.:aws_vpc.main.id config "terraform:attribute:.:aws_vpc.main.id"
+external external:config:terraform:attribute:.:data.aws_ami.ubuntu.id config "terraform:attribute:.:data.aws_ami.ubuntu.id"
 external external:config:var.region config "var.region"
 symbol HCL:main.tf:block:variable.region 1-1 "variable \"region\"" qualified "variable.region"
 symbol HCL:main.tf:block:locals 2-2 "locals"
@@ -35,10 +38,13 @@ DEFINES file:main.tf -> HCL:main.tf:block:variable.region exact 1 file/symbol
 DEFINES file:net.tf -> HCL:net.tf:block:resource.aws_subnet.a exact 1 file/symbol
 DEFINES file:net.tf -> HCL:net.tf:block:resource.aws_vpc.main exact 1 file/symbol
 RESOURCE_DEPENDS_ON HCL:main.tf:block:module.vpc -> HCL:main.tf:block:locals exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:output.ip -> external:config:terraform:attribute:.:aws_instance.web.public_ip pattern 0.9 external/config
 RESOURCE_DEPENDS_ON HCL:main.tf:block:output.ip -> HCL:main.tf:block:resource.aws_instance.web exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:resource.aws_instance.web -> external:config:terraform:attribute:.:data.aws_ami.ubuntu.id pattern 0.9 external/config
 RESOURCE_DEPENDS_ON HCL:main.tf:block:resource.aws_instance.web -> HCL:main.tf:block:data.aws_ami.ubuntu exact 0.85 module/symbol
 RESOURCE_DEPENDS_ON HCL:main.tf:block:resource.aws_instance.web -> HCL:main.tf:block:variable.region exact 0.85 module/symbol
 RESOURCE_DEPENDS_ON HCL:main.tf:block:resource.aws_instance.web -> HCL:net.tf:block:resource.aws_vpc.main exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:net.tf:block:resource.aws_subnet.a -> external:config:terraform:attribute:.:aws_vpc.main.id pattern 0.9 external/config
 RESOURCE_DEPENDS_ON HCL:net.tf:block:resource.aws_subnet.a -> HCL:net.tf:block:resource.aws_vpc.main exact 0.85 module/symbol
 RESOURCE_DEPENDS_ON HCL:net.tf:block:resource.aws_vpc.main -> HCL:main.tf:block:locals exact 0.85 module/symbol
-records sha256 dfed3262befa177ea235d02c51094e72bd6c9876b8ab1324c2dbbbcc1058c69e
+records sha256 bc904e9cc38ed6801fc94803b14e4b55755a2624b6ecf57591a6f43755ac4626
