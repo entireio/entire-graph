@@ -281,3 +281,130 @@ fn unbalanced_blocks_report_a_partial_parse() {
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert_eq!(inv.files[0].symbols.len(), 1);
 }
+
+#[test]
+fn locally_bound_names_bind_nothing() {
+    let data = "function d = data()\nend\n";
+    let opts = "function o = opts()\nend\n";
+    let color = "classdef Color\nend\n";
+    let helper = "function helper()\nend\n";
+    // An anonymous function's parameter, a dynamic field assignment, an
+    // assignment after `else` on its line, a name=value option and a
+    // continuation right after a number.
+    let a = "function r = a(v)\nf = @(data) data(1) + 1;\nr = f(v);\nend\n";
+    let b =
+        "function r = b(keys)\nfor k = 1:numel(keys)\nopts.(keys{k}) = k;\nend\nr = opts;\nend\n";
+    let c = "function c()\nif true\nelse data = 3;\nend\nr = data(1);\nend\n";
+    let d = "function d2(x)\nplot(x, Color=\"r\");\nend\n";
+    let e = "function e()\ny = 1... see helper(2)\n+ 2;\nend\n";
+    assert!(edges(&[
+        ("data.m", data),
+        ("opts.m", opts),
+        ("Color.m", color),
+        ("helper.m", helper),
+        ("a.m", a),
+        ("b.m", b),
+        ("c.m", c),
+        ("d2.m", d),
+        ("e.m", e),
+    ])
+    .is_empty());
+}
+
+#[test]
+fn a_nested_parameter_hides_the_object() {
+    let src = "classdef A < handle\n methods\n  function run(obj, other)\n   inner(other);\n   function inner(obj)\n    obj.go();\n   end\n  end\n  function go(obj)\n  end\n end\nend\n";
+    assert_eq!(edges(&[("A.m", src)]), ["A.run CALLS A.run.inner"]);
+}
+
+#[test]
+fn builtins_and_dot_matlab_files_answer_no_name() {
+    let caller = "function c(x)\nstrsplit(x);\nfoo(x);\nend\n";
+    let shim = "function strsplit(x)\nend\n";
+    let foo = "function foo(x)\nend\n";
+    assert!(edges(&[
+        ("c.m", caller),
+        ("compat/strsplit.m", shim),
+        ("foo.matlab", foo)
+    ])
+    .is_empty());
+}
+
+#[test]
+fn signature_only_methods_are_declared_and_dispatch() {
+    let shape = "classdef (Abstract) Shape\n methods (Abstract)\n  a = area(obj)\n end\n methods\n  function d = describe(obj)\n   d = obj.area();\n  end\n  [w, h] = extent(obj)\n end\nend\n";
+    let extent = "function [w, h] = extent(obj)\nw = 1; h = 1;\nend\n";
+    let area = "function area(x)\nend\n";
+    let user = "function u(s)\narea(s);\nend\n";
+    assert_eq!(
+        symbols(&[("@Shape/Shape.m", shape)]),
+        [
+            "class:Shape",
+            "method:Shape.area",
+            "method:Shape.describe",
+            "method:Shape.extent"
+        ]
+    );
+    let shape_user = "function v(s)\nShape.extent(s);\nend\n";
+    assert_eq!(
+        edges(&[
+            ("@Shape/Shape.m", shape),
+            ("@Shape/extent.m", extent),
+            ("area.m", area),
+            ("u.m", user),
+            ("v.m", shape_user),
+        ]),
+        ["Shape.describe CALLS Shape.area", "v CALLS extent"]
+    );
+}
+
+#[test]
+fn accessors_and_events_parse_and_are_not_dispatch_names() {
+    let acc = "classdef Acc < handle\n properties (Dependent)\n  Balance\n end\n events\n  Changed\n end\n methods\n  function v = get.Balance(obj)\n   v = obj.total();\n  end\n  function t = total(obj)\n   t = 1;\n  end\n end\nend\n";
+    let balance = "function Balance(x)\nend\n";
+    let caller = "function c(x)\nBalance(x);\nend\n";
+    assert_eq!(
+        edges(&[("Acc.m", acc), ("Balance.m", balance), ("c.m", caller)]),
+        ["Acc.get.Balance CALLS Acc.total", "c CALLS Balance"]
+    );
+}
+
+#[test]
+fn malformed_headers_and_command_words_do_not_break_the_file() {
+    let (inv, _) = inventory(&[("A.m", "classdef (A]\nB < C\n")]);
+    assert_eq!(inv.files.len(), 1);
+    let src = "function a()\nhelp function\nb();\nend\nfunction b()\nend\n";
+    assert_eq!(edges(&[("a.m", src)]), ["a CALLS b"]);
+}
+
+#[test]
+fn a_lattice_of_parents_is_searched_once_per_class() {
+    // Each level has two classes that both inherit from both classes of the
+    // next level; a lookup that misses must not visit 2^levels paths.
+    let mut sources = Vec::new();
+    for level in 0..40 {
+        for side in ["a", "b"] {
+            let name = format!("L{level}{side}");
+            let parents = if level == 39 {
+                "handle".to_owned()
+            } else {
+                format!("L{}a & L{}b", level + 1, level + 1)
+            };
+            let body = if level == 0 && side == "a" {
+                "  methods\n    function f(obj)\n      obj.missing();\n    end\n  end\n"
+            } else {
+                ""
+            };
+            sources.push((
+                format!("{name}.m"),
+                format!("classdef {name} < {parents}\n{body}end\n"),
+            ));
+        }
+    }
+    let refs: Vec<_> = sources
+        .iter()
+        .map(|(p, s)| (p.as_str(), s.as_str()))
+        .collect();
+    let found = edges(&refs);
+    assert_eq!(found.iter().filter(|e| e.contains("CALLS")).count(), 0);
+}

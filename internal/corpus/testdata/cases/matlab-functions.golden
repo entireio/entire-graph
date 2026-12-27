@@ -5,10 +5,10 @@ file "legacy.m" MATLAB
 file "lib/on.m" MATLAB
 file "lib/scale.m" MATLAB
 file "lib/total.m" MATLAB
-symbol MATLAB:compute.m:function:compute 1-16 "function y = compute(x)"
-symbol MATLAB:compute.m:function:compute.adjust 9-15 "function z = adjust(w)" qualified "compute.adjust" in MATLAB:compute.m:function:compute
-symbol MATLAB:compute.m:function:helper 18-20 "function r = helper(v)"
-symbol MATLAB:compute.m:function:offset 22-24 "function k = offset(v)"
+symbol MATLAB:compute.m:function:compute 1-17 "function y = compute(x)"
+symbol MATLAB:compute.m:function:compute.adjust 10-16 "function z = adjust(w)" qualified "compute.adjust" in MATLAB:compute.m:function:compute
+symbol MATLAB:compute.m:function:helper 19-21 "function r = helper(v)"
+symbol MATLAB:compute.m:function:offset 23-25 "function k = offset(v)"
 symbol MATLAB:legacy.m:function:legacy 1-2 "function legacy(x)"
 symbol MATLAB:legacy.m:function:step 4-5 "function step(x)"
 symbol MATLAB:lib/on.m:function:on 1-2 "function on()"
@@ -32,4 +32,4 @@ DEFINES file:legacy.m -> MATLAB:legacy.m:function:step exact 1 file/symbol
 DEFINES file:lib/on.m -> MATLAB:lib/on.m:function:on exact 1 file/symbol
 DEFINES file:lib/scale.m -> MATLAB:lib/scale.m:function:scale exact 1 file/symbol
 DEFINES file:lib/total.m -> MATLAB:lib/total.m:function:total exact 1 file/symbol
-records sha256 b5d05691bc06010cd670dbb1ca7a6784bcb80b50a827de7ebb8dd1f843446a00
+records sha256 b6316a212d55bd16cc87763c68f8f089f35949e4022e0ba0fccc5545a00d1a7b

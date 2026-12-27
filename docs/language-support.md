@@ -1027,16 +1027,18 @@ The Rust engine reads `.m` files that carry MATLAB markers, and `.matlab`
 files, as MATLAB. A function file records its primary function, its local
 functions and its nested functions (`outer.inner`); a function without `end`
 closes where the next one starts. A `classdef` file records the class, its
-properties, its methods (`Class.method`) and the local functions after it. A
-script records one `script` symbol named after the file, and its local
-functions.
+properties, its methods (`Class.method`, accessors as `Class.get.Name`) and
+the local functions after it; a method signature without a body (abstract, or
+defined in its own file of the class folder) is a bodyless method. A script
+records one `script` symbol named after the file, and its local functions.
 
 A call binds only where MATLAB's own lookup leaves one answer, in this order:
 a nested function the caller can see, a local function of the file, a
 function file in the caller's `private/` folder, a method of the caller's own
 object (`obj.m(...)` or `m(obj, ...)` in a method that never reassigns
 `obj`), and the one function or class file of that name in the repository
-outside package, class and private folders. `pkg.f(...)` binds to
+outside package, class and private folders. Only `.m` files answer a name;
+a `.matlab` file records its own declarations. `pkg.f(...)` binds to
 `+pkg/f.m`, `pkg.C(...)` to the class in `+pkg/C.m`, and `C.m(...)` to a
 method of a class that was read. A class name binds as `CONSTRUCTS`. The
 parents of `classdef A < B & C` that were read give `EXTENDS` and
@@ -1044,10 +1046,13 @@ parents of `classdef A < B & C` that were read give `EXTENDS` and
 than the built-in `handle`, binds nothing.
 
 A name the function assigns anywhere in its workspace (nested functions
-share it) is a variable and binds nothing, as does a command such as
-`hold on`, a function handle `@f`, a name two path files define, a name that
-a read class defines as a method (the call can dispatch on its argument),
-and every call in script code, which runs in its caller's workspace. A
+share it), a loop or `catch` variable and an anonymous function's parameter
+are variables and bind nothing, as does a command such as `hold on`, a
+function handle `@f`, a `Name=value` option, the name of a MATLAB builtin
+(a file of that name may be a shim off the path), a name two path files
+define, a name that a read class defines as a method (the call can dispatch
+on its argument), and every call in script code, which runs in its caller's
+workspace. A
 function that calls `eval`, `evalin`, `evalc`, `assignin`, `feval`, `load`
 or `import` binds nothing, since any name in it may then be a variable or an
 imported function. Blocks that do not balance are reported as a parse

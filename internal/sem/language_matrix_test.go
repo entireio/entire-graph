@@ -182,7 +182,7 @@ func engineLanguageMatrix() []languageFixture {
 		}, languageFixture{
 			dir: "gdscript", symbols: []string{"class:Ledger", "class:Balance", "function:double", "signal:changed"}, relations: []string{"DEFINES", "CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
 		}, languageFixture{
-			dir: "matlab", symbols: []string{"class:Ledger", "property:Total", "method:post", "class:Base", "method:audit", "function:double", "script:report", "function:open_ledger"},
+			dir: "matlab", symbols: []string{"class:Ledger", "property:Total", "method:post", "class:Base", "method:audit", "function:twice", "script:report", "function:open_ledger"},
 			relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"},
 		}, languageFixture{
 			dir: "svelte", symbols: []string{"component:Panel", "function:calculate", "function:double"}, relations: []string{"DEFINES", "IMPORTS", "CALLS"},

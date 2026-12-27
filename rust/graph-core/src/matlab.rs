@@ -4,11 +4,12 @@
 //!
 //! A call binds only where MATLAB's own lookup leaves one answer: a nested
 //! or local function of the file, a function file under `private/`, a method
-//! of the caller's own object, a package function, or the one function file
-//! of that name in the repository. A name the function assigns, a command
-//! such as `hold on`, a call in script code (which shares the caller's
-//! workspace) and a call in a function that evaluates text or imports names
-//! bind nothing.
+//! of the caller's own object, a package function or class, a static method
+//! of a read class, or the one function or class file of that name in the
+//! repository (a class name constructs it). A name the function assigns, a
+//! command such as `hold on`, a builtin's name, a call in script code (which
+//! shares the caller's workspace) and a call in a function that evaluates
+//! text or imports names bind nothing.
 use crate::model::*;
 use std::collections::{HashMap, HashSet};
 
@@ -170,7 +171,7 @@ fn lex(src: &str) -> Vec<Token<'_>> {
         // `...` continues the statement on the next line; the rest is a comment.
         if src[i..].starts_with("...") {
             i = src[i..].find('\n').map_or(b.len(), |k| i + k + 1);
-            if i <= b.len() && b.get(i - 1) == Some(&b'\n') {
+            if b.get(i - 1) == Some(&b'\n') {
                 line += 1;
             }
             space = true;
@@ -210,7 +211,7 @@ fn lex(src: &str) -> Vec<Token<'_>> {
             while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.') {
                 if b[i] == b'.'
                     && b.get(i + 1)
-                        .is_some_and(|n| matches!(n, b'*' | b'/' | b'\\' | b'^' | b'\''))
+                        .is_some_and(|n| matches!(n, b'*' | b'/' | b'\\' | b'^' | b'\'' | b'.'))
                 {
                     break;
                 }
@@ -274,6 +275,8 @@ pub(crate) struct Def {
     pub parent: Option<usize>,
     pub params: Vec<String>,
     pub outputs: Vec<String>,
+    // A method signature in a methods block, without a body.
+    pub bodyless: bool,
 }
 
 #[derive(Debug, Default)]
@@ -402,7 +405,7 @@ impl Scan {
         let reassigned = self.defs.iter().enumerate().any(|(i, d)| {
             self.roots[i] == root
                 && (self.assigned_whole.contains(&(i, name.clone()))
-                    || d.outputs.contains(name) && i != idx)
+                    || (d.outputs.contains(name) || d.params.contains(name)) && i != idx)
         });
         (!reassigned && name != "~").then_some(name.as_str())
     }
@@ -441,15 +444,15 @@ pub(crate) fn scan(src: &str) -> Scan {
         .rev()
         .find(|t| t.kind != Kind::End)
         .map_or(0, |t| t.line);
-    if last_line == 0 {
+    // A file of comments and blank lines declares nothing.
+    let Some(first) = ts.iter().position(|t| t.kind != Kind::End) else {
         out.finish();
         return out;
-    }
-    let first = ts.iter().position(|t| t.kind != Kind::End).unwrap();
+    };
     let classdef = ts[first].is("classdef");
     let function_file = ts[first].is("function");
-    // In a function file without a class, either every function closes with
-    // `end` or none does. Count the closers to tell which.
+    // Outside a class, either every function of the file closes with `end`
+    // or none does. Count the closers to tell which.
     let mut terminated = true;
     if !classdef {
         let (mut opens, mut functions, mut ends) = (0usize, 0usize, 0usize);
@@ -458,7 +461,10 @@ pub(crate) fn scan(src: &str) -> Scan {
                 continue;
             }
             if t.is("function") {
-                functions += 1;
+                // `help function` names the word as text.
+                if i == 0 || ts[i - 1].kind == Kind::End {
+                    functions += 1;
+                }
             } else if OPENERS.contains(&t.text) {
                 opens += 1;
             } else if closer(t.text) {
@@ -471,8 +477,7 @@ pub(crate) fn scan(src: &str) -> Scan {
             terminated = false;
         } else {
             out.error = Some(format!(
-                "MATLAB blocks do not balance: {} block openers and {functions} functions for {ends} closing ends",
-                opens
+                "MATLAB blocks do not balance: {opens} block openers and {functions} functions for {ends} closing ends"
             ));
             terminated = false;
         }
@@ -491,6 +496,7 @@ pub(crate) fn scan(src: &str) -> Scan {
             parent: None,
             params: Vec::new(),
             outputs: Vec::new(),
+            bodyless: false,
         });
     }
     let current_function = |stack: &[Block]| {
@@ -512,7 +518,7 @@ pub(crate) fn scan(src: &str) -> Scan {
         statement_start = false;
         let after_dot = i > 0 && ts[i - 1].is(".");
         if t.ident() && t.depth == 0 && !after_dot {
-            if t.is("function") {
+            if t.is("function") && at_start {
                 // An unterminated function ends where the next one starts.
                 if !terminated {
                     while let Some(Block::Function(f)) = stack.last().copied() {
@@ -524,7 +530,7 @@ pub(crate) fn scan(src: &str) -> Scan {
                         stack.pop();
                     }
                 }
-                let (def, next) = function_header(&ts, i, &stack, &out);
+                let (def, next) = function_header(&ts, i, i + 1, &stack, &out);
                 let idx = out.defs.len();
                 for name in def.params.iter().chain(&def.outputs) {
                     if name != "~" && name != "varargin" && name != "varargout" {
@@ -578,10 +584,28 @@ pub(crate) fn scan(src: &str) -> Scan {
             if OPENERS.contains(&t.text) {
                 stack.push(Block::Other);
             }
+            // A statement can follow these on the same line: `else x = 1;`.
+            if matches!(
+                t.text,
+                "else" | "try" | "otherwise" | "do" | "unwind_protect_cleanup"
+            ) {
+                statement_start = true;
+                i += 1;
+                continue;
+            }
         }
         // Inside a properties block each statement names one property;
         // other member blocks hold signatures or values, never calls.
         if let Some(Block::Members(section)) = stack.last().copied() {
+            // `[a, b] = name(obj, x)` declares a method defined elsewhere:
+            // abstract, or in its own file of the class folder.
+            if at_start && (t.ident() || t.is("[")) && matches!(section, Section::Methods { .. }) {
+                let (mut def, _) = function_header(&ts, i, i, &stack, &out);
+                if !def.name.ends_with('.') {
+                    def.bodyless = true;
+                    out.defs.push(def);
+                }
+            }
             if at_start && t.ident() && section == Section::Properties {
                 let class = stack.iter().rev().find_map(|b| match b {
                     Block::Class(c) => Some(*c),
@@ -598,6 +622,7 @@ pub(crate) fn scan(src: &str) -> Scan {
                         parent: Some(class),
                         params: Vec::new(),
                         outputs: Vec::new(),
+                        bodyless: false,
                     });
                 }
             }
@@ -696,9 +721,17 @@ fn attribute(ts: &[Token], i: usize, name: &str) -> bool {
     })
 }
 
-fn function_header(ts: &[Token], at: usize, stack: &[Block], out: &Scan) -> (Def, usize) {
-    let end = skip_statement(ts, at + 1);
-    let header = &ts[at + 1..end];
+// A function header whose tokens start at `from`; `at` is the `function`
+// keyword, or `from` itself for a signature in a methods block.
+fn function_header(
+    ts: &[Token],
+    at: usize,
+    from: usize,
+    stack: &[Block],
+    out: &Scan,
+) -> (Def, usize) {
+    let end = skip_statement(ts, from);
+    let header = &ts[from..end];
     let mut outputs = Vec::new();
     let mut k = 0;
     // `[a, b] = name(...)` or `a = name(...)`.
@@ -722,7 +755,7 @@ fn function_header(ts: &[Token], at: usize, stack: &[Block], out: &Scan) -> (Def
         k += 1;
     }
     let mut params = Vec::new();
-    let mut next = at + 1 + k;
+    let mut next = from + k;
     if header.get(k).is_some_and(|t| t.is("(")) {
         let mut j = k + 1;
         while let Some(t) = header.get(j) {
@@ -734,7 +767,7 @@ fn function_header(ts: &[Token], at: usize, stack: &[Block], out: &Scan) -> (Def
             }
             j += 1;
         }
-        next = at + 2 + j;
+        next = from + 1 + j;
     }
     // A header may share its line with the body: `function y = f(x), y = x;`.
     let next = next.min(end);
@@ -775,6 +808,7 @@ fn function_header(ts: &[Token], at: usize, stack: &[Block], out: &Scan) -> (Def
             parent: parent.map(|p| p.0),
             params,
             outputs,
+            bodyless: false,
         },
         next,
     )
@@ -788,14 +822,14 @@ fn class_header(ts: &[Token], at: usize) -> (Def, Vec<(Vec<String>, usize)>, usi
         while k < end && !(ts[k].is(")") && ts[k].depth == 1) {
             k += 1;
         }
-        k += 1;
+        k = (k + 1).min(end);
     }
     let name = ts.get(k).filter(|t| t.ident()).map_or("", |t| t.text);
     let mut parents = Vec::new();
     if ts.get(k + 1).is_some_and(|t| t.is("<")) {
         let mut path = Vec::new();
         let mut line = ts[k + 1].line;
-        for t in &ts[k + 2..end] {
+        for t in ts.get(k + 2..end).unwrap_or_default() {
             if t.ident() {
                 if path.is_empty() {
                     line = t.line;
@@ -822,6 +856,7 @@ fn class_header(ts: &[Token], at: usize) -> (Def, Vec<(Vec<String>, usize)>, usi
             parent: None,
             params: Vec::new(),
             outputs: Vec::new(),
+            bodyless: false,
         },
         parents,
         end,
@@ -842,8 +877,12 @@ fn postfix_end(ts: &[Token], mut i: usize) -> usize {
                 }
                 i += 1;
             }
-            Some(t) if t.is(".") && ts.get(i + 1).is_some_and(|n| n.ident() || n.is("(")) => {
+            Some(t) if t.is(".") && ts.get(i + 1).is_some_and(|n| n.ident()) => {
                 i += 2;
+            }
+            // A dynamic field `s.(name)`: the group is skipped next.
+            Some(t) if t.is(".") && ts.get(i + 1).is_some_and(|n| n.is("(")) => {
+                i += 1;
             }
             _ => return i,
         }
@@ -914,6 +953,23 @@ fn expression(ts: &[Token], mut i: usize, end: usize, func: usize, out: &mut Sca
         let t = ts[i];
         let after_dot = i > 0 && ts[i - 1].is(".");
         let handle = i > 0 && ts[i - 1].is("@");
+        // The parameters of `@(x, y) ...` are variables.
+        if t.is("@") && ts.get(i + 1).is_some_and(|p| p.is("(")) {
+            let depth = t.depth + 1;
+            i += 2;
+            while i < end && !(ts[i].is(")") && ts[i].depth == depth) {
+                if ts[i].ident() {
+                    out.assign(func, ts[i].text, true);
+                }
+                i += 1;
+            }
+            continue;
+        }
+        // A name=value argument names an option, `plot(x, Color="r")`.
+        if t.ident() && t.depth > 0 && ts.get(i + 1).is_some_and(|n| n.is("=")) {
+            i += 2;
+            continue;
+        }
         if t.ident() && !after_dot && !keyword(t.text) && !handle {
             i = reference(ts, i, func, out);
         } else {
@@ -991,6 +1047,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
             body_hash: hash(&normalize(&block)),
             name_line: d.start,
             declaration_line: d.start,
+            bodyless: d.bodyless,
             ..Default::default()
         };
         entity.fingerprint = crate::syntax::fingerprint(&entity, &block);
@@ -1010,6 +1067,137 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
     }
     parsed
 }
+
+// Functions MATLAB itself provides. A file of the same name may be a
+// shim that is not on the path, and an object argument may overload the
+// name, so a call to one binds nothing.
+const BUILTINS: &[&str] = &[
+    "abs",
+    "all",
+    "any",
+    "assert",
+    "cat",
+    "ceil",
+    "cell",
+    "cell2mat",
+    "cellfun",
+    "char",
+    "class",
+    "contains",
+    "datestr",
+    "deal",
+    "diag",
+    "disp",
+    "double",
+    "eps",
+    "error",
+    "exist",
+    "exp",
+    "eye",
+    "false",
+    "fclose",
+    "fieldnames",
+    "figure",
+    "find",
+    "fix",
+    "floor",
+    "fopen",
+    "fprintf",
+    "fread",
+    "func2str",
+    "fwrite",
+    "getfield",
+    "horzcat",
+    "inputParser",
+    "int32",
+    "int64",
+    "int8",
+    "isa",
+    "iscell",
+    "ischar",
+    "isempty",
+    "isequal",
+    "isfield",
+    "isfinite",
+    "islogical",
+    "ismember",
+    "isnan",
+    "isnumeric",
+    "isrow",
+    "isscalar",
+    "isstring",
+    "isstruct",
+    "isvector",
+    "jsondecode",
+    "jsonencode",
+    "length",
+    "linspace",
+    "log",
+    "log10",
+    "log2",
+    "logical",
+    "lower",
+    "max",
+    "mean",
+    "median",
+    "min",
+    "mod",
+    "nargin",
+    "nargout",
+    "ndims",
+    "nnz",
+    "norm",
+    "num2cell",
+    "num2str",
+    "numel",
+    "ones",
+    "pi",
+    "plot",
+    "prod",
+    "rand",
+    "randi",
+    "randn",
+    "regexp",
+    "regexprep",
+    "rem",
+    "repmat",
+    "reshape",
+    "round",
+    "setfield",
+    "sign",
+    "single",
+    "size",
+    "sort",
+    "sprintf",
+    "sqrt",
+    "squeeze",
+    "std",
+    "str2double",
+    "str2func",
+    "strcat",
+    "strcmp",
+    "strcmpi",
+    "strfind",
+    "string",
+    "strjoin",
+    "strrep",
+    "strsplit",
+    "strtrim",
+    "struct",
+    "struct2cell",
+    "sum",
+    "true",
+    "uint16",
+    "uint32",
+    "uint64",
+    "uint8",
+    "unique",
+    "upper",
+    "validateattributes",
+    "vertcat",
+    "warning",
+    "zeros",
+];
 
 // Methods every handle class inherits. A parent `handle` adds no other.
 const HANDLE_METHODS: &[&str] = &[
@@ -1104,6 +1292,8 @@ struct Project<'a> {
     // Every method name a read class defines. Calling such a name as a
     // function may dispatch on its first argument, so it binds nothing.
     methods: HashSet<String>,
+    // Class folders `@Name/Name.m` outside packages, by name.
+    class_folders: HashMap<&'a str, Vec<usize>>,
 }
 
 impl<'a> Project<'a> {
@@ -1122,22 +1312,35 @@ impl<'a> Project<'a> {
             by_stem: HashMap::new(),
             packaged: HashMap::new(),
             methods: HashSet::new(),
+            class_folders: HashMap::new(),
             units: Vec::new(),
         };
         for (i, u) in units.iter().enumerate() {
             let path = u.file.path.as_str();
             project.by_path.insert(path, i);
-            if let Some(rel) = package_relative(path) {
+            // MATLAB runs only `.m` files; a `.matlab` file is read for its
+            // own declarations but answers no name.
+            let runnable = path.ends_with(".m");
+            let folder = dir(path);
+            if !runnable {
+            } else if let Some(rel) = package_relative(path) {
                 project.packaged.entry(rel).or_default().push(i);
             } else if !hidden(path) {
                 project.by_stem.entry(stem(path)).or_default().push(i);
+            } else if folder.rsplit('/').next().and_then(|c| c.strip_prefix('@'))
+                == Some(stem(path))
+                && !hidden(folder)
+            {
+                project.class_folders.entry(stem(path)).or_default().push(i);
             }
-            // A constructor is called as its class, not dispatched.
+            // A constructor is called as its class, not dispatched, and a
+            // property accessor `get.Name` is never called by name.
             for d in &u.scan.defs {
                 if let (DefKind::Method { .. }, Some((class, name))) =
                     (d.kind, d.name.rsplit_once('.'))
                 {
-                    if class.rsplit('.').next() != Some(name) {
+                    let accessor = class.ends_with(".get") || class.ends_with(".set");
+                    if class.rsplit('.').next() != Some(name) && !accessor {
                         project.methods.insert(name.to_owned());
                     }
                 }
@@ -1167,15 +1370,16 @@ impl<'a> Project<'a> {
 
     // The one function or class file that answers a name on the path.
     fn on_path(&self, name: &str) -> Option<Target> {
-        let mut found = self.by_stem.get(name).into_iter().flatten().copied();
+        if BUILTINS.contains(&name) {
+            return None;
+        }
         // A class folder `@Name/Name.m` holds the class itself.
-        let folders = self.units.iter().enumerate().filter(|(_, u)| {
-            let p = u.file.path.as_str();
-            let d = dir(p);
-            d.rsplit('/').next() == Some(&format!("@{name}")) && stem(p) == name && !hidden(d)
-        });
-        let mut all: Vec<_> = found.by_ref().collect();
-        all.extend(folders.map(|(i, _)| i));
+        let all: Vec<_> = [&self.by_stem, &self.class_folders]
+            .into_iter()
+            .filter_map(|m| m.get(name))
+            .flatten()
+            .copied()
+            .collect();
         match all.as_slice() {
             [one] => self.target(*one),
             _ => None,
@@ -1213,23 +1417,30 @@ impl<'a> Project<'a> {
 
     // The method a class or its read ancestors define. Err when a parent
     // that is not read could define it, or two parents both do.
-    fn method(
+    fn method(&self, class: (usize, usize), name: &str) -> Result<Option<(usize, usize)>, ()> {
+        self.inherited(class, name, &mut HashSet::new())
+    }
+
+    // Each class is searched once, so a lattice of parents costs one visit
+    // per class and a cycle ends.
+    fn inherited(
         &self,
         (unit, class): (usize, usize),
         name: &str,
-        depth: usize,
+        visited: &mut HashSet<(usize, usize)>,
     ) -> Result<Option<(usize, usize)>, ()> {
-        if depth > 32 {
-            return Err(());
+        if !visited.insert((unit, class)) {
+            return Ok(None);
         }
         let u = &self.units[unit];
         let qualified = format!("{}.{name}", u.scan.defs[class].name);
-        for (i, d) in u.scan.defs.iter().enumerate() {
-            if d.name == qualified {
-                return match d.kind {
-                    DefKind::Method { .. } => Ok(Some((unit, i))),
-                    _ => Err(()),
-                };
+        let declared = u.scan.defs.iter().position(|d| d.name == qualified);
+        if let Some(i) = declared {
+            let d = &u.scan.defs[i];
+            match d.kind {
+                DefKind::Method { .. } if !d.bodyless => return Ok(Some((unit, i))),
+                DefKind::Method { .. } => {}
+                _ => return Err(()),
             }
         }
         // A method in its own file of the class folder.
@@ -1247,6 +1458,10 @@ impl<'a> Project<'a> {
                 };
             }
         }
+        // An abstract method, or one declared for a file that was not read.
+        if let Some(i) = declared {
+            return Ok(Some((unit, i)));
+        }
         let mut found = None;
         for (parent, _) in &u.scan.parents {
             if parent.len() == 1 && parent[0] == "handle" {
@@ -1256,7 +1471,7 @@ impl<'a> Project<'a> {
                 continue;
             }
             let class = self.class_named(parent).ok_or(())?;
-            if let Some(m) = self.method(class, name, depth + 1)? {
+            if let Some(m) = self.inherited(class, name, visited)? {
                 if found.is_some_and(|f| f != m) {
                     return Err(());
                 }
@@ -1279,16 +1494,14 @@ impl<'a> Project<'a> {
         if s.is_variable(caller, head) {
             // `obj.method(...)` on the method's own object.
             return match (&r.path[..], own, own_class) {
-                ([_, name], Some(o), Some(class)) if o == head => {
-                    self.method(class, name, 0).ok()?
-                }
+                ([_, name], Some(o), Some(class)) if o == head => self.method(class, name).ok()?,
                 _ => None,
             };
         }
         if r.path.len() > 1 {
             let mut found = Vec::new();
             if let (2, Some(class)) = (r.path.len(), self.class_named(&r.path[..1])) {
-                if let Ok(Some(m)) = self.method(class, &r.path[1], 0) {
+                if let Ok(Some(m)) = self.method(class, &r.path[1]) {
                     found.push(m);
                 }
             }
@@ -1301,7 +1514,7 @@ impl<'a> Project<'a> {
                 .class_named(&r.path[..r.path.len() - 1])
                 .filter(|_| r.path.len() > 2)
             {
-                if let Ok(Some(m)) = self.method(class, r.path.last()?, 0) {
+                if let Ok(Some(m)) = self.method(class, r.path.last()?) {
                     found.push(m);
                 }
             }
@@ -1343,7 +1556,7 @@ impl<'a> Project<'a> {
         }
         if let (Some(o), Some(class)) = (own, own_class) {
             if r.first_arg.as_deref() == Some(o) {
-                if let Ok(Some(m)) = self.method(class, head, 0) {
+                if let Ok(Some(m)) = self.method(class, head) {
                     return Some(m);
                 }
             }

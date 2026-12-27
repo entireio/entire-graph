@@ -4,7 +4,7 @@ classdef Ledger < Base
   end
   methods
     function post(obj, v)
-      obj.Total = obj.Total + double(v);
+      obj.Total = obj.Total + twice(v);
       obj.audit(v);
     end
   end
