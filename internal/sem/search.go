@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -8351,6 +8352,56 @@ func searchSymbolTermSources(terms []string, weights map[string]float64) []uint6
 	return sources
 }
 
+// One matched spelling per written word, stored as its term index plus one.
+// A shared spelling can move to another eligible word to make room for a
+// more constrained match. Never drop an earlier (higher priority) match.
+type searchSymbolCredits [maxSparseSearchQueryTerms]uint8
+
+func (c *searchSymbolCredits) assign(sources []uint64, term int, seen *uint64) bool {
+	for {
+		available := sources[term] &^ *seen
+		if available == 0 {
+			return false
+		}
+		word := bits.TrailingZeros64(available)
+		*seen |= 1 << word
+		if prev := c[word]; prev == 0 || c.assign(sources, int(prev)-1, seen) {
+			c[word] = uint8(term + 1)
+			return true
+		}
+	}
+}
+
+// A shared alternative can cover another word only if it has its own
+// evidence. For example, the stem in "folded" is not a separate "fold".
+// Check individual tokens so a second parameter can still supply it.
+func (q *searchQuery) independentSpelling(i int, text string, codeName bool, usedName []string) bool {
+	matches := func(token, term string) bool {
+		if q.inferredAbbreviations[term] {
+			return slices.Contains(q.aliasTokens[token], term)
+		}
+		if codeName {
+			return searchQueryNameTermMatches(*q, token, term)
+		}
+		return searchQueryTermMatches(*q, token, token, term)
+	}
+	for _, tokens := range searchSourceTokens(text) {
+	nextToken:
+		for _, token := range tokens {
+			if slices.Contains(usedName, token) || !matches(token, q.terms[i]) {
+				continue
+			}
+			for j, other := range q.terms[:i] {
+				if q.symbolSources[j]&q.symbolSources[i] != 0 && matches(token, other) {
+					continue nextToken
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
 func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
 	name := strings.ToLower(symbol.Name)
 	signature := strings.ToLower(symbol.Signature)
@@ -8375,37 +8426,57 @@ func symbolSearchScore(q searchQuery, symbol SymbolRecord) (float64, []string) {
 		score += searchSignatureWeight * q.weights[term]
 		signals = append(signals, "signature")
 	}
-	var credited, pending uint64
+	var credits searchSymbolCredits
+	var pending, sharedNames uint64
+	sources := q.symbolSources
+	if q.declarationLookup {
+		sources = nil
+	}
+	codeName := symbol.Kind != "section" && symbol.Kind != "document"
 	for i, term := range q.terms {
-		var sources uint64
-		if q.symbolSources != nil && !q.declarationLookup {
-			sources = q.symbolSources[i]
-			if credited&sources != 0 {
+		grouped := sources != nil && sources[i] != 0
+		shared := grouped && bits.OnesCount64(sources[i]) > 1
+		bonus := searchNameWordBonus(q, symbol, name, term)
+		if bonus > 0 && shared && !q.independentSpelling(i, symbol.Name, codeName, nil) &&
+			!q.independentSpelling(i, symbol.QualifiedName, codeName, nil) {
+			bonus = 0
+		}
+		if bonus > 0 {
+			var seen uint64
+			if grouped && !credits.assign(sources, i, &seen) {
 				continue
 			}
-		}
-		if bonus := searchNameWordBonus(q, symbol, name, term); bonus > 0 {
+			if shared {
+				sharedNames |= sources[i]
+			}
 			score += bonus
 			signals = append(signals, "symbol-name")
-			credited |= sources
 		} else if searchQueryTermMatches(q, symbol.Signature, signature, term) {
 			// An alternate spelling may still match the name. Give it
 			// priority over a parameter that uses the literal spelling.
-			if sources != 0 {
+			if grouped {
 				pending |= 1 << i
 			} else {
 				addSignature(term)
 			}
 		}
 	}
-	if pending != 0 {
-		// The literal comes first. Even a shared stem can be a
-		// substring of that same match, so don't count it again.
-		for i, sources := range q.symbolSources {
-			if pending&(1<<i) != 0 && credited&sources == 0 {
-				addSignature(q.terms[i])
-				credited |= sources
-			}
+	// Query order puts literals before inferred spellings.
+	for ; pending != 0; pending &= pending - 1 {
+		i := bits.TrailingZeros64(pending)
+		// The declaration's own name can also occur in the signature.
+		// Don't reuse it under another reading of a shared spelling.
+		var usedName []string
+		if sharedNames&sources[i] != 0 {
+			usedName = searchTokenVariants(symbol.Name)
+		}
+		if (len(usedName) != 0 || bits.OnesCount64(sources[i]) > 1) &&
+			!q.independentSpelling(i, symbol.Signature, false, usedName) {
+			continue
+		}
+		var seen uint64
+		if credits.assign(sources, i, &seen) {
+			addSignature(q.terms[i])
 		}
 	}
 	// Registration-table aliases (e.g. a command verb bound to this handler) match

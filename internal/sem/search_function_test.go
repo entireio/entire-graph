@@ -2,6 +2,7 @@ package sem
 
 import (
 	"maps"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -443,6 +444,111 @@ func TestSearchWholeNameWithParameterVariants(t *testing.T) {
 	}
 }
 
+func TestSearchSharedAbbreviationRanking(t *testing.T) {
+	// Both functions contain the same words. Only South has the second
+	// spelling in its signature. It helps only if another word needs it.
+	const source = `package sample
+func North(first, slot int) int {
+    // Journal.
+    second := slot
+    return second
+}
+func South(first, second int) int {
+    // Journal.
+    slot := second
+    return slot
+}`
+	for _, tc := range []struct{ first, second, word, other string }{
+		{"authorization", "auth", "authorization", "authentication"},
+		{"cfg", "config", "configuration", "configure"},
+	} {
+		src := strings.NewReplacer("first", tc.first, "second", tc.second).Replace(source)
+		for _, query := range []string{tc.word, tc.word + " " + tc.other} {
+			t.Run(query, func(t *testing.T) {
+				checkScoringModes(t, map[string]string{"journal.go": src}, query+" journal", func(t *testing.T, hits []SearchResult) {
+					scores := map[string]float64{}
+					for _, hit := range hits {
+						scores[hit.SymbolName] = hit.Score
+					}
+					north, okNorth := scores["North"]
+					south, okSouth := scores["South"]
+					if !okNorth || !okSouth {
+						t.Fatalf("missing comparison: %v", scores)
+					}
+					if query == tc.word {
+						if north != south {
+							t.Errorf("one word earned two matches: %v", scores)
+						}
+					} else if south <= north || hits[0].SymbolName != "South" {
+						t.Errorf("second parameter should put South first: %v", scores)
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestSearchSharedAbbreviationCredit(t *testing.T) {
+	// Measure the gain over the same name without a signature. Include
+	// both orders and cases where the name must yield one of its options.
+	const alt = searchAbbreviationTermWeight
+	for _, tc := range []struct {
+		query, name, params string
+		gain                float64
+	}{
+		{"authentication authorization", "Probe", "auth", alt},
+		{"authentication authorization", "Probe", "auth, auth", alt},
+		{"authentication authorization", "Probe", "authorizations", 1},
+		{"authentication authorization", "Probe", "authorizations, auth", 1 + alt},
+		{"authentication authorization", "Probe", "authorized", alt},
+		{"authentication authorization", "Probe", "authorization, auth", 1 + alt},
+		{"authorization authentication", "Probe", "authentication, auth", 1 + alt},
+		{"authentication authorization", "Authorization", "auth", alt},
+		{"authentication authorization", "Authorized", "", 0},
+		{"authentication authorization", "Authorizations", "auth", alt},
+		{"authentication authorization", "Auth", "authentication", 1},
+		{"authentication authorization", "Auth", "authorization", 1},
+		{"authentication authorization", "Auth", "auth", 0},
+		{"configuration configure", "Probe", "config, cfg", 2 * alt},
+		{"configure configuration", "Probe", "cfg, config", 2 * alt},
+		{"configuration configure", "Config", "cfg", alt},
+		{"configuration configure", "Probe", "configuration, config", 1 + alt},
+		{"configuration configure", "Probe", "configuration, cfg", 1},
+		{"configuration configure", "Probe", "configurations", 1},
+	} {
+		t.Run(tc.query+"/"+tc.name+"/"+tc.params, func(t *testing.T) {
+			for _, build := range []func(string) searchQuery{buildSearchQuery, buildSparseSearchQuery} {
+				q := build(tc.query + " journal")
+				symbol := SymbolRecord{Name: tc.name, Kind: "method"}
+				alone, _ := symbolSearchScore(q, symbol)
+				symbol.Signature = tc.name + "(" + tc.params + ")"
+				got, signals := symbolSearchScore(q, symbol)
+				if want := alone + searchSignatureWeight*tc.gain; math.Abs(got-want) > 1e-9 || slices.Contains(signals, "signature") != (tc.gain > 0) {
+					t.Errorf("terms %v: score %g with %v, want %g", q.terms, got, signals, want)
+				}
+			}
+		})
+	}
+}
+
+func TestSearchSharedSpellingCountsNameOnce(t *testing.T) {
+	for _, tc := range []struct {
+		query, name string
+		bonus       float64
+	}{
+		{"authentication authorization", "Authorizations", 3},
+		{"configuration configure", "Configurations", 3},
+		{"meters metered", "Meters", 6},
+	} {
+		q := buildSearchQuery(tc.query + " journal")
+		base, _ := symbolSearchScore(q, SymbolRecord{Kind: "method", Name: "Probe"})
+		got, _ := symbolSearchScore(q, SymbolRecord{Kind: "method", Name: tc.name})
+		if got != base+tc.bonus {
+			t.Errorf("%q via %s: bonus %g, want %g", tc.query, tc.name, got-base, tc.bonus)
+		}
+	}
+}
+
 func TestSearchSymbolSpellingCredit(t *testing.T) {
 	// One written word earns one signature match. An inferred spelling
 	// can supply it when the literal is missing, even with two possible stems.
@@ -465,6 +571,7 @@ func TestSearchSymbolSpellingCredit(t *testing.T) {
 		{"authentication", "author", 0},
 		{"folded folding", "fold", searchMorphologyWeight},
 		{"folded folding", "folded", 1},
+		{"folded folding", "folded, fold", 1 + searchMorphologyWeight},
 		{"folded folding", "folded, folding", 2},
 		{"radius meters", "radius, meters", 2},
 		{"meter meters", "meter, meters", 2},

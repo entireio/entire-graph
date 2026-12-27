@@ -54,8 +54,12 @@ search also considers the indexed parts of compound identifiers.
 
 In a description, a word earns one match across a symbol's name and
 signature. A name match takes priority. A stem or abbreviation can stand
-in for a missing word, but cannot earn a second match for it. If the
-query explicitly includes both spellings, each can contribute.
+in for one missing word. For example, when a query asks for both
+`authentication` and `authorization`, a parameter named `auth` supplies
+one match. A separate `authorization` parameter lets `auth` count for
+`authentication`, so both words contribute. A stem inside an already
+matched word earns no extra credit. If the query explicitly includes
+both spellings, each can contribute.
 
 When a query word matches the whole symbol name, the other words in the
 same result help distinguish it from a match inside a longer name. Each
