@@ -38,6 +38,95 @@ pub(crate) struct Sites {
     pub locations: BTreeMap<usize, Option<Site>>,
     // Complete, statically resolved loader arguments, keyed by callee offset.
     pub loaders: BTreeMap<usize, Loader>,
+    // A TypeScript file can use both loader modes for the same module.
+    // Keep the mode and bindings together at the original syntax offset.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ts_loaders: BTreeMap<usize, TypeScriptLoader>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct TypeScriptLoader {
+    pub require: bool,
+    pub bindings: Vec<LoaderBinding>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct LoaderBinding {
+    pub local: Range<usize>,
+    pub member: Option<Range<usize>>,
+    pub declaration: Option<usize>,
+}
+
+impl LoaderBinding {
+    fn new(local: Node, member: Option<Node>, declaration: Option<usize>) -> Self {
+        Self {
+            local: local.start()..local.end(),
+            member: member.map(|n| n.start()..n.end()),
+            declaration,
+        }
+    }
+}
+
+// A direct assignment can bind the module, a selected export, or individual
+// members of a destructuring pattern. Never bind the result of a chained call.
+fn loader_bindings(call: Node, require: bool) -> Vec<LoaderBinding> {
+    let Some(mut parent) = call.parent() else {
+        return vec![];
+    };
+    // A dynamic import produces a promise until awaited.
+    if !require && parent.ty() != b"await_expression" {
+        return vec![];
+    }
+    let mut member = None;
+    if parent.ty() == b"member_expression" {
+        member = parent
+            .field(b"property")
+            .filter(|p| p.ty() == b"property_identifier");
+        if member.is_none() {
+            return vec![];
+        }
+        let Some(next) = parent.parent() else {
+            return vec![];
+        };
+        parent = next;
+    }
+    if parent.ty() == b"await_expression" {
+        let Some(next) = parent.parent() else {
+            return vec![];
+        };
+        parent = next;
+    }
+    if parent.ty() != b"variable_declarator" {
+        return vec![];
+    }
+    let Some(name) = parent.field(b"name") else {
+        return vec![];
+    };
+    if name.ty() == b"identifier" {
+        return vec![LoaderBinding::new(name, member, Some(parent.start()))];
+    }
+    if name.ty() != b"object_pattern" || member.is_some() {
+        return vec![];
+    }
+    name.children()
+        .into_iter()
+        .filter_map(|item| {
+            let (local, export) = match item.ty() {
+                b"shorthand_property_identifier_pattern" => (item, item),
+                b"pair_pattern" => (
+                    item.field(b"value").filter(|n| n.ty() == b"identifier")?,
+                    item.field(b"key")
+                        .filter(|n| n.ty() == b"property_identifier")?,
+                ),
+                _ => return None,
+            };
+            Some(LoaderBinding::new(
+                local,
+                Some(export),
+                Some(parent.start()),
+            ))
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,12 +246,23 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             (_, b"import_statement") if js => {
                 script.imports(node, src);
                 // Include every side-effect import, even after a semicolon.
-                let source = node
-                    .field(b"source")
-                    .or_else(|| node.child(b"import_require_clause")?.field(b"source"));
+                let require = node.child(b"import_require_clause");
+                let source = node.field(b"source").or_else(|| require?.field(b"source"));
                 if let Some(source) =
                     source.filter(|s| s.ty() == b"string" && s.end() > s.start() + 1)
                 {
+                    if let Some(clause) = require.filter(|_| lang == Language::TypeScript) {
+                        let binding = clause
+                            .child(b"identifier")
+                            .map(|local| LoaderBinding::new(local, None, None));
+                        sites.ts_loaders.insert(
+                            at,
+                            TypeScriptLoader {
+                                require: true,
+                                bindings: binding.into_iter().collect(),
+                            },
+                        );
+                    }
                     sites
                         .declarations
                         .insert(at, source.start() + 1..source.end() - 1);
@@ -267,6 +367,16 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 continue;
             }
             if let Some(target) = script.value(src, arg, &mut 64).filter(|s| !s.is_empty()) {
+                if lang == Language::TypeScript {
+                    let require = callee.ty() != b"import";
+                    sites.ts_loaders.insert(
+                        node.start(),
+                        TypeScriptLoader {
+                            require,
+                            bindings: loader_bindings(node, require),
+                        },
+                    );
+                }
                 sites.loaders.insert(
                     node.start(),
                     Loader {
@@ -562,6 +672,11 @@ mod tests {
                 "function load() { return import('./item').then(pick); }",
             ),
             (
+                "mixed.ts",
+                "TypeScript",
+                "const value = require('dual'); function load() { return import('dual'); }",
+            ),
+            (
                 "src.vue",
                 "Vue",
                 "<script setup>\nconst load = () => import('./item');\n</script>",
@@ -589,6 +704,17 @@ mod tests {
                 ..Default::default()
             };
             let cold = crate::parse(&file).import_sites;
+            if path == "mixed.ts" {
+                let sites = cold.as_ref().unwrap();
+                assert_eq!(sites.loaders.len(), 2);
+                assert_eq!(sites.ts_loaders.len(), 2);
+                let mut loaders = sites.ts_loaders.values();
+                let first = loaders.next().unwrap();
+                assert!(first.require);
+                assert!(!loaders.next().unwrap().require);
+                let binding = &first.bindings[0];
+                assert_eq!(&source[binding.local.clone()], "value");
+            }
             assert_eq!(
                 cold.as_ref().unwrap().locations.values().flatten().count(),
                 1,

@@ -82,21 +82,39 @@ struct Package {
     exports: Option<Value>,
 }
 
+pub(super) type Resolution = (usize, f64, &'static str);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Import,
+    Require,
+}
+
+impl Mode {
+    pub(super) fn for_path(path: &str) -> Self {
+        if extension(path).eq_ignore_ascii_case("cts") {
+            Self::Require
+        } else {
+            Self::Import
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Conditions<'a> {
-    TypeScript(&'a [String]),
+    TypeScript(Option<&'a [String]>, Mode),
     Legacy(&'a [String]),
 }
 
-// An applicable mapping that cannot be used must stop lookup, including
-// wildcard, index-file and path-alias fallbacks.
+// A selected but unusable mapping stops package lookup. An explicit
+// TypeScript paths mapping has already had its chance by then.
 pub(super) struct Blocked;
 
 impl Conditions<'_> {
     pub(super) fn select(self, value: &Value) -> Result<Option<&str>, Blocked> {
         match self {
             Self::Legacy(conditions) => Ok(target(value, conditions)),
-            Self::TypeScript(conditions) => active_target(value, conditions)
+            Self::TypeScript(conditions, mode) => active_target(value, conditions, mode)
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .map(Some)
@@ -105,21 +123,41 @@ impl Conditions<'_> {
     }
 }
 
-fn enabled(key: &str, conditions: &[String]) -> bool {
-    matches!(key, "import" | "node" | "default") || conditions.iter().any(|c| c == key)
+fn enabled(key: &str, conditions: &[String], mode: Mode) -> bool {
+    matches!(key, "node" | "default")
+        || matches!(
+            (key, mode),
+            ("import", Mode::Import) | ("require", Mode::Require)
+        )
+        || conditions.iter().any(|c| c == key)
 }
 
 // None means a nested condition did not match. A JSON null is a match:
 // keep it until selection is complete so no later condition can win.
-fn active_target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a Value> {
+fn active_target<'a>(
+    value: &'a Value,
+    conditions: Option<&[String]>,
+    mode: Mode,
+) -> Option<&'a Value> {
+    let select = |branch| active_target(branch, conditions, mode);
     match value {
         Value::Object(entries) => entries
             .iter()
-            .filter(|(key, _)| enabled(key, conditions))
-            .find_map(|(_, branch)| active_target(branch, conditions)),
+            .filter(|(key, _)| enabled(key, conditions.unwrap_or_default(), mode))
+            .find_map(|(_, branch)| select(branch))
+            .or_else(|| {
+                // Prefer implementations to declarations. Preserve the known
+                // package fallbacks for projects without customConditions,
+                // but never revive an arbitrary inactive condition.
+                ["module", "browser", "types"]
+                    .iter()
+                    .filter(|key| conditions.is_none() || **key == "types")
+                    .filter_map(|key| entries.get(*key))
+                    .find_map(select)
+            }),
         Value::Array(entries) => entries
             .iter()
-            .filter_map(|entry| active_target(entry, conditions))
+            .filter_map(select)
             .find(|entry| entry.is_string())
             .or(Some(&Value::Null)),
         Value::String(_) | Value::Null => Some(value),
@@ -135,7 +173,7 @@ pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a 
         // customConditions only enables additional branches.
         Value::Object(m) => m
             .iter()
-            .filter(|(key, _)| enabled(key, conditions))
+            .filter(|(key, _)| enabled(key, conditions, Mode::Import))
             .find_map(|(_, value)| target(value, conditions))
             .or_else(|| {
                 ["module", "browser", "require"]
@@ -553,9 +591,9 @@ impl<'a> Modules<'a> {
     fn resolve_package(
         &self,
         path: &str,
-        project: Option<&str>,
+        conditions: Conditions<'_>,
         spec: &str,
-    ) -> Result<Option<(usize, f64, &'static str)>, Blocked> {
+    ) -> Result<Option<Resolution>, Blocked> {
         let different = |&i: &usize| self.inv.files[i].path != path;
         for pkg in &self.packages {
             let Some(rest) = spec.strip_prefix(&pkg.name) else {
@@ -567,7 +605,7 @@ impl<'a> Modules<'a> {
             let root = pkg.root.is_empty();
             if let Some(exports) = &pkg.exports {
                 let key = format!(".{rest}");
-                let target = lookup_export(exports, &key, self.js_maps.conditions(project))?;
+                let target = lookup_export(exports, &key, conditions)?;
                 if let Some(i) = target
                     .and_then(|v| self.javascript_target(pkg, &v))
                     .filter(different)
@@ -725,7 +763,11 @@ impl<'a> Modules<'a> {
         found
     }
 
-    pub fn resolve(&self, path: &str, spec: &str) -> Option<(usize, f64, &'static str)> {
+    pub fn resolve(&self, path: &str, spec: &str) -> Option<Resolution> {
+        self.resolve_in(path, spec, Mode::for_path(path))
+    }
+
+    pub(super) fn resolve_in(&self, path: &str, spec: &str, mode: Mode) -> Option<Resolution> {
         let ext = extension(path);
         if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
             return self.csharp.resolve(spec);
@@ -781,10 +823,7 @@ impl<'a> Modules<'a> {
                 // Other importers retain the repository-root package settings.
                 let project = importer
                     .filter(|f| f.language == "TypeScript")
-                    .map(|_| path);
-                if let Some(resolved) = self.resolve_package(path, project, spec).ok()? {
-                    return Some(resolved);
-                }
+                    .map(|_| mode);
                 self.js_maps.resolve(
                     path,
                     project,
@@ -797,11 +836,7 @@ impl<'a> Modules<'a> {
                             .filter(different)
                     },
                     |file| self.local.file(file).filter(different),
-                    |name| {
-                        self.resolve_package(path, project, name)
-                            .ok()?
-                            .map(|(i, _, _)| i)
-                    },
+                    |name, conditions| self.resolve_package(path, conditions, name),
                 )
             }
             _ => None,

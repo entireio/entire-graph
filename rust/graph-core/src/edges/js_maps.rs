@@ -2,7 +2,7 @@
 //! precedence order. Only admitted repository files may supply configuration.
 use super::{
     directory, extension,
-    modules::{clean, Blocked, Conditions},
+    modules::{clean, Blocked, Conditions, Mode, Resolution},
     stem, Inventory,
 };
 use crate::model::Diagnostic;
@@ -794,26 +794,10 @@ impl Maps {
         self.private.entry(root.to_owned()).or_insert(imports);
     }
 
-    // A TypeScript importer uses the same project as its path aliases.
-    // None preserves root-only package settings for other languages.
-    pub(super) fn conditions(&self, project: Option<&str>) -> Conditions<'_> {
-        let config = match project {
-            Some(path) => self.config(path),
-            None => self.leaf("").map(|(_, config)| config),
-        };
-        let conditions = config
-            .and_then(|c| c.conditions.as_deref())
-            .unwrap_or_default();
-        if project.is_some() {
-            Conditions::TypeScript(conditions)
-        } else {
-            Conditions::Legacy(conditions)
-        }
-    }
-
     fn private_target(
         &self,
         project: Option<&str>,
+        conditions: Conditions<'_>,
         spec: &str,
         lookup: impl Fn(&str) -> Option<usize>,
         find_package: impl Fn(&str) -> Option<usize>,
@@ -821,7 +805,7 @@ impl Maps {
         let Some((root, imports)) = nearest(&self.private, project.unwrap_or_default()) else {
             return Ok(None);
         };
-        let Some(target) = mapped(imports, spec, self.conditions(project))? else {
+        let Some(target) = mapped(imports, spec, conditions)? else {
             return Ok(None);
         };
         if project.is_none() {
@@ -856,12 +840,12 @@ impl Maps {
     pub fn resolve(
         &self,
         path: &str,
-        project: Option<&str>,
+        mode: Option<Mode>,
         spec: &str,
         find: impl Fn(&str) -> Option<usize>,
         find_file: impl Fn(&str) -> Option<usize>,
-        find_package: impl Fn(&str) -> Option<usize>,
-    ) -> Option<(usize, f64, &'static str)> {
+        find_package: impl Fn(&str, Conditions<'_>) -> Result<Option<Resolution>, Blocked>,
+    ) -> Option<Resolution> {
         let lookup = |target: &str| {
             let item = target
                 .trim_matches('/')
@@ -882,9 +866,61 @@ impl Maps {
                 },
             )
         };
+        let lookup_ts = |target: &str| {
+            if matches!(
+                extension(target).to_ascii_lowercase().as_str(),
+                "ts" | "tsx" | "ets"
+            ) {
+                find_file(target)
+            } else {
+                lookup(target)
+            }
+        };
+        let config = self.config(path);
+        let paths = |name: &str| {
+            let config = config?;
+            let (_, targets, wildcard) = targets(config, name)?;
+            let i = targets
+                .iter()
+                .find_map(|target| lookup_ts(&target.replacen('*', wildcard, 1)))?;
+            Some((
+                i,
+                0.9,
+                if config.jsconfig {
+                    "JS/TS path alias resolved through jsconfig.json"
+                } else {
+                    "JS/TS path alias resolved through tsconfig.json"
+                },
+            ))
+        };
+        // Explicit TypeScript paths precede both kinds of package map.
+        // A missing path target still permits normal package resolution.
+        let conditions = match mode {
+            Some(mode) => {
+                Conditions::TypeScript(config.and_then(|c| c.conditions.as_deref()), mode)
+            }
+            None => Conditions::Legacy(
+                self.leaf("")
+                    .and_then(|(_, c)| c.conditions.as_deref())
+                    .unwrap_or_default(),
+            ),
+        };
+        let package = |name: &str| {
+            if mode.is_some() {
+                if let Some(found) = paths(name) {
+                    return Ok(Some(found));
+                }
+            }
+            find_package(name, conditions)
+        };
+        if let Some(found) = package(spec).ok()? {
+            return Some(found);
+        }
         if spec.starts_with('#') {
             if let Some(i) = self
-                .private_target(project, spec, lookup, find_package)
+                .private_target(mode.map(|_| path), conditions, spec, lookup, |name| {
+                    package(name).ok()?.map(|(i, _, _)| i)
+                })
                 .ok()?
             {
                 return Some((
@@ -910,32 +946,12 @@ impl Maps {
         {
             return Some((i, 0.89, "JS/TS import resolved through import map"));
         }
-        let lookup_ts = |target: &str| {
-            if matches!(
-                extension(target).to_ascii_lowercase().as_str(),
-                "ts" | "tsx" | "ets"
-            ) {
-                find_file(target)
-            } else {
-                lookup(target)
-            }
-        };
-        let config = self.config(path)?;
-        if let Some((_, targets, wildcard)) = targets(config, spec) {
-            for target in targets {
-                if let Some(i) = lookup_ts(&target.replacen('*', wildcard, 1)) {
-                    return Some((
-                        i,
-                        0.9,
-                        if config.jsconfig {
-                            "JS/TS path alias resolved through jsconfig.json"
-                        } else {
-                            "JS/TS path alias resolved through tsconfig.json"
-                        },
-                    ));
-                }
+        if mode.is_none() {
+            if let Some(found) = paths(spec) {
+                return Some(found);
             }
         }
+        let config = config?;
         let i = lookup_ts(&clean(config.base.as_ref()?, spec))?;
         Some((
             i,
@@ -1108,11 +1124,11 @@ mod tests {
         for spec in ["@api", "@lib/api", "feature"] {
             let result = maps.resolve(
                 "app.ets",
-                Some("app.ets"),
+                Some(Mode::Import),
                 spec,
                 |key| (key == "src/api").then_some(0),
                 |file| (file == "src/api.ets").then_some(1),
-                |_| None,
+                |_, _| Ok(None),
             );
             assert_eq!(
                 result.map(|r| r.0),
@@ -1178,11 +1194,11 @@ mod tests {
         assert_eq!(
             maps.resolve(
                 "src/app.ts",
-                Some("src/app.ts"),
+                Some(Mode::Import),
                 "feature",
                 locate,
                 |_| None,
-                |_| None
+                |_, _| Ok(None)
             )
             .unwrap()
             .0,
@@ -1191,11 +1207,11 @@ mod tests {
         assert_eq!(
             maps.resolve(
                 "root.ts",
-                Some("root.ts"),
+                Some(Mode::Import),
                 "feature",
                 locate,
                 |_| None,
-                |_| None
+                |_, _| Ok(None)
             )
             .unwrap()
             .0,
@@ -1204,11 +1220,11 @@ mod tests {
         assert!(maps
             .resolve(
                 "src/app.ts",
-                Some("src/app.ts"),
+                Some(Mode::Import),
                 "#invalid",
                 locate,
                 |_| None,
-                |_| None
+                |_, _| Ok(None)
             )
             .is_none());
     }
@@ -1306,7 +1322,14 @@ mod tests {
         }
         let locate = |file: &str| (file == "apps/js/lib/x").then_some(7);
         assert_eq!(
-            maps.resolve("apps/js/main.js", None, "@/x", locate, |_| None, |_| None),
+            maps.resolve(
+                "apps/js/main.js",
+                None,
+                "@/x",
+                locate,
+                |_| None,
+                |_, _| Ok(None)
+            ),
             Some((7, 0.9, "JS/TS path alias resolved through jsconfig.json"))
         );
     }
@@ -1374,7 +1397,8 @@ mod tests {
     fn project_conditions_stop_inactive_and_blocked_targets() {
         let inv = crate::inventory::fixture_bytes(&[
             ("tsconfig.json", br##"{"compilerOptions":{"customConditions":["source"],"paths":{"#*":["fallback.ts"]}}}"##),
-            ("fallback.ts", b""),
+            // The configured file is absent. An inactive or null condition
+            // must not fall through to a package wildcard or index.
             ("app/package.json", br##"{"imports":{
                 "#only":{"source":"./src.ts"},
                 "#blocked":{"source":null,"import":"./dist.ts"},
@@ -1417,6 +1441,117 @@ mod tests {
                 .resolve(path, spec)
                 .map(|(i, _, _)| inv.files[i].path.as_str());
             assert_eq!(found, expected, "{path} {spec}");
+        }
+    }
+
+    #[test]
+    fn typescript_paths_precede_active_inactive_and_null_package_targets() {
+        let inv = crate::inventory::fixture_bytes(&[
+            (
+                "tsconfig.json",
+                br##"{"compilerOptions":{"customConditions":["source"],"paths":{
+                "#*":["missing.ts","fallback.ts"],"lib/*":["fallback.ts"],
+                "lib/missing":["absent.ts"],"lib":["fallback.ts"]
+            }}}"##,
+            ),
+            ("fallback.ts", b""),
+            (
+                "app/package.json",
+                br##"{"imports":{
+                "#active":{"source":"./local.ts"},
+                "#none":{"other":"./local.ts"},
+                "#blocked":{"source":null,"import":"./local.ts"}
+            }}"##,
+            ),
+            ("app/local.ts", b""),
+            ("app/main.ts", b""),
+            ("app/main.cts", b""),
+            ("app/main.js", b""),
+            (
+                "lib/package.json",
+                br#"{"name":"lib","exports":{
+                ".":{"source":"./direct.ts"},"./inactive":{"other":"./direct.ts"},
+                "./blocked":null,"./missing":{"source":"./direct.ts"}
+            }}"#,
+            ),
+            ("lib/direct.ts", b""),
+        ]);
+        let modules = crate::edges::modules::Modules::new(&inv);
+        let target = |path, spec| {
+            modules
+                .resolve(path, spec)
+                .map(|(i, _, _)| inv.files[i].path.as_str())
+        };
+        for path in ["app/main.ts", "app/main.cts"] {
+            for spec in [
+                "#active",
+                "#none",
+                "#blocked",
+                "lib",
+                "lib/inactive",
+                "lib/blocked",
+            ] {
+                assert_eq!(target(path, spec), Some("fallback.ts"), "{path} {spec}");
+            }
+            assert_eq!(target(path, "lib/missing"), Some("lib/direct.ts"));
+        }
+        assert_eq!(target("app/main.js", "lib"), Some("lib/direct.ts"));
+    }
+
+    #[test]
+    fn typescript_loader_mode_and_package_fallbacks_are_independent() {
+        let inv = crate::inventory::fixture_bytes(&[
+            (
+                "package.json",
+                br##"{"imports":{
+                "#via":"lib/dual", "#dead":{"require":null,"types":"./typed.ts"},
+                "#typed":{"types":"./typed.ts"},"#unused":{"red":"./typed.ts"}
+            }}"##,
+            ),
+            ("typed.ts", b""),
+            ("main.mts", b""),
+            ("main.cts", b""),
+            (
+                "cleared/tsconfig.json",
+                br#"{"compilerOptions":{"customConditions":[]}}"#,
+            ),
+            ("cleared/main.ts", b""),
+            (
+                "lib/package.json",
+                br#"{"name":"lib","exports":{
+                "./dual":{"types":"./typed.ts","require":"./common.cts","import":"./esm.mts"},
+                "./only":{"require":"./common.cts"},
+                "./typed":{"types":"./typed.ts","require":"./common.cts"},
+                "./module":{"module":"./esm.mts"},"./browser":{"browser":"./esm.mts"},
+                "./none":{"other":"./esm.mts"}
+            }}"#,
+            ),
+            ("lib/typed.ts", b""),
+            ("lib/esm.mts", b""),
+            ("lib/common.cts", b""),
+        ]);
+        let modules = crate::edges::modules::Modules::new(&inv);
+        let target = |path, spec| {
+            modules
+                .resolve(path, spec)
+                .map(|(i, _, _)| inv.files[i].path.as_str())
+        };
+        for spec in ["lib/dual", "#via"] {
+            assert_eq!(target("main.mts", spec), Some("lib/esm.mts"));
+            assert_eq!(target("main.cts", spec), Some("lib/common.cts"));
+        }
+        assert_eq!(target("main.cts", "lib/only"), Some("lib/common.cts"));
+        assert_eq!(target("main.mts", "lib/only"), None);
+        assert_eq!(target("main.cts", "#dead"), None);
+        assert_eq!(target("main.cts", "lib/typed"), Some("lib/common.cts"));
+        assert_eq!(target("main.mts", "lib/typed"), Some("lib/typed.ts"));
+        assert_eq!(target("cleared/main.ts", "#typed"), Some("typed.ts"));
+        for spec in ["lib/module", "lib/browser"] {
+            assert_eq!(target("main.mts", spec), Some("lib/esm.mts"));
+            assert_eq!(target("cleared/main.ts", spec), None);
+        }
+        for spec in ["lib/none", "#unused"] {
+            assert_eq!(target("main.mts", spec), None);
         }
     }
 

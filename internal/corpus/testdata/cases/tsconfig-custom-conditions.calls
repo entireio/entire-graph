@@ -28,3 +28,20 @@ Each TypeScript project selects its own workspace exports and package-private im
 + TypeScript:packages/web/src/via.ts:function:via -> TypeScript:packages/lib/src.ts:function:run import_resolved
 - IMPORTS file:packages/web/src/via.ts -> file:packages/lib/dist.ts
 - TypeScript:packages/web/src/via.ts:function:via -> TypeScript:packages/lib/dist.ts:function:run
++ IMPORTS file:typed.ts -> file:packages/lib/src.ts import_resolved
++ TypeScript:typed.ts:function:typed -> TypeScript:packages/lib/src.ts:function:run import_resolved
++ IMPORTS file:common.cts -> file:packages/lib/run.cts import_resolved
++ TypeScript:common.cts:function:common -> TypeScript:packages/lib/run.cts:function:run import_resolved
++ IMPORTS file:dual.ts -> file:packages/lib/dist.ts import_resolved
++ IMPORTS file:dual.ts -> file:packages/lib/run.cts import_resolved
++ TypeScript:dual.ts:function:useImport -> TypeScript:packages/lib/dist.ts:function:run import_resolved
++ TypeScript:dual.ts:function:useRequire -> TypeScript:packages/lib/run.cts:function:run import_resolved
+- TypeScript:dual.ts:function:useImport -> TypeScript:packages/lib/run.cts:function:run
+- TypeScript:dual.ts:function:useRequire -> TypeScript:packages/lib/dist.ts:function:run
++ IMPORTS file:packages/web/paths/direct.ts -> file:packages/lib/dist.ts import_resolved
++ TypeScript:packages/web/paths/direct.ts:function:mappedPackage -> TypeScript:packages/lib/dist.ts:function:run import_resolved
+- IMPORTS file:packages/web/paths/direct.ts -> file:packages/lib/debug.ts
+- TypeScript:packages/web/paths/direct.ts:function:mappedPackage -> TypeScript:packages/lib/debug.ts:function:run
++ IMPORTS file:packages/web/paths/private.ts -> file:packages/web/src.ts import_resolved
++ TypeScript:packages/web/paths/private.ts:function:mappedPrivate -> TypeScript:packages/web/src.ts:function:local import_resolved
+- TypeScript:packages/web/paths/private.ts:function:mappedPrivate -> TypeScript:packages/web/dist.ts:function:local

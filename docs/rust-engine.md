@@ -50,6 +50,14 @@ the project boundary. Active conditions follow the order in `package.json`.
 Inactive branches are skipped. An active `null` target blocks later
 fallbacks. When a private import names a workspace package, its exports
 use the same conditions as a direct import from that file.
+
+An explicit TypeScript `paths` match with a local target takes precedence
+over either package map. If no target exists, package lookup continues.
+Static imports in `.cts` and parsed `require` calls select the `require`
+condition. Dynamic imports select `import`, even in `.cts`. One file can
+therefore import two different implementations of the same package.
+When no runtime branch matches, `types` can supply a target. Projects
+without `customConditions` keep the `module` and `browser` fallbacks.
 JavaScript keeps using the root config and root private imports map.
 
 Rust filters call-like text in SQL comments and literals, C
