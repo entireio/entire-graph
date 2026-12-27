@@ -13,6 +13,7 @@ name: release scoping
 # merge-base-compare.yml does for its comparison; keep the two in step.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths: &paths
       - .github/workflows/release-scoping.yml
       - .github/workflows/release.yml
@@ -52,6 +53,7 @@ concurrency:
 
 jobs:
   release-scoping:
+    if: ${{ !github.event.pull_request.draft }}
     name: release scoping
     runs-on: ubuntu-24.04
     timeout-minutes: 60

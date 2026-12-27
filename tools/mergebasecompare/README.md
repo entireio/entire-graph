@@ -6,7 +6,7 @@ This comparison checks the other direction mechanically: every symbol and
 relation that the change's merge base records on the fixture corpus must still
 be recorded at the head, unless the change says it means to remove it.
 
-It runs on every pull request as the `merge-base compare` workflow
+It runs on pull requests ready for review as the `merge-base compare` workflow
 (`.github/workflows/merge-base-compare.yml`) and locally as
 
     mise run compare:merge-base            # against origin/main
@@ -18,9 +18,8 @@ It runs on every pull request as the `merge-base compare` workflow
    commits (the `entire-graph` host and its `standalone-graph` companion). CI
    takes the merge base from the pull request's own commits and builds it in
    the run; no baseline build or record set comes from anywhere else. The
-   local task keeps each merge-base build under its cache directory
-   (`~/.cache/entire-graph-merge-base-compare`, or `ENTIRE_GRAPH_COMPARE_CACHE`),
-   keyed by commit. The fixtures go to a scratch directory in the system
+   local task [caches completed merge-base builds](#local-build-cache) by
+   commit. The fixtures go to a scratch directory in the system
    temporary directory. The comparison runs on Linux and macOS and refuses,
    with one message before any fixture is written, on Windows or when that
    directory lies inside a Git repository (set `TMPDIR` or pass `--work`
@@ -63,11 +62,40 @@ records added, removed and changed by language and record type (the relation
 type for relations), lists every blocking removal, every removal accepted with
 its reason, and the other differences, each difference in one list only.
 
-The comparison runs on Linux and macOS, with the system temporary directory
-outside every Git repository. Otherwise the tool refuses with one message
-before any fixture is written; the local task has already built both trees
-by then. On Windows the step that writes each fixture to disk cannot create
-some of the corpus's file names.
+The comparison runs on Linux and macOS. On Windows the local task stops
+before fetching or building either tree and prints one message explaining
+that some fixture file names cannot be created. The system temporary
+directory must also be outside every Git repository. The comparison tool
+checks this after both builds and before writing any fixture.
+
+## Local build cache
+
+The merge base, the working tree and ordinary Rust builds use separate Cargo
+target and intermediate directories, even when the shell or Cargo configuration
+sets paths for them. Sharing either directory can make Cargo reuse the other
+tree's code when a source file has an older timestamp.
+
+The cache defaults to `$XDG_CACHE_HOME/entire-graph-merge-base-compare`
+(usually `~/.cache/entire-graph-merge-base-compare`). Set
+`ENTIRE_GRAPH_COMPARE_CACHE` or pass `--cache-dir` to choose another location.
+
+The first run for a commit builds the baseline in a temporary directory.
+The first concurrent builder to finish publishes the source and binaries
+in `v2/<commit>` with one rename. Other runs reuse that complete copy.
+
+Each checkout keeps its own Cargo directories under `v2/worktrees/`, keyed by
+the checkout path. Every run asks Cargo to build the working tree. If the
+Rust sources or local build script inputs changed, the task cleans just
+`standalone-graph` so even backdated edits take effect. Cargo can reuse its
+compiled dependencies. Comparisons in the same checkout take turns until
+each has copied its companion into a private directory.
+
+Older `<commit>/` entries may contain a companion from the wrong tree.
+The task ignores them and leaves them in place. They can be removed when
+no older version of the task is using them.
+
+Run `mise run test:merge-base-compare` to check isolation and dependency reuse
+with a small offline Rust crate and concurrent publication with simulated builds.
 
 ## Intended removals
 

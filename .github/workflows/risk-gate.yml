@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths-ignore: ["**.md", "docs/**"]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
@@ -23,6 +24,7 @@ concurrency:
 
 jobs:
   action-scripts:
+    if: ${{ !github.event.pull_request.draft }}
     name: Action scripts
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -37,6 +39,7 @@ jobs:
       - run: python3 -I -m unittest discover -s action -p '*_test.py' -v
 
   fixture-pull-request:
+    if: ${{ !github.event.pull_request.draft }}
     name: Fixture pull request (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -165,6 +168,7 @@ jobs:
           python3 -I action/testdata/assert_comments.py "$RUNNER_TEMP/mock-state.json" --issue 7 --count 1 --posts 1 --patches 1 --contains "Gate passed"
 
   release-install:
+    if: ${{ !github.event.pull_request.draft }}
     name: Install from a release
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -264,6 +264,26 @@ when they define functions. In a nonrecursive `let`, the right-hand side
 can still call an earlier definition. For example, the call in
 `let solo x = solo x` resolves to the preceding `let solo x = x`.
 
+Within a module, including a nested module, a bare call to an earlier
+sibling binding resolves to that member with `exact` resolution. For
+example, in `module Invoice = struct let subtotal x = x let total x =
+subtotal x end`, `Invoice.total` calls `Invoice.subtotal`. A binding in
+another module with the same name does not supply the target.
+
+In a module's `let rec ... and ...` group of simple names, each binding
+has its own symbol and can call any sibling in the group, including one
+declared later. The scope of a parameter or local binding still takes
+precedence. Values in a packed module or a functor argument such as
+`Make (struct ... end)` stay local to that structure. File-level
+recursive groups retain a single symbol. In a file-level `include struct`
+or `open struct`, a later member of the group hides an earlier function
+of the same name until a new binding takes effect.
+
+Inside a module, `open struct ... end` makes its values visible locally
+until the surrounding structure ends. A call to `Box.step` still selects
+the exported `step` even when a local open shadows it inside `Box`.
+`include struct ... end` also exports its values.
+
 ## OCaml qualified calls
 
 The Rust engine binds a module-qualified call such as `Square.make 1` to
@@ -446,6 +466,63 @@ Stated limits, which the analysis does not see:
   value, as in `Hooks.each(C) { |k| }`;
 - a method that evaluates the calling block with another `self`;
 - a subclass that redefines the class method, which is not followed.
+
+## Java receiver calls
+
+In the full profile, the Rust engine uses the declared type of a Java
+enhanced `for` variable inside the loop and of a catch parameter inside its
+handler. A multi-catch resolves a call only when all alternatives lead to
+the same method. For `steps[i]` on a varargs parameter, lookup uses the
+element type. An enhanced `for` with `var` can infer its element type from
+an array, a varargs parameter or an explicitly imported or qualified
+`java.util.List`, `java.util.Set`, `java.util.Collection` or `java.lang.Iterable`
+parameter or local with one type argument.
+
+A type pattern such as `value instanceof Task task` gives `task` its
+matched type in the matching branch and in a right-hand operand that
+requires the match, such as `&& task.ready()`. A `switch` pattern applies
+to its guard and its own arm. After a negated `while`, `for` or `do`
+condition, the match holds only if a `break` cannot exit that loop.
+A same-named field remains available through `this.task` and outside
+the pattern's scope.
+
+A `super` call starts at the declared parent. A direct superinterface
+call such as `Handler.super.work()` selects its default method without
+dispatching to other implementations. Overload selection on a class
+includes inherited abstract interface methods and defaults. A nearer
+override hides the matching signature. The engine follows type arguments
+in `extends` and `implements` clauses when comparing inherited signatures.
+For example, in a class implementing `Handler<String>`, `handle(String)`
+overrides `Handler<T>.handle(T)`. A separate `handle(Integer)` remains
+an overload.
+Types nested in the same top-level declaration can access each other's
+private overloads. Outside the declaring package, a subclass can call a
+protected instance method through `super` or a receiver typed as that
+subclass or one of its subtypes. For example, if `Child` extends `Base`
+in another package, a loop variable of type `Base` in `Child` can call
+public `send(Object)` even when `Base` also declares protected `send(String)`.
+The engine resolves type names in the file that declares them. A string
+literal has type `java.lang.String` even if a local class is named `String`.
+
+For overloads, the engine tries fixed arity with widening first, then
+boxing or unboxing, then expanded varargs. A `null` literal can match any
+reference type, including an array. For example, `put(null)` selects
+`put(String)` over `put(Object)`. Unrelated reference types can still
+tie. The engine recognizes signed numeric
+arguments and common platform supertypes such as `Number` and
+`CharSequence`. Reference arrays follow the hierarchy of their component
+types. Primitive array components must match exactly. Dimensions on the
+type and after each name add up, so `String[] rows[][]` has three
+dimensions. A call with no varargs elements still compares the declared
+element types.
+
+When an external hierarchy or a type parameter leaves a conversion
+unknown, the engine can select a sole remaining overload by elimination.
+It leaves the call unresolved if another overload could win in the same
+phase or apply in an earlier one. These rules cover only part of Java's
+type system. An unresolved tie produces no inferred target. Receiver matches have
+`type_inferred` resolution. An unqualified inherited call that already
+has a unique same-file target keeps its `exact` resolution.
 
 ## Rust calls on a value built in the same expression
 

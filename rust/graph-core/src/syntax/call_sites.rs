@@ -1,4 +1,4 @@
-//! Byte ranges excluded from call scans, collected while the declaration
+//! Byte ranges for call scans, collected while the declaration
 //! parser still owns the syntax tree. Never change declaration text or IDs.
 use super::*;
 use std::ops::Range;
@@ -12,6 +12,9 @@ pub(crate) use types::TypeToken;
 #[derive(Debug, PartialEq)]
 pub(crate) enum Exclusions {
     Native(Vec<Range<usize>>),
+    // The finished call list needs no spare capacity. A slice also keeps
+    // the enum the size of the native vector on every file.
+    ScalaCalls(Box<[ScalaCall]>),
     Measured(Box<Validation>),
 }
 
@@ -25,13 +28,14 @@ impl Exclusions {
     pub(crate) fn native(&self) -> &[Range<usize>] {
         match self {
             Self::Native(ranges) => ranges,
+            Self::ScalaCalls(_) => &[],
             Self::Measured(facts) => &facts.native,
         }
     }
 
     pub(crate) fn validation(&self) -> Option<&Validation> {
         match self {
-            Self::Native(_) => None,
+            Self::Native(_) | Self::ScalaCalls(_) => None,
             Self::Measured(facts) => Some(facts),
         }
     }
@@ -318,11 +322,80 @@ pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
     match lang {
         Language::Clojure | Language::Go | Language::OCaml => true,
         Language::Ruby => src.windows(3).any(|s| s == b"def"),
+        Language::Scala => src.contains(&b'('),
         Language::TypeScript => IMPORT.is_match(src),
         Language::Kotlin => src.windows(2).any(|s| s == b"->"),
         Language::Php => src.windows(3).any(|s| s == b"..."),
         _ => false,
     }
+}
+
+// Infix operators are method calls. Only an ordinary application or a new
+// expression can resolve to a construction.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ScalaCall {
+    pub name: Range<usize>,
+    pub infix: bool,
+}
+
+fn scala_callee(n: Node, children: &[Node]) -> Option<Node> {
+    if n.ty() == b"infix_expression" {
+        let op = n.field(b"operator").filter(|op| op.ty() == b"identifier")?;
+        // In `this save(1).toInt` the selection belongs to the right
+        // operand. Follow only its receiver or callee, never its arguments.
+        let mut right = n.field(b"right")?;
+        loop {
+            right = match right.ty() {
+                b"parenthesized_expression" | b"tuple_expression" | b"unit" => return Some(op),
+                b"field_expression" => right.field(b"value")?,
+                b"call_expression" | b"generic_function" => right.field(b"function")?,
+                _ => return None,
+            };
+        }
+    }
+    if !matches!(n.ty(), b"instance_expression" | b"call_expression")
+        || n.field(b"arguments")?.ty() != b"arguments"
+    {
+        return None;
+    }
+    // Unwrap only the head. Type arguments, qualified names, bare type
+    // applications and extractor patterns are not direct invocations.
+    match n.ty() {
+        b"instance_expression" => children.iter().find_map(|c| match c.ty() {
+            b"type_identifier" => Some(*c),
+            b"generic_type" => c.field(b"type").filter(|t| t.ty() == b"type_identifier"),
+            _ => None,
+        }),
+        b"call_expression" => {
+            let head = n.field(b"function")?;
+            let name = match head.ty() {
+                b"generic_function" => head.field(b"function")?,
+                _ => head,
+            };
+            (name.ty() == b"identifier").then_some(name)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn scala_calls(root: Node) -> Exclusions {
+    let mut calls = Vec::new();
+    let mut todo = vec![root];
+    while let Some(n) = todo.pop() {
+        let children = n.children();
+        if let Some(name) = scala_callee(n, &children) {
+            calls.push(ScalaCall {
+                name: name.start()..name.end(),
+                infix: n.ty() == b"infix_expression",
+            });
+        }
+        // Recovery nodes can still contain complete invocation subtrees.
+        todo.extend(children);
+    }
+    // Infix operators follow their left operand, which can itself be a
+    // call. The resolver searches this list by the callee's byte offset.
+    calls.sort_unstable_by_key(|site| site.name.start);
+    Exclusions::ScalaCalls(calls.into_boxed_slice())
 }
 
 // A syntax quote contains executable islands. Each unquote cancels one
@@ -545,18 +618,59 @@ fn go_scope_end(n: Node) -> Option<usize> {
     None
 }
 
+// Cached Scala declarations contain no call sites. Rebuild the positive
+// list through the same bounded timeout retry as an uncached parse.
+pub(crate) fn cached_scala(f: &File) -> Parsed {
+    parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
+}
+
 // Cached inputs already have symbols. Rebuild only the transient syntax
 // ranges, in the same worker pool as newly parsed inputs.
 pub(crate) fn restore(f: &mut File, full: bool) {
     let parsed = match f.language.as_str() {
         "C" if full => c_family::parse(f),
-        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" | "Ruby" | "OCaml" => {
+        // The inline script and its language come from the component view.
+        // The cached file still contains the original markup at this point.
+        "Vue" | "Svelte" | "Astro" => crate::parse(f),
+        "Python" | "JavaScript" | "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript"
+        | "Go" | "Ruby" | "OCaml" => {
             parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
         }
         _ => return,
     };
-    f.call_exclusions = parsed.call_exclusions;
-    // The host already owns cached diagnostics. Restore only the skip ranges.
+    restore_sites(f, parsed);
+}
+
+fn restore_sites(f: &mut File, parsed: Parsed) {
+    if f.resolution.is_none() {
+        f.call_exclusions = parsed.call_exclusions;
+    }
+    f.import_sites = parsed.import_sites;
+    // The host owns cached declaration diagnostics. A timeout while
+    // recovering transient sites is new and can leave relations incomplete.
+    f.failures.extend(
+        parsed
+            .failures
+            .into_iter()
+            .filter(|d| d.code == "E_PARSE_TIMEOUT"),
+    );
+}
+
+#[test]
+fn cached_import_sites_report_recovery_timeouts() {
+    let mut file = File::default();
+    let mut parsed = Parsed::default();
+    for code in ["E_PARSE_ERROR", "E_PARSE_TIMEOUT"] {
+        parsed.failures.push(diagnostic(
+            "load.ts",
+            code,
+            "recovering import sites".into(),
+        ));
+    }
+    restore_sites(&mut file, parsed);
+    assert_eq!(file.failures.len(), 1);
+    assert_eq!(file.failures[0].code, "E_PARSE_TIMEOUT");
+    assert_eq!(file.failures[0].file_path, "load.ts");
 }
 
 pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
@@ -591,6 +705,185 @@ pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scala_relations(src: &str, full: bool) -> Vec<(String, String, String, String)> {
+        let mut inv = crate::inventory::fixture_files(&[("Service.scala".into(), src.into())]);
+        inv.full = full;
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let file = &mut inv.files[0];
+        assert!(file
+            .symbols
+            .iter()
+            .any(|s| s.qualified_name == "Service.save"));
+        let cold = std::mem::take(&mut file.call_exclusions);
+        file.cached = true;
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(inv.files[0].call_exclusions, cold);
+        let mut rows = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| {
+            rows.push((r.kind, r.from_id, r.to_id, r.resolution));
+        });
+        rows.sort();
+        rows
+    }
+
+    #[test]
+    fn scala_class_layout_preserves_only_the_real_construction() {
+        let inline = include_str!("../../tests/testdata/scala-constructs/inline/Service.scala");
+        let multiline =
+            include_str!("../../tests/testdata/scala-constructs/multiline/Service.scala");
+        for full in [false, true] {
+            let rows = scala_relations(inline, full);
+            assert_eq!(rows, scala_relations(multiline, full), "full={full}");
+            let mut constructs = rows.iter().filter(|r| r.0 == "CONSTRUCTS");
+            let Some((_, from, to, resolution)) = constructs.next() else {
+                panic!("missing new Service(r): {rows:?}");
+            };
+            assert!(from.ends_with(":method:Factory.make"), "{from}");
+            assert!(to.ends_with(":class:Service"), "{to}");
+            assert_eq!(resolution, "exact");
+            assert_eq!(constructs.next(), None);
+        }
+    }
+
+    #[test]
+    fn scala_header_defaults_and_extractor_patterns_are_not_method_constructions() {
+        let inline =
+            include_str!("../../tests/testdata/scala-constructs/defaults-inline/Service.scala");
+        let multiline =
+            include_str!("../../tests/testdata/scala-constructs/defaults-multiline/Service.scala");
+        for full in [false, true] {
+            let rows = scala_relations(inline, full);
+            assert_eq!(rows, scala_relations(multiline, full), "full={full}");
+            let constructs: Vec<_> = rows
+                .iter()
+                .filter(|r| r.0 == "CONSTRUCTS")
+                .map(|r| (r.1.rsplit(':').next(), r.2.rsplit(':').next(), r.3.as_str()))
+                .collect();
+            assert_eq!(
+                constructs,
+                [
+                    (Some("Box.replace"), Some("Box"), "exact"),
+                    (Some("Factory.fresh"), Some("Repo"), "exact"),
+                    (Some("Factory.pack"), Some("Box"), "exact"),
+                ],
+                "full={full}: {rows:?}"
+            );
+            assert!(
+                rows.iter().any(|r| r.0 == "CALLS"
+                    && r.1.ends_with(":method:Box.replace")
+                    && r.2.ends_with(":method:Box.adjust")),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn scala_infix_and_generic_applications_keep_their_calls() {
+        let src = include_str!("../../tests/testdata/scala-constructs/applications/Service.scala");
+        for full in [false, true] {
+            let rows = scala_relations(src, full);
+            let calls: Vec<_> = rows
+                .iter()
+                .filter(|r| matches!(r.0.as_str(), "CALLS" | "CONSTRUCTS"))
+                .map(|(kind, from, to, resolution)| {
+                    assert_eq!(resolution, "exact");
+                    let short = |id: &String| id.rsplit(':').next().unwrap_or_default().to_owned();
+                    format!("{kind} {} -> {}", short(from), short(to))
+                })
+                .collect();
+            assert_eq!(
+                calls,
+                [
+                    "CALLS Service.chained -> Service.save",
+                    "CALLS Service.fresh -> Service.save",
+                    "CALLS Service.nested -> Service.echo",
+                    "CALLS Service.nested -> Service.save",
+                    "CALLS Service.pack -> Service.echo",
+                    "CALLS Service.run -> Service.save",
+                    "CALLS Service.selected -> Service.save",
+                    "CALLS Service.typed -> Service.save",
+                    "CONSTRUCTS Service.fresh -> Box",
+                    "CONSTRUCTS Service.pack -> Box",
+                ],
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn scala_recovered_calls_keep_the_parse_failure() {
+        let src =
+            include_str!("../../tests/testdata/scala-constructs/recovery/Service.scala.fixture");
+        for full in [false, true] {
+            let mut inv = crate::inventory::fixture_files(&[("Service.scala".into(), src.into())]);
+            inv.full = full;
+            crate::populate_with_options(&mut inv, 1, false);
+            assert_eq!(inv.failures.len(), 1, "{:?}", inv.failures);
+            assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+            assert_eq!(inv.failures[0].file_path, "Service.scala");
+            assert!(inv.failures[0].detail.contains("error ERROR"));
+            let mut calls = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                    assert!(r.from_id.ends_with(":method:Service.incomplete"));
+                    calls.push((r.kind, r.to_id));
+                }
+            });
+            calls.sort();
+            assert_eq!(calls.len(), 2, "full={full}: {calls:?}");
+            assert_eq!(calls[0].0, "CALLS");
+            assert!(calls[0].1.ends_with(":method:Service.save"));
+            assert_eq!(calls[1].0, "CONSTRUCTS");
+            assert!(calls[1].1.ends_with(":class:Box"));
+        }
+    }
+
+    #[test]
+    fn scala_cached_site_timeout_retries_without_replacing_symbols() {
+        use crate::timeout_hook::{set, Mode};
+        let src =
+            include_str!("../../tests/testdata/scala-constructs/defaults-inline/Service.scala");
+        for full in [false, true] {
+            for (case, mode) in [("transient", Mode::Grouped), ("persistent", Mode::Always)] {
+                let path = format!("scala-{case}-{full}/Service.scala");
+                let mut inv = crate::inventory::fixture_files(&[
+                    (path.clone(), src.into()),
+                    ("Other.scala".into(), "class Other".into()),
+                ]);
+                inv.full = full;
+                crate::populate_with_options(&mut inv, 1, false);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let Some(file) = inv.files.iter_mut().find(|f| f.path == path) else {
+                    panic!("missing {path}");
+                };
+                let cold = std::mem::take(&mut file.call_exclusions);
+                let ids: Vec<_> = file.symbols.iter().map(|s| s.id.clone()).collect();
+                assert!(!ids.is_empty());
+                file.cached = true;
+                set(&path, mode);
+                crate::populate_with_options(&mut inv, 2, false);
+                let Some(file) = inv.files.iter().find(|f| f.path == path) else {
+                    panic!("missing cached {path}");
+                };
+                assert!(file.cached);
+                assert!(file.symbols.iter().map(|s| &s.id).eq(&ids));
+                if case == "persistent" {
+                    assert_eq!(inv.failures.len(), 1, "{:?}", inv.failures);
+                    assert_eq!(inv.failures[0].code, "E_PARSE_TIMEOUT");
+                    assert_eq!(inv.failures[0].file_path, path);
+                    assert!(inv.failures[0]
+                        .effect_on_semantic_completeness
+                        .contains("direct calls"));
+                } else {
+                    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                    assert_eq!(file.call_exclusions, cold);
+                }
+            }
+        }
+    }
 
     #[test]
     fn restored_masks_preserve_live_calls_offsets_and_line_breaks() {

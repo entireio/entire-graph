@@ -1,0 +1,2 @@
+Java keeps an exact same-file call to the unique inherited method
++ Java:a.java:method:B.n -> Java:a.java:method:A.m exact

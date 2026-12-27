@@ -26,6 +26,12 @@ pub(crate) struct Modules {
     /// The names binding forms other than items introduce, each with the
     /// code it is in effect for.
     pub binders: Vec<Binder>,
+    /// Each named member starts at its own `let` or `and`, but is visible
+    /// throughout the same recursive definition, including earlier bodies.
+    pub recursive_groups: HashMap<usize, Range<usize>>,
+    /// A value defined inside an inline `open` is visible only through the
+    /// end of the surrounding structure. Keyed by its definition's start.
+    opened_values: HashMap<usize, usize>,
     /// Every first-class module unpacked with `(val e : S)`: its `val`
     /// binds no name.
     pub packed: Vec<Range<usize>>,
@@ -222,6 +228,15 @@ pub(crate) struct Open {
 pub(crate) const NESTING: usize = 64;
 
 impl Modules {
+    /// All the members of a split group share the scope of its `let`.
+    pub fn opened_until(&self, start: usize) -> Option<usize> {
+        if self.opened_values.is_empty() {
+            return None;
+        }
+        let item = self.recursive_groups.get(&start).map_or(start, |r| r.start);
+        self.opened_values.get(&item).copied()
+    }
+
     /// Whether a structure inside a local open whose scope starts at
     /// `after` holds code at `at`, so its items come before the open.
     /// Structures nested too deep to tell count as one.
@@ -256,6 +271,87 @@ impl Modules {
     pub fn rebound(&self, name: &str, after: usize, at: usize) -> bool {
         self.binders(Kind::Module, name, after, at).next().is_some()
     }
+}
+
+/// Both the declaration walk and the binding scan must agree on which
+/// values get their own symbols. None keeps the ordinary single item.
+pub(super) enum StructureItem {
+    Private,
+    Group(Vec<Member>),
+}
+
+pub(super) fn structure_item(n: Node, parent: Node, src: &[u8]) -> Option<StructureItem> {
+    if parent.ty() != b"structure" {
+        return None;
+    }
+    if structure_owner(parent)?.ty() == b"module_binding" {
+        return recursive_members(n, src).map(StructureItem::Group);
+    }
+    // Packed structures and functor arguments do not declare members
+    // of the enclosing module or the result of the application.
+    Some(StructureItem::Private)
+}
+
+/// An inline include or open gives its bindings the surrounding lexical
+/// owner. Only the include exports them. See [`Modules::opened_until`].
+/// At file scope there is no module to own separate member symbols.
+pub(super) fn structure_owner(mut body: Node) -> Option<Node> {
+    loop {
+        let owner = body.parent()?;
+        match owner.ty() {
+            b"parenthesized_module_expression" | b"typed_module_expression" | b"functor" => {
+                body = owner;
+            }
+            b"include_module" | b"open_module" => {
+                let outer = owner.parent()?;
+                match outer.ty() {
+                    b"structure" => body = outer,
+                    b"compilation_unit" => return None,
+                    _ => return Some(owner),
+                }
+            }
+            _ => return Some(owner),
+        }
+    }
+}
+
+/// One binding in a module's `let rec ... and ...` item. The keyword is a
+/// sibling of the binding in the tree, outside the binding's own span.
+pub(super) struct Member {
+    pub keyword: Node,
+    pub binding: Node,
+    pub name: Node,
+}
+
+/// Split only intact groups of simple names in a module body.
+fn recursive_members(n: Node, src: &[u8]) -> Option<Vec<Member>> {
+    if n.has_error() {
+        return None;
+    }
+    let children = n.all_children();
+    if !children.iter().any(|c| c.ty() == b"rec") {
+        return None;
+    }
+    let mut keyword = Some(n);
+    let mut members = Vec::new();
+    for child in children {
+        match child.ty() {
+            b"and" => keyword = Some(child),
+            b"let_binding" => {
+                let name = child.field(b"pattern")?;
+                if name.ty() != b"value_name" || name.text(src) == b"_" {
+                    return None;
+                }
+                members.push(Member {
+                    keyword: keyword.take()?,
+                    binding: child,
+                    name,
+                });
+            }
+            _ => {}
+        }
+    }
+    (members.len() > 1).then_some(members)
 }
 
 /// None when the tree has an error, so no module of the file is known.
@@ -374,10 +470,22 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
     // Each node with its parent and the item of the file or of a structure
     // that holds it: asking a node for its parent walks down from the root,
     // which a deep nesting makes costly.
-    let mut stack = vec![(root, None::<Node>, root)];
-    while let Some((n, parent, item)) = stack.pop() {
+    let mut stack = vec![(root, None::<Node>, root, None)];
+    while let Some((n, parent, item, mut open_end)) = stack.pop() {
+        // Carry the scope through parentheses, constraints and includes.
+        // A nested open ends at its own enclosing structure.
+        if n.ty() == b"open_module" {
+            open_end = parent.map(Node::end);
+        }
+        if let Some(end) = open_end.filter(|_| n.ty() == b"value_definition") {
+            out.opened_values.insert(n.start(), end);
+        }
         let children = n.children();
-        for (pattern, scope, values) in super::call_sites::ocaml::patterns(n, || parent, &children)
+        let group = |start, range| {
+            out.recursive_groups.insert(start, range);
+        };
+        for (pattern, scope, values) in
+            super::call_sites::ocaml::patterns(n, || parent, &children, src, group)
         {
             if values {
                 let mut names = Vec::new();
@@ -460,7 +568,9 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             _ => {}
         }
         let items = matches!(n.ty(), b"compilation_unit" | b"structure");
-        stack.extend((children.into_iter()).map(|c| (c, Some(n), if items { c } else { item })));
+        stack.extend(
+            (children.into_iter()).map(|c| (c, Some(n), if items { c } else { item }, open_end)),
+        );
     }
     out.opens.sort_by_key(|o| o.range.start);
     for (i, m) in out.declared.iter().enumerate() {

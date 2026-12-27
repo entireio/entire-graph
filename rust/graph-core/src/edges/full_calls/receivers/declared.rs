@@ -2,6 +2,8 @@
 //! Facts belong to their declaring class or method, never to the member name alone.
 use super::*;
 
+mod java;
+
 // Rust conventionally uses lowercase modules and uppercase enum names.
 // Only the immediate qualifier matters in models::Shape::Circle { ... }.
 fn rust_variant_prefix(prefix: &str) -> bool {
@@ -103,7 +105,7 @@ pub(in crate::edges::full_calls) struct Declarations<'a> {
     php_requirements: HashSet<&'a str>,
     late_static: HashSet<&'a str>,
     params: HashMap<&'a str, variables::Types>,
-    java_params: HashMap<&'a str, Option<Vec<crate::syntax::java_scopes::Parameter>>>,
+    java: java::Declarations<'a>,
 }
 
 impl<'a> Index<'a> {
@@ -286,20 +288,13 @@ impl<'a> Declarations<'a> {
         if !matches!(file.language.as_str(), "PHP" | "Java") {
             return;
         }
-        let source = crate::edges::edge_source(file);
         if file.language == "Java" {
-            if (source.contains("->") || source.contains("catch"))
-                && file.symbols.iter().any(|s| s.kind == "field")
-            {
-                let params = crate::syntax::java_scopes::parameters(file, &source, budget)
-                    .map_err(|diagnostic| failures.push(diagnostic))
-                    .ok();
-                self.java_params.insert(&file.path, params);
-            }
+            self.java.index_java(file);
             if !file.symbols.iter().any(|s| s.kind == "enum") {
                 return;
             }
         }
+        let source = crate::edges::edge_source(file);
         let php = if file.language == "PHP"
             && (source.contains("/**") || re!(r"(?i)\b(?:use\b|new\s+class\b)").is_match(&source))
         {
@@ -1083,7 +1078,7 @@ impl<'a> Calls<'a> {
             if lang == "Rust" {
                 self.rust_locals(idx, from, block, offset, vars);
             } else {
-                let params = idx.declared.java_params.get(from.file_path.as_str());
+                let params = idx.declared.java.parameters(self);
                 // A timeout means we cannot prove that a bare field is
                 // visible. Explicit this.field accesses remain available.
                 if !matches!(params, Some(None)) {

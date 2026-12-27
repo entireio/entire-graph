@@ -331,9 +331,10 @@ Before pushing a parser or resolver change, run `mise run compare:merge-base`.
 It builds the merge base with `origin/main` and the working tree, replays the
 fixture corpus through both in every profile, and fails on a symbol or
 relation the merge base records and the working tree drops. CI runs the same
-check as `merge-base compare` on every pull request. A removal you intend goes
-into a new file of `tools/mergebasecompare/intended-removals/` with its
-reason, in the same change; see `tools/mergebasecompare/README.md`.
+check as `merge-base compare` on pull requests ready for review. Record each
+intended removal and its reason in a new file under
+`tools/mergebasecompare/intended-removals/` in the same change.
+See `tools/mergebasecompare/README.md`.
 
 Select by behavior. Go tests cover CLI output, caching, Git and the maintained
 Rust engine as well as explicit Go rollback. For a language change, include
@@ -390,10 +391,10 @@ would be served stale caches by users who upgrade. That cost is accepted:
 with the binary in release keys, every release would discard every cache and
 a bump of one language could not keep the others' caches. So every change
 that alters what the engine emits for a language bumps a revision, whether
-or not it re-keys symbols; the merge-base comparison on every pull request
-lists each corpus record a change adds, removes or alters, which is where a
-missing bump shows. A development build (version `dev`, `v0.0.0-ci`, or a
-`git describe` result away from a tag), a nightly, and any
+or not it re-keys symbols. Once a pull request is ready for review, the
+merge-base comparison lists each corpus record a change adds, removes or
+alters, which is where a missing bump shows. A development build (version
+`dev`, `v0.0.0-ci`, or a `git describe` result away from a tag), a nightly, and any
 `ENTIRE_GRAPH_RUST_BINARY` companion also key on the binary's SHA-256, so
 only releases depend on the rule. The rule is stated in code at
 `writeCacheEngine` in `internal/sem/cache_key.go`; `mise run

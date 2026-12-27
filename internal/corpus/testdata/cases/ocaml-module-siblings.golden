@@ -1,0 +1,46 @@
+stats files=2 parsed=2 symbols=13 relations=28 partial_failures=0 completeness=ok
+languages OCaml=semantic Python=semantic
+file "billing.ml" OCaml
+file "control.py" Python
+symbol OCaml:billing.ml:module:Invoice 1-4 "module Invoice = struct let subtotal lines = List.fold_left ( +. ) 0. lines let total lines = subtotal lines *. 1.05 end"
+symbol OCaml:billing.ml:method:Invoice.subtotal 2-2 "let subtotal lines = List.fold_left ( +. ) 0. lines" qualified "Invoice.subtotal" in OCaml:billing.ml:module:Invoice
+symbol OCaml:billing.ml:method:Invoice.total 3-3 "let total lines = subtotal lines *. 1.05" qualified "Invoice.total" in OCaml:billing.ml:module:Invoice
+symbol OCaml:billing.ml:module:Archive 6-8 "module Archive = struct let subtotal lines = List.length lines end"
+symbol OCaml:billing.ml:method:Archive.subtotal 7-7 "let subtotal lines = List.length lines" qualified "Archive.subtotal" in OCaml:billing.ml:module:Archive
+symbol OCaml:billing.ml:module:Ledger 10-17 "module Ledger = struct module Section = struct let normalize n = n + 1 let amount n = normalize n let rec even n = n = 0 || odd (n - 1) and odd n = n <> 0 && even (n - 1) end end"
+symbol OCaml:billing.ml:module:Section 11-16 "module Section = struct let normalize n = n + 1 let amount n = normalize n let rec even n = n = 0 || odd (n - 1) and odd n = n <> 0 && even (n - 1) end" in OCaml:billing.ml:module:Ledger
+symbol OCaml:billing.ml:method:Section.normalize 12-12 "let normalize n = n + 1" qualified "Section.normalize" in OCaml:billing.ml:module:Section
+symbol OCaml:billing.ml:method:Section.amount 13-13 "let amount n = normalize n" qualified "Section.amount" in OCaml:billing.ml:module:Section
+symbol OCaml:billing.ml:method:Section.even 14-14 "let rec even n = n = 0 || odd (n - 1)" qualified "Section.even" in OCaml:billing.ml:module:Section
+symbol OCaml:billing.ml:method:Section.odd 15-15 "and odd n = n <> 0 && even (n - 1)" qualified "Section.odd" in OCaml:billing.ml:module:Section
+symbol Python:control.py:function:subtotal 1-2 "def subtotal(lines)"
+symbol Python:control.py:function:total 5-6 "def total(lines)"
+CALLS OCaml:billing.ml:method:Invoice.total -> OCaml:billing.ml:method:Invoice.subtotal exact 0.92 file/symbol
+CALLS OCaml:billing.ml:method:Section.amount -> OCaml:billing.ml:method:Section.normalize exact 0.92 file/symbol
+CALLS OCaml:billing.ml:method:Section.even -> OCaml:billing.ml:method:Section.odd exact 0.92 file/symbol
+CALLS OCaml:billing.ml:method:Section.odd -> OCaml:billing.ml:method:Section.even exact 0.92 file/symbol
+CALLS Python:control.py:function:total -> Python:control.py:function:subtotal exact 0.92 file/symbol
+CONTAINS OCaml:billing.ml:module:Archive -> OCaml:billing.ml:method:Archive.subtotal exact 1 file/symbol
+CONTAINS OCaml:billing.ml:module:Invoice -> OCaml:billing.ml:method:Invoice.subtotal exact 1 file/symbol
+CONTAINS OCaml:billing.ml:module:Invoice -> OCaml:billing.ml:method:Invoice.total exact 1 file/symbol
+CONTAINS OCaml:billing.ml:module:Ledger -> OCaml:billing.ml:module:Section exact 1 file/symbol
+CONTAINS OCaml:billing.ml:module:Section -> OCaml:billing.ml:method:Section.amount exact 1 file/symbol
+CONTAINS OCaml:billing.ml:module:Section -> OCaml:billing.ml:method:Section.even exact 1 file/symbol
+CONTAINS OCaml:billing.ml:module:Section -> OCaml:billing.ml:method:Section.normalize exact 1 file/symbol
+CONTAINS OCaml:billing.ml:module:Section -> OCaml:billing.ml:method:Section.odd exact 1 file/symbol
+DATA_FLOWS Python:control.py:function:subtotal -> Python:control.py:function:total exact 0.75 file/symbol
+DATA_FLOWS Python:control.py:function:total -> Python:control.py:function:subtotal exact 0.7 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:method:Archive.subtotal exact 1 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:method:Invoice.subtotal exact 1 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:method:Invoice.total exact 1 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:method:Section.amount exact 1 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:method:Section.even exact 1 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:method:Section.normalize exact 1 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:method:Section.odd exact 1 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:module:Archive exact 1 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:module:Invoice exact 1 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:module:Ledger exact 1 file/symbol
+DEFINES file:billing.ml -> OCaml:billing.ml:module:Section exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:function:subtotal exact 1 file/symbol
+DEFINES file:control.py -> Python:control.py:function:total exact 1 file/symbol
+records sha256 69c96ac89a04c401b4c1f4348855620e45fd72f92627544616b3ad3f63182564

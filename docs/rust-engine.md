@@ -46,6 +46,18 @@ and PHP first-class callable references. TypeScript dynamic imports in text
 or comments produce no import edge. Rust also separates C# declarations on
 one line and respects Kotlin lambda parameters and Python import rebinding.
 
+In Scala, direct calls use the parsed callee and each method's byte range.
+A method sharing the line with a class header cannot inherit its parameter
+defaults. An extractor pattern such as `case Box(n)` produces no construction.
+Both `new Service(r)` and a case class application such as `Box(n)` retain
+their `CONSTRUCTS` edges. This includes explicit type arguments such as
+`new Box[Int](n)` and `Box[Int](n)`. Both `this save(1)` and
+`this save(1).toInt` call the infix method `save`. An infix operator
+cannot construct a class of the same name. A recovered subtree can still
+supply calls while the file reports `E_PARSE_ERROR`. Restoring cached Scala
+call sites shares the bounded parse retry. A persistent timeout keeps the
+cached symbols and reports that direct relations may be missing.
+
 In the multilang-relations fixture, the Kotlin declaration
 `class Session(val token: String)` does not instantiate `Session`.
 The Rust fixture includes the constructor declaration and omits the
@@ -282,9 +294,9 @@ output is known to be wrong. `TestCorpus00` to `TestCorpus15` run it in
 moves a fixture's output fails it until the golden is regenerated and
 reviewed; see that directory's README.
 
-A regenerated golden passes whatever it removed, so CI also replays the corpus
-through a build of each pull request's merge base and a build of its head, in
-all three profiles. The `merge-base compare` check fails when a symbol or
+A regenerated golden passes whatever it removed. When a pull request is ready
+for review, CI replays the corpus through builds of its merge base and head
+in all three profiles. The `merge-base compare` check fails when a symbol or
 relation recorded at the merge base is absent at the head and not listed, with
 a reason, as an intended removal. Run it locally with
 `mise run compare:merge-base`; see `tools/mergebasecompare/README.md`.

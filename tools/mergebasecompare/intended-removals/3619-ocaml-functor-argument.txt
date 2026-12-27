@@ -1,0 +1,3 @@
+cases/ocaml-same-file-module * symbol OCaml:shapes.ml:method:Ten.base # base belongs to the anonymous argument of Make.
+cases/ocaml-same-file-module * relation DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Ten.base # The private argument binding has no public Ten.base symbol.
+cases/ocaml-same-file-module * relation CONTAINS OCaml:shapes.ml:module:Ten -> OCaml:shapes.ml:method:Ten.base # Ten contains the functor result, which does not export the argument's base.

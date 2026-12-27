@@ -39,11 +39,24 @@ fn masked_scope(src: &[u8], module: &Range<usize>, in_module: bool) -> Vec<u8> {
 }
 
 pub(crate) fn scope(file: &File, module: &Range<usize>, in_module: bool) -> File {
+    let mut import_sites = file.import_sites.clone();
+    if let Some(sites) = &mut import_sites {
+        sites
+            .declarations
+            .retain(|at, _| module.contains(at) == in_module);
+        sites
+            .loaders
+            .retain(|at, _| module.contains(at) == in_module);
+        sites
+            .locations
+            .retain(|at, _| module.contains(at) == in_module);
+    }
     File {
         path: file.path.clone(),
         id: file.id.clone(),
         language: file.language.clone(),
         content: masked_scope(&file.content, module, in_module),
+        import_sites,
         symbols: file
             .symbols
             .iter()
@@ -753,6 +766,12 @@ pub(crate) fn parse(file: &File) -> (Parsed, View) {
                 d.file_path.clone_from(&file.path);
             }
             result.entities.append(&mut scripts.entities);
+            if let Some(mut sites) = scripts.import_sites {
+                let combined = result.import_sites.get_or_insert_with(Default::default);
+                combined.declarations.append(&mut sites.declarations);
+                combined.locations.append(&mut sites.locations);
+                combined.loaders.append(&mut sites.loaders);
+            }
             result.failures.append(&mut scripts.failures);
             result.warnings.append(&mut scripts.warnings);
         };

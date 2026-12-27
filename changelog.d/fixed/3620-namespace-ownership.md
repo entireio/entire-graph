@@ -33,5 +33,6 @@ revision also covers class lookup, receiver scopes, type bindings, namespace ali
 transitive directives, declaration order across includes, qualified
 aggregate definitions, same-file calls and cache recovery.
 Headers with named C++ namespaces use C++ in every profile. If that probe
-times out, the original reader still supplies declarations. These changes
-to shared header handling advance the core revision and invalidate all caches.
+times out, the original reader still supplies declarations. The core
+revision advances so all caches are rebuilt with both the shared header
+handling and parsed import sites.
