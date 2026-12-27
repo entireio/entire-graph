@@ -413,19 +413,19 @@ fn zig_types<'a>(
     Some(out)
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The languages that share a runtime and call each other's code by name
 /// alone; a test of one may test code of another.
 fn family(language: &str) -> &str {
     match language {
-        "C" | "C++" | "Objective-C" | "Objective-C++" | "CUDA" => "C",
+        "C" | "C++" | "Objective-C" | "Objective-C++" | "CUDA" | "Swift" => "C",
         "Java" | "Kotlin" | "Scala" | "Groovy" | "Clojure" => "JVM",
-        "C#" | "F#" | "Visual Basic" | "VB.NET" => ".NET",
+        "C#" | "F#" | "Visual Basic .NET" => ".NET",
         "JavaScript" | "TypeScript" | "TSX" | "JSX" | "Vue" | "Svelte" | "Astro" => "JavaScript",
         other => other,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn select<'a>(
     s: &Symbol,
     file: &File,

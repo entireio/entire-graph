@@ -353,9 +353,12 @@ Relation vocabulary:
   only in calls (a local binding such as `f := other`, an assignment or a
   value reference leaves the call undecided). The body starts where the
   syntax tree's body node starts, so a one-line body qualifies. Only a
-  function qualifies: a bare call in a method can bind to an overload its
-  class inherits, and `this.f()` or `self.f()` can reach an override, so a
-  method gets no edge. C emits the edge in the full profile only, the only
+  function of C, Go, Python or Rust qualifies, languages in which no
+  same-named declaration elsewhere can take a bare call. A method gets no
+  edge (a bare call can bind to an overload its class inherits, and
+  `this.f()` or `self.f()` can reach an override), nor does a C++ member
+  defined out of line or a function of a language that overloads or
+  redefines functions (C++, Kotlin, Swift, Scala, Ruby and the others). C emits the edge in the full profile only, the only
   one that scans C calls. JavaScript and TypeScript get none: a function
   declaration can be reassigned anywhere in its scope. F#, OCaml, Haskell,
   Erlang, Julia, PHP and Elixir get none: their own resolvers record no

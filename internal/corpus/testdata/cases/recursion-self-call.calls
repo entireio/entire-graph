@@ -1,4 +1,4 @@
-A function that calls its own name in its body gets one CALLS edge to itself, marked recursive, also when the body is on the header's line; a declaration header, a parameter of the same name, a local rebinding of the name, a nested namesake, a qualified or arrow call of a same-named function, a callback reference, a call inside a nested function, an overload, any method (an inherited overload may take the call) and a method whose bare call reaches a module function give none, JavaScript and TypeScript give none while a function declaration can be reassigned, and mutual recursion stays two ordinary edges
+A function that calls its own name in its body gets one CALLS edge to itself, marked recursive, also when the body is on the header's line; a declaration header, a parameter of the same name, a local rebinding of the name, a nested namesake, a qualified or arrow call of a same-named function, a callback reference, a call inside a nested function, an overload, any method or C++ member defined out of line, and any function of a language that overloads or redefines functions (another declaration may take the call) and a method whose bare call reaches a module function give none, JavaScript and TypeScript give none while a function declaration can be reassigned, and mutual recursion stays two ordinary edges
 + Python:a.py:function:fact -> Python:a.py:function:fact exact
 - JavaScript:a.js:function:walk -> JavaScript:a.js:function:walk
 - TypeScript:a.ts:function:count -> TypeScript:a.ts:function:count
@@ -11,8 +11,9 @@ A function that calls its own name in its body gets one CALLS edge to itself, ma
 + C:b.c:function:fact -> C:b.c:function:fact exact
 + Go:a.go:function:fib -> Go:a.go:function:fib exact
 + Rust:a.rs:function:depth -> Rust:a.rs:function:depth exact
-+ Ruby:a.rb:function:fact -> Ruby:a.rb:function:fact exact
-+ Kotlin:b.kt:function:countdown -> Kotlin:b.kt:function:countdown exact
+- Ruby:a.rb:function:fact -> Ruby:a.rb:function:fact
+- Kotlin:b.kt:function:countdown -> Kotlin:b.kt:function:countdown
+- C++:m.cpp:function:run -> C++:m.cpp:function:run
 + Python:a.py:function:is_even -> Python:a.py:function:is_odd exact
 + Python:a.py:function:is_odd -> Python:a.py:function:is_even exact
 + Python:b.py:method:Tree.walk -> Python:b.py:function:walk exact

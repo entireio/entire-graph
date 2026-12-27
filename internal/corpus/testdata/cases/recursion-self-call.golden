@@ -1,4 +1,4 @@
-stats files=20 parsed=20 symbols=49 relations=84 partial_failures=0 completeness=ok
+stats files=21 parsed=21 symbols=53 relations=90 partial_failures=0 completeness=ok
 languages C++=semantic C=semantic Go=semantic Java=semantic JavaScript=semantic Kotlin=semantic PHP=semantic Python=semantic Ruby=semantic Rust=semantic TypeScript=semantic
 file "A.java" Java
 file "B.java" Java
@@ -14,6 +14,7 @@ file "b.kt" Kotlin
 file "b.py" Python
 file "c.go" Go
 file "c.py" Python
+file "m.cpp" C++
 file "q.c" C
 file "q.cpp" C++
 file "q.js" JavaScript
@@ -59,6 +60,10 @@ symbol Go:c.go:function:other 3-3 "func other() int"
 symbol Go:c.go:function:rebind 5-8 "func rebind() int"
 symbol Go:c.go:function:onego 10-10 "func onego(n int) int"
 symbol Python:c.py:function:one 1-1 "def one(n)"
+symbol C++:m.cpp:struct:Node 1-4 "struct Node"
+symbol C++:m.cpp:method:Node.run#sig:0c8c964fd5e83a1c 2-2 "void run()" qualified "Node.run" in C++:m.cpp:struct:Node
+symbol C++:m.cpp:method:Node.run#sig:7c6eea4bd3fa41bd 3-3 "void run(int n)" qualified "Node.run" in C++:m.cpp:struct:Node
+symbol C++:m.cpp:function:run 6-6 "void Node::run()"
 symbol C:q.c:function:write 1-4 "int write(struct s *sys, int fd)"
 symbol C++:q.cpp:function:sort 1-4 "void sort(int* a, int n)"
 symbol C++:q.cpp:function:run 6-9 "void Node::run()"
@@ -74,14 +79,14 @@ CALLS C:b.c:function:fact -> C:b.c:function:fact exact 0.92 file/symbol
 CALLS Go:a.go:function:fib -> Go:a.go:function:fib exact 0.92 file/symbol
 CALLS Go:c.go:function:onego -> Go:c.go:function:onego exact 0.92 file/symbol
 CALLS JavaScript:q.js:function:inner -> JavaScript:q.js:function:outer exact 0.92 file/symbol
-CALLS Kotlin:b.kt:function:countdown -> Kotlin:b.kt:function:countdown exact 0.92 file/symbol
 CALLS Python:a.py:function:fact -> Python:a.py:function:fact exact 0.92 file/symbol
 CALLS Python:a.py:function:is_even -> Python:a.py:function:is_odd exact 0.92 file/symbol
 CALLS Python:a.py:function:is_odd -> Python:a.py:function:is_even exact 0.92 file/symbol
 CALLS Python:b.py:method:Tree.walk -> Python:b.py:function:walk exact 0.92 file/symbol
 CALLS Python:c.py:function:one -> Python:c.py:function:one exact 0.92 file/symbol
-CALLS Ruby:a.rb:function:fact -> Ruby:a.rb:function:fact exact 0.92 file/symbol
 CALLS Rust:a.rs:function:depth -> Rust:a.rs:function:depth exact 0.92 file/symbol
+CONTAINS C++:m.cpp:struct:Node -> C++:m.cpp:method:Node.run#sig:0c8c964fd5e83a1c exact 1 file/symbol
+CONTAINS C++:m.cpp:struct:Node -> C++:m.cpp:method:Node.run#sig:7c6eea4bd3fa41bd exact 1 file/symbol
 CONTAINS Java:A.java:class:A -> Java:A.java:method:A.fact exact 1 file/symbol
 CONTAINS Java:A.java:class:A -> Java:A.java:method:A.over#sig:7617144ad15dc90e exact 1 file/symbol
 CONTAINS Java:A.java:class:A -> Java:A.java:method:A.over#sig:c7dad5970c9d6680 exact 1 file/symbol
@@ -131,6 +136,10 @@ DEFINES file:c.go -> Go:c.go:function:onego exact 1 file/symbol
 DEFINES file:c.go -> Go:c.go:function:other exact 1 file/symbol
 DEFINES file:c.go -> Go:c.go:function:rebind exact 1 file/symbol
 DEFINES file:c.py -> Python:c.py:function:one exact 1 file/symbol
+DEFINES file:m.cpp -> C++:m.cpp:function:run exact 1 file/symbol
+DEFINES file:m.cpp -> C++:m.cpp:method:Node.run#sig:0c8c964fd5e83a1c exact 1 file/symbol
+DEFINES file:m.cpp -> C++:m.cpp:method:Node.run#sig:7c6eea4bd3fa41bd exact 1 file/symbol
+DEFINES file:m.cpp -> C++:m.cpp:struct:Node exact 1 file/symbol
 DEFINES file:q.c -> C:q.c:function:write exact 1 file/symbol
 DEFINES file:q.cpp -> C++:q.cpp:function:run exact 1 file/symbol
 DEFINES file:q.cpp -> C++:q.cpp:function:sort exact 1 file/symbol
@@ -153,4 +162,6 @@ SIMILAR_TO C:b.c:function:plain -> Java:A.java:method:A.plain pattern 1 workspac
 SIMILAR_TO C:b.c:function:plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
 SIMILAR_TO Java:A.java:method:A.fact -> Java:B.java:method:B.fact pattern 1 workspace/symbol
 SIMILAR_TO Java:A.java:method:A.plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
-records sha256 da6cc86a1d1d903a42557febc153f28fd698832806ad2d9a6dc2a2ac4962bccc
+USES_TYPE C++:m.cpp:function:run -> C++:m.cpp:struct:Node exact 0.85 file/symbol
+USES_TYPE C++:q.cpp:function:run -> C++:m.cpp:struct:Node name_only 0.75 module/symbol
+records sha256 8ee839734e2361c027b4f361e010c744127b759eb7a20d466898c5b28ca582cb

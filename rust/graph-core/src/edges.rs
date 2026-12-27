@@ -1336,9 +1336,11 @@ struct Calls<'a> {
 /// its own; and only as a call, never as a callback argument or behind a
 /// qualifier (`a::f`, `a->f`, `$a`, `\\f`). The caller must be the only
 /// declaration of the name in `same_file`, and the scan must not have found
-/// the name `shadowed` by an import, parameter or scope. Only a function
-/// qualifies: a bare call in a method may bind to an overload its class
-/// inherits from another file. Every other use of the name in the body (a
+/// the name `shadowed` by an import, parameter or scope. Only a function of
+/// C, Go, Python or Rust qualifies: none of them overloads a function, so
+/// no same-named declaration of another file can take the call, whereas a
+/// method, a C++ member defined out of line, or a function of a language
+/// that overloads or redefines functions may bind elsewhere. Every other use of the name in the body (a
 /// local binding such as `f := other`, an assignment, a value reference)
 /// leaves the call undecided, so it gives no edge. `block` starts at byte `offset` of `content` and
 /// may be masked, keeping its byte positions; `symbols` are the file's.
@@ -1353,6 +1355,9 @@ pub(super) fn recursion(
 ) -> Option<Relation> {
     let lang = from.language.as_str();
     if from.kind != "function"
+        || !matches!(lang, "C" | "Go" | "Python" | "Rust")
+        // A header read as C can hold a C++ member defined out of line.
+        || lang == "C" && from.qualified_name.contains("::")
         || shadowed
         || flows::params(from).contains(from.name.as_str())
         || !matches!(same_file, [only] if only.id == from.id)
