@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=5 relations=12 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=5 relations=15 partial_failures=0 completeness=ok
 languages Python=semantic
 file "src/auth.py" Python
 file "tests/test_auth.py" Python
@@ -19,4 +19,7 @@ DEFINES file:tests/test_auth.py -> Python:tests/test_auth.py:function:test_valid
 DEFINES file:tests/test_auth.py -> Python:tests/test_auth.py:function:test_validate_token_invalid exact 1 file/symbol
 DEFINES file:tests/test_auth.py -> Python:tests/test_auth.py:function:test_validate_token_valid exact 1 file/symbol
 IMPORTS file:tests/test_auth.py -> file:src/auth.py import_resolved 0.88 module/file
-records sha256 35eba66279076925e3aee0cce48b7e24c940dcd5cbb8ea220867b1b43268070e
+TESTS Python:tests/test_auth.py:function:test_validate_token_empty -> Python:src/auth.py:function:validate_token import_resolved 0.8 module/symbol
+TESTS Python:tests/test_auth.py:function:test_validate_token_invalid -> Python:src/auth.py:function:validate_token import_resolved 0.8 module/symbol
+TESTS Python:tests/test_auth.py:function:test_validate_token_valid -> Python:src/auth.py:function:validate_token import_resolved 0.8 module/symbol
+records sha256 35e96c5bc794609e48379a29ced2ba8ab62b1c64fbd05ec1ceaa366caf5fd03b

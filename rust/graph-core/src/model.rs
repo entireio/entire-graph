@@ -81,6 +81,10 @@ pub struct Entity {
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
     pub signature_types: Option<Box<(String, String)>>,
+    /// A test marker (annotation, attribute or decorator) makes this
+    /// callable a test whatever its name.
+    #[serde(skip)]
+    pub test_marker: bool,
 }
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Diagnostic {
@@ -316,6 +320,9 @@ pub struct Symbol {
     pub source_end_byte: usize,
     pub js_block: std::ops::Range<u32>,
     pub js_object_owner: u32,
+    /// `Entity::test_marker`; private parse metadata, never on the wire.
+    #[serde(skip)]
+    pub test_marker: bool,
 }
 
 impl Entity {

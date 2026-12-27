@@ -1,4 +1,4 @@
-stats files=13 parsed=13 symbols=37 relations=74 partial_failures=0 completeness=ok
+stats files=13 parsed=13 symbols=37 relations=76 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/app/inner.rs" Rust
@@ -131,4 +131,6 @@ IMPORTS file:src/provider/billing.rs -> file:src/lib.rs import_resolved 0.88 mod
 IMPORTS file:src/provider/billing.rs -> file:src/money.rs import_resolved 0.88 module/file
 IMPORTS file:src/provider/billing.rs -> file:src/provider/mod.rs import_resolved 0.88 module/file
 SIMILAR_TO Rust:src/provider/billing.rs:method:Provider.checkout_owner -> Rust:tests/mock.rs:method:Provider.checkout_owner pattern 1 workspace/symbol
-records sha256 9cc8a5413cfe83e70371db46cf7928d68d8ae1571664ceaaebae10cd5979ac77
+TESTS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/jobs.rs:function:enqueue import_resolved 0.8 module/symbol
+TESTS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.8 module/symbol
+records sha256 174817624c1ec61cdd80e3be46ada79b704d20b58dc6bb72ba8e7ead02569e81

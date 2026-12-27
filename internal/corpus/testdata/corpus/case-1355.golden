@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=10 relations=25 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=10 relations=28 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/core.rs" Rust
@@ -45,4 +45,7 @@ IMPORTS file:src/tests.rs -> file:src/core.rs import_resolved 0.88 module/file
 IMPORTS file:tests/it.rs -> file:src/core.rs import_resolved 0.88 module/file
 TESTS Rust:src/core.rs:function:inline_test -> Rust:src/core.rs:function:compute exact 0.92 file/symbol
 TESTS Rust:src/core.rs:function:inline_test -> file:src/core.rs exact 1 module/file
-records sha256 f680a541979e10b3b224269b20e477d42fcf1279ae1eff72e253e183532e8796
+TESTS Rust:src/core_tests.rs:function:from_core_tests -> Rust:src/core.rs:function:compute import_resolved 0.8 module/symbol
+TESTS Rust:src/tests.rs:function:from_tests_rs -> Rust:src/core.rs:function:compute import_resolved 0.8 module/symbol
+TESTS Rust:tests/it.rs:function:integration -> Rust:src/core.rs:function:compute import_resolved 0.8 module/symbol
+records sha256 9161971a33e1dc39e6b28050791cd73ff25cf66112a5f4f2dea7d2d72af730f0

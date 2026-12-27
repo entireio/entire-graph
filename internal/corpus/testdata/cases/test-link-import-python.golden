@@ -1,0 +1,37 @@
+stats files=2 parsed=2 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Python=semantic
+file "calc.py" Python
+file "tests/test_calc.py" Python
+external external:import:calc.add import "calc.add"
+external external:import:calc.mul import "calc.mul"
+external external:import:calc.unused import "calc.unused"
+symbol Python:calc.py:function:add 1-2 "def add(a, b)"
+symbol Python:calc.py:function:mul 5-6 "def mul(a, b)"
+symbol Python:calc.py:function:unused 9-10 "def unused()"
+symbol Python:tests/test_calc.py:function:test_add 4-5 "def test_add()"
+symbol Python:tests/test_calc.py:function:test_sum_of_two 8-9 "def test_sum_of_two()"
+symbol Python:tests/test_calc.py:function:check 12-13 "def check(a, b)"
+symbol Python:tests/test_calc.py:function:test_product 16-17 "def test_product()"
+symbol Python:tests/test_calc.py:function:test_mentions_only 20-22 "def test_mentions_only(): # unused() is imported but only named here and in a string."
+CALLS Python:tests/test_calc.py:function:check -> Python:calc.py:function:mul import_resolved 0.86 module/symbol
+CALLS Python:tests/test_calc.py:function:test_add -> Python:calc.py:function:add import_resolved 0.86 module/symbol
+CALLS Python:tests/test_calc.py:function:test_product -> Python:tests/test_calc.py:function:check exact 0.92 file/symbol
+CALLS Python:tests/test_calc.py:function:test_sum_of_two -> Python:calc.py:function:add import_resolved 0.86 module/symbol
+DATA_FLOWS Python:calc.py:function:mul -> Python:tests/test_calc.py:function:check import_resolved 0.75 module/symbol
+DATA_FLOWS Python:tests/test_calc.py:function:check -> Python:calc.py:function:mul import_resolved 0.7 module/symbol
+DEFINES file:calc.py -> Python:calc.py:function:add exact 1 file/symbol
+DEFINES file:calc.py -> Python:calc.py:function:mul exact 1 file/symbol
+DEFINES file:calc.py -> Python:calc.py:function:unused exact 1 file/symbol
+DEFINES file:tests/test_calc.py -> Python:tests/test_calc.py:function:check exact 1 file/symbol
+DEFINES file:tests/test_calc.py -> Python:tests/test_calc.py:function:test_add exact 1 file/symbol
+DEFINES file:tests/test_calc.py -> Python:tests/test_calc.py:function:test_mentions_only exact 1 file/symbol
+DEFINES file:tests/test_calc.py -> Python:tests/test_calc.py:function:test_product exact 1 file/symbol
+DEFINES file:tests/test_calc.py -> Python:tests/test_calc.py:function:test_sum_of_two exact 1 file/symbol
+IMPORTS file:tests/test_calc.py -> external:import:calc.add name_only 0.8 external/external
+IMPORTS file:tests/test_calc.py -> external:import:calc.mul name_only 0.8 external/external
+IMPORTS file:tests/test_calc.py -> external:import:calc.unused name_only 0.8 external/external
+IMPORTS file:tests/test_calc.py -> file:calc.py import_resolved 0.88 module/file
+TESTS Python:tests/test_calc.py:function:test_add -> Python:calc.py:function:add import_resolved 0.8 module/symbol
+TESTS Python:tests/test_calc.py:function:test_product -> Python:calc.py:function:mul import_resolved 0.8 module/symbol
+TESTS Python:tests/test_calc.py:function:test_sum_of_two -> Python:calc.py:function:add import_resolved 0.8 module/symbol
+records sha256 d0f32d048343ec29cbae4e9f449b5d62abcd330ebaec662b10359fb91ed9ab2c

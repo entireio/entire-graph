@@ -8,11 +8,13 @@ import (
 // The fast profile emits no TESTS and no evidence, except a test-scope marker:
 // the relation that marks a Rust function in a #[cfg(test)] module as test
 // code keeps it and its first evidence item. Other TESTS relations and other
-// evidence stay out, and the full profile keeps everything as before.
+// evidence stay out, and the full profile keeps everything as before. A
+// recursive self-call keeps its mark the same way.
 func TestFastProfileKeepsOnlyTestScopeMarkers(t *testing.T) {
 	scope := Evidence{Kind: TestScopeEvidenceKind, FilePath: "src/lib.rs", StartLine: 3, EndLine: 9, Detail: "#[cfg(test)]"}
 	support := Evidence{Kind: TestSupportEvidenceKind, FilePath: "src/lib.rs", StartLine: 3, EndLine: 9, Detail: "#[cfg(test)]"}
 	site := Evidence{Kind: "call_site", FilePath: "src/lib.rs", StartLine: 7, EndLine: 7}
+	recursive := Evidence{Kind: RecursiveEvidence, FilePath: "src/lib.rs", StartLine: 3, EndLine: 9, Detail: "fact"}
 	relations := []RelationRecord{
 		{FromID: "inline_test", ToID: "file", Type: "TESTS", Evidence: []Evidence{scope}},
 		{FromID: "setup", ToID: "file", Type: "TESTS", Evidence: []Evidence{support}},
@@ -23,6 +25,9 @@ func TestFastProfileKeepsOnlyTestScopeMarkers(t *testing.T) {
 		{FromID: "caller", ToID: "target", Type: "USES_TYPE", Evidence: []Evidence{scope}},
 		{FromID: "prod", ToID: "target", Type: "CALLS", Resolution: "exact", Evidence: []Evidence{site}},
 		{FromID: "guess", ToID: "target", Type: "CALLS", Resolution: "name_only", Evidence: []Evidence{site}},
+		// A recursive self-call keeps its mark; the mark kind elsewhere marks nothing.
+		{FromID: "fact", ToID: "fact", Type: "CALLS", Resolution: "exact", Evidence: []Evidence{recursive, site}},
+		{FromID: "loose", ToID: "target", Type: "CALLS", Resolution: "exact", Evidence: []Evidence{recursive}},
 	}
 	project := func(profile Profile) map[string][]Evidence {
 		spec := resolveProfile(profile)
@@ -41,6 +46,8 @@ func TestFastProfileKeepsOnlyTestScopeMarkers(t *testing.T) {
 		"setup>file:TESTS":         {support},
 		"inline_test>target:TESTS": {scope},
 		"prod>target:CALLS":        nil,
+		"fact>fact:CALLS":          {recursive},
+		"loose>target:CALLS":       nil,
 	}
 	if len(fast) != len(want) {
 		t.Fatalf("fast kept %v, want %v", fast, want)

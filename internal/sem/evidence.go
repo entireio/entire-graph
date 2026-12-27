@@ -56,6 +56,37 @@ func WorstEvidenceState(states ...EvidenceState) EvidenceState {
 	return worst
 }
 
+// RecursiveEvidence is the evidence kind the engine puts first on a direct
+// recursion edge.
+const RecursiveEvidence = "recursive"
+
+// RecursiveCall reports whether relation is direct recursion: a call from a
+// symbol to itself. The engine puts RecursiveEvidence first on every
+// self-call it emits, from a call scan or from a component that renders
+// itself, and every profile keeps that mark; a self-call without it (from the
+// rollback engine, or read through a view that carries no evidence) is
+// recursion all the same, so the endpoints decide and nothing that was ever
+// skipped can count. The edge is listed with the others, but it never counts
+// as a caller, callee or dependent, and it carries no ranking signal; every
+// consumer that gathers those asks this predicate, or recursiveCallSQL for a
+// store query. Mutual recursion is two ordinary edges and counts as usual.
+func RecursiveCall(relation RelationRecord) bool {
+	switch relation.Type {
+	case "CALLS", "CONSTRUCTS", "ASYNC_CALLS":
+		return relation.FromID == relation.ToID
+	}
+	return false
+}
+
+// recursiveMark reports whether relation is a self-call that carries the
+// engine's recursive mark, the evidence item every profile keeps.
+func recursiveMark(relation RelationRecord) bool {
+	return RecursiveCall(relation) && len(relation.Evidence) > 0 && relation.Evidence[0].Kind == RecursiveEvidence
+}
+
+// recursiveCallSQL is RecursiveCall over a row of the store's relations table.
+const recursiveCallSQL = `(type IN ('CALLS', 'CONSTRUCTS', 'ASYNC_CALLS') AND from_id = to_id)`
+
 // RelationEvidenceState classifies one relation edge. It is a pure re-classification of data
 // the graph already computes — the Resolution vocabulary provider.go already emits, the
 // heuristic relation-type list Capabilities() already declares, and the WEAK_PATTERN warning

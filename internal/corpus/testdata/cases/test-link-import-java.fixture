@@ -1,0 +1,48 @@
+fixture-archive v1
+file "src/main/java/app/Calc.java" 235
+package app;
+
+public class Calc {
+    public static int add(int a, int b) {
+        return a + b;
+    }
+
+    public static int mul(int a, int b) {
+        return a * b;
+    }
+
+    public static int unused() {
+        return 0;
+    }
+}
+
+file "src/test/java/app/CalcTest.java" 516
+package app;
+
+import static app.Calc.add;
+import static app.Calc.mul;
+import static app.Calc.unused;
+
+public class CalcTest {
+    void test_add() {
+        assert add(1, 2) == 3;
+    }
+
+    void testSumOfTwo() {
+        assert add(2, 3) == 5;
+    }
+
+    int check(int a, int b) {
+        return mul(a, b);
+    }
+
+    void testProduct() {
+        assert check(2, 3) == 6;
+    }
+
+    void testMentionsOnly() {
+        // unused() is imported but only named here and in a string.
+        String s = "unused()";
+    }
+}
+

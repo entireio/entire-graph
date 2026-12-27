@@ -73,6 +73,9 @@ pub(crate) struct Effects {
     pub redefines: bool,
     /// A `cd`, `pushd` or `popd`, in a child shell or not.
     pub moves: bool,
+    /// A `source` or `.` of a file, by its name after `builtin`, `command`
+    /// and `time`.
+    pub sources_file: bool,
     /// Every variable it assigns, declares or unsets.
     pub names: HashSet<String>,
     /// Every function and alias it defines: a command of that name runs
@@ -1048,6 +1051,7 @@ impl Events {
                 Kind::Opaque => effects.opaque = true,
                 Kind::Redefine => effects.redefines = true,
                 Kind::Move => effects.moves = true,
+                Kind::Source => effects.sources_file = true,
                 Kind::Capture { name, .. } | Kind::Write { name } | Kind::Unset { name, .. } => {
                     effects.names.insert(name.clone());
                 }

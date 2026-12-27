@@ -1,0 +1,150 @@
+fixture-archive v1
+file ".github/workflows/more.yml" 632
+on: push
+jobs:
+  moved:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+      - run: ./scripts/build.sh
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: example/tools }
+      - run: ./scripts/build.sh
+  win:
+    runs-on: windows-latest
+    steps:
+      - run: ./scripts/build.sh
+  matrix:
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: ./scripts/build.sh
+  plain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: ./scripts/build.sh
+
+file ".github/workflows/ci.yml" 570
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: ./scripts/build.sh
+      - name: checks
+        run: |
+          set -e
+          # ./scripts/commented.sh
+          bash scripts/lint.sh "${{ inputs.mode }}"
+          python tools/report.py
+          echo ./scripts/echoed.sh
+      - run: ./build.sh
+        working-directory: app
+  computed:
+    runs-on: ubuntu-latest
+    steps:
+      - run: bash "$GITHUB_WORKSPACE/scripts/dynamic.sh"
+      - run: ./scripts/*.sh
+      - run: ${{ inputs.script }}
+      - run: bash $(pwd)/scripts/dynamic.sh
+
+file "app/build.sh" 19
+#!/bin/sh
+echo app
+
+file "scripts/build.sh" 21
+#!/bin/sh
+echo build
+
+file "scripts/commented.sh" 21
+#!/bin/sh
+echo never
+
+file "scripts/dynamic.sh" 21
+#!/bin/sh
+echo never
+
+file "scripts/echoed.sh" 21
+#!/bin/sh
+echo never
+
+file "scripts/lint.sh" 20
+#!/bin/sh
+echo lint
+
+file "tools/report.py" 16
+print("report")
+
+file ".github/workflows/hosted.yml" 165
+on: push
+jobs:
+  selfhosted:
+    runs-on: self-hosted
+    steps:
+      - run: ./scripts/build.sh
+  mac:
+    runs-on: macos-14
+    steps:
+      - run: ./app/build.sh
+
+file ".github/workflows/context.yml" 476
+on: push
+jobs:
+  sourced:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          ./app/build.sh
+          source ./scripts/env.sh
+  builtin:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          builtin cd app
+          ./scripts/build.sh
+  later:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          ./scripts/build.sh
+          cd app
+  plain:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo start
+          ./scripts/build.sh
+
+file "scripts/env.sh" 17
+#!/bin/sh
+cd app
+
+file ".github/workflows/wrapped.yml" 427
+on: push
+jobs:
+  builtin_source:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          builtin source ./scripts/env.sh
+          ./scripts/build.sh
+  command_dot:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          command . ./scripts/env.sh
+          ./scripts/build.sh
+  time_source:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          time source ./scripts/env.sh
+          ./scripts/build.sh
+

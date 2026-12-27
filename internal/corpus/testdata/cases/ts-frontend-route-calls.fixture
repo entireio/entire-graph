@@ -1,0 +1,157 @@
+fixture-archive v1
+file "server/app.ts" 471
+import express from "express";
+const app = express();
+function listUsers(req, res) { res.json([]); }
+function createUser(req, res) { res.json({}); }
+function getUser(req, res) { res.json({}); }
+function getItem(req, res) { res.json({}); }
+function latestItem(req, res) { res.json({}); }
+app.get("/api/users", listUsers);
+app.post("/api/users", createUser);
+app.get("/api/users/:id", getUser);
+app.get("/api/items/:id", getItem);
+app.get("/api/items/latest", latestItem);
+
+file "web/client.ts" 765
+import axios from "axios";
+import { API } from "./config";
+const BILLING = "https://billing.internal/api";
+export async function loadUsers() { return fetch("/api/users"); }
+export async function addUser(u) { return fetch(`${API}/users`, { method: "POST", body: JSON.stringify(u) }); }
+export async function loadUser(id) { return fetch(`${API}/users/${id}`); }
+export async function loadUserByAxios(id) { return axios.get("/api/users/" + id); }
+export async function removeUser(id) { return fetch(`/api/users/${id}`, { method: "DELETE" }); }
+export async function latest() { return fetch("/api/items/latest"); }
+export async function billingUsers() { return fetch(`${BILLING}/users`); }
+export async function pairUser(a, b) { return fetch(`/api/users/${a}-${b}`); }
+
+file "web/config.ts" 27
+export const API = "/api";
+
+file "server/mounted.ts" 183
+import express from "express";
+
+const app = express();
+const api = express();
+
+function getOrder(req, res) {
+  res.json({});
+}
+
+api.get("/orders/:id", getOrder);
+app.use("/v1", api);
+
+file "web/shadow.ts" 75
+export function preview(fetch, id) {
+  return fetch(`/api/users/${id}`);
+}
+
+file "web/unprefixed.ts" 68
+export function unprefixed(id) {
+  return fetch(`/orders/${id}`);
+}
+
+file "web/local_axios.ts" 102
+import axios from "./http";
+
+export function viaLocal(id) {
+  return axios.get(`/api/users/${id}`);
+}
+
+file "web/configured_axios.ts" 156
+import axios from "axios";
+
+const client = axios.create({ baseURL: "/v2" });
+
+export function viaConfigured(id) {
+  return axios.get(`/api/users/${id}`);
+}
+
+file "web/getter_method.ts" 109
+export function viaGetter(id) {
+  return fetch(`/api/users/${id}`, { get method() { return "DELETE"; } });
+}
+
+file "server/exported.ts" 145
+import express from "express";
+
+export const shop = express();
+
+function getCart(req, res) {
+  res.json({});
+}
+
+shop.get("/carts/:id", getCart);
+
+file "web/cart.ts" 65
+export function loadCart(id) {
+  return fetch(`/carts/${id}`);
+}
+
+file "web/quoted_config.ts" 124
+import axios from "axios";
+
+export function viaQuoted(id) {
+  return axios.get(`/api/users/${id}`, { "baseURL": "/v2" });
+}
+
+file "web/opts.ts" 40
+export const opts = { baseURL: "/v2" };
+
+file "web/imported_config.ts" 141
+import axios from "axios";
+import { opts } from "./opts";
+
+export function viaImported(id) {
+  return axios.get(`/api/users/${id}`, opts);
+}
+
+file "web/post_body.ts" 104
+import axios from "axios";
+
+export function saveUser(user) {
+  return axios.post("/api/users", user);
+}
+
+file "web/spread_args.ts" 120
+import axios from "axios";
+
+export function viaSpread(id, ...rest) {
+  return axios.get(`/api/users/${id}`, ...rest);
+}
+
+file "web/spread_fetch.ts" 93
+export function viaFetchSpread(id, ...rest) {
+  return fetch(`/api/users/${id}`, ...rest);
+}
+
+file "web/module_level.ts" 41
+const id = 7;
+fetch(`/api/users/${id}`);
+
+file "server/orders.ts" 150
+import express from "express";
+
+const app = express();
+
+function updateOrder(req, res) {
+  res.json({});
+}
+
+app.post("/api/orders/:id", updateOrder);
+
+file "web/post_spread.ts" 126
+import axios from "axios";
+
+export function viaPostSpread(id, ...rest) {
+  return axios.post(`/api/orders/${id}`, ...rest);
+}
+
+file "web/post_order.ts" 118
+import axios from "axios";
+
+export function postOrder(id, order) {
+  return axios.post(`/api/orders/${id}`, order);
+}
+

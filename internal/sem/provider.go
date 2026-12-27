@@ -501,6 +501,10 @@ type SymbolRecord struct {
 	// ambiguous same-name definitions. Private, so the frozen schema and the
 	// compound-v1 IDs are unchanged.
 	bodyless bool
+	// testMarker: an annotation, attribute or decorator makes this callable a
+	// test whatever its name. The companion reads it to link the test to
+	// what it calls; private, and carried by the caches like bodyless.
+	testMarker bool
 	// cPlusPlusOwners carry legal lexical namespace/class owner spellings used
 	// only to match a bodyless declaration to its out-of-line C++ definition.
 	cPlusPlusOwners         []string
@@ -788,7 +792,8 @@ func (s profileSpec) emits(relationType string) bool { return s.relations[relati
 // keeps reports whether the profile emits a relation and drops the evidence it
 // omits. A test-scope marker (a Rust function in a #[cfg(test)] module) is the
 // only sign that its source is test code in a production file, so a profile
-// with testScopeMarkers keeps it and its first evidence item.
+// with testScopeMarkers keeps it and its first evidence item. Every profile
+// keeps the mark of a recursive self-call the same way.
 func (s profileSpec) keeps(r *RelationRecord) bool {
 	marker := s.testScopeMarkers && isTestScopeMarker(*r)
 	if !s.emits(r.Type) && !marker {
@@ -798,7 +803,7 @@ func (s profileSpec) keeps(r *RelationRecord) bool {
 		return false
 	}
 	if !s.includeEvidence {
-		if marker {
+		if marker || recursiveMark(*r) {
 			r.Evidence = r.Evidence[:1:1]
 		} else {
 			r.Evidence = nil
