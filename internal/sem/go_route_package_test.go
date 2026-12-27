@@ -2772,4 +2772,36 @@ func condReassign(cond bool) (r *gin.Engine) {
 			t.Fatalf("conditional reassignment in if block leaked /stale (routes: %v)", routeRelationKeys(snapshot))
 		}
 	})
+
+	t.Run("pkg_var_initializer_route_registration_emits_route", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "router.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+var r = gin.New()
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func unrelated() {}
+func health(c *gin.Context) {}
+
+var _ = r.GET("/health", health)
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "health", "/health"); !ok {
+			t.Fatalf("package var initializer route registration lost /health (routes: %v)", routeRelationKeys(snapshot))
+		}
+		for _, rel := range snapshot.Relations {
+			if rel.Type == "CALLS" && hasEvidenceKind(rel, "go_route_handler_call") &&
+				lastSegment(rel.FromID) == "unrelated" && lastSegment(rel.ToID) == "health" {
+				t.Fatalf("var initializer emitted bogus CALLS edge from unrelated to health: %#v", rel)
+			}
+		}
+	})
 }

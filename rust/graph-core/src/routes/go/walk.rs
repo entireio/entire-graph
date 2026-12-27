@@ -471,19 +471,21 @@ pub(super) fn resolve_package_with_budget(
                         }
                         if n.ty() == b"var_declaration" {
                             // Do not bind top-level var names into file scope (they live in `facts`),
-                            // and give each initializer closure a unique neutral function key.
+                            // and walk each initializer expression under a neutral function key.
                             let mut scan = vec![n];
-                            let mut closures = Vec::new();
+                            let mut inits = Vec::new();
                             while let Some(cur) = scan.pop() {
-                                if cur.ty() == b"func_literal" {
-                                    closures.push(cur);
-                                } else {
-                                    scan.extend(cur.children());
+                                if cur.ty() == b"var_spec" {
+                                    inits.extend(spec_names_and_values(cur, src).1);
+                                } else if cur.ty() != b"func_literal" {
+                                    for child in cur.children().into_iter().rev() {
+                                        scan.push(child);
+                                    }
                                 }
                             }
-                            for closure in closures {
-                                let key = var_init_fn_key(pidx, closure.start());
-                                stack.push(WalkStep::EnterVarInitClosure(closure, depth, key));
+                            for val in inits.into_iter().rev() {
+                                let key = var_init_fn_key(pidx, val.start());
+                                stack.push(WalkStep::EnterVarInitClosure(val, depth, key));
                             }
                             continue;
                         }
@@ -562,6 +564,10 @@ pub(super) fn resolve_package_with_budget(
                     } else if n.ty() == b"func_literal" {
                         closure_depth += 1;
                         stack.push(WalkStep::ExitClosure);
+                        if at_top_level {
+                            current_fn = var_init_fn_key(pidx, n.start());
+                            current_decl = Some(n);
+                        }
                         if let Some(body) = n.field(b"body") {
                             skip_body_scopes.insert(body.start());
                         }
