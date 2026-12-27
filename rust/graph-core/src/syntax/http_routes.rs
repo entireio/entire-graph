@@ -108,10 +108,27 @@ fn parts(n: Node, src: &[u8], out: &mut Vec<Part>) -> Option<()> {
     Some(())
 }
 
+/// Whether `n` is an object literal written in place whose keys are all
+/// plain names (no quoted, computed or spread key, no getter or method) and
+/// none of them is in `forbidden`.
+fn plain_object(n: Node, src: &[u8], forbidden: &[&str]) -> bool {
+    n.ty() == b"object"
+        && n.children().into_iter().all(|c| {
+            let key = match c.ty() {
+                b"comment" => return true,
+                b"pair" => c.field(b"key").filter(|k| k.ty() == b"property_identifier"),
+                b"shorthand_property_identifier" => Some(c),
+                _ => None,
+            };
+            key.and_then(|k| utf8(k, src))
+                .is_some_and(|k| !forbidden.contains(&k.as_str()))
+        })
+}
+
 /// The method an init object states: GET without one, None when it is not
-/// literal text or the object may hold another.
+/// a literal object with plain keys or the method is not literal text.
 fn init_method(n: Node, src: &[u8]) -> Option<String> {
-    if n.ty() != b"object" {
+    if !plain_object(n, src, &[]) {
         return None;
     }
     let mut method = "GET".to_owned();
@@ -205,10 +222,16 @@ fn call(n: Node, src: &[u8], apps: &[String]) -> (Option<Call>, Option<Route>) {
     }
     let receiver = object.text(src);
     if receiver == b"axios" {
+        // Every argument after the URL is an object literal written in
+        // place with plain keys, none of which redirects the request.
         if args
-            .first()
-            .and_then(|a| parts(*a, src, &mut url))
-            .is_some()
+            .iter()
+            .skip(1)
+            .all(|a| plain_object(*a, src, &["baseURL", "url", "params", "transformRequest"]))
+            && args
+                .first()
+                .and_then(|a| parts(*a, src, &mut url))
+                .is_some()
         {
             let method = verb.to_ascii_uppercase();
             return (

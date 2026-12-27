@@ -1,6 +1,7 @@
-stats files=10 parsed=10 symbols=15 relations=42 partial_failures=0 completeness=ok
+stats files=12 parsed=12 symbols=20 relations=55 partial_failures=0 completeness=ok
 languages Bash=semantic Python=semantic YAML=semantic
 file ".github/workflows/ci.yml" YAML
+file ".github/workflows/context.yml" YAML
 file ".github/workflows/hosted.yml" YAML
 file ".github/workflows/more.yml" YAML
 file "app/build.sh" Bash
@@ -8,11 +9,13 @@ file "scripts/build.sh" Bash
 file "scripts/commented.sh" Bash
 file "scripts/dynamic.sh" Bash
 file "scripts/echoed.sh" Bash
+file "scripts/env.sh" Bash
 file "scripts/lint.sh" Bash
 file "tools/report.py" Python
 external external:config:github-actions/build config "github-actions/build"
 external external:config:github-actions/ci config "github-actions/ci"
 external external:config:github-actions/computed config "github-actions/computed"
+external external:config:github-actions/context config "github-actions/context"
 external external:config:github-actions/hosted config "github-actions/hosted"
 external external:config:github-actions/mac config "github-actions/mac"
 external external:config:github-actions/matrix config "github-actions/matrix"
@@ -22,12 +25,18 @@ external external:config:github-actions/on config "github-actions/on"
 external external:config:github-actions/other config "github-actions/other"
 external external:config:github-actions/plain config "github-actions/plain"
 external external:config:github-actions/selfhosted config "github-actions/selfhosted"
+external external:config:github-actions/sourced config "github-actions/sourced"
 external external:config:github-actions/uses/actions/checkout@v4 config "github-actions/uses/actions/checkout@v4"
 external external:config:github-actions/win config "github-actions/win"
 symbol YAML:.github/workflows/ci.yml:workflow:ci 1-23 "workflow ci"
 symbol YAML:.github/workflows/ci.yml:section:on 1-1 "section on" in YAML:.github/workflows/ci.yml:workflow:ci
 symbol YAML:.github/workflows/ci.yml:job:jobs.build 3-15 "job jobs.build" qualified "jobs.build"
 symbol YAML:.github/workflows/ci.yml:job:jobs.computed 16-23 "job jobs.computed" qualified "jobs.computed"
+symbol YAML:.github/workflows/context.yml:workflow:context 1-22 "workflow context"
+symbol YAML:.github/workflows/context.yml:section:on 1-1 "section on" in YAML:.github/workflows/context.yml:workflow:context
+symbol YAML:.github/workflows/context.yml:job:jobs.sourced 3-9 "job jobs.sourced" qualified "jobs.sourced"
+symbol YAML:.github/workflows/context.yml:job:jobs.moved 10-15 "job jobs.moved" qualified "jobs.moved"
+symbol YAML:.github/workflows/context.yml:job:jobs.plain 16-22 "job jobs.plain" qualified "jobs.plain"
 symbol YAML:.github/workflows/hosted.yml:workflow:hosted 1-11 "workflow hosted"
 symbol YAML:.github/workflows/hosted.yml:section:on 1-1 "section on" in YAML:.github/workflows/hosted.yml:workflow:hosted
 symbol YAML:.github/workflows/hosted.yml:job:jobs.selfhosted 3-6 "job jobs.selfhosted" qualified "jobs.selfhosted"
@@ -43,12 +52,19 @@ CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:app/build.sh exact 0.
 CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/build.sh exact 0.9 workspace/file
 CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/lint.sh exact 0.9 workspace/file
 CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:tools/report.py exact 0.9 workspace/file
+CALLS YAML:.github/workflows/context.yml:job:jobs.plain -> file:scripts/build.sh exact 0.9 workspace/file
+CALLS YAML:.github/workflows/context.yml:job:jobs.sourced -> file:app/build.sh exact 0.9 workspace/file
 CALLS YAML:.github/workflows/hosted.yml:job:jobs.mac -> file:app/build.sh exact 0.9 workspace/file
 CALLS YAML:.github/workflows/more.yml:job:jobs.plain -> file:scripts/build.sh exact 0.9 workspace/file
 CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/build pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.computed -> external:config:github-actions/computed pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/ci.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/context.yml:job:jobs.moved -> external:config:github-actions/moved pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/context.yml:job:jobs.plain -> external:config:github-actions/plain pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/context.yml:job:jobs.sourced -> external:config:github-actions/sourced pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/context.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/context.yml:workflow:context -> external:config:github-actions/context pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/hosted.yml:job:jobs.mac -> external:config:github-actions/mac pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/hosted.yml:job:jobs.selfhosted -> external:config:github-actions/selfhosted pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/hosted.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
@@ -61,12 +77,18 @@ CONFIGURES YAML:.github/workflows/more.yml:job:jobs.win -> external:config:githu
 CONFIGURES YAML:.github/workflows/more.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/more.yml:workflow:more -> external:config:github-actions/more pattern 0.85 external/config
 CONTAINS YAML:.github/workflows/ci.yml:workflow:ci -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+CONTAINS YAML:.github/workflows/context.yml:workflow:context -> YAML:.github/workflows/context.yml:section:on exact 1 file/symbol
 CONTAINS YAML:.github/workflows/hosted.yml:workflow:hosted -> YAML:.github/workflows/hosted.yml:section:on exact 1 file/symbol
 CONTAINS YAML:.github/workflows/more.yml:workflow:more -> YAML:.github/workflows/more.yml:section:on exact 1 file/symbol
 DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
 DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.computed exact 1 file/symbol
 DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
 DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1 file/symbol
+DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:job:jobs.moved exact 1 file/symbol
+DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:job:jobs.plain exact 1 file/symbol
+DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:job:jobs.sourced exact 1 file/symbol
+DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/context.yml -> YAML:.github/workflows/context.yml:workflow:context exact 1 file/symbol
 DEFINES file:.github/workflows/hosted.yml -> YAML:.github/workflows/hosted.yml:job:jobs.mac exact 1 file/symbol
 DEFINES file:.github/workflows/hosted.yml -> YAML:.github/workflows/hosted.yml:job:jobs.selfhosted exact 1 file/symbol
 DEFINES file:.github/workflows/hosted.yml -> YAML:.github/workflows/hosted.yml:section:on exact 1 file/symbol
@@ -81,4 +103,4 @@ DEFINES file:.github/workflows/more.yml -> YAML:.github/workflows/more.yml:workf
 RESOURCE_DEPENDS_ON YAML:.github/workflows/more.yml:job:jobs.moved -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
 RESOURCE_DEPENDS_ON YAML:.github/workflows/more.yml:job:jobs.other -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
 RESOURCE_DEPENDS_ON YAML:.github/workflows/more.yml:job:jobs.plain -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
-records sha256 b8c4fe0923156d353811c5ca7518ab0bbcefaa5543290c98e89198e406aefd5d
+records sha256 78b2e5c10f4f3ac7dce8c460c99939d99bc0c76e2b5b194fa5290bfd5c022b66

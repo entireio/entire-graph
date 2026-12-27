@@ -1,4 +1,4 @@
-stats files=11 parsed=11 symbols=24 relations=54 partial_failures=0 completeness=ok
+stats files=14 parsed=14 symbols=27 relations=64 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "server/app.ts" TypeScript
 file "server/exported.ts" TypeScript
@@ -8,7 +8,10 @@ file "web/client.ts" TypeScript
 file "web/config.ts" TypeScript
 file "web/configured_axios.ts" TypeScript
 file "web/getter_method.ts" TypeScript
+file "web/imported_config.ts" TypeScript
 file "web/local_axios.ts" TypeScript
+file "web/opts.ts" TypeScript
+file "web/quoted_config.ts" TypeScript
 file "web/shadow.ts" TypeScript
 file "web/unprefixed.ts" TypeScript
 external external:import:./http import "./http"
@@ -20,6 +23,7 @@ external external:route:/api/users route "/api/users"
 external external:route:/api/users/ route "/api/users/"
 external external:route:/api/users/:id route "/api/users/:id"
 external external:route:/v1/orders/:id route "/v1/orders/:id"
+external external:route:/v2 route "/v2"
 external external:symbol:axios.get symbol "axios.get"
 external external:symbol:express.express symbol "express.express"
 symbol TypeScript:server/app.ts:function:listUsers 3-3 "function listUsers(req, res)"
@@ -43,7 +47,10 @@ symbol TypeScript:web/config.ts:variable:API 1-1 "API = \"/api\""
 symbol TypeScript:web/configured_axios.ts:function:viaConfigured 5-7 "function viaConfigured(id)"
 symbol TypeScript:web/getter_method.ts:function:viaGetter 1-3 "function viaGetter(id)"
 symbol TypeScript:web/getter_method.ts:method:method 2-2 "get method()" in TypeScript:web/getter_method.ts:function:viaGetter
+symbol TypeScript:web/imported_config.ts:function:viaImported 4-6 "function viaImported(id)"
 symbol TypeScript:web/local_axios.ts:function:viaLocal 3-5 "function viaLocal(id)"
+symbol TypeScript:web/opts.ts:variable:opts 1-1 "opts = { baseURL: \"/v2\" }"
+symbol TypeScript:web/quoted_config.ts:function:viaQuoted 3-5 "function viaQuoted(id)"
 symbol TypeScript:web/shadow.ts:function:preview 1-3 "function preview(fetch, id)"
 symbol TypeScript:web/unprefixed.ts:function:unprefixed 1-3 "function unprefixed(id)"
 CALLS TypeScript:server/exported.ts:variable:shop -> external:symbol:express.express import_external 0.78 external/external
@@ -53,6 +60,8 @@ CALLS TypeScript:web/client.ts:function:loadUserByAxios -> TypeScript:server/app
 CALLS TypeScript:web/client.ts:function:loadUsers -> TypeScript:server/app.ts:function:createUser pattern 0.7 workspace/symbol
 CALLS TypeScript:web/client.ts:function:loadUsers -> TypeScript:server/app.ts:function:listUsers pattern 0.7 workspace/symbol
 CALLS TypeScript:web/configured_axios.ts:function:viaConfigured -> external:symbol:axios.get import_external 0.78 external/external
+CALLS TypeScript:web/imported_config.ts:function:viaImported -> external:symbol:axios.get import_external 0.78 external/external
+CALLS TypeScript:web/quoted_config.ts:function:viaQuoted -> external:symbol:axios.get import_external 0.78 external/external
 CONTAINS TypeScript:web/getter_method.ts:function:viaGetter -> TypeScript:web/getter_method.ts:method:method exact 1 file/symbol
 DEFINES file:server/app.ts -> TypeScript:server/app.ts:function:createUser exact 1 file/symbol
 DEFINES file:server/app.ts -> TypeScript:server/app.ts:function:getItem exact 1 file/symbol
@@ -75,7 +84,10 @@ DEFINES file:web/config.ts -> TypeScript:web/config.ts:variable:API exact 1 file
 DEFINES file:web/configured_axios.ts -> TypeScript:web/configured_axios.ts:function:viaConfigured exact 1 file/symbol
 DEFINES file:web/getter_method.ts -> TypeScript:web/getter_method.ts:function:viaGetter exact 1 file/symbol
 DEFINES file:web/getter_method.ts -> TypeScript:web/getter_method.ts:method:method exact 1 file/symbol
+DEFINES file:web/imported_config.ts -> TypeScript:web/imported_config.ts:function:viaImported exact 1 file/symbol
 DEFINES file:web/local_axios.ts -> TypeScript:web/local_axios.ts:function:viaLocal exact 1 file/symbol
+DEFINES file:web/opts.ts -> TypeScript:web/opts.ts:variable:opts exact 1 file/symbol
+DEFINES file:web/quoted_config.ts -> TypeScript:web/quoted_config.ts:function:viaQuoted exact 1 file/symbol
 DEFINES file:web/shadow.ts -> TypeScript:web/shadow.ts:function:preview exact 1 file/symbol
 DEFINES file:web/unprefixed.ts -> TypeScript:web/unprefixed.ts:function:unprefixed exact 1 file/symbol
 HANDLES_ROUTE TypeScript:server/app.ts:function:createUser -> external:route:/api/users exact 0.82 external/route
@@ -87,17 +99,22 @@ HANDLES_ROUTE TypeScript:server/mounted.ts:function:getOrder -> external:route:/
 HTTP_CALLS TypeScript:web/client.ts:function:latest -> external:route:/api/items/latest pattern 0.7 external/route
 HTTP_CALLS TypeScript:web/client.ts:function:loadUserByAxios -> external:route:/api/users/ pattern 0.7 external/route
 HTTP_CALLS TypeScript:web/client.ts:function:loadUsers -> external:route:/api/users pattern 0.7 external/route
+HTTP_CALLS TypeScript:web/quoted_config.ts:function:viaQuoted -> external:route:/v2 pattern 0.7 external/route
 IMPORTS file:server/app.ts -> external:import:express name_only 0.8 external/external
 IMPORTS file:server/exported.ts -> external:import:express name_only 0.8 external/external
 IMPORTS file:server/mounted.ts -> external:import:express name_only 0.8 external/external
 IMPORTS file:web/client.ts -> external:import:axios name_only 0.8 external/external
 IMPORTS file:web/client.ts -> file:web/config.ts import_resolved 0.95 module/file
 IMPORTS file:web/configured_axios.ts -> external:import:axios name_only 0.8 external/external
+IMPORTS file:web/imported_config.ts -> external:import:axios name_only 0.8 external/external
+IMPORTS file:web/imported_config.ts -> file:web/opts.ts import_resolved 0.95 module/file
 IMPORTS file:web/local_axios.ts -> external:import:./http name_only 0.8 external/external
+IMPORTS file:web/quoted_config.ts -> external:import:axios name_only 0.8 external/external
 READS_FIELD TypeScript:web/client.ts:function:addUser -> TypeScript:web/config.ts:variable:API import_resolved 0.85 module/symbol
 READS_FIELD TypeScript:web/client.ts:function:loadUser -> TypeScript:web/config.ts:variable:API import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:web/imported_config.ts:function:viaImported -> TypeScript:web/opts.ts:variable:opts import_resolved 0.85 module/symbol
 READS_FIELD file:server/exported.ts -> TypeScript:server/exported.ts:variable:shop exact 0.85 file/symbol
 SIMILAR_TO TypeScript:server/app.ts:function:createUser -> TypeScript:server/app.ts:function:getItem pattern 0.83 workspace/symbol
 SIMILAR_TO TypeScript:server/app.ts:function:createUser -> TypeScript:server/app.ts:function:getUser pattern 0.83 workspace/symbol
 SIMILAR_TO TypeScript:server/app.ts:function:getUser -> TypeScript:server/app.ts:function:latestItem pattern 0.83 workspace/symbol
-records sha256 6f3716f722ef4283d0810342f0aa6caa36c15a53a71ff4afeaaeb4510c5840a9
+records sha256 1c43c8a16142ef0fa3995d5caa93bcd16ee01cbc674c8350ad1f3109115c0b04

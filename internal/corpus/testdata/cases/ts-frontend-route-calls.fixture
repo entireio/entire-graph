@@ -89,3 +89,21 @@ export function loadCart(id) {
   return fetch(`/carts/${id}`);
 }
 
+file "web/quoted_config.ts" 124
+import axios from "axios";
+
+export function viaQuoted(id) {
+  return axios.get(`/api/users/${id}`, { "baseURL": "/v2" });
+}
+
+file "web/opts.ts" 40
+export const opts = { baseURL: "/v2" };
+
+file "web/imported_config.ts" 141
+import axios from "axios";
+import { opts } from "./opts";
+
+export function viaImported(id) {
+  return axios.get(`/api/users/${id}`, opts);
+}
+
