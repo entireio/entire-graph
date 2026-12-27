@@ -20,6 +20,12 @@ struct ScopedNames<'a> {
 }
 
 impl<'a> ScopedNames<'a> {
+    /// One open scope, as a walk that starts inside a function.
+    fn with_scope() -> Self {
+        let mut s = Self::default();
+        s.push();
+        s
+    }
     fn push(&mut self) {
         self.scopes.push(Vec::new());
     }
@@ -1399,7 +1405,7 @@ fn walk_scoped<'a, V: ScopeVisitor<'a>>(
 
 struct WrittenPkgVars<'a, 'w> {
     src: &'a str,
-    locals: Vec<HashSet<&'a str>>,
+    locals: ScopedNames<'a>,
     written: &'w mut HashSet<&'a str>,
 }
 
@@ -1408,7 +1414,7 @@ impl<'a> WrittenPkgVars<'a, '_> {
         let e = unparen(expr);
         if e.ty() == b"identifier" {
             let name = &self.src[e.start()..e.end()];
-            if name != "_" && !self.locals.iter().any(|s| s.contains(name)) {
+            if name != "_" && !self.locals.contains(name) {
                 self.written.insert(name);
             }
         }
@@ -1417,18 +1423,16 @@ impl<'a> WrittenPkgVars<'a, '_> {
 
 impl<'a> ScopeVisitor<'a> for WrittenPkgVars<'a, '_> {
     fn push_scope(&mut self) {
-        self.locals.push(HashSet::new());
+        self.locals.push();
     }
     fn pop_scope(&mut self) {
         self.locals.pop();
     }
     fn bind(&mut self, name: &'a str, _: Option<Node>, _: &'a str) {
-        if let Some(top) = self.locals.last_mut() {
-            top.insert(name);
-        }
+        self.locals.bind(name);
     }
     fn assign_target(&mut self, name: &'a str) {
-        if !self.locals.iter().any(|s| s.contains(name)) {
+        if !self.locals.contains(name) {
             self.written.insert(name);
         }
     }
@@ -1469,7 +1473,7 @@ fn collect_written_pkg_vars<'a>(
 ) -> bool {
     let mut v = WrittenPkgVars {
         src,
-        locals: vec![HashSet::new()],
+        locals: ScopedNames::with_scope(),
         written,
     };
     walk_scoped(node, src, &mut v, budget)
@@ -1845,12 +1849,9 @@ struct Resolver<'a> {
     /// Fields whose writes may give them a stripping middleware
     /// (`collect_strip_fields`).
     strip_fields: HashSet<&'a str>,
-    /// Package-level variables with a write that may give them a stripping
-    /// middleware, classified like field writes, with the top-level
-    /// declaration making each such write (None for an initializer).
-    strip_pkg_vars: HashMap<&'a str, Vec<Option<usize>>>,
-    /// Start of the top-level declaration being walked.
-    cur_decl: Option<usize>,
+    /// Package-level variables whose initializer or any write may give them
+    /// a stripping middleware, classified like field writes, file-wide.
+    strip_pkg_vars: HashSet<&'a str>,
     /// Origins of names this file does not declare, one per name.
     undeclared_origins: HashMap<&'a str, OriginId>,
     /// Current nesting of `eval_may_strip`.
@@ -2201,15 +2202,9 @@ impl<'a> Resolver<'a> {
             }
             b"identifier" => {
                 let name = self.text(expr);
-                // A package variable: writes made in other declarations (or
-                // its initializer) count; writes in this function are the
-                // walk's own binding state.
-                if !self.is_local_declared(name)
-                    && self
-                        .strip_pkg_vars
-                        .get(name)
-                        .is_some_and(|ws| ws.iter().any(|&d| d.is_none() || d != self.cur_decl))
-                {
+                // A package variable: its initializer or any write in the
+                // file, with no ordering.
+                if !self.is_local_declared(name) && self.strip_pkg_vars.contains(name) {
                     true
                 } else if let Some(bid) = self.lookup_id(name) {
                     self.bindings[bid].strip_mw
@@ -2475,12 +2470,12 @@ impl<'a> Resolver<'a> {
     /// package variable may strip when a write is directly stripping, or
     /// unknown in a file that contains stripping code (a `StripPrefix` call
     /// on an imported package, read from the syntax tree). Order and
-    /// overwrites are not analysed; for a package variable, writes in the
-    /// function using it are left to the walk's binding state.
+    /// overwrites are not analysed, for fields and package variables alike.
     fn collect_strip_fields(&mut self, root: Node) -> bool {
         enum Step {
             Node(Node),
-            Exit,
+            /// Leaving a scope; `true` for a function or literal.
+            Exit(bool),
         }
         let mut file_strips = false;
         let mut funcs: HashSet<&'a str> = HashSet::new();
@@ -2505,13 +2500,15 @@ impl<'a> Resolver<'a> {
         let mut writes: Vec<(&'a str, Option<bool>)> = Vec::new();
         // Writes to package-level variables, classified the same way, with
         // the declaration that makes each (None for an initializer).
-        let mut var_writes: Vec<(&'a str, Option<bool>, Option<usize>)> = Vec::new();
+        let mut var_writes: Vec<(&'a str, Option<bool>)> = Vec::new();
         let mut stack = vec![Step::Node(root)];
         while let Some(step) = stack.pop() {
             let n = match step {
-                Step::Exit => {
+                Step::Exit(is_fn) => {
                     scopes.pop();
-                    outer.pop();
+                    if is_fn {
+                        outer.pop();
+                    }
                     continue;
                 }
                 Step::Node(n) => n,
@@ -2526,7 +2523,12 @@ impl<'a> Resolver<'a> {
                     }
                     scopes.push();
                     outer.push(n.start());
-                    stack.push(Step::Exit);
+                    stack.push(Step::Exit(true));
+                }
+                // A block or statement scope: its declarations end with it.
+                ty if is_aux_scope(ty) => {
+                    scopes.push();
+                    stack.push(Step::Exit(false));
                 }
                 b"parameter_declaration" | b"variadic_parameter_declaration" => {
                     for (name, _) in param_name_nodes(n, self.src) {
@@ -2626,65 +2628,11 @@ impl<'a> Resolver<'a> {
             }
             for (is_var, field, val) in field_writes {
                 let v = unparen(val);
-                let shadowed = |name: &str| scopes.contains(name);
-                // Some(true|false): directly (non-)stripping; None: unknown.
-                let direct = match v.ty() {
-                    b"func_literal" => {
-                        let Some(st) = self.eval_may_strip(v) else {
-                            return false;
-                        };
-                        if st {
-                            Some(true)
-                        } else {
-                            let Some(closed) = self.literal_is_closed(v) else {
-                                return false;
-                            };
-                            closed.then_some(false)
-                        }
-                    }
-                    b"nil" => Some(false),
-                    b"identifier" if self.text(v) == "nil" => Some(false),
-                    // A call into an imported package: `StripPrefix` strips,
-                    // any other (`middleware.Timeout(…)`) does not.
-                    b"call_expression"
-                        if v.field(b"function").map(unparen).is_some_and(|f| {
-                            f.ty() == b"selector_expression"
-                                && f.field(b"operand").map(unparen).is_some_and(|o| {
-                                    o.ty() == b"identifier"
-                                        && self.imports.contains_key(self.text(o))
-                                        && !shadowed(self.text(o))
-                                })
-                        }) =>
-                    {
-                        let sel = v
-                            .field(b"function")
-                            .and_then(|f| unparen(f).field(b"field"))
-                            .map_or("", |f| self.text(f));
-                        Some(sel == "StripPrefix")
-                    }
-                    // A top-level function, not shadowed where it is written.
-                    b"identifier" if funcs.contains(self.text(v)) && !shadowed(self.text(v)) => {
-                        let name = self.text(v);
-                        Some(
-                            self.helpers
-                                .fn_params
-                                .get(name)
-                                .is_some_and(|m| m.iter().any(|&b| b)),
-                        )
-                    }
-                    b"selector_expression"
-                        if v.field(b"operand").map(unparen).is_some_and(|o| {
-                            o.ty() == b"identifier"
-                                && self.imports.contains_key(self.text(o))
-                                && !shadowed(self.text(o))
-                        }) =>
-                    {
-                        Some(false)
-                    }
-                    _ => None,
+                let Some(direct) = self.classify_write(v, &funcs, &scopes, 0) else {
+                    return false;
                 };
                 if is_var {
-                    var_writes.push((field, direct, outer.first().copied()));
+                    var_writes.push((field, direct));
                 } else {
                     writes.push((field, direct));
                 }
@@ -2697,12 +2645,118 @@ impl<'a> Resolver<'a> {
                 self.strip_fields.insert(field);
             }
         }
-        for (var, direct, decl) in var_writes {
+        for (var, direct) in var_writes {
             if direct == Some(true) || (direct.is_none() && file_strips) {
-                self.strip_pkg_vars.entry(var).or_default().push(decl);
+                self.strip_pkg_vars.insert(var);
             }
         }
         true
+    }
+
+    /// The direct classification of an expression written to a field or a
+    /// package variable: `Some(Some(true))` directly stripping,
+    /// `Some(Some(false))` directly non-stripping, `Some(None)` unknown,
+    /// `None` when the budget runs out. A call into an imported package is
+    /// non-stripping only when every argument is; nesting past
+    /// `MAX_STRIP_DEPTH` is unknown.
+    fn classify_write(
+        &mut self,
+        v: Node,
+        funcs: &HashSet<&'a str>,
+        scopes: &ScopedNames<'a>,
+        depth: usize,
+    ) -> Option<Option<bool>> {
+        if !charge(&mut self.budget, 1) {
+            return None;
+        }
+        if depth >= MAX_STRIP_DEPTH {
+            return Some(None);
+        }
+        let v = unparen(v);
+        let import_ident = |this: &Self, o: Node| {
+            o.ty() == b"identifier"
+                && this.imports.contains_key(this.text(o))
+                && !scopes.contains(this.text(o))
+        };
+        Some(match v.ty() {
+            b"func_literal" => {
+                if self.eval_may_strip(v)? {
+                    Some(true)
+                } else {
+                    self.literal_is_closed(v)?.then_some(false)
+                }
+            }
+            b"nil" => Some(false),
+            b"identifier" if self.text(v) == "nil" => Some(false),
+            // Constants (`5*time.Second`) carry no middleware.
+            b"int_literal"
+            | b"float_literal"
+            | b"interpreted_string_literal"
+            | b"raw_string_literal"
+            | b"rune_literal"
+            | b"true"
+            | b"false" => Some(false),
+            b"binary_expression" => {
+                let mut out = Some(false);
+                for side in [v.field(b"left"), v.field(b"right")].into_iter().flatten() {
+                    match self.classify_write(side, funcs, scopes, depth + 1)? {
+                        Some(true) => return Some(Some(true)),
+                        None => out = None,
+                        Some(false) => {}
+                    }
+                }
+                out
+            }
+            // A call into an imported package: `StripPrefix` strips; any
+            // other is non-stripping only when none of its arguments may.
+            b"call_expression"
+                if v.field(b"function").map(unparen).is_some_and(|f| {
+                    f.ty() == b"selector_expression"
+                        && f.field(b"operand")
+                            .map(unparen)
+                            .is_some_and(|o| import_ident(self, o))
+                }) =>
+            {
+                let sel = v
+                    .field(b"function")
+                    .and_then(|f| unparen(f).field(b"field"))
+                    .map_or("", |f| self.text(f));
+                if sel == "StripPrefix" {
+                    Some(true)
+                } else {
+                    let mut out = Some(false);
+                    for a in call_args(v) {
+                        match self.classify_write(a, funcs, scopes, depth + 1)? {
+                            Some(true) => {
+                                out = Some(true);
+                                break;
+                            }
+                            None => out = None,
+                            Some(false) => {}
+                        }
+                    }
+                    out
+                }
+            }
+            // A top-level function, not shadowed where it is written.
+            b"identifier" if funcs.contains(self.text(v)) && !scopes.contains(self.text(v)) => {
+                let name = self.text(v);
+                Some(
+                    self.helpers
+                        .fn_params
+                        .get(name)
+                        .is_some_and(|m| m.iter().any(|&b| b)),
+                )
+            }
+            b"selector_expression"
+                if v.field(b"operand")
+                    .map(unparen)
+                    .is_some_and(|o| import_ident(self, o)) =>
+            {
+                Some(false)
+            }
+            _ => None,
+        })
     }
 
     /// Whether a function literal mentions nothing but names declared inside
@@ -3552,7 +3606,7 @@ impl<'a> Resolver<'a> {
         for &root in roots {
             let mut v = WrittenPkgVars {
                 src: self.src,
-                locals: vec![HashSet::new()],
+                locals: ScopedNames::with_scope(),
                 written: &mut written,
             };
             if !walk_scoped(root, self.src, &mut v, &mut self.budget) {
@@ -3760,7 +3814,6 @@ impl<'a> Resolver<'a> {
     }
 
     fn walk_func(&mut self, func: Node, recv_ty: &'a str, fn_name: &'a str) -> bool {
-        self.cur_decl = Some(func.start());
         self.push_scope(true);
         if let Some(recv) = func.field(b"receiver") {
             for p in recv
@@ -4770,8 +4823,7 @@ pub(super) fn go(
         declared_methods: HashSet::new(),
         pkg_var_types: HashMap::new(),
         strip_fields: HashSet::new(),
-        strip_pkg_vars: HashMap::new(),
-        cur_decl: None,
+        strip_pkg_vars: HashSet::new(),
         undeclared_origins: HashMap::new(),
         strip_depth: 0,
         param_args: HashMap::new(),
@@ -5422,6 +5474,30 @@ func multi() {
             assert!(reg.failures.is_empty(), "{:?}", reg.failures);
             assert_eq!(ids, ["external:route:/y"]);
         }
+    }
+
+    #[test]
+    fn written_package_vars_scan_with_nested_blocks_is_linear() {
+        // 20,000 nested blocks each assigning a name: the written-names scan
+        // tests membership in constant time. Limit: 10 seconds; exact route.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let depth = 20_000;
+        let mut body = String::from("x := 0\n");
+        for _ in 0..depth {
+            body.push_str("{ x = 1\n");
+        }
+        for _ in 0..depth {
+            body.push('}');
+        }
+        let src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc f() {{\n{body}\n}}\nfunc main() {{\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}}\n"
+        );
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/y"]);
     }
 
     #[test]
