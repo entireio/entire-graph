@@ -79,6 +79,7 @@ impl Modules<'_> {
         language: &str,
     ) -> Option<usize> {
         match base {
+            Base::Unknown => None,
             Base::Caller => self.script_file(f, spec, language, true),
             Base::OwnDir { path, site } => {
                 let trusted = self.trusted_sites(f).get(*site) == Some(&true);
@@ -96,6 +97,7 @@ impl Modules<'_> {
             return false;
         }
         match &import.base {
+            Base::Unknown => false,
             Base::Caller => true,
             Base::OwnDir { site, .. } => self.trusted_sites(f).get(*site) == Some(&true),
         }
@@ -141,6 +143,7 @@ impl Modules<'_> {
         names.extend(shell.effects.defines.iter().cloned());
         for (spec, base) in shell.sources.iter().filter_map(|s| s.target.as_ref()) {
             let found = match base {
+                Base::Unknown => None,
                 Base::Caller => self.script_file(f, spec, &f.language, true),
                 Base::OwnDir { path, .. } => self.script_file(f, path, &f.language, false),
             };
@@ -194,8 +197,6 @@ impl Modules<'_> {
             return false;
         };
         site.trusted
-            // BASH_SOURCE is not a source of directory evidence in Zsh.
-            && (f.language != "Zsh" || site.zero)
             && (site.guard.iter()).all(|(i, need)| self.leaves((f, sourced), *i, need, seen, depth))
     }
 
@@ -229,6 +230,7 @@ impl Modules<'_> {
             return false;
         };
         let found = match base {
+            Base::Unknown => None,
             Base::Caller => self.script_file(f, spec, &f.language, true),
             Base::OwnDir { path, site } => self
                 .holds(f, *site, sourced, seen, depth + 1)
@@ -336,6 +338,18 @@ impl Modules<'_> {
         }
         let mut masked = None;
         let lang = f.language.as_str();
+        // A Zsh source with an unknown directory or missing script must
+        // not let a later command bind by name to an unrelated file.
+        let unknown_sources: Vec<_> = if lang == "Zsh" {
+            sites
+                .imports
+                .iter()
+                .filter(|i| i.base != Base::Caller && self.import_file(f, i).is_none())
+                .map(|i| &i.scope)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut owners = f
             .symbols
             .iter()
@@ -419,7 +433,7 @@ impl Modules<'_> {
             // this part file; its offsets belong to the other file.
             let inherited = found.is_some_and(|(owner, _)| owner.id != f.id);
             let mut selected = vec![];
-            let mut excluded = false;
+            let mut excluded = unknown_sources.iter().any(|scope| scope.contains(&at));
             let shadow = sites
                 .locals
                 .get(first)
@@ -931,6 +945,165 @@ mod tests {
                     .any(|e| e.kind == "IMPORTS" || e.resolution == "import_resolved"),
                 "{source} {edges:#?}"
             );
+        }
+    }
+
+    #[test]
+    fn quoted_shell_sources_keep_each_path_component() {
+        for (language, ext) in [("Zsh", "zsh"), ("Bash", "sh")] {
+            for (argument, expected) in [
+                (r#""$here/lib.EXT""#, Some("bin/lib")),
+                (r#""$here/sub"/lib.EXT"#, Some("bin/sub/lib")),
+                (r#""${here}/sub/lib.EXT""#, Some("bin/sub/lib")),
+                (r#""$(dirname "$0")/sub/lib.EXT""#, Some("bin/sub/lib")),
+                (r#""$here""/sub"/lib.EXT"#, Some("bin/sub/lib")),
+                (r#""$here/missing"/lib.EXT"#, None),
+                (r#""prefix$here"/lib.EXT"#, None),
+                (r#""$here/$part"/lib.EXT"#, None),
+                (r#""$(dirname "$0/other")"/lib.EXT"#, None),
+            ] {
+                let argument = argument.replace("EXT", ext);
+                check_shell_source(
+                    language,
+                    ext,
+                    "here=$(dirname \"$0\")\n",
+                    &argument,
+                    "",
+                    expected,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unresolved_zsh_sources_do_not_select_a_unique_decoy() {
+        for command in ["source", "."] {
+            for (overwrite, argument) in [
+                ("here=$(dirname \"$BASH_SOURCE\")\n", r#""$here"/lib.zsh"#),
+                ("", r#""$here/missing"/lib.zsh"#),
+                ("", r#""$here/$part"/lib.zsh"#),
+            ] {
+                let script =
+                    format!("here=$(dirname \"$0\")\n{overwrite}{command} {argument}\nhelper\n");
+                for full in [false, true] {
+                    let (_, edges) = fixture(
+                        "Zsh",
+                        full,
+                        &[
+                            ("bin/main.zsh", &script),
+                            ("bin/lib.zsh", "helper() { true; }\n"),
+                        ],
+                    );
+                    assert!(
+                        !edges
+                            .iter()
+                            .any(|e| matches!(e.kind.as_str(), "IMPORTS" | "CALLS")),
+                        "{script} {edges:#?}"
+                    );
+                }
+            }
+            let script = format!(
+                "local_fn() {{ true; }}\n{command} \"$unknown\"\n{command} ./lib.zsh\nhelper\nlocal_fn\n"
+            );
+            let (inv, edges) = fixture(
+                "Zsh",
+                true,
+                &[
+                    ("bin/main.zsh", &script),
+                    ("bin/lib.zsh", "helper() { true; }\n"),
+                ],
+            );
+            for (file, resolution) in [(0, "exact"), (1, "import_resolved")] {
+                assert!(
+                    edges.iter().any(|e| e.kind == "CALLS"
+                        && e.to_id == inv.files[file].symbols[0].id
+                        && e.resolution == resolution),
+                    "{script} {edges:#?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zsh_sources_require_the_reaching_script_directory() {
+        let zero = "here=$(dirname \"$0\")\n";
+        let foreign = "here=$(dirname \"$BASH_SOURCE\")\n";
+        let overwritten = format!("{zero}{foreign}");
+        let restored = format!("{foreign}{zero}");
+        let conditional = format!("{zero}if test -n \"$flag\"; then {foreign}fi\n");
+        for (before, after, expected) in [
+            (foreign, zero, None),
+            (&overwritten, "", None),
+            (&conditional, "", None),
+            (&restored, "", Some("bin/lib")),
+            (zero, foreign, Some("bin/lib")),
+        ] {
+            check_shell_source("Zsh", "zsh", before, r#""$here"/lib.zsh"#, after, expected);
+            check_shell_source(
+                "Bash",
+                "sh",
+                before,
+                r#""$here"/lib.sh"#,
+                after,
+                Some("bin/lib"),
+            );
+        }
+    }
+
+    fn check_shell_source(
+        language: &str,
+        ext: &str,
+        before: &str,
+        argument: &str,
+        after: &str,
+        expected: Option<&str>,
+    ) {
+        let sibling = format!("bin/lib.{ext}");
+        let nested = format!("bin/sub/lib.{ext}");
+        for command in ["source", "."] {
+            let script = format!("{before}{command} {argument}\n{after}helper\n");
+            for full in [false, true] {
+                let (inv, edges) = fixture(
+                    language,
+                    full,
+                    &[
+                        ("bin/main", &script),
+                        (&sibling, "helper() { echo sibling; }\n"),
+                        (&nested, "helper() { echo nested; }\n"),
+                    ],
+                );
+                for kind in ["IMPORTS", "CALLS"] {
+                    let matches: Vec<_> = edges
+                        .iter()
+                        .filter(|e| {
+                            e.kind == kind
+                                && e.from_id == inv.files[0].id
+                                && (kind == "IMPORTS"
+                                    || inv.files[1..].iter().any(|f| e.to_id == f.symbols[0].id))
+                        })
+                        .collect();
+                    if let Some(stem) = expected {
+                        let path = format!("{stem}.{ext}");
+                        let target = inv
+                            .files
+                            .iter()
+                            .find(|f| f.path == path)
+                            .expect("fixture target");
+                        let id = if kind == "IMPORTS" {
+                            &target.id
+                        } else {
+                            &target.symbols[0].id
+                        };
+                        assert!(
+                            matches!(matches.as_slice(), [edge] if edge.to_id == *id
+                                && edge.resolution == "import_resolved" && edge.confidence == 0.9),
+                            "{language} {script} {kind} {edges:#?}"
+                        );
+                    } else {
+                        assert!(matches.is_empty(), "{language} {script} {edges:#?}");
+                    }
+                }
+            }
         }
     }
 

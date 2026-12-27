@@ -161,7 +161,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     let mut sites = Sites::default();
     let mut lua_loaders = Vec::new();
     let shell = matches!(lang, Bash | Zsh);
-    let analysis = shell.then(|| bash_scopes::analyze(root, src));
+    let analysis = shell.then(|| bash_scopes::analyze(root, src, lang));
     // A static path: a literal word, or one under the script's own
     // directory, spelled as the source spells it.
     let path = |node: Node| {
@@ -577,7 +577,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 let Some(cmd) = n.field(b"name") else {
                     continue;
                 };
-                let arg = n.field(b"argument").and_then(|a| path(a).map(|s| (a, s)));
+                let arg = n.field(b"argument");
                 let Some(name) = literal(text(cmd)) else {
                     if lang == Zsh {
                         continue;
@@ -594,7 +594,14 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 };
                 match name {
                     "source" | "." => {
-                        if let Some((_, (spec, base))) = arg {
+                        if let Some(a) = arg {
+                            let (spec, base) = match path(a) {
+                                Some(path) => path,
+                                // Keep its scope so a later call cannot resolve
+                                // by name to an unrelated file.
+                                None if lang == Zsh => (text(a).to_owned(), Base::Unknown),
+                                None => continue,
+                            };
                             import(&spec, "");
                             if let Some(sourced) = sites.imports.last_mut() {
                                 sourced.base = base;
@@ -610,7 +617,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         if !matches!(name, "bash" | "sh") {
                             call(name.into(), cmd.start()..cmd.end(), false);
                         }
-                        if let Some((a, (spec, base))) = arg {
+                        if let Some((a, (spec, base))) = arg.and_then(|a| path(a).map(|p| (a, p))) {
                             call(spec, a.start()..a.end(), true);
                             if let Some(script) = sites.calls.last_mut() {
                                 script.language = bash_scopes::interpreter(name).flatten();

@@ -641,6 +641,11 @@ then from the repository root. For example, after `source ./lib.zsh` or
 `. "./lib.zsh"`, a call to a function defined in that file resolves through
 the import. Both edges have resolution `import_resolved` and confidence
 `0.9`. This also works in an extensionless script with a Zsh shebang.
+In Zsh, after `here=$(dirname "$0")`, both `source "$here/sub"/lib.zsh`
+and `. "$here/sub/lib.zsh"` use the library in `sub`. The assignment must
+reach the command. A later assignment or a value taken from `$BASH_SOURCE`
+does not establish the script directory in Zsh. If the directory or file
+is unknown, a matching function name alone cannot resolve the call.
 
 In Bash, a command that names a script file (`./b.sh`, `bash b.sh`) is a
 `CALLS` edge from the caller to that file.
