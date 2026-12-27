@@ -43,34 +43,68 @@ type cyclesResponse struct {
 	NextSteps       []nextStep            `json:"next_steps,omitempty"`
 }
 
-func runCycles(ctx context.Context, opts Options, args []string) error {
-	flags := newGraphLookupFlags(0)
-	condensed := false
+// Both import commands need full import evidence without a result limit.
+// Each command consumes its own options before the shared lookup flags.
+func (flags *graphLookupFlags) parseImportOptions(command string, args []string, extra func(int) (int, bool, error)) error {
 	for i := 0; i < len(args); i++ {
-		if args[i] == "--condensed" {
-			condensed = true
+		if next, handled, err := extra(i); err != nil {
+			return err
+		} else if handled {
+			i = next
 			continue
 		}
-		next, ok, err := flags.parseShared("cycles", args, i)
+		next, ok, err := flags.parseShared(command, args, i)
 		if err != nil {
 			return err
 		}
 		if !ok || args[i] == "--limit" {
-			return fmt.Errorf("cycles received unexpected argument %q", args[i])
+			return fmt.Errorf("%s received unexpected argument %q", command, args[i])
 		}
 		i = next
 	}
-	if err := flags.validateFormat("cycles"); err != nil {
+	return nil
+}
+
+func (flags graphLookupFlags) validateImportOptions(command string) error {
+	if err := flags.validateFormat(command); err != nil {
 		return err
 	}
 	if flags.Profile != "full" {
-		return fmt.Errorf("cycles requires --profile full for import evidence")
+		return fmt.Errorf("%s requires --profile full for import evidence", command)
 	}
-	snapshot, ctx, err := loadGraphLookupSnapshot(ctx, opts, flags)
+	return nil
+}
+
+type cyclesFlags struct {
+	graphLookupFlags
+	condensed bool
+}
+
+func parseCyclesFlags(args []string) (cyclesFlags, error) {
+	flags := cyclesFlags{graphLookupFlags: newGraphLookupFlags(0)}
+	err := flags.parseImportOptions("cycles", args, func(i int) (int, bool, error) {
+		if args[i] != "--condensed" {
+			return i, false, nil
+		}
+		flags.condensed = true
+		return i, true, nil
+	})
+	if err != nil {
+		return flags, err
+	}
+	return flags, flags.validateImportOptions("cycles")
+}
+
+func runCycles(ctx context.Context, opts Options, args []string) error {
+	flags, err := parseCyclesFlags(args)
 	if err != nil {
 		return err
 	}
-	response := buildCycles(snapshot, condensed)
+	snapshot, ctx, err := loadGraphLookupSnapshot(ctx, opts, flags.graphLookupFlags)
+	if err != nil {
+		return err
+	}
+	response := buildCycles(snapshot, flags.condensed)
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), lookupWarnings(snapshot), func() []string {
 		var paths []string
 		for _, file := range snapshot.Files {
@@ -81,7 +115,7 @@ func runCycles(ctx context.Context, opts Options, args []string) error {
 	if flags.Format == "json" {
 		args := []string{"cycles"}
 		reason := "list imports within cyclic components"
-		if !condensed {
+		if !flags.condensed {
 			args = append(args, "--condensed")
 			reason = "find single edges between components"
 		}
