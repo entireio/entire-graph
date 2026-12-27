@@ -373,6 +373,17 @@ Relation vocabulary:
   The edge is listed by `edges`, `snapshot` and the other relation streams;
   `context` spends none of its relation slots on it.
   Mutual recursion stays two ordinary edges and counts as usual.
+
+  | Language | Direct recursion |
+  |---|---|
+  | C | edge for a free function outside headers, full profile only (the fast profile scans no C calls) |
+  | Go, Python, Rust | edge for a free function |
+  | JSX, Svelte, Astro, Vue components | edge for a component rendering itself |
+  | JavaScript, TypeScript | no edge, because a function declaration can be reassigned anywhere in its scope and the scopes do not record a shadowing `const` |
+  | Methods in every language | no edge, because a bare or `this`/`self` call can reach an inherited overload or an override |
+  | C++, C#, Java, Kotlin, Swift, Scala, Dart, Ruby | no edge, because the language overloads or redefines functions and the resolver cannot see every binding of the name |
+  | F#, OCaml, Haskell, Erlang, Julia, PHP, Elixir | no edge, because their resolvers record no local bindings to tell a self-call from a shadowing one |
+  | Every other language | no edge, because the resolver cannot be certain the call binds to the caller |
 - `CONSTRUCTS` — a call expression or a [Go composite literal](language-support.md#go-composite-literals)
   constructs a known type.
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.
