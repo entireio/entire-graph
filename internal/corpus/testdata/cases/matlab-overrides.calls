@@ -1,0 +1,6 @@
+A call on a method's own object binds to the class's method only when no read class extending the class, directly or through other read classes, defines the name, and no class with a parent that was not read does
++ MATLAB:Shape.m:method:Shape.describe -> MATLAB:Shape.m:method:Shape.render
+- MATLAB:Shape.m:method:Shape.describe -> MATLAB:Shape.m:method:Shape.area
+- MATLAB:Shape.m:method:Shape.describe -> MATLAB:Shape.m:method:Shape.label
+- MATLAB:Shape.m:method:Shape.describe -> MATLAB:Shape.m:method:Shape.edges
+- MATLAB:Shape.m:method:Shape.describe -> MATLAB:Circle.m:method:Circle.area

@@ -15,8 +15,8 @@ competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
 The default Rust engine supports 192 languages and filetypes, including
-58 semantic and 134 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, COBOL, Common Lisp, GDScript, Markdown, MSBuild Project, Pascal,
+59 semantic and 133 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project, Pascal,
 Razor, Solidity, Svelte and Visual Basic .NET move to inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
 and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
@@ -54,6 +54,7 @@ for the Go engine.
 - Kotlin
 - Liquid
 - Lua
+- MATLAB
 - MSBuild Project
 - Markdown
 - OCaml
@@ -1142,6 +1143,11 @@ are defined and does not expand include files or evaluate compiler expressions.
 
 ## Objective-C methods and messages
 
+A `.m` file is read as Objective-C when strong Objective-C evidence (Xcode
+projects, interface files, Objective-C++ sources, pods) or its content
+decides its repository or folder, or by its own content; a `.h` file is
+neutral. See the shared extensions below.
+
 The default Rust engine qualifies an Objective-C method by its class and full
 selector: `Cache.refresh` for a unary method and
 `Cache.moveLayout:intoGroupType:` for one with keyword parameters. The symbol's
@@ -1171,6 +1177,80 @@ Any other receiver, such as `super`, an `id`, a nested message or a call, gets
 no edge, and so does a selector that several methods answer unless exactly one
 of them is in the caller's file. The legacy Go engine
 keeps its own naming.
+
+## MATLAB
+
+The Rust engine reads `.m` files its repository, folder or content decides
+are MATLAB (see the shared extensions below), and `.matlab` files, as MATLAB. A function file records its primary function, its local
+functions and its nested functions (`outer.inner`); a function without `end`
+closes where the next one starts. A `classdef` file records the class, its
+properties, its methods (`Class.method`, accessors as `Class.get.Name`, all
+with the class as container) and the local functions after it; a method signature without a body (abstract, or
+defined in its own file of the class folder) is a bodyless method. A script
+records one `script` symbol named after the file, and its local functions.
+
+A call binds only where MATLAB's own lookup leaves one answer, in this order:
+a nested function the caller can see, a local function of the file, a
+function file in the caller's `private/` folder, a method of the caller's own
+object (`obj.m(...)` or `m(obj, ...)` in a method that never reassigns
+`obj`, when no read class that extends the caller's class, directly or
+through other read classes, defines `m`, and no class whose parents were not
+all read does), and the one function or class file of that name in the repository
+outside package, class and private folders. Only `.m` files answer a name;
+a `.matlab` file records its own declarations. `pkg.f(...)` binds to
+`+pkg/f.m`, `pkg.C(...)` to the class in `+pkg/C.m`, and `C.m(...)` to a
+method of a class that was read. A class name binds as `CONSTRUCTS`. The
+parents of `classdef A < B & C` that were read give `EXTENDS` and
+`INHERITS`; a method looked up through a parent that was not read, other
+than the built-in `handle`, binds nothing.
+
+A name the function assigns anywhere in its workspace (nested functions
+share it), a loop or `catch` variable and an anonymous function's parameter
+are variables and bind nothing, as does a command such as `hold on`, a
+function handle `@f`, a class query `?C`, an `arguments` block's
+declarations and validators, a `Name=value` option, the name of a MATLAB builtin
+(a fixed list in the engine; a file of that name may be a shim off the path,
+so it binds nothing even as the one path file of that name), a name two path files
+define, a name that a read class defines as a method (the call can dispatch
+on its argument), and every call in script code, which runs in its caller's
+workspace. A
+function that calls `eval`, `evalin`, `evalc`, `assignin`, `feval`, `load`
+or `import` binds nothing, since any name in it may then be a variable or an
+imported function. A function that may run a script anywhere in its body, as a statement or a
+command, binds nothing either, since the script may assign any name in the
+function's workspace: a name runs a script unless a variable, a nested or
+local function, a private file or a proven call on the caller's own object
+takes it first, and any `.m` file it reaches on the path, in its package or
+in the private folder counts when it is a script, defines no function or
+class, or is not read as MATLAB at all. Names in strings and comments (`%`, `#`, `%{ ... %}`)
+are text. A file the reader is unsure of reports one `E_PARSE_ERROR` that
+names the reason, keeps the declarations read, binds no call and answers no
+method lookup. The reasons, in the words of that error:
+
+- string does not close on its line (either quoting);
+- double-quoted string ends at different places as dialects read it (a
+  backslash before the quote escapes it in one dialect);
+- string or continuation in command text ends where the reader cannot tell;
+- block comment does not close (`%{` without its `%}`);
+- closing bracket does not match an opening one (`helper(1]`, or `)` with
+  no opener);
+- opening bracket does not close;
+- continuation ends the file (`...` on the last line);
+- continuation after a statement's first name hides whether it is a command;
+- shell escape or negation cannot be told apart (`!` opening a statement);
+- character no rule reads (such as `$`, a backtick or a form feed in code);
+- MATLAB blocks do not balance (closed and unclosed functions in one file
+  included), unmatched end, a named closer that closes another kind of block
+  (`endfunction` for an `if`), a function that is not closed by end, or a
+  block open at function;
+- MATLAB blocks nest deeper than 128 levels (deeper declarations are not
+  read).
+
+A quote directly after a value is a transpose. After a blank, outside `[]`
+and `{}`, a quote that closes later on its line opens a string
+(`disp 'hi'`), and only one that does not is a transpose (`y = x ';`).
+Inside `[]` and `{}` a blank parts elements, so `[x 'a']` holds a string. The legacy Go engine keeps
+MATLAB inventory-only.
 
 ## Zig nested types and qualified calls
 
@@ -1297,10 +1377,39 @@ Literate Haskell, `.pks` and `.pkb` as PLSQL and `.bb` as BitBake. The legacy
 Go engine keeps its own routing for these names and shebangs.
 
 The Rust engine reads the source of shared extensions before choosing the
-language. Markers count only outside the other language's comments and
-strings. A `.m` file is MATLAB when it has MATLAB markers, such as a
+language.
+
+A `.m` file is MATLAB or Objective-C by its repository first, then its
+folder, then its own content. Strong evidence comes from the listing alone:
+for Objective-C `.mm`, `.xib`, `.storyboard`, Xcode projects, workspaces
+and asset catalogs (`.xcodeproj`, `.xcworkspace`, `.pbxproj`, `.xcassets`),
+`.podspec`, `Podfile` and `.pch`; for MATLAB `.mat`, `.mlx`, `.slx`,
+`.mlapp` and `.m` files in `+package` or `@class` folders. A `.h` file, a
+`private` folder, `.fig` and `.prj` are neutral. Strong evidence for one
+language decides the repository. Strong content evidence is a line-start
+form only: for Objective-C `#import` or `#include` with `<` or `"`, an
+`@interface`, `@implementation`, `@protocol`, `@end`, `@import`, `@class`,
+`@property` or `@synthesize` line, a line opening with `//` or `/*`, or a C
+function header whose body brace ends the line or stands alone on the next;
+for MATLAB a line opening with `function` and a blank, a `classdef` line, a line opening with `%`,
+or a block keyword line without braces closed by a later `end` line.
+Anything else never acts. A file with strong evidence for one
+language only keeps it, whatever its repository or folder says.
+Every other file takes its scope: strong listing evidence of the
+repository, else of its folder or nearest parent, else the majority of
+strong files in its folder, then in the repository, else Objective-C. If
+the companion cannot decide, every `.m` file is Objective-C. The
+verdict comes from the whole listing, before any selection, and with the
+tier that decided it is part of a `.m` file's cache key.
+
+By its own content, a `.m` file is MATLAB when it has MATLAB markers, such as a
 `function` or `classdef` line or a `%` comment, and no C preprocessor line,
-Objective-C directive or C comment; otherwise it is Objective-C. A `.fs` file
+Objective-C directive or C comment. Without either, its statements decide: a
+script with an assignment, a control line or `end` and no C code (a brace
+opening or closing a body, a method or typed declaration, an Objective-C
+literal or message) is MATLAB; calls alone decide nothing. Otherwise, an
+empty file or one of calls alone for example, it is
+Objective-C. A `.fs` file
 is GLSL when it has a `#version` line. Without one, any F# declaration keeps
 it F#, and only GLSL markers or Forth colon definitions, backslash comments or
 stack comments select GLSL or Forth. A `.gs` file is GLSL with a `#version`
@@ -1310,8 +1419,9 @@ is a Babashka script, read as Clojure, when its shebang names `bb` or its first
 line opens a form (including a `#_` discard or `#?` reader conditional);
 otherwise it is BitBake. A `.vhd` file holding a NUL byte in
 its first 8,000 bytes is a Virtual Hard Disk image: it is listed under skipped
-paths, not as VHDL. MATLAB, GLSL, Forth, Genie and Gosu files selected this way
-are inventoried without parse failures. The legacy Go engine keeps the
+paths, not as VHDL. MATLAB files selected this way are parsed as MATLAB (see
+[MATLAB](#matlab)); GLSL, Forth, Genie and Gosu files are inventoried without
+parse failures. The legacy Go engine keeps the
 extension's language.
 
 - ABAP
@@ -1387,7 +1497,6 @@ extension's language.
 - Literate Haskell
 - LiveScript
 - M4
-- MATLAB
 - MCFunction
 - Make
 - Mermaid

@@ -68,7 +68,7 @@ func ProbeRustEngine(ctx context.Context) (RustEngineStatus, error) {
 		return status, err
 	}
 	var stdout, stderr bytes.Buffer
-	cmd := rustCommand(ctx, path, false)
+	cmd := rustCommand(ctx, path, rustProviderMode)
 	cmd.Stdin = &request
 	cmd.Stdout = &probeBuffer{buffer: &stdout}
 	cmd.Stderr = &probeBuffer{buffer: &stderr}

@@ -1024,6 +1024,7 @@ var rustSemanticSupport = func() map[string][]string {
 		"Common Lisp":       {"CALLS", "IMPORTS"},
 		"DreamMaker":        {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
 		"GDScript":          {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "LISTENS_ON"},
+		"MATLAB":            {"CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"},
 		"Robot Framework":   {"CALLS", "IMPORTS"},
 		"Verilog":           {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
 		"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
@@ -1327,6 +1328,12 @@ type sourceContext struct {
 	ignores  ignoreMatcher
 	close    func() error
 	warnings []ProviderWarning
+	// The companion's language for each .m file (m_verdict.go); nil when
+	// the listing holds none or the companion could not decide.
+	mVerdicts map[string]mVerdict
+	// listing is the full policy-filtered listing, before OnlyFiles narrows
+	// paths.
+	listing []string
 	// repoIgnored reports what the REPOSITORY's own ignore files removed from the
 	// listing Git produced, or nil when they removed nothing.
 	repoIgnored *RepoIgnoreReport
@@ -1840,6 +1847,33 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			if loaded == nil {
 				sc.extraction.start()
 			}
+		}
+		// The language of .m files, decided once for the whole listing
+		// before any is keyed or read.
+		listing := sc.listing
+		if listing == nil {
+			listing = sc.paths
+		}
+		verdicts, verr := mFileVerdicts(ctx, engine, listing, cancellableRead)
+		if verr != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			sc.warnings = append(sc.warnings, mLanguageFallbackWarning(verr))
+			verdicts = mFallbackVerdicts(listing)
+		}
+		sc.mVerdicts = verdicts
+		if sc.extraction != nil {
+			sc.extraction.mVerdicts = verdicts
+		}
+		if sc.overlay != nil {
+			sc.overlay.mVerdicts = verdicts
+			head := sc.overlay.head.listing
+			if head == nil {
+				head = sc.overlay.head.paths
+			}
+			// Without the head's verdicts no cached .m file is reused.
+			sc.overlay.headMVerdicts, _ = mFileVerdicts(ctx, engine, head, sc.overlay.head.read)
 		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
@@ -2488,7 +2522,11 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		return sourceContext{}, err
 	}
 	paths := opened.paths
+	// The full policy-filtered listing decides .m languages, before any
+	// selection narrows what is parsed.
+	listing := opened.paths
 	if len(options.OnlyFiles) > 0 {
+		listing = slices.Clone(opened.paths)
 		allowed := make(map[string]bool, len(options.OnlyFiles))
 		for _, filePath := range options.OnlyFiles {
 			allowed[filepath.ToSlash(filepath.Clean(filePath))] = true
@@ -2528,6 +2566,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		})
 	}
 	return sourceContext{
+		listing:     listing,
 		absRepo:     absRepo,
 		key:         key,
 		commit:      commit,

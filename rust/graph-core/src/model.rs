@@ -222,6 +222,9 @@ pub struct File {
 }
 #[derive(Default, Debug)]
 pub struct Inventory {
+    /// The language of each `.m` file, decided for the repository, a
+    /// folder or the file (`inventory::m_verdict`).
+    pub(crate) m_verdicts: std::collections::BTreeMap<String, crate::inventory::m_verdict::Verdict>,
     pub workers: usize,
     pub stream_flows: bool,
     pub scope_timeout: Option<(u64, String)>,
