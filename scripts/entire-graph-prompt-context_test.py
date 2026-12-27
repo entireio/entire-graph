@@ -413,6 +413,49 @@ class T(unittest.TestCase):
                 self.assertEqual(self.run_hook(event, env), (0, ""))
         self.assertFalse(os.path.exists(self.args + ".calls"))
 
+    def test_devin_tools_share_the_claude_rules(self):
+        # Event shapes from https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks, not recorded in Devin.
+        path = Path(self.d, "a.go")
+        path.write_text("func A() {}\n")
+        def event(tool, inputs, success=True):
+            return dict(session_id="s", prompt_id="p", hook_event_name="PostToolUse", tool_name=tool, tool_input=inputs,
+                        tool_response={"success": success, "output": "", "error": None})
+        search = {"command": "rg Handler src"}
+        guard = dict(self.env, ENTIRE_GRAPH_GREP_GUARD="1")
+        for tool, inputs in (("exec", search), ("grep", {"pattern": "Handler", "path": "src"})):
+            self.assertEqual(json.loads(self.run_hook(event(tool, inputs), guard)[1]), {"hookSpecificOutput": {
+                "hookEventName": "PostToolUse", "additionalContext": pc.QUERY_HINT}})
+        self.assertEqual(self.run_hook(event("exec", {"command": "git status"}), guard), (0, ""))
+        edit = {"file_path": str(path), "old_string": "x", "new_string": "func A() {}"}
+        with patch.object(pc, "run_bounded") as run:
+            # Each switch covers only its own tools.
+            self.assertEqual(self.run_hook(event("edit", edit), guard), (0, ""))
+            impact = dict(self.env, ENTIRE_GRAPH_EDIT_CONTEXT="1")
+            self.assertEqual(self.run_hook(event("exec", search), impact), (0, ""))
+            self.assertEqual(self.run_hook(event("edit", edit, success=False), impact), (0, ""))
+            run.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 0, stdout='{"found": false}')
+            for tool in ("edit", "write"):
+                self.assertIn(pc.IMPACT_HINT, self.run_hook(event(tool, edit), impact)[1])
+
+    def test_devin_matchers_leave_claude_tools_as_they_were(self):
+        import re
+        hooks = json.loads((Path(HERE).parent / "hooks/hooks.json").read_text())["hooks"]
+        def flags(kind, tool):
+            return [flag for group in hooks[kind] if re.search(group["matcher"], tool)
+                    for flag in pc.HOOKS.values() if flag in group["hooks"][0]["command"]]
+        for tool in ("Edit", "Write", "MultiEdit"):
+            self.assertEqual(flags("PostToolUse", tool), ["ENTIRE_GRAPH_EDIT_CONTEXT"])
+            self.assertEqual(flags("PreToolUse", tool), [])
+        for tool in ("Bash", "Grep"):
+            self.assertEqual(flags("PostToolUse", tool), [])
+            self.assertEqual(flags("PreToolUse", tool), ["ENTIRE_GRAPH_GREP_GUARD"])
+        for tool in ("edit", "write"):
+            self.assertEqual(flags("PostToolUse", tool), ["ENTIRE_GRAPH_EDIT_CONTEXT"])
+        for tool in ("exec", "grep"):
+            self.assertEqual(flags("PostToolUse", tool), ["ENTIRE_GRAPH_GREP_GUARD"])
+            self.assertEqual(flags("PreToolUse", tool), [])
+
     def test_edit_requires_the_exact_working_tree_definition(self):
         path = Path(self.d, "new code.go")
         path.touch()

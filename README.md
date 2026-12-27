@@ -126,10 +126,10 @@ then you ask a code question in plain language, the agent runs graph queries,
 reads the code the graph points at, and answers with citations. A captured session
 follows.
 
-### Experimental opt-in graph hooks for Claude Code
+### Experimental opt-in graph hooks for Claude Code and Devin
 
 The plugin ships three independent hooks. All are off by default. Enable any
-combination in the environment that starts Claude Code or in trusted project
+combination in the environment that starts the agent or in trusted project
 settings. Each hook returns only additional context and never blocks a tool.
 
 ```bash
@@ -189,6 +189,13 @@ expansions or shell operators. An actual search following the closing brace
 still qualifies. Quoted command text, unsupported command substitutions,
 here-documents and filters on piped output produce no hint. The guard runs
 neither the search nor the graph.
+
+**In Devin.** The same plugin and switches apply. The edit hook covers `edit`
+and `write`, and skips an edit that failed. The search hook covers `exec` and
+`grep`, and adds its line after the search, because Devin ignores context from
+`PreToolUse`. Edits through `apply_patch` add nothing. These hooks follow
+[Devin's hook reference](https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks)
+and have not been run in Devin yet.
 
 The graph payload budget for prompt and edit hooks defaults to 2048 bytes.
 `ENTIRE_GRAPH_PROMPT_CONTEXT_BYTES` sets it up to 16384 bytes. Nonpositive

@@ -106,14 +106,16 @@ class RealRenderer(unittest.TestCase):
         for expected, event in json.loads((HERE / "testdata/graph-hook-events.json").read_text()):
             with self.subTest(event=event):
                 kind = event["hook_event_name"]
-                registration, = hooks[kind]
-                matches = re.fullmatch(registration.get("matcher", ".*"), event.get("tool_name", ""))
+                matches = [r for r in hooks[kind]
+                           if re.fullmatch(r.get("matcher", ".*"), event.get("tool_name", ""))]
                 if not matches:
                     self.assertEqual(expected, "silent")
                     continue
+                registration, = matches
                 command, = registration["hooks"]
+                flag, = [flag for flag in pc.HOOKS.values() if flag in command["command"]]
                 result = subprocess.run(["/bin/sh", "-c", command["command"]], cwd=self.repo,
-                                        input=json.dumps(event), env=dict(self.env, **{pc.HOOKS[kind]: "1"}),
+                                        input=json.dumps(event), env=dict(self.env, **{flag: "1"}),
                                         text=True, capture_output=True, check=True, timeout=command["timeout"])
                 self.assertEqual(result.stderr, "")
                 if expected == "silent":

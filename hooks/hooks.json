@@ -14,12 +14,22 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^(Edit|Write|MultiEdit)$",
+        "matcher": "^(Edit|Write|MultiEdit|edit|write)$",
         "hooks": [
           {
             "type": "command",
             "command": "eg_opt_in=\"${ENTIRE_GRAPH_EDIT_CONTEXT:-}\"; eg_spaces=' \t\r\n\u000b\f'; eg_opt_in=\"${eg_opt_in#\"${eg_opt_in%%[!$eg_spaces]*}\"}\"; eg_opt_in=\"${eg_opt_in%\"${eg_opt_in##*[!$eg_spaces]}\"}\"; case \"$eg_opt_in\" in 1|[tT][rR][uU][eE]|[oO][nN]|[yY][eE][sS]) command -v python3 >/dev/null 2>&1 && python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/entire-graph-prompt-context.py\";; esac; exit 0",
             "timeout": 4
+          }
+        ]
+      },
+      {
+        "matcher": "^(exec|grep)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "eg_opt_in=\"${ENTIRE_GRAPH_GREP_GUARD:-}\"; eg_spaces=' \t\r\n\u000b\f'; eg_opt_in=\"${eg_opt_in#\"${eg_opt_in%%[!$eg_spaces]*}\"}\"; eg_opt_in=\"${eg_opt_in%\"${eg_opt_in##*[!$eg_spaces]}\"}\"; case \"$eg_opt_in\" in 1|[tT][rR][uU][eE]|[oO][nN]|[yY][eE][sS]) command -v python3 >/dev/null 2>&1 && python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/entire-graph-prompt-context.py\";; esac; exit 0",
+            "timeout": 3
           }
         ]
       }

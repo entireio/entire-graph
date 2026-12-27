@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in Claude Code hooks for prompt matches, edit impact and source search.
+"""Opt-in Claude Code and Devin hooks for prompt matches, edit impact and source search.
 Each event emits at most additionalContext. See README.md for the independent
 switches, graph executable selection and timeout behavior.
 """
@@ -19,6 +19,8 @@ HOOKS = {
     "PostToolUse": "ENTIRE_GRAPH_EDIT_CONTEXT",
     "PreToolUse": "ENTIRE_GRAPH_GREP_GUARD",
 }
+# Devin's names for the tools these hooks know, from its hook reference.
+DEVIN_TOOLS = {"edit": "Edit", "write": "Write", "exec": "Bash", "grep": "Grep"}
 HEADING = "The local graph found these names in the request."
 QUERY_HINT = "The command entire graph query searches the local code graph."
 IMPACT_HINT = "The command entire graph impact reports a symbol's callers and other dependents."
@@ -774,10 +776,20 @@ def handle(stdin, stdout, env):
     kind = event.get("hook_event_name")
     if event.keys() <= {"prompt", "user_input", "session_id", "cwd", "role"}:
         kind = "UserPromptSubmit"
-    if not isinstance(kind, str) or kind not in HOOKS or not enabled(env, HOOKS[kind]):
+    if not isinstance(kind, str) or kind not in HOOKS:
         return 0
+    tool = text_field(event, "tool_name")
+    # Devin ignores context from PreToolUse, so its searches arrive after they ran.
+    searched = kind == "PostToolUse" and tool in ("exec", "grep")
+    if not enabled(env, HOOKS["PreToolUse" if searched else kind]):
+        return 0
+    if tool in DEVIN_TOOLS:
+        response = event.get("tool_response")
+        if not searched and isinstance(response, dict) and response.get("success") is False:
+            return 0
+        event = dict(event, tool_name=DEVIN_TOOLS[tool])
     repo = env.get("CLAUDE_PROJECT_DIR") or text_field(event, "cwd") or os.getcwd()
-    if kind == "PreToolUse":
+    if kind == "PreToolUse" or searched:
         answer = QUERY_HINT if source_search(event) else None
     else:
         try:
