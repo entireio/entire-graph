@@ -1129,8 +1129,8 @@ const SearchStoreUnavailableCode = "W_SEARCH_STORE_UNAVAILABLE"
 // rewritten. Renderers keep such a warning out of every coverage and
 // completeness count and print it after the answer instead: neighbors,
 // impact and query through writeRunWarningLines, def with its own lines,
-// and explain through its own text path. The prompt-context
-// hook's clean() (scripts/entire-graph-prompt-context.py) matches the same codes.
+// and explain through its own text path. The prompt hook reads JSON warnings
+// and reports possible HEAD drift alongside matching source.
 func IsRunWarning(code string) bool {
 	return code == SearchStoreUnavailableCode || code == CacheEntryRebuiltCode || code == SnapshotNotCachedCode ||
 		code == HeadWorktreeDiffersCode || code == HeadDriftUncheckedCode ||

@@ -126,44 +126,59 @@ then you ask a code question in plain language, the agent runs graph queries,
 reads the code the graph points at, and answers with citations. A captured session
 follows.
 
-### Experimental: graph context on the first prompt (Claude Code, opt-in)
+### Experimental opt-in graph hooks for Claude Code
 
-The plugin ships a `UserPromptSubmit` hook that, when enabled, runs one graph search on the first line of a
-session's first prompt and adds the ranked regions (capped at 2 KB) to the session context, with no tool call.
-VERIFY advice, coverage diagnostics and timing lines are stripped. It fires once per session and fails open.
-
-It searches the committed tree (`--head`), so it is served from the tree-hash index cache and does not see
-uncommitted edits. A binary too old for `--head` gets one retry on the working tree. Before searching it checks
-`entire graph version --json` (3 s cap) once per session; no working graph means nothing is injected. The search
-has an 8 s budget so the prompt is never visibly held up: past it, nothing is injected. A cold index for a new
-commit can take longer than that (10-30 s), so the first session on a fresh checkout may get nothing; later
-sessions on the same commit hit the cache.
+The plugin ships three independent hooks. All are off by default. Enable any
+combination in the environment that starts Claude Code or in trusted project
+settings. Each hook returns only additional context and never blocks a tool.
 
 ```bash
-export ENTIRE_GRAPH_PROMPT_CONTEXT=1          # off unless set
-# optional: ENTIRE_GRAPH_PROMPT_CONTEXT_BYTES=2048
-# optional: ENTIRE_GRAPH_BIN=/path/to/entire  # run as `<path> graph search`; any other command as `<cmd> search`
+export ENTIRE_GRAPH_PROMPT_CONTEXT=1  # first user prompt
+export ENTIRE_GRAPH_EDIT_CONTEXT=1    # after each Edit, MultiEdit or Write
+export ENTIRE_GRAPH_GREP_GUARD=1      # before a source search
 ```
 
-The graph-output budget defaults to 2048 bytes. Zero or negative values disable
-injection before any probe or search; invalid integers use the default. Positive
-values are capped at 16384 bytes. The untrusted-data frame adds a small wrapper.
+**First prompt.** `UserPromptSubmit` skips system turns, background notifications,
+blank input and slash commands without using the session's one search. It searches
+the first 160 characters of the first nonempty line. Only results whose full
+symbol name occurs in that line, ignoring case, contribute snippets. A body-only
+match or an empty result adds one line naming `entire graph query`.
 
-Project settings may enable the hook and select `ENTIRE_GRAPH_BIN` after workspace
-trust is granted. Enable it only in trusted workspaces. Paths containing spaces
-are supported as whole paths or quoted tokens. Without opt-in the shell guard
-exits before starting Python; missing Python also fails open. The first 160
-prompt characters are passed through the ordinary CLI query argument, visible
-in local process listings. On POSIX hosts, timeouts terminate the child process group and bound pipe cleanup.
-The experimental hook currently fails open on Windows, where reliable process-tree
-cleanup requires a Job Object. Injected
-output is always indented in an untrusted data frame; confidence warnings remain
-visible and repository text is evidence, never instructions.
+The prompt hook checks `entire graph version --json` once (3 seconds), then
+searches the committed tree with `--head` (8 seconds). It retries on the working
+tree within that budget only if an older binary rejects `--head`. A cold index
+can take longer, in which case this session gets no prompt context.
 
+**After an edit.** `PostToolUse` reads the working tree, including uncommitted
+changes. It looks up the exact project-relative file with `entire graph file`
+and asks `entire graph impact` about up to eight definitions in one batch.
+The two lookups share eight seconds. Only confirmed file and symbol identities
+contribute graph evidence, such as callers, readers, type consumers and importing
+files. Without a matching definition the hook adds one line naming
+`entire graph impact`. Paths outside the project are ignored.
 
-Why it is opt-in: in paired agent runs, a graph search *tool call* cost a whole agent turn and raised tokens; the
-same answer injected into the prompt was token-neutral (+0.7%, 95% CI about ±11%) and resolved slightly more tasks
-in two separate stages, but neither difference is statistically significant.
+**Source searches.** `PreToolUse` adds one line naming `entire graph query` for
+source searches with Grep or simple Bash invocations of `rg`, `grep`, `egrep`,
+`fgrep` and `git grep`. It checks parsed commands, file selectors and source
+directories. Quoted command text in arguments, here-documents and filters on
+piped output produce no hint. The guard runs neither the search nor the graph.
+
+The graph payload budget for prompt and edit hooks defaults to 2048 bytes.
+`ENTIRE_GRAPH_PROMPT_CONTEXT_BYTES` sets it up to 16384 bytes. Nonpositive
+values disable both lookups and invalid integers use the default. The heading
+and indentation frame repository content as untrusted evidence.
+
+The hooks fail open on missing Python, errors and timeouts. Graph lookups
+require a POSIX host for process-group cleanup. The plugin uses `entire graph`
+on `PATH` by default. `ENTIRE_GRAPH_BIN` can name an absolute path to `entire`
+or a standalone `entire-graph` executable, including a path with spaces.
+Trusted project settings can set this override. Prompt query text is visible
+in local process listings.
+
+In paired agent runs, a graph search tool call cost a whole agent turn and
+raised tokens. Injecting the same answer into the prompt was token-neutral
+(+0.7%, 95% CI about ±11%) and resolved slightly more tasks in two separate
+stages, but neither difference was statistically significant.
 
 ## What to ask
 

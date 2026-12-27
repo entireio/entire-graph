@@ -1,5 +1,5 @@
 {
-  "description": "Experimental, opt-in (ENTIRE_GRAPH_PROMPT_CONTEXT=1): put the code graph's answer for the first prompt of a session into context, without a tool call.",
+  "description": "Independent opt-in graph context for the first user prompt, edited files and source searches.",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -8,6 +8,30 @@
             "type": "command",
             "command": "eg_prompt_opt_in=\"${ENTIRE_GRAPH_PROMPT_CONTEXT:-}\"; eg_prompt_spaces=' \t\r\n\u000b\f'; eg_prompt_opt_in=\"${eg_prompt_opt_in#\"${eg_prompt_opt_in%%[!$eg_prompt_spaces]*}\"}\"; eg_prompt_opt_in=\"${eg_prompt_opt_in%\"${eg_prompt_opt_in##*[!$eg_prompt_spaces]}\"}\"; case \"$eg_prompt_opt_in\" in 1|[tT][rR][uU][eE]|[oO][nN]|[yY][eE][sS]) command -v python3 >/dev/null 2>&1 && python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/entire-graph-prompt-context.py\";; esac; exit 0",
             "timeout": 16
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(Edit|Write|MultiEdit)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "eg_opt_in=\"${ENTIRE_GRAPH_EDIT_CONTEXT:-}\"; eg_spaces=' \t\r\n\u000b\f'; eg_opt_in=\"${eg_opt_in#\"${eg_opt_in%%[!$eg_spaces]*}\"}\"; eg_opt_in=\"${eg_opt_in%\"${eg_opt_in##*[!$eg_spaces]}\"}\"; case \"$eg_opt_in\" in 1|[tT][rR][uU][eE]|[oO][nN]|[yY][eE][sS]) command -v python3 >/dev/null 2>&1 && python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/entire-graph-prompt-context.py\";; esac; exit 0",
+            "timeout": 12
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Grep)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "eg_opt_in=\"${ENTIRE_GRAPH_GREP_GUARD:-}\"; eg_spaces=' \t\r\n\u000b\f'; eg_opt_in=\"${eg_opt_in#\"${eg_opt_in%%[!$eg_spaces]*}\"}\"; eg_opt_in=\"${eg_opt_in%\"${eg_opt_in##*[!$eg_spaces]}\"}\"; case \"$eg_opt_in\" in 1|[tT][rR][uU][eE]|[oO][nN]|[yY][eE][sS]) command -v python3 >/dev/null 2>&1 && python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/entire-graph-prompt-context.py\";; esac; exit 0",
+            "timeout": 3
           }
         ]
       }
