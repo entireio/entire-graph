@@ -1205,6 +1205,85 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_sparse_branch_writes_retain_the_skipped_receiver() {
+        for (branches, expected) in [
+            (
+                "if a then x = N elseif b then x = N else x = N end",
+                Some("M.ping"),
+            ),
+            ("if a then y = N elseif b then x = N else x = N end", None),
+            ("if a then x = N elseif b then y = N else x = N end", None),
+            ("if a then x = N elseif b then x = N else y = N end", None),
+            (
+                "if a then x = N; x = N elseif b then y = N else x = N end",
+                None,
+            ),
+            (
+                "if a then x = N elseif b then local x = N else x = N end",
+                None,
+            ),
+            ("if a then x = N elseif b then x = N end", None),
+            (
+                "if a then x = M; x = N elseif b then x = N else x = N end",
+                Some("M.ping"),
+            ),
+        ] {
+            let source = format!(
+                "local M = {{}}; function M.ping() end; local N = {{}}; local x = M; local y; \
+                 {branches}; x.ping = nil; return M"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+    }
+
+    #[test]
+    fn lua_parallel_member_targets_capture_original_parents() {
+        for (body, expected) in [
+            ("M.sub, M.sub.ping = {}, send", None),
+            ("M['sub'], M['sub']['ping'] = {}, send", None),
+            ("M.sub.ping, M.sub = send, {}", None),
+            ("local a = M; a.sub, M.sub.ping = {}, send", None),
+            ("local a = M.sub; M.sub, a.ping = {}, send", None),
+            ("M.sub = {}; M.sub.ping = send", Some("send")),
+            ("M.other, M.sub.ping = {}, send", Some("send")),
+            ("M.sub, M.sub.ping = {ping = keep}, send", Some("keep")),
+            ("M.sub, M.sub[key] = {ping = keep}, nil", Some("keep")),
+            ("M.sub, M[key].ping = {ping = keep}, nil", Some("keep")),
+            ("M.sub, M.sub.ping = {ping = keep}, nil", Some("keep")),
+            ("M.sub, M.sub.ping = {ping = keep}, unknown", Some("keep")),
+            ("M[key], M.sub.ping = {}, send", None),
+        ] {
+            let source = format!(
+                "local function send() end; local function keep() end; \
+                 local M = {{ sub = {{}}, other = {{}} }}; {body}; return M"
+            );
+            assert_lua_require("sub.ping", &[(&source, expected)]);
+        }
+        for (body, expected) in [
+            ("M.sub, M.sub.ping = {}, send", Some("send")),
+            ("M.sub, M.sub[key] = {}, nil", None),
+            ("M.sub, M[key].ping = {}, nil", None),
+            ("M.sub, M.sub.other = {}, nil", Some("keep")),
+            ("M.sub, M.sub.ping = {}, nil", None),
+        ] {
+            let source = format!(
+                "local function send() end; local function keep() end; \
+                 local M = {{ sub = {{}} }}; M.sub.ping = keep; local saved = M.sub; \
+                 {body}; return saved"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "sub.inner.ping",
+            &[(
+                "local function send() end; local M = { sub = { inner = {} } }; \
+             M.sub.inner, M['sub'].inner.ping = {}, send; return M",
+                None,
+            )],
+        );
+    }
+
+    #[test]
     fn lua_nested_alias_writes_follow_the_selected_table() {
         for (body, expected) in [
             ("local a = M.sub; a.ping = nil", None),

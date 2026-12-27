@@ -1,7 +1,7 @@
 //! Promote a file-local table only when a direct function member or
 //! file return identifies the binding. Luau uses the same projected tree.
 use super::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 // The grammar flattens `return t.x` and `return t[k]` into siblings.
@@ -67,16 +67,63 @@ fn bracket_key<'a>(expr: &[Node], src: &'a [u8]) -> BracketKey<'a> {
 pub(in crate::syntax) type Owners = HashMap<usize, usize>;
 pub(in crate::syntax) type Exports = BTreeMap<String, usize>;
 
+// Bound a single join even when it occurs outside a loop. An oversized
+// set stays ambiguous through copies and cannot be used as a call target.
+const MAX_RECEIVERS: usize = 64;
+
 #[derive(Clone, PartialEq, Eq)]
 enum Value {
     Table(usize),
     // Possible receivers invalidate exports but never establish a target.
     Possible(Rc<[usize]>),
+    TooMany,
     Function(usize),
     Unknown,
 }
 
 impl Value {
+    // Accumulate only table identities at a control-flow join. Reuse a
+    // shared set when no identities change, including a copy into a fresh
+    // binding. Even one possible receiver is not a definite assignment.
+    fn include(&mut self, value: Option<&Self>) -> bool {
+        let Some(value) = value else { return false };
+        if matches!(self, Self::TooMany) {
+            return false;
+        }
+        if matches!(value, Self::TooMany) {
+            *self = Self::TooMany;
+            return true;
+        }
+        let old = self.tables();
+        let incoming = value.tables();
+        if incoming.is_empty() || std::ptr::eq(old, incoming) {
+            return false;
+        }
+        if old.is_empty()
+            || (old.len() < incoming.len()
+                && old.iter().all(|id| incoming.binary_search(id).is_ok()))
+        {
+            *self = match value {
+                Self::Possible(_) => value.clone(),
+                _ => Self::Possible(Rc::from(incoming)),
+            };
+            return true;
+        }
+        if incoming.iter().all(|id| old.binary_search(id).is_ok()) {
+            return false;
+        }
+        let mut union = old.to_vec();
+        union.extend_from_slice(incoming);
+        union.sort_unstable();
+        union.dedup();
+        *self = if union.len() > MAX_RECEIVERS {
+            Self::TooMany
+        } else {
+            Self::Possible(union.into())
+        };
+        true
+    }
+
     fn tables(&self) -> &[usize] {
         match self {
             Self::Table(table) => std::slice::from_ref(table),
@@ -105,7 +152,10 @@ struct Bindings<'a, 'd> {
     scopes: Vec<Scope<'a>>,
     // Each loop accumulates entry receivers from a finite set of known
     // tables. Keep inner loops' inputs across visits to their outer loop.
-    loop_inputs: HashMap<usize, HashMap<&'a [u8], BTreeSet<usize>>>,
+    loop_inputs: HashMap<usize, HashMap<&'a [u8], Value>>,
+    // Built only on the first write through an oversized set. Each field
+    // is indexed once per definition, never copied into individual aliases.
+    by_member: Option<HashMap<Vec<u8>, Vec<usize>>>,
     owners: Owners,
     returned: Option<Value>,
     terminal: bool,
@@ -113,13 +163,23 @@ struct Bindings<'a, 'd> {
 
 struct Write {
     old: Option<Value>,
-    possible: BTreeSet<usize>,
+    possible: Value,
+    assigned_branches: usize,
+}
+
+struct MemberTarget<'a> {
+    parent: Value,
+    key: Option<&'a [u8]>,
+    // Only a direct write can declare a member of the lexical owner.
+    direct_name: Option<&'a [u8]>,
 }
 
 #[derive(Default)]
 struct Scope<'a> {
     shadows: HashMap<&'a [u8], Option<Value>>,
     writes: HashMap<&'a [u8], Write>,
+    changed: HashSet<&'a [u8]>,
+    completed_branches: usize,
     may_skip_write: bool,
     loop_node: Option<Node>,
     revisit: bool,
@@ -137,12 +197,11 @@ impl<'a> Bindings<'a, '_> {
             if local {
                 scope.shadows.entry(name).or_insert(old);
             } else if !scope.shadows.contains_key(name) {
-                scope.writes.entry(name).or_insert_with(|| {
-                    let mut possible = BTreeSet::new();
-                    if scope.may_skip_write {
-                        possible.extend(old.iter().flat_map(Value::tables));
-                    }
-                    Write { old, possible }
+                scope.changed.insert(name);
+                scope.writes.entry(name).or_insert(Write {
+                    old,
+                    possible: Value::Unknown,
+                    assigned_branches: 0,
                 });
             }
         }
@@ -162,18 +221,19 @@ impl<'a> Bindings<'a, '_> {
         if let Some(mut scope) = self.scopes.pop() {
             scope.exhaustive &= scope.terminal;
             scope.terminal = false;
-            for (name, old) in scope.shadows.drain() {
+            for (name, old) in std::mem::take(&mut scope.shadows) {
                 self.restore(name, old);
             }
-            for (&name, write) in &mut scope.writes {
-                write
-                    .possible
-                    .extend(self.names.get(name).into_iter().flat_map(Value::tables));
-                self.restore(name, write.old.clone());
+            // A long chain of alternatives need only visit names written
+            // in this branch. Account for omissions once at the final join.
+            for name in std::mem::take(&mut scope.changed) {
+                if let Some(write) = scope.writes.get_mut(name) {
+                    write.assigned_branches += 1;
+                    write.possible.include(self.names.get(name));
+                    self.restore(name, write.old.clone());
+                }
             }
-            // A name first assigned in a later branch kept its original
-            // value in the preceding branches.
-            scope.may_skip_write = true;
+            scope.completed_branches += 1;
             self.scopes.push(scope);
         }
     }
@@ -198,10 +258,16 @@ impl<'a> Bindings<'a, '_> {
                 scope.revisit = true;
                 for (&name, tables) in inputs {
                     let mut possible = tables.clone();
-                    possible.extend(self.names.get(name).into_iter().flat_map(Value::tables));
-                    let entry = Value::Possible(possible.iter().copied().collect());
-                    let old = self.names.insert(name, entry);
-                    scope.writes.insert(name, Write { old, possible });
+                    possible.include(self.names.get(name));
+                    let old = self.names.insert(name, possible.clone());
+                    scope.writes.insert(
+                        name,
+                        Write {
+                            old,
+                            possible,
+                            assigned_branches: 0,
+                        },
+                    );
                 }
             }
         }
@@ -220,25 +286,22 @@ impl<'a> Bindings<'a, '_> {
         for (name, mut write) in scope.writes {
             let current = self.names.remove(name).unwrap_or(Value::Unknown);
             let value = if scope.conditional {
-                let before = write.possible.len();
-                write.possible.extend(current.tables());
+                // The final branch contributes current, which is already
+                // the original value if that branch did not write the name.
+                if scope.may_skip_write || write.assigned_branches < scope.completed_branches {
+                    write.possible.include(write.old.as_ref());
+                }
+                let grew = write.possible.include(Some(&current));
                 // A write near the start can see an assignment at the end
                 // of a previous iteration. Revisit only for new identities.
-                if let Some(node) = scope
-                    .loop_node
-                    .filter(|_| !scope.terminal && write.possible.len() > before)
-                {
+                if let Some(node) = scope.loop_node.filter(|_| !scope.terminal && grew) {
                     self.loop_inputs
                         .entry(node.start())
                         .or_default()
                         .insert(name, write.possible.clone());
                     repeat = Some(node);
                 }
-                if write.possible.is_empty() {
-                    Value::Unknown
-                } else {
-                    Value::Possible(write.possible.into_iter().collect())
-                }
+                write.possible
             } else {
                 // A do block executes unconditionally.
                 current
@@ -299,15 +362,25 @@ impl<'a> Bindings<'a, '_> {
     // create child tables. Aliases refer to them without copying their fields.
     fn child_table(&mut self, parent: usize, key: &[u8]) -> usize {
         let child = self.table(None);
-        self.tables[child].parent = Some(parent);
-        self.tables[parent]
-            .members
-            .insert(key.to_vec(), Value::Table(child));
+        self.insert_member(parent, key, Value::Table(child));
         child
+    }
+
+    fn insert_member(&mut self, parent: usize, key: &[u8], value: Value) {
+        if let Value::Table(child) = value {
+            self.tables[child].parent = Some(parent);
+        }
+        if let Some(index) = &mut self.by_member {
+            index.entry(key.to_vec()).or_default().push(parent);
+        }
+        self.tables[parent].members.insert(key.to_vec(), value);
     }
 
     fn select(&self, mut value: Value, keys: &[Option<&[u8]>]) -> Value {
         for key in keys {
+            if matches!(value, Value::TooMany) {
+                return Value::TooMany;
+            }
             if let (Value::Table(table), Some(key)) = (&value, key) {
                 value = self.tables[*table]
                     .members
@@ -318,21 +391,26 @@ impl<'a> Bindings<'a, '_> {
             }
             // A computed key or a conditional receiver can invalidate any
             // matching child, but cannot establish a definite export.
-            let mut children = Vec::new();
+            let mut children = BTreeSet::new();
             for &table in value.tables() {
                 let members = &self.tables[table].members;
                 if let Some(key) = key {
-                    if let Some(child) = members.get(*key) {
-                        children.extend_from_slice(child.tables());
+                    if let Some(Value::Table(child)) = members.get(*key) {
+                        children.insert(*child);
                     }
                 } else {
-                    children.extend(members.values().flat_map(Value::tables));
+                    for child in members.values().flat_map(Value::tables) {
+                        children.insert(*child);
+                        if children.len() > MAX_RECEIVERS {
+                            return Value::TooMany;
+                        }
+                    }
                 }
             }
             if children.is_empty() {
                 return Value::Unknown;
             }
-            value = Value::Possible(children.into());
+            value = Value::Possible(children.into_iter().collect());
         }
         value
     }
@@ -375,10 +453,7 @@ impl<'a> Bindings<'a, '_> {
         }
         self.invalidate(table, Some(leaf));
         if known {
-            if let Value::Table(child) = value {
-                self.tables[child].parent = Some(table);
-            }
-            self.tables[table].members.insert(leaf.to_vec(), value);
+            self.insert_member(table, leaf, value);
         }
     }
 
@@ -536,43 +611,83 @@ impl<'a> Bindings<'a, '_> {
         Some(self.select(value, &keys))
     }
 
+    fn member_target<'s>(
+        &self,
+        receiver: Value,
+        name: &'s [u8],
+        parts: &[Node],
+        src: &'s [u8],
+    ) -> Option<MemberTarget<'s>> {
+        let keys = selectors(parts, src, None)?;
+        let (key, prefix) = keys.split_last()?;
+        Some(MemberTarget {
+            parent: self.select(receiver, prefix),
+            key: *key,
+            direct_name: prefix.is_empty().then_some(name),
+        })
+    }
+
+    // The receiver is uncertain, but a literal key still rules out other
+    // fields. Drain matching entries so repeated writes cannot rescan all
+    // tables. A later definite assignment records a fresh entry.
+    fn invalidate_any_receiver(&mut self, key: Option<&[u8]>) {
+        let index = self.by_member.get_or_insert_with(|| {
+            let mut index = HashMap::<_, Vec<usize>>::new();
+            for (id, table) in self.tables.iter().enumerate() {
+                for field in table.members.keys() {
+                    index.entry(field.clone()).or_default().push(id);
+                }
+            }
+            index
+        });
+        if let Some(key) = key {
+            for table in index.remove(key).unwrap_or_default() {
+                self.invalidate(table, Some(key));
+            }
+        } else {
+            for (key, tables) in std::mem::take(index) {
+                for table in tables {
+                    self.invalidate(table, Some(&key));
+                }
+            }
+        }
+    }
+
+    fn invalidate_target(&mut self, target: MemberTarget) {
+        if matches!(target.parent, Value::TooMany) {
+            return self.invalidate_any_receiver(target.key);
+        }
+        for &table in target.parent.tables() {
+            self.invalidate(table, target.key);
+        }
+    }
+
     fn assign_member(
         &mut self,
-        table: usize,
-        name: &[u8],
-        parts: &[Node],
+        target: MemberTarget,
         value: Option<Node>,
         src: &[u8],
-    ) {
-        let Some(keys) = selectors(parts, src, None) else {
-            return;
+    ) -> Option<(Node, usize)> {
+        let (Value::Table(table), Some(key)) = (&target.parent, target.key) else {
+            self.invalidate_target(target);
+            return None;
         };
-        let Some((last, prefix)) = keys.split_last() else {
-            return;
-        };
-        if keys.iter().any(Option::is_none) {
-            // A computed selector matches one component, not the whole path.
-            let parents = self.select(Value::Table(table), prefix);
-            for &parent in parents.tables() {
-                self.invalidate(parent, *last);
-            }
-            return;
-        }
-        let path = keys.into_iter().flatten().collect::<Vec<_>>().join(&b'.');
+        let table = *table;
         if let Some(literal) = value.filter(|n| n.ty() == b"tableconstructor") {
             if self.conditional() {
-                return self.member(table, &path, Value::Unknown);
+                self.member(table, key, Value::Unknown);
+            } else {
+                let child = self.table(None);
+                self.member(table, key, Value::Table(child));
+                return Some((literal, child));
             }
-            let child = self.table(None);
-            self.member(table, &path, Value::Table(child));
-            self.fields(literal, src, child, None);
-        } else if !path.contains(&b'.') {
-            self.field(table, Some(name), &path, value, src);
+        } else if let Some(name) = target.direct_name {
+            self.field(table, Some(name), key, value, src);
         } else {
-            // A nested assignment cannot establish direct ownership.
             let end = value.and_then(|v| self.reference(v, src));
-            self.member(table, &path, end.map_or(Value::Unknown, Value::Function));
+            self.member(table, key, end.map_or(Value::Unknown, Value::Function));
         }
+        None
     }
 
     // A block comment next to '[' can consume that token. The grammar
@@ -615,8 +730,8 @@ impl<'a> Bindings<'a, '_> {
         if let Some(receiver) = self.names.get(name).cloned() {
             path.reverse();
             path.extend_from_slice(suffix);
-            for &table in receiver.tables() {
-                self.assign_member(table, name, &path, None, src);
+            if let Some(target) = self.member_target(receiver, name, &path, src) {
+                self.invalidate_target(target);
             }
         }
     }
@@ -631,6 +746,7 @@ impl<'a> Bindings<'a, '_> {
         // Both receivers and right-hand sides see the old bindings.
         let mut writes = Vec::new();
         let mut member_writes = Vec::new();
+        let mut literals = Vec::new();
         for target in targets.iter().filter(|c| c.ty() == b"variable_declarator") {
             let rhs = values
                 .next()
@@ -656,7 +772,7 @@ impl<'a> Bindings<'a, '_> {
                             out.emit(node, Kind::Module, None, name, SCOPE_ONLY | LOCAL)
                         });
                         let table = self.table(row);
-                        self.fields(expr, src, table, Some(name));
+                        literals.push((expr, table, Some(name)));
                         Value::Table(table)
                     }
                     Some(expr) if expr.ty() == b"function_call" => Value::Table(self.table(None)),
@@ -667,15 +783,23 @@ impl<'a> Bindings<'a, '_> {
                 writes.push((name, binding));
             } else {
                 let receiver = self.receiver(name);
-                let value = value.filter(|_| matches!(receiver, Value::Table(_)));
-                member_writes.push((receiver, name, path, value));
+                if let Some(target) = self.member_target(receiver, name, &path[1..], src) {
+                    member_writes.push((target, value));
+                }
             }
         }
-        // In M.sub, a = {}, M.sub the alias retains the original child.
-        for (receiver, name, path, value) in member_writes {
-            for &table in receiver.tables() {
-                self.assign_member(table, name, &path[1..], value, src);
+        // In M.sub, M.sub.ping = {}, send the second write belongs to
+        // the original child, even after the first one detaches it.
+        for (target, value) in member_writes {
+            if let Some((literal, child)) = self.assign_member(target, value, src) {
+                literals.push((literal, child, None));
             }
+        }
+        // No left-hand side can refer to a fresh right-hand table, even
+        // through an oversized receiver set. Populate those tables after
+        // invalidating old members, while names still have their old values.
+        for (expr, table, name) in literals {
+            self.fields(expr, src, table, name);
         }
         for (name, binding) in writes {
             self.bind(name, binding, local);
@@ -705,6 +829,9 @@ impl<'a> Bindings<'a, '_> {
             return;
         };
         let receiver = self.receiver(id);
+        if matches!(receiver, Value::TooMany) {
+            return self.invalidate_any_receiver(key.rsplit(|&c| c == b'.').next());
+        }
         let definite = matches!(receiver, Value::Table(_));
         for &table in receiver.tables() {
             if definite && path.len() == 2 {
@@ -965,4 +1092,37 @@ pub(in crate::syntax) fn modules(
         out.rows.sort_by_key(|r| r.node.start());
     }
     (bindings.owners, exports)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lua_alias_joins_share_unchanged_sets_and_bound_growth() {
+        let mut source = Value::Unknown;
+        for id in 0..MAX_RECEIVERS {
+            assert!(source.include(Some(&Value::Table(id))));
+        }
+        let mut copy = Value::Unknown;
+        assert!(copy.include(Some(&source)));
+        assert!(!copy.include(Some(&source)));
+        assert!(!copy.include(Some(&Value::Table(0))));
+        let (Value::Possible(a), Value::Possible(b)) = (&source, &copy) else {
+            panic!("expected bounded possible receivers");
+        };
+        assert!(Rc::ptr_eq(a, b));
+        assert_eq!(a.len(), MAX_RECEIVERS);
+        let mut subset = Value::Unknown;
+        assert!(subset.include(Some(&Value::Table(0))));
+        assert!(subset.include(Some(&source)));
+        assert!(std::ptr::eq(subset.tables(), source.tables()));
+        assert!(copy.include(Some(&Value::Table(MAX_RECEIVERS))));
+        assert!(matches!(copy, Value::TooMany));
+        assert!(!copy.include(Some(&source)));
+        assert_eq!(source.tables().len(), MAX_RECEIVERS);
+        let mut forwarded = Value::Unknown;
+        assert!(forwarded.include(Some(&copy)));
+        assert!(matches!(forwarded, Value::TooMany));
+    }
 }

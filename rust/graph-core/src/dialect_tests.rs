@@ -608,6 +608,80 @@ fn lua_alias_exports_survive_cache_rebuild() {
 }
 
 #[test]
+fn lua_conditional_alias_limit_preserves_cache_and_ownership() {
+    for path in ["lib.lua", "lib.luau"] {
+        for (width, write, expected) in [
+            (64, "b.ping = nil", &["keep"][..]),
+            (64, "b.other = nil", &["keep", "ping"][..]),
+            (
+                65,
+                "M, b.ping = { ping = send }, nil; function M.keep() end",
+                &["keep", "ping"][..],
+            ),
+            (
+                65,
+                "M.sub, b.ping = { ping = send }, nil",
+                &["keep", "sub.ping"][..],
+            ),
+            (65, "b.ping = nil", &["keep"][..]),
+            (65, "function b:ping() end", &["keep"][..]),
+            (65, "b['ping'] = nil", &["keep"][..]),
+            (65, "b.other = nil", &["keep", "ping"][..]),
+            (65, "b[key] = nil", &[][..]),
+            (65, "b.ping = nil; M.ping = send", &["keep", "ping"][..]),
+            (
+                65,
+                "b.ping = nil; M.ping = send; d.ping = nil",
+                &["keep"][..],
+            ),
+            (
+                65,
+                "local x; while c do x.ping = nil; x = d end",
+                &["keep"][..],
+            ),
+            (65, "b = {}; b.ping = nil", &["keep", "ping"][..]),
+            (
+                65,
+                "do local b = {}; b.ping = nil end",
+                &["keep", "ping"][..],
+            ),
+        ] {
+            let mut source = "local function send() end; local M = {}; function M.ping() end; \
+                              function M.keep() end; local a; "
+                .to_owned();
+            for i in 1..width {
+                source.push_str(&format!("local t{i} = {{}}; "));
+            }
+            for i in 1..width {
+                let keyword = if i == 1 { "if" } else { "elseif" };
+                source.push_str(&format!("{keyword} c{i} then a = t{i} "));
+            }
+            source.push_str("else a = M end; local b, d; if flag then b = a; d = a end; ");
+            source.push_str(write);
+            source.push_str("; return M");
+            let mut inv = inventory(&[("Lua", path, &source)]);
+            assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+            let file = &mut inv.files[0];
+            let rebuilt = syntax::module_sites::rebuild(file);
+            let Some(cold) = file.module_sites.as_ref().map(|sites| &sites.lua_exports) else {
+                panic!("no module sites for {path}");
+            };
+            assert_eq!(Some(cold), rebuilt.as_ref().map(|sites| &sites.lua_exports));
+            assert_eq!(
+                cold.keys().map(String::as_str).collect::<Vec<_>>(),
+                expected,
+                "{path} {width} receivers, {write}"
+            );
+            let module = file.symbols.iter().find(|s| s.qualified_name == "M");
+            let keep = file.symbols.iter().find(|s| s.qualified_name == "M.keep");
+            assert!(module
+                .zip(keep)
+                .is_some_and(|(m, f)| f.container_id == m.id));
+        }
+    }
+}
+
+#[test]
 fn lua_nested_exports_and_loop_limits_survive_cache_rebuild() {
     for path in ["lib.lua", "lib.luau"] {
         // Each independent loop adds one receiver and needs one revisit.
