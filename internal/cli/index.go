@@ -61,7 +61,7 @@ func runIndex(ctx context.Context, opts Options, args []string) error {
 // Health uses exactly the index transaction, including cache matching,
 // persistence checks and force-refresh invalidation of derived query entries.
 func runIndexCommand(ctx context.Context, opts Options, args []string, health bool) error {
-	flags, rest, err := parseIndexFlags(args)
+	flags, rest, err := parseIndexCommandArgs(args)
 	if err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	}
 	if flags.Report != "" {
 		if err := writeReportFile(ctx, repo, flags.Report, renderGraphReport(header, counts), flags.ForceReport); err != nil {
-			return fmt.Errorf("write graph report %q: %w", flags.Report, err)
+			return fmt.Errorf(`write graph report "%s": %w`, termsafe.Line(flags.Report), err)
 		}
 	}
 	if outputText {
@@ -368,6 +368,19 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 	return nil
 }
 
+// Execution and preflight enforce the report dependency together.
+// At the flag level --force-report is a boolean switch that takes no value.
+func parseIndexCommandArgs(args []string) (indexFlags, []string, error) {
+	flags, rest, err := parseIndexFlags(args)
+	if err != nil {
+		return flags, nil, err
+	}
+	if flags.ForceReport && flags.Report == "" {
+		return flags, nil, errors.New("--force-report requires --report")
+	}
+	return flags, rest, nil
+}
+
 func parseIndexFlags(args []string) (indexFlags, []string, error) {
 	flags := indexFlags{Profile: "full"}
 	var rest []string
@@ -434,9 +447,6 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 		default:
 			rest = append(rest, args[index])
 		}
-	}
-	if flags.ForceReport && flags.Report == "" {
-		return flags, nil, errors.New("--force-report requires --report")
 	}
 	return flags, rest, nil
 }

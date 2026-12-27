@@ -145,6 +145,34 @@ func TestIndexReportProtectsOtherFiles(t *testing.T) {
 	}
 }
 
+func TestIndexReportRefusalDisplaysPath(t *testing.T) {
+	repo, dir := outputPathRepo(t), t.TempDir()
+	// Windows supplies backslashes in the directory. Exercise the same
+	// diagnostic on Unix with a literal backslash in the filename.
+	name := "notes.md"
+	if runtime.GOOS != "windows" {
+		name = `reports\notes.md`
+	}
+	write(t, dir, name, "private notes")
+	path := filepath.Join(dir, name)
+	err := runIndexReport(t, repo, path)
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "--force-report") {
+		t.Fatalf("expected a refusal containing the original path %s, got %v", path, err)
+	}
+	assertVictimIntact(t, path, "private notes")
+
+	if runtime.GOOS != "windows" {
+		name = "notes\nsecond.md"
+		write(t, dir, name, "private notes")
+		path = filepath.Join(dir, name)
+		err = runIndexReport(t, repo, path)
+		if err == nil || strings.ContainsAny(err.Error(), "\r\n") || !strings.Contains(err.Error(), "second.md") {
+			t.Fatalf("expected the full filename on one line, got %v", err)
+		}
+		assertVictimIntact(t, path, "private notes")
+	}
+}
+
 func TestIndexReportRejectsNumericAnnotations(t *testing.T) {
 	repo := outputPathRepo(t)
 	path := filepath.Join(t.TempDir(), "report.md")
@@ -176,6 +204,33 @@ func TestIndexReportRejectsNumericAnnotations(t *testing.T) {
 	edited := strings.Replace(string(generated), "auth.go", "mine.go", 1)
 	if edited == string(generated) || requireGraphReport(strings.NewReader(edited)) == nil {
 		t.Fatal("expected an edited file row to block refresh")
+	}
+}
+
+func TestIndexForceReportFlagValidation(t *testing.T) {
+	// The switch cannot consume a following positional as the report path.
+	flags, rest, err := parseIndexFlags([]string{"--force-report", "notes.md"})
+	if err != nil || !flags.ForceReport || flags.Report != "" || len(rest) != 1 || rest[0] != "notes.md" {
+		t.Fatalf("parse --force-report: flags=%+v rest=%q err=%v", flags, rest, err)
+	}
+
+	const missing = "--force-report requires --report"
+	if err := checkPreflight("test", "index --force-report"); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("preflight without a report: %v", err)
+	}
+	if err := checkPreflight("test", "index --report notes.md --force-report"); err != nil {
+		t.Fatalf("preflight with a report: %v", err)
+	}
+
+	cache := filepath.Join(t.TempDir(), "cache")
+	var stdout bytes.Buffer
+	err = Run(t.Context(), Options{Version: "test", Stdout: &stdout},
+		[]string{"index", "--repo", outputPathRepo(t), "--cache-dir", cache, "--force-report"})
+	if err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("index without a report: %v", err)
+	}
+	if _, err := os.Stat(cache); !os.IsNotExist(err) || stdout.Len() != 0 {
+		t.Fatalf("invalid index command had side effects: cache stat=%v stdout=%q", err, stdout.String())
 	}
 }
 
