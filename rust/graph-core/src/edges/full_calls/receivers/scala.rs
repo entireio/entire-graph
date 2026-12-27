@@ -2,7 +2,9 @@
 mod parents;
 use super::*;
 use crate::syntax::call_sites::{
-    scala::{Argument, Declaration, Form, Imports, Method, ThisCall, TypeName},
+    scala::{
+        Argument, BoundKind, Declaration, Form, Imports, Method, ThisCall, TypeBound, TypeName,
+    },
     Exclusions,
 };
 pub(in crate::edges::full_calls) use parents::Parents;
@@ -54,6 +56,9 @@ impl Owner<'_> {
 enum TypeKind<'a> {
     Builtin,
     Declared(&'a str),
+    // Byte offset in the remaining type and position in the method's
+    // type parameter list, for each occurrence (including nested ones).
+    MethodParameters(Vec<(usize, usize)>),
     Unknown,
 }
 
@@ -61,6 +66,20 @@ enum TypeKind<'a> {
 struct ParameterType<'a> {
     name: String,
     kind: TypeKind<'a>,
+}
+
+impl<'a> ParameterType<'a> {
+    // Apply direct method parameters only after comparing declarations.
+    // A nested occurrence such as List[A] is not the type A itself.
+    fn applied<'s>(&'s self, actual: &'s [Self]) -> &'s Self {
+        let TypeKind::MethodParameters(parameters) = &self.kind else {
+            return self;
+        };
+        match parameters.as_slice() {
+            [(0, slot)] if self.name.is_empty() => actual.get(*slot).unwrap_or(self),
+            _ => self,
+        }
+    }
 }
 
 // Carry the binding from the scope where a type argument was written.
@@ -73,10 +92,15 @@ fn specialize<'a>(
     types: &Parents<'a>,
 ) -> Option<ParameterType<'a>> {
     let mut name = String::new();
+    let mut parameters = Vec::new();
     for part in &ty.0 {
-        let bound = args
-            .and_then(|map| map.get(part.as_str()))
-            .filter(|_| !shadowed.contains(part));
+        // Record method parameters by position before substituting class
+        // arguments. This also preserves shadowing inside nested types.
+        if let Some(index) = shadowed.iter().position(|p| p == part) {
+            parameters.push((name.len(), index));
+            continue;
+        }
+        let bound = args.and_then(|map| map.get(part.as_str()));
         if let Some(bound) = bound {
             if ty.0.len() == 1 {
                 return Some(bound.clone());
@@ -90,7 +114,9 @@ fn specialize<'a>(
             return None;
         }
     }
-    let kind = if shadowed.contains(&name) || ty.0.len() != 1 {
+    let kind = if !parameters.is_empty() {
+        TypeKind::MethodParameters(parameters)
+    } else if ty.0.len() != 1 {
         TypeKind::Unknown
     } else {
         types.parameter_kind(source, &name)
@@ -143,17 +169,59 @@ struct Candidate<'a> {
     symbol: &'a Symbol,
     method: &'a Method,
     types: Vec<ParameterType<'a>>,
+    bounds: Vec<TypeBound<ParameterType<'a>>>,
 }
 
-impl Candidate<'_> {
+impl<'a> Candidate<'a> {
     fn same_signature(&self, other: &Self) -> bool {
         self.method.formals.len() == other.method.formals.len()
+            && self.method.constrained == other.method.constrained
+            && self.bounds == other.bounds
             && self.types == other.types
             && self.method.params.iter().map(|p| p.repeated).eq(other
                 .method
                 .params
                 .iter()
                 .map(|p| p.repeated))
+    }
+
+    // Only a proven mismatch can eliminate a competitor. An unresolved
+    // type or an incomplete ancestry cannot establish a negative result.
+    fn accepts_types(&self, actual: &[ParameterType<'a>], bases: &Bases<'a>) -> Option<bool> {
+        if self.method.constrained && self.bounds.is_empty() {
+            return None;
+        }
+        for bound in &self.bounds {
+            let argument = actual.get(bound.parameter)?;
+            let limit = bound.ty.applied(actual);
+            let (sub, sup) = match bound.kind {
+                BoundKind::Upper => (argument, limit),
+                BoundKind::Lower => (limit, argument),
+                // Context evidence distinguishes signatures but does not
+                // require a subtype relationship with the argument.
+                BoundKind::Context => continue,
+            };
+            let matches = match (&sub.kind, &sup.kind) {
+                (_, TypeKind::Builtin) if sup.name == "Any" => true,
+                (TypeKind::Builtin, TypeKind::Builtin) => sub.name == sup.name,
+                (TypeKind::Declared(from), TypeKind::Declared(to)) if from == to => true,
+                (TypeKind::Declared(from), TypeKind::Declared(to)) => {
+                    let (ancestors, _, incomplete) = linearize(from, bases);
+                    let found = ancestors.contains(to);
+                    if !found && incomplete {
+                        return None;
+                    }
+                    found
+                }
+                (TypeKind::Builtin, TypeKind::Declared(_))
+                | (TypeKind::Declared(_), TypeKind::Builtin) => false,
+                _ => return None,
+            };
+            if !matches {
+                return Some(false);
+            }
+        }
+        Some(true)
     }
 }
 
@@ -231,6 +299,7 @@ fn visible_from(qualifier: &str, owner: &str, caller: &str) -> bool {
 }
 
 struct Applicability<'a> {
+    constrained: bool,
     omitted: bool,
     repeated: bool,
     widened: Vec<(usize, &'a str)>,
@@ -241,13 +310,19 @@ struct Applicability<'a> {
 
 impl Applicability<'_> {
     fn outranks(&self, other: &Self) -> bool {
-        // A repeated parameter cannot displace an applicable fixed
-        // alternative. If only the repeated match is exact, abstain.
-        if self.uncertain != other.uncertain || (self.repeated && !other.repeated) {
+        // An explicit bound need not obscure a unique declaration, but
+        // we cannot infer precedence between competing constrained calls.
+        if self.constrained || other.constrained || self.uncertain != other.uncertain {
             return false;
         }
+        // Discard alternatives needing a default before comparing arity.
         if self.omitted != other.omitted {
             return !self.omitted;
+        }
+        // At equal default use, a repeated parameter cannot displace an
+        // applicable fixed alternative even when only it matches exactly.
+        if self.repeated && !other.repeated {
+            return false;
         }
         if self.widened.is_empty() != other.widened.is_empty() {
             return self.widened.is_empty();
@@ -284,24 +359,13 @@ fn applicable<'a>(
             return None;
         }
         used[i] = true;
-        // Apply method arguments after comparing override signatures.
-        // A class argument with the same spelling is a different binding.
-        let ty = match (type_args, param.ty.0.as_slice()) {
-            (Some(types), [name]) => candidate
-                .method
-                .formals
-                .iter()
-                .position(|formal| formal == name)
-                .and_then(|index| types.get(index)),
-            _ => None,
-        }
-        .unwrap_or(&candidate.types[i]);
+        let ty = candidate.types[i].applied(type_args.unwrap_or_default());
         let Some(literal) = arg.literal else {
             uncertain.push((position, ty));
             continue;
         };
         match ty.kind {
-            TypeKind::Unknown => uncertain.push((position, ty)),
+            TypeKind::Unknown | TypeKind::MethodParameters(_) => uncertain.push((position, ty)),
             TypeKind::Declared(_) => return None,
             TypeKind::Builtin if ty.name == literal => {}
             TypeKind::Builtin => match (literal, ty.name.as_str()) {
@@ -324,6 +388,7 @@ fn applicable<'a>(
         }
     }
     Some(Applicability {
+        constrained: type_args.is_some() && candidate.method.constrained,
         omitted,
         repeated: params.last().is_some_and(|p| p.repeated),
         widened,
@@ -333,13 +398,17 @@ fn applicable<'a>(
 
 // Concrete methods take priority over abstract declarations of the same
 // signature. A unique abstract declaration is itself a valid call target.
-fn select<'a>(methods: &[Candidate<'a>], site: &Application) -> Option<&'a Symbol> {
+fn select<'a>(
+    methods: &[Candidate<'a>],
+    site: &Application,
+    bases: &Bases<'a>,
+) -> Option<&'a Symbol> {
     let type_args = site.type_args.as_deref();
     let mut best: Option<(&Symbol, Applicability)> = None;
     let mut others = Vec::new();
     for (i, current) in methods.iter().enumerate() {
         let method = current.method;
-        if type_args.is_some_and(|types| types.is_empty() || types.len() != method.formals.len()) {
+        if type_args.is_some_and(|types| types.len() != method.formals.len()) {
             continue;
         }
         if methods.iter().enumerate().any(|(j, other)| {
@@ -361,16 +430,18 @@ fn select<'a>(methods: &[Candidate<'a>], site: &Application) -> Option<&'a Symbo
         let Some(score) = applicable(current, &defaults, &site.call.args, type_args) else {
             continue;
         };
-        // Bounds and conversions involving unresolved types cannot be
-        // validated by counting type arguments, even for a single method.
-        if type_args.is_some()
-            && (method.constrained
-                || score
-                    .uncertain
-                    .iter()
-                    .any(|(position, _)| site.call.args[*position].literal.is_some()))
-        {
-            return None;
+        if let Some(actual) = type_args {
+            if !current.accepts_types(actual, bases)? {
+                continue;
+            }
+            // A unique declaration cannot prove a literal conversion.
+            if score
+                .uncertain
+                .iter()
+                .any(|(position, _)| site.call.args[*position].literal.is_some())
+            {
+                return None;
+            }
         }
         let Some((symbol, prior)) = &mut best else {
             best = Some((current.symbol, score));
@@ -405,6 +476,7 @@ struct Application<'a> {
 struct Lookup<'i, 'a> {
     index: &'i Index<'a>,
     types: &'i Parents<'a>,
+    bases: Bases<'a>,
     owners: HashMap<&'a str, Owner<'a>>,
     objects: HashMap<&'a str, Option<&'a str>>,
     overloaded: HashSet<(&'a str, &'a str)>,
@@ -436,6 +508,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
         Self {
             index,
             types,
+            bases: Bases::new(),
             owners: HashMap::new(),
             objects: HashMap::new(),
             overloaded,
@@ -452,6 +525,9 @@ impl<'i, 'a> Lookup<'i, 'a> {
         site: &Application,
         bindings: &HashMap<&str, Arguments<'a>>,
     ) -> Option<(&'a Symbol, bool)> {
+        if site.type_args.as_ref().is_some_and(Vec::is_empty) {
+            return None;
+        }
         let mut methods = Vec::new();
         for &ty in order {
             let Some(owner) = self.owners.get(ty) else {
@@ -459,9 +535,10 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 // never as a fallback past an unresolved mixin.
                 if let Some(method) = self.index.methods.get(ty).and_then(|m| m.get(name)) {
                     if methods.is_empty() {
-                        return (site.type_args.is_none()
-                            && !self.overloaded.contains(&(ty, name)))
-                        .then_some((*method, false));
+                        // Type application cannot change the identity of
+                        // a unique member. A JVM overload set is opaque.
+                        return (!self.overloaded.contains(&(ty, name)))
+                            .then_some((*method, false));
                     }
                     break;
                 }
@@ -471,27 +548,40 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 if ty != id && !accessible(method, &owner.decl.path, &self.owners[id].decl.path) {
                     continue;
                 }
+                let resolve = |param: &TypeName| {
+                    specialize(
+                        owner.expand_alias(param, &method.formals),
+                        bindings.get(ty),
+                        &method.formals,
+                        symbol,
+                        self.types,
+                    )
+                };
                 let types = method
                     .params
                     .iter()
-                    .map(|p| {
-                        specialize(
-                            owner.expand_alias(&p.ty, &method.formals),
-                            bindings.get(ty),
-                            &method.formals,
-                            symbol,
-                            self.types,
-                        )
+                    .map(|p| resolve(&p.ty))
+                    .collect::<Option<_>>()?;
+                let bounds = method
+                    .bounds
+                    .iter()
+                    .map(|b| {
+                        Some(TypeBound {
+                            parameter: b.parameter,
+                            kind: b.kind,
+                            ty: resolve(&b.ty)?,
+                        })
                     })
                     .collect::<Option<_>>()?;
                 methods.push(Candidate {
                     symbol,
                     method,
                     types,
+                    bounds,
                 });
             }
         }
-        select(&methods, site).map(|s| (s, methods.len() == 1))
+        select(&methods, site, &self.bases).map(|s| (s, methods.len() == 1))
     }
 
     // A block import and an accessible member have competing bindings:
@@ -603,11 +693,11 @@ impl<'a> Dispatch<'a> {
         {
             return Self::default();
         }
-        let mut bases = Bases::new();
+        let mut lookup = Lookup::new(inv, index, types);
+        let bases = &mut lookup.bases;
         for (from, to) in parents {
             bases.entry(from).or_default().push(to);
         }
-        let mut lookup = Lookup::new(inv, index, types);
         let mut sites = HashMap::new();
         for (file, facts, calls) in files {
             let mut by_start = HashMap::new();
@@ -724,8 +814,8 @@ impl<'a> Dispatch<'a> {
         }
         let mut result = Self::default();
         for (id, calls) in sites {
-            let (order, visible, incomplete) = linearize(id, &bases);
-            let bindings = substitutions(&order, &lookup.owners, &bases, types);
+            let (order, visible, incomplete) = linearize(id, &lookup.bases);
+            let bindings = substitutions(&order, &lookup.owners, &lookup.bases, types);
             for site in calls {
                 let Application {
                     call,
@@ -1904,6 +1994,233 @@ mod tests {
                 ("Child.inherited", "def pick[A](x: Int) ="),
                 ("Child.pair", "def go(xs: Int*) ="),
             ],
+        );
+    }
+
+    #[test]
+    fn scala_generic_overrides_compare_type_parameters_by_position() {
+        check_overloads(
+            r#"
+            class Base {
+                def go[A](x: A) = 0
+                def many[A, B](x: A, y: List[B]) = 0
+                def pick[A](x: A, n: Int = 0) = 0
+            }
+            class C extends Base {
+                override def go[B](x: B) = 1
+                override def many[X, Y](x: X, y: List[Y]) = 1
+                override def pick[T](x: T, n: Int) = 1
+                def run() = this.go(1)
+                def bare() = go("s")
+                def explicit() = this.go[Int](1)
+                def pair(xs: List[Int]) = this.many("s", xs)
+                def defaults() = this.pick(1)
+            }
+            class Leaf extends C { def run() = this.go(1) }
+        "#,
+            &[
+                ("C.run", "override def go[B](x: B) ="),
+                ("C.bare", "override def go[B](x: B) ="),
+                ("C.explicit", "override def go[B](x: B) ="),
+                ("C.pair", "override def many[X, Y](x: X, y: List[Y]) ="),
+                ("C.defaults", "override def pick[T](x: T, n: Int) ="),
+                ("Leaf.run", "override def go[B](x: B) ="),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_explicit_types_keep_unique_jvm_parent_methods() {
+        check(
+            &[
+                ("J.java", "package app;\npublic class J { public <T> T convert(T x) {return x;} }"),
+                ("K.kt", "package app\nopen class K { fun <T> keep(x: T): T = x }"),
+                ("Over.java", "package app;\nclass Over { <T> T pick(T x) {return x;} <T> T pick(T x, int n) {return x;} }"),
+                ("Child.scala", r#"
+                    package app
+                    class Direct extends J {
+                        def selected(x: String) = this.convert[String](x)
+                        def bare(x: String) = convert[String](x)
+                        def inferred(x: String) = this.convert(x)
+                    }
+                    class Via extends Direct { def run(x: String) = this.convert[String](x) }
+                    class Other extends K {
+                        def selected(x: String) = this.keep[String](x)
+                        def bare(x: String) = keep[String](x)
+                    }
+                    class Ambiguous extends Over { def bad(x: String) = this.pick[String](x) }
+                    class Blocked extends J with Missing { def bad(x: String) = convert[String](x) }
+                "#),
+            ],
+            |rows| assert_eq!(call_pairs(rows, |_| true), [
+                ("Direct.bare", "J.convert"),
+                ("Direct.inferred", "J.convert"),
+                ("Direct.selected", "J.convert"),
+                ("Other.bare", "K.keep"),
+                ("Other.selected", "K.keep"),
+                ("Via.run", "J.convert"),
+            ]),
+        );
+    }
+
+    #[test]
+    fn scala_explicit_bounds_keep_a_unique_applicable_method() {
+        check(
+            &[(
+                "Bound.scala",
+                r#"
+                trait Entity
+                class Order extends Entity
+                class Unrelated
+                trait Decoder[A]
+                class User
+                object Json {
+                    def parse[T: Decoder](s: String): T = ???
+                    def run(s: String) = parse[User](s)
+                    def selected(s: String) = this.parse[User](s)
+                }
+                class Repo {
+                    def find[T <: Entity](id: Int): T = ???
+                    def direct(id: Int) = this.find[Order](id)
+                    def valid() = this.find[Order](1)
+                    def invalid() = this.find[String](1)
+                    def unrelated() = this.find[Unrelated](1)
+                    def wrong() = this.find[Order]("bad")
+                }
+                class Child extends Repo {
+                    def inherited(id: Int) = this.find[Order](id)
+                    def bare(id: Int) = find[Order](id)
+                }
+            "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Child.bare", "Repo.find"),
+                        ("Child.inherited", "Repo.find"),
+                        ("Json.run", "Json.parse"),
+                        ("Json.selected", "Json.parse"),
+                        ("Repo.direct", "Repo.find"),
+                        ("Repo.valid", "Repo.find"),
+                    ]
+                )
+            },
+        );
+    }
+
+    #[test]
+    fn scala_overloads_compare_defaults_before_repeated_parameters() {
+        let fixed = "def go(x: Int, y: Int = 0) =";
+        let repeated = "def go(xs: Int*) =";
+        for (first, second) in [(fixed, repeated), (repeated, fixed)] {
+            let src = format!(
+                "class C {{
+                    {first} 0
+                    {second} 1
+                    def run() = this.go(1)
+                    def bare() = go(1)
+                    def two() = this.go(1, 2)
+                    def zero() = this.go()
+                    def named() = this.go(x = 1)
+                }}
+                class Child extends C {{ def run() = this.go(1) }}"
+            );
+            check_overloads(
+                &src,
+                &[
+                    ("C.run", repeated),
+                    ("C.bare", repeated),
+                    ("C.two", fixed),
+                    ("C.zero", repeated),
+                    ("C.named", fixed),
+                    ("Child.run", repeated),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn scala_explicit_bounds_filter_overloads_before_ranking() {
+        check_overloads(
+            r#"
+            trait Entity
+            class Order extends Entity
+            class Other
+            class Base[A] {
+                def choose[T <: A](x: Int) = 1
+                def choose[T](value: Any) = 2
+                def widen[T >: Order](x: Int) = 3
+                def narrow[X, Y <: X](x: Int) = 4
+            }
+            class C extends Base[Entity] {
+                def broad() = this.choose[Other](1)
+                def unknown() = this.choose[External](1)
+                def competing() = this.choose[Order](1)
+                def selected() = this.choose[Order](x = 1)
+                def lower() = this.widen[Entity](1)
+                def invalidLower() = this.widen[Other](1)
+                def dependent() = this.narrow[Entity, Order](1)
+                def reversed() = this.narrow[Order, Entity](1)
+            }
+        "#,
+            &[
+                ("C.broad", "def choose[T](value: Any) ="),
+                ("C.selected", "def choose[T <: A](x: Int) ="),
+                ("C.lower", "def widen[T >: Order](x: Int) ="),
+                ("C.dependent", "def narrow[X, Y <: X](x: Int) ="),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_repeated_overloads_respect_renamed_overrides_and_inherited_defaults() {
+        check_overloads(
+            r#"
+            class Base { def go[A](x: A, n: Int = 0) = 1 }
+            class C extends Base {
+                override def go[B](x: B, n: Int) = 2
+                def go[T](xs: T*) = 3
+                def one() = this.go[Int](1)
+                def two() = this.go[Int](1, 2)
+                def named() = this.go[Int](x = 1)
+            }
+            class Leaf extends C {
+                def one() = go[Int](1)
+                def two() = this.go[Int](1, 2)
+            }
+        "#,
+            &[
+                ("C.one", "def go[T](xs: T*) ="),
+                ("C.two", "override def go[B](x: B, n: Int) ="),
+                ("C.named", "override def go[B](x: B, n: Int) ="),
+                ("Leaf.one", "def go[T](xs: T*) ="),
+                ("Leaf.two", "override def go[B](x: B, n: Int) ="),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_explicit_context_bounds_distinguish_overrides_from_competitors() {
+        check(
+            &[(
+                "Context.scala",
+                r#"
+                trait Read[A]
+                trait Write[A]
+                class Data
+                class Base { def decode[T: Read](s: String) = 1 }
+                class Same extends Base {
+                    override def decode[U: Read](s: String) = 2
+                    def run(s: String) = this.decode[Data](s)
+                }
+                class Different extends Base {
+                    def decode[U: Write](s: String) = 3
+                    def run(s: String) = this.decode[Data](s)
+                }
+            "#,
+            )],
+            |rows| assert_eq!(call_pairs(rows, |_| true), [("Same.run", "Same.decode")]),
         );
     }
 

@@ -105,9 +105,19 @@ wins over an abstract declaration of the same signature. With no such
 implementation, a unique abstract declaration remains a call target.
 Named arguments, literal types and explicit type arguments can rule out
 overloads. For example, `this.go[String](1)` selects `go[A](x: Any)` over
-`go(x: Int)`. Method type arguments bind by position in the caller's scope.
-If checking a bound or a literal conversion requires missing type
-information, the call stays unresolved.
+`go(x: Int)`. Method type parameters match by position, so `go[B](x: B)`
+can override `go[A](x: A)`. This also applies to nested types and
+inherited defaults. The caller's scope determines explicit type arguments.
+For upper and lower bounds, lookup checks the parsed type hierarchy.
+Context bounds distinguish signatures. A unique applicable method can
+win even with a bound. If competing bounds or an unknown conversion
+prevent a unique choice, the call stays unresolved. Explicit type
+arguments also preserve a unique method on a known JVM parent.
+
+An applicable method that needs no defaults takes priority over one
+that needs a default. For example, `go(xs: Int*)` wins over
+`go(x: Int, y: Int = 0)` for `this.go(1)`. With two integer arguments
+the fixed method wins, since both can accept the call without defaults.
 
 For equivalent direct matches, fixed arity wins. Given `go(x: Int)` and
 `go(xs: Int*)`, `this.go(1)` selects the fixed parameter. Zero or two

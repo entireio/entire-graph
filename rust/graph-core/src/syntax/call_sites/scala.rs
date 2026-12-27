@@ -31,9 +31,25 @@ pub(crate) struct Method {
     pub formals: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub constrained: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<TypeBound>,
     pub params: Vec<Parameter>,
     pub private_to: Option<String>,
     pub abstract_decl: bool,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TypeBound<T = TypeName> {
+    pub parameter: usize,
+    pub kind: BoundKind,
+    pub ty: T,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) enum BoundKind {
+    Upper,
+    Lower,
+    Context,
 }
 
 #[derive(Debug, PartialEq)]
@@ -213,6 +229,42 @@ fn formals(n: Node, src: &[u8]) -> Vec<String> {
         .filter(|n| n.ty() == b"identifier")
         .filter_map(|n| path(n, src))
         .collect()
+}
+
+// Bounds follow their parameter in the parsed list. Keep the position
+// even when a later declaration spells that parameter differently.
+fn type_bounds(n: Node, src: &[u8]) -> Option<Vec<TypeBound>> {
+    let mut bounds = Vec::new();
+    let Some(list) = n.field(b"type_parameters") else {
+        return Some(bounds);
+    };
+    if list.has_error() {
+        return None;
+    }
+    let mut count = 0usize;
+    for child in expressions(list) {
+        let kind = match child.ty() {
+            b"identifier" => {
+                count += 1;
+                continue;
+            }
+            b"upper_bound" => BoundKind::Upper,
+            b"lower_bound" => BoundKind::Lower,
+            b"context_bound" => BoundKind::Context,
+            _ => return None,
+        };
+        let mut parts = expressions(child);
+        let ty = type_name(parts.next()?, src);
+        if parts.next().is_some() {
+            return None;
+        }
+        bounds.push(TypeBound {
+            parameter: count.checked_sub(1)?,
+            kind,
+            ty,
+        });
+    }
+    Some(bounds)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -579,16 +631,14 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if caller.is_none() {
                     if let Some(params) = parameters(n, src) {
+                        let bounds = type_bounds(n, src);
                         declarations.methods.insert(
                             n.start(),
                             Method {
                                 params,
                                 formals: formals(n, src),
-                                constrained: n.field(b"type_parameters").is_some_and(|list| {
-                                    list.has_error()
-                                        || expressions(list)
-                                            .any(|child| child.ty() != b"identifier")
-                                }),
+                                constrained: bounds.as_ref().is_none_or(|b| !b.is_empty()),
+                                bounds: bounds.unwrap_or_default(),
                                 private_to: private_to(&children, src),
                                 abstract_decl: n.ty() == b"function_declaration",
                             },

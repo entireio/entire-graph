@@ -10,7 +10,9 @@ enclosing class, including through a shared ancestor. An external base of
 the enclosing class no longer hides a visible package type. Literal calls
 skip incompatible class overloads and stay unresolved when the choice
 depends on an unknown type. Explicit type arguments rule out overloads
-with a different number of type parameters. When fixed and repeated
-parameters match equally well, the fixed overload wins. Calls stay
-unresolved when only the repeated match is exact and the fixed overload
-also applies. Scala revision 15 refreshes cached parent and call relations.
+with a different number of type parameters. Renaming a method type
+parameter preserves its override. A unique bounded method or inherited
+JVM method can still win. Lookup prefers methods that need no defaults,
+then favors fixed arity for equivalent matches. When only the repeated
+match is exact and the fixed method also applies without defaults, the
+call stays unresolved. Scala revision 16 refreshes cached relations.
