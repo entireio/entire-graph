@@ -147,6 +147,14 @@ struct Form {
     zero: bool,
 }
 
+impl Form {
+    // Zsh's default FUNCTION_ARGZERO makes $0 the function name inside
+    // a function. BASH_SOURCE is an ordinary variable throughout Zsh.
+    fn trusted_in_zsh(self, scope: &Scope) -> bool {
+        self.zero && scope.function.is_none()
+    }
+}
+
 // Where an event runs.
 #[derive(Debug, Clone, Default)]
 struct Scope {
@@ -1017,7 +1025,9 @@ impl Events {
                         place: true,
                     };
                     sites[*site] = Site {
-                        trusted: !facts.blocked && !facts.moved(q) && (!self.zsh || form.zero),
+                        trusted: !facts.blocked
+                            && !facts.moved(q)
+                            && (!self.zsh || form.trusted_in_zsh(&e.scope)),
                         guard: (facts.sources_before(q, value.start).into_iter())
                             .map(|i| (i, need.clone()))
                             .collect(),
@@ -1291,13 +1301,13 @@ impl<'a> Facts<'a> {
         let Some((last, form, ..)) = reaching else {
             return site(false);
         };
-        // BASH_SOURCE is an ordinary variable in Zsh. A later $0 assignment
-        // cannot validate an earlier read. Even a reaching $0 assignment is
-        // insufficient if a conditional or deferred capture may replace it.
+        // Check $0 where the assignment evaluated it. A function can read
+        // a top-level capture unless a conditional or deferred capture may
+        // replace it with an untrusted value.
         if zsh
-            && (!form.zero
+            && (!form.trusted_in_zsh(&last.scope)
                 || captures.iter().any(|(c, form, ..)| {
-                    !form.zero
+                    !form.trusted_in_zsh(&c.scope)
                         && self.before(place_of(c), q, true)
                         && (c.end > last.at
                             || c.scope.onward

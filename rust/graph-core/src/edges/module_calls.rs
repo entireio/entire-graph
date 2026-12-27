@@ -333,16 +333,12 @@ impl Modules<'_> {
             return Cow::Borrowed(source);
         };
         let unknown_sources: Vec<_> = if f.language == "Zsh" {
-            // Leave scripts without imports to the ordinary shell call pass.
-            if sites.imports.is_empty() {
-                return Cow::Borrowed(source);
-            }
-            // An unknown directory or missing script must not let a later
-            // command bind by name to an unrelated file.
+            // Even a literal source path can be missing. Keep a bare command
+            // in that scope from binding by name to an unrelated file.
             sites
                 .imports
                 .iter()
-                .filter(|i| i.base != Base::Caller && self.import_file(f, i).is_none())
+                .filter(|i| self.import_file(f, i).is_none())
                 .map(|i| &i.scope)
                 .collect()
         } else {
@@ -1020,6 +1016,124 @@ mod tests {
                         && e.resolution == resolution),
                     "{script} {edges:#?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn shell_directory_depends_on_where_zero_is_evaluated() {
+        let zero = r#"here=$(dirname "$0")"#;
+        for (language, ext) in [("Zsh", "zsh"), ("Bash", "sh")] {
+            let lib = format!("bin/lib.{ext}");
+            for cmd in ["source", "."] {
+                let direct = format!(r#"{cmd} "$(dirname "$0")/lib.{ext}""#);
+                let read = format!(r#"{cmd} "$here/lib.{ext}""#);
+                for (outer, body, top_level) in [
+                    ("", direct, false),
+                    ("", format!("{zero}; {read}"), false),
+                    (zero, read.clone(), true),
+                    (zero, format!("if test x; then {zero}; fi; {read}"), false),
+                ] {
+                    let script = format!("{outer}\nrun() {{ {body}; helper; }}\nrun\n");
+                    for full in [false, true] {
+                        let (inv, edges) = fixture(
+                            language,
+                            full,
+                            &[("bin/main", &script), (&lib, "helper() { true; }\n")],
+                        );
+                        let target = &inv.files[1];
+                        for (kind, id) in
+                            [("IMPORTS", &target.id), ("CALLS", &target.symbols[0].id)]
+                        {
+                            let mut found =
+                                edges.iter().filter(|e| e.kind == kind && e.to_id == *id);
+                            if language == "Bash" || top_level {
+                                assert!(
+                                    found
+                                        .next()
+                                        .is_some_and(|e| e.resolution == "import_resolved"
+                                            && e.confidence == 0.9),
+                                    "{language} {script} {edges:#?}"
+                                );
+                            }
+                            assert!(found.next().is_none(), "{language} {script} {edges:#?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shell_unresolved_sources_preserve_only_supported_matches() {
+        for (language, ext) in [("Zsh", "zsh"), ("Bash", "sh")] {
+            let lib = format!("bin/lib.{ext}");
+            let missing = format!("./missing.{ext}");
+            for cmd in ["source", "."] {
+                for arg in [missing.as_str(), r#""$file""#, "$file", r#""$file"; true"#] {
+                    let script = format!("{cmd} {arg}; helper\n");
+                    for full in [false, true] {
+                        let (inv, edges) = fixture(
+                            language,
+                            full,
+                            &[("bin/main", &script), (&lib, "helper() { true; }\n")],
+                        );
+                        let mut imports = edges.iter().filter(|e| e.kind == "IMPORTS");
+                        if arg == missing {
+                            assert!(
+                                imports.next().is_some_and(
+                                    |e| e.to_id == format!("external:import:{missing}")
+                                ),
+                                "{language} {script} {edges:#?}"
+                            );
+                        }
+                        assert!(imports.next().is_none(), "{language} {script} {edges:#?}");
+                        let mut calls = edges.iter().filter(|e| e.kind == "CALLS");
+                        // Bash retains its generic fallback for unmasked commands.
+                        if language == "Bash" && full && arg != r#""$file""# {
+                            assert!(
+                                calls
+                                    .next()
+                                    .is_some_and(|e| e.to_id == inv.files[1].symbols[0].id
+                                        && e.resolution == "name_only"
+                                        && e.confidence == 0.68),
+                                "{language} {script} {edges:#?}"
+                            );
+                        }
+                        assert!(calls.next().is_none(), "{language} {script} {edges:#?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shell_local_call_confidence_is_independent_of_sources() {
+        for (language, ext) in [("Zsh", "zsh"), ("Bash", "sh")] {
+            let lib = format!("lib.{ext}");
+            for prefix in [
+                String::new(),
+                format!("source ./{lib}\n"),
+                format!(". ./{lib}\n"),
+            ] {
+                let script = format!("local_fn() {{ true; }}\n{prefix}local_fn\n");
+                for full in [false, true] {
+                    let (inv, edges) = fixture(
+                        language,
+                        full,
+                        &[("main", &script), (&lib, "helper() { true; }\n")],
+                    );
+                    let main = &inv.files[0];
+                    let mut calls = edges.iter().filter(|e| e.kind == "CALLS");
+                    assert!(
+                        calls.next().is_some_and(|e| e.from_id == main.id
+                            && e.to_id == main.symbols[0].id
+                            && e.resolution == "exact"
+                            && e.confidence == 0.92)
+                            && calls.next().is_none(),
+                        "{language} {script} {edges:#?}"
+                    );
+                }
             }
         }
     }

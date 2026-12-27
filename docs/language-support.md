@@ -641,11 +641,22 @@ then from the repository root. For example, after `source ./lib.zsh` or
 `. "./lib.zsh"`, a call to a function defined in that file resolves through
 the import. Both edges have resolution `import_resolved` and confidence
 `0.9`. This also works in an extensionless script with a Zsh shebang.
+Calls to functions defined in the same file have resolution `exact` and
+confidence `0.92` whether or not the script sources another file.
+
 In Zsh, after `here=$(dirname "$0")`, both `source "$here/sub"/lib.zsh`
 and `. "$here/sub/lib.zsh"` use the library in `sub`. The assignment must
-reach the command. A later assignment or a value taken from `$BASH_SOURCE`
-does not establish the script directory in Zsh. If the directory or file
-is unknown, a matching function name alone cannot resolve the call.
+reach the command. A function can use a directory captured at the top
+level. Inside a function, Zsh sets `$0` to the function name by default,
+so evaluating `dirname "$0"` there cannot establish the script directory.
+Neither can a later assignment or a value taken from `$BASH_SOURCE`.
+
+For missing or dynamic source paths the shells intentionally differ.
+Zsh suppresses name-only matches for commands in the affected scope.
+Local definitions and resolved imports can still identify the target.
+A missing literal path can still appear as an external import. Bash
+keeps its generic command lookup, which can produce a `name_only`
+match in the full profile.
 
 In Bash, a command that names a script file (`./b.sh`, `bash b.sh`) is a
 `CALLS` edge from the caller to that file.
