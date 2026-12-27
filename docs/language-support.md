@@ -138,8 +138,12 @@ resolver matches the complete member path on the returned binding,
 including global tables and objects with explicitly assigned methods.
 A field such as `{ send = deliver }` links the call to the original
 `deliver` function. The built-in `setmetatable` preserves the first
-argument. If file-level returns disagree or the target is unknown, the
-call stays unresolved.
+argument. A conditional assignment preserves a call when every path
+leaves the same function declaration in the field. Two branches that
+each declare `function M.fast()` define distinct functions. Both remain
+members of `M`, but a caller using `require` gets no call edge to either
+one. The call also stays unresolved if a path leaves the field missing,
+file-level returns disagree or the target is unknown.
 
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and

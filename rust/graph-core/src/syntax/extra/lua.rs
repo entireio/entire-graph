@@ -322,6 +322,10 @@ struct Scope<'a> {
     shadows: HashMap<&'a [u8], Option<Value>>,
     writes: HashMap<&'a [u8], Write>,
     changed: HashSet<&'a [u8]>,
+    // A function installed in this arm may temporarily hide a table.
+    branch_functions: HashMap<(usize, FieldKey), Value>,
+    common_functions: HashMap<(usize, FieldKey), usize>,
+    returned_in_branch: bool,
     completed_branches: usize,
     may_skip_write: bool,
     loop_node: Option<Node>,
@@ -332,6 +336,28 @@ struct Scope<'a> {
     // each completed branch returned. Track the current branch separately.
     exhaustive: bool,
     terminal: bool,
+}
+
+impl Scope<'_> {
+    // Take only this arm's surviving writes. Computed writes and later
+    // mutations have already removed any functions they could replace.
+    // A missing arm drops the key, even in a long chain of elseif blocks.
+    fn finish_functions(&mut self, tables: &mut [Table]) {
+        let previous = std::mem::take(&mut self.common_functions);
+        for (slot, old) in std::mem::take(&mut self.branch_functions) {
+            let table = &mut tables[slot.0];
+            let current = table.members.get(&slot.1).cloned();
+            if current.as_ref() != Some(&old) {
+                // Retain prior receivers for writes through sibling arms.
+                table.invalidate(Some(&slot.1), &old);
+            }
+            if let Some(Value::Function(end)) = current {
+                if self.completed_branches == 0 || previous.get(&slot) == Some(&end) {
+                    self.common_functions.insert(slot, end);
+                }
+            }
+        }
+    }
 }
 
 impl<'a> Bindings<'a, '_> {
@@ -363,6 +389,8 @@ impl<'a> Bindings<'a, '_> {
     // possible write in any branch invalidates the outer value.
     fn next_branch(&mut self) {
         if let Some(mut scope) = self.scopes.pop() {
+            scope.finish_functions(&mut self.tables);
+            scope.returned_in_branch = false;
             scope.exhaustive &= scope.terminal;
             scope.terminal = false;
             for (name, old) in std::mem::take(&mut scope.shadows) {
@@ -419,7 +447,12 @@ impl<'a> Bindings<'a, '_> {
     }
 
     fn leave(&mut self) -> Option<Node> {
-        let scope = self.scopes.pop()?;
+        let mut scope = self.scopes.pop()?;
+        scope.finish_functions(&mut self.tables);
+        for ((table, key), end) in scope.common_functions {
+            // These writes happened before any returns in their own arms.
+            self.apply_member(table, key, Value::Function(end));
+        }
         let mut repeat = scope
             .loop_node
             .filter(|_| scope.field_changed && !scope.terminal);
@@ -580,15 +613,49 @@ impl<'a> Bindings<'a, '_> {
     }
 
     fn member(&mut self, table: usize, key: FieldKey, value: Value) {
-        // A return on an earlier path cannot see this later write.
+        // A prior return cannot see a later write. A return in a sibling
+        // arm can already have seen this exact declaration, though.
         if self.tables[table].returned && key.name().is_some() && !self.revisiting() {
-            self.returned = Some(Value::Unknown);
+            let same = match value {
+                Value::Function(end) => {
+                    let branch = self.scopes.iter().rfind(|s| s.conditional);
+                    self.tables[table].members.get(&key) == Some(&value)
+                        || branch.is_some_and(|s| {
+                            !s.returned_in_branch
+                                && s.common_functions.get(&(table, key.clone())) == Some(&end)
+                        })
+                }
+                _ => false,
+            };
+            if !same {
+                self.returned = Some(Value::Unknown);
+            }
         }
-        if self.conditional() {
-            self.invalidate(table, Some(&key), &value);
-        } else {
+        self.apply_member(table, key, value);
+    }
+
+    fn apply_member(&mut self, table: usize, key: FieldKey, value: Value) {
+        let in_loop = self.scopes.iter().any(|scope| scope.loop_node.is_some());
+        let Some(scope) = self.scopes.iter_mut().rfind(|scope| scope.conditional) else {
             self.insert_member(table, key, value);
+            return;
+        };
+        if !in_loop && matches!(value, Value::Function(_)) {
+            let old = self.tables[table].get(&key);
+            // Only a complete if/else can establish a new target.
+            if !scope.may_skip_write {
+                scope
+                    .branch_functions
+                    .entry((table, key.clone()))
+                    .or_insert(old);
+                self.insert_member(table, key, value);
+                return;
+            }
+            if old == value {
+                return;
+            }
         }
+        self.invalidate(table, Some(&key), &value);
     }
 
     // A field can point back to its table or have multiple parents. Mark
@@ -1169,6 +1236,9 @@ impl<'a> Bindings<'a, '_> {
     }
 
     fn returned(&mut self, stmt: Node, src: &'a [u8]) {
+        for scope in &mut self.scopes {
+            scope.returned_in_branch = true;
+        }
         let children = tokens(stmt);
         let mut first = Value::Unknown;
         if let Some((_, values)) = children.split_first().filter(|_| !stmt.has_error()) {

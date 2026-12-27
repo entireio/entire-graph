@@ -3458,6 +3458,106 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_conditional_exports_require_one_declaration_on_every_path() {
+        let prefix = "local M = {}; local function fast() end; local f = fast;";
+        for (branches, expected) in [
+            (
+                "if jit then M.fast = fast else M.fast = f end",
+                Some("fast"),
+            ),
+            (
+                "local a = M; if jit then a.fast = f elseif alt then M['fast'] = fast \
+                 else do M.fast = f end end",
+                Some("fast"),
+            ),
+            (
+                "if jit then if alt then M.fast = f else M.fast = fast end else M.fast = f end",
+                Some("fast"),
+            ),
+            ("M.fast = fast; if jit then M.fast = f end", Some("fast")),
+            (
+                "M.fast = {}; if jit then M.fast = f else M.fast = fast end",
+                Some("fast"),
+            ),
+            (
+                "if jit then M.fast = f; return M else M.fast = fast end",
+                Some("fast"),
+            ),
+            (
+                "if jit then M.fast = f else M.fast = fast; return M end",
+                Some("fast"),
+            ),
+            ("if jit then return M else M.fast = fast end", None),
+            (
+                "if jit then M.fast = f else if alt then return M end; M.fast = fast end",
+                None,
+            ),
+            (
+                "M.fast = f; local a = { slot = M }; \
+                 if jit then a.slot = f else a.slot.fast = nil end",
+                None,
+            ),
+            ("if jit then M.fast = fast end", None),
+            (
+                "if jit then M.fast = f; M.fast = f else M.other = fast end",
+                None,
+            ),
+            (
+                "if jit then M.fast = f elseif alt then M.other = f else M.fast = f end",
+                None,
+            ),
+            (
+                "if jit then M.fast = f else local M = {}; M.fast = f end",
+                None,
+            ),
+            (
+                "if jit then M.fast = f else M.fast = f; M[key] = nil end",
+                None,
+            ),
+            (
+                "if jit then M.fast = f else M.fast = f end; M.fast = nil",
+                None,
+            ),
+            ("if jit then M.fast = f else M.fast = unknown() end", None),
+            (
+                "local function slow() end; if jit then M.fast = fast else M.fast = slow end",
+                None,
+            ),
+            (
+                "while ok do if jit then M.fast = f else M.fast = fast end end",
+                None,
+            ),
+        ] {
+            let source = format!("{prefix} {branches}; return M");
+            assert_lua_require("fast", &[(&source, expected)]);
+        }
+        assert_lua_require(
+            "fast",
+            &[
+                // Two declarations have distinct source identities, even on one line.
+                (
+                    "local M = {}; if jit then function M.fast() end else function M.fast() end end; return M",
+                    None,
+                ),
+                ("local M = {}; if jit then function M.fast() end end; return M", None),
+                (
+                    "local M = {}; function M.fast() end; if jit then M.fast = M.fast end; return M",
+                    Some("M.fast"),
+                ),
+                (
+                    "local M = {}; function M.fast() end; if jit then M.fast = nil end; return M",
+                    None,
+                ),
+                (
+                    "local M: any = {}; local function run(n: number): number return n end; \
+                     if jit then M.fast = run else M['fast'] = run end; return M",
+                    Some("run"),
+                ),
+            ],
+        );
+    }
+
+    #[test]
     fn lua_unconditional_functions_keep_their_export_binding() {
         for (declaration, expected) in [
             ("local ping; do function ping() end end", Some("ping")),
