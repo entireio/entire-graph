@@ -535,11 +535,24 @@ fn collect(root: Node, src: &[u8], lang: Language, clean: bool) -> (Vec<Range<us
                 }
                 false
             }
-            // A method signature inside an interface type is never a call.
             (Language::Go, b"interface_type") => {
-                // This walk prunes the subtree. Defer to the route parser.
-                checked_go = None;
-                true
+                // Exclude method signatures from call sites. Array lengths
+                // can still contain expressions, so check actual calls in
+                // the pruned subtree before ruling out a route candidate.
+                ranges.push(n.start()..n.end());
+                if let Some(source) = checked_go {
+                    let mut pending = children;
+                    while let Some(part) = pending.pop() {
+                        if part.ty() == b"call_expression"
+                            && super::registrations::go_route_callee(part, source).is_some()
+                        {
+                            checked_go = None;
+                            break;
+                        }
+                        pending.extend(part.children());
+                    }
+                }
+                continue;
             }
             (Language::Go, b"function_declaration" | b"method_declaration" | b"func_literal") => {
                 // Parameters, the receiver and named results shadow

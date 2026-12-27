@@ -152,6 +152,7 @@ func goRouteSnapshotSet(t *testing.T, repo string, byOwner bool) []string {
 // goRouteEngineDifferences explains each deliberate difference in route
 // recovery or handler attribution between the two engines.
 var goRouteEngineDifferences = map[string]string{
+	"pointer aliases and helper replacements":                                               "Saved pointers keep the old owner. Replacing a field through a pointer affects registrations on the new router alone.",
 	"linked and separate router holders":                                                    "Stripping follows a shared router pointer. Replacing a field in a value copy leaves the original router alone.",
 	"parenthesized selector":                                                                "Rust recognizes the parsed method even without an adjacent opening parenthesis.",
 	"parenthesized selector with unrelated comment":                                         "A comment does not change the registration.",
@@ -231,6 +232,7 @@ var goRouteEngineDifferences = map[string]string{
 // goRouteGoEngineWant pins the Go engine's expected routes for the detail
 // runner and for snapshot cases with explicit per-engine controls.
 var goRouteGoEngineWant = map[string][]string{
+	"pointer aliases and helper replacements":       nil,
 	"linked and separate router holders":            {"/preview -> page [unplaced]"},
 	"parenthesized selector":                        nil,
 	"parenthesized selector with unrelated comment": nil,
@@ -5053,6 +5055,35 @@ func keep(h http.Handler) http.Handler { return h }
 		{name: "parenthesized selector with unrelated comment", content: parens + hint, want: info},
 		{name: "comment before arguments", content: comment, want: info},
 		{name: "comment before arguments with unrelated comment", content: comment + hint, want: info},
+		{
+			name: "pointer aliases and helper replacements",
+			content: middleware + `
+type Shelf struct {
+	Web *http.ServeMux
+	API *chi.Mux
+}
+
+func routes(s, other *Shelf) {
+	saved := s
+	s = &Shelf{Web: http.NewServeMux()}
+	_ = http.StripPrefix("/v1", s.Web)
+	s.Web.HandleFunc("/wrapped", page)
+	saved.Web.HandleFunc("/saved", page)
+
+	before := saved.API
+	setup(saved)
+	saved.API.Get("/hidden", page)
+	before.Get("/before", page)
+	other.API.Get("/open", page)
+}
+
+func setup(s *Shelf) {
+	s.API = chi.NewRouter()
+	s.API.Use(trim)
+}
+`,
+			want: []string{"/saved -> page [unplaced]", "/before -> page [unplaced]", "/open -> page [unplaced]"},
+		},
 		{
 			name: "linked and separate router holders",
 			content: `package host
