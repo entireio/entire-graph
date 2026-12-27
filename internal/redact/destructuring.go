@@ -434,10 +434,14 @@ func unescapeJSName(text string) (string, bool) {
 			return "", false
 		}
 		n, err := strconv.ParseUint(digits, 16, 32)
-		if err != nil || !utf8.ValidRune(rune(n)) {
+		if err != nil || n > utf8.MaxRune {
 			return "", false
 		}
-		out.WriteRune(rune(n))
+		r := rune(n)
+		if !utf8.ValidRune(r) {
+			return "", false
+		}
+		out.WriteRune(r)
 	}
 }
 

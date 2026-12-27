@@ -254,9 +254,9 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 
 // scan is source counting its steps in *steps: every byte a part of the scan
 // reads. Searches and loops count the bytes they cover; a helper that reads
-// back from a literal within maxBinding bytes (bindingPrefix, fallbackName,
-// readKey, authPassword, objectKey, a bracket's openerBinding) counts that
-// window, a token or literal its length; comment and regular-expression
+// back from a literal counts its window. nameWindow also counts the walk
+// to a clipped name's boundaries and the full prefix it supplies to the
+// caller. A token or literal counts its length. Comment and regular-expression
 // bodies are scanned, and counted, by scan itself. TestSourceRunScanIsLinear
 // bounds the count, so the bound holds without timing anything.
 func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]int) {
@@ -406,10 +406,10 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		}
 		after := strings.TrimLeft(text[next:min(len(text), next+maxBinding)], " \t\r\n")
 		closes := after != "" && (after[0] == ')' || after[0] == ']')
-		// bindingPrefix, fallbackName, authPassword, readKey and objectKey
-		// each read back within maxBinding bytes of the literal.
-		*steps += 5 * min(i, maxBinding)
-		before := bindingPrefix(text, state.beforeTrivia(i), closes)
+		// fallbackName, authPassword, readKey and objectKey each read
+		// back within maxBinding bytes. nameWindow counts its own work.
+		*steps += 4 * min(i, maxBinding)
+		before := bindingPrefix(state.nameWindow(state.beforeTrivia(i), maxBinding), closes)
 		// A read names its fallback: os.environ.get("DB_PASSWORD", "…"),
 		// process.env.DB_PASSWORD || "…", ?? and or. The key being read is
 		// a name: it is never masked by a name, only by its shape.
@@ -701,6 +701,8 @@ type scanState struct {
 	// A contiguous run of comments and whitespace immediately before
 	// the next token. Keep offsets in the original source for window cuts.
 	commentStart, commentEnd int
+	// Both lookback sizes can cut the same long identifier.
+	nameStart, nameEnd int
 	// unclosed remembers openers that found no closing delimiter: none can
 	// close a later one either, so the scan stays linear.
 	unclosed map[string]bool
@@ -823,14 +825,14 @@ func (state *scanState) track(from, to int) {
 			// A fallback after a credential read, composite or not:
 			// process.env.DB_PASSWORD || ["…"], env["API_TOKEN"] ?? {…}.
 			if k > 0 && state.text[k-1] == state.text[k] {
-				if name, ok := readName(nameWindow(state.text[:k-1], maxCarryName)); ok && SecretName(name) {
+				if name, ok := readName(state.nameWindow(k-1, maxCarryName)); ok && SecretName(name) {
 					state.startCarry(len(state.stack))
 				}
 			}
 		case 'r':
 			// Python `or` after a credential read: os.environ.get(…) or […].
 			if k >= 2 && state.text[k-1] == 'o' && isSpace(state.text[k-2]) && (k+1 == len(state.text) || isSpace(state.text[k+1])) {
-				if name, ok := readName(nameWindow(state.text[:k-2], maxCarryName)); ok && SecretName(name) {
+				if name, ok := readName(state.nameWindow(k-2, maxCarryName)); ok && SecretName(name) {
 					state.startCarry(len(state.stack))
 				}
 			}
@@ -854,17 +856,32 @@ const maxCarryName = 128
 // Bound the context, never the name. If a window starts inside an
 // identifier, include the entire token and its opening quote, if any.
 // In particular a byte boundary can split a multibyte letter.
-func nameWindow(text string, limit int) string {
-	start := len(text) - limit
-	if start <= 0 {
-		return text
-	}
-	if identifierByte(text[start]) {
-		start -= len(trailingIdentifier(text[:start]))
+func (state *scanState) nameWindow(end, limit int) string {
+	text := state.text[:end]
+	start := max(0, end-limit)
+	if start > 0 && identifierByte(text[start]) {
+		if state.nameStart <= start && start < state.nameEnd {
+			start = state.nameStart
+		} else {
+			// Nearby literals and operators may land anywhere in the
+			// same run. Remember long runs, even across shorter names.
+			cut := start
+			start -= len(trailingIdentifier(text[:cut]))
+			*state.steps += cut - start
+			if cut-start > maxBinding {
+				right := cut + 1
+				for right < end && identifierByte(text[right]) {
+					right++
+				}
+				*state.steps += right - cut
+				state.nameStart, state.nameEnd = start, right
+			}
+		}
 		if start > 0 && (text[start-1] == '"' || text[start-1] == '\'') {
 			start--
 		}
 	}
+	*state.steps += end - start
 	return text[start:]
 }
 
@@ -889,7 +906,7 @@ func (state *scanState) bindsCredential(k int) bool {
 	if operator == ':' && (next == ':' || next == '=' || prev == ':') {
 		return false
 	}
-	prefix := nameWindow(text[:end], maxCarryName)
+	prefix := state.nameWindow(end, maxCarryName)
 	if line := strings.LastIndexByte(prefix, '\n'); line >= 0 {
 		prefix = prefix[line+1:]
 	}
@@ -1003,8 +1020,8 @@ func (state *scanState) openerNamed(index int) bool {
 	}
 	for k := len(path) - 1; k >= 0; k-- {
 		o := &state.openers[path[k]]
-		*state.steps += 2 * min(o.pos, maxBinding) // openerBinding's window
-		named := openerBinding(state.text, o.pos) || (o.parent >= 0 && state.openers[o.parent].named > 0)
+		*state.steps += min(o.pos, maxBinding) // window for readerNames
+		named := state.openerBinding(o.pos) || (o.parent >= 0 && state.openers[o.parent].named > 0)
 		o.named = -1
 		if named {
 			o.named = 1
@@ -1016,8 +1033,8 @@ func (state *scanState) openerNamed(index int) bool {
 // openerBinding reports whether the bracket at pos is the value of a
 // credential-named binding; a call's callee (dict, Object.assign, make) is
 // read past so the binding before it counts.
-func openerBinding(text string, pos int) bool {
-	return readerNames(text, pos) || bindingNames(text, pos)
+func (state *scanState) openerBinding(pos int) bool {
+	return readerNames(state.text, pos) || state.bindingNames(pos)
 }
 
 // readerNames reports whether the bracket at pos opens a reader call whose
@@ -1037,9 +1054,9 @@ func readerNames(text string, pos int) bool {
 
 // bindingNames reports whether the bracket at pos is itself the value of a
 // credential-named binding (password = make( …).
-func bindingNames(text string, pos int) bool {
-	prefix := strings.TrimRight(nameWindow(text[:pos], maxBinding), " \t\r\n")
-	if text[pos] == '(' {
+func (state *scanState) bindingNames(pos int) bool {
+	prefix := strings.TrimRight(state.nameWindow(pos, maxBinding), " \t\r\n")
+	if state.text[pos] == '(' {
 		callee := len(prefix)
 		for callee > 0 && (isAlnum(prefix[callee-1]) || strings.IndexByte("_$.", prefix[callee-1]) >= 0) {
 			callee--
@@ -1333,7 +1350,7 @@ func (state *scanState) namedOutside() bool {
 		return false
 	}
 	o := state.openers[state.stack[len(state.stack)-1]]
-	return bindingNames(state.text, o.pos) || (o.parent >= 0 && state.openerNamed(o.parent))
+	return state.bindingNames(o.pos) || (o.parent >= 0 && state.openerNamed(o.parent))
 }
 
 // matchOpen returns the index of the bracket that opens the group ending at
@@ -1586,16 +1603,14 @@ func (state *scanState) labelNamesAttribute(before string) bool {
 	return ok && SecretName(name)
 }
 
-// maxBinding bounds how far before a literal Source looks for the name it is
-// bound to; a name, its annotation and a list opener are short.
+// maxBinding bounds the context before a literal. nameWindow can extend
+// this context to the start of an identifier crossing the boundary.
 const maxBinding = 512
 
-// bindingPrefix returns the text a literal at i is bound by: the text before
-// it, reading back over whitespace and line breaks (password =\n "…"), list
-// separators and earlier elements (passwords = ["a", "b"]), and a Python
-// string prefix (password=r"…"), within maxBinding bytes.
-func bindingPrefix(text string, i int, closes bool) string {
-	p := nameWindow(text[:i], maxBinding)
+// bindingPrefix finds the binding in the window before a literal, reading
+// back over whitespace and line breaks (password =\n "…"), list separators
+// and earlier elements (passwords = ["a", "b"]), and a Python string prefix.
+func bindingPrefix(p string, closes bool) string {
 	before := p
 	// Earlier elements are crossed only on the way to a list opener: in an
 	// object or argument list the literal before a comma belongs to another

@@ -81,6 +81,46 @@ func TestCommentedCredentialBindings(t *testing.T) {
 	}
 }
 
+func TestLongNameScanWork(t *testing.T) {
+	// The two inputs differ only in whether the identifier reaches
+	// through the left edge of the lookback windows.
+	block := strings.Repeat("林。", 4096)
+	suffix := strings.Repeat("z", maxBinding+1)
+	cost := func(gap, tail string) int {
+		text := block + gap + suffix + tail
+		var steps int
+		scan(text, commentSyntaxFor("case.js"), &steps)
+		return steps
+	}
+	one := cost("_", " = 0")
+	if one < cost(" ", " = 0")+len(block) {
+		t.Fatal("scan did not count the extended identifier")
+	}
+	// Several nearby windows cross the same run. Charge the text each
+	// consumer sees, but only walk back to the start of the run once.
+	many := cost("_", " = 0"+strings.Repeat(", a = 0", 12))
+	if many > one+13*len(block) {
+		t.Fatal("each operator scanned the entire previous identifier again")
+	}
+	// A quoted value also asks for the larger binding window. Its cut
+	// lies inside the run already found at the assignment operator.
+	quoted := strings.Join([]string{" = '", "x", "'"}, "")
+	if literal := cost("_", quoted); literal < one+len(block) || literal > one+2*len(block) {
+		t.Fatal("the literal lookback should reuse the operator's boundary")
+	}
+}
+
+func TestJSNameCodePoints(t *testing.T) {
+	for _, name := range []string{"\\u{110000}", "\\u{ffffffff}", "\\uD800", "\\uDFFF"} {
+		if _, ok := unescapeJSName(name); ok {
+			t.Error("invalid Unicode scalar accepted as a key")
+		}
+	}
+	if got, ok := unescapeJSName("\\u{10ffff}"); !ok || got != "\U0010ffff" {
+		t.Error("maximum Unicode scalar did not round trip")
+	}
+}
+
 func TestMultilingualNames(t *testing.T) {
 	var rules struct{ Suffixes, Nouns, Metadata, Qualifiers []string }
 	if err := json.Unmarshal(nameRules, &rules); err != nil {
