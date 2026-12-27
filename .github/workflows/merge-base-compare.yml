@@ -3,7 +3,7 @@ name: merge-base compare
 # Builds a pull request's merge base and its head, replays the fixture corpus
 # through both builds in every profile, and fails when a symbol or relation
 # the merge base records is absent at the head and not listed, with a reason,
-# in tools/mergebasecompare/intended-removals.txt. The job summary lists the
+# in a file of tools/mergebasecompare/intended-removals/. The job summary lists the
 # records added, removed and changed, grouped by language and relation type.
 # `mise run compare:merge-base` runs the same comparison locally; see
 # tools/mergebasecompare/README.md.
@@ -20,6 +20,7 @@ name: merge-base compare
 # head that predates the tool is compared like any other.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -37,6 +38,7 @@ env:
 
 jobs:
   build:
+    if: ${{ !github.event.pull_request.draft }}
     name: merge-base compare / build ${{ matrix.side }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -97,6 +99,7 @@ jobs:
   # The comparison tool, built once from the workflow's own commit and handed
   # to the shards and the report, which check that commit before running it.
   tool:
+    if: ${{ !github.event.pull_request.draft }}
     name: merge-base compare / build tool
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -186,7 +189,7 @@ jobs:
   report:
     name: merge-base compare
     needs: compare
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -216,10 +219,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$WORKFLOW_SHA"
           chmod +x "$RUNNER_TEMP/tool/mergebasecompare"
           base=$(git merge-base "$BASE_TIP" "$HEAD_SHA")
-          # Each list is empty on a commit without one. Entries already on the
+          # Each directory is empty on a commit without lists. Entries already on the
           # merge base accept nothing for this change.
-          bash tools/mergebasecompare/ci-inputs.sh intended "$HEAD_SHA" "$RUNNER_TEMP/intended-head.txt"
-          bash tools/mergebasecompare/ci-inputs.sh intended "$base" "$RUNNER_TEMP/intended-base.txt"
+          bash tools/mergebasecompare/ci-inputs.sh intended "$HEAD_SHA" "$RUNNER_TEMP/intended-head"
+          bash tools/mergebasecompare/ci-inputs.sh intended "$base" "$RUNNER_TEMP/intended-base"
           "$RUNNER_TEMP/tool/mergebasecompare" report \
-            --intended-base "$RUNNER_TEMP/intended-base.txt" --intended-head "$RUNNER_TEMP/intended-head.txt" \
+            --intended-base "$RUNNER_TEMP/intended-base" --intended-head "$RUNNER_TEMP/intended-head" \
             --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/shards/shard-*.json

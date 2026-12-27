@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=6 relations=18 partial_failures=0 completeness=ok
+languages Python=semantic
+file "calc.py" Python
+file "tests/test_calc.py" Python
+external external:import:calc.add import "calc.add"
+external external:import:calc.unused import "calc.unused"
+external external:import:checks import "checks"
+external external:import:checks.istest import "checks.istest"
+symbol Python:calc.py:function:add 1-2 "def add(a, b)"
+symbol Python:calc.py:function:unused 5-6 "def unused()"
+symbol Python:tests/test_calc.py:function:sums_two_numbers 6-8 "def sums_two_numbers()"
+symbol Python:tests/test_calc.py:function:sums_with_a_qualified_marker 11-13 "def sums_with_a_qualified_marker()"
+symbol Python:tests/test_calc.py:function:mentions_only 16-19 "def mentions_only(): # unused() is imported but only named here and in a string."
+symbol Python:tests/test_calc.py:function:doubled 22-23 "def doubled(a)"
+CALLS Python:tests/test_calc.py:function:doubled -> Python:calc.py:function:add import_resolved 0.86 module/symbol
+CALLS Python:tests/test_calc.py:function:sums_two_numbers -> Python:calc.py:function:add import_resolved 0.86 module/symbol
+CALLS Python:tests/test_calc.py:function:sums_with_a_qualified_marker -> Python:calc.py:function:add import_resolved 0.86 module/symbol
+DATA_FLOWS Python:calc.py:function:add -> Python:tests/test_calc.py:function:doubled import_resolved 0.75 module/symbol
+DATA_FLOWS Python:tests/test_calc.py:function:doubled -> Python:calc.py:function:add import_resolved 0.7 module/symbol
+DEFINES file:calc.py -> Python:calc.py:function:add exact 1 file/symbol
+DEFINES file:calc.py -> Python:calc.py:function:unused exact 1 file/symbol
+DEFINES file:tests/test_calc.py -> Python:tests/test_calc.py:function:doubled exact 1 file/symbol
+DEFINES file:tests/test_calc.py -> Python:tests/test_calc.py:function:mentions_only exact 1 file/symbol
+DEFINES file:tests/test_calc.py -> Python:tests/test_calc.py:function:sums_two_numbers exact 1 file/symbol
+DEFINES file:tests/test_calc.py -> Python:tests/test_calc.py:function:sums_with_a_qualified_marker exact 1 file/symbol
+IMPORTS file:tests/test_calc.py -> external:import:calc.add name_only 0.8 external/external
+IMPORTS file:tests/test_calc.py -> external:import:calc.unused name_only 0.8 external/external
+IMPORTS file:tests/test_calc.py -> external:import:checks name_only 0.8 external/external
+IMPORTS file:tests/test_calc.py -> external:import:checks.istest name_only 0.8 external/external
+IMPORTS file:tests/test_calc.py -> file:calc.py import_resolved 0.88 module/file
+TESTS Python:tests/test_calc.py:function:sums_two_numbers -> Python:calc.py:function:add import_resolved 0.8 module/symbol
+TESTS Python:tests/test_calc.py:function:sums_with_a_qualified_marker -> Python:calc.py:function:add import_resolved 0.8 module/symbol
+records sha256 b69c0d156f725192e6cc3e33e4a5010a10c4956ab1fa61cdd2446033f6220996

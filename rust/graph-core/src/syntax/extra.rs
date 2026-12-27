@@ -777,6 +777,32 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             }
             continue;
         }
+        let value_parent = if lang == Language::OCaml && n.ty() == b"value_definition" {
+            n.parent()
+        } else {
+            None
+        };
+        if let Some(item) = value_parent.and_then(|p| ocaml_modules::structure_item(n, p, src)) {
+            if let ocaml_modules::StructureItem::Group(members) = item {
+                for member in members {
+                    let row = out.emit(
+                        member.binding,
+                        Method,
+                        ctx.owner,
+                        member.name.text(src),
+                        ELEMENT,
+                    );
+                    let line = unsafe { ts_node_start_point(member.keyword).row as usize + 1 };
+                    out.elements
+                        .insert(row, (member.keyword.start(), member.binding.end(), line));
+                }
+            }
+            // Even a hidden row for a private binding would count as a
+            // duplicate when assigning symbol IDs. Still visit its body.
+            ctx.local = true;
+            stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
+            continue;
+        }
         if ctx.owner.is_some() {
             let names = fields(n, src, lang, ctx.local);
             if !names.is_empty() {
@@ -874,9 +900,7 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 BODYLESS
             } else if lang == Language::OCaml {
                 // A let expression also occurs outside a named callable.
-                if n.ty() == b"value_definition"
-                    && n.parent().is_some_and(|p| p.ty() == b"let_expression")
-                {
+                if value_parent.is_some_and(|p| p.ty() == b"let_expression") {
                     LOCAL
                 } else {
                     0
@@ -1137,9 +1161,9 @@ pub(super) fn adjust(
             }
         }
         Language::Hcl => return super::hcl::adjust(row, src, e),
-        Language::Php if n.ty() == b"enum_case" && row.kind == Kind::Variable => {
-            // Publish the span a class constant's const_element would have:
-            // from the name through the value, which the mask blanked.
+        Language::Php | Language::OCaml if row.flags & ELEMENT != 0 => {
+            // A PHP constant includes the value the mask blanked. An OCaml
+            // binding includes its keyword and ends before the next member.
             let Some((start, end, line)) = element else {
                 return e;
             };

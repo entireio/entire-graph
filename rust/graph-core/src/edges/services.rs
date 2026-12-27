@@ -1,8 +1,9 @@
 //! External service endpoints and the internal calls implied by HTTP paths.
+mod frontend_routes;
 mod go;
 use super::*;
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub(super) fn endpoint(
     s: &Symbol,
@@ -380,12 +381,19 @@ impl Bridges {
                 .or_default()
                 .insert(route.id.clone(), ());
         }
+        let frontend = frontend_routes::resolve(
+            inv,
+            self.handlers
+                .iter()
+                .flat_map(|(path, ids)| ids.keys().map(move |id| (path.as_str(), id.as_str()))),
+        );
         let mut paths: HashMap<_, _> = self
             .handlers
             .values()
             .flat_map(|m| m.keys())
             .map(|id| (id.as_str(), ""))
             .collect();
+        paths.extend(frontend.edges.iter().map(|(_, id, _)| (id.as_str(), "")));
         let mut roots = HashMap::new();
         for f in &inv.files {
             if f.language != "GraphQL" {
@@ -423,6 +431,7 @@ impl Bridges {
                 }
             }
         }
+        let mut joined = HashSet::new();
         for (path, callers) in self.calls {
             let Some(handlers) = self.handlers.get(&path) else {
                 continue;
@@ -433,11 +442,30 @@ impl Bridges {
                     if caller == *id {
                         continue;
                     }
+                    joined.insert((caller.clone(), id.clone()));
                     emit(Relation{from_id:caller.clone(),to_id:id.clone(),kind:"CALLS".into(),confidence:confidence.min(0.72),
                         reason:"HTTP client call resolved to local route handler through shared route endpoint".into(),relation_scope:"workspace".into(),
                         resolution:"pattern".into(),target_kind:"symbol".into(),evidence:vec![Evidence::new("route_endpoint_match",file,0,0,&path)],..Default::default()});
                 }
             }
+        }
+        for (caller, id, route) in &frontend.edges {
+            if joined.contains(&(caller.clone(), id.clone())) {
+                continue;
+            }
+            let file = paths[id.as_str()];
+            emit(Relation {
+                from_id: caller.clone(),
+                to_id: id.clone(),
+                kind: "CALLS".into(),
+                confidence: 0.72,
+                reason: "frontend HTTP call resolved to the one local route handler of its method and path".into(),
+                relation_scope: "workspace".into(),
+                resolution: "pattern".into(),
+                target_kind: "symbol".into(),
+                evidence: vec![Evidence::new("frontend_route_match", file, 0, 0, route)],
+                ..Default::default()
+            });
         }
         for (endpoint, fields) in schema {
             let Some(targets) = resolvers.get(&endpoint) else {

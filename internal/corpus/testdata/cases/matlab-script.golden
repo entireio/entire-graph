@@ -1,0 +1,20 @@
+stats files=3 parsed=3 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages MATLAB=semantic
+file "run_report.m" MATLAB
+file "summarize.m" MATLAB
+file "summarize_all.m" MATLAB
+symbol MATLAB:run_report.m:script:run_report 1-13 "run_report"
+symbol MATLAB:run_report.m:function:summarize 6-9 "function s = summarize(v)" in MATLAB:run_report.m:script:run_report
+symbol MATLAB:run_report.m:function:trim 11-13 "function t = trim(v)" in MATLAB:run_report.m:script:run_report
+symbol MATLAB:summarize.m:function:summarize 1-3 "function s = summarize(v)"
+symbol MATLAB:summarize_all.m:function:summarize_all 1-3 "function summarize_all(x)"
+CALLS MATLAB:run_report.m:function:summarize -> MATLAB:run_report.m:function:trim exact 0.95 file/symbol
+CALLS MATLAB:summarize_all.m:function:summarize_all -> MATLAB:summarize.m:function:summarize import_resolved 0.9 module/symbol
+CONTAINS MATLAB:run_report.m:script:run_report -> MATLAB:run_report.m:function:summarize exact 1 file/symbol
+CONTAINS MATLAB:run_report.m:script:run_report -> MATLAB:run_report.m:function:trim exact 1 file/symbol
+DEFINES file:run_report.m -> MATLAB:run_report.m:function:summarize exact 1 file/symbol
+DEFINES file:run_report.m -> MATLAB:run_report.m:function:trim exact 1 file/symbol
+DEFINES file:run_report.m -> MATLAB:run_report.m:script:run_report exact 1 file/symbol
+DEFINES file:summarize.m -> MATLAB:summarize.m:function:summarize exact 1 file/symbol
+DEFINES file:summarize_all.m -> MATLAB:summarize_all.m:function:summarize_all exact 1 file/symbol
+records sha256 fee7f38294211e406c47bd18b5295d0074a141e16dbe4d7f6c8a69f704f8d6be

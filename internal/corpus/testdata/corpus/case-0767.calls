@@ -1,0 +1,2 @@
+Go attributes a provider call inside an anonymous function to its owner
++ Go:cmd/m.go:variable:resourceDBProvider -> Go:dbimpl/d.go:function:ProvideResourceDB

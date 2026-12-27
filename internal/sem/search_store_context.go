@@ -472,7 +472,9 @@ func searchStoreRelationsForIDs(ctx context.Context, db *sql.DB, ids []string, l
 		for _, id := range chunk {
 			binds = append(binds, id)
 		}
-		touching := `from_id IN (` + placeholders + `) OR to_id IN (` + placeholders + `)`
+		// A recursive self-call is no relation to another symbol and takes
+		// no slot.
+		touching := `(from_id IN (` + placeholders + `) OR to_id IN (` + placeholders + `)) AND NOT ` + recursiveCallSQL
 		query := `SELECT from_id, to_id, type, confidence, target_kind, rowid FROM relations WHERE ` + touching +
 			` ORDER BY confidence DESC, rowid LIMIT ?`
 		if excluded != nil {

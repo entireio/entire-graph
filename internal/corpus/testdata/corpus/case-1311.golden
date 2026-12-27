@@ -1,4 +1,4 @@
-stats files=16 parsed=16 symbols=52 relations=115 partial_failures=0 completeness=ok
+stats files=16 parsed=16 symbols=53 relations=120 partial_failures=0 completeness=ok
 languages C#=semantic C++=semantic C=semantic Dart=semantic Go Module=inventory-only Go=semantic Java=semantic YAML=semantic
 file "c/main.c" C
 file "c/util.c" C
@@ -24,14 +24,15 @@ symbol C:c/util.h:field:point.x 3-3 "x int" qualified "point.x" in C:c/util.h:st
 symbol C:c/util.h:field:point.y 3-3 "y int" qualified "point.y" in C:c/util.h:struct:point
 symbol C:c/util.h:type:color_t 4-4 "typedef enum { RED, GREEN } color_t"
 symbol C++:cpp/main.cpp:function:main 2-5 "int main()"
-symbol C++:cpp/shape.hpp:class:Shape 3-3 "class Shape"
-symbol C++:cpp/shape.hpp:method:Shape.Shape 3-3 "virtual ~Shape()" qualified "Shape.Shape" in C++:cpp/shape.hpp:class:Shape
-symbol C++:cpp/shape.hpp:method:Shape.area 3-3 "virtual double area() const = 0" qualified "Shape.area" in C++:cpp/shape.hpp:class:Shape
-symbol C++:cpp/shape.hpp:class:Square 4-10 "class Square : public Shape"
-symbol C++:cpp/shape.hpp:method:Square.Square 6-6 "explicit Square(double s) : s_(s)" qualified "Square.Square" in C++:cpp/shape.hpp:class:Square
-symbol C++:cpp/shape.hpp:method:Square.area 7-7 "double area() const override" qualified "Square.area" in C++:cpp/shape.hpp:class:Square
-symbol C++:cpp/shape.hpp:field:Square.s_ 9-9 "s_ double" qualified "Square.s_" in C++:cpp/shape.hpp:class:Square
-symbol C++:cpp/shape.hpp:function:twice 11-11 "T twice(T v)"
+symbol C++:cpp/shape.hpp:namespace:geo 2-12 "namespace geo"
+symbol C++:cpp/shape.hpp:class:geo.Shape 3-3 "class Shape" qualified "geo.Shape" in C++:cpp/shape.hpp:namespace:geo
+symbol C++:cpp/shape.hpp:method:geo.Shape.area 3-3 "virtual double area() const = 0" qualified "geo.Shape.area" in C++:cpp/shape.hpp:class:geo.Shape
+symbol C++:cpp/shape.hpp:method:geo.Shape.~Shape 3-3 "virtual ~Shape()" qualified "geo.Shape.~Shape" in C++:cpp/shape.hpp:class:geo.Shape
+symbol C++:cpp/shape.hpp:class:geo.Square 4-10 "class Square : public Shape" qualified "geo.Square" in C++:cpp/shape.hpp:namespace:geo
+symbol C++:cpp/shape.hpp:method:geo.Square.Square 6-6 "explicit Square(double s) : s_(s)" qualified "geo.Square.Square" in C++:cpp/shape.hpp:class:geo.Square
+symbol C++:cpp/shape.hpp:method:geo.Square.area 7-7 "double area() const override" qualified "geo.Square.area" in C++:cpp/shape.hpp:class:geo.Square
+symbol C++:cpp/shape.hpp:field:geo.Square.s_ 9-9 "s_ double" qualified "geo.Square.s_" in C++:cpp/shape.hpp:class:geo.Square
+symbol C++:cpp/shape.hpp:function:geo.twice 11-11 "T twice(T v)" qualified "geo.twice" in C++:cpp/shape.hpp:namespace:geo
 symbol C#:cs/Program.cs:class:Program 3-8 "public class Program"
 symbol C#:cs/Program.cs:method:Program.Main 4-7 "public static void Main()" qualified "Program.Main" in C#:cs/Program.cs:class:Program
 symbol C#:cs/Repo.cs:interface:IRepo 2-2 "public interface IRepo"
@@ -69,8 +70,8 @@ symbol Java:java/com/ex/Circle.java:method:Circle.area 5-5 "public double area()
 symbol Java:java/com/ex/Shape.java:interface:Shape 2-2 "public interface Shape"
 symbol Java:java/com/ex/Shape.java:method:Shape.area 2-2 "double area()" qualified "Shape.area" in Java:java/com/ex/Shape.java:interface:Shape
 CALLS C#:cs/Program.cs:method:Program.Main -> C#:cs/Repo.cs:method:Repo.Count type_inferred 0.85 module/symbol
-CALLS C++:cpp/main.cpp:function:main -> C++:cpp/shape.hpp:function:twice name_only 0.68 workspace/symbol
-CALLS C++:cpp/main.cpp:function:main -> C++:cpp/shape.hpp:method:Square.area type_inferred 0.85 module/symbol
+CALLS C++:cpp/main.cpp:function:main -> C++:cpp/shape.hpp:function:geo.twice import_resolved 0.86 module/symbol
+CALLS C++:cpp/main.cpp:function:main -> C++:cpp/shape.hpp:method:geo.Square.area type_inferred 0.85 module/symbol
 CALLS C:c/main.c:function:main -> C:c/util.c:function:add name_only 0.68 workspace/symbol
 CALLS Dart:dart/lib/main.dart:function:main -> Dart:dart/lib/widgets.dart:method:Button.build type_inferred 0.85 module/symbol
 CALLS Dart:dart/lib/widgets.dart:method:Button.build -> Dart:dart/lib/widgets.dart:method:Loggable.log exact 0.92 file/symbol
@@ -86,11 +87,14 @@ CONTAINS C#:cs/Repo.cs:class:Repo -> C#:cs/Repo.cs:method:Repo.Count exact 1 fil
 CONTAINS C#:cs/Repo.cs:interface:IRepo -> C#:cs/Repo.cs:method:IRepo.Count exact 1 file/symbol
 CONTAINS C#:cs/Repo.cs:struct:Pair -> C#:cs/Repo.cs:field:Pair.A exact 1 file/symbol
 CONTAINS C#:cs/Repo.cs:struct:Pair -> C#:cs/Repo.cs:field:Pair.B exact 1 file/symbol
-CONTAINS C++:cpp/shape.hpp:class:Shape -> C++:cpp/shape.hpp:method:Shape.Shape exact 1 file/symbol
-CONTAINS C++:cpp/shape.hpp:class:Shape -> C++:cpp/shape.hpp:method:Shape.area exact 1 file/symbol
-CONTAINS C++:cpp/shape.hpp:class:Square -> C++:cpp/shape.hpp:field:Square.s_ exact 1 file/symbol
-CONTAINS C++:cpp/shape.hpp:class:Square -> C++:cpp/shape.hpp:method:Square.Square exact 1 file/symbol
-CONTAINS C++:cpp/shape.hpp:class:Square -> C++:cpp/shape.hpp:method:Square.area exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:class:geo.Shape -> C++:cpp/shape.hpp:method:geo.Shape.area exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:class:geo.Shape -> C++:cpp/shape.hpp:method:geo.Shape.~Shape exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:class:geo.Square -> C++:cpp/shape.hpp:field:geo.Square.s_ exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:class:geo.Square -> C++:cpp/shape.hpp:method:geo.Square.Square exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:class:geo.Square -> C++:cpp/shape.hpp:method:geo.Square.area exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:namespace:geo -> C++:cpp/shape.hpp:class:geo.Shape exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:namespace:geo -> C++:cpp/shape.hpp:class:geo.Square exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:namespace:geo -> C++:cpp/shape.hpp:function:geo.twice exact 1 file/symbol
 CONTAINS C:c/util.h:struct:point -> C:c/util.h:field:point.x exact 1 file/symbol
 CONTAINS C:c/util.h:struct:point -> C:c/util.h:field:point.y exact 1 file/symbol
 CONTAINS Dart:dart/lib/widgets.dart:class:Button -> Dart:dart/lib/widgets.dart:method:Button.Button exact 1 file/symbol
@@ -115,14 +119,15 @@ DEFINES file:c/util.h -> C:c/util.h:macro:UTIL_H exact 1 file/symbol
 DEFINES file:c/util.h -> C:c/util.h:struct:point exact 1 file/symbol
 DEFINES file:c/util.h -> C:c/util.h:type:color_t exact 1 file/symbol
 DEFINES file:cpp/main.cpp -> C++:cpp/main.cpp:function:main exact 1 file/symbol
-DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:class:Shape exact 1 file/symbol
-DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:class:Square exact 1 file/symbol
-DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:field:Square.s_ exact 1 file/symbol
-DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:function:twice exact 1 file/symbol
-DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:Shape.Shape exact 1 file/symbol
-DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:Shape.area exact 1 file/symbol
-DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:Square.Square exact 1 file/symbol
-DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:Square.area exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:class:geo.Shape exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:class:geo.Square exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:field:geo.Square.s_ exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:function:geo.twice exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:geo.Shape.area exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:geo.Shape.~Shape exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:geo.Square.Square exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:geo.Square.area exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:namespace:geo exact 1 file/symbol
 DEFINES file:cs/Program.cs -> C#:cs/Program.cs:class:Program exact 1 file/symbol
 DEFINES file:cs/Program.cs -> C#:cs/Program.cs:method:Program.Main exact 1 file/symbol
 DEFINES file:cs/Repo.cs -> C#:cs/Repo.cs:class:Repo exact 1 file/symbol
@@ -159,7 +164,7 @@ DEFINES file:java/com/ex/Circle.java -> Java:java/com/ex/Circle.java:method:Circ
 DEFINES file:java/com/ex/Circle.java -> Java:java/com/ex/Circle.java:method:Circle.area exact 1 file/symbol
 DEFINES file:java/com/ex/Shape.java -> Java:java/com/ex/Shape.java:interface:Shape exact 1 file/symbol
 DEFINES file:java/com/ex/Shape.java -> Java:java/com/ex/Shape.java:method:Shape.area exact 1 file/symbol
-EXTENDS C++:cpp/shape.hpp:class:Square -> C++:cpp/shape.hpp:class:Shape exact 0.9 file/symbol
+EXTENDS C++:cpp/shape.hpp:class:geo.Square -> C++:cpp/shape.hpp:class:geo.Shape exact 0.9 file/symbol
 EXTENDS Dart:dart/lib/widgets.dart:class:Button -> Dart:dart/lib/widgets.dart:class:Widget exact 0.9 file/symbol
 IMPLEMENTS C#:cs/Repo.cs:class:Repo -> C#:cs/Repo.cs:interface:IRepo exact 0.7 file/symbol
 IMPLEMENTS Dart:dart/lib/widgets.dart:class:Button -> Dart:dart/lib/widgets.dart:trait:Loggable exact 0.9 file/symbol
@@ -171,16 +176,17 @@ IMPORTS file:cpp/main.cpp -> file:cpp/shape.hpp import_resolved 0.95 module/file
 IMPORTS file:cs/Program.cs -> file:cs/Repo.cs import_resolved 0.86 module/file
 IMPORTS file:dart/lib/main.dart -> file:dart/lib/widgets.dart import_resolved 0.9 module/file
 IMPORTS file:go/main.go -> file:go/util/util.go import_resolved 0.93 module/file
-INHERITS C++:cpp/shape.hpp:class:Square -> C++:cpp/shape.hpp:class:Shape exact 0.9 file/symbol
+INHERITS C++:cpp/shape.hpp:class:geo.Square -> C++:cpp/shape.hpp:class:geo.Shape exact 0.9 file/symbol
 INHERITS Dart:dart/lib/widgets.dart:class:Button -> Dart:dart/lib/widgets.dart:class:Widget exact 0.9 file/symbol
 OVERRIDES C#:cs/Repo.cs:method:Repo.Count -> C#:cs/Repo.cs:method:IRepo.Count exact 0.85 module/symbol
-OVERRIDES C++:cpp/shape.hpp:method:Square.area -> C++:cpp/shape.hpp:method:Shape.area exact 0.85 module/symbol
+OVERRIDES C++:cpp/shape.hpp:method:geo.Square.area -> C++:cpp/shape.hpp:method:geo.Shape.area exact 0.85 module/symbol
 OVERRIDES Dart:dart/lib/widgets.dart:method:Button.build -> Dart:dart/lib/widgets.dart:method:Widget.build exact 0.85 module/symbol
 OVERRIDES Java:java/com/ex/Circle.java:method:Circle.area -> Java:java/com/ex/Shape.java:method:Shape.area exact 0.85 module/symbol
 READS_FIELD Go:go/util/util.go:method:Store.Read -> Go:go/util/util.go:field:Store.n type_inferred 0.9 file/symbol
 RETURNS_TYPE Go:go/util/util.go:function:NewStore -> Go:go/util/util.go:type:Store exact 0.85 file/symbol
-SIMILAR_TO C++:cpp/shape.hpp:method:Shape.Shape -> C++:cpp/shape.hpp:method:Shape.area pattern 1 workspace/symbol
+SIMILAR_TO C++:cpp/shape.hpp:method:geo.Shape.area -> C++:cpp/shape.hpp:method:geo.Shape.~Shape pattern 1 workspace/symbol
+USES_TYPE C++:cpp/shape.hpp:method:geo.Shape.~Shape -> C++:cpp/shape.hpp:class:geo.Shape import_resolved 0.85 module/symbol
 USES_TYPE Go:go/util/util.go:function:NewStore -> Go:go/util/util.go:type:Store exact 0.85 file/symbol
 USES_TYPE Go:go/util/util.go:method:Store.Read -> Go:go/util/util.go:type:Store exact 0.85 file/symbol
 WRITES_FIELD Java:java/com/ex/Circle.java:method:Circle.Circle -> Java:java/com/ex/Circle.java:field:Circle.r type_inferred 0.9 file/symbol
-records sha256 bed3dbf45ca4aa0dcbd2e3b31c6199e3ea83a128809bdb3f3bf2b8464f92c532
+records sha256 19143c7b814673e46e3813d26d9740be1e5d62f33dd4356f8667cf2ae8cbf2ac

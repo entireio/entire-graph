@@ -501,6 +501,10 @@ type SymbolRecord struct {
 	// ambiguous same-name definitions. Private, so the frozen schema and the
 	// compound-v1 IDs are unchanged.
 	bodyless bool
+	// testMarker: an annotation, attribute or decorator makes this callable a
+	// test whatever its name. The companion reads it to link the test to
+	// what it calls; private, and carried by the caches like bodyless.
+	testMarker bool
 	// cPlusPlusOwners carry legal lexical namespace/class owner spellings used
 	// only to match a bodyless declaration to its out-of-line C++ definition.
 	cPlusPlusOwners         []string
@@ -788,7 +792,8 @@ func (s profileSpec) emits(relationType string) bool { return s.relations[relati
 // keeps reports whether the profile emits a relation and drops the evidence it
 // omits. A test-scope marker (a Rust function in a #[cfg(test)] module) is the
 // only sign that its source is test code in a production file, so a profile
-// with testScopeMarkers keeps it and its first evidence item.
+// with testScopeMarkers keeps it and its first evidence item. Every profile
+// keeps the mark of a recursive self-call the same way.
 func (s profileSpec) keeps(r *RelationRecord) bool {
 	marker := s.testScopeMarkers && isTestScopeMarker(*r)
 	if !s.emits(r.Type) && !marker {
@@ -798,7 +803,7 @@ func (s profileSpec) keeps(r *RelationRecord) bool {
 		return false
 	}
 	if !s.includeEvidence {
-		if marker {
+		if marker || recursiveMark(*r) {
 			r.Evidence = r.Evidence[:1:1]
 		} else {
 			r.Evidence = nil
@@ -1018,10 +1023,11 @@ var rustSemanticSupport = func() map[string][]string {
 		"MSBuild Project":   {"IMPORTS"},
 		"Common Lisp":       {"CALLS", "IMPORTS"},
 		"DreamMaker":        {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
-		"GDScript":          {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		"GDScript":          {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "LISTENS_ON"},
+		"MATLAB":            {"CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"},
 		"Robot Framework":   {"CALLS", "IMPORTS"},
 		"Verilog":           {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
-		"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+		"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS", "USES_TYPE"},
 		"Solidity":          {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
 	}
 	for _, language := range rustComponentLanguages {
@@ -1322,6 +1328,12 @@ type sourceContext struct {
 	ignores  ignoreMatcher
 	close    func() error
 	warnings []ProviderWarning
+	// The companion's language for each .m file (m_verdict.go); nil when
+	// the listing holds none or the companion could not decide.
+	mVerdicts map[string]mVerdict
+	// listing is the full policy-filtered listing, before OnlyFiles narrows
+	// paths.
+	listing []string
 	// repoIgnored reports what the REPOSITORY's own ignore files removed from the
 	// listing Git produced, or nil when they removed nothing.
 	repoIgnored *RepoIgnoreReport
@@ -1835,6 +1847,33 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			if loaded == nil {
 				sc.extraction.start()
 			}
+		}
+		// The language of .m files, decided once for the whole listing
+		// before any is keyed or read.
+		listing := sc.listing
+		if listing == nil {
+			listing = sc.paths
+		}
+		verdicts, verr := mFileVerdicts(ctx, engine, listing, cancellableRead)
+		if verr != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			sc.warnings = append(sc.warnings, mLanguageFallbackWarning(verr))
+			verdicts = mFallbackVerdicts(listing)
+		}
+		sc.mVerdicts = verdicts
+		if sc.extraction != nil {
+			sc.extraction.mVerdicts = verdicts
+		}
+		if sc.overlay != nil {
+			sc.overlay.mVerdicts = verdicts
+			head := sc.overlay.head.listing
+			if head == nil {
+				head = sc.overlay.head.paths
+			}
+			// Without the head's verdicts no cached .m file is reused.
+			sc.overlay.headMVerdicts, _ = mFileVerdicts(ctx, engine, head, sc.overlay.head.read)
 		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
@@ -2483,7 +2522,11 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		return sourceContext{}, err
 	}
 	paths := opened.paths
+	// The full policy-filtered listing decides .m languages, before any
+	// selection narrows what is parsed.
+	listing := opened.paths
 	if len(options.OnlyFiles) > 0 {
+		listing = slices.Clone(opened.paths)
 		allowed := make(map[string]bool, len(options.OnlyFiles))
 		for _, filePath := range options.OnlyFiles {
 			allowed[filepath.ToSlash(filepath.Clean(filePath))] = true
@@ -2523,6 +2566,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		})
 	}
 	return sourceContext{
+		listing:     listing,
 		absRepo:     absRepo,
 		key:         key,
 		commit:      commit,
@@ -22515,22 +22559,28 @@ var manifestImportFiles = []string{
 // tsconfig and jsconfig files above each JavaScript source. Verification
 // also supplies listed Cargo manifests to check their implicit crate roots.
 // The Rust bridge sends those manifests as source files already.
-func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
+func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, godotPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
 	paths := append([]string{}, manifestImportFiles...)
 	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
 	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
 	paths = append(paths, cargoPaths...)
 	paths = append(paths, inferCargoManifestsFromRustPaths(rustPaths, read)...)
-	// The nearest pubspec defines a Dart package even if it is excluded
-	// from the inventory. Check negative lookups on worktree reuse too.
-	dirs := make(map[string]bool)
-	for _, file := range dartPaths {
-		for dir := path.Dir(file); !dirs[dir]; dir = path.Dir(dir) {
-			if err := ctx.Err(); err != nil {
-				return err
+	// The nearest pubspec defines a Dart package, and the nearest
+	// project.godot the autoloads of a GDScript file, even if excluded from
+	// the inventory. Check negative lookups on worktree reuse too.
+	for _, marker := range []struct {
+		files []string
+		name  string
+	}{{dartPaths, "pubspec.yaml"}, {godotPaths, "project.godot"}} {
+		dirs := make(map[string]bool)
+		for _, file := range marker.files {
+			for dir := path.Dir(file); !dirs[dir]; dir = path.Dir(dir) {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				dirs[dir] = true
+				paths = append(paths, path.Join(dir, marker.name))
 			}
-			dirs[dir] = true
-			paths = append(paths, path.Join(dir, "pubspec.yaml"))
 		}
 	}
 	seen := map[string]bool{}

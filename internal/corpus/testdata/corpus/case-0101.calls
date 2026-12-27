@@ -1,0 +1,4 @@
+Zsh resolves helpers from a sourced sibling script
++ IMPORTS file:main.zsh -> file:lib.zsh import_resolved
++ Zsh:main.zsh:function:run -> Zsh:lib.zsh:function:helper import_resolved
++ file:main.zsh -> Zsh:main.zsh:function:run exact

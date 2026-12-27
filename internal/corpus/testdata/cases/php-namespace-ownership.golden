@@ -1,0 +1,45 @@
+stats files=2 parsed=2 symbols=11 relations=29 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Checkout.php" PHP
+file "Invoices.php" PHP
+symbol PHP:Checkout.php:namespace:Payments 2-5 "namespace Payments"
+symbol PHP:Checkout.php:function:Payments.checkout 4-4 "function checkout(Invoice $bill): int" qualified "Payments.checkout" in PHP:Checkout.php:namespace:Payments
+symbol PHP:Checkout.php:function:Payments.issue 5-5 "function issue(): Invoice" qualified "Payments.issue" in PHP:Checkout.php:namespace:Payments
+symbol PHP:Checkout.php:namespace:Refunds 7-9 "namespace Refunds"
+symbol PHP:Checkout.php:function:Refunds.credit 9-9 "function credit(Receipt $bill): int" qualified "Refunds.credit" in PHP:Checkout.php:namespace:Refunds
+symbol PHP:Invoices.php:namespace:Returns.Billing 2-6 "namespace Returns\\Billing" qualified "Returns.Billing"
+symbol PHP:Invoices.php:class:Returns.Billing.Invoice 3-5 "class Invoice" qualified "Returns.Billing.Invoice" in PHP:Invoices.php:namespace:Returns.Billing
+symbol PHP:Invoices.php:method:Returns.Billing.Invoice.amount 4-4 "public function amount(): int" qualified "Returns.Billing.Invoice.amount" in PHP:Invoices.php:class:Returns.Billing.Invoice
+symbol PHP:Invoices.php:namespace:Shop.Billing 7-11 "namespace Shop\\Billing" qualified "Shop.Billing"
+symbol PHP:Invoices.php:class:Shop.Billing.Invoice 8-10 "class Invoice" qualified "Shop.Billing.Invoice" in PHP:Invoices.php:namespace:Shop.Billing
+symbol PHP:Invoices.php:method:Shop.Billing.Invoice.amount 9-9 "public function amount(): int" qualified "Shop.Billing.Invoice.amount" in PHP:Invoices.php:class:Shop.Billing.Invoice
+CALLS PHP:Checkout.php:function:Payments.checkout -> PHP:Invoices.php:method:Shop.Billing.Invoice.amount type_inferred 0.83 module/symbol
+CALLS PHP:Checkout.php:function:Refunds.credit -> PHP:Invoices.php:method:Returns.Billing.Invoice.amount type_inferred 0.83 module/symbol
+CONSTRUCTS PHP:Checkout.php:function:Payments.issue -> PHP:Invoices.php:class:Shop.Billing.Invoice import_resolved 0.86 module/symbol
+CONTAINS PHP:Checkout.php:namespace:Payments -> PHP:Checkout.php:function:Payments.checkout exact 1 file/symbol
+CONTAINS PHP:Checkout.php:namespace:Payments -> PHP:Checkout.php:function:Payments.issue exact 1 file/symbol
+CONTAINS PHP:Checkout.php:namespace:Refunds -> PHP:Checkout.php:function:Refunds.credit exact 1 file/symbol
+CONTAINS PHP:Invoices.php:class:Returns.Billing.Invoice -> PHP:Invoices.php:method:Returns.Billing.Invoice.amount exact 1 file/symbol
+CONTAINS PHP:Invoices.php:class:Shop.Billing.Invoice -> PHP:Invoices.php:method:Shop.Billing.Invoice.amount exact 1 file/symbol
+CONTAINS PHP:Invoices.php:namespace:Returns.Billing -> PHP:Invoices.php:class:Returns.Billing.Invoice exact 1 file/symbol
+CONTAINS PHP:Invoices.php:namespace:Shop.Billing -> PHP:Invoices.php:class:Shop.Billing.Invoice exact 1 file/symbol
+DEFINES file:Checkout.php -> PHP:Checkout.php:function:Payments.checkout exact 1 file/symbol
+DEFINES file:Checkout.php -> PHP:Checkout.php:function:Payments.issue exact 1 file/symbol
+DEFINES file:Checkout.php -> PHP:Checkout.php:function:Refunds.credit exact 1 file/symbol
+DEFINES file:Checkout.php -> PHP:Checkout.php:namespace:Payments exact 1 file/symbol
+DEFINES file:Checkout.php -> PHP:Checkout.php:namespace:Refunds exact 1 file/symbol
+DEFINES file:Invoices.php -> PHP:Invoices.php:class:Returns.Billing.Invoice exact 1 file/symbol
+DEFINES file:Invoices.php -> PHP:Invoices.php:class:Shop.Billing.Invoice exact 1 file/symbol
+DEFINES file:Invoices.php -> PHP:Invoices.php:method:Returns.Billing.Invoice.amount exact 1 file/symbol
+DEFINES file:Invoices.php -> PHP:Invoices.php:method:Shop.Billing.Invoice.amount exact 1 file/symbol
+DEFINES file:Invoices.php -> PHP:Invoices.php:namespace:Returns.Billing exact 1 file/symbol
+DEFINES file:Invoices.php -> PHP:Invoices.php:namespace:Shop.Billing exact 1 file/symbol
+IMPORTS file:Checkout.php -> file:Invoices.php import_resolved 0.87 module/file
+PARAM_TYPE PHP:Checkout.php:function:Payments.checkout -> PHP:Invoices.php:class:Shop.Billing.Invoice import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:Checkout.php:function:Refunds.credit -> PHP:Invoices.php:class:Returns.Billing.Invoice import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:Checkout.php:function:Payments.issue -> PHP:Invoices.php:class:Shop.Billing.Invoice import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:Invoices.php:method:Returns.Billing.Invoice.amount -> PHP:Invoices.php:method:Shop.Billing.Invoice.amount pattern 1 workspace/symbol
+USES_TYPE PHP:Checkout.php:function:Payments.checkout -> PHP:Invoices.php:class:Shop.Billing.Invoice import_resolved 0.85 module/symbol
+USES_TYPE PHP:Checkout.php:function:Payments.issue -> PHP:Invoices.php:class:Shop.Billing.Invoice import_resolved 0.85 module/symbol
+USES_TYPE PHP:Checkout.php:function:Refunds.credit -> PHP:Invoices.php:class:Returns.Billing.Invoice import_resolved 0.85 module/symbol
+records sha256 66278f448254f222d3cf695e8cacd9697e467ce0498e4f40cad0bca9b16aacfa

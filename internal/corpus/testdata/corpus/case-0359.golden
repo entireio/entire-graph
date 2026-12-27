@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=14 relations=42 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=14 relations=43 partial_failures=0 completeness=ok
 languages Bash=semantic YAML=semantic
 file ".github/workflows/ci.yml" YAML
 file ".github/workflows/reusable.yml" YAML
@@ -34,6 +34,7 @@ symbol YAML:docker-compose.yml:resource:compose.service.db 4-5 "docker compose s
 symbol YAML:docker-compose.yml:resource:compose.service.cache 6-7 "docker compose service cache" qualified "compose.service.cache"
 symbol YAML:docker-compose.yml:resource:compose.service.api 8-12 "docker compose service api" qualified "compose.service.api"
 symbol YAML:docker-compose.yml:resource:compose.service.worker 13-19 "docker compose service worker" qualified "compose.service.worker"
+CALLS YAML:.github/workflows/ci.yml:job:jobs.build -> file:scripts/build.sh exact 0.9 workspace/file
 CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/build pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.deploy -> external:config:github-actions/deploy pattern 0.85 external/config
 CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.lint -> external:config:github-actions/lint pattern 0.85 external/config
@@ -76,4 +77,4 @@ RESOURCE_DEPENDS_ON YAML:docker-compose.yml:resource:compose.service.api -> YAML
 RESOURCE_DEPENDS_ON YAML:docker-compose.yml:resource:compose.service.api -> YAML:docker-compose.yml:resource:compose.service.db exact 0.9 file/symbol
 RESOURCE_DEPENDS_ON YAML:docker-compose.yml:resource:compose.service.worker -> YAML:docker-compose.yml:resource:compose.service.base exact 0.82 file/symbol
 RESOURCE_DEPENDS_ON YAML:docker-compose.yml:resource:compose.service.worker -> YAML:docker-compose.yml:resource:compose.service.db exact 0.9 file/symbol
-records sha256 75a2306cba85da5893fa183f82337ecf5f01bd4b62483c09960f072d8904d62e
+records sha256 c9788023be37af8f4ee26d416feccb9efee5711281166c321b4a31d2bd4d3587

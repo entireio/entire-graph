@@ -1,0 +1,40 @@
+stats files=8 parsed=8 symbols=11 relations=18 partial_failures=0 completeness=ok
+languages MATLAB=semantic
+file "a/dup.m" MATLAB
+file "b/dup.m" MATLAB
+file "check.m" MATLAB
+file "src/+geo/+util/norm2.m" MATLAB
+file "src/+geo/Point.m" MATLAB
+file "src/+geo/area.m" MATLAB
+file "src/plot_area.m" MATLAB
+file "src/private/check.m" MATLAB
+symbol MATLAB:a/dup.m:function:dup 1-2 "function dup(x)"
+symbol MATLAB:b/dup.m:function:dup 1-2 "function dup(x)"
+symbol MATLAB:check.m:function:check 1-2 "function check(v)"
+symbol MATLAB:src/+geo/+util/norm2.m:function:norm2 1-3 "function n = norm2(p)"
+symbol MATLAB:src/+geo/Point.m:class:Point 1-12 "classdef Point"
+symbol MATLAB:src/+geo/Point.m:property:Point.X 3-3 "X" qualified "Point.X" in MATLAB:src/+geo/Point.m:class:Point
+symbol MATLAB:src/+geo/Point.m:property:Point.Y 4-4 "Y" qualified "Point.Y" in MATLAB:src/+geo/Point.m:class:Point
+symbol MATLAB:src/+geo/Point.m:method:Point.Point 7-10 "function obj = Point(x, y)" qualified "Point.Point" in MATLAB:src/+geo/Point.m:class:Point
+symbol MATLAB:src/+geo/area.m:function:area 1-3 "function a = area(r)"
+symbol MATLAB:src/plot_area.m:function:plot_area 1-7 "function plot_area(r)"
+symbol MATLAB:src/private/check.m:function:check 1-3 "function check(v)"
+CALLS MATLAB:src/plot_area.m:function:plot_area -> MATLAB:src/+geo/+util/norm2.m:function:norm2 import_resolved 0.9 module/symbol
+CALLS MATLAB:src/plot_area.m:function:plot_area -> MATLAB:src/+geo/area.m:function:area import_resolved 0.9 module/symbol
+CALLS MATLAB:src/plot_area.m:function:plot_area -> MATLAB:src/private/check.m:function:check import_resolved 0.9 module/symbol
+CONSTRUCTS MATLAB:src/plot_area.m:function:plot_area -> MATLAB:src/+geo/Point.m:class:Point import_resolved 0.9 module/symbol
+CONTAINS MATLAB:src/+geo/Point.m:class:Point -> MATLAB:src/+geo/Point.m:method:Point.Point exact 1 file/symbol
+CONTAINS MATLAB:src/+geo/Point.m:class:Point -> MATLAB:src/+geo/Point.m:property:Point.X exact 1 file/symbol
+CONTAINS MATLAB:src/+geo/Point.m:class:Point -> MATLAB:src/+geo/Point.m:property:Point.Y exact 1 file/symbol
+DEFINES file:a/dup.m -> MATLAB:a/dup.m:function:dup exact 1 file/symbol
+DEFINES file:b/dup.m -> MATLAB:b/dup.m:function:dup exact 1 file/symbol
+DEFINES file:check.m -> MATLAB:check.m:function:check exact 1 file/symbol
+DEFINES file:src/+geo/+util/norm2.m -> MATLAB:src/+geo/+util/norm2.m:function:norm2 exact 1 file/symbol
+DEFINES file:src/+geo/Point.m -> MATLAB:src/+geo/Point.m:class:Point exact 1 file/symbol
+DEFINES file:src/+geo/Point.m -> MATLAB:src/+geo/Point.m:method:Point.Point exact 1 file/symbol
+DEFINES file:src/+geo/Point.m -> MATLAB:src/+geo/Point.m:property:Point.X exact 1 file/symbol
+DEFINES file:src/+geo/Point.m -> MATLAB:src/+geo/Point.m:property:Point.Y exact 1 file/symbol
+DEFINES file:src/+geo/area.m -> MATLAB:src/+geo/area.m:function:area exact 1 file/symbol
+DEFINES file:src/plot_area.m -> MATLAB:src/plot_area.m:function:plot_area exact 1 file/symbol
+DEFINES file:src/private/check.m -> MATLAB:src/private/check.m:function:check exact 1 file/symbol
+records sha256 ecc4fb94f4d124b230e9901a8736672acf6da9294615d9903d5c3b5b006f3681

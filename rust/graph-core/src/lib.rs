@@ -19,6 +19,7 @@ mod incremental;
 mod inventory;
 mod legacy;
 mod manifests;
+mod matlab;
 mod model;
 #[cfg(test)]
 mod non_ascii_tests;
@@ -51,10 +52,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
     match l {
         "COBOL" | "Fortran" => legacy::parse(file),
         "Svelte" | "Astro" => fallback::components::parse(file).0,
-        "C" | "C++" => Parsed {
-            entities: c::extract(s),
-            ..Default::default()
-        },
+        "C" | "C++" => syntax::c_family::fast(file),
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
         | "Ruby" | "Perl" => syntax::parse_keeping(p, l, s, keep),
         "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
@@ -62,6 +60,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
+        "MATLAB" => matlab::parse(p, s),
         "Groovy" | "Kotlin" if gradle::build(p) => {
             let mut parsed = syntax::parse_keeping(p, l, s, keep);
             gradle::tasks(p, s, &mut parsed.entities);
@@ -160,14 +159,16 @@ fn parse_declarations(
     full: bool,
     scip_sites: bool,
 ) -> (Parsed, Option<fallback::components::View>) {
-    if scip_sites && syntax::call_sites::needs_validation(&f.language) {
+    if f.cached {
+        debug_assert_eq!(f.language, "Scala");
+        (syntax::call_sites::cached_scala(f), None)
+    } else if scip_sites && syntax::call_sites::needs_validation(&f.language) {
         (syntax::parse_for_sites(f), None)
     } else if matches!(f.language.as_str(), "Svelte" | "Astro") {
         let (parsed, view) = fallback::components::parse(f);
         (parsed, Some(view))
-    } else if full && matches!(f.language.as_str(), "C" | "C++") {
-        syntax::c_family::classify(f);
-        (syntax::c_family::parse_refined(f), None)
+    } else if matches!(f.language.as_str(), "C" | "C++") {
+        (syntax::c_family::declarations(f, full), None)
     } else {
         (parse(f), None)
     }
@@ -191,6 +192,19 @@ fn apply_declarations(
     f: &mut File,
     (parsed, view): (Parsed, Option<fallback::components::View>),
 ) -> Vec<Diagnostic> {
+    if f.cached {
+        // Only Scala's positive call list needed parsing. The host owns
+        // the cached declarations and any syntax diagnostics.
+        debug_assert_eq!(f.language, "Scala");
+        f.call_exclusions = parsed.call_exclusions;
+        for mut failure in parsed.failures {
+            failure.effect_on_semantic_completeness =
+                "cached Scala symbols retained; direct calls and constructions may be missing"
+                    .into();
+            f.failures.push(failure);
+        }
+        return parsed.warnings;
+    }
     if let Some(view) = view {
         if !syntax_only {
             view.apply(f);
@@ -204,6 +218,10 @@ fn apply_declarations(
     f.solidity = parsed.solidity;
     f.failures.extend(parsed.failures);
     if !syntax_only {
+        if let Some(sites) = parsed.namespace_sites {
+            f.namespace_sites = Ok(sites).into();
+        }
+        f.import_sites = parsed.import_sites;
         f.module_sites = parsed.module_sites;
         f.legacy = parsed.legacy;
         syntax::js_scopes::check_truncation(f);
@@ -264,17 +282,23 @@ fn populate_stream<R>(
         workers,
         read,
         |f| {
-            if f.cached {
-                if !f.declaration_frame.is_empty() && provider::restore_declarations(f).is_err() {
-                    f.cached = false;
-                    return (Vec::new(), None);
-                }
-                // Keep cached declarations. Recover only the call-site
-                // information that is absent from private symbol rows.
+            if f.cached
+                && !f.declaration_frame.is_empty()
+                && provider::restore_declarations(f).is_err()
+            {
+                f.cached = false;
+                return (Vec::new(), None);
+            }
+            // A failed Scala restore would lose every direct call. Let it
+            // use the bounded retry below, keeping its cached symbols.
+            if f.cached && (syntax_only || f.language != "Scala") {
+                // Import sites are file-local facts. They survive even
+                // when a changed neighbor invalidates resolution replay.
                 if !syntax_only {
                     if scip_sites && syntax::call_sites::needs_validation(&f.language) {
                         let parsed = syntax::parse_for_sites(f);
                         f.call_exclusions = parsed.call_exclusions;
+                        f.import_sites = parsed.import_sites;
                         f.module_sites = parsed.module_sites;
                         f.failures.extend(parsed.failures);
                     } else {
@@ -285,11 +309,15 @@ fn populate_stream<R>(
                             let frame = std::mem::take(&mut f.resolution_frame);
                             f.resolution = incremental::decode(&frame, f.content.len());
                         }
+                        let restored = syntax::import_context::Cached::restore(f);
+                        if !restored && (f.resolution.is_none() || f.language == "Python") {
+                            // A pack at its size limit or a symbols-only
+                            // input may lack the optional file facts.
+                            syntax::call_sites::restore(f, full);
+                        }
                         if let Some(state) = &f.resolution {
                             f.call_exclusions =
                                 syntax::call_sites::Exclusions::Native(state.exclusions.clone());
-                        } else {
-                            syntax::call_sites::restore(f, full);
                         }
                     }
                 }
@@ -298,7 +326,7 @@ fn populate_stream<R>(
             let parsed = parse_declarations(f, full, scip_sites);
             #[cfg(test)]
             let parsed = timeout_hook::apply(f, parsed, grouped);
-            if grouped && parse_timed_out(&parsed.0) {
+            if (grouped || f.cached) && parse_timed_out(&parsed.0) {
                 return (Vec::new(), Some(Box::new(parsed)));
             }
             (apply_declarations(key, syntax_only, f, parsed), None)
@@ -494,6 +522,7 @@ pub fn run() -> io::Result<()> {
     let (path, profile) = match args.as_slice() {
         [flag] if flag == "--provider-v2" => return provider::run(),
         [flag] if flag == "--parse-v2" => return raw::run(),
+        [flag] if flag == "--m-verdict-v1" => return inventory::m_verdict::run(),
         [path] => (path, Profile::Fast),
         [flag, mode, path] if flag == "--profile" && (mode == "fast" || mode == "full") => (
             path,
@@ -551,14 +580,15 @@ pub fn snapshot(repo: &Path, profile: Profile, output: impl Write) -> io::Result
         }
         if !full {
             // A test-scope TESTS relation keeps its scope marker, the only
-            // sign that its source is test code in a production file.
-            let marker = r.kind == "TESTS"
-                && r.evidence.first().is_some_and(|e| {
-                    matches!(
-                        e.kind.as_str(),
-                        edges::rust_tests::TEST_SCOPE | edges::rust_tests::TEST_SUPPORT
-                    )
-                });
+            // sign that its source is test code in a production file, and a
+            // recursive call keeps the mark that leaves it out of counts.
+            let marker = r.evidence.first().is_some_and(|e| match r.kind.as_str() {
+                "TESTS" => matches!(
+                    e.kind.as_str(),
+                    edges::rust_tests::TEST_SCOPE | edges::rust_tests::TEST_SUPPORT
+                ),
+                _ => edges::recursive(&r),
+            });
             r.evidence.truncate(usize::from(marker));
         }
         r.record_type = "relation";
@@ -673,9 +703,15 @@ fn resolve_with_sites(
     // test in an inline #[cfg(test)] module reads as a production caller.
     let mut rust_tests = edges::rust_tests::Scopes::new(inv);
     let mut dependencies = manifests::Links::new(inv);
+    let mut test_calls = if full {
+        edges::test_calls::Calls::new(inv)
+    } else {
+        edges::test_calls::Calls::default()
+    };
     let mut observe = |r: Relation| {
         if full {
-            bridges.observe(&r)
+            bridges.observe(&r);
+            test_calls.observe(&r);
         }
         rust_tests.observe(&r);
         dependencies.observe(&r);
@@ -718,9 +754,10 @@ fn resolve_with_sites(
             .map(|s| s.name.clone()),
     );
     incremental::check_routes(inv, &routes.handled);
-    let failures =
+    let mut failures =
         edges::resolve_masked_with_sites(inv, &mut observe, &routes.masks, &routes.handled, sites);
     drop(routes);
+    syntax::java_scopes::mapper::resolve(inv, &mut observe, &mut failures);
     if !failures.is_empty() {
         inv.failures.extend(failures);
         inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
@@ -728,6 +765,7 @@ fn resolve_with_sites(
     syntax::registrations::mounted(inv, &mut observe);
     if full {
         bridges.finish(inv, &mut emit);
+        syntax::desktop_bridge::resolve(inv, &mut emit);
     }
     // After every pass that emits imports, before the passes that follow.
     dependencies.finish(inv, &mut emit);
@@ -740,6 +778,8 @@ fn resolve_with_sites(
             inv.failures.extend(failures);
             inv.failures.sort_by(|a, b| a.file_path.cmp(&b.file_path));
         }
+        // After the naming-convention pass, which keeps the pairs it relates.
+        test_calls.finish(&mut emit);
     }
     hcl::resolve(inv, &mut emit);
     yaml::resolve(inv, &mut emit);

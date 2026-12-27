@@ -1,0 +1,44 @@
+stats files=2 parsed=2 symbols=11 relations=28 partial_failures=0 completeness=ok
+languages C++=semantic
+file "checkout.cpp" C++
+file "invoices.hpp" C++
+symbol C++:checkout.cpp:function:checkout 4-4 "int checkout(Invoice& bill)"
+symbol C++:checkout.cpp:function:issue 5-5 "Invoice issue()"
+symbol C++:checkout.cpp:namespace:refunds 7-10 "namespace refunds"
+symbol C++:checkout.cpp:function:refunds.credit 9-9 "int credit(Invoice& bill)" qualified "refunds.credit" in C++:checkout.cpp:namespace:refunds
+symbol C++:invoices.hpp:namespace:returns 1-6 "namespace returns"
+symbol C++:invoices.hpp:class:returns.Invoice 2-5 "class Invoice" qualified "returns.Invoice" in C++:invoices.hpp:namespace:returns
+symbol C++:invoices.hpp:method:returns.Invoice.amount 4-4 "int amount()" qualified "returns.Invoice.amount" in C++:invoices.hpp:class:returns.Invoice
+symbol C++:invoices.hpp:namespace:shop 7-12 "namespace shop::billing"
+symbol C++:invoices.hpp:namespace:shop.billing 7-12 "namespace shop::billing" qualified "shop.billing" in C++:invoices.hpp:namespace:shop
+symbol C++:invoices.hpp:class:shop.billing.Invoice 8-11 "class Invoice" qualified "shop.billing.Invoice" in C++:invoices.hpp:namespace:shop.billing
+symbol C++:invoices.hpp:method:shop.billing.Invoice.amount 10-10 "int amount()" qualified "shop.billing.Invoice.amount" in C++:invoices.hpp:class:shop.billing.Invoice
+CALLS C++:checkout.cpp:function:checkout -> C++:invoices.hpp:method:shop.billing.Invoice.amount type_inferred 0.83 module/symbol
+CALLS C++:checkout.cpp:function:refunds.credit -> C++:invoices.hpp:method:returns.Invoice.amount type_inferred 0.83 module/symbol
+CONSTRUCTS C++:checkout.cpp:function:issue -> C++:invoices.hpp:class:shop.billing.Invoice import_resolved 0.86 module/symbol
+CONTAINS C++:checkout.cpp:namespace:refunds -> C++:checkout.cpp:function:refunds.credit exact 1 file/symbol
+CONTAINS C++:invoices.hpp:class:returns.Invoice -> C++:invoices.hpp:method:returns.Invoice.amount exact 1 file/symbol
+CONTAINS C++:invoices.hpp:class:shop.billing.Invoice -> C++:invoices.hpp:method:shop.billing.Invoice.amount exact 1 file/symbol
+CONTAINS C++:invoices.hpp:namespace:returns -> C++:invoices.hpp:class:returns.Invoice exact 1 file/symbol
+CONTAINS C++:invoices.hpp:namespace:shop.billing -> C++:invoices.hpp:class:shop.billing.Invoice exact 1 file/symbol
+CONTAINS C++:invoices.hpp:namespace:shop -> C++:invoices.hpp:namespace:shop.billing exact 1 file/symbol
+DATA_FLOWS C++:invoices.hpp:class:shop.billing.Invoice -> C++:checkout.cpp:function:issue import_resolved 0.75 module/symbol
+DEFINES file:checkout.cpp -> C++:checkout.cpp:function:checkout exact 1 file/symbol
+DEFINES file:checkout.cpp -> C++:checkout.cpp:function:issue exact 1 file/symbol
+DEFINES file:checkout.cpp -> C++:checkout.cpp:function:refunds.credit exact 1 file/symbol
+DEFINES file:checkout.cpp -> C++:checkout.cpp:namespace:refunds exact 1 file/symbol
+DEFINES file:invoices.hpp -> C++:invoices.hpp:class:returns.Invoice exact 1 file/symbol
+DEFINES file:invoices.hpp -> C++:invoices.hpp:class:shop.billing.Invoice exact 1 file/symbol
+DEFINES file:invoices.hpp -> C++:invoices.hpp:method:returns.Invoice.amount exact 1 file/symbol
+DEFINES file:invoices.hpp -> C++:invoices.hpp:method:shop.billing.Invoice.amount exact 1 file/symbol
+DEFINES file:invoices.hpp -> C++:invoices.hpp:namespace:returns exact 1 file/symbol
+DEFINES file:invoices.hpp -> C++:invoices.hpp:namespace:shop exact 1 file/symbol
+DEFINES file:invoices.hpp -> C++:invoices.hpp:namespace:shop.billing exact 1 file/symbol
+IMPORTS file:checkout.cpp -> file:invoices.hpp import_resolved 0.95 module/file
+PARAM_TYPE C++:checkout.cpp:function:checkout -> C++:invoices.hpp:class:shop.billing.Invoice import_resolved 0.85 module/symbol
+PARAM_TYPE C++:checkout.cpp:function:refunds.credit -> C++:invoices.hpp:class:returns.Invoice import_resolved 0.85 module/symbol
+RETURNS_TYPE C++:checkout.cpp:function:issue -> C++:invoices.hpp:class:shop.billing.Invoice import_resolved 0.85 module/symbol
+USES_TYPE C++:checkout.cpp:function:checkout -> C++:invoices.hpp:class:shop.billing.Invoice import_resolved 0.85 module/symbol
+USES_TYPE C++:checkout.cpp:function:issue -> C++:invoices.hpp:class:shop.billing.Invoice import_resolved 0.85 module/symbol
+USES_TYPE C++:checkout.cpp:function:refunds.credit -> C++:invoices.hpp:class:returns.Invoice import_resolved 0.85 module/symbol
+records sha256 defa365a236863eedf9f84b57795652cb4d99c32c3df4736d2b2d261795f751a

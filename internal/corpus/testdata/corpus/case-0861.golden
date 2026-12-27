@@ -11,8 +11,8 @@ symbol Java:User.java:method:User.two 3-3 "public void two(Svc svc)" qualified "
 symbol Java:User.java:method:User.three 4-4 "public void three(Svc svc)" qualified "User.three" in Java:User.java:class:User
 symbol Java:User.java:method:User.one 5-5 "public void one(Svc svc)" qualified "User.one" in Java:User.java:class:User
 CALLS Java:User.java:method:User.one -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 type_inferred 0.83 module/symbol
-CALLS Java:User.java:method:User.three -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 type_inferred 0.83 module/symbol
-CALLS Java:User.java:method:User.two -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 type_inferred 0.83 module/symbol
+CALLS Java:User.java:method:User.three -> Java:Svc.java:method:Svc.build#sig:375432f1177ad284 type_inferred 0.83 module/symbol
+CALLS Java:User.java:method:User.two -> Java:Svc.java:method:Svc.build#sig:04bb4d5e4170a1fa type_inferred 0.83 module/symbol
 CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.build#sig:04bb4d5e4170a1fa exact 1 file/symbol
 CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.build#sig:375432f1177ad284 exact 1 file/symbol
 CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 exact 1 file/symbol
@@ -33,4 +33,4 @@ PARAM_TYPE Java:User.java:method:User.two -> Java:Svc.java:class:Svc import_reso
 USES_TYPE Java:User.java:method:User.one -> Java:Svc.java:class:Svc import_resolved 0.85 module/symbol
 USES_TYPE Java:User.java:method:User.three -> Java:Svc.java:class:Svc import_resolved 0.85 module/symbol
 USES_TYPE Java:User.java:method:User.two -> Java:Svc.java:class:Svc import_resolved 0.85 module/symbol
-records sha256 051c9584841be4d3aeb0c379409ae3c9f3e06a2a6a7e05885c4a7313ee7aef35
+records sha256 58779e1f06c52491ae4a0db549c5a1beed714bdc855aa3799fa7a66dc4b872e9

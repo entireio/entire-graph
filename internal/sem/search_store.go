@@ -177,6 +177,7 @@ type searchStoreMeta struct {
 	HasCPP          bool    `json:"has_cpp,omitempty"`
 	HasJSOwners     bool    `json:"has_js_object_owners,omitempty"`
 	HasGenerated    bool    `json:"has_generated_files,omitempty"`
+	HasTestMarkers  bool    `json:"has_test_markers,omitempty"`
 	CacheVersion    string  `json:"cache_version"`
 	ProviderVersion string  `json:"provider_version"`
 	Commit          string  `json:"commit"`
@@ -240,6 +241,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		HasCPP:          len(cache.CPP) > 0,
 		HasJSOwners:     len(cache.SymbolJSObjectOwners) > 0,
 		HasGenerated:    len(cache.GeneratedFiles) > 0,
+		HasTestMarkers:  len(cache.TestMarkerSymbolIDs) > 0,
 		CacheVersion:    cache.CacheVersion,
 		ProviderVersion: cache.ProviderVersion,
 		Commit:          cache.Commit,
@@ -262,6 +264,9 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	if meta.HasGenerated {
 		metaValues["generated_files"] = cache.GeneratedFiles
+	}
+	if meta.HasTestMarkers {
+		metaValues["test_markers"] = cache.TestMarkerSymbolIDs
 	}
 	if meta.HasCPP {
 		// Read only for complete loads so a focused lookup need not decode
@@ -665,9 +670,15 @@ func readSearchStoreMetaKey(ctx context.Context, db *sql.DB, key string, value a
 	return nil
 }
 
-// readSearchStoreGenerated restores FileRecord.Generated's source list; both
+// readSearchStoreGenerated restores FileRecord.Generated's source list and the
+// symbols that carry a test marker; both
 // the full and the focused load read it.
 func readSearchStoreGenerated(ctx context.Context, db *sql.DB, meta searchStoreMeta, cache *cachedSearchSnapshot) error {
+	if meta.HasTestMarkers {
+		if err := readSearchStoreMetaKey(ctx, db, "test_markers", &cache.TestMarkerSymbolIDs); err != nil {
+			return err
+		}
+	}
 	if !meta.HasGenerated {
 		return nil
 	}
@@ -1129,8 +1140,8 @@ const SearchStoreUnavailableCode = "W_SEARCH_STORE_UNAVAILABLE"
 // rewritten. Renderers keep such a warning out of every coverage and
 // completeness count and print it after the answer instead: neighbors,
 // impact and query through writeRunWarningLines, def with its own lines,
-// and explain through its own text path. The prompt-context
-// hook's clean() (scripts/entire-graph-prompt-context.py) matches the same codes.
+// and explain through its own text path. The prompt hook reads JSON warnings
+// and reports possible HEAD drift alongside matching source.
 func IsRunWarning(code string) bool {
 	return code == SearchStoreUnavailableCode || code == CacheEntryRebuiltCode || code == SnapshotNotCachedCode ||
 		code == HeadWorktreeDiffersCode || code == HeadDriftUncheckedCode ||

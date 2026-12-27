@@ -3,6 +3,7 @@
 include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod apex;
+pub(crate) mod bash_scopes;
 mod bindings;
 mod blocks;
 pub(crate) mod c_family;
@@ -18,7 +19,8 @@ pub(crate) mod go_dispatch;
 mod go_gap;
 pub(crate) mod go_values;
 mod groovy;
-mod hcl;
+pub(crate) mod hcl;
+pub(crate) mod import_context;
 mod js_parameters;
 pub(crate) mod kotlin_members;
 pub(crate) mod ocaml_modules;
@@ -29,8 +31,12 @@ pub(crate) mod verilog;
 mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
+mod csharp_paths;
+pub(crate) mod desktop_bridge;
+pub(crate) use csharp_paths::{path_key, same_name, same_path, spellings, UsingKind, UsingLevel};
 pub(crate) mod csharp_patterns;
 pub(crate) mod field_types;
+pub(crate) mod http_routes;
 pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;
 pub(crate) mod julia_scopes;
@@ -38,6 +44,7 @@ pub(crate) mod lexical;
 pub(crate) mod local_bindings;
 mod mask;
 pub(crate) mod module_sites;
+pub(crate) mod namespaces;
 pub(crate) mod objc;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 pub(crate) mod php_scopes;
@@ -47,6 +54,7 @@ pub(crate) mod python_scopes;
 mod recovery;
 pub(crate) mod references;
 pub(crate) mod ruby_scopes;
+pub(crate) mod run_scripts;
 pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
@@ -54,6 +62,7 @@ pub(crate) mod rust_receivers;
 mod secondary;
 pub(crate) mod solidity;
 mod sql;
+mod test_markers;
 pub(crate) use sql::tables as sql_tables;
 pub(crate) mod zig_paths;
 
@@ -708,7 +717,10 @@ fn parse_tree(
     let tsx = path.to_ascii_lowercase().ends_with(".tsx");
     let (lang, grammar) = grammar_for(language, path, flow, tsx)
         .unwrap_or_else(|| unreachable!("unexpected language {language}"));
-    if mode == ParseMode::Exclusions && !call_sites::needed(lang, src) {
+    if mode == ParseMode::Exclusions
+        && !call_sites::needed(lang, src)
+        && !import_context::supported(lang)
+    {
         return Parsed::default();
     }
     if lang == Language::Sql {
@@ -742,7 +754,6 @@ fn parse_tree(
     }
     let masked = match lang {
         Language::TypeScript => std::borrow::Cow::Owned(mask::typescript(src, tsx)),
-        Language::Zsh => std::borrow::Cow::Owned(mask::zsh(src)),
         Language::Java => std::borrow::Cow::Owned(mask::java(src)),
         Language::FSharp => std::borrow::Cow::Owned(mask::fsharp(src)),
         Language::CSharp => std::borrow::Cow::Owned(mask::csharp(src)),
@@ -886,7 +897,30 @@ fn parse_masked(
                 continue;
             }
         }
-        if let ParseMode::Scip { cached } = mode {
+        // TypeScript's declaration mask can hide a real loader followed by
+        // a property access, e.g. import("./part").then(...). Only the
+        // original tree can establish the scope of such a call.
+        parsed.import_sites = if lang == Language::TypeScript && *masked != *src {
+            match parser.parse(src) {
+                Some(raw) => {
+                    let original = unsafe { ts_tree_root_node(raw.0) };
+                    import_context::collect(original, src, lang)
+                }
+                None => {
+                    parsed.failures.push(diagnostic(
+                        path,
+                        "E_PARSE_TIMEOUT",
+                        "tree-sitter parse exceeded 5s while recovering import sites".into(),
+                    ));
+                    import_context::collect(root, src, lang)
+                }
+            }
+        } else {
+            import_context::collect(root, src, lang)
+        };
+        if lang == Language::Scala && call_sites::needed(lang, src) {
+            parsed.call_exclusions = call_sites::scala_calls(root);
+        } else if let ParseMode::Scip { cached } = mode {
             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
             if cached {
                 parsed.module_sites = module_sites::collect(root, src, lang);
@@ -952,6 +986,7 @@ fn parse_masked(
                     parameter_names(row.node, src)
                 };
                 entity.signature_types = signature_types(row.node, src);
+                entity.test_marker = test_markers::marked(row.node, src, lang);
             }
         }
         blocks::entities(root, src, lang, &mut parsed.entities);
@@ -990,11 +1025,22 @@ fn parse_masked(
         if lang == Language::ObjectiveC {
             recovery::objc_methods(src, &mut parsed.entities)
         }
-        parsed.entities.sort_by(|a, b| {
-            a.relation_start()
-                .cmp(&b.relation_start())
-                .then_with(|| a.name.cmp(&b.name))
-        });
+        if lang == Language::Php {
+            parsed.namespace_sites = Some(Box::new(namespaces::php(
+                root,
+                src,
+                Some(&mut parsed.entities),
+            )));
+        }
+        if lang == Language::Php && parsed.entities.iter().any(|e| e.kind == "namespace") {
+            parsed.entities.sort_by_key(|e| e.source_start_byte);
+        } else {
+            parsed.entities.sort_by(|a, b| {
+                a.relation_start()
+                    .cmp(&b.relation_start())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+        }
         if root.has_error()
             && !(lang == Language::Kotlin
                 && !out.exceeded

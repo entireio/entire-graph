@@ -24,11 +24,11 @@ the pull request lookup failed (an error outranks a conflict). On a conflict
 the conflicting files are named on stdout, as GitHub Actions error
 annotations and, when GITHUB_STEP_SUMMARY is set, in the job summary.
 
-Why this check exists: GitHub does not run ``pull_request`` workflows for a
-pull request that conflicts with its base branch, and nothing on the pull
-request says so. The workflow runs this check on every push to a branch, and
-on a pull request's opening, reopening and edits (such as a changed base) while
-it still merges, so the missing test run becomes a visible failure.
+On a ``pull_request`` event, only ready pull requests count. If none remain,
+skip the check. Merge queue pushes keep the default branch fallback.
+This check can report conflicts introduced by a later base change. The
+scheduled ready-conflicts workflow diagnoses heads for which GitHub
+suppresses the pull request event entirely.
 
 Standard library only; it needs Git 2.38 or later for ``merge-tree
 --write-tree`` and the GitHub CLI for ``--branch``.
@@ -126,15 +126,14 @@ def report_conflict(files, kinds, base_name):
     noun = "file conflicts" if count == 1 else "files conflict"
     headline = (
         f"This branch cannot be merged into {base_name} cleanly: "
-        f"{count} {noun}. GitHub does not start the test workflow for a pull "
-        f"request that conflicts with its base branch, so no test has run on "
-        f"this commit."
+        f"{count} {noun}. GitHub skips new pull request test runs while "
+        "the conflict exists."
     )
     remedy = (
-        f"Merge {base_name} into this branch, resolve the conflicts and push: "
-        f"the push runs this check again and starts the test workflow. If "
-        f"{base_name} changes so that the conflict disappears, re-running this "
-        f"check turns it green, but the test workflow still needs a push."
+        f"Merge {base_name} into this branch and resolve the conflicts. "
+        f"If the conflict was resolved on {base_name}, rerun this check. "
+        "Push the resolution to a ready pull request or mark a draft ready "
+        "to start the tests."
     )
     print(f"::error title=Merge conflict with {escape_property(base_name)}::"
           f"{escape_data(headline + ' ' + remedy)}")
@@ -174,12 +173,13 @@ def check(base, head, base_name):
     return CLEAN
 
 
-def open_pull_request_bases(repository, owner, branch):
+def open_pull_request_bases(repository, owner, branch, ready_only):
     """Return (bases, error): the distinct base branches, sorted, of the open
     pull requests whose head is owner:branch."""
+    query = ".[] | select(.draft == false) | .base.ref" if ready_only else ".[].base.ref"
     proc = subprocess.run(
         ["gh", "api", "--paginate", "-X", "GET", f"repos/{repository}/pulls",
-         "-f", "state=open", "-f", f"head={owner}:{branch}", "--jq", ".[].base.ref"],
+         "-f", "state=open", "-f", f"head={owner}:{branch}", "--jq", query],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -191,18 +191,23 @@ def open_pull_request_bases(repository, owner, branch):
 
 
 def check_branch(head, branch, owner, repository, default_branch, remote):
-    """Check head against the base of every open pull request from branch, or
-    against the default branch when there is none. Returns the highest status."""
-    bases, error = open_pull_request_bases(repository, owner, branch)
+    """Check the applicable bases for this branch and return the highest status."""
+    # A branch may target several bases. A draft targeting another base must
+    # not fail a ready pull request, even when they share a head.
+    ready_only = os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+    bases, error = open_pull_request_bases(repository, owner, branch, ready_only)
     if bases is None:
         print(f"::error title=Merge check failed::Could not list the open pull "
               f"requests from {escape_data(branch)}: {escape_data(error)}")
         print(f"Could not list the open pull requests from {plain(branch)}: {plain(error)}")
         return ERROR
+    if not bases and ready_only:
+        print(f"No open pull request from {plain(branch)} is ready for review. Skipping.")
+        return CLEAN
     if not bases:
         print(f"No pull request is open from {plain(branch)}: checking against the "
               f"default branch {plain(default_branch)}, the base a new pull request "
-              f"gets. Opening a pull request runs this check again against its base.")
+              f"gets. A ready pull request runs this check again against its base.")
         bases = [default_branch]
     status = CLEAN
     for index, base in enumerate(bases):

@@ -1,0 +1,5 @@
+A Rust function marked with a test attribute, plain or of an async runtime, links to the function it calls through a use declaration whatever its name; a marked test that only names an imported function in a comment or string gets no link, and an unmarked helper is no test
++ TESTS Rust:src/ops_test.rs:function:sums_two_numbers -> Rust:src/ops.rs:function:add import_resolved
++ TESTS Rust:src/ops_test.rs:function:sums_in_a_runtime -> Rust:src/ops.rs:function:add import_resolved
+- TESTS Rust:src/ops_test.rs:function:mentions_only -> Rust:src/ops.rs:function:unused
+- TESTS Rust:src/ops_test.rs:function:doubled -> Rust:src/ops.rs:function:add

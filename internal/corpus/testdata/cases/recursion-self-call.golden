@@ -1,0 +1,172 @@
+stats files=22 parsed=22 symbols=54 relations=93 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic Go=semantic Java=semantic JavaScript=semantic Kotlin=semantic PHP=semantic Python=semantic Ruby=semantic Rust=semantic TypeScript=semantic
+file "A.java" Java
+file "B.java" Java
+file "a.c" C
+file "a.go" Go
+file "a.js" JavaScript
+file "a.py" Python
+file "a.rb" Ruby
+file "a.rs" Rust
+file "a.ts" TypeScript
+file "b.c" C
+file "b.kt" Kotlin
+file "b.py" Python
+file "c.go" Go
+file "c.py" Python
+file "m.cpp" C++
+file "q.c" C
+file "q.cpp" C++
+file "q.js" JavaScript
+file "q.php" PHP
+file "q.rb" Ruby
+file "q.rs" Rust
+file "t.rs" Rust
+symbol Java:A.java:class:A 1-6 "class A"
+symbol Java:A.java:method:A.fact 2-2 "int fact(int n)" qualified "A.fact" in Java:A.java:class:A
+symbol Java:A.java:method:A.plain 3-3 "int plain(int n)" qualified "A.plain" in Java:A.java:class:A
+symbol Java:A.java:method:A.over#sig:7617144ad15dc90e 4-4 "void over(int n)" qualified "A.over" in Java:A.java:class:A
+symbol Java:A.java:method:A.over#sig:c7dad5970c9d6680 5-5 "void over(String s)" qualified "A.over" in Java:A.java:class:A
+symbol Java:B.java:class:B 1-9 "class B"
+symbol Java:B.java:method:B.fact 2-4 "int fact(int n)" qualified "B.fact" in Java:B.java:class:B
+symbol Java:B.java:method:B.plain 6-8 "int plain(int n)" qualified "B.plain" in Java:B.java:class:B
+symbol C:a.c:function:fact 1-1 "int fact(int n)"
+symbol C:a.c:function:plain 2-2 "int plain(int n)"
+symbol Go:a.go:function:fib 3-8 "func fib(n int) int"
+symbol Go:a.go:function:plain 10-10 "func plain(n int) int"
+symbol JavaScript:a.js:function:walk 1-3 "function walk(node)"
+symbol JavaScript:a.js:function:plain 4-6 "function plain(x)"
+symbol JavaScript:a.js:function:arrow 7-7 "arrow = (n) =>"
+symbol Python:a.py:function:fact 1-2 "def fact(n)"
+symbol Python:a.py:function:plain 4-5 "def plain(n)"
+symbol Python:a.py:function:shadowed 7-8 "def shadowed(shadowed)"
+symbol Python:a.py:function:is_even 10-11 "def is_even(n)"
+symbol Python:a.py:function:is_odd 13-14 "def is_odd(n)"
+symbol Ruby:a.rb:function:fact 1-3 "def fact(n)"
+symbol Ruby:a.rb:function:plain 5-7 "def plain(n)"
+symbol Rust:a.rs:function:depth 1-3 "fn depth(n: u32) -> u32"
+symbol Rust:a.rs:function:plain 4-4 "fn plain(n: u32) -> u32"
+symbol TypeScript:a.ts:function:count 1-3 "function count(xs: number[]): number"
+symbol TypeScript:a.ts:function:plain 4-6 "function plain(x: number): number"
+symbol C:b.c:function:fact 1-4 "int fact(int n)"
+symbol C:b.c:function:plain 6-9 "int plain(int n)"
+symbol Kotlin:b.kt:function:countdown 1-3 "fun countdown(n: Int): Int"
+symbol Kotlin:b.kt:function:plain 5-7 "fun plain(n: Int): Int"
+symbol Python:b.py:class:Tree 1-3 "class Tree"
+symbol Python:b.py:method:Tree.walk 2-3 "def walk(self)" qualified "Tree.walk" in Python:b.py:class:Tree
+symbol Python:b.py:function:walk 6-7 "def walk()"
+symbol Python:b.py:function:outer#sig:a01fc34648e2c00e 10-13 "def outer()"
+symbol Python:b.py:function:outer#sig:a01fc34648e2c00e#2 11-12 "def outer()" in Python:b.py:function:outer#sig:a01fc34648e2c00e
+symbol Go:c.go:function:other 3-3 "func other() int"
+symbol Go:c.go:function:rebind 5-8 "func rebind() int"
+symbol Go:c.go:function:onego 10-10 "func onego(n int) int"
+symbol Python:c.py:function:one 1-1 "def one(n)"
+symbol C++:m.cpp:struct:Node 1-4 "struct Node"
+symbol C++:m.cpp:method:Node.run#sig:0c8c964fd5e83a1c 2-2 "void run()" qualified "Node.run" in C++:m.cpp:struct:Node
+symbol C++:m.cpp:method:Node.run#sig:7c6eea4bd3fa41bd 3-3 "void run(int n)" qualified "Node.run" in C++:m.cpp:struct:Node
+symbol C++:m.cpp:function:run 6-6 "void Node::run()"
+symbol C:q.c:function:write 1-4 "int write(struct s *sys, int fd)"
+symbol C++:q.cpp:function:sort 1-4 "void sort(int* a, int n)"
+symbol C++:q.cpp:function:run 6-9 "void Node::run()"
+symbol JavaScript:q.js:function:log 1-4 "function log(x)"
+symbol JavaScript:q.js:function:tick 5-7 "function tick()"
+symbol JavaScript:q.js:function:outer 8-13 "function outer()"
+symbol JavaScript:q.js:function:inner 9-11 "function inner()" in JavaScript:q.js:function:outer
+symbol PHP:q.php:function:save 2-5 "function save($o)"
+symbol Ruby:q.rb:function:load 1-3 "def load(p)"
+symbol Rust:q.rs:function:read 1-4 "fn read(p: &str) -> String"
+symbol Rust:t.rs:function:typed 1-5 "fn typed<T>(n: usize)"
+CALLS C:a.c:function:fact -> C:a.c:function:fact exact 0.92 file/symbol
+CALLS C:b.c:function:fact -> C:b.c:function:fact exact 0.92 file/symbol
+CALLS Go:a.go:function:fib -> Go:a.go:function:fib exact 0.92 file/symbol
+CALLS Go:c.go:function:onego -> Go:c.go:function:onego exact 0.92 file/symbol
+CALLS Java:A.java:method:A.over#sig:7617144ad15dc90e -> Java:A.java:method:A.over#sig:c7dad5970c9d6680 type_inferred 0.8 file/symbol
+CALLS JavaScript:q.js:function:inner -> JavaScript:q.js:function:outer exact 0.92 file/symbol
+CALLS Python:a.py:function:fact -> Python:a.py:function:fact exact 0.92 file/symbol
+CALLS Python:a.py:function:is_even -> Python:a.py:function:is_odd exact 0.92 file/symbol
+CALLS Python:a.py:function:is_odd -> Python:a.py:function:is_even exact 0.92 file/symbol
+CALLS Python:b.py:method:Tree.walk -> Python:b.py:function:walk exact 0.92 file/symbol
+CALLS Python:c.py:function:one -> Python:c.py:function:one exact 0.92 file/symbol
+CALLS Rust:a.rs:function:depth -> Rust:a.rs:function:depth exact 0.92 file/symbol
+CALLS Rust:t.rs:function:typed -> Rust:t.rs:function:typed exact 0.92 file/symbol
+CONTAINS C++:m.cpp:struct:Node -> C++:m.cpp:method:Node.run#sig:0c8c964fd5e83a1c exact 1 file/symbol
+CONTAINS C++:m.cpp:struct:Node -> C++:m.cpp:method:Node.run#sig:7c6eea4bd3fa41bd exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.fact exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.over#sig:7617144ad15dc90e exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.over#sig:c7dad5970c9d6680 exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.plain exact 1 file/symbol
+CONTAINS Java:B.java:class:B -> Java:B.java:method:B.fact exact 1 file/symbol
+CONTAINS Java:B.java:class:B -> Java:B.java:method:B.plain exact 1 file/symbol
+CONTAINS JavaScript:q.js:function:outer -> JavaScript:q.js:function:inner exact 1 file/symbol
+CONTAINS Python:b.py:class:Tree -> Python:b.py:method:Tree.walk exact 1 file/symbol
+CONTAINS Python:b.py:function:outer#sig:a01fc34648e2c00e -> Python:b.py:function:outer#sig:a01fc34648e2c00e#2 exact 1 file/symbol
+DATA_FLOWS JavaScript:q.js:function:outer -> JavaScript:q.js:function:inner exact 0.75 file/symbol
+DEFINES file:A.java -> Java:A.java:class:A exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.fact exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.over#sig:7617144ad15dc90e exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.over#sig:c7dad5970c9d6680 exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.plain exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:class:B exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:method:B.fact exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:method:B.plain exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:fact exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:plain exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:fib exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:plain exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:arrow exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:plain exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:walk exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:fact exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:is_even exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:is_odd exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:plain exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:shadowed exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:function:fact exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:function:plain exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:function:depth exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:function:plain exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:count exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:plain exact 1 file/symbol
+DEFINES file:b.c -> C:b.c:function:fact exact 1 file/symbol
+DEFINES file:b.c -> C:b.c:function:plain exact 1 file/symbol
+DEFINES file:b.kt -> Kotlin:b.kt:function:countdown exact 1 file/symbol
+DEFINES file:b.kt -> Kotlin:b.kt:function:plain exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:class:Tree exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:outer#sig:a01fc34648e2c00e exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:outer#sig:a01fc34648e2c00e#2 exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:walk exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:method:Tree.walk exact 1 file/symbol
+DEFINES file:c.go -> Go:c.go:function:onego exact 1 file/symbol
+DEFINES file:c.go -> Go:c.go:function:other exact 1 file/symbol
+DEFINES file:c.go -> Go:c.go:function:rebind exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:function:one exact 1 file/symbol
+DEFINES file:m.cpp -> C++:m.cpp:function:run exact 1 file/symbol
+DEFINES file:m.cpp -> C++:m.cpp:method:Node.run#sig:0c8c964fd5e83a1c exact 1 file/symbol
+DEFINES file:m.cpp -> C++:m.cpp:method:Node.run#sig:7c6eea4bd3fa41bd exact 1 file/symbol
+DEFINES file:m.cpp -> C++:m.cpp:struct:Node exact 1 file/symbol
+DEFINES file:q.c -> C:q.c:function:write exact 1 file/symbol
+DEFINES file:q.cpp -> C++:q.cpp:function:run exact 1 file/symbol
+DEFINES file:q.cpp -> C++:q.cpp:function:sort exact 1 file/symbol
+DEFINES file:q.js -> JavaScript:q.js:function:inner exact 1 file/symbol
+DEFINES file:q.js -> JavaScript:q.js:function:log exact 1 file/symbol
+DEFINES file:q.js -> JavaScript:q.js:function:outer exact 1 file/symbol
+DEFINES file:q.js -> JavaScript:q.js:function:tick exact 1 file/symbol
+DEFINES file:q.php -> PHP:q.php:function:save exact 1 file/symbol
+DEFINES file:q.rb -> Ruby:q.rb:function:load exact 1 file/symbol
+DEFINES file:q.rs -> Rust:q.rs:function:read exact 1 file/symbol
+DEFINES file:t.rs -> Rust:t.rs:function:typed exact 1 file/symbol
+SIMILAR_TO C:a.c:function:fact -> C:b.c:function:fact pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:fact -> Java:A.java:method:A.fact pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:fact -> Java:B.java:method:B.fact pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:plain -> C:b.c:function:plain pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:plain -> Java:A.java:method:A.plain pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
+SIMILAR_TO C:b.c:function:fact -> Java:A.java:method:A.fact pattern 1 workspace/symbol
+SIMILAR_TO C:b.c:function:fact -> Java:B.java:method:B.fact pattern 1 workspace/symbol
+SIMILAR_TO C:b.c:function:plain -> Java:A.java:method:A.plain pattern 1 workspace/symbol
+SIMILAR_TO C:b.c:function:plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
+SIMILAR_TO Java:A.java:method:A.fact -> Java:B.java:method:B.fact pattern 1 workspace/symbol
+SIMILAR_TO Java:A.java:method:A.plain -> Java:B.java:method:B.plain pattern 1 workspace/symbol
+USES_TYPE C++:m.cpp:function:run -> C++:m.cpp:struct:Node exact 0.85 file/symbol
+USES_TYPE C++:q.cpp:function:run -> C++:m.cpp:struct:Node name_only 0.75 module/symbol
+records sha256 6c880625f1a017513142601e705fc5ca7c542adcbc4d0628e8b3d60c2a8183f2

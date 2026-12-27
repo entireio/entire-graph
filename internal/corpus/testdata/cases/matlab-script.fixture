@@ -1,0 +1,26 @@
+fixture-archive v1
+file "run_report.m" 195
+% Build and print the report
+data = [3 1 2];
+summary = summarize(data);
+fprintf('%d\n', summary);
+
+function s = summarize(v)
+s = sort(v);
+s = trim(s);
+end
+
+function t = trim(v)
+t = v(2:end);
+end
+
+file "summarize.m" 37
+function s = summarize(v)
+s = v;
+end
+
+file "summarize_all.m" 44
+function summarize_all(x)
+summarize(x);
+end
+

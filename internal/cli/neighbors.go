@@ -533,7 +533,7 @@ func buildNeighborResponseFromReader(
 	outgoingTotals := make(map[string]int, len(focuses))
 	requested := flags.relations()
 	for _, relation := range snapshot.Relations {
-		if !neighborRelationMatches(requested, relation.Type) {
+		if !neighborRelationMatches(requested, relation.Type) || sem.RecursiveCall(relation) {
 			continue
 		}
 		if flags.Direction != "out" && focusIDs[relation.ToID] {

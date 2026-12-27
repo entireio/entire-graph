@@ -1,0 +1,2 @@
+Ruby external framework calls exclude local classes with a matching suffix
+- Ruby:other.rb:method:Other.work -> Ruby:thing.rb:method:Base.transaction

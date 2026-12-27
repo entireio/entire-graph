@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=13 relations=36 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=13 relations=38 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Base.java" Java
 file "Child.java" Java
@@ -17,9 +17,11 @@ symbol Java:Child2.java:method:Child2.shutdown 3-3 "public void shutdown()" qual
 symbol Java:User.java:class:User 2-5 "public class User"
 symbol Java:User.java:method:User.use 3-3 "public void use(Child worker)" qualified "User.use" in Java:User.java:class:User
 symbol Java:User.java:method:User.ctl 4-4 "public void ctl(Base b)" qualified "User.ctl" in Java:User.java:class:User
-CALLS Java:Child.java:method:Child.bare -> Java:Base.java:method:Base.start name_only 0.68 workspace/symbol
+CALLS Java:Child.java:method:Child.bare -> Java:Base.java:method:Base.start type_inferred 0.82 module/symbol
+CALLS Java:Child.java:method:Child.close -> Java:Base.java:method:Base.close type_inferred 0.88 module/symbol
 CALLS Java:Child.java:method:Child.go -> Java:Base.java:method:Base.start type_inferred 0.82 module/symbol
 CALLS Java:Child.java:method:Child.own -> Java:Child.java:method:Child.go type_inferred 0.9 file/symbol
+CALLS Java:Child2.java:method:Child2.shutdown -> Java:Base.java:method:Base.close type_inferred 0.88 module/symbol
 CALLS Java:User.java:method:User.ctl -> Java:Base.java:method:Base.start type_inferred 0.83 module/symbol
 CALLS Java:User.java:method:User.use -> Java:Base.java:method:Base.start type_inferred 0.82 module/symbol
 CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.close exact 1 file/symbol
@@ -53,4 +55,4 @@ PARAM_TYPE Java:User.java:method:User.ctl -> Java:Base.java:class:Base import_re
 PARAM_TYPE Java:User.java:method:User.use -> Java:Child.java:class:Child import_resolved 0.85 module/symbol
 USES_TYPE Java:User.java:method:User.ctl -> Java:Base.java:class:Base import_resolved 0.85 module/symbol
 USES_TYPE Java:User.java:method:User.use -> Java:Child.java:class:Child import_resolved 0.85 module/symbol
-records sha256 d5f735396dae847fe4e3fc897fe7b31723f564720a77544e0a231f2e85773ce3
+records sha256 f6980d49b91b19c47ef2e89ef9a62d2097c5cad6393ffc60035e4ce43af44fbd

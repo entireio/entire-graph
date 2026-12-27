@@ -64,7 +64,15 @@ fn language_matrix() {
         ),
         ("lua/ledger.lua", "Lua", 4, "function", "Ledger.new", 2, 6),
         ("ocaml/ledger.ml", "OCaml", 5, "function", "add", 3, 3),
-        ("php/Ledger.php", "PHP", 3, "method", "Ledger.add", 9, 12),
+        (
+            "php/Ledger.php",
+            "PHP",
+            4,
+            "method",
+            "Fixtures.Ledger.add",
+            9,
+            12,
+        ),
         ("r/ledger.r", "R", 3, "function", "make_ledger", 1, 3),
         (
             "scala/Ledger.scala",

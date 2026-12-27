@@ -1,0 +1,3 @@
+Kotlin top-level function imports bind to the declaration in the other file
+- Kotlin:kt/Kid.kt:method:Kid.run -> external:symbol:app.helper.helper
++ Kotlin:kt/Kid.kt:method:Kid.run -> Kotlin:kt/Gear.kt:function:helper

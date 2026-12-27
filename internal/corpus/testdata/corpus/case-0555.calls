@@ -1,0 +1,3 @@
+C# selects the one-argument overload for a single argument
+- C#:A.cs:method:P.OneArg -> C#:A.cs:method:P.Banner#sig:be10ba61b0ae005d
++ C#:A.cs:method:P.OneArg -> C#:A.cs:method:P.Banner#sig:f5bb8ca8046d0de2

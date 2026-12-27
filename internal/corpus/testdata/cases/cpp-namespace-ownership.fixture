@@ -1,0 +1,26 @@
+fixture-archive v1
+file "checkout.cpp" 246
+#include "invoices.hpp"
+
+using shop::billing::Invoice;
+int checkout(Invoice& bill) { return bill.amount(); }
+Invoice issue() { return Invoice(); }
+
+namespace refunds {
+using returns::Invoice;
+int credit(Invoice& bill) { return bill.amount(); }
+}
+
+file "invoices.hpp" 165
+namespace returns {
+class Invoice {
+public:
+    int amount() { return 2; }
+};
+}
+namespace shop::billing {
+class Invoice {
+public:
+    int amount() { return 7; }
+};
+}

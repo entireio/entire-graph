@@ -1,0 +1,4 @@
+Ruby distinguishes methods on classes sharing a leaf name across modules
+- Ruby:use.rb:method:Other.c -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca
++ Ruby:use.rb:method:Other.b -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca#2
++ Ruby:use.rb:method:Other.a -> Ruby:a.rb:method:Base.call#sig:500ce30b146ddbca

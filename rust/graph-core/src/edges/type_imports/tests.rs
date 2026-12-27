@@ -6,6 +6,7 @@ fn check(language: &str, source: &str, chosen: &str, other: &str, expected: &[(&
     let ext = match language {
         "Java" => "java",
         "C#" => "cs",
+        "C++" => "cpp",
         "PHP" => "php",
         "Swift" => "swift",
         "Python" => "py",
@@ -2893,13 +2894,22 @@ TXT;
 
 #[test]
 fn php_function_aliases_are_local_to_each_namespace_block() {
-    for caller in [
-        r"<?php namespace A; use function Good\first as invoke; function a() { invoke(); } invoke();
+    for (caller, second) in [
+        (
+            r"<?php namespace A; use function Good\first as invoke; function a() { invoke(); } invoke();
 namespace B; use function Other\second as invoke; function b() { invoke(); } invoke();",
-        r"<?php namespace A { use Good\{function first as invoke}; function a() { invoke(); } invoke(); }
+            "B.b",
+        ),
+        (
+            r"<?php namespace A { use Good\{function first as invoke}; function a() { invoke(); } invoke(); }
 namespace B { use function Other\{second as invoke}; function b() { invoke(); } invoke(); }",
-        r"<?php namespace A { use function Good\first as invoke; function a() { invoke(); } invoke(); }
+            "B.b",
+        ),
+        (
+            r"<?php namespace A { use function Good\first as invoke; function a() { invoke(); } invoke(); }
 namespace A { use function Other\second as invoke; function b() { invoke(); } invoke(); }",
+            "A.b",
+        ),
     ] {
         both_orders(
             &[
@@ -2918,8 +2928,18 @@ namespace A { use function Other\second as invoke; function b() { invoke(); } in
             |files| {
                 for full in [false, true] {
                     let edges = fixture(full, files);
-                    targets(&edges, ":function:a", "CALLS", "Good.php:function:first");
-                    targets(&edges, ":function:b", "CALLS", "Other.php:function:second");
+                    targets(
+                        &edges,
+                        ":function:A.a",
+                        "CALLS",
+                        "Good.php:function:Good.first",
+                    );
+                    targets(
+                        &edges,
+                        &format!(":function:{second}"),
+                        "CALLS",
+                        "Other.php:function:Other.second",
+                    );
                     let top: Vec<_> = edges
                         .iter()
                         .filter(|r| r.from_id == "file:Caller.php" && r.kind == "CALLS")
@@ -2960,17 +2980,22 @@ namespace C { function c() { invoke(); } }",
                 ),
             ],
         );
-        targets(&edges, ":function:a", "CALLS", "Good.php:function:first");
+        targets(
+            &edges,
+            ":function:A.a",
+            "CALLS",
+            "Good.php:function:Good.first",
+        );
         assert!(
             !edges
                 .iter()
-                .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:c")),
+                .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:C.c")),
             "{edges:?}"
         );
         if full {
             targets(
                 &edges,
-                ":function:b",
+                ":function:B.b",
                 "CALLS",
                 r"external:symbol:Missing.second",
             );
@@ -2978,7 +3003,7 @@ namespace C { function c() { invoke(); } }",
             assert!(
                 !edges
                     .iter()
-                    .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:b")),
+                    .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:B.b")),
                 "{edges:?}"
             );
         }
@@ -3013,7 +3038,12 @@ fn php_external_function_identity_ignores_local_aliases() {
             r"<?php namespace A; use function \strlen as size; function run() { size('x'); }",
         )],
     );
-    targets(&global, ":function:run", "CALLS", "external:symbol:strlen");
+    targets(
+        &global,
+        ":function:A.run",
+        "CALLS",
+        "external:symbol:strlen",
+    );
 }
 
 #[test]
@@ -3079,18 +3109,30 @@ function namesakes($p) { new \Good\Item($p); new \Other\Item($p); }
                 flows,
                 [
                     (
-                        "mixed",
-                        "Good.php:class:Item",
+                        "Client.mixed",
+                        "Good.php:class:Good.Item",
                         vec!["a -> Entry()", "shared -> Entry()"]
                     ),
                     (
-                        "mixed",
-                        "Good.php:function:make",
+                        "Client.mixed",
+                        "Good.php:function:Good.make",
                         vec!["b -> Entry()", "shared -> Entry()"]
                     ),
-                    ("namesakes", "Good.php:class:Item", vec!["p -> Item()"]),
-                    ("namesakes", "Other.php:class:Item", vec!["p -> Item()"]),
-                    ("qualified", "Good.php:class:Item", vec!["p -> Item()"]),
+                    (
+                        "Client.namesakes",
+                        "Good.php:class:Good.Item",
+                        vec!["p -> Item()"]
+                    ),
+                    (
+                        "Client.namesakes",
+                        "Other.php:class:Other.Item",
+                        vec!["p -> Item()"]
+                    ),
+                    (
+                        "Client.qualified",
+                        "Good.php:class:Good.Item",
+                        vec!["p -> Item()"]
+                    ),
                 ],
                 "{edges:?}"
             );
@@ -3125,7 +3167,7 @@ function mixed($a, $b, $obj) { $obj->invoke($a); invoke($b); }
     for kind in ["DATA_FLOWS", "CALLS"] {
         let related: Vec<_> = edges
             .iter()
-            .filter(|r| r.kind == kind && r.to_id.ends_with("Good.php:function:first"))
+            .filter(|r| r.kind == kind && r.to_id.ends_with("Good.php:function:Good.first"))
             .collect();
         assert_eq!(related.len(), 2, "{kind}: {related:?}");
         for caller in ["bare", "mixed"] {
@@ -3509,13 +3551,13 @@ class User {
         let edges = fixture(true, &files);
         let uses: Vec<_> = edges
             .iter()
-            .filter(|r| r.kind == "INHERITS" && r.from_id.ends_with(":User"))
+            .filter(|r| r.kind == "INHERITS" && r.from_id.ends_with(":class:App.User"))
             .collect();
         assert_eq!(uses.len(), 5, "{uses:?}");
         for (target, kind, detail) in [
-            (":chosen.php:trait:Actual", "symbol", "Alias"),
-            (":one.php:trait:Slot", "symbol", "Slot"),
-            (":two.php:trait:Slot", "symbol", "Slot"),
+            (":chosen.php:trait:Good.Actual", "symbol", "Alias"),
+            (":one.php:trait:First.Slot", "symbol", "Slot"),
+            (":two.php:trait:Second.Slot", "symbol", "Slot"),
             ("external:type:Missing", "external", "Missing"),
             ("external:type:Ambiguous", "external", "Ambiguous"),
         ] {
@@ -3593,19 +3635,19 @@ enum Mode {
                 }
                 facts.sort_unstable();
                 let expected = [
-                    ("Current", "INHERITS", "Actual"),
-                    ("Current", "INHERITS", "Local"),
-                    ("Current.run", "CALLS", "Actual.hit"),
-                    ("Current.run", "CALLS", "Local.local"),
-                    ("Current.run", "CALLS", "Worker.work"),
-                    ("Imported", "INHERITS", "Actual"),
-                    ("Imported.run", "CALLS", "Actual.hit"),
-                    ("Legacy", "INHERITS", "Actual"),
-                    ("Legacy", "INHERITS", "Local"),
-                    ("Legacy.run", "CALLS", "Actual.hit"),
-                    ("Legacy.run", "CALLS", "Local.local"),
-                    ("Legacy.run", "CALLS", "Worker.work"),
-                    ("Mode", "INHERITS", "Local"),
+                    ("App.Current", "INHERITS", "App.Local"),
+                    ("App.Current", "INHERITS", "Features.Actual"),
+                    ("App.Current.run", "CALLS", "App.Local.local"),
+                    ("App.Current.run", "CALLS", "Features.Actual.hit"),
+                    ("App.Current.run", "CALLS", "Features.Worker.work"),
+                    ("App.Imported", "INHERITS", "Features.Actual"),
+                    ("App.Imported.run", "CALLS", "Features.Actual.hit"),
+                    ("App.Legacy", "INHERITS", "App.Local"),
+                    ("App.Legacy", "INHERITS", "Features.Actual"),
+                    ("App.Legacy.run", "CALLS", "App.Local.local"),
+                    ("App.Legacy.run", "CALLS", "Features.Actual.hit"),
+                    ("App.Legacy.run", "CALLS", "Features.Worker.work"),
+                    ("App.Mode", "INHERITS", "App.Local"),
                 ];
                 assert_eq!(facts, if full { &expected[..] } else { &[] });
             }
@@ -5071,4 +5113,1834 @@ fn zig_outside_only_where_the_repository_cannot_hold_the_path() {
             assert_eq!(got, local(), "full={full}");
         }
     }
+}
+
+#[test]
+fn php_import_clauses_follow_the_parsed_section() {
+    let chosen = r"<?php namespace Shop\Billing; class Invoice { function net() {} }";
+    let other = r"<?php namespace Other; class Invoice { function net() {} }";
+    check(
+        "PHP",
+        r"<?php namespace Payment { use Shop\Billing\{Invoice /* alias */ as Bill};
+        function pay(Bill $bill): Bill { $bill->net(); return new Bill(); } }",
+        chosen,
+        other,
+        &[
+            ("CALLS", "net"),
+            ("USES_TYPE", "Invoice"),
+            ("PARAM_TYPE", "Invoice"),
+            ("RETURNS_TYPE", "Invoice"),
+            ("CONSTRUCTS", "Invoice"),
+        ],
+    );
+    for prefix in [
+        r"namespace Refund;",
+        "",
+        r"namespace Refund; use Missing\Invoice;",
+    ] {
+        check(
+            "PHP",
+            &format!(
+                r"<?php {prefix} /* use Shop\Billing\Invoice; */ function run(Invoice $x): Invoice {{ $x->net(); return new Invoice(); }}"
+            ),
+            chosen,
+            "<?php class Other {}",
+            &[],
+        );
+    }
+}
+
+#[test]
+fn php_only_imports_preceding_the_use_are_visible() {
+    let source = r"<?php namespace Checkout;
+    Invoice::stamp();
+    function before(Invoice $b): Invoice { $b->pay(); return new Invoice(); }
+    use Shop\Invoice;
+    Invoice::stamp();
+    function after(Invoice $b): Invoice { $b->pay(); return new Invoice(); }";
+    let rows = fixture(
+        true,
+        &[
+            ("app.php", "PHP", source),
+            (
+                "shop.php",
+                "PHP",
+                r"<?php namespace Shop; class Invoice { function pay(){} static function stamp(){} }",
+            ),
+            (
+                "local.php",
+                "PHP",
+                r"<?php namespace Checkout; class Invoice { function pay(){} static function stamp(){} }",
+            ),
+        ],
+    );
+    let mut stamps: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == "file:app.php")
+        .map(|r| r.to_id.rsplit(':').next().unwrap())
+        .collect();
+    stamps.sort_unstable();
+    assert_eq!(stamps, ["Checkout.Invoice.stamp", "Shop.Invoice.stamp"]);
+    for (caller, owner) in [
+        ("Checkout.before", "Checkout.Invoice"),
+        ("Checkout.after", "Shop.Invoice"),
+    ] {
+        for kind in [
+            "PARAM_TYPE",
+            "RETURNS_TYPE",
+            "USES_TYPE",
+            "CONSTRUCTS",
+            "CALLS",
+        ] {
+            let actual: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+                .map(|r| r.to_id.rsplit(':').next().unwrap())
+                .collect();
+            let target = if kind == "CALLS" {
+                format!("{owner}.pay")
+            } else {
+                owner.to_owned()
+            };
+            assert_eq!(actual, [target], "{caller} {kind}");
+        }
+    }
+}
+
+#[test]
+fn cpp_includes_and_using_declarations_share_the_import_target() {
+    for (spec, target) in [
+        ("<near.hpp>", "src/near.hpp"),
+        ("\"public.hpp\"", "include/public.hpp"),
+        ("<kit/tools.hpp>", "vendor/kit/tools.hpp"),
+        ("\"support.hpp\"", "test/support.hpp"),
+        ("\"link.hpp\"", "actual.hpp"),
+    ] {
+        let mut inv = inventory(
+            true,
+            &[
+                (target, "C++", "namespace kit { struct Gauge { int read() {return 1;} }; } using kit::Gauge;"),
+                ("near.hpp", "C++", "namespace other { struct Gauge { int read() {return 0;} }; } using other::Gauge;"),
+                ("unrelated.cpp", "C++", "struct Gauge { int read() {return 5;} };"),
+                ("src/app.cpp", "C++", &format!("#include {spec}\nint run(Gauge& g) {{ return g.read(); }}")),
+            ],
+        );
+        inv.aliases.insert("src/link.hpp".into(), target.into());
+        let mut rows = vec![];
+        super::super::resolve(&inv, &mut |r| rows.push(r));
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        targets(
+            &rows,
+            "file:src/app.cpp",
+            "IMPORTS",
+            &format!("file:{target}"),
+        );
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, ":function:run", kind, ":struct:kit.Gauge");
+        }
+        targets(&rows, ":function:run", "CALLS", ":method:kit.Gauge.read");
+    }
+}
+
+#[test]
+fn cpp_open_namespaces_participate_at_the_common_enclosing_scope() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+struct Dial { int read() {return 0;} };
+namespace cabin {
+    namespace panel { struct Dial { int read() {return 1;} }; }
+    using namespace panel;
+    int speed(Dial& d) { return d.read(); }
+    namespace seat {
+        struct Dial { int read() {return 2;} };
+        int local(Dial& d) { return d.read(); }
+    }
+    namespace rear { struct Dial { int read() {return 3;} }; }
+    using namespace rear;
+    int ambiguous(Dial& d) { return d.read(); }
+}
+namespace deck {
+    struct Dial { int read() {return 4;} };
+    namespace bridge {
+        using namespace ::cabin::panel;
+        int outer(Dial& d) { return d.read(); }
+    }
+}
+"#,
+        )],
+    );
+    for (caller, owner) in [
+        ("cabin.speed", "cabin.panel.Dial"),
+        ("cabin.seat.local", "cabin.seat.Dial"),
+        ("deck.bridge.outer", "deck.Dial"),
+    ] {
+        let from = format!(":function:{caller}");
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, &from, kind, &format!(":struct:{owner}"));
+        }
+        targets(&rows, &from, "CALLS", &format!(":method:{owner}.read"));
+    }
+    assert!(!rows
+        .iter()
+        .any(|r| r.from_id.ends_with(":function:cabin.ambiguous")
+            && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE" | "CALLS")));
+}
+
+#[test]
+fn cpp_qualified_template_functions_keep_their_namespace() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace n { template<class T> int value() { return 1; } }
+namespace other { template<class T> int value() { return 2; } struct Tag {}; }
+int run() { return n::value<int>(); }
+int global() { return ::n::value<other::Tag>(); }
+int second() { return other::value<int>(); }
+"#,
+        )],
+    );
+    targets(&rows, ":function:run", "CALLS", ":function:n.value");
+    targets(&rows, ":function:global", "CALLS", ":function:n.value");
+    targets(&rows, ":function:second", "CALLS", ":function:other.value");
+}
+
+#[test]
+fn cpp_using_declarations_follow_namespace_imports() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace a { struct S { int get() {return 1;} }; }
+namespace other { struct S { int get() {return 2;} }; }
+namespace b { using a::S; }
+using b::S;
+void consume(S& s) {}
+namespace c { using ::b::S; using a::S; }
+int read(c::S& s) { return s.get(); }
+namespace client { using c::S; S make(S& s) { return S(); } }
+"#,
+        )],
+    );
+    for caller in [
+        ":function:consume",
+        ":function:read",
+        ":function:client.make",
+    ] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, caller, kind, ":struct:a.S");
+        }
+    }
+    targets(&rows, ":function:read", "CALLS", ":method:a.S.get");
+    for kind in ["RETURNS_TYPE", "CONSTRUCTS"] {
+        targets(&rows, ":function:client.make", kind, ":struct:a.S");
+    }
+}
+
+#[test]
+fn cpp_chained_using_declarations_observe_scope_order_and_ambiguity() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "base.hpp",
+                "C++",
+                "namespace a { struct S {}; } namespace b { using a::S; }",
+            ),
+            (
+                "api.hpp",
+                "C++",
+                "#include \"base.hpp\"\nnamespace api { using b::S; }",
+            ),
+            (
+                "app.cpp",
+                "C++",
+                r#"
+namespace other { struct S {}; }
+namespace local { void f() { using other::S; } }
+namespace hidden { using local::S; void block(S&) {} }
+namespace early { using api::S; }
+#include "api.hpp"
+namespace early { void before(S&) {} }
+namespace ok { using api::S; void after(S&) {} }
+namespace api { using other::S; }
+namespace bad { using api::S; void ambiguous(S&) {} }
+"#,
+            ),
+        ],
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:ok.after", kind, ":struct:a.S");
+    }
+    for caller in ["hidden.block", "early.before", "bad.ambiguous"] {
+        assert!(!rows.iter().any(|r| r.from_id.ends_with(caller)
+            && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE")));
+    }
+}
+
+#[test]
+fn cpp_namespace_aliases_bind_at_the_declaration_and_preserve_qualified_targets() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "parts.hpp",
+                "C++",
+                r#"
+namespace works::parts {
+    struct Pin { int size() { return 1; } static void check() {} };
+    void stamp() {}
+}
+namespace depot = ::works /* separator */ ::parts;
+namespace supply { namespace stock = depot; using stock::Pin; using stock::stamp; }
+"#,
+            ),
+            (
+                "app.cpp",
+                "C++",
+                r#"
+namespace other { struct Pin {}; void stamp() {} }
+void before() { depot::stamp(); }
+#include "parts.hpp"
+namespace api = supply;
+void direct(depot::Pin& p) { depot::stamp(); }
+void chained(api::stock::Pin& p) { api::stock::stamp(); }
+int read(api::Pin& p) { return p.size(); }
+void imported() { using api::Pin; Pin::check(); }
+void local() { namespace depot = other; depot::stamp(); }
+void absolute() { namespace depot = other; ::depot::stamp(); }
+void saved() { namespace save = depot; namespace depot = other; save::stamp(); }
+void outside() { depot::stamp(); }
+void missing() { namespace api = other; api::stock::stamp(); }
+"#,
+            ),
+        ],
+    );
+    for caller in ["direct", "chained", "read"] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(
+                &rows,
+                &format!(":function:{caller}"),
+                kind,
+                ":struct:works.parts.Pin",
+            );
+        }
+    }
+    for caller in ["direct", "chained", "absolute", "saved", "outside"] {
+        targets(
+            &rows,
+            &format!(":function:{caller}"),
+            "CALLS",
+            ":function:works.parts.stamp",
+        );
+    }
+    targets(&rows, ":function:local", "CALLS", ":function:other.stamp");
+    targets(
+        &rows,
+        ":function:read",
+        "CALLS",
+        ":method:works.parts.Pin.size",
+    );
+    targets(
+        &rows,
+        ":function:imported",
+        "CALLS",
+        ":method:works.parts.Pin.check",
+    );
+    for caller in [":function:before", ":function:missing"] {
+        assert!(!rows
+            .iter()
+            .any(|r| r.from_id.ends_with(caller) && r.kind == "CALLS"));
+    }
+}
+
+#[test]
+fn cpp_aliases_bind_before_later_namespaces_and_keep_visible_prototypes() {
+    let rows = fixture(
+        true,
+        &[(
+            "order.cpp",
+            "C++",
+            r#"
+namespace store { void send(); struct Box; }
+namespace client {
+    namespace saved = store;
+    namespace store { void send() {} struct Box {}; }
+    void run(saved::Box& item) { saved::send(); }
+}
+namespace store { void send() {} struct Box {}; }
+"#,
+        )],
+    );
+    targets(
+        &rows,
+        ":function:client.run",
+        "CALLS",
+        ":function:store.send",
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:client.run", kind, ":struct:store.Box");
+    }
+}
+
+#[test]
+fn cpp_header_aliases_bind_before_later_namespaces_in_the_same_header() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "names.hpp",
+                "C++",
+                r#"
+namespace a { void f() {} struct Item {}; }
+namespace b {
+    namespace saved = a;
+    namespace a { void f() {} struct Item {}; }
+    namespace recent = a;
+}
+"#,
+            ),
+            (
+                "client.cpp",
+                "C++",
+                r#"#include "names.hpp"
+void first(b::saved::Item&) { b::saved::f(); }
+void second(b::recent::Item&) { b::recent::f(); }
+"#,
+            ),
+        ],
+    );
+    for (caller, owner) in [("first", "a"), ("second", "b.a")] {
+        let from = format!(":function:{caller}");
+        targets(&rows, &from, "CALLS", &format!(":function:{owner}.f"));
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, &from, kind, &format!(":struct:{owner}.Item"));
+        }
+    }
+}
+
+#[test]
+fn cpp_included_forwards_make_later_definitions_visible_only_after_the_include() {
+    let rows = fixture(
+        true,
+        &[
+            ("api.h", "C++", "namespace n { void helper(); class Impl; }"),
+            (
+                "impl.cpp",
+                "C++",
+                r#"
+namespace n { void before(Impl&) { helper(); } }
+#include "api.h"
+namespace n {
+    void run(Impl&) { helper(); }
+    void helper() {}
+    class Impl {};
+}
+"#,
+            ),
+        ],
+    );
+    targets(
+        &rows,
+        ":function:n.run",
+        "CALLS",
+        ":impl.cpp:function:n.helper",
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:n.run", kind, ":impl.cpp:class:n.Impl");
+    }
+    assert!(!rows
+        .iter()
+        .any(|r| r.from_id.ends_with(":function:n.before")
+            && matches!(r.kind.as_str(), "CALLS" | "PARAM_TYPE" | "USES_TYPE")));
+}
+
+#[test]
+fn cpp_nested_headers_resume_lookup_in_the_including_file() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "names.hpp",
+                "C++",
+                r#"#pragma once
+namespace hub { namespace early = api; }
+#include "inner.hpp"
+namespace hub { namespace late = api; }
+"#,
+            ),
+            (
+                "inner.hpp",
+                "C++",
+                r#"#pragma once
+#include "names.hpp"
+namespace hub::api { void send() {} }
+namespace n { struct Part; void work(); }
+"#,
+            ),
+            (
+                "app.cpp",
+                "C++",
+                r#"namespace api { void send() {} }
+#include "names.hpp"
+void first() { hub::early::send(); }
+void second() { hub::late::send(); }
+namespace n { void run(Part&) { work(); } void work() {} struct Part {}; }
+"#,
+            ),
+        ],
+    );
+    targets(
+        &rows,
+        ":function:first",
+        "CALLS",
+        ":app.cpp:function:api.send",
+    );
+    targets(
+        &rows,
+        ":function:second",
+        "CALLS",
+        ":inner.hpp:function:hub.api.send",
+    );
+    targets(
+        &rows,
+        ":function:n.run",
+        "CALLS",
+        ":app.cpp:function:n.work",
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:n.run", kind, ":app.cpp:struct:n.Part");
+    }
+}
+
+#[test]
+fn cpp_transitive_directives_follow_visible_paths_once_and_preserve_overloads() {
+    let rows = fixture(
+        true,
+        &[(
+            "routes.cpp",
+            "C++",
+            r#"
+namespace source { struct Item {}; void send(int) {} void send(double) {} }
+namespace other { struct Item {}; void send(int) {} }
+namespace via = source;
+namespace left { using namespace via; }
+namespace right { using via::Item; using via::send; }
+namespace hub {}
+namespace relay { using namespace hub; using namespace left; using namespace right; }
+void before() { using namespace hub; send(1); }
+namespace hub { using namespace relay; }
+void after() { using namespace hub; send(1); }
+void qualified(hub::Item&) { hub::send(1); }
+namespace panel { using hub::Item; using hub::send; }
+void saved(panel::Item&) { panel::send(1); }
+namespace hub { using namespace other; }
+void ambiguous() { using namespace hub; send(1); }
+void mixed(hub::Item&) { hub::send(1); }
+void imported() { using namespace hub; using other::send; send(1); }
+"#,
+        )],
+    );
+    for caller in [":function:after", ":function:qualified", ":function:saved"] {
+        let calls: Vec<_> = rows
+            .iter()
+            .filter(|r| r.from_id.ends_with(caller) && r.kind == "CALLS")
+            .collect();
+        assert_eq!(calls.len(), 2, "{caller} {calls:?}");
+        assert_ne!(calls[0].to_id, calls[1].to_id);
+        assert!(calls
+            .iter()
+            .all(|r| r.to_id.contains(":function:source.send#sig:")));
+    }
+    for caller in [":function:qualified", ":function:saved"] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, caller, kind, ":struct:source.Item");
+        }
+    }
+    targets(&rows, ":function:imported", "CALLS", ":function:other.send");
+    for caller in [":function:before", ":function:ambiguous", ":function:mixed"] {
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(caller)
+                && matches!(r.kind.as_str(), "CALLS" | "USES_TYPE" | "PARAM_TYPE")),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn cpp_transitive_directives_respect_each_common_scope_and_qualified_hiding() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace external { void open() {} void close() {} }
+namespace area {
+    void open() {}
+    namespace route { using namespace external; }
+    namespace gate {
+        using namespace route;
+        void enter() { open(); }
+        void exit() { close(); }
+    }
+    namespace route { void close() {} }
+}
+void direct() { area::route::close(); }
+namespace first { namespace view = external; }
+namespace second { namespace view = area; }
+void ambiguous() { using namespace first; using namespace second; view::open(); }
+"#,
+        )],
+    );
+    targets(
+        &rows,
+        ":function:area.gate.enter",
+        "CALLS",
+        ":function:area.open",
+    );
+    targets(
+        &rows,
+        ":function:area.gate.exit",
+        "CALLS",
+        ":function:external.close",
+    );
+    targets(
+        &rows,
+        ":function:direct",
+        "CALLS",
+        ":function:area.route.close",
+    );
+    assert!(!rows
+        .iter()
+        .any(|r| r.from_id.ends_with(":function:ambiguous") && r.kind == "CALLS"));
+}
+
+#[test]
+fn cpp_qualified_template_types_keep_their_namespace_and_skip_arguments() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace other { template<class T> struct Box { int size() {return 1;} }; }
+namespace n { template<class T> struct Box { int size() {return 2;} }; }
+void consume(n::Box<int> b) {}
+::n::Box<int> keep(::n::Box<int>& b) { b.size(); return b; }
+"#,
+        )],
+    );
+    for caller in [":function:consume", ":function:keep"] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, caller, kind, ":struct:n.Box");
+        }
+    }
+    targets(&rows, ":function:keep", "RETURNS_TYPE", ":struct:n.Box");
+    targets(&rows, ":function:keep", "CALLS", ":method:n.Box.size");
+}
+
+#[test]
+fn cpp_included_usings_bind_signatures_construction_and_calls_in_source_order() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "src/types.hpp",
+                "C++",
+                r#"#pragma once
+#include "public.hpp"
+namespace coast { struct Parcel { int weight() {return 3;} }; }
+namespace other { struct Parcel { int weight() {return 4;} }; struct Box {}; }
+using coast::Parcel;
+void local() { using other::Box; }
+"#,
+            ),
+            (
+                "src/public.hpp",
+                "C++",
+                "#pragma once\n#include \"types.hpp\"\n",
+            ),
+            ("types.hpp", "C++", "using other::Parcel;"),
+            (
+                "src/use.cpp",
+                "C++",
+                r#"void before(Parcel& p) {}
+// #include "../types.hpp"
+#if 0
+#include "../types.hpp"
+#endif
+#include "public.hpp"
+Parcel send(Parcel& p) { p.weight(); return Parcel(); }
+void hidden(Box& b) {}
+void overrideHere() { using other::Parcel; Parcel p; p.weight(); }
+"#,
+            ),
+            ("unrelated.cpp", "C++", "void unrelated(Parcel& p) {}"),
+        ],
+    );
+    for kind in [
+        "PARAM_TYPE",
+        "USES_TYPE",
+        "RETURNS_TYPE",
+        "CONSTRUCTS",
+        "CALLS",
+    ] {
+        let name = if kind == "CALLS" {
+            "coast.Parcel.weight"
+        } else {
+            "coast.Parcel"
+        };
+        targets(&rows, ":function:send", kind, name);
+    }
+    targets(
+        &rows,
+        ":function:overrideHere",
+        "CALLS",
+        "other.Parcel.weight",
+    );
+    for caller in ["before", "hidden", "unrelated"] {
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.from_id.ends_with(&format!(":function:{caller}"))
+                    && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE" | "CALLS")),
+            "{caller}: {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_header_namespace_imports_are_visible_only_in_their_owner() {
+    let rows = fixture(
+        true,
+        &[
+            ("source.hpp", "C++", "namespace east {struct Crate {}; int cost() {return 4;}} namespace shop {using east::Crate; using namespace east;}"),
+            ("other.hpp", "C++", "namespace west {struct Crate {}; int cost() {return 2;}} namespace shop {using west::Crate; using namespace west;}"),
+            ("app.cpp", "C++", "#include \"source.hpp\"\nnamespace shop {int use(Crate& c) {return cost();}}\nvoid outside(Crate& c) {}\n#include \"other.hpp\"\nnamespace shop {int ambiguous(Crate& c) {return cost();}}"),
+        ],
+    );
+    targets(&rows, ":function:shop.use", "PARAM_TYPE", "east.Crate");
+    targets(&rows, ":function:shop.use", "CALLS", "east.cost");
+    for caller in [":function:outside", ":function:shop.ambiguous"] {
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(caller)
+                && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE" | "CALLS")),
+            "{rows:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_out_of_line_scope_uses_the_declarator_without_changing_the_short_id() {
+    let rows = fixture(
+        true,
+        &[
+            ("desk.hpp", "C++", "namespace depot { struct Slip {}; int reserve() {return 1;} struct Desk { int open(Slip&); }; }"),
+            ("else.hpp", "C++", "namespace other { struct Slip {}; int reserve() {return 2;} }"),
+            ("app.cpp", "C++", "#include \"desk.hpp\"\nint depot::Desk::open(Slip& s) {return reserve();}"),
+        ],
+    );
+    targets(&rows, "app.cpp:function:open", "PARAM_TYPE", "depot.Slip");
+    // The written qualifier also references Desk. Neither type may
+    // resolve to a namesake from the other namespace.
+    let uses: HashSet<_> = rows
+        .iter()
+        .filter(|r| r.from_id.ends_with("app.cpp:function:open") && r.kind == "USES_TYPE")
+        .map(|r| r.to_id.as_str())
+        .collect();
+    assert_eq!(
+        uses,
+        HashSet::from([
+            ":C++:desk.hpp:struct:depot.Desk",
+            ":C++:desk.hpp:struct:depot.Slip",
+        ])
+    );
+    targets(&rows, "app.cpp:function:open", "CALLS", "depot.reserve");
+}
+
+#[test]
+fn cpp_inline_function_owners_allow_elision_but_do_not_open_siblings() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace api { inline namespace v1 { int value() {return 1;} } }
+namespace api { namespace hidden { int value() {return 2;} } }
+int short_call() {return api::value();}
+int explicit_call() {return api::v1::value();}
+int other_call() {return api::hidden::value();}
+"#,
+        )],
+    );
+    for name in [":function:short_call", ":function:explicit_call"] {
+        targets(&rows, name, "CALLS", "api.v1.value");
+    }
+    targets(&rows, ":function:other_call", "CALLS", "api.hidden.value");
+}
+
+#[test]
+fn cpp_forward_class_keys_bind_only_one_matching_definition() {
+    for key in ["struct", "class"] {
+        let source = format!("namespace n {{ {key} S; struct S {{ int read() {{return 3;}} }}; int use(S& s) {{ return s.read(); }} }}");
+        let rows = fixture(true, &[("one.cpp", "C++", &source)]);
+        for kind in ["USES_TYPE", "PARAM_TYPE"] {
+            targets(&rows, ":function:n.use", kind, ":struct:n.S");
+        }
+        targets(&rows, ":function:n.use", "CALLS", ":method:n.S.read");
+        let rows = fixture(
+            true,
+            &[
+                ("one.cpp", "C++", &source),
+                ("two.cpp", "C++", "namespace n {struct S {};}"),
+            ],
+        );
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(":function:n.use")
+                && matches!(r.kind.as_str(), "USES_TYPE" | "PARAM_TYPE" | "CALLS")),
+            "{rows:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_site_recovery_failure_preserves_plain_calls_and_the_diagnostic() {
+    let mut inv = inventory(
+        true,
+        &[(
+            "one.cpp",
+            "C++",
+            "int first() {return 1;}\nint second() {return first();}\n",
+        )],
+    );
+    inv.files[0].namespace_sites = Err(Box::new(Diagnostic {
+        file_path: "one.cpp".into(),
+        code: "E_PARSE_TIMEOUT".into(),
+        ..Default::default()
+    }))
+    .into();
+    let mut rows = Vec::new();
+    let failures = super::super::resolve_masked_with_sites(
+        &inv,
+        &mut |r| rows.push(r),
+        &HashMap::new(),
+        &HashSet::new(),
+        None,
+    );
+    targets(&rows, ":function:second", "CALLS", ":function:first");
+    assert!(failures
+        .iter()
+        .any(|d| d.code == "E_PARSE_TIMEOUT" && d.file_path == "one.cpp"));
+}
+
+#[test]
+fn cpp_top_level_initializer_uses_its_lexical_namespace() {
+    for global in ["", "int fee() {return 0;}"] {
+        let source =
+            format!("{global}\nnamespace shop {{ int fee() {{return 1;}} int cost=fee(); }}");
+        let rows = fixture(true, &[("run.cpp", "C++", &source)]);
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.starts_with("file:"))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        assert_eq!(targets, ["shop.fee"], "{global}");
+    }
+}
+
+#[test]
+fn cpp_a_forward_declaration_does_not_hide_the_class_definition() {
+    let rows = fixture(
+        true,
+        &[
+            ("first.hpp", "C++", "namespace shop { class Invoice; }"),
+            (
+                "bill.hpp",
+                "C++",
+                "namespace shop { class Invoice { public: void pay() {} }; }",
+            ),
+            ("other.hpp", "C++", "namespace other { class Invoice {}; }"),
+            (
+                "app.cpp",
+                "C++",
+                "using shop::Invoice; void run(Invoice& b) { b.pay(); }",
+            ),
+        ],
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE", "CALLS"] {
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(":function:run"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        let end = if kind == "CALLS" {
+            "bill.hpp:method:shop.Invoice.pay"
+        } else {
+            "bill.hpp:class:shop.Invoice"
+        };
+        assert_eq!(targets.len(), 1, "{kind} {targets:?}");
+        assert!(targets[0].ends_with(end), "{kind} {targets:?}");
+    }
+}
+
+// Compare the entire call set, including the absence of edges from
+// ambiguous and shadowed sites. Keep cross-file targets explicit.
+fn cpp_call_edges<'a>(rows: &'a [Relation], file: &str) -> Vec<(&'a str, &'a str, &'a str)> {
+    let prefix = format!(":C++:{file}:");
+    let mut calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS")
+        .map(|r| {
+            (
+                r.from_id.trim_start_matches(&prefix),
+                r.to_id.trim_start_matches(&prefix),
+                r.resolution.as_str(),
+            )
+        })
+        .collect();
+    calls.sort_unstable();
+    calls
+}
+
+#[test]
+fn cpp_argument_lookup_uses_the_visible_type_at_each_call() {
+    let source = r#"
+namespace n { struct C {}; void consume(C&) {} }
+void run(n::C& c) { consume(c); }
+namespace other { struct C {}; void consume(C&) {} }
+void local() { n::C c; consume(c); }
+void imported() { using n::C; C c; { using other::C; consume(c); } }
+void both(n::C& c) { { other::C c; consume(c); } consume(c); }
+struct Handler { void consume(n::C&) {} void invoke(n::C& c) { consume(c); } };
+void qualified(n::C& c) { n::consume(c); }
+"#;
+    let rows = fixture(true, &[("adl.cpp", "C++", source)]);
+    assert_eq!(
+        cpp_call_edges(&rows, "adl.cpp"),
+        [
+            ("function:both", "function:n.consume", "type_inferred"),
+            ("function:both", "function:other.consume", "type_inferred"),
+            ("function:imported", "function:n.consume", "type_inferred"),
+            ("function:local", "function:n.consume", "type_inferred"),
+            (
+                "function:qualified",
+                "function:n.consume",
+                "import_resolved"
+            ),
+            ("function:run", "function:n.consume", "type_inferred"),
+            (
+                "method:Handler.invoke",
+                "method:Handler.consume",
+                "type_inferred"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_requires_complete_inheritance() {
+    let source = r#"
+namespace n { struct C {}; void update(C&) {} }
+#include "support.hpp"
+struct W : ext::Base { void f(n::C& c) { update(c); } void later(n::C& c); };
+void W::later(n::C& c) { update(c); }
+struct Child : W { void run(n::C& c) { update(c); } };
+struct Empty {};
+struct Mixed : Empty, ext::Base { void run(n::C& c) { update(c); } };
+struct NoBase { void good(n::C& c) { update(c); } };
+struct Complete : public Empty { void good(n::C& c) { update(c); } };
+struct Parent { void update(n::C&) {} };
+struct Inherited : Parent { void run(n::C& c) { update(c); } };
+void free_call(n::C& c) { update(c); }
+"#;
+    let rows = fixture(true, &[("lookup.cpp", "C++", source)]);
+    assert_eq!(
+        cpp_call_edges(&rows, "lookup.cpp"),
+        [
+            ("function:free_call", "function:n.update", "type_inferred"),
+            ("method:Complete.good", "function:n.update", "type_inferred"),
+            (
+                "method:Inherited.run",
+                "method:Parent.update",
+                "type_inferred"
+            ),
+            ("method:NoBase.good", "function:n.update", "type_inferred"),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_does_not_bypass_an_unlinked_header_base() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "support.hpp",
+                "C++",
+                "namespace ext { struct Base { void update(n::C&) {} }; }",
+            ),
+            (
+                "lookup.cpp",
+                "C++",
+                r#"
+namespace n { struct C {}; void update(C&) {} }
+#include "support.hpp"
+struct W : ext::Base {
+    void inherited(n::C& c) { update(c); }
+    void explicit_call(n::C& c) { n::update(c); }
+};
+void free_call(n::C& c) { update(c); }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "lookup.cpp"),
+        [
+            ("function:free_call", "function:n.update", "type_inferred"),
+            (
+                "method:W.explicit_call",
+                "function:n.update",
+                "import_resolved"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_rejects_dependent_bases_even_with_indexed_namesakes() {
+    let source = r#"
+namespace n { struct C {}; void update(C&) {} }
+struct T {};
+template<class T> struct Direct : T { void f(n::C& c) { update(c); } };
+template<class T> struct Base {};
+template<class T> struct Derived : Base<T> { void f(n::C& c) { update(c); } };
+struct Plain : T { void f(n::C& c) { update(c); } };
+template<class U = T> struct Known : T { void f(n::C& c) { update(c); } };
+"#;
+    let rows = fixture(true, &[("dependent.cpp", "C++", source)]);
+    assert_eq!(
+        cpp_call_edges(&rows, "dependent.cpp"),
+        [
+            ("method:Known.f", "function:n.update", "type_inferred"),
+            ("method:Plain.f", "function:n.update", "type_inferred"),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_requires_one_visible_associated_target() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "adl.cpp",
+                "C++",
+                r#"
+namespace n { struct C {}; void consume(C&) {} }
+namespace other { struct D {}; void unrelated(n::C&) {} }
+void shadow(n::C& c) { { int c = 0; consume(c); } }
+void unknown(n::C& c) { consume(missing); }
+void wrong(n::C& c) { unrelated(c); }
+void late(n::C& c) { later(c); }
+namespace n { void later(C&) {} void pair(C&, other::D&) {} }
+namespace other { void pair(n::C&, D&) {} }
+void ambiguous(n::C& c, other::D& d) { pair(c, d); }
+void hidden(n::C& c) { int consume = 0; consume(c); }
+void prototype(n::C& c) { void consume(n::C&); consume(c); }
+void partial(n::C& c) { pair(c, missing); }
+void conflict(n::C& c) { using other::consume; consume(c); }
+void invisible(n::C& c) { elsewhere(c); }
+void control(n::C& c) { consume(c); }
+"#,
+            ),
+            (
+                "separate.cpp",
+                "C++",
+                "namespace n { struct C; void elsewhere(C&) {} }",
+            ),
+        ],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "adl.cpp"),
+        [("function:control", "function:n.consume", "type_inferred"),]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_uses_included_declarations_and_ignores_unrelated_namesakes() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "items.hpp",
+                "C++",
+                "namespace shop { struct Item {}; void send(Item&) {} }",
+            ),
+            (
+                "order.cpp",
+                "C++",
+                r#"
+#include "items.hpp"
+namespace spare { void send(shop::Item&) {} }
+void post(shop::Item& item) { send(item); }
+void explicit_call(shop::Item& item) { spare::send(item); }
+"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "order.cpp"),
+        [
+            (
+                "function:explicit_call",
+                "function:spare.send",
+                "import_resolved"
+            ),
+            (
+                "function:post",
+                ":C++:items.hpp:function:shop.send",
+                "type_inferred"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn cpp_argument_lookup_does_not_guess_parameter_types_or_overloads() {
+    let rows = fixture(
+        true,
+        &[(
+            "proof.cpp",
+            "C++",
+            r#"
+namespace n {
+struct C {}; struct D {};
+void same(C&) {} void different(D&) {} void raw(int) {}
+void overload(C&) {} void overload(D&) {} void two(C&, C&) {}
+void mixed(C&, int) {} void expects_ptr(C*) {}
+void early(C&) {}
+}
+void earliest(n::C& c) { early(c); }
+namespace n { void early(D&) {} }
+void test(n::C& c) { same(c); different(c); raw(c); overload(c); two(c); mixed(c); expects_ptr(c); }
+void isptr(n::C* c) { same(c); }
+void nested(n::C& c) { auto f = [](int c) { same(c); }; }
+void pointer(n::C& c, void (*same)(n::C&)) { same(c); }
+void loop(n::C& c) { for (int c = 0; c < 1; ++c) { same(c); } }
+void condition(n::C& c) { if (int c = 1) same(c); }
+void range(n::C& c) { for (auto c : values) { same(c); } }
+void inner(int c) { { n::C c; same(c); } }
+void after(n::C& c) { { int same; } same(c); }
+void mix(n::C& c) { two(c, c); }
+"#,
+        )],
+    );
+    assert_eq!(
+        cpp_call_edges(&rows, "proof.cpp"),
+        [
+            ("function:after", "function:n.same", "type_inferred"),
+            (
+                "function:earliest",
+                "function:n.early#sig:dfee395e41f73be8",
+                "type_inferred"
+            ),
+            ("function:inner", "function:n.same", "type_inferred"),
+            ("function:mix", "function:n.two", "type_inferred"),
+            ("function:test", "function:n.same", "type_inferred"),
+        ]
+    );
+}
+
+#[test]
+fn cpp_failed_aggregate_paths_preserve_plain_ids_and_diagnostics() {
+    for (source, errors) in [
+        ("struct Outer { struct Inner; }; struct Outer::@Inner { void hit() {} struct Child {}; };", 1),
+        ("struct Outer { template<class> struct Inner; }; template<> struct Outer::template Inner<int> { void hit() {} struct Child {}; };", 0),
+    ] {
+        let inv = parsed(true, &[("plain.cpp", "C++", source)]);
+        let mut ids: Vec<_> = inv.files[0].symbols.iter().map(|s| s.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [
+            ":C++:plain.cpp:method:Inner.hit",
+            ":C++:plain.cpp:struct:Child",
+            ":C++:plain.cpp:struct:Inner",
+            ":C++:plain.cpp:struct:Outer",
+        ]);
+        assert_eq!(inv.failures.len(), errors);
+        assert!(inv.failures.iter().all(|f| f.code == "E_PARSE_ERROR"));
+    }
+}
+
+#[test]
+fn cpp_qualified_class_definition_owns_its_members_outside_the_namespace() {
+    let source = r#"
+namespace n { class C; }
+namespace other { class C { public: void hit() {} }; }
+class n::C { public: void hit() {} };
+void use(n::C& c) { c.hit(); }
+"#;
+    let mut inv = inventory(true, &[("owner.cpp", "C++", source)]);
+    let mut rows = Vec::new();
+    crate::symbols::structural(&mut inv, &mut |r| rows.push(r));
+    super::super::resolve(&inv, &mut |r| rows.push(r));
+    signature::resolve(&inv, &mut |r| rows.push(r));
+    for (kind, expected) in [
+        ("PARAM_TYPE", ":class:n.C"),
+        ("USES_TYPE", ":class:n.C"),
+        ("CALLS", ":method:n.C.hit"),
+    ] {
+        let ids: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(":function:use"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        assert_eq!(ids, [format!(":C++:owner.cpp{expected}")], "{kind}");
+    }
+    targets(&rows, ":class:n.C", "CONTAINS", ":method:n.C.hit");
+}
+
+#[test]
+fn cpp_definition_after_an_included_forward_keeps_its_short_id() {
+    let rows = fixture(
+        true,
+        &[
+            ("box.hpp", "C++", "namespace n { class C; }"),
+            (
+                "box.cpp",
+                "C++",
+                r#"
+#include "box.hpp"
+class n::C { public: void hit() {} };
+void use(n::C& c) { c.hit(); }
+"#,
+            ),
+            (
+                "other.cpp",
+                "C++",
+                "namespace other { class C { public: void hit() {} }; }",
+            ),
+        ],
+    );
+    targets(&rows, ":function:use", "PARAM_TYPE", ":box.cpp:class:C");
+    targets(&rows, ":function:use", "CALLS", ":box.cpp:method:C.hit");
+}
+
+#[test]
+fn cpp_qualified_definition_does_not_shadow_the_global_class() {
+    let source = r#"
+#include "box.hpp"
+class n::C { public: void hit(); };
+void n::C::hit() {}
+class C { public: void local() {} };
+void use(n::C& c) { c.hit(); }
+void plain(C& c) { c.local(); }
+"#;
+    let rows = fixture(
+        true,
+        &[
+            ("box.hpp", "C++", "namespace n { class C; }"),
+            ("box.cpp", "C++", source),
+        ],
+    );
+    targets(&rows, ":function:use", "CALLS", ":box.cpp:function:hit");
+    targets(&rows, ":function:plain", "CALLS", ":box.cpp:method:C.local");
+}
+
+#[test]
+fn cpp_relative_aggregate_owner_includes_the_enclosing_namespace_once() {
+    let source = r#"
+namespace outer {
+namespace inner { struct Box; }
+struct inner::Box { void open(); };
+void inner::Box::open() {}
+void use(inner::Box& b) { b.open(); }
+}
+"#;
+    let rows = fixture(true, &[("box.cpp", "C++", source)]);
+    targets(
+        &rows,
+        ":function:outer.use",
+        "PARAM_TYPE",
+        ":struct:outer.inner.Box",
+    );
+    targets(
+        &rows,
+        ":function:outer.use",
+        "CALLS",
+        ":function:outer.inner.Box.open",
+    );
+}
+
+#[test]
+fn cpp_plain_member_call_retains_same_file_evidence() {
+    let rows = fixture(
+        true,
+        &[(
+            "plain.cpp",
+            "C++",
+            "struct S { void f() {} void run() { f(); } };",
+        )],
+    );
+    let calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":method:S.run"))
+        .collect();
+    assert_eq!(calls.len(), 1);
+    let call = calls[0];
+    assert!(call.to_id.ends_with(":method:S.f"));
+    assert_eq!(call.resolution, "exact");
+    assert_eq!(call.relation_scope, "file");
+    assert_eq!(call.confidence, 0.92);
+}
+
+#[test]
+fn cpp_member_lookup_uses_the_namespace_in_an_included_header() {
+    let header = r#"
+namespace other { struct Meter { void read() {} }; }
+namespace station { struct Meter { void read() {} void run(); }; }
+"#;
+    let source = r#"
+#include "meter.hpp"
+void station::Meter::run() { read(); }
+"#;
+    let rows = fixture(
+        true,
+        &[("meter.hpp", "C++", header), ("meter.cpp", "C++", source)],
+    );
+    targets(
+        &rows,
+        ":function:run",
+        "CALLS",
+        ":method:station.Meter.read",
+    );
+}
+
+#[test]
+fn cpp_qualified_overload_set_excludes_other_owners() {
+    let source = r#"
+namespace shop { int fee(int x) {return x;} int fee(double x) {return 2;} }
+namespace other { int fee(int x) {return x;} }
+namespace shop { struct Desk { static int tax(int); static int tax(double); }; }
+namespace other { struct Desk { static int tax(int); }; }
+int run() { return shop::fee(2); }
+int charge() { return shop::Desk::tax(3); }
+"#;
+    let rows = fixture(true, &[("app.cpp", "C++", source)]);
+    for (caller, target) in [
+        (":function:run", ":function:shop.fee#sig:"),
+        (":function:charge", ":method:shop.Desk.tax#sig:"),
+    ] {
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(caller))
+            .collect();
+        assert_eq!(targets.len(), 2, "{caller} {targets:?}");
+        assert_ne!(targets[0].to_id, targets[1].to_id);
+        for r in targets {
+            assert!(r.to_id.contains(target), "{r:?}");
+            assert_eq!(r.resolution, "name_only");
+        }
+    }
+}
+
+#[test]
+fn cpp_class_members_hide_namespace_functions_at_each_call_site() {
+    let source = r#"
+namespace other { int read() { return 0; } }
+namespace yard {
+int read() { return 1; }
+struct Meter {
+    int read() { return 2; }
+    int local() { return read(); }
+    int qualified() { return yard::read(); }
+    int imported() { using other::read; return read(); }
+};
+int outside() { return read(); }
+}
+"#;
+    let rows = fixture(true, &[("meter.cpp", "C++", source)]);
+    targets(
+        &rows,
+        ":method:yard.Meter.local",
+        "CALLS",
+        ":method:yard.Meter.read",
+    );
+    targets(
+        &rows,
+        ":method:yard.Meter.qualified",
+        "CALLS",
+        ":function:yard.read",
+    );
+    targets(
+        &rows,
+        ":method:yard.Meter.imported",
+        "CALLS",
+        ":function:other.read",
+    );
+    targets(
+        &rows,
+        ":function:yard.outside",
+        "CALLS",
+        ":function:yard.read",
+    );
+    let returned: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "DATA_FLOWS" && r.to_id.ends_with(":method:yard.Meter.local"))
+        .map(|r| r.from_id.as_str())
+        .collect();
+    assert_eq!(returned, [":C++:meter.cpp:method:yard.Meter.read"]);
+}
+
+#[test]
+fn cpp_inherited_members_hide_namespace_functions_without_guessing_between_bases() {
+    let source = r#"
+namespace yard {
+void signal() {}
+struct Base { void signal() {} };
+struct Relay : Base {};
+struct Child : Relay { void send() { signal(); } void repeat(); };
+void Child::repeat() { signal(); }
+struct Local : Base { void signal() {} void send() { signal(); } };
+struct Other { void signal() {} };
+struct Mixed : Base, Other { void send() { signal(); } };
+}
+"#;
+    let rows = fixture(true, &[("signal.cpp", "C++", source)]);
+    for caller in [":method:yard.Child.send", ":function:yard.Child.repeat"] {
+        targets(&rows, caller, "CALLS", ":method:yard.Base.signal");
+    }
+    targets(
+        &rows,
+        ":method:yard.Local.send",
+        "CALLS",
+        ":method:yard.Local.signal",
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":method:yard.Mixed.send")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn cpp_deduced_shadow_keeps_its_qualified_type_until_the_block_ends() {
+    let source = r#"
+namespace first { struct Bill { void pay() {} }; }
+namespace second { struct Bill { void pay() {} }; }
+void inner(first::Bill& b) { { auto b = second::Bill(); b.pay(); } }
+void local() { first::Bill b; { auto b = second::Bill{}; b.pay(); } }
+void both(first::Bill& b) { { auto b = second::Bill(); b.pay(); } b.pay(); }
+void nested(first::Bill& b) {
+    { auto b = second::Bill(); { first::Bill b; b.pay(); } }
+}
+"#;
+    let rows = fixture(true, &[("bill.cpp", "C++", source)]);
+    targets(&rows, ":function:inner", "CALLS", ":method:second.Bill.pay");
+    targets(&rows, ":function:local", "CALLS", ":method:second.Bill.pay");
+    targets(&rows, ":function:nested", "CALLS", ":method:first.Bill.pay");
+    let mut calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:both"))
+        .map(|r| r.to_id.as_str())
+        .collect();
+    calls.sort_unstable();
+    assert_eq!(
+        calls,
+        [
+            ":C++:bill.cpp:method:first.Bill.pay",
+            ":C++:bill.cpp:method:second.Bill.pay"
+        ]
+    );
+}
+
+#[test]
+fn cpp_factory_shadow_uses_the_return_scope_and_expires_with_the_block() {
+    let source = r#"
+namespace n {
+struct Client { void send() {} };
+Client make() { return {}; }
+void same(Client& c) { { auto c = make(); c.send(); } }
+}
+namespace outer {
+struct Client { void send() {} void after() {} };
+Client make() { return {}; }
+void run(Client& c) { { auto c = n::make(); c.send(); } c.after(); }
+void restored(Client& c) { { auto c = n::make(); } c.send(); }
+void locals() { auto c = make(); { auto c = n::make(); c.send(); } c.after(); }
+}
+"#;
+    let rows = fixture(true, &[("client.cpp", "C++", source)]);
+    let methods = |caller: &str| {
+        let mut names: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(caller))
+            .filter_map(|r| r.to_id.split_once(":method:").map(|(_, name)| name))
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(methods(":function:n.same"), ["n.Client.send"]);
+    assert_eq!(
+        methods(":function:outer.run"),
+        ["n.Client.send", "outer.Client.after"]
+    );
+    assert_eq!(methods(":function:outer.restored"), ["outer.Client.send"]);
+    assert_eq!(
+        methods(":function:outer.locals"),
+        ["n.Client.send", "outer.Client.after"]
+    );
+}
+
+#[test]
+fn cpp_factory_shadow_requires_a_unique_factory_and_return_type() {
+    let source = r#"
+namespace n {
+struct Client { void send() {} };
+Client make() { return {}; }
+Client make(int i = 0) { return {}; }
+auto opaque() { return Client{}; }
+Client create() { return {}; }
+void ambiguous(Client& c) { { auto c = make(); c.send(); } }
+void unknown(Client& c) { { auto c = opaque(); c.send(); } }
+void blocked(Client& c) { { auto c = missing::make(); c.send(); } }
+void hidden(Client& c, Client& create) { { auto c = create(); c.send(); } }
+}
+"#;
+    let rows = fixture(true, &[("client.cpp", "C++", source)]);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id.ends_with(".send")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn cpp_unknown_shadow_cannot_borrow_an_outer_receiver() {
+    let source = r#"
+namespace shop { struct Bill { void pay() {} }; }
+struct Other { void pay() {} };
+Other factory();
+void run(shop::Bill& b) { { auto b = factory(); b.pay(); } }
+void copy(shop::Bill& b, Other& other) { { auto b = other; b.pay(); } }
+"#;
+    let rows = fixture(true, &[("bill.cpp", "C++", source)]);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id.ends_with(":method:shop.Bill.pay")),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn cpp_local_shadowing_applies_to_every_declarator() {
+    let source = r#"
+namespace first { struct Bill { void pay() {} }; }
+namespace second { struct Bill { void pay() {} }; }
+void run(first::Bill& b) { { second::Bill a, b; b.pay(); } }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let targets: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:run"))
+        .map(|r| r.to_id.rsplit(':').next().unwrap())
+        .collect();
+    assert_eq!(targets, ["second.Bill.pay"]);
+}
+
+#[test]
+fn cpp_methods_sharing_a_declaration_keep_their_own_parameter_types() {
+    let source = r#"
+namespace first { struct Bill {}; }
+namespace second { struct Bill {}; }
+namespace shop { struct Desk { void buy(first::Bill), refund(second::Bill); }; }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    for (method, owner) in [("buy", "first.Bill"), ("refund", "second.Bill")] {
+        let id = format!(":method:shop.Desk.{method}#sig:");
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            let targets: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == kind && r.from_id.contains(&id))
+                .map(|r| r.to_id.rsplit(':').next().unwrap())
+                .collect();
+            assert_eq!(targets, [owner], "{method} {kind}");
+        }
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.from_id.contains(&id)),
+            "{method}"
+        );
+    }
+}
+
+#[test]
+fn cpp_parsed_calls_include_unparenthesized_new_and_qualified_namesakes() {
+    let source = r#"
+namespace first { class Bill {}; int fee() { return 3; } }
+namespace second { class Bill {}; int fee() { return first::fee(); } }
+using first::Bill;
+Bill* make() { return new Bill; }
+Bill* empty() { return new Bill{}; }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    for (caller, kind, owner) in [
+        ("second.fee", "CALLS", "first.fee"),
+        ("make", "CONSTRUCTS", "first.Bill"),
+        ("empty", "CONSTRUCTS", "first.Bill"),
+    ] {
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        assert_eq!(targets, [owner], "{caller} {kind}");
+    }
+}
+
+#[test]
+fn cpp_using_selects_type_in_signatures_construction_and_calls() {
+    let chosen =
+        "namespace shop::billing { class Invoice { public: int amount() { return 7; } }; }";
+    let other = "namespace returns { class Invoice { public: int amount() { return 2; } }; }";
+    for using in [
+        "using shop::billing::Invoice;",
+        "using namespace shop::billing;",
+    ] {
+        check(
+            "C++",
+            &format!(
+                "{using}\nInvoice issue(Invoice& bill) {{ bill.amount(); return Invoice(); }}"
+            ),
+            chosen,
+            other,
+            &[
+                ("CALLS", "amount"),
+                ("USES_TYPE", "Invoice"),
+                ("PARAM_TYPE", "Invoice"),
+                ("RETURNS_TYPE", "Invoice"),
+                ("CONSTRUCTS", "Invoice"),
+            ],
+        );
+    }
+    for absent in [
+        "using absent::Invoice;",
+        "using shop::billing::Invoice; using returns::Invoice;",
+        "// using shop::billing::Invoice;",
+        "const char* text = \"using shop::billing::Invoice;\";",
+    ] {
+        check(
+            "C++",
+            &format!(
+                "{absent}\nInvoice issue(Invoice& bill) {{ bill.amount(); return Invoice(); }}"
+            ),
+            chosen,
+            other,
+            &[],
+        );
+    }
+}
+
+#[test]
+fn cpp_qualified_parameters_and_nested_using_keep_their_declared_types() {
+    let source = r#"
+namespace first { struct Invoice { int net() {return 2;} }; int tax() {return 3;} }
+namespace second { struct Invoice { int net() {return 5;} }; int tax() {return 7;} }
+using first::Invoice;
+int both(first::Invoice& a, second::Invoice& b) { return a.net()+b.net(); }
+int local() { using second::Invoice; Invoice bill; return bill.net() + second::tax(); }
+int outer(Invoice& bill) { using second::Invoice; return bill.net() + first::tax(); }
+"#;
+    let rows = fixture(true, &[("app.cpp", "C++", source)]);
+    let targets = |caller: &str, kind: &str| {
+        let mut actual: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        actual.sort_unstable();
+        actual
+    };
+    assert_eq!(
+        targets(":function:both", "PARAM_TYPE"),
+        ["first.Invoice", "second.Invoice"]
+    );
+    assert_eq!(
+        targets(":function:both", "CALLS"),
+        ["first.Invoice.net", "second.Invoice.net"]
+    );
+    assert_eq!(
+        targets(":function:local", "CALLS"),
+        ["second.Invoice.net", "second.tax"]
+    );
+    assert_eq!(
+        targets(":function:outer", "CALLS"),
+        ["first.Invoice.net", "first.tax"]
+    );
+}
+
+#[test]
+fn cpp_class_alias_keeps_both_type_references_beside_namespaced_namesake() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "client.cpp",
+                "C++",
+                "struct Rate {\n using Amount = int;\n};\nstruct Bill { Rate::Amount total(); };",
+            ),
+            ("other.cpp", "C++", "namespace other { struct Amount {}; }"),
+        ],
+    );
+    for kind in ["USES_TYPE", "RETURNS_TYPE"] {
+        let mut targets = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.contains(":method:Bill.total"))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect::<Vec<_>>();
+        targets.sort_unstable();
+        assert_eq!(targets, ["Amount", "Rate"], "{kind}");
+    }
+}
+
+#[test]
+fn cpp_nearer_declarations_hide_outer_imports_and_absolute_paths_bypass_them() {
+    let source = r#"
+namespace primary { struct Bill { void pay() {} static void mark() {} }; }
+namespace shop {
+    void before(Bill b) { b.pay(); }
+    using primary::Bill;
+    namespace local {
+        struct Bill { void pay() {} static void mark() {} };
+        void inside(Bill b) { b.pay(); Bill::mark(); }
+        void absolute(::primary::Bill b) { b.pay(); ::primary::Bill::mark(); }
+    }
+}
+namespace shop { void reopened(Bill b) { b.pay(); Bill::mark(); } }
+namespace shopfront { void outside(Bill b) { b.pay(); } }
+namespace nearby { void local() { using primary::Bill; Bill::mark(); } }
+namespace nearby { void later(Bill b) { b.pay(); } }
+namespace orders { using namespace primary; }
+namespace orders { void again(Bill b) { b.pay(); Bill::mark(); } }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    for (caller, owner) in [
+        ("shop.local.inside", "shop.local.Bill"),
+        ("shop.local.absolute", "primary.Bill"),
+        ("shop.reopened", "primary.Bill"),
+        ("orders.again", "primary.Bill"),
+    ] {
+        let mut actual = rows
+            .iter()
+            .filter(|r| {
+                r.from_id.ends_with(caller) && matches!(r.kind.as_str(), "PARAM_TYPE" | "CALLS")
+            })
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            [
+                owner.to_owned(),
+                format!("{owner}.mark"),
+                format!("{owner}.pay")
+            ],
+            "{caller}"
+        );
+    }
+    for caller in ["shop.before", "shopfront.outside", "nearby.later"] {
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(caller)
+                && matches!(r.kind.as_str(), "CALLS" | "PARAM_TYPE" | "USES_TYPE")),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn cpp_return_flow_uses_only_the_call_in_the_return_statement() {
+    let source = r#"
+namespace first { int value() { return 3; } }
+namespace second { int value() { return 5; } }
+int total() {
+    { using first::value; value(); }
+    { using second::value; return value(); }
+}
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let mut calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:total"))
+        .map(|r| r.to_id.rsplit(':').next().unwrap())
+        .collect();
+    calls.sort_unstable();
+    assert_eq!(calls, ["first.value", "second.value"]);
+    let returns: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "DATA_FLOWS" && r.to_id.ends_with(":function:total"))
+        .map(|r| r.from_id.rsplit(':').next().unwrap())
+        .collect();
+    assert_eq!(returns, ["second.value"]);
+}
+
+#[test]
+fn cpp_qualified_static_call_selects_the_matching_out_of_line_definition() {
+    let source = r#"
+namespace first { struct Invoice { static int tax(); }; int Invoice::tax() { return 3; } }
+namespace second { struct Invoice { static int tax(); }; int Invoice::tax() { return 5; } }
+int total() { return second::Invoice::tax(); }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:total"))
+        .map(|r| r.to_id.as_str())
+        .collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].ends_with(":function:second.Invoice.tax"),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn cpp_using_controls_static_calls_and_the_named_constructor() {
+    let source = r#"
+namespace shop { struct Bill { Bill() {} static int tax() {return 7;} }; }
+namespace alt { struct Bill { Bill() {} static int tax() {return 2;} }; }
+using shop::Bill;
+int run() { auto bill = new Bill(); return Bill::tax(); }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let mut targets: Vec<_> = rows
+        .iter()
+        .filter(|r| {
+            r.from_id.ends_with(":function:run")
+                && matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS")
+        })
+        .map(|r| (r.kind.as_str(), r.to_id.rsplit(':').next().unwrap()))
+        .collect();
+    targets.sort_unstable();
+    assert_eq!(
+        targets,
+        [
+            ("CALLS", "shop.Bill.Bill"),
+            ("CALLS", "shop.Bill.tax"),
+            ("CONSTRUCTS", "shop.Bill")
+        ]
+    );
 }

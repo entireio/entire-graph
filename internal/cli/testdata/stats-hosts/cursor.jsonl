@@ -1,0 +1,4 @@
+{"role":"assistant","message":{"id":"m1","usage":{"input_tokens":9,"cache_read_input_tokens":3,"output_tokens":4},"content":[{"type":"tool_use","id":"scan","name":"Shell","input":{"command":"entire graph query --repo . --query FindThing"}}]}}
+{"role":"user","message":{"content":[{"type":"tool_result","tool_use_id":"scan","content":[{"type":"text","text":"demo.go:1-3 FindThing"}]}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","id":"read","name":"Shell","input":{"command":"cat demo.go"}}]}}
+{"role":"user","message":{"content":[{"type":"tool_result","tool_use_id":"read","content":"package demo"}]}}

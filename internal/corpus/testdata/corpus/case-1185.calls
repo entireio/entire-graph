@@ -1,0 +1,4 @@
+A TypeScript local object shadows an imported class receiver
+- TypeScript:use2.ts:function:hidden -> TypeScript:repo2.ts:method:Repo2.save
++ JavaScript:use.js:function:go -> JavaScript:repo.js:method:Repo.save
++ TypeScript:use2.ts:function:go2 -> TypeScript:repo2.ts:method:Repo2.save

@@ -1,0 +1,2 @@
+Perl resolves a package-local subroutine alongside inherited methods
++ Perl:main.pl:function:main -> Perl:main.pl:function:local_sub

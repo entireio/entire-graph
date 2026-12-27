@@ -1,0 +1,3 @@
+Python aliases retain their target when another module exports a namesake
+- Python:consumer2.py:function:run2 -> Python:other/workspace2.py:method:Door.open
++ Python:consumer2.py:function:run2 -> Python:other/workspace2.py:method:Workspace.open

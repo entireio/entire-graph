@@ -5,30 +5,68 @@
 //! declares it.
 use super::*;
 use crate::syntax::lexical::{self, Scopes};
+use crate::syntax::{same_name, same_path, spellings};
 use std::rc::Rc;
 
-impl Calls<'_> {
-    /// The lexical scopes of a file, parsed on first use and cached on this
-    /// source file's `Calls`. The cache lives only while that one file is
-    /// resolved: another source file that reaches the same partial part or
-    /// base type parses it again. `None` when the file cannot be parsed in
-    /// time: callers then withhold the import binding rather than guess, and
-    /// the parse failure is recorded.
-    pub(in crate::edges) fn lexical(&self, path: &str) -> Option<Rc<Scopes>> {
-        if let Some(found) = self.lexical.borrow().get(path) {
-            return found.clone();
+/// The lexical scopes of the C# files, shared by every source file's
+/// `Calls` of one snapshot so each C# file is parsed at most once in the
+/// relation phase, and the facts of all of them that a C# type-path lookup
+/// reads (see `receivers::csharp`), read from those scopes on first use.
+#[derive(Default)]
+pub(in crate::edges) struct CsharpTrees<'a> {
+    pub(in crate::edges) paths: Vec<&'a str>,
+    pub(in crate::edges) lexical: std::cell::RefCell<HashMap<String, Option<Rc<Scopes>>>>,
+    pub(in crate::edges) facts: std::cell::OnceCell<super::receivers::CsharpFacts>,
+}
+
+impl<'a> CsharpTrees<'a> {
+    pub(in crate::edges) fn new(inv: &'a Inventory) -> Self {
+        Self {
+            paths: inv
+                .files
+                .iter()
+                .filter(|f| f.language == "C#")
+                .map(|f| f.path.as_str())
+                .collect(),
+            ..Default::default()
         }
+    }
+}
+
+impl Calls<'_> {
+    /// The lexical scopes of a file, parsed on first use. Those of a C#
+    /// file are cached for the whole snapshot (`CsharpTrees`); the others
+    /// on this source file's `Calls` only, so another source file that
+    /// reaches the same Rust or Java file parses it again. `None` when the
+    /// file cannot be parsed in time: callers then withhold the import
+    /// binding rather than guess, and the parse failure is recorded.
+    pub(in crate::edges) fn lexical(&self, path: &str) -> Option<Rc<Scopes>> {
         let file = if path == self.source.path {
             Some(self.source)
         } else {
             self.modules.file(path)
         };
+        let cache = match file {
+            Some(f) if f.language == "C#" => &self.csharp_trees.lexical,
+            _ => &self.lexical,
+        };
+        if let Some(found) = cache.borrow().get(path) {
+            return found.clone();
+        }
         let scopes = file.and_then(|f| {
             let source = String::from_utf8_lossy(&f.content);
-            match lexical::scopes(f, &source, self.scope_timeout) {
+            #[cfg(test)]
+            parse_counter::count(path);
+            #[cfg(test)]
+            let starved = parse_counter::starved(path).then(|| (1, "1µs".to_owned()));
+            #[cfg(test)]
+            let budget = starved.as_ref().or(self.scope_timeout);
+            #[cfg(not(test))]
+            let budget = self.scope_timeout;
+            match lexical::scopes(f, &source, budget) {
                 Ok(scopes) => Some(Rc::new(scopes)),
                 Err(mut d) => {
-                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; C# using static calls, Rust path calls through imports in this file, and Java static-import calls to its methods get no import-resolved edge".into();
+                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; C# using static calls, Rust path calls through imports in this file, and Java static-import calls to its methods get no import-resolved edge, and C# calls through a nested type path such as Outer.Inner.Ping() get no edge".into();
                     self.scope_failures
                         .borrow_mut()
                         .entry(path.to_owned())
@@ -37,9 +75,7 @@ impl Calls<'_> {
                 }
             }
         });
-        self.lexical
-            .borrow_mut()
-            .insert(path.to_owned(), scopes.clone());
+        cache.borrow_mut().insert(path.to_owned(), scopes.clone());
         scopes
     }
 
@@ -53,12 +89,12 @@ impl Calls<'_> {
         if scopes.declares_in(name, &(from.source_start_byte..from.source_end_byte)) {
             return true;
         }
+        // A type declared `@Foo` keeps the `@` in its symbol name; a name
+        // may spell it either way.
         let types = |n: &str| {
-            self.global
-                .get(n)
+            spellings(n)
                 .into_iter()
-                .flatten()
-                .copied()
+                .flat_map(|n| self.global.get(n.as_str()).into_iter().flatten().copied())
                 .filter(|s| is_type(s) && s.language == "C#")
         };
         // The enclosing types, innermost first, as type symbols of this file.
@@ -67,7 +103,9 @@ impl Calls<'_> {
             .filter(|c| !c.module)
             .filter_map(|c| {
                 self.source.symbols.iter().find(|s| {
-                    is_type(s) && s.name == c.name && c.span.contains(&s.source_start_byte)
+                    is_type(s)
+                        && same_name(&s.name, &c.name)
+                        && c.span.contains(&s.source_start_byte)
                 })
             })
             .collect();
@@ -78,9 +116,11 @@ impl Calls<'_> {
                 continue;
             }
             let path = self.type_imports.type_path(&ty.id);
-            let parts = types(&ty.name).filter(|s| {
-                s.id == ty.id || path.is_some() && self.type_imports.type_path(&s.id) == path
-            });
+            let same = |id: &str| {
+                path.zip(self.type_imports.type_path(id))
+                    .is_some_and(|(a, b)| same_path(a, b))
+            };
+            let parts = types(&ty.name).filter(|s| s.id == ty.id || same(&s.id));
             let parts: Vec<_> = parts.collect();
             for part in parts {
                 let file = if part.file_path == self.source.path {
@@ -91,14 +131,12 @@ impl Calls<'_> {
                 // A member of any part: the indexing pipeline may attach the
                 // members of every partial declaration to one canonical part,
                 // so compare the container's type path, not its id.
-                let member_of_type = |m: &Symbol| {
-                    m.container_id == part.id
-                        || path.is_some() && self.type_imports.type_path(&m.container_id) == path
-                };
+                let member_of_type =
+                    |m: &Symbol| m.container_id == part.id || same(&m.container_id);
                 if file.is_some_and(|f| {
                     f.symbols
                         .iter()
-                        .any(|m| m.name == name && member_of_type(m))
+                        .any(|m| same_name(&m.name, name) && member_of_type(m))
                 }) {
                     return true;
                 }
@@ -109,10 +147,11 @@ impl Calls<'_> {
                     // Every member kind, read from the part's syntax tree:
                     // events, constants, delegates and nested types have no
                     // member symbol to find above.
-                    if declared.members.iter().any(|m| m == name) {
+                    if declared.members.iter().any(|m| same_name(&m.name, name)) {
                         return true;
                     }
-                    for base in &declared.bases {
+                    // Every type named like a base's last segment.
+                    for base in declared.bases.iter().filter_map(|b| b.last()) {
                         queue.extend(types(base));
                     }
                 }
@@ -134,5 +173,36 @@ impl Calls<'_> {
         self.lexical(path).map_or(0, |scopes| {
             scopes.enclosing(at).filter(|c| c.module).count()
         })
+    }
+}
+
+/// Test-only count of the relation phase's lexical parses, by path, on the
+/// current thread, and the paths whose lexical parse gets a budget of one
+/// microsecond, so a large file times out.
+#[cfg(test)]
+pub(in crate::edges) mod parse_counter {
+    use std::cell::RefCell;
+    use std::collections::{HashMap, HashSet};
+
+    thread_local! {
+        static PARSES: RefCell<HashMap<String, usize>> = RefCell::default();
+        static STARVED: RefCell<HashSet<String>> = RefCell::default();
+    }
+
+    pub(in crate::edges) fn starve(paths: &[&str]) {
+        STARVED.with(|s| *s.borrow_mut() = paths.iter().map(|p| (*p).to_owned()).collect());
+    }
+
+    pub(in crate::edges) fn starved(path: &str) -> bool {
+        STARVED.with(|s| s.borrow().contains(path))
+    }
+
+    pub(in crate::edges) fn count(path: &str) {
+        PARSES.with(|p| *p.borrow_mut().entry(path.to_owned()).or_default() += 1);
+    }
+
+    /// The counts since the last call, which resets them.
+    pub(in crate::edges) fn take() -> HashMap<String, usize> {
+        PARSES.with(|p| std::mem::take(&mut *p.borrow_mut()))
     }
 }

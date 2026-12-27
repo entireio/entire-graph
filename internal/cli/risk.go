@@ -267,6 +267,9 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := requireRangeRepoRoot(ctx, repo, "risk"); err != nil {
+		return err
+	}
 	profile, err := parseProfile(flags.Profile)
 	if err != nil {
 		return err

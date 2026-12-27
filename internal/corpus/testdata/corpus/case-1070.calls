@@ -1,0 +1,2 @@
+Rust external dependency paths exclude unrelated local Value implementations
+- Rust:example/src/lib.rs:function:handler -> Rust:server/src/lib.rs:method:Value.from_str

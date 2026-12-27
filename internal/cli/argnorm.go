@@ -54,7 +54,7 @@ var (
 var commandArgSpecs = map[string]commandArgSpec{
 	"query": {
 		values: []string{
-			"--repo", "--query", "--in", "--format", "--ranking", "--profile", "--top-k", "--context-lines",
+			"--repo", "--query", "--query-file", "--in", "--format", "--ranking", "--profile", "--top-k", "--context-lines",
 			"--max-region-lines", "--max-snippet-lines", "--body-head-ranks", "--head-window-lines",
 			"--enclosure-context-lines", "--full-unit-top", "--verify-prefix", "--verify-prefix-status",
 			"--verify-block", "--max-regions-per-file", "--ignore-file", "--include-file", "--cache-dir",
@@ -106,18 +106,23 @@ var commandArgSpecs = map[string]commandArgSpec{
 		repeatable: append([]string{"--kind"}, policyFlags...),
 		json:       jsonViaFormat,
 	},
+	"cycles": {
+		values:     []string{"--repo", "--format", "--profile", "--cache-dir", "--ignore-file", "--include-file"},
+		repeatable: policyFlags,
+		json:       jsonViaFormat,
+	},
 	"relation-diff": {
 		values:     append([]string{"--base", "--head", "--relation", "--file"}, graphLookupValueFlags...),
 		repeatable: append([]string{"--relation", "--file"}, policyFlags...),
 		json:       jsonViaFormat,
 	},
 	"explain": {
-		values:     []string{"--repo", "--profile", "--cache-dir", "--format", "--max-symbols", "--max-context-bytes", "--ignore-file", "--include-file"},
+		values:     []string{"--repo", "--input-file", "--profile", "--cache-dir", "--format", "--max-symbols", "--max-context-bytes", "--ignore-file", "--include-file"},
 		repeatable: policyFlags,
 		json:       jsonViaFormat,
 	},
 	"context": {
-		values:     []string{"--repo", "--task", "--limit", "--tests-limit", "--relations-limit", "--profile", "--cache-dir", "--allow-ancestor", "--ignore-file", "--include-file", "--format"},
+		values:     []string{"--repo", "--task", "--task-file", "--limit", "--tests-limit", "--relations-limit", "--profile", "--cache-dir", "--allow-ancestor", "--ignore-file", "--include-file", "--format"},
 		repeatable: policyFlags,
 		json:       jsonAlways,
 	},

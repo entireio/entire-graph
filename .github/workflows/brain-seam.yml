@@ -8,6 +8,7 @@ name: Entire Brain seam
 # is a branch-protection setting.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
   workflow_dispatch:
@@ -21,6 +22,7 @@ concurrency:
 
 jobs:
   brain-seam:
+    if: ${{ !github.event.pull_request.draft }}
     name: Entire Brain seam
     runs-on: ubuntu-24.04
     timeout-minutes: 30

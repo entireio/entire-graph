@@ -151,7 +151,7 @@ impl<'a> Vue<'a> {
                 }
             };
             for (path, name) in candidates {
-                if specs::spec_path(path) {
+                if specs::test_path(path) {
                     continue;
                 }
                 let Some(file) = modules.file(path) else {
@@ -220,7 +220,7 @@ impl<'a> Vue<'a> {
         let mut seen = HashSet::new();
         for subject in tests.subjects() {
             let mut cover = |to: &'a Symbol, detail: &str| {
-                if specs::spec_path(&to.file_path) || !seen.insert(&to.id) {
+                if specs::test_path(&to.file_path) || !seen.insert(&to.id) {
                     return;
                 }
                 let from = Symbol {

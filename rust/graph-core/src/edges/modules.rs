@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::Value;
+use std::sync::Arc;
 
 #[path = "csharp.rs"]
 mod csharp;
@@ -48,7 +49,7 @@ struct PythonExports {
 
 pub struct Modules<'a> {
     pub(super) type_imports: type_imports::Index<'a>,
-    local: structure::Index,
+    local: Arc<structure::Index>,
     declared: HashMap<(&'a str, &'a str), Option<usize>>,
     pubspecs: HashMap<&'a str, &'a str>,
     inv: &'a Inventory,
@@ -56,6 +57,14 @@ pub struct Modules<'a> {
     packages_by_name: packages::Packages,
     python: python_modules::Registry,
     python_exports: HashMap<usize, std::sync::OnceLock<PythonExports>>,
+    // Which own-directory paths of each shell file hold that directory, by
+    // site, worked out when first needed.
+    shell_sites: HashMap<usize, std::sync::OnceLock<Vec<bool>>>,
+    // The functions and aliases each shell file and the files it sources
+    // define, worked out when first needed.
+    shell_defines: HashMap<usize, std::sync::OnceLock<HashSet<String>>>,
+    #[cfg(test)]
+    pub(super) shell_evaluations: std::sync::atomic::AtomicUsize,
     python_suffixes: HashSet<&'a str>,
     csharp: csharp::Registry,
     rust: rust_modules::Registry,
@@ -257,6 +266,7 @@ impl<'a> Modules<'a> {
     }
 
     pub fn new(inv: &'a Inventory) -> Self {
+        let mut local = structure::Index::default();
         let type_imports = type_imports::Index::new(inv);
         let mut this = Self {
             local: Default::default(),
@@ -267,6 +277,10 @@ impl<'a> Modules<'a> {
             packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),
             python_exports: HashMap::new(),
+            shell_sites: HashMap::new(),
+            shell_defines: HashMap::new(),
+            #[cfg(test)]
+            shell_evaluations: Default::default(),
             python_suffixes: HashSet::new(),
             csharp: csharp::Registry::new(inv, &type_imports),
             type_imports,
@@ -280,7 +294,11 @@ impl<'a> Modules<'a> {
             local_exports: HashMap::new(),
         };
         for (i, f) in inv.files.iter().enumerate() {
-            this.local.push_file(&f.path, i);
+            local.push_file(&f.path, i);
+            if f.module_sites.as_ref().is_some_and(|s| s.shell.is_some()) {
+                this.shell_sites.insert(i, Default::default());
+                this.shell_defines.insert(i, Default::default());
+            }
             if f.language == "Python" && !f.skip {
                 this.python_exports.insert(i, Default::default());
             }
@@ -328,10 +346,10 @@ impl<'a> Modules<'a> {
         // import through the link names the target. Links to anything else
         // were never sent.
         for (alias, target) in &inv.aliases {
-            let Some(i) = this.local.file(target) else {
+            let Some(i) = local.file(target) else {
                 continue;
             };
-            this.local.push_file(alias, i);
+            local.push_file(alias, i);
             let f = &inv.files[i];
             if js(&f.language) {
                 let key = if matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro") {
@@ -345,6 +363,12 @@ impl<'a> Modules<'a> {
                 }
             }
         }
+        // Use the very same path and alias index for IMPORTS and for the
+        // C++ using declarations made visible by each parsed include.
+        this.local = Arc::new(local);
+        this.type_imports
+            .cpp
+            .set_paths(&inv.files, this.local.clone());
         for (path, content) in manifest_sources(inv) {
             if path == "pubspec.yaml" || path.ends_with("/pubspec.yaml") {
                 // A nested pubspec starts a new package even if its name
@@ -990,6 +1014,10 @@ impl<'a> Modules<'a> {
     }
     pub(super) fn php_function(&self, spec: &str) -> Option<&'a Symbol> {
         let (file, symbol) = self.packages_by_name.php_function(spec)?;
+        Some(&self.inv.files[file].symbols[symbol])
+    }
+    pub(super) fn php_bare_function(&self, namespace: &str, name: &str) -> Option<&'a Symbol> {
+        let (file, symbol) = self.packages_by_name.php_bare_function(namespace, name)?;
         Some(&self.inv.files[file].symbols[symbol])
     }
     pub fn path(&self, i: usize) -> &'a str {
