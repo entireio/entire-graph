@@ -2,7 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -463,5 +469,192 @@ func TestDiffKeepsSecretsOut(t *testing.T) {
 	}
 	if !strings.Contains(outputs["merge base"], "login") || !strings.Contains(outputs["merge base"], "W_MERGE_BASE_COMPARISON") {
 		t.Errorf("merge base: the branch's definition or the range note is missing:\n%s", outputs["merge base"])
+	}
+}
+
+// TestMultilingualCredentialRedaction checks the actual outputs and both
+// persistent caches. A matcher test alone misses a skipped output path, and
+// checking the compressed bytes alone cannot detect a leaking records cache.
+// Batch the definitions in one repository per run so each engine builds the
+// index only once for the full set of language and spelling controls.
+func TestMultilingualCredentialRedaction(t *testing.T) {
+	password := strings.Join([]string{"winter", "PW", "71x"}, "")
+	token := strings.Join([]string{"summer", "TK", "82y"}, "")
+	if redact.SecretText(password) || redact.SecretText(token) {
+		t.Fatal("the fixtures must exercise masking by name alone")
+	}
+	// Password and token names for each language, plus mixed names and
+	// decomposed spellings. Use distinct prefixes for canonical equivalents.
+	names := []string{
+		"contraseña", "token_de_acceso", "mot_de_passe", "jeton",
+		"kennwort", "zugriffstoken", "senha", "token_de_acesso",
+		"parola_d_ordine", "gettone", "пароль", "токен", "密码", "令牌",
+		"パスワード", "トークン", "비밀번호", "토큰",
+		"userContraseñaActual", "token_über", "dbMotDePasseProd", "мойТокенСервера",
+		"old_contrasen\u0303a", "old_ハ\u309aスワート\u3099", "old_비밀번호",
+	}
+	// Twenty readable controls per writing system, in every source language.
+	ordinary := strings.Fields(`
+		token_type password_length secret_santa_list secret_rotation_days max_tokens
+		tokenizer secretariat passwordless region couleur größe prefijo endereço città
+		width height timeout retries api_version private_label
+		город улица регион страна имя время дата размер длина ширина цвет высота
+		путь язык адрес порт номер список строка файл
+		城市 街道 区域 国家 名称 时间 日期 大小 长度 宽度 颜色 高度 路径 语言 地址 端口 编号 列表 行数 文件
+		シティ ストリート エリア カントリー ネーム タイム デート サイズ レングス ワイド
+		カラー ハイト パス タイプ アドレス ポート ナンバー リスト ライン ファイル
+		도시 거리 지역 국가 이름 시간 날짜 크기 길이 너비 색상 높이 경로 언어 주소 포트 번호 목록 행수 파일`)
+	if len(ordinary) != 100 {
+		t.Fatal("missing control names")
+	}
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	git(t, repo, "config", "user.name", "Redaction Test")
+	git(t, repo, "config", "user.email", "redaction@example.invalid")
+	// An edited value exercises both sides of the diff. It must still
+	// count as a signature change even though both sides are masked.
+	write(t, repo, "bindings.py", "def fixturepy000(contraseña=\""+token+"\"):\n    return 0\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "original binding")
+	// The same metadata name occurs twice. Only the credential-shaped
+	// value should be hidden. All other decisions depend on the name.
+	bindings := append(slices.Clone(names), "token_type")
+	bindings = append(bindings, ordinary...)
+	for i, name := range bindings {
+		if redact.SecretName(name) != (i < len(names)) {
+			t.Errorf("Go name classification disagrees for %s", name)
+		}
+	}
+	var definitions, readable []string
+	for _, ext := range []string{"py", "js", "tf"} {
+		var source strings.Builder
+		for i, name := range bindings {
+			symbol := fmt.Sprintf("fixture%s%03d", ext, i)
+			value := []string{password, token}[i%2]
+			if i == len(names) {
+				value = "postgres" + "://" + "app:" + password + "@db.example.invalid/app"
+			} else if i > len(names) {
+				symbol = fmt.Sprintf("control%s%03d", ext, i)
+				value = fmt.Sprintf("visible%s%03d", ext, i)
+				readable = append(readable, value)
+			}
+			switch ext {
+			case "py":
+				fmt.Fprintf(&source, "def %s(%s=%q):\n    return 0\n\n", symbol, name, value)
+			case "js":
+				fmt.Fprintf(&source, "function %s(%s = %q) { return 0; }\n", symbol, name, value)
+			case "tf":
+				symbol += "_" + name
+				fmt.Fprintf(&source, "%s = %q\n", symbol, value)
+			}
+			if i <= len(names) {
+				definitions = append(definitions, symbol)
+			}
+		}
+		write(t, repo, "bindings."+ext, source.String())
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "multilingual bindings")
+	for _, engine := range []string{"rust", "go"} {
+		t.Run(engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+			t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "1")
+			cache := t.TempDir()
+			check := func(label, text string) {
+				t.Helper()
+				if strings.Contains(text, password) || strings.Contains(text, token) {
+					t.Errorf("%s exposes a fixture credential", label)
+				}
+			}
+			run := func(args ...string) string {
+				t.Helper()
+				var out, diagnostics bytes.Buffer
+				err := Run(t.Context(), Options{
+					Version: "redaction-test",
+					Env:     EntireEnv{RepoRoot: repo, PluginDataDir: cache},
+					Stdout:  &out, Stderr: &diagnostics,
+				}, append(args, "--repo", repo))
+				if err != nil {
+					t.Fatalf("%s failed: %v", args[0], err)
+				}
+				check(args[0], out.String())
+				check(args[0]+" diagnostics", diagnostics.String())
+				return out.String()
+			}
+			require := func(label, text string, want []string) {
+				t.Helper()
+				for i, item := range want {
+					if !strings.Contains(text, item) {
+						t.Fatalf("%s omitted fixture %d", label, i)
+					}
+				}
+			}
+			symbols := run("symbols", "--cache-dir", cache)
+			require("symbols", symbols, definitions)
+			if strings.Count(symbols, redact.Marker) != len(definitions) {
+				t.Fatal("expected exactly one mask per sensitive binding")
+			}
+			require("readable controls", symbols, readable)
+			require("edges", run("edges", "--cache-dir", cache), []string{"DEFINES"})
+			path := filepath.Join(t.TempDir(), "snapshot.ndjson")
+			run("snapshot", "--cache-dir", cache, "--output", path)
+			snapshot, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("snapshot file", string(snapshot))
+			require("snapshot", string(snapshot), definitions)
+			require("snapshot controls", string(snapshot), readable)
+			for _, format := range []string{"text", "json"} {
+				args := []string{"def", "--head", "--format", format, "--cache-dir", cache, "--max-context-bytes", "0"}
+				require("def "+format, run(append(args, definitions...)...), definitions)
+				results := run("query", "--head", "--profile", "full", "--format", format, "--cache-dir", cache,
+					"--query", "fixture", "--top-k", "100", "--max-context-bytes", "0")
+				require("query "+format, results, []string{"bindings.py", "bindings.js", "bindings.tf"})
+				run("risk", "--base", "HEAD^", "--head", "HEAD", "--format", format)
+			}
+			run("diff", "--base", "HEAD^", "--head", "HEAD")
+			diff := run("diff", "--base", "HEAD^", "--head", "HEAD", "--json")
+			require("diff", diff, definitions)
+			if !strings.Contains(diff, `"signature_changed"`) {
+				t.Fatal("diff lost a change to a masked default")
+			}
+			var records, store bool
+			err = filepath.WalkDir(cache, func(path string, entry fs.DirEntry, err error) error {
+				if err != nil || entry.IsDir() {
+					return err
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				if strings.HasSuffix(path, ".gz") {
+					r, err := gzip.NewReader(bytes.NewReader(data))
+					if err != nil {
+						return err
+					}
+					data, err = io.ReadAll(r)
+					r.Close()
+					if err != nil {
+						return err
+					}
+				}
+				check(entry.Name(), string(data))
+				// The edges cache is a relation-only stream. Scan it for
+				// leaks too, but expect bindings only in symbol-bearing data.
+				hasSymbols := strings.HasSuffix(path, ".stream.gz") && bytes.Contains(data, []byte(`"record_type":"symbol"`))
+				sqlite := strings.HasSuffix(path, ".sqlite")
+				if hasSymbols || sqlite {
+					require(entry.Name(), string(data), readable)
+					require(entry.Name(), string(data), definitions)
+					records = records || hasSymbols
+					store = store || sqlite
+				}
+				return nil
+			})
+			if err != nil || !records || !store {
+				t.Fatalf("readable control in records=%v store=%v, scan error %v", records, store, err)
+			}
+		})
 	}
 }

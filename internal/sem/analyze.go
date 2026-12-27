@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/redact"
 )
 
 // maxDiffFileBytes caps how large a blob the semantic diff will materialize,
@@ -857,11 +859,35 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 	}); err != nil {
 		return Result{}, err
 	}
+	if parser.binary == "" {
+		// Compare the signatures as written, then mask both sides for output.
+		for _, file := range result.Files {
+			for i := range file.Changes {
+				change := &file.Changes[i]
+				oldPath := cmp.Or(change.OldPath, file.OldPath, file.Path)
+				newPath := cmp.Or(change.NewPath, file.Path)
+				change.OldSignature = rollbackSignature(file.Language, oldPath, change.OldSignature)
+				change.NewSignature = rollbackSignature(file.Language, newPath, change.NewSignature)
+			}
+		}
+	}
 	emitProgress("complete", len(changed), len(changed))
 	// Every warning is in; stamp each one's effect_scope here, once, rather
 	// than at each of the builders above.
 	result.Warnings = withWarningEffectScopes(result.Warnings)
 	return result, nil
+}
+
+// The rollback parser returns unmasked signatures. Run the same redactor
+// as quoted source at the output boundary, after IDs and change keys are fixed.
+func rollbackSignature(language, path, signature string) string {
+	switch language {
+	case "Python", "JavaScript", "TypeScript", "Kotlin", "PHP", "HCL":
+		if strings.Contains(signature, "=") {
+			signature, _ = redact.SourceIn(path, signature)
+		}
+	}
+	return signature
 }
 
 // resolveDiffTrees pins both revision labels to immutable trees and reports

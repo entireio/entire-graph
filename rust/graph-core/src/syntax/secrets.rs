@@ -4,53 +4,94 @@
 //! provider's format. IDs, hashes and fingerprints keep the source as written.
 use super::*;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// Shown in place of a value that looks like a credential.
 pub(super) const REDACTED: &str = "<redacted>";
 
-/// Whether a setting or parameter name ends in a credential noun, singular or
-/// plural. Matching the end keeps names such as `max_tokens` or
-/// `secret_rotation_days`, whose values are not credentials, readable.
-/// Bare `tokens` counts only with a qualifier such as `auth_tokens`.
+#[derive(serde::Deserialize)]
+struct NameRules {
+    nouns: Vec<String>,
+    metadata: Vec<String>,
+}
+
+struct CredentialNames {
+    mask: HashMap<String, bool>,
+    longest: usize,
+}
+
+// The Go source redactor embeds the same vocabulary. Match compounds such
+// as mot_de_passe, motDePasse and motdepasse across whole words only.
+const NAME_RULES: &str = include_str!("../../../../internal/redact/credential-names.json");
+static CREDENTIAL_NAMES: LazyLock<Option<CredentialNames>> = LazyLock::new(|| {
+    let rules: NameRules = serde_json::from_str(NAME_RULES).ok()?;
+    if rules.nouns.is_empty() {
+        return None;
+    }
+    let mut mask = HashMap::new();
+    for (terms, sensitive) in [(rules.nouns, true), (rules.metadata, false)] {
+        for term in terms {
+            mask.insert(term.replace('_', ""), sensitive);
+        }
+    }
+    let longest = mask.keys().map(String::len).max().unwrap_or_default();
+    Some(CredentialNames { mask, longest })
+});
+
 pub(super) fn secret_name(name: &str) -> bool {
-    let folded: String = name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    let singular = folded.strip_suffix('s').unwrap_or(&folded);
-    let nouns = [
-        "password",
-        "passwd",
-        "passphrase",
-        "secret",
-        "secretkey",
-        "apikey",
-        "privatekey",
-        "accesskey",
-        "accesskeyid",
-        "credential",
-        "connectionstring",
-        "creds",
-        "authorization",
-    ];
-    if nouns
-        .iter()
-        .any(|word| folded.ends_with(word) || singular.ends_with(word))
-    {
+    let Some(rules) = &*CREDENTIAL_NAMES else {
+        // A broken embedded vocabulary must never expose a credential.
         return true;
+    };
+    let words = name_words(name);
+    let mut key = String::new();
+    for i in 0..words.len() {
+        key.clear();
+        let mut mask = false;
+        for word in &words[i..] {
+            if key.len() + word.len() > rules.longest {
+                break;
+            }
+            key.push_str(word);
+            if let Some(&matched) = rules.mask.get(&key) {
+                // The longest phrase wins here. A later noun still counts.
+                mask = matched;
+            }
+        }
+        if mask {
+            return true;
+        }
     }
-    if folded.ends_with("token") {
-        return true;
+    false
+}
+
+fn name_words(name: &str) -> Vec<String> {
+    use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+
+    // Find camel-case and acronym boundaries before folding. An ASCII
+    // transition keeps the original passwordé protection.
+    let chars: Vec<_> = name.nfkc().collect();
+    let mut words = Vec::new();
+    let mut word = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        let letter = c.is_alphabetic() || is_combining_mark(c);
+        if !word.is_empty() {
+            let prev = chars[i - 1];
+            let upper = c.is_uppercase()
+                && (prev.is_lowercase()
+                    || prev.is_uppercase() && chars.get(i + 1).is_some_and(|c| c.is_lowercase()));
+            if !letter || prev.is_ascii() != c.is_ascii() || upper {
+                words.push(std::mem::take(&mut word));
+            }
+        }
+        if letter {
+            word.extend(c.to_lowercase());
+        }
     }
-    folded.strip_suffix("tokens").is_some_and(|head| {
-        [
-            "auth", "access", "api", "bearer", "refresh", "session", "oauth", "client", "secret",
-            "id", "personal", "deploy",
-        ]
-        .iter()
-        .any(|q| head.ends_with(q))
-    })
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
 }
 
 /// Whether the text holds a credential by shape: a URL whose user
@@ -887,7 +928,7 @@ pub(super) fn secret_line_value(line: &str) -> Option<std::ops::Range<usize>> {
     }
     let name_len = rest
         .bytes()
-        .take_while(|b| b.is_ascii_alphanumeric() || b"_.-".contains(b))
+        .take_while(|b| !b.is_ascii() || b.is_ascii_alphanumeric() || b"_.-".contains(b))
         .count();
     if name_len == 0 || !secret_name(&rest[..name_len]) {
         return None;
@@ -1337,6 +1378,62 @@ mod tests {
             a.id_signature.as_deref(),
             Some(format!("def f(password=\"{}\")", pw()).as_str())
         );
+    }
+
+    #[test]
+    fn multilingual_names() {
+        use unicode_normalization::UnicodeNormalization;
+        // Both engines must honor every entry of the shared vocabulary.
+        let rules: NameRules = serde_json::from_str(NAME_RULES).unwrap();
+        for term in &rules.metadata {
+            assert!(!secret_name(&format!("db_{term}")), "{term}");
+        }
+        for term in &rules.nouns {
+            assert!(secret_name(&term.to_uppercase()), "{term}");
+            assert!(secret_name(&format!("db_{term}_prod")), "{term}");
+        }
+        let mixed = [
+            "token_über",
+            "monMotDePasseActuel",
+            "jeton",
+            "meinKennwortNeu",
+            "minhaSenhaAtual",
+            "parola_d_ordine",
+            "mioGettoneNuovo",
+            "новыйПарольСайта",
+            "user密码New",
+            "userパスワードProd",
+            "user비밀번호Old",
+            "ｔｏｋｅｎ",
+            "ﾊﾟｽﾜｰﾄﾞ",
+            "DBPasswordBackup",
+            "token_type_password",
+            "password_santa",
+        ];
+        for name in rules.nouns.iter().map(String::as_str).chain(mixed) {
+            for form in [
+                name.nfc().collect::<String>(),
+                name.nfd().collect(),
+                name.nfkc().collect(),
+                name.nfkd().collect(),
+            ] {
+                assert!(secret_name(&form), "{form}");
+                assert!(secret_lines(&format!("export {form}={}", pw())), "{form}");
+            }
+        }
+        for name in [
+            "token_type",
+            "passwordLength",
+            "secret_santa_list",
+            "secretariat",
+            "tokenizer",
+            "contraseñal",
+            "passwordless",
+            "парольный",
+            "accessKeyLength",
+        ] {
+            assert!(!secret_name(name), "{name}");
+        }
     }
 
     // The case table internal/redact's tests also run, so the Go and Rust

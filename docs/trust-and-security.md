@@ -357,17 +357,27 @@ replaced, as does the second argument of a basic-auth constructor or setter
 (`HTTPBasicAuth("admin", …)`, `HTTPDigestAuth`, `SetBasicAuth`); `auth=None`
 and arguments that are variables stay as written.
 Decorator arguments in a class, method or function signature follow the same
-rule. Names end in a credential noun (`password`, `secret`, `token`,
-`api_key`, `credential`, `creds`, `authorization` and similar); bare `auth`,
-`tokens` and `keys` are left out because they name ordinary settings and
-collections far more often than credentials. A case table in `internal/redact/testdata/secret-cases.json` is run
-by both the Go and the Rust tests:
+rule.
+
+Both engines read the [same credential vocabulary](../internal/redact/credential-names.json).
+It covers English, Spanish, French, German, Portuguese, Italian, Russian,
+Chinese, Japanese and Korean. A credential word can appear at the start,
+middle or end of a name, as in `token_über`, `dbMotDePasseProd` or
+`user_비밀번호`. Matching uses Unicode NFKC normalization, ignores case and
+recognizes separators, camel case and acronyms. This also covers decomposed
+accents and compatibility forms. The matcher normalizes only its copy of the name.
+
+Names such as `token_type`, `password_length`, `secret_rotation_days` and
+`secret_santa_list` describe other things. Their values stay readable unless
+the value itself has a credential's shape or the name includes another
+credential word. Bare `auth`, `tokens` and `keys` also stay readable. Qualified
+plurals such as `auth_tokens` still count as credentials. Both engines also
+check the [shared redaction cases](../internal/redact/testdata/secret-cases.json).
 
 - **Symbol records.** A Python, JavaScript, TypeScript, Kotlin or PHP default argument that
   holds a string, and a top-level HCL setting (`.tf`, `.tfvars`, `.hcl`), show
-  `<redacted>` in the `signature` in place of the value when it is bound to a credential-shaped
-  name (one ending in `password`, `secret`, `token`, `api_key`, `credential` and
-  similar nouns), when an HCL object key inside it is credential-shaped or
+  `<redacted>` in the `signature` in place of the value when it is bound to a
+  credential name, when an HCL object key inside it is credential-shaped or
   computed (`(local.name) = …`, `"${var.name}" = …`), or when the value has a
   credential's shape whatever its name: a URL whose user information carries a
   password (also one holding an unencoded `/`), a scheme-less DSN such as
@@ -401,8 +411,12 @@ naming each file whose rewritten lines the answer actually shows (`warnings`
 in JSON, a `- warning` line in text); read that file before using a quoted
 line as an edit anchor.
 
-The rules are heuristic. A credential assembled at run time, or bound to a name
-with no credential noun and with no recognizable shape, is shown as written.
+The vocabulary is finite. Names in other languages, unlisted synonyms and
+words joined without a recognized boundary can be missed. Graph does not
+infer credentials from entropy alone. A value assembled at run time or bound
+to an unrecognized name with no recognizable value shape can remain visible.
+The new cache revision prevents reuse of old entries. It does not scrub
+previously exported snapshots or remove old files from disk.
 
 Snapshot, symbols and edges streams name no checkout path: their header's
 `repo_root` is `.` (see [snapshot-format.md](snapshot-format.md)).

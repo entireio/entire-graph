@@ -20,49 +20,6 @@ import (
 // A shorter value is replaced by as many asterisks, so the text never grows.
 const Marker = "<redacted>"
 
-// SecretName reports whether a setting or parameter name ends in a
-// credential noun, singular or plural. Matching the end keeps names such as
-// max_tokens or secret_rotation_days, whose values are not credentials,
-// readable. Bare "tokens" counts only with a qualifier such as auth_tokens.
-func SecretName(name string) bool {
-	var folded strings.Builder
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			folded.WriteRune(r)
-		case r >= 'A' && r <= 'Z':
-			folded.WriteRune(r + 'a' - 'A')
-		}
-	}
-	word := folded.String()
-	singular := strings.TrimSuffix(word, "s")
-	for _, noun := range []string{
-		"password", "passwd", "passphrase", "secret", "secretkey", "apikey",
-		"privatekey", "accesskey", "accesskeyid", "credential", "connectionstring",
-		"creds", "authorization",
-	} {
-		if strings.HasSuffix(word, noun) || strings.HasSuffix(singular, noun) {
-			return true
-		}
-	}
-	if strings.HasSuffix(word, "token") {
-		return true
-	}
-	head, ok := strings.CutSuffix(word, "tokens")
-	if !ok {
-		return false
-	}
-	for _, qualifier := range []string{
-		"auth", "access", "api", "bearer", "refresh", "session", "oauth", "client",
-		"secret", "id", "personal", "deploy",
-	} {
-		if strings.HasSuffix(head, qualifier) {
-			return true
-		}
-	}
-	return false
-}
-
 // SecretText reports whether text holds a credential by shape: a URL whose
 // user information carries a password, a scheme-less DSN (user:pass@host) at
 // its start, after a quote or at a line start, or a token in a known
@@ -1812,7 +1769,7 @@ func secretLineValue(line string) (int, int, bool) {
 		}
 	}
 	name := 0
-	for name < len(rest) && (isAlnum(rest[name]) || strings.IndexByte("_.-", rest[name]) >= 0) {
+	for name < len(rest) && (isAlnum(rest[name]) || rest[name] >= utf8.RuneSelf || strings.IndexByte("_.-", rest[name]) >= 0) {
 		name++
 	}
 	if name == 0 || !SecretName(rest[:name]) {
@@ -2258,8 +2215,7 @@ func annotatedSplit(param string, colon int, found bool) (string, bool) {
 }
 
 // trailingIdentifier returns the identifier that ends text, letters outside
-// ASCII included (passwordé, clé_password): SecretName folds them away as
-// the Rust engine's secret_name does.
+// ASCII included. SecretName normalizes the whole name before matching.
 func trailingIdentifier(text string) string {
 	i := len(text)
 	for i > 0 && (isAlnum(text[i-1]) || text[i-1] == '_' || text[i-1] == '-' || text[i-1] == '$' || text[i-1] >= utf8.RuneSelf) {
