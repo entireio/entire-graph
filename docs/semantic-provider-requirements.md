@@ -471,7 +471,11 @@ Relation vocabulary:
   A bare interface name matches only the default package. Duplicate types,
   overloaded methods, nested tags and dynamic names yield no link.
   Syntax-only retains the statement symbols. Generic XML element records
-  remain available in every profile. The reader never fetches a DTD.
+  remain available in every profile. The reader accepts numeric character
+  references and the five predefined XML entities in attributes. An invalid
+  or unresolved reference in any mapper attribute, including on a nested tag,
+  reports `E_PARSE_ERROR` and omits all statements in that file. The reader
+  never fetches a DTD or expands document-defined entities.
 - `DATA_FLOWS` — high-confidence local return-flow edge from a callee to a
   caller when a callable returns the result of another resolved callable, plus
   direct, branch, conditional/fallback, and expression-assigned local

@@ -16,8 +16,8 @@ fn identifier(name: &str) -> bool {
     re!(r"\A[\p{L}\p{Nl}\p{Sc}\p{Pc}][\p{L}\p{Nl}\p{Sc}\p{Pc}\p{Nd}\p{Mn}\p{Mc}]*\z").is_match(name)
 }
 
-// Check all the attributes, but decode only the one that supplies a name.
-// No document-defined entity is expanded and no DTD is loaded.
+// Validate references in every attribute, even when the tag supplies no name.
+// Only predefined entities are resolved. Never load a DTD.
 fn attribute(tag: &BytesStart<'_>, key: Option<&str>) -> Result<Option<String>, &'static str> {
     let mut value = None;
     for attr in tag.attributes() {
@@ -27,16 +27,25 @@ fn attribute(tag: &BytesStart<'_>, key: Option<&str>) -> Result<Option<String>, 
         if attr.value.contains('<') {
             return Err(INVALID);
         }
+        let decoded = attr
+            .normalized_value_with(
+                XmlVersion::Implicit1_0,
+                128,
+                quick_xml::escape::resolve_predefined_entity,
+            )
+            .map_err(|_| INVALID)?;
+        // A numeric reference can decode to a Unicode scalar that XML 1.0
+        // forbids. Check the characters without unescaping a second time.
+        if !decoded.chars().all(|c| {
+            matches!(
+                c,
+                '\t' | '\n' | '\r' | ' '..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..
+            )
+        }) {
+            return Err(INVALID);
+        }
         if Some(attr.key.as_ref()) == key {
-            value = Some(
-                attr.normalized_value_with(
-                    XmlVersion::Implicit1_0,
-                    128,
-                    quick_xml::escape::resolve_predefined_entity,
-                )
-                .map_err(|_| INVALID)?
-                .into_owned(),
-            );
+            value = Some(decoded.into_owned());
         }
     }
     Ok(value)
@@ -210,6 +219,64 @@ mod tests {
     fn mapper_accepts_escaped_attribute_values() {
         let text = "<mapper namespace='p.M'><select id='get' test='a &lt; b'/></mapper>";
         assert_eq!(statements(text).expect("valid XML")[0].name, "p.M.get");
+        for test in [
+            "left &amp;&amp; right",
+            "a &amp;#0; b",
+            "a &#38; &#x26; b",
+            "&lt;&gt;&quot;&apos;&amp;",
+            &"&amp;".repeat(129),
+            "&#9;&#10;&#13;&#x20;&#xD7FF;&#xE000;&#xFFFD;&#x10000;&#x10FFFF;",
+        ] {
+            let text = format!(
+                "<mapper namespace='p.&#77;'><select id='r&#x65;ad'><if test='{test}'>1</if></select></mapper>"
+            );
+            assert_eq!(statements(&text).expect("valid XML")[0].name, "p.M.read");
+        }
+    }
+
+    #[test]
+    fn mapper_rejects_invalid_attribute_references() {
+        for test in [
+            "left && right",
+            "a &#0; b",
+            "&",
+            "&;",
+            "&unknown;",
+            "&amp",
+            "&amp;&",
+            "&#;",
+            "&#x;",
+            "&#38",
+            "&#x26",
+            "&#-1;",
+            "&#+1;",
+            "&#x+41;",
+            "&# 38;",
+            "&#X41;",
+            "&#xGG;",
+            "&#x0;",
+            "&#1;",
+            "&#xB;",
+            "&#x1F;",
+            "&#xD800;",
+            "&#xFFFE;",
+            "&#65535;",
+            "&#x110000;",
+            "&#4294967296;",
+        ] {
+            let text = format!(
+                "<mapper namespace='p.M'><select id='first'/><select id='read'><if test='{test}'>1</if></select></mapper>"
+            );
+            assert!(matches!(statements(&text), Err(INVALID)), "{test}");
+        }
+        for text in [
+            "<mapper namespace='p.M' hint='&amp'><select id='read'/></mapper>",
+            "<mapper namespace='p.&#1;'><select id='read'/></mapper>",
+            r#"<!DOCTYPE mapper [<!ENTITY local "value">]>
+               <mapper namespace="p.M"><select id="read" hint="&local;"/></mapper>"#,
+        ] {
+            assert!(matches!(statements(text), Err(INVALID)), "{text}");
+        }
     }
 
     #[test]
@@ -253,6 +320,10 @@ mod tests {
             "<select id='&unknown;'/></mapper>",
             "<select id='bad' test='a < b'/></mapper>",
             "<sql id='extra'><if test='a < b'/></sql></mapper>",
+            "<select id='read'><if test='left && right'>1</if></select></mapper>",
+            "<select id='read'><if test='a &#0; b'>1</if></select></mapper>",
+            "<select id='read' hint='&amp'/></mapper>",
+            "<sql hint='&#xD800;'/></mapper>",
         ] {
             let text = format!("<mapper namespace='a.B'><select id='get'/>{tail}");
             let parsed = crate::fallback::parse("b.xml", "XML", text.as_bytes());
