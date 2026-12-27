@@ -31,14 +31,12 @@ fn identifier(n: Node, src: &[u8]) -> Option<&[u8]> {
 
 // A computed key or a dotted string cannot name a direct dotted member.
 fn string_key(n: Node, src: &[u8]) -> Option<&[u8]> {
-    if n.ty() != b"string" {
+    if !matches!(n.ty(), b"string" | b"string_argument") || n.has_error() {
         return None;
     }
-    let [quote @ (b'\'' | b'"'), key @ .., end] = trim(n.text(src)) else {
-        return None;
-    };
-    (quote == end
-        && key.first().is_some_and(|c| !c.is_ascii_digit())
+    // The grammar separates the content from both quotes and long brackets.
+    let key = n.field(b"content")?.text(src);
+    (key.first().is_some_and(|c| !c.is_ascii_digit())
         && key.iter().all(|c| *c == b'_' || c.is_ascii_alphanumeric()))
     .then_some(key)
 }
@@ -263,6 +261,119 @@ impl<'a> Bindings<'a, '_> {
         }
     }
 
+    fn assign_member(
+        &mut self,
+        table: usize,
+        name: &[u8],
+        mut parts: &[Node],
+        value: Option<Node>,
+        src: &[u8],
+    ) {
+        // A computed selector can match any single component. Keep the
+        // known components on both sides of it.
+        let mut keys = Vec::new();
+        while !parts.is_empty() {
+            let (key, rest) = match parts {
+                [dot, id, rest @ ..] if dot.ty() == b"." => {
+                    let Some(key) = identifier(*id, src) else {
+                        return;
+                    };
+                    (Some(key), rest)
+                }
+                [open, rest @ ..] if open.ty() == b"[" => {
+                    let Some((expr, rest)) = bracket_contents(rest) else {
+                        return;
+                    };
+                    let key = match single(expr) {
+                        Some(n) if matches!(n.ty(), b"number" | b"boolean") => return,
+                        Some(n) if n.ty() == b"string" => {
+                            // Escape sequences may spell an identifier. A plain
+                            // literal like ['x.y'] cannot alias .x.y.
+                            match string_key(n, src) {
+                                Some(key) => Some(key),
+                                None if n.text(src).contains(&b'\\') => None,
+                                None => return,
+                            }
+                        }
+                        _ => None,
+                    };
+                    (key, rest)
+                }
+                // Only incomplete_index supplies a recovered string argument.
+                [arg, rest @ ..] if arg.ty() == b"string_argument" => (string_key(*arg, src), rest),
+                _ => return,
+            };
+            if keys.is_empty() && rest.is_empty() {
+                if let Some(key) = key {
+                    self.field(table, Some(name), key, value, src);
+                } else {
+                    self.tables[table].members.clear();
+                }
+                return;
+            }
+            keys.push(key);
+            parts = rest;
+        }
+        if keys.iter().any(Option::is_none) {
+            self.tables[table].members.retain(|path, _| {
+                let mut components = path.as_bytes().split(|&c| c == b'.');
+                !keys.iter().all(|key| {
+                    components
+                        .next()
+                        .is_some_and(|part| key.is_none_or(|k| k == part))
+                })
+            });
+        } else {
+            // A nested assignment cannot establish direct ownership.
+            let path = keys.into_iter().flatten().collect::<Vec<_>>().join(&b'.');
+            self.member(table, &path, value.and_then(|v| self.reference(v, src)));
+        }
+    }
+
+    // A block comment next to '[' can consume that token. The grammar
+    // then recovers the target as a string call followed by an ERROR
+    // starting with ']'. Keep the diagnostic and invalidate only paths
+    // matching the parsed receiver, selector count and remaining suffix.
+    fn incomplete_index(&mut self, error: Node, suffix: &[Node], src: &[u8]) {
+        let parts = tokens(error);
+        match parts.as_slice() {
+            [close, eq, ..] if close.ty() == b"]" && eq.ty() == b"=" => {}
+            [close] if close.ty() == b"]" && !suffix.is_empty() => {}
+            _ => return,
+        }
+        let Some(mut call) = error.sibling(false) else {
+            return;
+        };
+        let mut lost_bracket = false;
+        let mut path = Vec::new();
+        while call.ty() == b"function_call" {
+            let children = tokens(call);
+            let [base, rest @ .., arg] = children.as_slice() else {
+                return;
+            };
+            if arg.ty() != b"string_argument" {
+                return;
+            }
+            lost_bracket |= call
+                .child(b"comment")
+                .is_some_and(|n| trim(n.text(src)).starts_with(b"["));
+            path.push(*arg);
+            path.extend(rest.iter().rev());
+            call = *base;
+        }
+        if !lost_bracket {
+            return;
+        }
+        let Some(name) = identifier(call, src) else {
+            return;
+        };
+        if let Some(&Value::Table(table)) = self.names.get(name) {
+            path.reverse();
+            path.extend_from_slice(suffix);
+            self.assign_member(table, name, &path, None, src);
+        }
+    }
+
     fn assignment(&mut self, stmt: Node, src: &'a [u8]) {
         let children = tokens(stmt);
         let local = children.first().is_some_and(|c| c.ty() == b"local");
@@ -276,6 +387,11 @@ impl<'a> Bindings<'a, '_> {
             let value = values.next().and_then(single).filter(|_| !stmt.has_error());
             let path = tokens(*target);
             let Some(name) = path.first().and_then(|id| identifier(*id, src)) else {
+                if let [_, error, suffix @ ..] = path.as_slice() {
+                    if error.ty() == b"ERROR" {
+                        self.incomplete_index(*error, suffix, src);
+                    }
+                }
                 continue;
             };
             if path.len() == 1 {
@@ -297,27 +413,7 @@ impl<'a> Bindings<'a, '_> {
                 };
                 writes.push((name, binding));
             } else if let Some(table) = self.receiver(name) {
-                match path.as_slice() {
-                    [_, l, key, r] if l.ty() == b"[" && r.ty() == b"]" => {
-                        if let Some(key) = string_key(*key, src) {
-                            self.field(table, Some(name), key, value, src);
-                        } else if key.ty() != b"string" && key.ty() != b"number" {
-                            // A computed key might replace any known member.
-                            self.tables[table].members.clear();
-                        }
-                    }
-                    [_, dot, id] if dot.ty() == b"." => {
-                        if let Some(key) = identifier(*id, src) {
-                            self.field(table, Some(name), key, value, src);
-                        }
-                    }
-                    _ => {
-                        if let Some(path) = member_path(&path[1..], src) {
-                            // A nested assignment cannot establish direct ownership.
-                            self.member(table, &path, value.and_then(|v| self.reference(v, src)));
-                        }
-                    }
-                }
+                self.assign_member(table, name, &path[1..], value, src);
             }
         }
         for (name, binding) in writes {
@@ -420,6 +516,21 @@ impl<'a> Bindings<'a, '_> {
     }
 }
 
+// The target's children are flat, including brackets in a key like keys[i].
+// The opening bracket has already been consumed.
+fn bracket_contents(parts: &[Node]) -> Option<(&[Node], &[Node])> {
+    let mut depth = 0usize;
+    for (i, n) in parts.iter().enumerate() {
+        match n.ty() {
+            b"[" => depth += 1,
+            b"]" if depth == 0 => return Some((&parts[..i], &parts[i + 1..])),
+            b"]" => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
 fn member_path(parts: &[Node], src: &[u8]) -> Option<Vec<u8>> {
     if parts.is_empty() || parts.len() % 2 != 0 {
         return None;
@@ -505,6 +616,7 @@ pub(in crate::syntax) fn modules(
                 }
             }
             b"variable_declaration" => bindings.assignment(stmt, src),
+            b"ERROR" => bindings.incomplete_index(stmt, &[], src),
             b"function_statement" => bindings.function(stmt, src),
             b"module_return_statement" | b"return_statement" => bindings.returned(stmt, src),
             _ => {}

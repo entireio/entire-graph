@@ -143,10 +143,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         // A manifest's dependency records sit beside its generic section
         // and setting records. Neither contains the other.
         let dependency = e.kind == crate::manifests::KIND;
-        // Lua functions arrive in start-byte order. A helper can share the
-        // closing line of a function field without being inside it.
-        let lua_function = lang == "Lua" && e.kind == "function";
-        if (hdl || lua_function) && !dependency {
+        if hdl && !dependency {
             while open
                 .last()
                 .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
@@ -159,9 +156,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             && e.start_line > 0
             && e.end_line >= e.start_line
             && !(lang == "OCaml" && e.local)
-            // A Lua table owns only proven members. Its closing line can
-            // also start an unrelated declaration outside the constructor.
-            && !(lang == "Lua" && e.kind == "module")
+            // Lua tables own only proven members. A same-line child can
+            // sort before its parent, so handle lexical nesting after IDs.
+            && !(lang == "Lua" && matches!(e.kind.as_str(), "module" | "function"))
         {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
@@ -305,6 +302,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             signature_types: e.signature_types.clone(),
         });
     }
+    if file.language == "Lua" {
+        lua_function_containers(&mut out, &mut containers);
+    }
     if file.language == "OCaml" {
         // Keep local lets in the signature counts and ordinals above so
         // surviving symbols retain their compound IDs. Never index them.
@@ -312,6 +312,33 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     }
     crate::boundaries::append(key, file, &mut out);
     out
+}
+
+// Walk just the function spans in source order. Preserve symbol order,
+// duplicate ordinals and explicit table ownership.
+fn lua_function_containers(symbols: &mut [Symbol], containers: &mut HashMap<usize, SharedText>) {
+    let mut functions: Vec<_> = (0..symbols.len())
+        .filter(|&i| symbols[i].kind == "function")
+        .collect();
+    functions.sort_unstable_by_key(|&i| symbols[i].source_start_byte);
+    let mut open = Vec::<usize>::new();
+    for i in functions {
+        while open.last().is_some_and(|&j| {
+            symbols[j].source_start_byte >= symbols[i].source_start_byte
+                || symbols[j].source_end_byte <= symbols[i].source_end_byte
+        }) {
+            open.pop();
+        }
+        if let Some(&j) = open.last() {
+            if parent(&symbols[i].qualified_name).is_none() && symbols[i].container_id.is_empty() {
+                symbols[i].container_id = containers
+                    .entry(j)
+                    .or_insert_with(|| symbols[j].id.as_str().into())
+                    .clone();
+            }
+        }
+        open.push(i);
+    }
 }
 
 fn directory(path: &str) -> &str {

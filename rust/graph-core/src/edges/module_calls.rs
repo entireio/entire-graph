@@ -1059,6 +1059,53 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_nested_writes_replace_only_matching_exports() {
+        for (write, expected) in [
+            ("M.sub['ping'] = nil", None),
+            ("M['sub'].ping = nil", None),
+            ("M[ --[[field]] 'sub'][ --[[key]] 'ping'] = nil", None),
+            ("M[-- field\n'sub'][-- key\n'ping'] = nil", None),
+            ("M['sub']['ping'] = replacement", Some("replacement")),
+            (r#"M.sub["ping"] = replacement"#, Some("replacement")),
+            ("M.sub[ [=[ping]=] ] = replacement", Some("replacement")),
+            ("M.sub['ping'] = unknown", None),
+            (r#"M.sub["pi\110g"] = nil"#, None),
+            ("M.sub[key] = replacement", None),
+            ("M[key].ping = nil", None),
+            ("M['sub'][keys[i]] = nil", None),
+            ("M[keys[i]].ping = nil", None),
+            ("M.sub[key or 'other'] = nil", None),
+            ("if flag then M.sub['ping'] = replacement end", None),
+            ("M.sub['other'] = nil", Some("send")),
+            ("M.sub[ [[other]] ] = nil", Some("send")),
+            ("M.sub['ping.more'] = nil", Some("send")),
+            ("M.sub[1] = nil", Some("send")),
+            ("M.sub[true] = nil", Some("send")),
+            ("M.other[key] = nil", Some("send")),
+            ("M[key].other = nil", Some("send")),
+            ("M[keys[i]].other = nil", Some("send")),
+            ("M.sub.ping[key] = nil", Some("send")),
+            (
+                "M.sub[key] = nil; M['sub'].ping = replacement",
+                Some("replacement"),
+            ),
+        ] {
+            let source = format!(
+                "local function send() end; local function replacement() end; \
+                 local M = {{ sub = {{}}, other = {{}} }}; M.sub.ping = send; {write}; return M"
+            );
+            assert_lua_require("sub.ping", &[(&source, expected)]);
+        }
+        for write in ["M.sub['inner']", "M.sub[key]", "M[key]['inner']"] {
+            let source = format!(
+                "local M = {{ sub = {{ inner = {{}} }} }}; function M.sub.inner.ping() end; \
+                 {write} = {{}}; return M"
+            );
+            assert_lua_require("sub.inner.ping", &[(&source, None)]);
+        }
+    }
+
+    #[test]
     fn lua_explicit_exports_preserve_file_and_function_imports() {
         let main = r#"
 local early = require('./first')

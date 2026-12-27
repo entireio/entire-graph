@@ -351,6 +351,92 @@ fn lua_function_field_ends_before_a_same_line_helper() {
 }
 
 #[test]
+fn lua_function_ownership_uses_both_byte_bounds_in_source_order() {
+    for path in ["scope.lua", "scope.luau"] {
+        let check = |src: &str, expected: &[(&str, &str)]| {
+            let mut inv = inventory(&[("Lua", path, src)]);
+            assert!(inv.failures.is_empty(), "{path}: {:?}", failures(&inv));
+            let rows = &inv.files[0].symbols;
+            assert_eq!(rows.len(), expected.len(), "{path}: {src}");
+            let mut edges = Vec::new();
+            for (row, &(name, owner)) in rows.iter().zip(expected) {
+                assert_eq!(row.qualified_name, name, "{path}: {src}");
+                if owner.is_empty() {
+                    assert!(row.container_id.is_empty(), "{path}: {src}: {name}");
+                } else {
+                    let parent = rows.iter().find(|s| s.qualified_name == owner).unwrap();
+                    assert_eq!(row.container_id.as_str(), parent.id, "{path}: {src}");
+                    edges.push((parent.id.clone(), row.id.clone()));
+                }
+            }
+            let mut contains = Vec::new();
+            crate::symbols::structural(&mut inv, &mut |r| {
+                if r.kind == "CONTAINS" {
+                    contains.push((r.from_id, r.to_id));
+                }
+            });
+            assert_eq!(contains, edges, "{path}: {src}");
+        };
+        // Symbol order stays canonical even when the owner follows its child.
+        let siblings = &[("a", ""), ("b", "")];
+        check("local function b() end local function a() end", siblings);
+        check("local function a() end local function b() end", siblings);
+        check(
+            "local function z()\nend local function a() end",
+            &[("z", ""), ("a", "")],
+        );
+        check(
+            "local function a() local function z() end end",
+            &[("a", ""), ("z", "a")],
+        );
+        check(
+            "local function z() local function a() end end",
+            &[("a", "z"), ("z", "")],
+        );
+        check(
+            "local function z() local function b() local function a() end end local function c() end end",
+            &[("a", "b"), ("b", "z"), ("c", "z"), ("z", "")],
+        );
+        check(
+            "local z = { run = function() local function a() end end }; local function b() end",
+            &[("a", "z.run"), ("b", ""), ("z", ""), ("z.run", "z")],
+        );
+    }
+}
+
+#[test]
+fn lua_incomplete_bracket_writes_keep_the_diagnostic_and_unrelated_calls() {
+    // These grammars can absorb the opening bracket into an adjacent
+    // block comment, leaving a recovered string call and an ERROR node.
+    let keep = &["use -> keep"][..];
+    let both = &["use -> keep", "use -> send"][..];
+    for ext in ["lua", "luau"] {
+        for (write, expected) in [
+            ("M[--[[field]] 'sub'][--[[key]] 'ping'] = nil", keep),
+            ("M.sub[--[[key]] 'ping'] = nil", keep),
+            ("M[--[[field]] 'sub'].ping = nil", keep),
+            ("M.sub[--[[key]] 'other'] = nil", both),
+            ("M[--[[field]] 'sub'].other = nil", both),
+            ("N.sub[--[[key]] 'ping'] = nil", both),
+        ] {
+            let lib = format!(
+                "local function send() end; local function keep() end; \
+                 local M = {{ sub = {{}}, keep = keep }}; local N = {{ sub = {{}} }}; \
+                 M.sub.ping = send; {write}; return M"
+            );
+            let client = "local p = require('./lib')\nfunction use() p.sub.ping() p.keep() end";
+            let inv = inventory(&[
+                ("Lua", &format!("lib.{ext}"), &lib),
+                ("Lua", &format!("main.{ext}"), client),
+            ]);
+            assert_eq!(inv.failures.len(), 1, "{ext}: {write}");
+            assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+            assert_eq!(calls(&inv), expected, "{ext}: {write}");
+        }
+    }
+}
+
+#[test]
 fn lua_parallel_assignment_resolves_members_before_rebinding() {
     for assignment in [
         "T, T.run = nil, function() end",
