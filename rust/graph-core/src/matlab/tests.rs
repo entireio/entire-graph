@@ -1753,3 +1753,32 @@ fn a_call_only_script_read_as_matlab_makes_the_body_opaque() {
     resolve(&inv, &mut |e| calls += usize::from(e.kind == "CALLS"));
     assert_eq!(calls, 0);
 }
+
+#[test]
+fn a_class_folder_method_file_calls_on_its_object() {
+    // `@C/run.m` is the method `run` that `C` declares: `obj` is a `C`.
+    let class =
+        "classdef C < handle\n methods\n  run(obj)\n  function audit(obj)\n  end\n end\nend\n";
+    let run = "function run(obj)\nobj.audit();\nend\n";
+    assert_eq!(
+        edges(&[("@C/C.m", class), ("@C/run.m", run)]),
+        ["C.run CALLS C.audit"]
+            .iter()
+            .map(|s| s.replace("C.run", "run"))
+            .collect::<Vec<_>>()
+    );
+    // An inherited method, called the same way.
+    let base = "classdef B < handle\n methods\n  function audit(obj)\n  end\n end\nend\n";
+    let child = "classdef C < B\n methods\n  run(obj)\n end\nend\n";
+    assert_eq!(
+        edges(&[("B.m", base), ("@C/C.m", child), ("@C/run.m", run)]),
+        ["C EXTENDS B", "C INHERITS B", "run CALLS B.audit"]
+    );
+    // A function file of the folder the class does not declare: unchanged.
+    let helper = "function helper(obj)\nobj.audit();\nend\n";
+    let got = edges(&[("@C/C.m", class), ("@C/helper.m", helper)]);
+    assert!(
+        !got.iter().any(|e| e.starts_with("helper CALLS")),
+        "{got:?}"
+    );
+}

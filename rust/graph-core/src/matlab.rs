@@ -646,6 +646,9 @@ pub(crate) struct Scan {
     children: HashMap<(Option<usize>, String), usize>,
     by_name: HashMap<String, usize>,
     objects: Vec<Option<String>>,
+    // The primary function's object parameter, for a file a class folder
+    // holds as one of its class's methods.
+    primary_object: Option<String>,
 }
 
 impl DefKind {
@@ -753,6 +756,11 @@ impl Scan {
         self.objects = (0..self.defs.len())
             .map(|i| self.object(i, &whole, &declared))
             .collect();
+        self.primary_object = self
+            .defs
+            .first()
+            .filter(|d| d.kind == DefKind::Function && d.parent.is_none())
+            .and_then(|_| self.object_param(0, &whole, &declared));
     }
 
     // The object parameter of a non-static method, when the method never
@@ -772,6 +780,18 @@ impl Scan {
         if def.last == self.defs[class].name {
             return None;
         }
+        self.object_param(idx, whole, declared)
+    }
+
+    // A definition's first parameter, when its workspace never assigns the
+    // whole name.
+    fn object_param(
+        &self,
+        idx: usize,
+        whole: &HashSet<(usize, &str)>,
+        declared: &HashMap<(usize, &str), usize>,
+    ) -> Option<String> {
+        let def = &self.defs[idx];
         let name = def.params.first()?;
         let root = self.roots[idx];
         let own = usize::from(def.params.contains(name) || def.outputs.contains(name));
@@ -1884,6 +1904,9 @@ struct Project<'a> {
     uncertain_classes: Vec<(usize, usize)>,
     // Per file, the root functions whose body names a read script.
     script_callers: HashSet<(usize, usize)>,
+    // A class folder's method files, `@C/run.m` for a method `run` that
+    // `C` declares, with their class.
+    external: HashMap<usize, (usize, usize)>,
     // `.m` files not read as MATLAB (another language, or skipped): by
     // path, by stem outside package, class and private folders, and by
     // package path. What they define when run is unknown.
@@ -1919,6 +1942,7 @@ impl<'a> Project<'a> {
             definers: HashMap::new(),
             uncertain_classes: Vec::new(),
             script_callers: HashSet::new(),
+            external: HashMap::new(),
             unread_paths: HashSet::new(),
             unread_stems: HashSet::new(),
             unread_packaged: HashSet::new(),
@@ -1973,7 +1997,7 @@ impl<'a> Project<'a> {
             }
         }
         // A function file in a class folder is a method of that class.
-        for u in &units {
+        for (i, u) in units.iter().enumerate() {
             let path = u.file.path.as_str();
             let Some(class) = dir(path)
                 .rsplit('/')
@@ -1992,6 +2016,18 @@ impl<'a> Project<'a> {
                 .by_path
                 .get(file.as_str())
                 .and_then(|&k| Some((k, units[k].class()?)));
+            // The class declares it as an instance method: the file is that
+            // method, and its first parameter the object.
+            if let Some((k, c)) = owner {
+                let qualified = format!("{}.{name}", units[k].scan.defs[c].name);
+                let declared =
+                    units[k].scan.defs.iter().any(|d| {
+                        d.name == qualified && d.kind == DefKind::Method { static_: false }
+                    });
+                if declared {
+                    project.external.insert(i, (k, c));
+                }
+            }
             project
                 .definers
                 .entry(name.to_owned())
@@ -2334,12 +2370,10 @@ impl<'a> Project<'a> {
     // method; Err where a class that may extend it, or another class that
     // may dominate a further argument, may define it.
     fn own_dispatch(&self, unit: usize, r: &Reference) -> Result<Option<(usize, usize)>, ()> {
-        let s = &self.units[unit].scan;
         let head = r.path[0].as_str();
-        let (Some(o), Some(class)) = (s.self_param(r.caller), s.class_of(r.caller)) else {
+        let (Some(o), Some(class)) = self.own(unit, r.caller) else {
             return Ok(None);
         };
-        let class = (unit, class);
         if r.path.len() != 1
             || r.first_arg.as_deref() != Some(o)
             || !(r.sole_arg || self.sole_definer(class, head))
@@ -2395,14 +2429,27 @@ impl<'a> Project<'a> {
 
     // What a name answers in MATLAB's order: a variable, a nested or local
     // function, a private file, the caller's own object, then the path.
+    // The caller's own object and its class: a method's object parameter,
+    // or the first parameter of a class folder's method file and of the
+    // functions nested in it.
+    fn own(&self, unit: usize, caller: usize) -> (Option<&str>, Option<(usize, usize)>) {
+        let s = &self.units[unit].scan;
+        if let Some(c) = s.class_of(caller) {
+            return (s.self_param(caller), Some((unit, c)));
+        }
+        match self.external.get(&unit) {
+            Some(&class) if s.roots[caller] == 0 => (s.primary_object.as_deref(), Some(class)),
+            _ => (None, None),
+        }
+    }
+
     // A read script answers nothing: it binds no edge.
     fn lookup(&self, unit: usize, r: &Reference) -> Option<(usize, usize)> {
         let u = &self.units[unit];
         let s = &u.scan;
         let caller = r.caller;
         let head = r.path[0].as_str();
-        let own = s.self_param(caller);
-        let own_class = s.class_of(caller).map(|c| (unit, c));
+        let (own, own_class) = self.own(unit, caller);
         if s.is_variable(caller, head) {
             // `obj.method(...)` on the method's own object.
             return match (&r.path[..], own, own_class) {

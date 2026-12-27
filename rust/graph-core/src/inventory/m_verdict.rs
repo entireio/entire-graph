@@ -97,7 +97,7 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
     let decoded = crate::encoding::decode(data).ok().flatten();
     let text = String::from_utf8_lossy(decoded.as_deref().unwrap_or(data));
     let objc_line = rx!(
-        r#"^(?:#(?:import|include)\s*[<"]|@(?:interface|implementation|protocol|end|import|class|property|synthesize)(?:\s|;|$)|//|/\*)"#
+        r#"^(?:#(?:import|include)\s*[<"]|#(?:define|undef|if|ifdef|ifndef|elif|else|endif|pragma|error|warning|line)(?:\s|$)|@(?:interface|implementation|protocol|end|import|class|property|synthesize)(?:\s|;|$)|//|/\*)"#
     );
     let c_header = rx!(
         r"^(?:__attribute__\s*\(\(.*?\)\)\s*)*(?:[A-Za-z_]\w*[\s*]+)+\**[A-Za-z_]\w*\s*\([^)]*\)\s*(\{.*)?$"
@@ -111,6 +111,8 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
     let (mut opened, mut closed) = (false, false);
     let (mut in_c, mut in_m) = (false, false);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    // The last line holding `*/`, found once.
+    let last_close = lines.iter().rposition(|l| l.contains("*/"));
     for (k, &line) in lines.iter().enumerate() {
         if line.is_empty() {
             continue;
@@ -134,16 +136,18 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
             continue;
         }
         let next_brace = || lines[k + 1..].iter().find(|l| !l.is_empty()) == Some(&"{");
-        // A line-start `%` that continues an unfinished C line (after
-        // `return`, a binary operator, `(` or `,`) is a modulo, no evidence.
+        // A line-start `%` after an unfinished line (one that does not end
+        // with `;`, `{`, `}`, `:` or `...` and is no `%` line) continues a C
+        // expression: a modulo, no evidence.
         let continues_c = || {
             lines[..k]
                 .iter()
                 .rev()
                 .find(|l| !l.is_empty())
                 .is_some_and(|p| {
-                    p.starts_with("return")
-                        || (!p.ends_with("...") && p.ends_with(|c| "+-*/&|^<>=%?:(,".contains(c)))
+                    !p.starts_with('%')
+                        && !p.ends_with("...")
+                        && !p.ends_with(|c| ";{}:".contains(c))
                 })
         };
         if hit(objc_line, line) {
@@ -159,7 +163,7 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
         }
         // A `/*` the line leaves open starts a C block, which only suppresses
         // what follows: once the file reads as C, anywhere; before that only
-        // after no `%` and an even count of quotes, with a later `*/`.
+        // after no `%` and an even count of each quote, with a later `*/`.
         if let Some(at) = line
             .rfind("/*")
             .filter(|&at| !line[at + 2..].contains("*/"))
@@ -168,7 +172,8 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
             in_c = objc
                 || (!before.contains('%')
                     && before.matches('\'').count() % 2 == 0
-                    && lines[k + 1..].iter().any(|l| l.contains("*/")));
+                    && before.matches('"').count() % 2 == 0
+                    && last_close.is_some_and(|c| c > k));
         }
         if hit(block, line) && !line.contains('{') {
             opened = true;
@@ -558,7 +563,9 @@ mod tests {
             (b"if x\n  y = 1;\nend\n", StrongMatlab),
             (b"%{\n#include \"mex.h\"\n%}\nx = 1;\n", StrongMatlab),
             (b"/*\n% inside\n*/\nx = 1;\n", StrongObjc),
-            (b"#define N 3\n", None),
+            (b"#define N 3\n", StrongObjc),
+            (b"#define N 4\nint r = (8 * 3)\n    % N;\n", StrongObjc),
+            (b"% header\nx = 1\n% note\n", StrongMatlab),
             (b"[self run];\n", None),
             // A comment opened mid-line suppresses what it holds.
             (
@@ -828,6 +835,21 @@ mod tests {
             tier: Tier::Folder,
         };
         assert_eq!(read_as(objc, FUNCTION), OBJECTIVE_C);
+    }
+
+    #[test]
+    fn open_comments_are_judged_in_one_pass() {
+        // 200,000 lines that each leave a `/*` open, of both shapes.
+        for line in ["a/*\n", "d = dir(\"data/*.mat\");\n"] {
+            let text = line.repeat(200_000);
+            let start = std::time::Instant::now();
+            let _ = strength(text.as_bytes());
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(5),
+                "{line:?}: {:?}",
+                start.elapsed()
+            );
+        }
     }
 
     #[test]
