@@ -2,6 +2,7 @@ package sem
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -793,5 +794,18 @@ func TestAStrayFileChangesNoOtherKey(t *testing.T) {
 	delete(withKeys, "stray.m")
 	if !maps.Equal(without, withKeys) {
 		t.Fatal("the stray file changed another file's key")
+	}
+}
+
+// TestMFallbackVerdictsReadEveryMFileAsObjectiveC: when the companion cannot
+// decide, every .m file, and nothing else, is Objective-C.
+func TestMFallbackVerdictsReadEveryMFileAsObjectiveC(t *testing.T) {
+	got := mFallbackVerdicts([]string{"a/f.m", "B.M", "c.h", "d.mm", "e.go"})
+	want := map[string]mVerdict{"a/f.m": {"Objective-C", "fallback"}, "B.M": {"Objective-C", "fallback"}}
+	if !maps.Equal(got, want) {
+		t.Fatalf("fallback %+v", got)
+	}
+	if w := mLanguageFallbackWarning(errors.New("x")); !strings.Contains(w.EffectOnCompleteness, "every .m file is read as Objective-C") {
+		t.Fatalf("warning %q", w.EffectOnCompleteness)
 	}
 }

@@ -22,8 +22,7 @@ type mVerdict struct {
 }
 
 // mLanguageFallbackCode reports that the companion could not decide .m
-// languages for the repository, so every .m file was routed by its path and
-// content alone, as before repository-level detection.
+// languages for the repository, so every .m file was read as Objective-C.
 const mLanguageFallbackCode = "W_M_LANGUAGE_FALLBACK"
 
 func isMPath(p string) bool { return strings.EqualFold(path.Ext(p), ".m") }
@@ -56,9 +55,8 @@ func mFallbackVerdicts(paths []string) map[string]mVerdict {
 }
 
 // mFileVerdicts asks the companion once, with the whole listing, for the
-// language of every .m file. The companion names the .m files whose content
-// it needs (a repository without listing evidence, or a folder with evidence
-// for both); only those are read. No .m file in the listing: no call.
+// language of every .m file. The companion asks for every .m file's content,
+// which goes in bounded batches. No .m file in the listing: no call.
 func mFileVerdicts(ctx context.Context, engine string, paths []string, read contentReader) (map[string]mVerdict, error) {
 	wire := make([]string, 0, len(paths))
 	back := make(map[string]string, len(paths))
@@ -185,12 +183,12 @@ func treeMVerdicts(ctx context.Context, engine, repo, rev string, admit func(str
 }
 
 // mLanguageFallbackWarning is the one warning a run gives when the companion
-// could not decide .m languages: every .m file is then routed as before.
+// could not decide .m languages: every .m file is then read as Objective-C.
 func mLanguageFallbackWarning(err error) ProviderWarning {
 	return ProviderWarning{
 		Code:                 mLanguageFallbackCode,
 		Severity:             "warning",
-		EffectOnCompleteness: "the companion could not decide the language of .m files for the repository; each .m file is routed by its path and content alone",
+		EffectOnCompleteness: "the companion could not decide the language of .m files for the repository; every .m file is read as Objective-C",
 		Detail:               err.Error(),
 	}
 }

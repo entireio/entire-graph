@@ -1857,20 +1857,18 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			sc.warnings = append(sc.warnings, mLanguageFallbackWarning(verr))
 			verdicts = mFallbackVerdicts(listing)
 		}
-		{
-			sc.mVerdicts = verdicts
-			if sc.extraction != nil {
-				sc.extraction.mVerdicts = verdicts
+		sc.mVerdicts = verdicts
+		if sc.extraction != nil {
+			sc.extraction.mVerdicts = verdicts
+		}
+		if sc.overlay != nil {
+			sc.overlay.mVerdicts = verdicts
+			head := sc.overlay.head.listing
+			if head == nil {
+				head = sc.overlay.head.paths
 			}
-			if sc.overlay != nil {
-				sc.overlay.mVerdicts = verdicts
-				head := sc.overlay.head.listing
-				if head == nil {
-					head = sc.overlay.head.paths
-				}
-				// Without the head's verdicts no cached .m file is reused.
-				sc.overlay.headMVerdicts, _ = mFileVerdicts(ctx, engine, head, sc.overlay.head.read)
-			}
+			// Without the head's verdicts no cached .m file is reused.
+			sc.overlay.headMVerdicts, _ = mFileVerdicts(ctx, engine, head, sc.overlay.head.read)
 		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
