@@ -40,6 +40,15 @@ follows solution-config `references` and reports an unparseable config as
 `E_TSCONFIG_PARSE`. The Go fallback still uses only the repository-root
 config.
 
+The Rust engine uses the importing TypeScript file's project to select
+`customConditions` for workspace package `exports` and private `#` imports.
+An explicit list, even an empty one, replaces the list inherited through
+`extends`. A source outside nested projects uses the root config.
+The nearest `package.json` supplies the private `imports` map and the base
+directory for its relative targets. This package boundary can differ from
+the project boundary. Active conditions follow the order in `package.json`.
+JavaScript keeps using the root config and root private imports map.
+
 Rust filters call-like text in SQL comments and literals, C
 prototypes and unreachable statements, Clojure quoted and discarded forms,
 and PHP first-class callable references. TypeScript dynamic imports in text

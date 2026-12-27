@@ -1,0 +1,12 @@
+cases/tsconfig-custom-conditions fast,full external "external:import:#api" # Both private imports resolve inside the web package.
+cases/tsconfig-custom-conditions full external "external:symbol:#api.local" # Both calls resolve to implementations in the web package.
+cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/debug/main.ts -> file:packages/lib/dist.ts # The debug project replaces the inherited condition with debug.
+cases/tsconfig-custom-conditions fast,full relation CALLS TypeScript:packages/debug/main.ts:function:debug -> TypeScript:packages/lib/dist.ts:function:run # The debug project calls the debug implementation.
+cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/inherited/main.ts -> file:packages/lib/dist.ts # The base configuration enables the source export.
+cases/tsconfig-custom-conditions fast,full relation CALLS TypeScript:packages/inherited/main.ts:function:inherited -> TypeScript:packages/lib/dist.ts:function:run # The inherited source condition selects the source implementation.
+cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/web/src/main.ts -> file:packages/lib/dist.ts # The web project enables the source export.
+cases/tsconfig-custom-conditions fast,full relation CALLS TypeScript:packages/web/src/main.ts:function:web -> TypeScript:packages/lib/dist.ts:function:run # The web project calls the source implementation.
+cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/web/plain/private.ts -> "external:import:#api" # The child clears the source condition and selects the package's import branch.
+cases/tsconfig-custom-conditions full relation CALLS TypeScript:packages/web/plain/private.ts:function:cleared -> "external:symbol:#api.local" # The child calls the built implementation in the web package.
+cases/tsconfig-custom-conditions fast,full relation IMPORTS file:packages/web/src/private.ts -> "external:import:#api" # The web project's private alias selects its source branch.
+cases/tsconfig-custom-conditions full relation CALLS TypeScript:packages/web/src/private.ts:function:active -> "external:symbol:#api.local" # The private call selects the web package's source implementation.

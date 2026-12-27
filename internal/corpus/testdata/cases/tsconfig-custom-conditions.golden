@@ -1,0 +1,57 @@
+stats files=20 parsed=20 symbols=11 relations=23 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "base.json" JSON
+file "main.ts" TypeScript
+file "package.json" JSON
+file "packages/debug/main.ts" TypeScript
+file "packages/debug/tsconfig.json" JSON
+file "packages/inherited/main.ts" TypeScript
+file "packages/inherited/tsconfig.json" JSON
+file "packages/lib/debug.ts" TypeScript
+file "packages/lib/dist.ts" TypeScript
+file "packages/lib/package.json" JSON
+file "packages/lib/src.ts" TypeScript
+file "packages/web/dist.ts" TypeScript
+file "packages/web/package.json" JSON
+file "packages/web/plain/private.ts" TypeScript
+file "packages/web/plain/tsconfig.json" JSON
+file "packages/web/src.ts" TypeScript
+file "packages/web/src/main.ts" TypeScript
+file "packages/web/src/private.ts" TypeScript
+file "packages/web/tsconfig.json" JSON
+file "tsconfig.json" JSON
+symbol TypeScript:main.ts:function:outside 2-2 "function outside()"
+symbol TypeScript:packages/debug/main.ts:function:debug 2-2 "function debug()"
+symbol TypeScript:packages/inherited/main.ts:function:inherited 2-2 "function inherited()"
+symbol TypeScript:packages/lib/debug.ts:function:run 1-1 "function run()"
+symbol TypeScript:packages/lib/dist.ts:function:run 1-1 "function run()"
+symbol TypeScript:packages/lib/src.ts:function:run 1-1 "function run()"
+symbol TypeScript:packages/web/dist.ts:function:local 1-1 "function local()"
+symbol TypeScript:packages/web/plain/private.ts:function:cleared 2-2 "function cleared()"
+symbol TypeScript:packages/web/src.ts:function:local 1-1 "function local()"
+symbol TypeScript:packages/web/src/main.ts:function:web 2-2 "function web()"
+symbol TypeScript:packages/web/src/private.ts:function:active 2-2 "function active()"
+CALLS TypeScript:main.ts:function:outside -> TypeScript:packages/lib/dist.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/debug/main.ts:function:debug -> TypeScript:packages/lib/debug.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/inherited/main.ts:function:inherited -> TypeScript:packages/lib/src.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/plain/private.ts:function:cleared -> TypeScript:packages/web/dist.ts:function:local import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/src/main.ts:function:web -> TypeScript:packages/lib/src.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/web/src/private.ts:function:active -> TypeScript:packages/web/src.ts:function:local import_resolved 0.86 module/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:outside exact 1 file/symbol
+DEFINES file:packages/debug/main.ts -> TypeScript:packages/debug/main.ts:function:debug exact 1 file/symbol
+DEFINES file:packages/inherited/main.ts -> TypeScript:packages/inherited/main.ts:function:inherited exact 1 file/symbol
+DEFINES file:packages/lib/debug.ts -> TypeScript:packages/lib/debug.ts:function:run exact 1 file/symbol
+DEFINES file:packages/lib/dist.ts -> TypeScript:packages/lib/dist.ts:function:run exact 1 file/symbol
+DEFINES file:packages/lib/src.ts -> TypeScript:packages/lib/src.ts:function:run exact 1 file/symbol
+DEFINES file:packages/web/dist.ts -> TypeScript:packages/web/dist.ts:function:local exact 1 file/symbol
+DEFINES file:packages/web/plain/private.ts -> TypeScript:packages/web/plain/private.ts:function:cleared exact 1 file/symbol
+DEFINES file:packages/web/src.ts -> TypeScript:packages/web/src.ts:function:local exact 1 file/symbol
+DEFINES file:packages/web/src/main.ts -> TypeScript:packages/web/src/main.ts:function:web exact 1 file/symbol
+DEFINES file:packages/web/src/private.ts -> TypeScript:packages/web/src/private.ts:function:active exact 1 file/symbol
+IMPORTS file:main.ts -> file:packages/lib/dist.ts import_resolved 0.91 module/file
+IMPORTS file:packages/debug/main.ts -> file:packages/lib/debug.ts import_resolved 0.91 module/file
+IMPORTS file:packages/inherited/main.ts -> file:packages/lib/src.ts import_resolved 0.91 module/file
+IMPORTS file:packages/web/plain/private.ts -> file:packages/web/dist.ts import_resolved 0.91 module/file
+IMPORTS file:packages/web/src/main.ts -> file:packages/lib/src.ts import_resolved 0.91 module/file
+IMPORTS file:packages/web/src/private.ts -> file:packages/web/src.ts import_resolved 0.91 module/file
+records sha256 7b8b69ee23d7ff1ed2ab620fb9fd40d7faaca40a462587b62f6d025f8eacf0fe

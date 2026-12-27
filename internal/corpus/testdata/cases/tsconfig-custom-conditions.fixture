@@ -1,0 +1,66 @@
+fixture-archive v1
+file "base.json" 52
+{"compilerOptions":{"customConditions":["source"]}}
+
+file "main.ts" 71
+import { run } from "@local/lib";
+export function outside() { run(); }
+
+file "package.json" 45
+{"private":true,"workspaces":["packages/*"]}
+
+file "packages/debug/main.ts" 69
+import { run } from "@local/lib";
+export function debug() { run(); }
+
+file "packages/debug/tsconfig.json" 79
+{"extends":"../../base.json","compilerOptions":{"customConditions":["debug"]}}
+
+file "packages/inherited/main.ts" 73
+import { run } from "@local/lib";
+export function inherited() { run(); }
+
+file "packages/inherited/tsconfig.json" 30
+{"extends":"../../base.json"}
+
+file "packages/lib/debug.ts" 25
+export function run() {}
+
+file "packages/lib/dist.ts" 25
+export function run() {}
+
+file "packages/lib/package.json" 102
+{"name":"@local/lib","exports":{".":{"source":"./src.ts","debug":"./debug.ts","import":"./dist.ts"}}}
+
+file "packages/lib/src.ts" 25
+export function run() {}
+
+file "packages/web/dist.ts" 27
+export function local() {}
+
+file "packages/web/package.json" 77
+{"name":"web","imports":{"#api":{"source":"./src.ts","import":"./dist.ts"}}}
+
+file "packages/web/plain/private.ts" 69
+import { local } from "#api";
+export function cleared() { local(); }
+
+file "packages/web/plain/tsconfig.json" 73
+{"extends":"../tsconfig.json","compilerOptions":{"customConditions":[]}}
+
+file "packages/web/src.ts" 27
+export function local() {}
+
+file "packages/web/src/main.ts" 67
+import { run } from "@local/lib";
+export function web() { run(); }
+
+file "packages/web/src/private.ts" 68
+import { local } from "#api";
+export function active() { local(); }
+
+file "packages/web/tsconfig.json" 52
+{"compilerOptions":{"customConditions":["source"]}}
+
+file "tsconfig.json" 2
+{}

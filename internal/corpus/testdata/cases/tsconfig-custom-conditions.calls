@@ -1,0 +1,18 @@
+Each TypeScript project selects its own workspace exports and package-private imports.
++ IMPORTS file:main.ts -> file:packages/lib/dist.ts import_resolved
++ TypeScript:main.ts:function:outside -> TypeScript:packages/lib/dist.ts:function:run import_resolved
+- TypeScript:main.ts:function:outside -> TypeScript:packages/lib/src.ts:function:run
++ IMPORTS file:packages/web/src/main.ts -> file:packages/lib/src.ts import_resolved
++ TypeScript:packages/web/src/main.ts:function:web -> TypeScript:packages/lib/src.ts:function:run import_resolved
+- TypeScript:packages/web/src/main.ts:function:web -> TypeScript:packages/lib/dist.ts:function:run
++ IMPORTS file:packages/inherited/main.ts -> file:packages/lib/src.ts import_resolved
++ TypeScript:packages/inherited/main.ts:function:inherited -> TypeScript:packages/lib/src.ts:function:run import_resolved
++ IMPORTS file:packages/debug/main.ts -> file:packages/lib/debug.ts import_resolved
++ TypeScript:packages/debug/main.ts:function:debug -> TypeScript:packages/lib/debug.ts:function:run import_resolved
+- TypeScript:packages/debug/main.ts:function:debug -> TypeScript:packages/lib/src.ts:function:run
++ IMPORTS file:packages/web/src/private.ts -> file:packages/web/src.ts import_resolved
++ TypeScript:packages/web/src/private.ts:function:active -> TypeScript:packages/web/src.ts:function:local import_resolved
+- TypeScript:packages/web/src/private.ts:function:active -> TypeScript:packages/web/dist.ts:function:local
++ IMPORTS file:packages/web/plain/private.ts -> file:packages/web/dist.ts import_resolved
++ TypeScript:packages/web/plain/private.ts:function:cleared -> TypeScript:packages/web/dist.ts:function:local import_resolved
+- TypeScript:packages/web/plain/private.ts:function:cleared -> TypeScript:packages/web/src.ts:function:local

@@ -28,9 +28,8 @@ struct Config {
 
 #[derive(Default)]
 pub(super) struct Maps {
-    private: Value,
-    // customConditions of the repository-root config.
-    pub(super) conditions: Option<Vec<String>>,
+    // Every package.json starts a scope, even without an imports map.
+    private: HashMap<String, Value>,
     imports: Value,
     scopes: Vec<(String, Value)>,
     configs: HashMap<String, Config>,
@@ -560,11 +559,26 @@ impl Loader<'_> {
     }
 }
 
+// Project and package boundaries are independent. Walk each by directory,
+// so a sibling with a common path prefix can never supply either map.
+fn nearest<'a, T>(by_dir: &'a HashMap<String, T>, path: &str) -> Option<(&'a str, &'a T)> {
+    let mut dir = directory(path);
+    loop {
+        if let Some((root, value)) = by_dir.get_key_value(dir) {
+            return Some((root, value));
+        }
+        if dir.is_empty() {
+            return None;
+        }
+        dir = directory(dir);
+    }
+}
+
 impl Maps {
     pub fn new(inv: &Inventory) -> Self {
         let mut maps = Self::default();
         if let Some(mut pkg) = read(inv, "package.json") {
-            maps.private = pkg.get_mut("imports").map(Value::take).unwrap_or_default()
+            maps.add_imports("", &mut pkg);
         }
         if let Some(mut map) = read(inv, "import-map.json").or_else(|| read(inv, "importmap.json"))
         {
@@ -613,11 +627,6 @@ impl Maps {
                 self.configs.insert(path, config);
             }
         }
-        // Package conditions still come from the repository-root config.
-        self.conditions = self
-            .nearest
-            .get("")
-            .and_then(|root| self.configs.get_mut(root)?.conditions.take());
         // Report an unreadable config, or patterns skipped over the limits,
         // once, and only when a source uses the config.
         let mut unreadable = BTreeSet::new();
@@ -706,16 +715,8 @@ impl Maps {
 
     // The config in the nearest directory above path.
     fn leaf(&self, path: &str) -> Option<(&str, &Config)> {
-        let mut dir = directory(path);
-        loop {
-            if let Some(leaf) = self.nearest.get(dir) {
-                return Some((leaf, self.configs.get(leaf)?));
-            }
-            if dir.is_empty() {
-                return None;
-            }
-            dir = directory(dir);
-        }
+        let (_, leaf) = nearest(&self.nearest, path)?;
+        Some((leaf, self.configs.get(leaf)?))
     }
 
     // Whether the referenced config lists path, itself or through the
@@ -775,6 +776,40 @@ impl Maps {
         self.chain(path).pop()
     }
 
+    pub(super) fn add_imports(&mut self, root: &str, package: &mut Value) {
+        let imports = package
+            .get_mut("imports")
+            .map(Value::take)
+            .unwrap_or_default();
+        self.private.entry(root.to_owned()).or_insert(imports);
+    }
+
+    // A TypeScript importer uses the same project as its path aliases.
+    // None preserves root-only package settings for other languages.
+    pub(super) fn conditions(&self, project: Option<&str>) -> &[String] {
+        let config = match project {
+            Some(path) => self.config(path),
+            None => self.leaf("").map(|(_, config)| config),
+        };
+        config
+            .and_then(|c| c.conditions.as_deref())
+            .unwrap_or_default()
+    }
+
+    fn private_target(&self, project: Option<&str>, spec: &str) -> Option<String> {
+        let (root, imports) = nearest(&self.private, project.unwrap_or_default())?;
+        let target = mapped(imports, spec, self.conditions(project))?;
+        if root.is_empty() {
+            return Some(target);
+        }
+        // Only a package-relative target names a file in this scope.
+        let relative = target.strip_prefix("./")?;
+        if relative.is_empty() || relative.split('/').any(|part| part == "..") {
+            return None;
+        }
+        Some(clean(root, relative))
+    }
+
     pub(super) fn ts_targets<'a>(
         &self,
         path: &str,
@@ -786,6 +821,7 @@ impl Maps {
     pub fn resolve(
         &self,
         path: &str,
+        project: Option<&str>,
         spec: &str,
         find: impl Fn(&str) -> Option<usize>,
         find_file: impl Fn(&str) -> Option<usize>,
@@ -811,13 +847,7 @@ impl Maps {
             )
         };
         if spec.starts_with('#') {
-            if let Some(i) = mapped(
-                &self.private,
-                spec,
-                self.conditions.as_deref().unwrap_or_default(),
-            )
-            .and_then(|s| lookup(&s))
-            {
+            if let Some(i) = self.private_target(project, spec).and_then(|s| lookup(&s)) {
                 return Some((
                     i,
                     0.91,
@@ -1033,6 +1063,7 @@ mod tests {
         for spec in ["@api", "@lib/api", "feature"] {
             let result = maps.resolve(
                 "app.ets",
+                Some("app.ets"),
                 spec,
                 |key| (key == "src/api").then_some(0),
                 |file| (file == "src/api.ets").then_some(1),
@@ -1099,19 +1130,23 @@ mod tests {
         let maps = Maps::new(&inv);
         let locate = |path: &str| ["shared", "src/local"].iter().position(|s| *s == path);
         assert_eq!(
-            maps.resolve("src/app.ts", "feature", locate, |_| None)
-                .unwrap()
-                .0,
+            maps.resolve("src/app.ts", Some("src/app.ts"), "feature", locate, |_| {
+                None
+            })
+            .unwrap()
+            .0,
             1
         );
         assert_eq!(
-            maps.resolve("root.ts", "feature", locate, |_| None)
+            maps.resolve("root.ts", Some("root.ts"), "feature", locate, |_| None)
                 .unwrap()
                 .0,
             0
         );
         assert!(maps
-            .resolve("src/app.ts", "#invalid", locate, |_| None)
+            .resolve("src/app.ts", Some("src/app.ts"), "#invalid", locate, |_| {
+                None
+            })
             .is_none());
     }
     fn inventory(files: &[(&str, &str)]) -> Inventory {
@@ -1208,9 +1243,102 @@ mod tests {
         }
         let locate = |file: &str| (file == "apps/js/lib/x").then_some(7);
         assert_eq!(
-            maps.resolve("apps/js/main.js", "@/x", locate, |_| None),
+            maps.resolve("apps/js/main.js", None, "@/x", locate, |_| None),
             Some((7, 0.9, "JS/TS path alias resolved through jsconfig.json"))
         );
+    }
+
+    #[test]
+    fn package_conditions_use_the_importing_typescript_project() {
+        let inv = crate::inventory::fixture_bytes(&[
+            (
+                "tsconfig.json",
+                br#"{"compilerOptions":{"customConditions":["source"]}}"#,
+            ),
+            (
+                "package.json",
+                br##"{"imports":{"#api":{"source":"./src.ts","default":"./dist.ts"}}}"##,
+            ),
+            (
+                "lib/package.json",
+                br#"{"name":"lib","exports":{"source":"./src.ts","import":"./dist.ts"}}"#,
+            ),
+            ("lib/src.ts", b"export function run() {}"),
+            ("lib/dist.ts", b"export function run() {}"),
+            ("src.ts", b"export function local() {}"),
+            ("dist.ts", b"export function local() {}"),
+            ("main.ts", b"import 'lib'"),
+            ("app/tsconfig.json", br#"{}"#),
+            ("app/main.ts", b"import 'lib'"),
+            ("app/main.js", b"import 'lib'"),
+            (
+                "app/sub/tsconfig.json",
+                br#"{"extends":"../../tsconfig.json"}"#,
+            ),
+            ("app/sub/main.tsx", b"import 'lib'"),
+            (
+                "solution/tsconfig.json",
+                br#"{"files":[],"references":[{"path":"./tsconfig.app.json"}]}"#,
+            ),
+            (
+                "solution/tsconfig.app.json",
+                br#"{"extends":"../tsconfig.json","compilerOptions":{"customConditions":[]},"include":["src"]}"#,
+            ),
+            ("solution/src/main.mts", b"import 'lib'"),
+        ]);
+        let modules = crate::edges::modules::Modules::new(&inv);
+        for (path, branch) in [
+            ("main.ts", "src"),
+            ("app/main.ts", "dist"),
+            ("app/main.js", "src"),
+            ("app/sub/main.tsx", "src"),
+            ("solution/src/main.mts", "dist"),
+        ] {
+            for (spec, prefix) in [("lib", "lib/"), ("#api", "")] {
+                let result = modules
+                    .resolve(path, spec)
+                    .map(|(i, _, _)| &inv.files[i].path);
+                assert_eq!(
+                    result,
+                    Some(&format!("{prefix}{branch}.ts")),
+                    "{path} {spec}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn package_private_targets_stay_in_the_nearest_package() {
+        let inv = crate::inventory::fixture_bytes(&[
+            ("package.json", br##"{"imports":{"#api":"./root.ts"}}"##),
+            ("root.ts", b"export function root() {}"),
+            ("pkg/package.json", br##"{"imports":{"#api/*":"./api/*.js","#escape":"./../root.ts","#other":"other"}}"##),
+            ("pkg/api/read.ts", b"export function read() {}"),
+            ("pkg/other.ts", b"export function other() {}"),
+            ("pkg/src/main.ts", b"import '#api/read'"),
+            ("pkg/src/main.js", b"import '#api'"),
+            ("pkg/empty/package.json", b"{}"),
+            ("pkg/empty/main.ts", b"import '#api/read'"),
+            ("pkg/broken/package.json", b"{"),
+            ("pkg/broken/main.ts", b"import '#api/read'"),
+        ]);
+        let modules = crate::edges::modules::Modules::new(&inv);
+        let target = |path, spec| {
+            modules
+                .resolve(path, spec)
+                .map(|(i, _, _)| inv.files[i].path.as_str())
+        };
+        assert_eq!(
+            target("pkg/src/main.ts", "#api/read"),
+            Some("pkg/api/read.ts")
+        );
+        assert_eq!(target("pkg/src/main.js", "#api"), Some("root.ts"));
+        for spec in ["#api", "#escape", "#other"] {
+            assert_eq!(target("pkg/src/main.ts", spec), None, "{spec}");
+        }
+        for path in ["pkg/empty/main.ts", "pkg/broken/main.ts"] {
+            assert_eq!(target(path, "#api/read"), None, "{path}");
+        }
     }
 
     #[test]

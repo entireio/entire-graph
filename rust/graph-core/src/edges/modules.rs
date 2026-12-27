@@ -372,19 +372,22 @@ impl<'a> Modules<'a> {
                 this.pubspecs.insert(directory(path), name);
             }
             if path == "package.json" || path.ends_with("/package.json") {
-                if let Ok(mut v) = serde_json::from_slice::<Value>(content) {
-                    if let Some(name) = v
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        this.packages.push(Package {
-                            root: directory(path).to_owned(),
-                            name: name.to_owned(),
-                            exports: v["exports"].take(),
-                        });
-                    }
+                let mut v = serde_json::from_slice::<Value>(content).unwrap_or_default();
+                let root = directory(path);
+                if !root.is_empty() {
+                    this.js_maps.add_imports(root, &mut v);
+                }
+                if let Some(name) = v
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    this.packages.push(Package {
+                        root: root.to_owned(),
+                        name: name.to_owned(),
+                        exports: v["exports"].take(),
+                    });
                 }
             }
         }
@@ -620,12 +623,8 @@ impl<'a> Modules<'a> {
         if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
             return self.csharp.resolve(spec);
         }
-        if let Some(f) = self
-            .local
-            .file(path)
-            .map(|i| &self.inv.files[i])
-            .filter(|f| f.module_sites.is_some())
-        {
+        let importer = self.local.file(path).map(|i| &self.inv.files[i]);
+        if let Some(f) = importer.filter(|f| f.module_sites.is_some()) {
             return self
                 .module_file(f, spec)
                 .filter(|&i| self.inv.files[i].path != path)
@@ -672,6 +671,10 @@ impl<'a> Modules<'a> {
                 .filter(different)
                 .map(|i| (i, 0.93, "Go module import resolved through go.mod")),
             _ if js_importer(path) && !spec.starts_with('.') => {
+                // Other importers retain the repository-root package settings.
+                let project = importer
+                    .filter(|f| f.language == "TypeScript")
+                    .map(|_| path);
                 for pkg in &self.packages {
                     let Some(rest) = spec.strip_prefix(&pkg.name) else {
                         continue;
@@ -681,13 +684,10 @@ impl<'a> Modules<'a> {
                     }
                     let key = format!(".{rest}");
                     let root = pkg.root.is_empty();
-                    if let Some(i) = lookup_export(
-                        &pkg.exports,
-                        &key,
-                        self.js_maps.conditions.as_deref().unwrap_or_default(),
-                    )
-                    .and_then(|v| self.javascript_target(pkg, &v))
-                    .filter(different)
+                    if let Some(i) =
+                        lookup_export(&pkg.exports, &key, self.js_maps.conditions(project))
+                            .and_then(|v| self.javascript_target(pkg, &v))
+                            .filter(different)
                     {
                         return Some(if root {
                             (
@@ -716,6 +716,7 @@ impl<'a> Modules<'a> {
                 }
                 self.js_maps.resolve(
                     path,
+                    project,
                     spec,
                     |key| {
                         self.javascript
