@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Meter.m" Objective-C
+symbol Objective-C:Meter.m:function:tick 1-1 "static int tick(int n)"
+symbol Objective-C:Meter.m:function:next 2-2 "int next(int n)"
+symbol Objective-C:Meter.m:class:Meter#sig:00bddd03784eea66 4-6 "@interface Meter - (int)read; @end"
+symbol Objective-C:Meter.m:class:Meter#sig:1f7d7c319a8a639b 7-9 "@implementation Meter - (int)read { return next(2); } @end"
+symbol Objective-C:Meter.m:method:Meter.read 8-8 "- (int)read" qualified "Meter.read" in Objective-C:Meter.m:class:Meter#sig:1f7d7c319a8a639b
+CALLS Objective-C:Meter.m:function:next -> Objective-C:Meter.m:function:tick exact 0.92 file/symbol
+CALLS Objective-C:Meter.m:method:Meter.read -> Objective-C:Meter.m:function:next exact 0.92 file/symbol
+CONTAINS Objective-C:Meter.m:class:Meter#sig:1f7d7c319a8a639b -> Objective-C:Meter.m:method:Meter.read exact 1 file/symbol
+DATA_FLOWS Objective-C:Meter.m:function:next -> Objective-C:Meter.m:method:Meter.read exact 0.75 file/symbol
+DATA_FLOWS Objective-C:Meter.m:function:tick -> Objective-C:Meter.m:function:next exact 0.75 file/symbol
+DEFINES file:Meter.m -> Objective-C:Meter.m:class:Meter#sig:00bddd03784eea66 exact 1 file/symbol
+DEFINES file:Meter.m -> Objective-C:Meter.m:class:Meter#sig:1f7d7c319a8a639b exact 1 file/symbol
+DEFINES file:Meter.m -> Objective-C:Meter.m:function:next exact 1 file/symbol
+DEFINES file:Meter.m -> Objective-C:Meter.m:function:tick exact 1 file/symbol
+DEFINES file:Meter.m -> Objective-C:Meter.m:method:Meter.read exact 1 file/symbol
+records sha256 d92bdae3d822d3f37b243238de23ca6b353e55e17dbb7207f725ed06611f7ab3

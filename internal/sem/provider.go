@@ -1018,6 +1018,7 @@ func RustComponentLanguage(language string) bool {
 // additional relations when the Rust engine is selected.
 var rustSemanticSupport = func() map[string][]string {
 	support := map[string][]string{
+		"Objective-C++":     {"CALLS"},
 		"Pascal":            {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"},
 		"COBOL":             {"CALLS", "IMPORTS"},
 		"Fortran":           {"CALLS", "IMPORTS"},

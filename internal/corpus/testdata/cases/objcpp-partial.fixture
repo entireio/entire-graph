@@ -1,0 +1,7 @@
+fixture-archive v1
+file "Broken.mm" 100
+int seed() { return 17; }
+@implementation Counter
+- (int)start { return seed(); }
+@end
+int broken( {
