@@ -1786,6 +1786,81 @@ mod tests {
     }
 
     #[test]
+    fn typescript_self_targets_end_selection_before_edge_suppression() {
+        let direct = r#"{"source":"./index.ts","import":"./dist.ts"}"#;
+        for (spec, exports, target) in [
+            ("lib", direct, "index"),
+            ("#local", direct, "index"),
+            ("#stem", direct, "index"),
+            ("#via", direct, "index"),
+            ("lib", r#"["./index.ts","./dist.ts"]"#, "index"),
+            (
+                "lib",
+                r#"{"source":"./index.js","import":"./dist.ts"}"#,
+                "index",
+            ),
+            ("#via", r#""./dist/index.js""#, "index"),
+            ("#via", "null", "index"),
+            (
+                "lib",
+                r#"{"source":"./missing.ts","import":"./dist.ts"}"#,
+                "dist",
+            ),
+        ] {
+            let manifest = format!(
+                r##"{{
+                "name":"lib","exports":{exports},
+                "imports":{{
+                    "#local":{direct},
+                    "#stem":{{"source":"./index","import":"./dist.ts"}},
+                    "#via":{{"source":"lib","import":"./dist.ts"}}
+                }}
+            }}"##
+            );
+            let caller = format!(
+                r#"import {{run as selected}} from "{spec}";
+                export function use() {{ selected(); }}"#
+            );
+            let entry = format!("{caller}\nexport function run() {{}}");
+            let mut inv = crate::inventory::fixture_bytes(&[
+                (
+                    "lib/tsconfig.json",
+                    br#"{"compilerOptions":{"customConditions":["source"]}}"#,
+                ),
+                ("lib/package.json", manifest.as_bytes()),
+                ("lib/index.ts", entry.as_bytes()),
+                ("lib/sibling.ts", caller.as_bytes()),
+                ("lib/dist.ts", b"export function run() {}"),
+            ]);
+            crate::populate_with_options(&mut inv, 1, false);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut edges = Vec::new();
+            super::super::resolve(&inv, &mut |r| {
+                if (r.kind == "IMPORTS" || r.kind == "CALLS") && !r.to_id.starts_with("external:") {
+                    assert_eq!(r.resolution, "import_resolved");
+                    edges.push((r.from_id, r.to_id));
+                }
+            });
+            let mut expected = Vec::new();
+            for from in ["index", "sibling"] {
+                if from != target {
+                    expected.push((
+                        format!("{}:file:lib/{from}.ts", inv.key),
+                        format!("{}:file:lib/{target}.ts", inv.key),
+                    ));
+                    expected.push((
+                        format!("{}:TypeScript:lib/{from}.ts:function:use", inv.key),
+                        format!("{}:TypeScript:lib/{target}.ts:function:run", inv.key),
+                    ));
+                }
+            }
+            edges.sort();
+            expected.sort();
+            assert_eq!(edges, expected, "{spec} with exports {exports}");
+        }
+    }
+
+    #[test]
     fn typescript_missing_active_export_keeps_root_self_reference() {
         for (config, resolved) in [
             (None, true),

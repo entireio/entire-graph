@@ -49,6 +49,9 @@ directory for its relative targets. This package boundary can differ from
 the project boundary. Active conditions follow the order in `package.json`.
 An inactive condition or missing target file lets the next active branch
 of that key resolve. An active `null` target blocks later conditions.
+An existing target ends selection even when it is the importing file.
+The engine omits the self-edge without trying another branch. This also
+applies when a private alias points to a package.
 An exhausted export map never falls through to an unrelated package
 index or subpath. An explicit filename cannot select a directory.
 A top-level `"exports": null` leaves ordinary package lookup available.

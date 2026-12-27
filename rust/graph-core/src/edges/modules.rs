@@ -629,11 +629,10 @@ impl<'a> Modules<'a> {
     // Resolve only known package names here, without recursing into aliases.
     fn resolve_package(
         &self,
-        path: &str,
         conditions: Conditions<'_>,
         spec: &str,
+        eligible: impl Fn(&usize) -> bool,
     ) -> Result<Option<Resolution>, Blocked> {
-        let different = |&i: &usize| self.inv.files[i].path != path;
         for pkg in &self.packages {
             let Some(rest) = pkg.subpath(spec) else {
                 continue;
@@ -644,7 +643,7 @@ impl<'a> Modules<'a> {
                 let project = matches!(conditions, Conditions::TypeScript(..));
                 let resolve = |target: &str| {
                     if !project {
-                        return self.javascript_target(pkg, target).filter(different);
+                        return self.javascript_target(pkg, target).filter(&eligible);
                     }
                     let relative = js_maps::package_relative(target)?;
                     let path = clean(&pkg.root, relative);
@@ -653,7 +652,6 @@ impl<'a> Modules<'a> {
                         |file| self.local.file(file),
                         |name| self.javascript.get(name).copied(),
                     )
-                    .filter(different)
                 };
                 match lookup_export(exports, &key, conditions, resolve) {
                     Ok(Some(i)) => return Ok(Some(pkg.resolution(i, true))),
@@ -662,7 +660,7 @@ impl<'a> Modules<'a> {
                         // Only an active export can admit the ordinary package
                         // entry. Keep the same precedence as a package without
                         // exports, after exhausting concrete targets.
-                        let entry = self.javascript_target(pkg, module).filter(different);
+                        let entry = self.javascript_target(pkg, module);
                         let fallback = |target: &str| {
                             entry.filter(|&i| {
                                 self.js_maps.allows_package_entry(
@@ -682,7 +680,7 @@ impl<'a> Modules<'a> {
                     _ => {}
                 }
             }
-            if let Some(i) = self.javascript_target(pkg, module).filter(different) {
+            if let Some(i) = self.javascript_target(pkg, module).filter(&eligible) {
                 return Ok(Some(pkg.resolution(i, false)));
             }
         }
@@ -868,7 +866,10 @@ impl<'a> Modules<'a> {
                 let project = importer
                     .filter(|f| f.language == "TypeScript")
                     .map(|_| mode);
-                self.js_maps.resolve(
+                // A TypeScript self-target ends selection, including through a
+                // private alias. Only legacy lookups skip it as a candidate.
+                let eligible = |i: &usize| project.is_some() || different(i);
+                let selected = self.js_maps.resolve(
                     path,
                     project,
                     spec,
@@ -877,11 +878,12 @@ impl<'a> Modules<'a> {
                             .get(key)
                             .or_else(|| self.javascript.get(format!("{key}.vue").as_str()))
                             .copied()
-                            .filter(different)
+                            .filter(eligible)
                     },
-                    |file| self.local.file(file).filter(different),
-                    |name, conditions| self.resolve_package(path, conditions, name),
-                )
+                    |file| self.local.file(file).filter(eligible),
+                    |name, conditions| self.resolve_package(conditions, name, eligible),
+                );
+                selected.filter(|(i, ..)| different(i))
             }
             _ => None,
         }
