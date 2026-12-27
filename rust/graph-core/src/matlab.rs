@@ -507,6 +507,8 @@ pub(crate) struct Reference {
     pub line: usize,
     // The first argument when it is a plain name, as in `f(obj, x)`.
     pub first_arg: Option<String>,
+    // Whether that argument is the only one, `f(obj)`.
+    pub sole_arg: bool,
 }
 
 #[derive(Debug, Default)]
@@ -705,6 +707,9 @@ impl Scan {
 
 // The deepest block nesting the reader follows.
 const NESTING: usize = 128;
+
+// The most classes defining one method name that an override check reads.
+const DEFINERS: usize = 256;
 
 pub(crate) fn scan(src: &str) -> Scan {
     let src = src.trim_start_matches('\u{feff}');
@@ -1373,14 +1378,16 @@ fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     .then(|| {
         let a = ts.get(k + 1)?;
         let n = ts.get(k + 2)?;
-        (a.ident() && (n.is(",") || n.is(")"))).then(|| a.text.to_owned())
+        (a.ident() && (n.is(",") || n.is(")"))).then(|| (a.text.to_owned(), n.is(")")))
     })
     .flatten();
+    let (first_arg, sole_arg) = first_arg.map_or((None, false), |(a, sole)| (Some(a), sole));
     out.references.push(Reference {
         caller: func,
         path,
         line: t.line,
         first_arg,
+        sole_arg,
     });
     k
 }
@@ -1759,6 +1766,11 @@ impl<'a> Project<'a> {
             }
             if let Some(c) = u.class().filter(|_| u.scan.uncertain) {
                 project.uncertain_classes.push((i, c));
+                // Its blocks may be misread: any function it declares may
+                // be a method.
+                for d in &u.scan.defs {
+                    project.methods.insert(d.last.clone());
+                }
             }
         }
         // A function file in a class folder is a method of that class.
@@ -1798,19 +1810,35 @@ impl<'a> Project<'a> {
         if let Some(&known) = self.overrides.borrow().get(&key) {
             return known;
         }
-        let found = self
-            .definers
-            .get(name)
-            .into_iter()
-            .flatten()
-            .copied()
-            .chain(self.uncertain_classes.iter().copied().map(Some))
-            .any(|d| match d {
-                None => true,
-                Some(d) => d != class && self.may_extend(d, class),
-            });
+        let definers = self.definers.get(name).map_or(0, Vec::len);
+        // Past a bound the reader does not check each definer: no answer.
+        let found = definers + self.uncertain_classes.len() > DEFINERS
+            || self
+                .definers
+                .get(name)
+                .into_iter()
+                .flatten()
+                .copied()
+                .chain(self.uncertain_classes.iter().copied().map(Some))
+                .any(|d| match d {
+                    None => true,
+                    Some(d) => d != class && self.may_extend(d, class),
+                });
         self.overrides.borrow_mut().insert(key, found);
         found
+    }
+
+    // Whether every class that defines `name` is `class` or one it
+    // extends, and no class the reader is unsure of may define it.
+    fn sole_definer(&self, class: (usize, usize), name: &str) -> bool {
+        let ancestry = self.ancestry(class);
+        self.uncertain_classes.is_empty()
+            && self
+                .definers
+                .get(name)
+                .into_iter()
+                .flatten()
+                .all(|d| d.is_some_and(|d| ancestry.0.contains(&d)))
     }
 
     // Whether `class` extends `ancestor`, or may through a parent that was
@@ -1835,6 +1863,8 @@ impl<'a> Project<'a> {
                     continue;
                 }
                 match self.class_named(parent) {
+                    // Past a bound the rest of the ancestry counts as unread.
+                    Some(_) if seen.len() >= NESTING => open = true,
                     Some(p) => {
                         if seen.insert(p) {
                             queue.push(p);
@@ -1919,7 +1949,7 @@ impl<'a> Project<'a> {
     // The method a class or its read ancestors define. Err when a parent
     // that is not read could define it, or two parents both do.
     fn method(&self, class: (usize, usize), name: &str) -> Result<Option<(usize, usize)>, ()> {
-        self.inherited(class, name, &mut HashSet::new())
+        self.inherited(class, name, &mut HashSet::new(), 0)
     }
 
     // Each class is searched once, so a lattice of parents costs one visit
@@ -1929,7 +1959,12 @@ impl<'a> Project<'a> {
         (unit, class): (usize, usize),
         name: &str,
         visited: &mut HashSet<(usize, usize)>,
+        depth: usize,
     ) -> Result<Option<(usize, usize)>, ()> {
+        // A deeper chain than the reader follows leaves no answer.
+        if depth > NESTING {
+            return Err(());
+        }
         if !visited.insert((unit, class)) {
             return Ok(None);
         }
@@ -1975,7 +2010,7 @@ impl<'a> Project<'a> {
                 continue;
             }
             let class = self.class_named(parent).ok_or(())?;
-            if let Some(m) = self.inherited(class, name, visited)? {
+            if let Some(m) = self.inherited(class, name, visited, depth + 1)? {
                 if found.is_some_and(|f| f != m) {
                     return Err(());
                 }
@@ -2060,7 +2095,9 @@ impl<'a> Project<'a> {
         if let (Some(o), Some(class)) = (own, own_class) {
             // `m(obj, ...)` dispatches on the object: a method the class
             // may have, and does not certainly lack, leaves no answer.
-            if r.first_arg.as_deref() == Some(o) {
+            // With more arguments, another class that defines `m` may be
+            // the dominant one, so only a name no other class defines binds.
+            if r.first_arg.as_deref() == Some(o) && (r.sole_arg || self.sole_definer(class, head)) {
                 match self.dispatch(class, head) {
                     Ok(Some(m)) => return Some(m),
                     Ok(None) => {}

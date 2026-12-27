@@ -692,12 +692,13 @@ fn unbalanced_brackets_are_reported_and_bind_nothing() {
 
 #[test]
 fn wrongly_closed_groups_cost_one_statement() {
-    // Each `(` closed by `]` must not search the rest of the file.
-    let mut src = String::from("function a()\n");
+    // Each `(` closed by `]` must not search the rest of its statement:
+    // here one statement of 100,000 groups.
+    let mut src = String::from("function a()\nx = 0");
     for _ in 0..100_000 {
-        src.push_str("a(1];\n");
+        src.push_str(" + a(1]");
     }
-    src.push_str("end\n");
+    src.push_str(";\nend\n");
     let start = std::time::Instant::now();
     let _ = inventory(&[("a.m", &src)]);
     let took = start.elapsed();
@@ -1110,8 +1111,10 @@ fn a_long_chain_of_overrides_resolves_quickly() {
         "{:?}",
         start.elapsed()
     );
-    // Only the last class, which nothing extends, binds its own call.
-    assert_eq!(calls, 1);
+    // More classes define `m` than an override check reads, so no call
+    // binds; below the bound only the last class, which nothing extends,
+    // would bind its own.
+    assert_eq!(calls, 0);
 }
 
 // Declarations whose bracketed values span lines balance; `syms f(t)`
@@ -1166,4 +1169,60 @@ fn a_section_word_called_in_a_method_opens_no_declarations() {
     );
     let got = edges(&[("Plot.m", &cont), ("on.m", on)]);
     assert!(!got.iter().any(|e| e.ends_with("CALLS on")), "{got:?}");
+}
+
+#[test]
+fn an_uncertain_class_file_guards_every_name_it_declares() {
+    // The string ends apart in two dialects, so `tally` may be a method.
+    let widget = "classdef Widget\n  methods\n    function r = draw(obj)\n      if obj.on, s = \"a\\\"; end\n      r = 1;\n    end\n    function r = tally(obj)\n      r = 2;\n    end\n  end\nend\n";
+    let use_ = "function use(w)\ntally(w);\nend\n";
+    let tally = "function r = tally(x)\nr = x;\nend\n";
+    let (inv, _) = inventory(&[("Widget.m", widget), ("use.m", use_), ("tally.m", tally)]);
+    let mut out = Vec::new();
+    resolve(&inv, &mut |e| out.push(e.from_id.clone()));
+    assert!(!out.iter().any(|f| f.contains("use")), "{out:?}");
+}
+
+#[test]
+fn a_call_with_more_arguments_binds_only_a_name_no_other_class_defines() {
+    // `merge(obj, a)` may run `Audit.merge` when `a` is an Audit.
+    let ledger = "classdef Ledger < handle\n methods\n  function post(obj, a)\n   merge(obj, a);\n   check(obj, a);\n  end\n  function merge(obj, x)\n  end\n  function check(obj, x)\n  end\n end\nend\n";
+    let audit = "classdef (InferiorClasses = {?Ledger}) Audit\n methods\n  function merge(a, b)\n  end\n end\nend\n";
+    let got = edges(&[("Ledger.m", ledger), ("Audit.m", audit)]);
+    assert!(
+        !got.iter().any(|e| e == "Ledger.post CALLS Ledger.merge"),
+        "{got:?}"
+    );
+    assert!(
+        got.iter().any(|e| e == "Ledger.post CALLS Ledger.check"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_long_chain_of_parents_neither_recurses_without_bound_nor_binds() {
+    let n = 5_000;
+    let mut files = vec![("C0.m".to_owned(), "classdef C0 < handle\nend\n".to_owned())];
+    for k in 1..n {
+        files.push((
+            format!("C{k}.m"),
+            format!("classdef C{k} < C{}\nend\n", k - 1),
+        ));
+    }
+    files.push((
+        "Last.m".to_owned(),
+        format!("classdef Last < C{}\n methods\n  function run(obj)\n   obj.missing();\n  end\n end\nend\n", n - 1),
+    ));
+    let refs: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, s)| (p.as_str(), s.as_str()))
+        .collect();
+    let start = std::time::Instant::now();
+    let got = edges(&refs);
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+    assert!(!got.iter().any(|e| e.contains("CALLS")), "{got:?}");
 }
