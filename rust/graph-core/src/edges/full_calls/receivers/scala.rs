@@ -412,6 +412,7 @@ struct Applicability<'a> {
     constrained: bool,
     omitted: bool,
     repeated: bool,
+    discarded: Vec<usize>,
     widened: Vec<(usize, &'a str)>,
     // Candidates can be compared only when the unverified conversions
     // are the same at each argument position.
@@ -424,6 +425,11 @@ impl Applicability<'_> {
         // we cannot infer precedence between competing constrained calls.
         if self.constrained || other.constrained || self.uncertain != other.uncertain {
             return false;
+        }
+        // Discarding a value to Unit is a last resort. If two methods
+        // discard different arguments neither is a proven winner.
+        if self.discarded != other.discarded {
+            return self.discarded.is_empty();
         }
         // Discard alternatives needing a default before comparing arity.
         if self.omitted != other.omitted {
@@ -465,6 +471,7 @@ fn converts(literal: Literal, target: &str) -> bool {
 
 enum Conversion {
     Exact,
+    Discarded,
     Widened(&'static str),
     Uncertain,
 }
@@ -480,6 +487,7 @@ fn conversion(site: &Application, position: usize, ty: &ParameterType) -> Option
     };
     match ty.0.as_slice() {
         [TypePart::Builtin(name)] if *name == literal.name() => Some(Conversion::Exact),
+        [TypePart::Builtin("Unit")] => Some(Conversion::Discarded),
         [TypePart::Builtin(name)] if converts(literal, name) => Some(Conversion::Widened(name)),
         [TypePart::Builtin(_) | TypePart::Declared(_)] => None,
         _ => Some(Conversion::Uncertain),
@@ -495,6 +503,7 @@ fn applicable<'a>(
     let type_args = site.type_args.as_deref();
     let params = candidate.method.parameters();
     let mut used = vec![false; params.len()];
+    let mut discarded = Vec::new();
     let mut widened = Vec::new();
     let mut uncertain = Vec::new();
     for (position, arg) in args.iter().enumerate() {
@@ -513,6 +522,7 @@ fn applicable<'a>(
         let ty = candidate.types[i].applied(type_args.unwrap_or_default());
         match conversion(site, position, ty)? {
             Conversion::Exact => {}
+            Conversion::Discarded => discarded.push(position),
             Conversion::Widened(name) => widened.push((position, name)),
             Conversion::Uncertain => uncertain.push((position, ty)),
         }
@@ -530,6 +540,7 @@ fn applicable<'a>(
         constrained: type_args.is_some() && candidate.method.constrained,
         omitted,
         repeated: params.last().is_some_and(|p| p.repeated),
+        discarded,
         widened,
         uncertain,
     })
@@ -615,7 +626,15 @@ fn select<'a>(
         for candidate in single {
             let ty = candidate.types[0].applied(type_args.unwrap_or_default());
             let Some(inputs) = ty.tuple_inputs() else {
-                continue;
+                // Only a known non-tuple constructor excludes a competitor.
+                // An unresolved name can denote Tuple2 or a tuple alias.
+                if matches!(
+                    ty.0.first(),
+                    Some(TypePart::Builtin(_) | TypePart::Declared(_))
+                ) {
+                    continue;
+                }
+                return None;
             };
             if candidate.accepts_inputs(&inputs, site, bases)?
                 && adapted.replace(candidate.symbol).is_some()
@@ -2249,6 +2268,124 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn scala_value_discard_requires_the_builtin_unit() {
+        check(
+            &[(
+                "Unit.scala",
+                r#"
+                class C {
+                    def go(x: Unit) = 0
+                    def run() = this.go(1)
+                    def bare() = go("s")
+                    def named() = this.go(x = true)
+                    def empty() = this.go()
+                    def extra() = this.go(1, 2)
+                }
+                trait Root[A] { def put(x: A) = 0 }
+                trait Left extends Root[Unit] { override def put(x: Unit) = 1 }
+                trait Right extends Root[Unit] { override def put(x: scala.Unit) = 2 }
+                class Both extends Left with Right { def run() = this.put(1) }
+                class Reverse extends Right with Left { def run() = this.put(1) }
+                class Generic extends Root[Unit] { def run() = this.put(1) }
+                class Shadow {
+                    class Unit
+                    def go(x: Unit) = 0
+                    def run() = this.go(1)
+                    def real(x: _root_.scala.Unit) = 0
+                    def good() = this.real(1)
+                }
+                class Returned { def go: Unit => Int = u => 0; def run() = this.go(1) }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Both.run", "Right.put"),
+                        ("C.bare", "C.go"),
+                        ("C.named", "C.go"),
+                        ("C.run", "C.go"),
+                        ("Generic.run", "Root.put"),
+                        ("Returned.run", "Returned.go"),
+                        ("Reverse.run", "Left.put"),
+                        ("Shadow.good", "Shadow.real"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_ordinary_conversions_precede_discard() {
+        let discard = "def go(x: Unit) =";
+        for ty in ["Int", "Long", "Any"] {
+            let direct = format!("def go(x: {ty}) =");
+            for (a, b) in [(discard, direct.as_str()), (direct.as_str(), discard)] {
+                let src = format!("class C {{ {a} 0; {b} 1; def run() = this.go(1) }}");
+                check_overloads(&src, &[("C.run", &direct)]);
+            }
+        }
+        check_overloads(
+            r#"
+            class C {
+                def go(x: String) = 1
+                def go(x: Unit) = 0
+                def run() = this.go(1)
+            }
+            class Unclear {
+                def go(x: Missing) = 1
+                def go(x: Unit) = 0
+                def run() = this.go(1)
+            }
+            "#,
+            &[("C.run", discard)],
+        );
+    }
+
+    #[test]
+    fn scala_opaque_tuple_alternatives_block_adaptation_only() {
+        let wide = "def go(p: (Long, Long)) =";
+        let direct = "def go(x: Int, y: Int) =";
+        for ty in [
+            "Tuple2[Int, Int]",
+            "scala.Tuple2[Int, Int]",
+            "Pair",
+            "Missing",
+        ] {
+            let other = format!("def go(p: {ty}) =");
+            for (a, b) in [(wide, other.as_str()), (other.as_str(), wide)] {
+                let src = format!(
+                    "type Pair = (Int, Int)\nclass C {{ {a} 1; {b} 2; def run() = this.go(1, 2) }}"
+                );
+                check_overloads(&src, &[]);
+            }
+            let src =
+                format!("class C {{ {other} 1; {wide} 2; {direct} 3; def run() = this.go(1, 2) }}");
+            check_overloads(&src, &[("C.run", direct)]);
+        }
+        check_overloads(
+            r#"
+            trait Root { def go(p: (Long, Long)) = p }
+            class Child extends Root {
+                def go(p: Tuple2[Int, Int]) = p
+                def run() = this.go(1, 2)
+            }
+            class Known extends Root {
+                class Other
+                def go(p: Other) = p
+                def run() = this.go(1, 2)
+            }
+            class Local {
+                type Pair = (Int, Int)
+                def go(p: Pair) = p
+                def run() = this.go(1, 2)
+            }
+            "#,
+            &[("Known.run", wide), ("Local.run", "def go(p: Pair) =")],
+        );
     }
 
     #[test]
