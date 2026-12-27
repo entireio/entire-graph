@@ -93,6 +93,11 @@ run = "go test -timeout 30m ./internal/corpus"
 description = "Compare the fixture corpus records of the working tree against its merge base"
 run = "python3 scripts/merge-base-compare.py"
 
+[tasks."test:merge-base-compare"]
+description = "Check that local comparisons isolate Cargo builds and publish complete baselines"
+env = { GIT_TERMINAL_PROMPT = "0" }
+run = "python3 -I scripts/merge-base-compare_test.py"
+
 # Rewrite the worker-order stream expectations: the files under
 # internal/sem/testdata/streams and the three representative streams
 # internal/sem/testdata/rust-{provider,mixed,vue-helpdesk}.ndjson.golden.
@@ -198,7 +203,7 @@ run = ["python3 -I scripts/changelog_test.py", "python3 -I scripts/changelog.py 
 # Share the non-Go-test steps without making check:full run local tests twice.
 [tasks."check:shared"]
 hide = true
-depends = ["fmt", "vet", "test:rust", "lint:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "test:brain-seam", "test:tiers", "build"]
+depends = ["fmt", "vet", "test:rust", "lint:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "test:merge-base-compare", "test:brain-seam", "test:tiers", "build"]
 
 [tasks.check]
 description = "Run formatting, vet, builds, Rust checks, script tests and the local Go tier"
