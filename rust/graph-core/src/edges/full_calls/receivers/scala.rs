@@ -11,11 +11,15 @@ pub(in crate::edges::full_calls) use parents::Parents;
 pub(in crate::edges::full_calls) struct Dispatch<'a> {
     // Only the selected occurrences survive the hierarchy pass.
     calls: HashMap<&'a str, Vec<Selected<'a>>>,
+    // An unresolved bare call may still construct a type or call a free
+    // function. Check the actual target selected by the direct pass.
+    non_member: HashSet<(&'a str, Option<usize>, &'a str)>,
     pub(in crate::edges::full_calls) consumed: HashMap<&'a str, HashSet<usize>>,
 }
 
 struct Selected<'a> {
     at: usize,
+    spelling: &'a str,
     caller: Option<usize>,
     method: &'a Symbol,
     local: bool,
@@ -23,6 +27,8 @@ struct Selected<'a> {
 
 struct Owner<'a> {
     decl: &'a Declaration,
+    imports: &'a Imports,
+    enclosing: Option<&'a str>,
     methods: HashMap<&'a str, Vec<(&'a Symbol, &'a Method)>>,
 }
 
@@ -57,8 +63,10 @@ fn substitutions<'a>(
             continue;
         };
         let direct = bases.get(id).into_iter().flatten();
-        for (base, parent) in direct.zip(owner.decl.parents.iter().flatten()) {
-            let Some(base) = base else { continue };
+        for (base, parent) in direct.zip(&owner.decl.parents) {
+            let (Some(base), Some(parent)) = (base, parent) else {
+                continue;
+            };
             let Some(target) = owners.get(base) else {
                 continue;
             };
@@ -100,7 +108,7 @@ impl Candidate<'_> {
 // parents once each, from left to right, then search reverse postorder.
 // A missing parent blocks only the portion behind it. Keep those names
 // for rejecting speculative bare calls, but never select a body there.
-fn linearize<'a>(start: &'a str, bases: &Bases<'a>) -> (Vec<&'a str>, usize) {
+fn linearize<'a>(start: &'a str, bases: &Bases<'a>) -> (Vec<&'a str>, usize, bool) {
     enum Step<'a> {
         Visit(Option<&'a str>),
         Finish(&'a str, bool),
@@ -110,15 +118,19 @@ fn linearize<'a>(start: &'a str, bases: &Bases<'a>) -> (Vec<&'a str>, usize) {
     let mut done = HashSet::new();
     let mut order = Vec::new();
     let mut blocked = 0;
+    let mut incomplete = false;
     while let Some(step) = stack.pop() {
         match step {
-            Step::Visit(None) => blocked = order.len(),
+            Step::Visit(None) => {
+                incomplete = true;
+                blocked = order.len();
+            }
             Step::Visit(Some(id)) => {
                 if done.contains(id) {
                     continue;
                 }
                 if !active.insert(id) {
-                    return (vec![start], 1);
+                    return (vec![start], 1, true);
                 }
                 let direct = bases.get(id).map_or(&[][..], Vec::as_slice);
                 stack.push(Step::Finish(id, direct.contains(&None)));
@@ -141,7 +153,7 @@ fn linearize<'a>(start: &'a str, bases: &Bases<'a>) -> (Vec<&'a str>, usize) {
     }
     order.reverse();
     let visible = order.len() - blocked;
-    (order, visible)
+    (order, visible, incomplete)
 }
 
 fn accessible(method: &Method, owner: &str, caller: &str) -> bool {
@@ -259,6 +271,7 @@ struct Application<'a> {
 struct Lookup<'i, 'a> {
     index: &'i Index<'a>,
     owners: HashMap<&'a str, Owner<'a>>,
+    objects: HashMap<&'a str, Option<&'a str>>,
     overloaded: HashSet<(&'a str, &'a str)>,
 }
 
@@ -288,6 +301,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
         Self {
             index,
             owners: HashMap::new(),
+            objects: HashMap::new(),
             overloaded,
         }
     }
@@ -297,11 +311,11 @@ impl<'i, 'a> Lookup<'i, 'a> {
     fn method(
         &self,
         order: &[&'a str],
-        site: &Application,
+        id: &str,
+        name: &str,
+        args: &[Argument],
         bindings: &HashMap<&str, Arguments>,
     ) -> Option<(&'a Symbol, bool)> {
-        let id = *order.first()?;
-        let name = site.name;
         let mut methods = Vec::new();
         for &ty in order {
             let Some(owner) = self.owners.get(ty) else {
@@ -332,7 +346,53 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 });
             }
         }
-        select(&methods, &site.call.args).map(|s| (s, methods.len() == 1))
+        select(&methods, args).map(|s| (s, methods.len() == 1))
+    }
+
+    // Only a lexical binding can justify a bare helper call when the
+    // receiver has no known member of that name. Do not let an unrelated
+    // declaration win merely because it is closer in the file.
+    fn helper(&self, id: &'a str, site: &Application) -> Option<Option<&'a Symbol>> {
+        let caller = &self.owners[id];
+        if caller.imports.is_empty() && caller.enclosing.is_none() {
+            return None;
+        }
+        let mut outer = caller.enclosing;
+        let resolve = |owner, caller, name: &str| {
+            self.owners[owner].methods.get(name)?;
+            Some(
+                self.method(&[owner], caller, name, &site.call.args, &HashMap::new())
+                    .map(|(s, _)| s),
+            )
+        };
+        let imported = |path: &str| {
+            let (prefix, method) = path.rsplit_once('.')?;
+            let Some(object) = *self.objects.get(prefix)? else {
+                return Some(None);
+            };
+            if caller.decl.in_package && !self.owners[object].decl.in_package {
+                return None;
+            }
+            resolve(object, id, method)
+        };
+        for scope in parents::scopes(&caller.decl.path) {
+            if let Some(owner) = outer.filter(|&t| self.owners[t].decl.path == scope) {
+                if let Some(found) = resolve(owner, owner, site.name) {
+                    return Some(found);
+                }
+                outer = self.owners[owner].enclosing;
+            }
+            if let Some(found) = parents::import_target(
+                caller.imports,
+                scope,
+                site.call.method.start,
+                site.name,
+                imported,
+            ) {
+                return Some(found);
+            }
+        }
+        None
     }
 }
 
@@ -343,12 +403,20 @@ impl<'a> Dispatch<'a> {
         parents: impl Iterator<Item = (&'a str, Option<&'a str>)>,
     ) -> Self {
         let files = inv.files.iter().filter_map(|file| {
-            let Exclusions::ScalaCalls(facts) = &file.call_exclusions else {
+            if file.language != "Scala" {
                 return None;
+            }
+            let declarations = file.facts.as_ref()?.scala.as_ref()?;
+            let sites = match &file.call_exclusions {
+                Exclusions::ScalaCalls(sites) => Some(sites),
+                _ => None,
             };
-            Some((file, facts))
+            Some((file, declarations, sites))
         });
-        if !files.clone().any(|(_, facts)| !facts.this_calls.is_empty()) {
+        if !files
+            .clone()
+            .any(|(_, _, sites)| sites.is_some_and(|s| !s.this_calls.is_empty()))
+        {
             return Self::default();
         }
         let mut bases = Bases::new();
@@ -356,9 +424,8 @@ impl<'a> Dispatch<'a> {
             bases.entry(from).or_default().push(to);
         }
         let mut lookup = Lookup::new(inv, index);
-        let mut method_only = HashMap::new();
         let mut sites = HashMap::new();
-        for (file, facts) in files {
+        for (file, facts, calls) in files {
             let mut by_start = HashMap::new();
             let mut unique = HashMap::new();
             let mut functions = HashMap::new();
@@ -367,11 +434,6 @@ impl<'a> Dispatch<'a> {
                     functions.insert(s.source_start_byte, s);
                 }
                 if matches!(s.kind.as_str(), "method" | "function") || is_type(s) {
-                    let member = s.kind == "method";
-                    method_only
-                        .entry(s.name.as_str())
-                        .and_modify(|only| *only &= member)
-                        .or_insert(member);
                     unique
                         .entry(s.name.as_str())
                         .and_modify(|one| *one = false)
@@ -381,17 +443,41 @@ impl<'a> Dispatch<'a> {
                     continue;
                 };
                 let id = s.id.as_str();
-                if decl.parents.is_none() {
-                    bases.insert(id, vec![None]);
+                if decl.parents.iter().any(Option::is_none) {
+                    // The hierarchy emits only named bases. Restore the
+                    // undecidable slots before computing dispatch order.
+                    let mut known = bases.remove(id).into_iter().flatten();
+                    let ordered = decl
+                        .parents
+                        .iter()
+                        .map(|parent| parent.as_ref().and_then(|_| known.next().flatten()));
+                    bases.insert(id, ordered.collect());
                 }
                 by_start.insert(s.source_start_byte, id);
+                if decl.singleton {
+                    lookup
+                        .objects
+                        .entry(&decl.path)
+                        .and_modify(|id| *id = None)
+                        .or_insert(Some(id));
+                }
                 lookup.owners.insert(
                     id,
                     Owner {
                         decl,
+                        imports: &facts.imports,
+                        enclosing: None,
                         methods: HashMap::new(),
                     },
                 );
+            }
+            for &id in by_start.values() {
+                if let Some(owner) = lookup.owners.get_mut(id) {
+                    owner.enclosing = owner
+                        .decl
+                        .enclosing
+                        .and_then(|at| by_start.get(&at).copied());
+                }
             }
             for s in &file.symbols {
                 let Some(method) = facts.methods.get(&s.source_start_byte) else {
@@ -404,7 +490,8 @@ impl<'a> Dispatch<'a> {
                     owner.methods.entry(&s.name).or_default().push((s, method));
                 }
             }
-            for call in &facts.this_calls {
+            let Some(calls) = calls else { continue };
+            for call in &calls.this_calls {
                 let Some(&id) = by_start.get(&call.owner) else {
                     continue;
                 };
@@ -412,7 +499,7 @@ impl<'a> Dispatch<'a> {
                     continue;
                 };
                 let direct = call.form != Form::Selected
-                    && facts
+                    && calls
                         .direct
                         .binary_search_by_key(&call.method.start, |d| d.name.start)
                         .is_ok();
@@ -432,11 +519,8 @@ impl<'a> Dispatch<'a> {
         }
         let mut result = Self::default();
         for (id, calls) in sites {
-            let (order, visible) = linearize(id, &bases);
+            let (order, visible, incomplete) = linearize(id, &bases);
             let bindings = substitutions(&order, &lookup.owners, &bases);
-            let incomplete = order
-                .iter()
-                .any(|ty| bases.get(ty).is_some_and(|b| b.contains(&None)));
             for site in calls {
                 let Application {
                     call,
@@ -446,23 +530,30 @@ impl<'a> Dispatch<'a> {
                     unique,
                     local,
                 } = site;
-                // An unrelated workspace method is not evidence for a
-                // missing parent. Leave free functions and constructors
-                // to the ordinary pass.
-                if call.form == Form::Bare
-                    && !order
-                        .iter()
-                        .any(|ty| index.methods.get(ty).is_some_and(|m| m.contains_key(name)))
-                    && (!incomplete || method_only.get(name) != Some(&true))
-                {
-                    continue;
-                }
+                let mut lexical = local.is_some();
                 let target = match call.form {
                     Form::Local(_) => local.map(|s| (s, false)),
                     Form::Shadowed => None,
+                    Form::Bare
+                        if !order.iter().any(|ty| {
+                            index.methods.get(ty).is_some_and(|m| m.contains_key(name))
+                        }) =>
+                    {
+                        match lookup.helper(id, &site) {
+                            Some(Some(helper)) => {
+                                lexical = true;
+                                Some((helper, false))
+                            }
+                            None if !incomplete => continue,
+                            _ => {
+                                result.non_member.insert((file, call.caller, name));
+                                continue;
+                            }
+                        }
+                    }
                     _ => bindings
                         .as_ref()
-                        .and_then(|b| lookup.method(&order[..visible], &site, b)),
+                        .and_then(|b| lookup.method(&order[..visible], id, name, &call.args, b)),
                 };
                 if direct {
                     // Consume undecidable calls and known losers before
@@ -483,15 +574,40 @@ impl<'a> Dispatch<'a> {
                 if let Some((method, single)) = target {
                     result.calls.entry(id).or_default().push(Selected {
                         at: call.method.start,
+                        spelling: name,
                         caller: call.caller,
                         method,
-                        local: local.is_some()
+                        local: lexical
                             || (single && call.form == Form::Bare && method.container_id == id),
                     });
                 }
             }
         }
         result
+    }
+
+    pub(in crate::edges::full_calls) fn filter_direct(
+        &self,
+        calls: &Calls<'_>,
+        from: Option<&Symbol>,
+        name: &str,
+        targets: &mut Vec<Relation>,
+    ) {
+        let site = (
+            calls.source.path.as_str(),
+            from.map(|s| s.source_start_byte),
+            name,
+        );
+        if !self.non_member.contains(&site) {
+            return;
+        }
+        if let Some(candidates) = calls.global.get(name) {
+            targets.retain(|r| {
+                !candidates
+                    .iter()
+                    .any(|s| s.kind == "method" && s.id == r.to_id)
+            });
+        }
     }
 
     pub(super) fn emit(
@@ -509,6 +625,7 @@ impl<'a> Dispatch<'a> {
         let mut seen = HashSet::new();
         for &Selected {
             at,
+            spelling,
             caller,
             method,
             local,
@@ -520,7 +637,7 @@ impl<'a> Dispatch<'a> {
             let start = at - offset;
             if caller.is_some_and(|start| start != from.source_start_byte)
                 || from.id == method.id
-                || block.get(start..start + method.name.len()) != Some(method.name.as_str())
+                || block.get(start..start + spelling.len()) != Some(spelling)
             {
                 continue;
             }
@@ -528,10 +645,20 @@ impl<'a> Dispatch<'a> {
                 // Keep existing evidence for correct direct calls. A nearer
                 // namesake cannot replace a parsed lexical declaration.
                 let mut edge = calls
-                    .targets(Some(from), &method.name, false)
+                    .targets(Some(from), spelling, false)
                     .into_iter()
                     .find(|r| r.to_id == method.id)
                     .unwrap_or_else(|| {
+                        if method.file_path != from.file_path || spelling != method.name {
+                            return resolved_call(
+                                from,
+                                method,
+                                0.86,
+                                "direct call expression resolved through import path",
+                                "module",
+                                "import_resolved",
+                            );
+                        }
                         resolved_call(
                             from,
                             method,
@@ -541,7 +668,7 @@ impl<'a> Dispatch<'a> {
                             "exact",
                         )
                     });
-                calls.call_site(&mut edge, Some(from), &method.name);
+                calls.call_site(&mut edge, Some(from), spelling);
                 edge
             } else {
                 let call = Site {
@@ -561,7 +688,7 @@ impl<'a> Dispatch<'a> {
                 call.call(from, method, confidence, reason, "type_inferred")
             };
             if let Some(output) = calls.sites {
-                output.token(&edge, &method.name, at);
+                output.token(&edge, spelling, at);
             }
             if seen.insert(&method.id) {
                 emit(edge);
@@ -629,6 +756,290 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn scala_cyclic_ancestry_never_selects_a_bare_namesake() {
+        for extra in ["", "package unrelated\ndef go() = 7"] {
+            check(
+                &[
+                    ("Other.scala", extra),
+                    (
+                        "Cycle.scala",
+                        r#"
+                trait A extends B
+                trait B extends A
+                class Trap { def go(): Int = 1 }
+                class Cyclic extends A { def run() = this.go(); def bare() = go() }
+                class Mixed extends Trap with A { def run() = this.go(); def bare() = go() }
+                class Clean extends Trap { def bare() = go() }
+                class Local extends A { def use() = { def local() = 2; local() } }
+                class Own extends A { def own() = 3; def use() = own() }
+            "#,
+                    ),
+                ],
+                |rows| {
+                    assert_eq!(
+                        call_pairs(rows, |_| true),
+                        [
+                            ("Clean.bare", "Trap.go"),
+                            ("Local.use", "Local.local"),
+                            ("Own.use", "Own.own")
+                        ]
+                    );
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn scala_root_paths_bypass_lexical_and_imported_decoys() {
+        check(
+            &[
+                (
+                    "Root.scala",
+                    "package lib\nclass Base { def go(): Int = 1 }",
+                ),
+                (
+                    "Decoy.scala",
+                    "package app.lib\nclass Base { def go(): Int = 2 }",
+                ),
+                (
+                    "Client.scala",
+                    r#"
+                    package app
+                    class Direct extends _root_.lib.Base { def run() = this.go() }
+                    class Relative extends lib.Base { def run() = this.go() }
+                    object Explicit {
+                        import _root_.lib.{Base => Parent}
+                        class Via extends Parent { def run() = this.go() }
+                    }
+                    object Wild {
+                        import _root_.lib._
+                        class Star extends Base { def run() = this.go() }
+                    }
+                    class Missing extends _root_.absent.Base { def run() = this.go() }
+                "#,
+                ),
+            ],
+            |rows| {
+                for (name, file) in [
+                    ("Direct", "Root"),
+                    ("Relative", "Decoy"),
+                    ("Via", "Root"),
+                    ("Star", "Root"),
+                ] {
+                    for (kind, from, target) in [
+                        ("EXTENDS", name.to_owned(), "class:Base"),
+                        ("CALLS", format!("{name}.run"), "method:Base.go"),
+                    ] {
+                        let actual = rows
+                            .iter()
+                            .filter(|r| r.kind == kind && r.from_id.ends_with(&format!(":{from}")))
+                            .map(|r| r.to_id.as_str())
+                            .collect::<Vec<_>>();
+                        assert_eq!(
+                            actual,
+                            [format!("fixture:Scala:{file}.scala:{target}")],
+                            "{from}"
+                        );
+                    }
+                }
+                assert!(call_pairs(rows, |r| r.from_id.ends_with("Missing.run")).is_empty());
+            },
+        );
+    }
+
+    #[test]
+    fn scala_bare_helpers_require_a_visible_import_or_enclosing_method() {
+        check(
+            &[
+                (
+                    "Helpers.scala",
+                    "package lib\nobject More { def helper(n: Int) = n }",
+                ),
+                (
+                    "App.scala",
+                    r#"
+                    package app
+                    object Utils { def helper(n: Int) = n }
+                    object Main extends App { import Utils._; def run() = helper(1) }
+                    object Named extends App { import Utils.helper; def run() = helper(2) }
+                    object Local extends App {
+                        def run() = { import _root_.lib.More.helper; helper(3) }
+                        def outside() = helper(3)
+                    }
+                    object Aliased extends App { import lib.More.{helper => other}; def run() = other(4) }
+                    object Hidden extends App { import Utils.{helper => _, _}; def run() = helper(1) }
+                    object Later extends App { def run() = helper(1); import Utils._ }
+                    object Ambiguous extends App { import Utils._; import lib.More._; def run() = helper(1) }
+                    object Outer {
+                        def helper(n: Int) = n
+                        class Inner extends Missing { def run() = helper(5) }
+                    }
+                    object Normal { import Utils._; def run() = helper(6) }
+                    class Trap { def helper(n: Int) = n }
+                "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Aliased.run", "More.helper"),
+                        ("Inner.run", "Outer.helper"),
+                        ("Local.run", "More.helper"),
+                        ("Main.run", "Utils.helper"),
+                        ("Named.run", "Utils.helper"),
+                        ("Normal.run", "Utils.helper"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_import_clauses_keep_separate_paths_and_scopes() {
+        check(
+            &[(
+                "Imports.scala",
+                r#"
+                object Utils { def helper(n: Int) = n }
+                object More { def other(n: Int) = n }
+                object Combo extends App {
+                    import Utils.helper, More.other
+                    def run() = helper(1) + other(2)
+                }
+                object Renamed extends App {
+                    def run() = { import Utils.{helper as h}, More._; h(1) + other(2) }
+                    def outside() = other(2)
+                }
+                object Trap { def helper(n: Int) = n; def other(n: Int) = n }
+            "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Combo.run", "More.other"),
+                        ("Combo.run", "Utils.helper"),
+                        ("Renamed.run", "More.other"),
+                        ("Renamed.run", "Utils.helper"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_early_initializers_and_partial_parents_keep_known_bases() {
+        check(
+            &[
+                ("Base.scala", "trait Base { def go() = 1 }\ntrait Last extends Base { override def go() = 2 }"),
+                ("Derived.scala", r#"
+                    class Early extends { val x = 1 } with Base { def run() = this.go() }
+                    class Rich extends { val x = 1 } with Base with Last { def run() = this.go() }
+                    class Opaque extends Base with Outer#Unknown { def run() = this.go(); def bare() = go() }
+                    class Visible extends Base with Outer#Unknown with Last { def run() = this.go() }
+                "#),
+            ],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [("Early.run", "Base.go"), ("Rich.run", "Last.go"), ("Visible.run", "Last.go")]
+                );
+                let mut parents: Vec<_> = rows.iter()
+                    .filter(|r| r.kind == "IMPLEMENTS" && r.from_id.contains("Derived.scala:"))
+                    .map(|r| (r.from_id.rsplit(':').next().unwrap(), r.to_id.rsplit(':').next().unwrap()))
+                    .collect();
+                parents.sort_unstable();
+                assert_eq!(parents, [
+                    ("Early", "Base"), ("Opaque", "Base"),
+                    ("Rich", "Base"), ("Rich", "Last"),
+                    ("Visible", "Base"), ("Visible", "Last"),
+                ]);
+            },
+        );
+    }
+
+    #[test]
+    fn scala_cached_timeout_preserves_parent_and_child_links() {
+        use crate::timeout_hook::{set, Mode};
+        for (path, mode, keep_facts) in [
+            ("transient/Parent.scala", Mode::Grouped, true),
+            ("persistent/Parent.scala", Mode::Always, true),
+            ("symbols-only/Parent.scala", Mode::Always, false),
+        ] {
+            let mut inv = crate::inventory::fixture_files(&[
+                (
+                    "Root.scala".into(),
+                    "package lib\ntrait Root { def base() = 0 }".into(),
+                ),
+                (
+                    path.into(),
+                    "package mid\nimport lib.Root\ntrait Parent extends Root { def go() = 1 }"
+                        .into(),
+                ),
+                (
+                    "Child.scala".into(),
+                    r#"package app
+                       class Child extends mid.Parent {
+                         def run() = this.go()
+                         def inherited() = this.base()
+                       }"#
+                    .into(),
+                ),
+            ]);
+            inv.full = true;
+            crate::populate_with_options(&mut inv, 1, false);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let parent = inv.files.iter_mut().find(|f| f.path == path).unwrap();
+            // Exercise the provider's serialized file facts, including imports.
+            let ids: Vec<_> = parent.symbols.iter().map(|s| s.id.clone()).collect();
+            assert_eq!(ids.len(), 2);
+            let bytes = serde_json::to_vec(&parent.facts).unwrap();
+            parent.facts = if keep_facts {
+                serde_json::from_slice(&bytes).unwrap()
+            } else {
+                None
+            };
+            parent.cached = true;
+            parent.call_exclusions = Default::default();
+            set(path, mode);
+            crate::populate_with_options(&mut inv, 2, false);
+            let parent = inv.files.iter().find(|f| f.path == path).unwrap();
+            assert!(parent.cached && parent.symbols.iter().map(|s| &s.id).eq(&ids));
+            if matches!(mode, Mode::Always) {
+                assert_eq!(inv.failures.len(), 1, "{:?}", inv.failures);
+                assert_eq!(inv.failures[0].code, "E_PARSE_TIMEOUT");
+                assert_eq!(inv.failures[0].file_path, path);
+            } else {
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            }
+            let mut rows = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| rows.push(r));
+            if !keep_facts {
+                let effect = &inv.failures[0].effect_on_semantic_completeness;
+                assert!(effect.contains("inheritance") && effect.contains("other files"));
+                assert!(call_pairs(&rows, |_| true).is_empty());
+                continue;
+            }
+            assert_eq!(
+                call_pairs(&rows, |_| true),
+                [("Child.inherited", "Root.base"), ("Child.run", "Parent.go")]
+            );
+            for (kind, owner, target) in [
+                ("EXTENDS", "Parent", "Root"),
+                ("IMPLEMENTS", "Child", "Parent"),
+            ] {
+                assert!(
+                    rows.iter().any(|r| r.kind == kind
+                        && r.from_id.ends_with(&format!(":{owner}"))
+                        && r.to_id.ends_with(&format!(":trait:{target}"))),
+                    "{owner} -> {target}"
+                );
+            }
+        }
     }
 
     #[test]

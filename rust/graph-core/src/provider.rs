@@ -398,6 +398,7 @@ pub(crate) fn run() -> io::Result<()> {
                 if let Some(mut facts) = f.facts.take().filter(|_| !f.cached) {
                     facts.imports = crate::syntax::import_context::Cached::take(f);
                     if facts.imports.is_some()
+                        || facts.scala.is_some()
                         || facts.values.get().is_some()
                         || facts.scopes.get().is_some()
                     {

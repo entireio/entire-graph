@@ -721,7 +721,7 @@ impl Calls<'_> {
                 }
             }
             let shadowed = self.stores.pinia(name);
-            let targets = if shadowed && self.scoped_use(from, name).is_none() {
+            let mut targets = if shadowed && self.scoped_use(from, name).is_none() {
                 // Resolve the local spelling even for a renamed import.
                 self.bound_targets(from, name, false, None, Some(name))
             } else {
@@ -752,6 +752,9 @@ impl Calls<'_> {
                         })
                     }
                 }
+            }
+            if lang == "Scala" {
+                index.scala.filter_direct(self, from, name, &mut targets);
             }
             if let (Some(output), Some(tokens)) = (self.sites, &tokens) {
                 if let Some(scope) = self.scoped_use(from, name) {

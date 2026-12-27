@@ -1,17 +1,24 @@
 //! Facts from the same Scala tree as declarations, including cached restores.
 use super::*;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Facts {
     pub direct: Vec<ScalaCall>,
     pub this_calls: Vec<ThisCall>,
-    pub types: HashMap<usize, Declaration>,
-    pub methods: HashMap<usize, Method>,
+}
+
+// Persist file-local declarations independently of transient call sites.
+// A failed site restore must not break lookup from another file.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Declarations {
+    pub types: BTreeMap<usize, Declaration>,
+    pub methods: BTreeMap<usize, Method>,
     pub imports: Imports,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Parameter {
     pub name: String,
     pub ty: TypeName,
@@ -19,7 +26,7 @@ pub(crate) struct Parameter {
     pub repeated: bool,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Method {
     pub formals: Vec<String>,
     pub params: Vec<Parameter>,
@@ -51,14 +58,15 @@ pub(crate) struct ThisCall {
     pub form: Form,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Declaration {
     pub path: String,
     pub start: usize,
+    pub enclosing: Option<usize>,
     pub in_package: bool,
     pub singleton: bool,
-    // Unknown is different from a type with no explicit parents.
-    pub parents: Option<Vec<Parent>>,
+    // Preserve unknown positions without losing the other bases.
+    pub parents: Vec<Option<Parent>>,
     pub formals: Vec<String>,
 }
 
@@ -82,28 +90,39 @@ fn path(n: Node, src: &[u8]) -> Option<String> {
 
 // Resolve explicit and wildcard imports at their lexical scope and source
 // position once all candidate types in the workspace are known.
-pub(crate) type Imports = HashMap<String, Vec<Import>>;
+pub(crate) type Imports = BTreeMap<String, Vec<Import>>;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Import {
-    pub start: usize,
+    pub visible: Range<usize>,
     pub target: String,
     pub excluded: Vec<String>,
 }
 
-fn import(n: Node, scope: &str, src: &[u8], imports: &mut Imports) {
-    let mut prefix = String::new();
+fn import(n: Node, region: Node, scope: &str, src: &[u8], imports: &mut Imports) {
     let mut bind = |name: String, target: String, excluded: Vec<String>| {
         imports
             .entry(qualified(scope, name))
             .or_default()
             .push(Import {
-                start: n.start(),
+                visible: n.end()..region.end(),
                 target,
                 excluded,
             });
     };
-    for child in expressions(n) {
+    // Commas between import paths are direct children. A selector
+    // list has its own commas and belongs to just one path.
+    for clause in n.all_children().split(|node| node.ty() == b",") {
+        import_clause(clause, src, &mut bind);
+    }
+}
+
+fn import_clause(clause: &[Node], src: &[u8], bind: &mut impl FnMut(String, String, Vec<String>)) {
+    let mut prefix = String::new();
+    for &child in clause {
+        if matches!(child.ty(), b"import" | b"." | b"comment" | b"block_comment") {
+            continue;
+        }
         if child.ty() == b"namespace_wildcard" {
             bind("*".into(), prefix, vec![]);
             return;
@@ -147,7 +166,7 @@ fn import(n: Node, scope: &str, src: &[u8], imports: &mut Imports) {
 
 // Keep each parsed type name separate so a formal can be substituted in
 // both A and List[A] without rewriting unrelated identifiers or comments.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct TypeName(pub Vec<String>);
 
 fn type_name(n: Node, src: &[u8]) -> TypeName {
@@ -185,40 +204,53 @@ fn formals(n: Node, src: &[u8]) -> Vec<String> {
         .collect()
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Parent {
     pub name: String,
     pub args: Vec<TypeName>,
 }
 
-fn parents(n: Node, src: &[u8]) -> Option<Vec<Parent>> {
+fn parents(n: Node, src: &[u8]) -> Vec<Option<Parent>> {
     let Some(clause) = n.field(b"extend") else {
-        return Some(Vec::new());
+        return Vec::new();
     };
-    if clause.has_error() {
-        return None;
+    // A Scala 2 early initializer is the first braced block before
+    // "with". Its members and their types are not parents.
+    let mut types = expressions(clause)
+        .filter(|n| n.ty() != b"arguments")
+        .peekable();
+    if types.peek().is_some_and(|n| {
+        n.ty() == b"structural_type" && n.all_children().first().is_some_and(|c| c.ty() == b"{")
+    }) {
+        types.next();
     }
-    let mut names = Vec::new();
-    for child in clause.children() {
-        // Only immediate parent types participate. A constructor argument,
-        // annotation or type argument can itself name another trait.
-        let ty = match child.ty() {
-            b"arguments" | b"block_comment" | b"comment" => continue,
-            b"generic_type" => child.field(b"type")?,
-            _ => child,
-        };
-        let args = child
-            .field(b"type_arguments")
-            .into_iter()
-            .flat_map(expressions)
-            .map(|arg| type_name(arg, src))
-            .collect();
-        names.push(Parent {
-            name: path(ty, src)?,
-            args,
-        });
+    let mut parents: Vec<_> = types
+        .map(|child| {
+            if child.has_error() {
+                return None;
+            }
+            let ty = if child.ty() == b"generic_type" {
+                child.field(b"type")?
+            } else {
+                child
+            };
+            let args = child
+                .field(b"type_arguments")
+                .into_iter()
+                .flat_map(expressions)
+                .map(|arg| type_name(arg, src))
+                .collect();
+            Some(Parent {
+                name: path(ty, src)?,
+                args,
+            })
+        })
+        .collect();
+    if parents.is_empty() || clause.has_error() {
+        // Even a recovered parent list may have a missing final mixin.
+        parents.push(None);
     }
-    (!names.is_empty()).then_some(names)
+    parents
 }
 
 // The keyword is an unnamed token. The qualifier and comments are named
@@ -437,8 +469,9 @@ impl Bindings {
     }
 }
 
-pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
+pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Declarations>) {
     let mut facts = Facts::default();
+    let mut declarations = Box::<Declarations>::default();
     let mut packages = vec![String::new()];
     let mut bindings = Bindings::default();
     let mut todo = vec![(root, None, 0, None, root)];
@@ -451,7 +484,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
             });
         }
         let scope = owner
-            .and_then(|at| facts.types.get(&at))
+            .and_then(|at| declarations.types.get(&at))
             .map_or(&packages[package], |ty| &ty.path);
         if matches!(
             n.ty(),
@@ -464,15 +497,16 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
         }
         match n.ty() {
             b"block" | b"indented_block" | b"template_body" => region = n,
-            b"import_declaration" if caller.is_none() => import(n, scope, src, &mut facts.imports),
+            b"import_declaration" => import(n, region, scope, src, &mut declarations.imports),
             b"class_definition" | b"trait_definition" | b"object_definition" => {
                 let name = n.field(b"name").and_then(|name| path(name, src));
                 owner = name.map(|name| qualified(scope, name)).map(|path| {
-                    facts.types.insert(
+                    declarations.types.insert(
                         n.start(),
                         Declaration {
                             path,
                             start: n.start(),
+                            enclosing: owner,
                             in_package: package != 0,
                             singleton: n.ty() == b"object_definition",
                             parents: parents(n, src),
@@ -487,7 +521,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if caller.is_none() {
                     if let Some(params) = parameters(n, src) {
-                        facts.methods.insert(
+                        declarations.methods.insert(
                             n.start(),
                             Method {
                                 params,
@@ -547,5 +581,5 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
     facts
         .this_calls
         .sort_unstable_by_key(|site| site.method.start);
-    Exclusions::ScalaCalls(Box::new(facts))
+    (Exclusions::ScalaCalls(Box::new(facts)), declarations)
 }

@@ -55,8 +55,11 @@ their `CONSTRUCTS` edges. This includes explicit type arguments such as
 `this save(1).toInt` call the infix method `save`. An infix operator
 cannot construct a class of the same name. A recovered subtree can still
 supply calls while the file reports `E_PARSE_ERROR`. Restoring cached Scala
-call sites shares the bounded parse retry. A persistent timeout keeps the
-cached symbols and reports that direct relations may be missing.
+call sites shares the bounded parse retry. The cache keeps parsed parent
+types, method declarations and imports separate from call sites. After a
+persistent timeout, children in other files can still use those declarations.
+If only symbols were cached, the diagnostic also flags missing inheritance
+and dependent calls.
 
 The full profile checks Scala calls on `this` in linearization order.
 In `class Both extends Root with Left with Right`, an override in `Right`
@@ -67,9 +70,15 @@ call to an inherited `go()`. Only parsed parent types participate.
 The inheritance edges and method lookup use the same parent declarations.
 A type declared in the current template takes precedence over an import.
 An explicit import can name a qualifier, and a wildcard respects renamed
-or excluded types. A known JVM base can supply an inherited method.
+or excluded types. A path starting with `_root_.` starts at the root package,
+including in an import. A Scala 2 early initializer contributes no parent of
+its own. An unreadable parent keeps its position without erasing the other
+inheritance edges. A known JVM base can supply an inherited method.
+
 Parameters, local functions, member values and pattern bindings shadow
-bare calls only where the binding is visible.
+bare calls only where the binding is visible. A bare helper can refer to a
+visible import or enclosing method even when a parent is unknown. Missing
+parents and cycles cannot redirect a call to an unrelated method.
 
 An override can inherit default arguments from its base signature. For
 example, `Root[A].go(x: A)` and an override of `go(x: Int)` in a child
