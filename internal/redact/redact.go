@@ -210,7 +210,7 @@ type commentSyntax struct {
 	// shell) a backtick string ends at the next backtick.
 	templates bool
 	// A TypeScript binding can have a type between the pattern and '='.
-	typed bool
+	typed, tsx bool
 }
 
 func commentSyntaxFor(path string) commentSyntax {
@@ -234,7 +234,7 @@ func commentSyntaxFor(path string) commentSyntax {
 		return commentSyntax{slashes: true, inline: true}
 	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte":
 		return commentSyntax{slashes: true, inline: true, templates: true,
-			typed: ext == "ts" || ext == "tsx" || ext == "mts" || ext == "cts"}
+			typed: ext == "ts" || ext == "tsx" || ext == "mts" || ext == "cts", tsx: ext == "tsx" || ext == "jsx"}
 	case "go", "java", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
 		"groovy", "gradle", "proto", "sol", "zig", "fs", "fsx":
 		return commentSyntax{slashes: true}
@@ -277,7 +277,6 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 			// credential name.
 			if len(state.stack) == 0 || text[state.openers[state.stack[len(state.stack)-1]].pos] == '{' {
 				state.endCarry(len(state.stack))
-				state.initializer = nil
 			}
 			continue
 		}
@@ -441,7 +440,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 			// credential name: "a" if enabled else "b", c ? "a" : "b".
 			state.startCarry(len(state.stack))
 		}
-		enclosed := !nameKey && (state.enclosingNamed() || state.carry || state.initializer != nil || labelled)
+		enclosed := !nameKey && (state.enclosingNamed() || state.carry || labelled || (len(state.bound) > i && state.bound[i]))
 		if key && !nameKey {
 			// A key that is no name by its reader's API (settings.fetch)
 			// names its own fallback, but it is a value only under a
@@ -713,13 +712,12 @@ type scanState struct {
 	// carry holds while the expression after a literal bound to a
 	// credential name continues, at bracket depth carryDepth; a ',' ';' or
 	// line break at that depth, or closing its bracket, ends it.
-	carry       bool
-	carryDepth  int
-	openers     []bracketOpener
-	stack       []int
-	overflow    int
-	pending     jsInitializer
-	initializer jsPattern // destructuring bindings for this expression
+	carry      bool
+	carryDepth int
+	openers    []bracketOpener
+	stack      []int
+	overflow   int
+	bound      []bool // JS destructured values, computed once on the first candidate
 	// markers indexes, once per text, the lines that could close a heredoc
 	// (a lone identifier) by that identifier, as ascending line offsets.
 	markers map[string][]int
@@ -741,13 +739,7 @@ func (state *scanState) noteComment(start, end int) {
 		end++
 	}
 	state.commentEnd = end
-	// Leading comments belong to the gap before a pattern member.
-	if len(state.stack) > 0 {
-		m := state.openers[state.stack[len(state.stack)-1]].js
-		if m != nil && m.from > 0 && m.from >= state.commentStart {
-			m.from = end
-		}
-	}
+
 }
 
 func (state *scanState) beforeTrivia(pos int) int {
@@ -788,164 +780,6 @@ const maxBracketDepth = 256
 type bracketOpener struct {
 	pos, parent int
 	named       int8 // 0 unknown, 1 yes, -1 no
-	js          *jsMember
-	outer       jsPattern // initializer to restore when the bracket closes
-}
-
-// JS object patterns bind by key and array patterns by position. Only retain
-// members leading to a credential-named local. A nil child denotes the
-// local itself. Non-nil children describe a nested pattern.
-type jsSlot struct {
-	key   string
-	index int
-}
-
-type jsPattern map[jsSlot]jsPattern
-
-type jsMember struct {
-	from         int
-	slot         jsSlot
-	names, bound jsPattern
-}
-
-func (m *jsMember) record(child jsPattern) {
-	if m == nil || m.from == 0 || m.slot == (jsSlot{}) {
-		return
-	}
-	if m.names == nil {
-		m.names = make(jsPattern)
-	}
-	m.names[m.slot] = child
-}
-
-// A closed pattern can be followed by a type annotation in TypeScript.
-// Only the matching '=' can begin its initializer.
-type jsInitializer struct {
-	names      jsPattern
-	end, depth int
-	typed      bool
-}
-
-func (state *scanState) follows(end, pos int) bool {
-	pos = state.beforeTrivia(pos)
-	if pos < end {
-		return false
-	}
-	*state.steps += pos - end
-	return strings.TrimSpace(state.text[end:pos]) == ""
-}
-
-// Use the scanner's existing bracket and literal boundaries, so a comma in
-// a comment, string or nested call never changes a destructuring position.
-func (state *scanState) patternSlot(k int) {
-	if !state.syntax.templates || !state.syntax.inline || state.overflow > 0 {
-		return
-	}
-	p, depth, c := &state.pending, len(state.stack), state.text[k]
-	if p.names != nil && depth == p.depth {
-		switch {
-		case c == ':' && state.syntax.typed && state.follows(p.end, k):
-			p.typed = true
-		case c == '=' && (p.typed || state.follows(p.end, k)):
-			state.initializer, p.names = p.names, nil
-		default:
-			p.names = nil
-		}
-	}
-	if c == ',' || c == ';' {
-		state.initializer = nil
-	}
-	if depth == 0 {
-		return
-	}
-	o := &state.openers[state.stack[depth-1]]
-	// The same pattern applies through parentheses and on either side of
-	// a fallback or conditional. A literal container consumes the pattern
-	// member by member. Restore it for any following branch at this depth.
-	switch c {
-	case '(', '[', '{':
-		o.outer = state.initializer
-	case ')', ']', '}':
-		state.initializer, o.outer = o.outer, nil
-	case ',':
-		if state.text[o.pos] == '(' {
-			state.initializer = o.outer
-		}
-	}
-	var parent *jsMember
-	if o.parent >= 0 {
-		parent = state.openers[o.parent].js
-	}
-	m := o.js
-	switch {
-	case c == '[' || c == '{':
-		m = &jsMember{from: k + 1}
-		o.js = m
-		if c == '[' {
-			m.slot.index = 1
-		}
-		m.bound, state.initializer = state.initializer, nil
-	case m == nil:
-		return
-	case c == ':':
-		if state.text[o.pos] != '{' || m.from == 0 || m.slot.key != "" {
-			return
-		}
-		end := state.beforeTrivia(k)
-		if end <= m.from {
-			return
-		}
-		*state.steps += end - m.from
-		key := propertyPrefix(strings.TrimSpace(state.text[m.from:end]))
-		if len(key) >= 2 && (key[0] == '"' || key[0] == '\'') && key[0] == key[len(key)-1] {
-			key = key[1 : len(key)-1]
-		}
-		m.slot.key, m.from = key, k+1
-		if SecretName(key) {
-			m.record(nil)
-		}
-	default:
-		if m.from > 0 {
-			end := state.beforeTrivia(k)
-			if end > m.from {
-				*state.steps += end - m.from
-				name := strings.TrimSpace(state.text[m.from:end])
-				if name == trailingIdentifier(name) && SecretName(name) {
-					if m.slot == (jsSlot{}) {
-						m.slot.key = name // shorthand object binding
-					}
-					m.record(nil)
-				}
-			}
-		}
-		switch c {
-		case '=', ';':
-			m.from = 0
-			return
-		case ']', '}':
-			if m.names != nil {
-				parent.record(m.names)
-			}
-			if p.names == nil || !p.typed {
-				*p = jsInitializer{names: m.names, end: k + 1, depth: depth - 1}
-			}
-			o.js = nil
-			return
-		case ',':
-			m.from = k + 1
-			m.slot.key = ""
-			if m.slot.index > 0 {
-				m.slot.index++
-			}
-		}
-	}
-	if child, found := m.bound[m.slot]; found {
-		if child == nil {
-			state.startCarry(depth)
-		} else {
-			state.initializer = child
-		}
-	}
 }
 
 // track records the brackets in text[from:to], which Source passed outside
@@ -965,12 +799,10 @@ func (state *scanState) track(from, to int) {
 			}
 			state.openers = append(state.openers, bracketOpener{pos: k, parent: parent})
 			state.stack = append(state.stack, len(state.openers)-1)
-			state.patternSlot(k)
 		case ')', ']', '}':
 			if state.overflow > 0 {
 				state.overflow--
 			} else if len(state.stack) > 0 {
-				state.patternSlot(k)
 				state.stack = state.stack[:len(state.stack)-1]
 			}
 			if len(state.stack) < state.carryDepth {
@@ -978,7 +810,6 @@ func (state *scanState) track(from, to int) {
 			}
 		case ',', ';':
 			state.endCarry(len(state.stack))
-			state.patternSlot(k)
 		case '|', '?':
 			// A fallback after a credential read, composite or not:
 			// process.env.DB_PASSWORD || ["…"], env["API_TOKEN"] ?? {…}.
@@ -998,10 +829,12 @@ func (state *scanState) track(from, to int) {
 			// password = …, token: … : the rest of this expression is the
 			// value of a credential name (a ternary, a fallback, a
 			// conditional). Comparison and compound operators are no binding.
+			if state.bound == nil && state.syntax.templates && state.syntax.inline {
+				state.destructuredValues(k)
+			}
 			if state.bindsCredential(k) {
 				state.startCarry(len(state.stack))
 			}
-			state.patternSlot(k)
 		}
 	}
 }

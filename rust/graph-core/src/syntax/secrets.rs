@@ -441,6 +441,40 @@ fn credential_binding(pattern: Node, src: &[u8]) -> bool {
     false
 }
 
+// Named children omit array holes. Count only commas between children,
+// including trailing holes in a spread literal. Never count comment text.
+fn array_slots(array: Node, src: &[u8]) -> Vec<Option<Node>> {
+    let mut slots = Vec::new();
+    let (mut at, mut index) = (array.start(), 0);
+    let commas = |text: &[u8]| text.iter().filter(|&&b| b == b',').count();
+    for item in array.children() {
+        index += commas(&src[at..item.start()]);
+        at = item.end();
+        if item.ty() != b"comment" {
+            slots.resize(index + 1, None);
+            slots[index] = Some(item);
+        }
+    }
+    let len = index + commas(&src[at..array.end()]);
+    slots.resize(slots.len().max(len), None);
+    slots
+}
+
+// A shorthand or defaulted property claims its key even when the local
+// is ordinary. Only the remaining properties belong to an object rest.
+fn pattern_member(n: Node, src: &[u8]) -> Option<(String, Node)> {
+    let (key, local) = match n.ty() {
+        b"pair" | b"pair_pattern" => (n.field(b"key")?, n.field(b"value")?),
+        b"object_assignment_pattern" => (n.field(b"left")?, n),
+        b"shorthand_property_identifier_pattern" => (n, n),
+        _ => return None,
+    };
+    let key = key.child(b"string").unwrap_or(key);
+    let name =
+        string_run(key, src).unwrap_or_else(|| String::from_utf8_lossy(key.text(src)).into_owned());
+    Some((name, local))
+}
+
 // In a destructured default a local name can also make its initializer
 // sensitive: {source: password} = {source: …}, or [token, mode] = […, …].
 // Match parsed members by key or position, never by order in an object.
@@ -506,49 +540,75 @@ fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<(usize, usi
                 }
             }
             (b"object_pattern", b"object") => {
-                let member = |n: Node| {
-                    let key = n.field(b"key")?;
-                    let key = key.child(b"string").unwrap_or(key);
-                    let key = string_run(key, src)
-                        .unwrap_or_else(|| String::from_utf8_lossy(key.text(src)).into_owned());
-                    Some((key, n.field(b"value")?))
-                };
-                let members: HashMap<_, _> =
-                    init.children().into_iter().filter_map(member).collect();
-                for (key, local) in binding.children().into_iter().filter_map(member) {
-                    if let Some(&item) = members.get(&key) {
-                        pending.push((local, item, depth + 1));
+                let locals = binding.children();
+                let members: HashMap<_, _> = locals
+                    .iter()
+                    .filter_map(|&n| pattern_member(n, src))
+                    .collect();
+                let rest = locals
+                    .iter()
+                    .any(|&n| n.ty() == b"rest_pattern" && credential_binding(n, src));
+                for item in init.children() {
+                    if item.ty() == b"spread_element" {
+                        if let Some(inner) =
+                            item.children().into_iter().find(|n| n.ty() != b"comment")
+                        {
+                            pending.push((binding, inner, depth + 1));
+                        }
+                    } else if let Some((key, value)) = pattern_member(item, src) {
+                        if let Some(&local) = members.get(&key) {
+                            pending.push((local, value, depth + 1));
+                        } else if rest {
+                            sensitive.insert((value.start(), value.end()));
+                        }
                     }
                 }
             }
             (b"array_pattern", b"array") => {
-                // Commas in the gaps between parsed children count holes,
-                // while commas in strings, comments or calls do not.
-                let slots = |array: Node| {
-                    let mut at = array.start();
-                    let mut index = 0;
-                    let mut slots = HashMap::new();
-                    for item in array.children() {
-                        if matches!(item.ty(), b"spread_element" | b"rest_pattern") {
-                            break;
+                let locals = array_slots(binding, src);
+                let rest = locals
+                    .last()
+                    .copied()
+                    .flatten()
+                    .filter(|n| n.ty() == b"rest_pattern");
+                let last_secret = locals
+                    .iter()
+                    .rposition(|slot| slot.is_some_and(|n| credential_binding(n, src)));
+                let secret_rest = rest.is_some_and(|n| credential_binding(n, src));
+                let mut items = array_slots(init, src);
+                items.reverse();
+                let (mut index, mut uncertain) = (0, false);
+                while let Some(slot) = items.pop() {
+                    let Some(item) = slot else {
+                        index += 1;
+                        continue;
+                    };
+                    // Inline spreads have known positions. An unknown spread
+                    // can be empty, so index is a lower bound thereafter.
+                    let spread = item.ty() == b"spread_element";
+                    if spread {
+                        if let Some(inner) = item.child(b"array") {
+                            items.extend(array_slots(inner, src).into_iter().rev());
+                            continue;
                         }
-                        index += src[at..item.start()].iter().filter(|&&b| b == b',').count();
-                        at = item.end();
-                        if item.ty() != b"comment" {
-                            slots.insert(index, item);
-                        }
+                        uncertain = true;
                     }
-                    slots
-                };
-                let items = slots(init);
-                for (index, local) in slots(binding) {
-                    if let Some(&item) = items.get(&index) {
+                    if uncertain {
+                        if secret_rest || last_secret.is_some_and(|last| index <= last) {
+                            sensitive.insert((item.start(), item.end()));
+                        }
+                    } else if let Some(local) = locals.get(index).copied().flatten().or(rest) {
                         pending.push((local, item, depth + 1));
+                    }
+                    if !spread {
+                        index += 1;
                     }
                 }
             }
             (_, b"identifier" | b"null" | b"undefined" | b"number") => {}
-            (b"object_pattern" | b"array_pattern", _) if credential_binding(binding, src) => {
+            (b"object_pattern" | b"array_pattern" | b"rest_pattern", _)
+                if credential_binding(binding, src) =>
+            {
                 sensitive.insert((init.start(), init.end()));
             }
             _ => {}
@@ -1765,7 +1825,15 @@ mod tests {
             assert!(secret_name(&format!("db_{term}_prod")), "{term}");
         }
         #[derive(serde::Deserialize)]
+        struct Pattern {
+            case: String,
+            args: String,
+            #[serde(default)]
+            typescript: bool,
+        }
+        #[derive(serde::Deserialize)]
         struct Cases {
+            patterns: Vec<Pattern>,
             masked: Vec<String>,
             raw: Vec<String>,
             readable: Vec<String>,
@@ -1775,6 +1843,28 @@ mod tests {
         ))
         .unwrap();
         assert!(!cases.masked.is_empty() && !cases.raw.is_empty() && !cases.readable.is_empty());
+        assert!(!cases.patterns.is_empty());
+        for c in cases.patterns {
+            for (path, language) in [("case.js", "JavaScript"), ("case.ts", "TypeScript")] {
+                if c.typescript && language == "JavaScript" {
+                    continue;
+                }
+                let args = c
+                    .args
+                    .replace("VALUE", &format!("'{}'", pw()))
+                    .replace("CONTROL", "'west'");
+                let src = format!("function open({args}) {{}}");
+                let sigs = signatures(path, language, &src);
+                let sig = &sigs.iter().find(|(name, _)| name == "open").unwrap().1;
+                assert!(
+                    !sig.contains(&pw())
+                        && sig.contains("west")
+                        && sig.matches(REDACTED).count() == c.args.matches("VALUE").count(),
+                    "{path} {}",
+                    c.case
+                );
+            }
+        }
         // Legacy ASCII folding also applies before Unicode composition.
         for name in &cases.raw {
             assert!(secret_name(name), "{name}");

@@ -402,8 +402,11 @@ masked and the second stays readable unless its value has a credential shape.
 For a default object or array, the member key or position identifies which
 value is bound. A `password` field does not hide a sibling `region`.
 Parentheses, type assertions and fallback branches preserve these
-bindings. When the initializer is opaque, such as a call returning a
-tuple, a credential binding protects the string arguments.
+bindings. A condition selecting a default stays readable. A credential
+rest binding protects the remaining values after named keys or positions
+are taken. If a spread has unknown length, any value that could reach a
+credential position is masked. If a call returns the destructured value,
+a credential binding protects its string arguments.
 
 Names such as `token_type`, `password_length`, `secret_rotation_days`,
 `secret_santa_list`, `token_endpoint`, `password_reset_url`, `secret_name`,
@@ -419,8 +422,11 @@ count as credentials. Both engines also
 check the [same name cases](../internal/redact/testdata/credential-name-cases.json)
 and [binding cases](../internal/redact/testdata/secret-cases.json).
 
-The Rust engine uses parsed defaults for signatures. In explicit Go rollback
-mode, the host applies the quoted-source scanner to displayed signatures.
+The Rust engine uses parsed defaults for signatures. When the quoted-source
+scanner encounters a possible JavaScript or TypeScript destructuring
+assignment, it uses the existing grammar to identify the bound values.
+In explicit Go rollback mode the host uses that scanner for displayed
+signatures.
 For a multiline header with a line comment the scanner needs the original
 line breaks to see the binding. It uses the parsed header range before
 whitespace folding, then applies the masked display after matching. The

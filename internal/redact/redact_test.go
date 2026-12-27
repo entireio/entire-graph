@@ -245,12 +245,40 @@ func TestMultilingualNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cases struct{ Masked, Raw, Readable []string }
+	var cases struct {
+		Masked, Raw, Readable []string
+		Patterns              []struct {
+			Case, Args string
+			TypeScript bool
+		}
+	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
 	if len(cases.Masked) == 0 || len(cases.Raw) == 0 || len(cases.Readable) == 0 {
 		t.Fatal("empty name case table")
+	}
+	// The signature engine runs these same pairs. The ordinary value can
+	// be a condition, a sibling, or a key consumed before a rest binding.
+	if len(cases.Patterns) == 0 {
+		t.Fatal("missing destructuring controls")
+	}
+	for _, c := range cases.Patterns {
+		for _, path := range []string{"case.js", "case.ts"} {
+			if c.TypeScript && path == "case.js" {
+				continue
+			}
+			args := strings.NewReplacer("VALUE", "'"+password+"'", "CONTROL", "'west'").Replace(c.Args)
+			src := "function open(" + args + ") {}"
+			want := strings.ReplaceAll(src, password, Marker)
+			got, changed := SourceIn(path, src)
+			if !changed || got != want {
+				t.Errorf("wrong mask for %s %s", path, c.Case)
+			}
+			if again, edited := SourceIn(path, got); edited || again != got {
+				t.Errorf("unstable mask for %s %s", path, c.Case)
+			}
+		}
 	}
 	for _, name := range cases.Masked {
 		for _, form := range []norm.Form{norm.NFC, norm.NFD, norm.NFKC, norm.NFKD} {
