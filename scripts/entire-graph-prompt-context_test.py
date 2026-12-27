@@ -507,6 +507,25 @@ class T(unittest.TestCase):
                 self.assertEqual(len(answer.splitlines()), 1)
                 self.assertIn(pc.IMPACT_HINT, answer)
 
+    def test_edit_repeated_replacement_requires_verified_location(self):
+        path = Path(self.d, "target.go")
+
+        def source(a, b):
+            return f"func A() int {{ return {a} }}\nfunc B() int {{ return {b} }}\n"
+
+        path.write_text(source(2, 2))
+        symbols = [dict(id="A", start_line=1), dict(id="B", start_line=2)]
+        event = dict(tool_name="Edit", tool_input=dict(old_string="return 1", new_string="return 2"))
+        for before, want in ((source(1, 2), symbols[:1]), (source(2, 1), symbols[1:]),
+                             (None, []), (source(2, 1) + "stale", []), (source(2, 2), [])):
+            with self.subTest(before=before):
+                event["tool_response"] = {} if before is None else dict(originalFile=before)
+                self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), want)
+        # An ambiguous original must not fall back to a unique final match.
+        path.write_text(source(1, 2))
+        event["tool_response"] = dict(originalFile=source(1, 1))
+        self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), [])
+
     def test_deletion_matches_only_the_enclosing_definition(self):
         path = Path(self.d, "target.go")
         body = "func A() {\n\ty()\n}\n"
@@ -576,6 +595,20 @@ class T(unittest.TestCase):
         edits = [dict(old_string=call, new_string="") for call in ("\ty()\n", "\tx()\n")]
         event = dict(tool_name="MultiEdit", tool_input=dict(edits=edits), tool_response=dict(originalFile=before))
         self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), symbols)
+
+    def test_multiedit_tracks_repeated_replacements_across_line_shifts(self):
+        path = Path(self.d, "target.go")
+        before = ("// header\nfunc A() error { return errA }\n"
+                  "func B() error { return nil }\nfunc C() error { return errC }\n")
+        path.write_text("func A() error { return nil }\n"
+                        "func B() error { return nil }\nfunc C() error { return nil }\n")
+        symbols = [dict(id=name, start_line=i) for i, name in enumerate("ABC", 1)]
+        edits = [dict(old_string="return errC", new_string="return nil"),
+                 dict(old_string="return errA", new_string="return nil"),
+                 dict(old_string="// header\n", new_string="")]
+        event = dict(tool_name="MultiEdit", tool_input=dict(edits=edits),
+                     tool_response=dict(originalFile=before.replace("\n", "\r\n")))
+        self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), [symbols[0], symbols[2]])
 
     def test_multiedit_excludes_unchanged_context_and_unrequested_ids(self):
         path = Path(self.d, "target.go")

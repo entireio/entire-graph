@@ -159,10 +159,11 @@ can take longer, in which case this session gets no prompt context.
 changes. For Edit and MultiEdit, the hook matches separate changed ranges
 and excludes unchanged lines between them. When the tool supplies the
 original file, the hook replays unique edits in order, discards overwritten
-replacements and checks the result against the current file. Without the
-original file, it checks unique replacements back to front. A deleted line
-must fall inside a definition, and an empty replacement requires the
-original file. A Write covers the file.
+replacements and checks the result against the current file. A verified
+edit keeps its location even if the replacement text occurs elsewhere.
+Without the original file, the hook checks for unique replacements from
+last to first. A deleted line must fall inside a definition, and an empty
+replacement requires the original file. A Write covers the file.
 
 The hook matches edits to definition spans from `entire graph file` and asks
 `entire graph impact` about up to eight definitions in one batch. The batch
@@ -171,7 +172,7 @@ labels truncated results and incomplete semantic analysis.
 
 The two lookups share a two-second deadline. To locate replacements, the
 hook considers up to 512 definitions and reads up to 1,048,576 characters.
-Ambiguous replacements contribute no matches. Without a confirmed match
+Ambiguous locations contribute no matches. Without a confirmed match
 the hook adds one line naming `entire graph impact`. Paths outside the
 project are ignored.
 

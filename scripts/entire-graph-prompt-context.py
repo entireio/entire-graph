@@ -408,14 +408,14 @@ def edited_symbols(event, path, symbols, deadline):
         replacement = text_field(edit, "new_string").replace("\r\n", "\n")
         if not replacement:
             continue
-        start = unique_offset(text, replacement)
         if offsets is not None:
-            if start != offsets[index]:
-                continue
+            # Replay verified this location even if the same text occurs elsewhere.
+            start = offsets[index]
         else:
             # Without the original file, undo later edits before checking
             # uniqueness. The only remaining copy of an overwritten value
             # in the final file might belong to an untouched definition.
+            start = unique_offset(text, replacement)
             pos = start if intermediate is text else unique_offset(intermediate, replacement)
             if pos is None:
                 continue
