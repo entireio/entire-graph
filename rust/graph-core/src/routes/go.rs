@@ -45,6 +45,9 @@ struct Binding<'a> {
     /// Whether any value this variable held may strip a prefix; never
     /// cleared, it feeds the observers keyed on the variable.
     strip_ever: bool,
+    /// Shared snapshot of the declarations along this state's source chain,
+    /// taken at the first route registered on it; a write starts a new state.
+    chain_snap: Option<std::rc::Rc<[usize]>>,
     local: bool,
     const_val: Option<String>,
     type_name: &'a str,
@@ -239,8 +242,9 @@ struct Candidate<'a> {
     is_pkg_http: bool,
     /// The router's state when the route was registered.
     binding: Binding<'a>,
-    /// Declarations along the router's source chain at registration.
-    chain_decls: Vec<usize>,
+    /// Declarations along the router's source chain at registration, shared
+    /// with every other route registered on the same state.
+    chain_decls: std::rc::Rc<[usize]>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1664,6 +1668,7 @@ impl<'a> Resolver<'a> {
 
     fn new_binding(&mut self, mut b: Binding<'a>) -> BindingId {
         b.strip_ever = b.strip_mw;
+        b.chain_snap = None;
         let id = self.bindings.len();
         self.bindings.push(b);
         id
@@ -2491,6 +2496,7 @@ impl<'a> Resolver<'a> {
             b.type_name = cur.type_name;
         }
         b.strip_ever = cur.strip_ever || b.strip_mw;
+        b.chain_snap = None;
         if b.source_binding == Some(bid) {
             b.source_binding = cur.source_binding;
         }
@@ -2927,6 +2933,10 @@ impl<'a> Resolver<'a> {
             .then(|| fun.field(b"operand"))
             .flatten()
             .map(unparen);
+        // The executable part of the callee: a selector's receiver, or the
+        // whole callee when it is not a plain name (a call, an index, a type
+        // assertion or a function literal; parentheses are already removed).
+        let callee = recv_node.or((fun.ty() != b"identifier").then_some(fun));
 
         // Serve calls (`http.ListenAndServe`, `httptest.NewServer`, `r.Run`, ...).
         if let Some(rn) = recv_node {
@@ -3117,12 +3127,12 @@ impl<'a> Resolver<'a> {
                         let idx = self.pending_callbacks.len() - 1;
                         stack.push(WalkTask::EnterCallback(closure, idx));
                         let others = args.iter().copied().filter(|a| a.ty() != b"func_literal");
-                        push_call_operands(stack, recv_node, others.collect());
+                        push_call_operands(stack, callee, others.collect());
                         return true;
                     }
                 }
             }
-            push_call_operands(stack, recv_node, args);
+            push_call_operands(stack, callee, args);
             return true;
         }
 
@@ -3254,19 +3264,24 @@ impl<'a> Resolver<'a> {
                             ""
                         };
                         let line = unsafe { ts_node_start_point(node).row } as usize + 1;
-                        let chain_decls = self.chain_decls(binding_id);
-                        self.candidates.push(Candidate {
-                            order,
-                            offset: node.start(),
-                            line,
-                            path,
-                            handler: h,
-                            verb,
-                            is_chained,
-                            is_pkg_http,
-                            binding,
-                            chain_decls,
-                        });
+                        let Some(chain) = self.chain_snapshot(binding_id) else {
+                            return false;
+                        };
+                        // Past the chain limit the router is unknown: no route.
+                        if let Some(chain_decls) = chain {
+                            self.candidates.push(Candidate {
+                                order,
+                                offset: node.start(),
+                                line,
+                                path,
+                                handler: h,
+                                verb,
+                                is_chained,
+                                is_pkg_http,
+                                binding,
+                                chain_decls,
+                            });
+                        }
                     }
                 }
             }
@@ -3295,7 +3310,6 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        let callee = recv_node.or((fun.ty() == b"func_literal").then_some(fun));
         push_call_operands(stack, callee, args);
         true
     }
@@ -3409,22 +3423,39 @@ impl<'a> Resolver<'a> {
         true
     }
 
-    /// The declarations along `bid`'s source chain as it stands now; a route
-    /// candidate takes this snapshot when it is registered.
-    fn chain_decls(&self, mut bid: Option<BindingId>) -> Vec<usize> {
+    /// The declarations along `bid`'s source chain, shared by every route
+    /// registered on the same state of the variable. `None` when the budget
+    /// runs out; `Some(None)` when the chain is longer than `MAX_GROUP_CHAIN`,
+    /// where the router is unknown and no route is emitted.
+    fn chain_snapshot(&mut self, bid: Option<BindingId>) -> Option<Option<std::rc::Rc<[usize]>>> {
+        let Some(start) = bid else {
+            return Some(Some(std::rc::Rc::from(Vec::new())));
+        };
+        if let Some(snap) = &self.bindings[start].chain_snap {
+            return Some(Some(snap.clone()));
+        }
         let mut seen = HashSet::new();
         let mut out = Vec::new();
-        while let Some(id) = bid {
+        let mut next = Some(start);
+        while let Some(id) = next {
+            if !charge(&mut self.budget, 1) {
+                return None;
+            }
             if !seen.insert(id) {
                 break;
+            }
+            if seen.len() > MAX_GROUP_CHAIN {
+                return Some(None);
             }
             let ds = self.bindings[id].decl_start;
             if ds != 0 {
                 out.push(ds);
             }
-            bid = self.bindings[id].source_binding;
+            next = self.bindings[id].source_binding;
         }
-        out
+        let snap: std::rc::Rc<[usize]> = std::rc::Rc::from(out);
+        self.bindings[start].chain_snap = Some(snap.clone());
+        Some(Some(snap))
     }
 
     /// What emission reads, and why each read is safe:
@@ -3803,6 +3834,45 @@ func multi() {
 }
 "#;
         assert_eq!(route_ids(src), vec!["external:route:/api/x"]);
+    }
+
+    fn alias_chain_source(aliases: usize, routes: &[(usize, &str)]) -> String {
+        let mut src = String::from(
+            "package p\nimport \"github.com/go-chi/chi/v5\"\nfunc h() {}\nfunc main() {\n\ta0 := chi.NewRouter()\n",
+        );
+        for i in 1..=aliases {
+            src.push_str(&format!("\ta{i} := a{}\n", i - 1));
+        }
+        for (alias, path) in routes {
+            src.push_str(&format!("\ta{alias}.Get(\"{path}\", h)\n"));
+        }
+        src.push_str("}\n");
+        src
+    }
+
+    #[test]
+    fn alias_chain_past_the_limit_gives_no_route() {
+        let (_, rows) = resolve_source(alias_chain_source(130, &[(120, "/in"), (130, "/out")]));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/in"]);
+    }
+
+    #[test]
+    fn long_alias_chain_with_many_routes_stays_bounded() {
+        // 2,000 aliases and 2,000 routes on each of a shallow and a deep
+        // alias: the shallow ones share one chain snapshot, the deep ones are
+        // past the limit. Limit: 10 seconds in a release build.
+        let paths: Vec<String> = (0..2000).map(|i| format!("/n{i}")).collect();
+        let deep: Vec<String> = (0..2000).map(|i| format!("/f{i}")).collect();
+        let mut routes: Vec<(usize, &str)> = paths.iter().map(|p| (100, p.as_str())).collect();
+        routes.extend(deep.iter().map(|p| (2000, p.as_str())));
+        let start = std::time::Instant::now();
+        let (_, rows) = resolve_source(alias_chain_source(2000, &routes));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(rows
+            .iter()
+            .all(|r| !r.to_id.starts_with("external:route:/f")));
+        assert_eq!(rows.len(), 2000);
     }
 
     #[test]

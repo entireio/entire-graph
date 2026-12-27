@@ -1890,6 +1890,60 @@ func main() {
 }
 `,
 		},
+		{
+			name: "call whose callee is a call reaches a later StripPrefix wrap",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *http.ServeMux) func() { m.HandleFunc("/x", xH); return func() {} }
+func main() {
+	mux := http.NewServeMux()
+	register(mux)()
+	http.ListenAndServe(":1", http.StripPrefix("/api", mux))
+}
+`,
+		},
+		{
+			name: "call whose callee is an index holding a registering call",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *http.ServeMux) int { m.HandleFunc("/x", xH); return 0 }
+func main() {
+	mux := http.NewServeMux()
+	fs := []func(){func() {}}
+	fs[register(mux)]()
+	http.ListenAndServe(":1", http.StripPrefix("/api", mux))
+}
+`,
+		},
+		{
+			name: "parenthesised callee reaches a later StripPrefix wrap",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *http.ServeMux) func() { m.HandleFunc("/x", xH); return func() {} }
+func main() {
+	mux := http.NewServeMux()
+	(register(mux))()
+	http.ListenAndServe(":1", http.StripPrefix("/api", mux))
+}
+`,
+		},
+		{
+			name: "control call whose callee is a call on a served mux",
+			content: `package p
+import "net/http"
+func xH(w http.ResponseWriter, r *http.Request) {}
+func register(m *http.ServeMux) func() { m.HandleFunc("/x", xH); return func() {} }
+func main() {
+	mux := http.NewServeMux()
+	register(mux)()
+	http.ListenAndServe(":1", mux)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
 	}, nil)
 }
 
