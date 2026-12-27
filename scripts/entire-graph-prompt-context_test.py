@@ -799,6 +799,44 @@ class T(unittest.TestCase):
         self.assertTrue(match('rg "${pattern:-needle}" src'))
         self.assertTrue(match('echo "${message}"; rg needle src'))
 
+    def test_guard_ignores_operators_inside_parameter_words(self):
+        def match(command):
+            return pc.source_search(dict(tool_name="Bash", tool_input=dict(command=command)))
+
+        for word in ('${missing:-a; rg needle src; b}',
+                     '${missing:-a; rg "needle" src; b}',
+                     '${missing:-"a"; rg needle src; "b"}',
+                     '${missing-a && grep needle src/file.go && b}',
+                     '${set:+a | rg needle src | b}',
+                     '${missing:=a\nrg needle src\nb}',
+                     '${value/a/b; git grep needle src; c}',
+                     '${value%%a; rg needle src; b}',
+                     '${outer:-${inner:-a; rg needle src; b}}',
+                     '${missing:-"}"; rg needle src; b}',
+                     r'${missing:-a\}; rg needle src; b}',
+                     'pre${a:-x}${b:-y; rg needle src; z}post',
+                     '"${missing:-"a; rg needle src; b"}"'):
+            with self.subTest(word=word):
+                self.assertFalse(match("echo " + word))
+                self.assertTrue(match("echo " + word + "; rg needle src"))
+
+    def test_guard_preserves_search_arguments_around_expansions(self):
+        def match(command):
+            return pc.source_search(dict(tool_name="Bash", tool_input=dict(command=command)))
+
+        for pattern in ('${pattern:-needle}', '"${pattern:-"two words"}"',
+                        'prefix${pattern:-a; rg other src; b}suffix'):
+            with self.subTest(pattern=pattern):
+                self.assertTrue(match("rg --regexp=" + pattern + " src"))
+                self.assertFalse(match("rg --regexp=" + pattern + " README.md"))
+        self.assertTrue(match("echo ${missing:-a}; rg needle src"))
+        self.assertTrue(match("rg needle src && echo ${value:-a; b}"))
+        self.assertTrue(match("echo '${literal'; rg needle src"))
+        self.assertTrue(match(r"echo \${literal; rg needle src"))
+        self.assertFalse(match("echo ${missing:-a; rg needle src; b"))
+        self.assertFalse(match("echo ${outer:-${inner:-a}; rg needle src; b"))
+        self.assertFalse(match("echo ${missing:-$(echo 'a; rg needle src; b')}"))
+
     def test_native_grep_uses_selectors_and_never_parses_the_pattern(self):
         env = dict(self.env, ENTIRE_GRAPH_GREP_GUARD="1")
         for selector in ({"type": "md"}, {"path": "notes.txt"}, {"glob": "*.md"}, {"path": []}):

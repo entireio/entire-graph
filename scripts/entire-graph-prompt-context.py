@@ -579,15 +579,50 @@ def source_or_directory(path):
     return source_target(path) or not os.path.splitext(path)[1]
 
 
-# Recognize operators before unquoting. A word can join unquoted and quoted
-# parts (--regexp='a b'), and a quoted '&&' is data, never a command boundary.
-# Within double quotes, accept simple braced parameters as a unit. Decline
-# nested quoting and substitutions before an inner quote can expose operators.
+# Only recognize operators between complete words. A quoted or escaped
+# separator and the contents of a parameter expansion are argument data.
 SHELL_TOKEN = re.compile(
     r"""(?P<skip>[ \t\r]+|#[^\n]*|[0-9]+>&[0-9]+(?=\s|[|;&]|$))"""
-    r"""|(?P<redirect>[0-9]*>>?|&>)|(?P<operator>\|[|&]|&&|[|&;\n])"""
-    r"""|(?P<word>(?:[^\s'"\\|&;()<>`]|'[^']*'|\\."""
-    r"""|"(?:[^"\\`$]|\$(?![({])|\$\{[^{}"\\`$]*\}|\\.)*")+)""")
+    r"""|(?P<redirect>[0-9]*>>?|&>)|(?P<operator>\|[|&]|&&|[|&;\n])""")
+
+
+def shell_word(command, start):
+    """Read one word, keeping literal parts around opaque braced parameters."""
+    parts, outer_quotes = [], []
+    quote = ""
+    offset = literal = start
+    while offset < len(command):
+        char = command[offset]
+        if char == quote:
+            quote = ""
+        elif quote == "'":
+            pass
+        elif char == "\\" or command.startswith("$$", offset):
+            offset += 1
+        elif not quote and char in "'\"":
+            quote = char
+        elif char == "`" or command.startswith("$(", offset):
+            return None, offset  # Command and arithmetic substitutions are unsupported.
+        elif command.startswith("${", offset):
+            # Each expansion has its own quoting. Keep one inert word fragment
+            # so an expansion can neither supply a command nor expose a path.
+            if not outer_quotes:
+                parts.extend((command[literal:offset], "$"))
+            outer_quotes.append(quote)
+            quote = ""
+            offset += 1
+        elif not quote and outer_quotes and char == "}":
+            quote = outer_quotes.pop()
+            if not outer_quotes:
+                literal = offset + 1
+        elif not quote and not outer_quotes and (char.isspace() or char in "|&;()<>"):
+            break
+        offset += 1
+    if quote or outer_quotes or offset == start or offset > len(command):
+        return None, offset
+    parts.append(command[literal:offset])
+    word, = shlex.split("".join(parts))
+    return word, offset
 
 
 def shell_commands(command):
@@ -595,18 +630,19 @@ def shell_commands(command):
     offset, redirect = 0, False
     while offset < len(command):
         token = SHELL_TOKEN.match(command, offset)
-        if not token:  # Unsupported shell construct or incomplete quoting.
-            return []
-        offset = token.end()
-        if token["skip"]:
-            continue
-        if token["word"]:
+        if not token:
+            word, offset = shell_word(command, offset)
+            if word is None:
+                return []
             if redirect:  # An output file is not a search target.
                 redirect = False
             else:
-                word, = shlex.split(token["word"])
                 words.append(word)
-        elif redirect:
+            continue
+        offset = token.end()
+        if token["skip"]:
+            continue
+        if redirect:
             return []
         elif token["redirect"]:
             redirect = True

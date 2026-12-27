@@ -183,9 +183,10 @@ project are ignored.
 source searches with Grep or simple Bash invocations of `rg`, `grep`, `egrep`,
 `fgrep` and `git grep`. It checks parsed commands, file selectors and source
 directories. A source type or glob can narrow a directory search. An explicit
-Markdown file stays outside that scope. The guard accepts simple parameters
-such as `"${pattern:-needle}"`. Quoted command text in arguments, nested
-quotes in parameter expansions, unsupported command substitutions,
+Markdown file stays outside that scope. The guard treats a braced parameter
+expansion as part of its argument, even when it contains quotes, nested
+expansions or shell operators. An actual search following the closing brace
+still qualifies. Quoted command text, unsupported command substitutions,
 here-documents and filters on piped output produce no hint. The guard runs
 neither the search nor the graph.
 
