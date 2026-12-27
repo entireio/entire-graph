@@ -139,6 +139,7 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
+	"method expression call forwards its router argument":                                   "kept as on main: a method expression reaches its type's method; the Go engine drops the route (main emits it unplaced, the branch places a ServeMux parameter as for any call)",
 	"literal using an outer local beside a nested parameter of the same name":               "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"literal using an outer local before a later local of the same name":                    "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"literal using a stripping package variable stored into a field":                        "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -4409,6 +4410,71 @@ func main() {
 	http.ListenAndServe(":2", http.StripPrefix("/api", other))
 }
 `,
+		},
+		{
+			name: "package variable initialised with a stripping helper used as middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func reg(r *chi.Mux) {
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+var mw = stripAPI
+`,
+		},
+		{
+			name: "package variable initialised with a harmless function used as middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func reg(r *chi.Mux) {
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+func pass(n http.Handler) http.Handler { return n }
+var mw = pass
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "package variable initialised with an imported middleware used as middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func reg(r *chi.Mux) {
+	r.Use(mw)
+	r.Get("/x", xH)
+}
+var mw = middleware.Logger
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "method expression call forwards its router argument",
+			content: `package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {}
+type S struct{}
+func (S) reg(m *http.ServeMux) { m.HandleFunc("/x", h) }
+func main() {
+	mux := http.NewServeMux()
+	S.reg(S{}, mux)
+	http.ListenAndServe(":1", mux)
+}
+`,
+			want: []string{"/x -> h"},
 		},
 	}, nil)
 }

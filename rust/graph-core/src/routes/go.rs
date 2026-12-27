@@ -11,6 +11,36 @@ type FnKey<'a> = (&'a str, &'a str); // (receiver type name or "", function/meth
 const MAX_PREFIX_BYTES: usize = 2048;
 const MAX_MOUNT_DEPTH: usize = 16;
 const MAX_GROUP_CHAIN: usize = 128;
+/// Names bound by open scopes of a scoped walk, with a per-name count of
+/// the open scopes binding it, so a membership test is constant time.
+#[derive(Default)]
+struct ScopedNames<'a> {
+    scopes: Vec<Vec<&'a str>>,
+    count: HashMap<&'a str, usize>,
+}
+
+impl<'a> ScopedNames<'a> {
+    fn push(&mut self) {
+        self.scopes.push(Vec::new());
+    }
+    fn pop(&mut self) {
+        for name in self.scopes.pop().unwrap_or_default() {
+            if let Some(c) = self.count.get_mut(name) {
+                *c = c.saturating_sub(1);
+            }
+        }
+    }
+    fn bind(&mut self, name: &'a str) {
+        if let Some(top) = self.scopes.last_mut() {
+            top.push(name);
+            *self.count.entry(name).or_default() += 1;
+        }
+    }
+    fn contains(&self, name: &str) -> bool {
+        self.count.get(name).is_some_and(|&c| c > 0)
+    }
+}
+
 /// Go's predeclared identifiers.
 fn is_go_builtin(name: &str) -> bool {
     matches!(
@@ -1815,6 +1845,9 @@ struct Resolver<'a> {
     /// Fields whose writes may give them a stripping middleware
     /// (`collect_strip_fields`).
     strip_fields: HashSet<&'a str>,
+    /// Package-level variables whose writes may give them a stripping
+    /// middleware, classified like field writes.
+    strip_pkg_vars: HashSet<&'a str>,
     /// Origins of names this file does not declare, one per name.
     undeclared_origins: HashMap<&'a str, OriginId>,
     /// Current nesting of `eval_may_strip`.
@@ -2165,7 +2198,9 @@ impl<'a> Resolver<'a> {
             }
             b"identifier" => {
                 let name = self.text(expr);
-                if let Some(bid) = self.lookup_id(name) {
+                if !self.is_local_declared(name) && self.strip_pkg_vars.contains(name) {
+                    true
+                } else if let Some(bid) = self.lookup_id(name) {
                     self.bindings[bid].strip_mw
                 } else {
                     self.helpers
@@ -2436,10 +2471,16 @@ impl<'a> Resolver<'a> {
         }
         let mut file_strips = false;
         let mut funcs: HashSet<&'a str> = HashSet::new();
+        let mut pkg_vars: HashSet<&'a str> = HashSet::new();
         for d in root.children() {
             if d.ty() == b"function_declaration" {
                 if let Some(name) = d.field(b"name") {
                     funcs.insert(self.text(name));
+                }
+            }
+            if d.ty() == b"var_declaration" {
+                for spec in decl_specs(d, b"var_spec", b"var_spec_list") {
+                    pkg_vars.extend(spec_names(spec, self.src));
                 }
             }
         }
@@ -2449,6 +2490,8 @@ impl<'a> Resolver<'a> {
         let mut scopes: Vec<Vec<&'a str>> = Vec::new();
         let mut shadow: HashMap<&'a str, usize> = HashMap::new();
         let mut writes: Vec<(&'a str, Option<bool>)> = Vec::new();
+        // Writes to package-level variables, classified the same way.
+        let mut var_writes: Vec<(&'a str, Option<bool>)> = Vec::new();
         let mut stack = vec![Step::Node(root)];
         while let Some(step) = stack.pop() {
             let n = match step {
@@ -2516,8 +2559,18 @@ impl<'a> Resolver<'a> {
                 }
                 _ => {}
             }
-            let mut field_writes: Vec<(&'a str, Node)> = Vec::new();
+            let mut field_writes: Vec<(bool, &'a str, Node)> = Vec::new();
             match n.ty() {
+                // A package-level variable's initializer.
+                b"var_spec" if scopes.is_empty() => {
+                    let names = spec_names(n, self.src);
+                    let vals = n.field(b"value").map(list_items).unwrap_or_default();
+                    if names.len() == vals.len() {
+                        for (name, v) in names.into_iter().zip(vals) {
+                            field_writes.push((true, name, v));
+                        }
+                    }
+                }
                 b"assignment_statement" => {
                     let lhs = n.field(b"left").map(list_items).unwrap_or_default();
                     let rhs = n.field(b"right").map(list_items).unwrap_or_default();
@@ -2526,7 +2579,15 @@ impl<'a> Resolver<'a> {
                             let l = unparen(l);
                             if l.ty() == b"selector_expression" {
                                 if let Some(f) = l.field(b"field") {
-                                    field_writes.push((self.text(f), r));
+                                    field_writes.push((false, self.text(f), r));
+                                }
+                            } else if l.ty() == b"identifier" {
+                                // An unshadowed write to a package variable.
+                                let name = self.text(l);
+                                if pkg_vars.contains(name)
+                                    && !shadow.get(name).is_some_and(|&c| c > 0)
+                                {
+                                    field_writes.push((true, name, r));
                                 }
                             }
                         }
@@ -2553,13 +2614,13 @@ impl<'a> Resolver<'a> {
                             .filter(|_| val.ty() == b"literal_element")
                             .unwrap_or(val);
                         if matches!(key.ty(), b"identifier" | b"field_identifier") {
-                            field_writes.push((self.text(key), val));
+                            field_writes.push((false, self.text(key), val));
                         }
                     }
                 }
                 _ => {}
             }
-            for (field, val) in field_writes {
+            for (is_var, field, val) in field_writes {
                 let v = unparen(val);
                 let shadowed = |name: &str| shadow.get(name).is_some_and(|&c| c > 0);
                 // Some(true|false): directly (non-)stripping; None: unknown.
@@ -2600,7 +2661,11 @@ impl<'a> Resolver<'a> {
                     }
                     _ => None,
                 };
-                writes.push((field, direct));
+                if is_var {
+                    var_writes.push((field, direct));
+                } else {
+                    writes.push((field, direct));
+                }
             }
             // Children in source order, so declarations precede later uses.
             stack.extend(n.children().into_iter().rev().map(Step::Node));
@@ -2608,6 +2673,11 @@ impl<'a> Resolver<'a> {
         for (field, direct) in writes {
             if direct == Some(true) || (direct.is_none() && file_strips) {
                 self.strip_fields.insert(field);
+            }
+        }
+        for (var, direct) in var_writes {
+            if direct == Some(true) || (direct.is_none() && file_strips) {
+                self.strip_pkg_vars.insert(var);
             }
         }
         true
@@ -2624,25 +2694,23 @@ impl<'a> Resolver<'a> {
         // `var`, range and type-switch names in source order.
         struct Free<'a> {
             src: &'a str,
-            inner: Vec<HashSet<&'a str>>,
+            inner: ScopedNames<'a>,
             names: Vec<&'a str>,
         }
         impl<'a> ScopeVisitor<'a> for Free<'a> {
             fn push_scope(&mut self) {
-                self.inner.push(HashSet::new());
+                self.inner.push();
             }
             fn pop_scope(&mut self) {
                 self.inner.pop();
             }
             fn bind(&mut self, name: &'a str, _: Option<Node>, _: &'a str) {
-                if let Some(top) = self.inner.last_mut() {
-                    top.insert(name);
-                }
+                self.inner.bind(name);
             }
             fn visit(&mut self, n: Node, _: &mut usize) -> bool {
                 if n.ty() == b"identifier" {
                     let name = &self.src[n.start()..n.end()];
-                    if !self.inner.iter().any(|s| s.contains(name)) {
+                    if !self.inner.contains(name) {
                         self.names.push(name);
                     }
                 }
@@ -2651,7 +2719,7 @@ impl<'a> Resolver<'a> {
         }
         let mut v = Free {
             src: self.src,
-            inner: Vec::new(),
+            inner: ScopedNames::default(),
             names: Vec::new(),
         };
         if !walk_scoped(lit, self.src, &mut v, &mut self.budget) {
@@ -2674,27 +2742,25 @@ impl<'a> Resolver<'a> {
         // be router fields.
         struct Refs<'a> {
             src: &'a str,
-            inner: Vec<HashSet<&'a str>>,
+            inner: ScopedNames<'a>,
             names: Vec<&'a str>,
             selectors: Vec<Node>,
         }
         impl<'a> ScopeVisitor<'a> for Refs<'a> {
             fn push_scope(&mut self) {
-                self.inner.push(HashSet::new());
+                self.inner.push();
             }
             fn pop_scope(&mut self) {
                 self.inner.pop();
             }
             fn bind(&mut self, name: &'a str, _: Option<Node>, _: &'a str) {
-                if let Some(top) = self.inner.last_mut() {
-                    top.insert(name);
-                }
+                self.inner.bind(name);
             }
             fn visit(&mut self, n: Node, _: &mut usize) -> bool {
                 match n.ty() {
                     b"identifier" => {
                         let name = &self.src[n.start()..n.end()];
-                        if !self.inner.iter().any(|s| s.contains(name)) {
+                        if !self.inner.contains(name) {
                             self.names.push(name);
                         }
                     }
@@ -2706,7 +2772,7 @@ impl<'a> Resolver<'a> {
         }
         let mut v = Refs {
             src: self.src,
-            inner: Vec::new(),
+            inner: ScopedNames::default(),
             names: Vec::new(),
             selectors: Vec::new(),
         };
@@ -2775,25 +2841,23 @@ impl<'a> Resolver<'a> {
         struct CollectOuter<'a, 's> {
             src: &'a str,
             outer_scopes: &'s [Scope<'a>],
-            inner_scopes: Vec<HashSet<&'a str>>,
+            inner_scopes: ScopedNames<'a>,
             outer_ids: Vec<BindingId>,
         }
         impl<'a> ScopeVisitor<'a> for CollectOuter<'a, '_> {
             fn push_scope(&mut self) {
-                self.inner_scopes.push(HashSet::new());
+                self.inner_scopes.push();
             }
             fn pop_scope(&mut self) {
                 self.inner_scopes.pop();
             }
             fn bind(&mut self, name: &'a str, _: Option<Node>, _: &'a str) {
-                if let Some(top) = self.inner_scopes.last_mut() {
-                    top.insert(name);
-                }
+                self.inner_scopes.bind(name);
             }
             fn visit(&mut self, n: Node, _: &mut usize) -> bool {
                 if n.ty() == b"identifier" {
                     let name = &self.src[n.start()..n.end()];
-                    if !self.inner_scopes.iter().any(|s| s.contains(name)) {
+                    if !self.inner_scopes.contains(name) {
                         if let Some(bid) = self
                             .outer_scopes
                             .iter()
@@ -2810,7 +2874,7 @@ impl<'a> Resolver<'a> {
         let mut v = CollectOuter {
             src: self.src,
             outer_scopes: &self.scopes,
-            inner_scopes: Vec::new(),
+            inner_scopes: ScopedNames::default(),
             outer_ids: Vec::new(),
         };
         let ok = walk_scoped(lit, self.src, &mut v, &mut self.budget);
@@ -4139,7 +4203,17 @@ impl<'a> Resolver<'a> {
                 if let (Some(rn), Some(targets)) =
                     (recv_node, self.method_param_targets.get(method).cloned())
                 {
-                    let known_ty = self.recv_type_of(rn);
+                    // `S.reg(S{}, m)`: a method expression on a named type
+                    // reaches that type's method, arguments shifted by one.
+                    let method_expr = rn.ty() == b"identifier"
+                        && self.lookup_id(self.text(rn)).is_none()
+                        && self.declared_methods.contains(&(self.text(rn), method));
+                    let shift = usize::from(method_expr);
+                    let known_ty = if method_expr {
+                        self.text(rn)
+                    } else {
+                        self.recv_type_of(rn)
+                    };
                     // A receiver whose type is unknown, or whose type has no
                     // method of this name of its own (a promoted method),
                     // may reach any method of that name: its arguments are
@@ -4159,7 +4233,7 @@ impl<'a> Resolver<'a> {
                         if !charge(&mut self.budget, 1) {
                             return false;
                         }
-                        if let Some(&arg) = args.get(slot) {
+                        if let Some(&arg) = args.get(slot + shift) {
                             let val = self.resolve_receiver(arg).map_or_else(
                                 || Binding::unknown(true, "", self.fn_depth),
                                 |(b, _)| b,
@@ -4169,7 +4243,7 @@ impl<'a> Resolver<'a> {
                                 .entry((rty, method, slot))
                                 .or_default()
                                 .push(val);
-                            param_consumed[slot] = true;
+                            param_consumed[slot + shift] = true;
                         }
                     }
                 }
@@ -4673,6 +4747,7 @@ pub(super) fn go(
         declared_methods: HashSet::new(),
         pkg_var_types: HashMap::new(),
         strip_fields: HashSet::new(),
+        strip_pkg_vars: HashSet::new(),
         undeclared_origins: HashMap::new(),
         strip_depth: 0,
         param_args: HashMap::new(),
@@ -5286,6 +5361,42 @@ func multi() {
         } else {
             assert!(reg.failures.is_empty(), "{:?}", reg.failures);
             assert!(ids.contains(&"external:route:/y"), "{ids:?}");
+        }
+    }
+
+    #[test]
+    fn field_literal_with_twenty_thousand_nested_scopes_and_uses() {
+        // A literal written to a field with 20,000 nested blocks and 20,000
+        // uses of a name: each use is a constant-time lookup. Limit: 10 s;
+        // the route stays or the budget stops cleanly.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let depth = 20_000;
+        let mut body = String::from("a := 0\n");
+        for _ in 0..depth {
+            body.push('{');
+        }
+        for _ in 0..depth {
+            body.push_str("_ = a\n");
+        }
+        for _ in 0..depth {
+            body.push('}');
+        }
+        let src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\ntype S struct{{ f func() }}\nfunc (s *S) init() {{ s.f = func() {{ {body} }} }}\nfunc main() {{\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}}\n"
+        );
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        if reg
+            .failures
+            .iter()
+            .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED")
+        {
+            assert!(ids.is_empty(), "{ids:?}");
+        } else {
+            assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+            assert_eq!(ids, ["external:route:/y"]);
         }
     }
 
