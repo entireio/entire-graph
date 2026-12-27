@@ -2191,6 +2191,7 @@ struct Resolver<'a> {
     // middleware history, even when the field name is shared.
     field_bindings: HashMap<(BindingId, &'a str), BindingId>,
     router_members: HashMap<&'a str, Vec<(&'a str, bool)>>,
+    router_layouts: ScopedNames<'a, Vec<Option<&'a str>>>,
     field_origins: HashMap<(BindingId, &'a str), OriginId>,
     holder_params: HashMap<HolderSlot<'a>, HolderParam<'a>>,
     holder_links: Vec<(OriginId, OriginId)>,
@@ -2302,6 +2303,7 @@ impl<'a> Resolver<'a> {
             self.scopes.last().and_then(|s| s.literal)
         };
         self.names.push();
+        self.router_layouts.push();
         self.scopes.push(Scope {
             literal,
             loop_start: self.scopes.last().and_then(|s| s.loop_start),
@@ -2327,6 +2329,7 @@ impl<'a> Resolver<'a> {
 
     fn pop_scope(&mut self, is_fn: bool) {
         self.names.pop();
+        self.router_layouts.pop();
         self.scopes.pop();
         if is_fn {
             self.fn_depth -= 1;
@@ -2562,6 +2565,36 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    // Record the declared order once, in the scope that owns the type.
+    // Each grouped name takes a slot. An embedded field takes one too.
+    fn declare_router_layout(&mut self, spec: Node) {
+        let (Some(name), Some(ty)) = (spec.field(b"name"), spec.field(b"type")) else {
+            return;
+        };
+        let name = self.text(name);
+        if !self.router_members.contains_key(name) {
+            return;
+        }
+        let mut order = Vec::new();
+        if let Some(list) = child_of_type(ty, b"field_declaration_list") {
+            for field in list.children() {
+                if field.ty() != b"field_declaration" {
+                    continue;
+                }
+                let start = order.len();
+                for id in field.children() {
+                    if id.ty() == b"field_identifier" {
+                        order.push(Some(self.text(id)));
+                    }
+                }
+                if order.len() == start {
+                    order.push(None);
+                }
+            }
+        }
+        self.router_layouts.insert(name, order);
+    }
+
     // A literal is new storage, but an initializer can name an existing
     // router. Only a direct binding or selector proves that identity.
     fn literal_fields(
@@ -2584,10 +2617,27 @@ impl<'a> Resolver<'a> {
             .filter(|_| value.ty() == b"composite_literal")
         {
             let mut initial = HashMap::new();
+            let mut positional = Vec::new();
             for item in body.children() {
                 if item.ty() == b"keyed_element" {
                     if let Some((name, source)) = keyed_operands(item) {
                         initial.insert(self.text(name), source);
+                    }
+                } else if item.ty() == b"literal_element" {
+                    positional.push(item);
+                }
+            }
+            if !positional.is_empty() && initial.is_empty() {
+                if let Some(slots) = self
+                    .router_layouts
+                    .current
+                    .get(ty)
+                    .filter(|s| s.len() == positional.len())
+                {
+                    for (&name, item) in slots.iter().zip(positional) {
+                        if let Some(name) = name {
+                            initial.insert(name, literal_operand(item));
+                        }
                     }
                 }
             }
@@ -4236,6 +4286,11 @@ impl<'a> Resolver<'a> {
                 return false;
             }
             match decl.ty() {
+                b"type_declaration" => {
+                    for spec in decl_specs(decl, b"type_spec", b"type_spec_list") {
+                        self.declare_router_layout(spec);
+                    }
+                }
                 b"const_declaration" => {
                     for spec in decl_specs(decl, b"const_spec", b"const_spec_list") {
                         let names = spec_names(spec, self.src);
@@ -4926,6 +4981,7 @@ impl<'a> Resolver<'a> {
             return true;
         }
         match node.ty() {
+            b"type_spec" => self.declare_router_layout(node),
             b"type_switch_statement" => {
                 self.push_scope(false);
                 stack.push(WalkTask::PopScope(false));
@@ -5877,11 +5933,14 @@ impl<'a> Resolver<'a> {
     // arguments never publish writes, even if they contain the same router.
     fn holder_exits(&mut self) -> Option<HashMap<OriginId, FieldExit>> {
         let mut exits = HashMap::new();
+        let unused = FieldAccess::default();
         for param in self.holder_params.values() {
-            let Some(id) = param.pointer else { continue };
             for (index, &(field, formal)) in param.fields.iter().enumerate() {
-                let key = (id, field);
-                let access = &self.pointer_fields[&key];
+                // An unnamed receiver or blank parameter has no binding
+                // in the body. Its outgoing slot still carries the input
+                // unless another argument writes to that same slot.
+                let key = param.pointer.map(|id| (id, field));
+                let access = key.map_or(&unused, |key| &self.pointer_fields[&key]);
                 if param.callers.is_empty() {
                     for &(read, previous) in &access.reads {
                         self.holder_links
@@ -5901,7 +5960,7 @@ impl<'a> Resolver<'a> {
                             written: None,
                             access: FieldAccess::default(),
                         });
-                    if self.replaced_fields.contains(&key) {
+                    if let Some(key) = key.filter(|k| self.replaced_fields.contains(k)) {
                         let value = self.field_origins[&key];
                         exit.written = exit.written.max(Some(value));
                     }
@@ -6383,6 +6442,7 @@ pub(super) fn go(
         router_fields: HashMap::new(),
         field_bindings: HashMap::new(),
         router_members: facts.router_members,
+        router_layouts: ScopedNames::with_scope(),
         field_origins: HashMap::new(),
         holder_params: HashMap::new(),
         holder_links: Vec::new(),
@@ -6771,6 +6831,66 @@ func bind(r *chi.Mux) {{
     fn route_ids(src: &str) -> Vec<String> {
         let (_, rows) = resolve_source(src.to_owned());
         rows.into_iter().map(|r| r.to_id).collect()
+    }
+
+    #[test]
+    fn positional_and_unused_arguments_preserve_router_placement() {
+        let src = r#"package report
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+type Stamp struct{}
+type View struct {
+    Stamp
+    Start, End int
+    First, Second *chi.Mux
+    Files *http.ServeMux
+}
+func page(http.ResponseWriter, *http.Request) {}
+func trim(h http.Handler) http.Handler { return http.StripPrefix("/docs", h) }
+
+func mount(a, b *View) {
+    {
+        type View struct { Second, First *chi.Mux }
+        nested := View{a.Second, a.First}
+        nested.Second.Get("/hidden", page)
+        nested.First.Get("/inside", page)
+    }
+    hide(&View{Stamp{}, 1, 5, a.First, /* shared */ a.Second, a.Files})
+    a.First.Get("/public", page)
+    a.Second.Get("/private", page)
+    http.ListenAndServe(":8080", a.Files)
+    a.touch()
+    a.Files.HandleFunc("/served", page)
+    b.touch()
+    b.Files.HandleFunc("/local", page)
+}
+func hide(s *View) { s.Second.Use(trim) }
+func (*View) touch() {}
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut routes: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.to_id.as_str(),
+                    r.from_id.as_str(),
+                    r.warning_codes.is_empty(),
+                )
+            })
+            .collect();
+        routes.sort_unstable();
+        assert_eq!(
+            routes,
+            [
+                ("external:route:/inside", "sym:page", false),
+                ("external:route:/local", "sym:page", false),
+                ("external:route:/public", "sym:page", false),
+                ("external:route:/served", "sym:page", true),
+            ]
+        );
     }
 
     #[test]

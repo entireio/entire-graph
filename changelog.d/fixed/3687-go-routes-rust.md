@@ -16,7 +16,9 @@ the original field intact. A saved pointer keeps its original object when
 the variable is reassigned. A helper that replaces a field through a pointer
 changes which router the caller uses. When two arguments point to one
 object, both see the incoming fields and share subsequent writes.
-Separate routers can use the same field name.
+Separate routers can use the same field name. Positional struct literals
+follow the field order declared in scope. An unnamed receiver or blank
+parameter preserves the router's prefix and serving status.
 The same rewrite and escape checks apply to routers, groups and middleware
 variables used in `Use`.
 A middleware variable reassigned after `Use` keeps the router's routes, and a
@@ -58,7 +60,7 @@ through a router type declared in another file, a dereferenced function
 pointer, or a handler received from a channel. An ambiguous method name
 does not give a link to an unrelated handler.
 
-Go identity revision rises from 4 to 12, so cached Go graphs are rebuilt once
+Go identity revision rises from 4 to 13, so cached Go graphs are rebuilt once
 with the corrected routes.
 
 A variable copied from a constant (`p := initial`) is not followed as a

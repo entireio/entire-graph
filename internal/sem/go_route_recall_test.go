@@ -152,6 +152,8 @@ func goRouteSnapshotSet(t *testing.T, repo string, byOwner bool) []string {
 // goRouteEngineDifferences explains each deliberate difference in route
 // recovery or handler attribution between the two engines.
 var goRouteEngineDifferences = map[string]string{
+	"positional router fields":                                                              "Rust connects the stripped router to the matching declaration slot and keeps the adjacent clean field.",
+	"unnamed holder calls":                                                                  "An unnamed receiver or blank pointer argument preserves the input router. Rust keeps the clean holder's route.",
 	"aliased holder arguments":                                                              "Repeated arguments read the same incoming router. Only the shared field sees a replacement, leaving saved routers and independent inputs intact.",
 	"pointer aliases and helper replacements":                                               "Saved pointers keep the old owner. Replacing a field through a pointer affects registrations on the new router alone.",
 	"linked and separate router holders":                                                    "Stripping follows a shared router pointer. Replacing a field in a value copy leaves the original router alone.",
@@ -233,6 +235,8 @@ var goRouteEngineDifferences = map[string]string{
 // goRouteGoEngineWant pins the Go engine's expected routes for the detail
 // runner and for snapshot cases with explicit per-engine controls.
 var goRouteGoEngineWant = map[string][]string{
+	"positional router fields":                      {"/list -> page [unplaced]", "/search -> page [unplaced]"},
+	"unnamed holder calls":                          nil,
 	"aliased holder arguments":                      nil,
 	"pointer aliases and helper replacements":       nil,
 	"linked and separate router holders":            {"/preview -> page [unplaced]"},
@@ -5057,6 +5061,48 @@ func keep(h http.Handler) http.Handler { return h }
 		{name: "parenthesized selector with unrelated comment", content: parens + hint, want: info},
 		{name: "comment before arguments", content: comment, want: info},
 		{name: "comment before arguments with unrelated comment", content: comment + hint, want: info},
+		{
+			name: "positional router fields",
+			content: middleware + `
+type PageSet struct {
+	Start, End int
+	Search, List *chi.Mux
+}
+
+func register() {
+	search := chi.NewRouter()
+	search.Use(trim)
+	view := &PageSet{1, 3, /* search */ (search), chi.NewRouter()}
+	view.Search.Get("/search", page)
+	view.List.Get("/list", page)
+}
+`,
+			want: []string{"/list -> page [unplaced]"},
+		},
+		{
+			name: "unnamed holder calls",
+			content: middleware + `
+type Folder struct { Index *chi.Mux }
+
+func (*Folder) touch() {}
+func visit(_ *Folder) {}
+
+func register(s, t, clean *Folder) {
+	s.Index.Use(trim)
+	s.touch()
+	s.Index.Get("/private", page)
+
+	t.Index.Use(trim)
+	visit(t)
+	t.Index.Get("/wrapped", page)
+
+	clean.touch()
+	visit(clean)
+	clean.Index.Get("/open", page)
+}
+`,
+			want: []string{"/open -> page [unplaced]"},
+		},
 		{
 			name: "aliased holder arguments",
 			content: middleware + `
