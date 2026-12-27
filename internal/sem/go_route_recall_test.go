@@ -1185,8 +1185,9 @@ func h(w http.ResponseWriter, r *http.Request) {}
 	}, nil)
 }
 
-// Each row is one construct of the scope and region walk: where a name is
-// declared, which scope an assignment updates, and which region a mount runs in.
+// Each row is one rule of the scope, region and assignment walk (the
+// contract at the Rust walk's assign): where a name is declared, which
+// binding an assignment writes and when, and which region a mount runs in.
 func TestGoRouteTrail3687ScopeAndRegion(t *testing.T) {
 	runGoRouteSnapshotCases(t, []goRouteAccuracyCase{
 		{
@@ -1194,19 +1195,15 @@ func TestGoRouteTrail3687ScopeAndRegion(t *testing.T) {
 			content: `package p
 import (
 	"net/http"
-	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
 var routePath = "/v"
 func f(routePath ...string) { routePath = nil }
 func main() {
 	r := chi.NewRouter()
 	r.Get(routePath, xH)
 	http.ListenAndServe(":1", r)
-	_ = os.Args
 }
 `,
 			want: []string{"/v -> xH"},
@@ -1216,19 +1213,11 @@ func main() {
 			content: `package p
 import (
 	"net/http"
-	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
+const path = "/const"
 func reg(r *chi.Mux, path string) { r.Get(path, xH) }
-func main() {
-	r := chi.NewRouter()
-
-	http.ListenAndServe(":1", r)
-	_ = os.Args
-}
 `,
 		},
 		{
@@ -1236,20 +1225,12 @@ func main() {
 			content: `package p
 import (
 	"net/http"
-	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
+const path = "/const"
 type T string
 func (path T) reg(r *chi.Mux) { r.Get(path, xH) }
-func main() {
-	r := chi.NewRouter()
-
-	http.ListenAndServe(":1", r)
-	_ = os.Args
-}
 `,
 		},
 		{
@@ -1257,132 +1238,11 @@ func main() {
 			content: `package p
 import (
 	"net/http"
-	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
+const path = "/const"
 func reg(r *chi.Mux) (path string) { r.Get(path, xH); return }
-func main() {
-	r := chi.NewRouter()
-
-	http.ListenAndServe(":1", r)
-	_ = os.Args
-}
-`,
-		},
-		{
-			name: "short declaration in a block shadows only inside it",
-			content: `package p
-import (
-	"net/http"
-	"os"
-	"github.com/go-chi/chi/v5"
-)
-const path = "/const"
-func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
-func main() {
-	r := chi.NewRouter()
-	{
-		r := strippedRouter()
-		_ = r
-	}
-	r.Get("/x", xH)
-	http.ListenAndServe(":1", r)
-	_ = os.Args
-}
-`,
-			want: []string{"/x -> xH"},
-		},
-		{
-			name: "var declaration in a block shadows only inside it",
-			content: `package p
-import (
-	"net/http"
-	"os"
-	"github.com/go-chi/chi/v5"
-)
-const path = "/const"
-func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
-func main() {
-	r := chi.NewRouter()
-	{
-		var r = strippedRouter()
-		_ = r
-	}
-	r.Get("/x", xH)
-	http.ListenAndServe(":1", r)
-	_ = os.Args
-}
-`,
-			want: []string{"/x -> xH"},
-		},
-		{
-			name: "assignment in a plain block updates the declaring scope",
-			content: `package p
-import (
-	"net/http"
-	"os"
-	"github.com/go-chi/chi/v5"
-)
-const path = "/const"
-func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
-func main() {
-	r := chi.NewRouter()
-	{
-		r = strippedRouter()
-	}
-	r.Get("/x", xH)
-	http.ListenAndServe(":1", r)
-	_ = os.Args
-}
-`,
-		},
-		{
-			name: "assignment in the same region replaces the router",
-			content: `package p
-import (
-	"net/http"
-	"os"
-	"github.com/go-chi/chi/v5"
-)
-const path = "/const"
-func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
-func main() {
-	r := chi.NewRouter()
-	r = chi.NewRouter()
-	r.Get("/x", xH)
-	http.ListenAndServe(":1", r)
-	_ = os.Args
-}
-`,
-			want: []string{"/x -> xH"},
-		},
-		{
-			name: "assignment in an if branch makes the router unknown",
-			content: `package p
-import (
-	"net/http"
-	"os"
-	"github.com/go-chi/chi/v5"
-)
-const path = "/const"
-func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
-func main() {
-	r := chi.NewRouter()
-	if len(os.Args) > 1 {
-		r = chi.NewRouter()
-	}
-	r.Get("/x", xH)
-	http.ListenAndServe(":1", r)
-	_ = os.Args
-}
 `,
 		},
 		{
@@ -1393,16 +1253,14 @@ import (
 	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
+const path = "/const"
 func main() {
 	r := chi.NewRouter()
 	for _, path := range os.Args {
 		r.Get(path, xH)
 	}
 	http.ListenAndServe(":1", r)
-	_ = os.Args
 }
 `,
 		},
@@ -1411,21 +1269,263 @@ func main() {
 			content: `package p
 import (
 	"net/http"
-	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
+const path = "/const"
 func main() {
 	r := chi.NewRouter()
-	var v any = os.Args
+	var v any
 	switch path := v.(type) {
 	case string:
 		r.Get(path, xH)
 	}
 	http.ListenAndServe(":1", r)
-	_ = os.Args
+}
+`,
+		},
+		{
+			name: "short declaration in a block shadows only inside it",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	{
+		r := strippedRouter()
+		_ = r
+	}
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "var declaration in a block shadows only inside it",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	{
+		var r = strippedRouter()
+		_ = r
+	}
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "assignment in a plain block updates the declaring scope",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	{
+		r = strippedRouter()
+	}
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "assignment in the same region replaces the router",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r = chi.NewRouter()
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "right sides are evaluated before any write",
+			content: `package p
+import (
+	"os"
+	"github.com/gin-gonic/gin"
+)
+func xH() {}
+func main() {
+	r := gin.New()
+	var saved *gin.Engine
+	r, saved = nil, r
+	saved.GET("/x", xH)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "multi-value assignment makes the name unknown",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	var err error
+	r, err = build()
+	_ = err
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "mixed short declaration updates the same-scope name",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+func main() {
+	r := chi.NewRouter()
+	mw := passThrough
+	r.Use(func(next http.Handler) http.Handler { return mw(next) })
+	mw, n := stripAPI, 1
+	_ = n
+	_ = mw
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "assignment in an if branch is known later in that branch",
+			content: `package p
+import (
+	"os"
+	"github.com/gin-gonic/gin"
+)
+func xH() {}
+func main() {
+	r := gin.New()
+	if len(os.Args) > 1 {
+		r = gin.Default()
+		r.GET("/debug", xH)
+	}
+}
+`,
+			want: []string{"/debug -> xH"},
+		},
+		{
+			name: "assignment in a loop body is known later in that body",
+			content: `package p
+import (
+	"os"
+	"github.com/gin-gonic/gin"
+)
+func xH() {}
+func main() {
+	r := gin.New()
+	for i := 0; i < len(os.Args); i++ {
+		r = gin.Default()
+		r.GET("/loop", xH)
+	}
+}
+`,
+			want: []string{"/loop -> xH"},
+		},
+		{
+			name: "assignment in an if branch makes the router unknown after it",
+			content: `package p
+import (
+	"net/http"
+	"os"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	if len(os.Args) > 1 {
+		r = chi.NewRouter()
+	}
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "assignment later in a loop body reaches earlier reads",
+			content: `package p
+import (
+	"net/http"
+	"os"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	for i := 0; i < len(os.Args); i++ {
+		r.Get("/x", xH)
+		r = strippedRouter()
+	}
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "assignment in a for post statement reaches the body",
+			content: `package p
+import (
+	"net/http"
+	"os"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	for i := 0; i < len(os.Args); r = strippedRouter() {
+		r.Get("/x", xH)
+		i++
+	}
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "assignment in one switch case is not seen by another",
+			content: `package p
+import (
+	"net/http"
+	"os"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	switch len(os.Args) {
+	case 1:
+		r = strippedRouter()
+	case 2:
+		r.Get("/x", xH)
+	}
+	http.ListenAndServe(":1", r)
 }
 `,
 		},
@@ -1437,17 +1537,14 @@ import (
 	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
 func main() {
 	r := chi.NewRouter()
 	if sub := chi.NewRouter(); len(os.Args) > 1 {
-		sub.Get("/s", stats)
+		sub.Get("/s", xH)
 		r.Mount("/sub", sub)
 	}
 	http.ListenAndServe(":1", r)
-	_ = os.Args
 }
 `,
 		},
@@ -1459,18 +1556,15 @@ import (
 	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
 func main() {
 	r := chi.NewRouter()
 	switch sub := chi.NewRouter(); len(os.Args) {
 	case 1:
-		sub.Get("/s", stats)
+		sub.Get("/s", xH)
 		r.Mount("/sub", sub)
 	}
 	http.ListenAndServe(":1", r)
-	_ = os.Args
 }
 `,
 		},
@@ -1479,21 +1573,17 @@ func main() {
 			content: `package p
 import (
 	"net/http"
-	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
 func main() {
 	r := chi.NewRouter()
 	for sub := chi.NewRouter(); ; {
-		sub.Get("/s", stats)
+		sub.Get("/s", xH)
 		r.Mount("/sub", sub)
 		break
 	}
 	http.ListenAndServe(":1", r)
-	_ = os.Args
 }
 `,
 		},
@@ -1505,19 +1595,16 @@ import (
 	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
 func main() {
 	r := chi.NewRouter()
 	admin := chi.NewRouter()
-	admin.Get("/stats", stats)
+	admin.Get("/stats", xH)
 	if len(os.Args) > 1 {
 	} else {
 		r.Mount("/admin", admin)
 	}
 	http.ListenAndServe(":1", r)
-	_ = os.Args
 }
 `,
 		},
@@ -1526,19 +1613,15 @@ func main() {
 			content: `package p
 import (
 	"net/http"
-	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
 func main() {
 	r := chi.NewRouter()
 	admin := chi.NewRouter()
-	admin.Get("/stats", stats)
+	admin.Get("/stats", xH)
 	func() { r.Mount("/admin", admin) }()
 	http.ListenAndServe(":1", r)
-	_ = os.Args
 }
 `,
 		},
@@ -1550,13 +1633,11 @@ import (
 	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
 func main() {
 	r := chi.NewRouter()
 	admin := chi.NewRouter()
-	admin.Get("/stats", stats)
+	admin.Get("/stats", xH)
 L:
 	{
 		r.Mount("/admin", admin)
@@ -1565,32 +1646,27 @@ L:
 		}
 	}
 	http.ListenAndServe(":1", r)
-	_ = os.Args
 }
 `,
-			want: []string{"/admin/stats -> stats"},
+			want: []string{"/admin/stats -> xH"},
 		},
 		{
 			name: "mount in the function body keeps its route",
 			content: `package p
 import (
 	"net/http"
-	"os"
 	"github.com/go-chi/chi/v5"
 )
-const path = "/const"
 func xH(w http.ResponseWriter, r *http.Request) {}
-func stats(w http.ResponseWriter, r *http.Request) {}
 func main() {
 	r := chi.NewRouter()
 	admin := chi.NewRouter()
-	admin.Get("/stats", stats)
+	admin.Get("/stats", xH)
 	r.Mount("/admin", admin)
 	http.ListenAndServe(":1", r)
-	_ = os.Args
 }
 `,
-			want: []string{"/admin/stats -> stats"},
+			want: []string{"/admin/stats -> xH"},
 		},
 	}, nil)
 }

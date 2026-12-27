@@ -161,8 +161,13 @@ enum WalkTask {
     },
     FinishRangeOrRecv(Node),
     MarkEscapedReturn(Node),
-    /// A branch of an `if` or the body of a `for`: its own scope and region.
+    /// A branch of an `if`: its own scope, region and write log.
     Branch(Node),
+    /// A `for` loop's condition, body and post statement as one branch.
+    LoopBranch(Node),
+    EndBranch(usize),
+    /// Marks the names an `if`, `for`, `switch` or `select` writes unknown.
+    MarkWritten(Node),
 }
 
 struct Scope<'a> {
@@ -1005,6 +1010,10 @@ trait ScopeVisitor<'a> {
     }
 }
 
+fn child_of_type(n: Node, ty: &[u8]) -> Option<Node> {
+    n.children().into_iter().find(|c| c.ty() == ty)
+}
+
 /// An ordinary or variadic parameter declaration.
 fn is_param_decl(ty: &[u8]) -> bool {
     matches!(
@@ -1589,6 +1598,8 @@ struct Resolver<'a> {
     mw_edges: Vec<(BindingId, BindingId)>,
     mw_use_observers: HashMap<BindingId, Vec<OriginId>>,
     next_region: usize,
+    /// Writes of `assign`: scope index, name and the binding it replaced.
+    write_log: Vec<(usize, &'a str, BindingId)>,
     candidates: Vec<Candidate<'a>>,
     spans: Vec<(usize, usize)>,
     fn_depth: usize,
@@ -2203,7 +2214,57 @@ impl<'a> Resolver<'a> {
                     self.push_scope(false);
                     self.open_region();
                     stack.push(WalkTask::PopScope(false));
+                    stack.push(WalkTask::EndBranch(self.write_log.len()));
                     stack.push(WalkTask::Stmt(node));
+                }
+                WalkTask::LoopBranch(node) => {
+                    self.push_scope(false);
+                    self.open_region();
+                    stack.push(WalkTask::PopScope(false));
+                    stack.push(WalkTask::EndBranch(self.write_log.len()));
+                    let clause = child_of_type(node, b"for_clause");
+                    if let Some(u) = clause.and_then(|c| c.field(b"update")) {
+                        stack.push(WalkTask::Stmt(u));
+                    }
+                    if let Some(b) = node.field(b"body") {
+                        stack.push(WalkTask::Stmt(b));
+                    }
+                    // `for cond {}` holds its condition as a bare expression.
+                    let cond = clause.and_then(|c| c.field(b"condition")).or_else(|| {
+                        node.children().into_iter().find(|c| {
+                            !matches!(
+                                c.ty(),
+                                b"for" | b"for_clause" | b"range_clause" | b"block" | b"comment"
+                            )
+                        })
+                    });
+                    if let Some(c) = cond {
+                        stack.push(WalkTask::Expr(c));
+                    }
+                }
+                WalkTask::EndBranch(mark) => self.end_branch(mark),
+                WalkTask::MarkWritten(node) => {
+                    let roots: Vec<Node> = match node.ty() {
+                        b"if_statement" => [b"consequence".as_slice(), b"alternative"]
+                            .into_iter()
+                            .filter_map(|f| node.field(f))
+                            .collect(),
+                        b"for_statement" => node
+                            .field(b"body")
+                            .into_iter()
+                            .chain(
+                                child_of_type(node, b"for_clause").and_then(|c| c.field(b"update")),
+                            )
+                            .collect(),
+                        _ => node
+                            .children()
+                            .into_iter()
+                            .filter(|c| is_case(c.ty()))
+                            .collect(),
+                    };
+                    if !self.mark_written(&roots) {
+                        return false;
+                    }
                 }
                 WalkTask::Stmt(node) => {
                     if !charge(&mut self.budget, 1) || !self.step_stmt(node, &mut stack) {
@@ -2268,68 +2329,63 @@ impl<'a> Resolver<'a> {
     fn finish_assign(&mut self, node: Node, is_short: bool) -> bool {
         let lhs = node.field(b"left").map(list_items).unwrap_or_default();
         let rhs = node.field(b"right").map(list_items).unwrap_or_default();
-        let mut pending = Vec::new();
-        if lhs.len() == rhs.len() {
-            for (l, r) in lhs.into_iter().zip(rhs) {
-                let l = unparen(l);
-                if l.ty() != b"identifier" {
-                    self.mark_escaped(r, false);
-                    continue;
-                }
-                let name = self.text(l);
-                if name == "_" {
-                    continue;
-                }
-                if !is_short {
-                    if let Some(existing) = self.lookup_id(name) {
-                        self.mark_rewritten(existing);
-                        let Some((mut b, src_id)) = self.eval_value(r) else {
-                            return false;
-                        };
-                        b.decl_start = self.bindings[existing].decl_start;
-                        if b.strip_mw {
-                            self.bindings[existing].strip_mw = true;
-                        }
-                        if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
-                            self.mw_edges.push((sid, existing));
-                        }
-                        let bid = self.assign(name, b);
-                        if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
-                            self.mw_edges.push((sid, bid));
-                        }
-                        continue;
-                    }
-                }
-                let Some((mut b, src_id)) = self.eval_value(r) else {
-                    return false;
-                };
-                b.decl_start = l.start();
-                pending.push((name, b, src_id));
+        let paired = lhs.len() == rhs.len();
+        // Every right side is evaluated before any left side is written.
+        let mut values = Vec::with_capacity(lhs.len());
+        for (i, l) in lhs.iter().enumerate() {
+            let l = unparen(*l);
+            if paired && l.ty() != b"identifier" {
+                self.mark_escaped(rhs[i], false);
             }
-        } else {
-            for l in lhs {
-                let l = unparen(l);
-                if l.ty() == b"identifier" {
-                    let name = self.text(l);
-                    let mut b = Binding::unknown(true, "", self.fn_depth);
-                    b.decl_start = l.start();
-                    if !is_short {
-                        if let Some(existing) = self.lookup_id(name) {
-                            self.mark_rewritten(existing);
-                            self.assign(name, b);
-                            continue;
-                        }
-                    }
-                    pending.push((name, b, None));
-                }
+            if !paired || l.ty() != b"identifier" || self.text(l) == "_" {
+                values.push(None);
+                continue;
             }
+            let Some(v) = self.eval_value(rhs[i]) else {
+                return false;
+            };
+            values.push(Some(v));
         }
-        for (name, b, src_id) in pending {
-            let bid = self.new_binding(b);
+        for (i, l) in lhs.into_iter().enumerate() {
+            let l = unparen(l);
+            if l.ty() != b"identifier" {
+                continue;
+            }
+            let name = self.text(l);
+            if name == "_" {
+                continue;
+            }
+            let (mut b, src_id) = values[i].take().unwrap_or_else(|| {
+                // One of several results of a call, or a comma-ok form.
+                (Binding::unknown(true, "", self.fn_depth), None)
+            });
+            // `=` writes the declared name; `:=` writes a name the current
+            // scope already declares and declares the others.
+            let existing = if is_short {
+                self.scopes.last().and_then(|s| s.vars.get(name).copied())
+            } else {
+                self.lookup_id(name)
+            };
+            let Some(existing) = existing else {
+                b.decl_start = l.start();
+                let bid = self.new_binding(b);
+                if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
+                    self.mw_edges.push((sid, bid));
+                }
+                self.declare(name, bid);
+                continue;
+            };
+            self.mark_rewritten(existing);
+            if b.strip_mw {
+                self.bindings[existing].strip_mw = true;
+            }
+            if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
+                self.mw_edges.push((sid, existing));
+            }
+            let bid = self.assign(name, b);
             if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
                 self.mw_edges.push((sid, bid));
             }
-            self.declare(name, bid);
         }
         true
     }
@@ -2352,10 +2408,20 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// An `=` to a declared name: the new value replaces the binding in the
-    /// scope that declared the name, never a shadow in the current one. A
-    /// write from another region (a branch, a loop body, a closure) may run
-    /// zero or many times, so the name's value becomes unknown there.
+    /// Assignment, as the Go implementation handles it:
+    /// - every right side is evaluated before any left side is written;
+    /// - a multi-value right side gives each name an unknown value;
+    /// - `=` writes the binding in the scope that declared the name, never a
+    ///   shadow; `:=` writes a name its own scope declares and declares the rest;
+    /// - before an `if`, `for`, `switch` or `select`, every name written in any
+    ///   of its branches (a loop's body and post statement included) becomes
+    ///   unknown (`mark_written`);
+    /// - inside a branch a write is known to the reads after it in that branch,
+    ///   and leaving the branch rolls its writes back (`end_branch`), so the
+    ///   name is unknown after the construct;
+    /// - a loop's condition, body and post statement form one branch, its init
+    ///   statement stays in the enclosing region;
+    /// - a write from a closure leaves the name unknown.
     fn assign(&mut self, name: &'a str, mut b: Binding<'a>) -> BindingId {
         let found = self
             .scopes
@@ -2370,16 +2436,63 @@ impl<'a> Resolver<'a> {
         };
         b.decl_start = self.bindings[old].decl_start;
         b.fn_depth = self.bindings[old].fn_depth;
-        if self.scopes[idx].region != self.current_region() {
-            let mut unknown = Binding::unknown(true, self.bindings[old].type_name, b.fn_depth);
-            unknown.decl_start = b.decl_start;
-            unknown.strip_mw = b.strip_mw || self.bindings[old].strip_mw;
-            unknown.mask_non_router = self.bindings[old].mask_non_router;
-            b = unknown;
+        if b.fn_depth < self.fn_depth {
+            b = self.unknown_like(old, b.strip_mw);
         }
         let bid = self.new_binding(b);
+        self.write_log.push((idx, name, old));
         self.scopes[idx].vars.insert(name, bid);
         bid
+    }
+
+    /// An unknown value in place of `old`, keeping what is known about it as
+    /// middleware and as a non-router.
+    fn unknown_like(&self, old: BindingId, strip_mw: bool) -> Binding<'a> {
+        let o = &self.bindings[old];
+        let mut b = Binding::unknown(true, o.type_name, o.fn_depth);
+        b.decl_start = o.decl_start;
+        b.strip_mw = strip_mw || o.strip_mw;
+        b.mask_non_router = o.mask_non_router;
+        b
+    }
+
+    /// Makes every declared name written inside `roots` unknown before the
+    /// branches that hold them run.
+    fn mark_written(&mut self, roots: &[Node]) -> bool {
+        // Names the roots write and do not declare themselves, found by the
+        // same scoped walk that finds written package variables.
+        let mut written = HashSet::new();
+        for &root in roots {
+            let mut v = WrittenPkgVars {
+                src: self.src,
+                locals: vec![HashSet::new()],
+                written: &mut written,
+            };
+            if !walk_scoped(root, self.src, &mut v, &mut self.budget) {
+                return false;
+            }
+        }
+        let mut names: Vec<&'a str> = written.into_iter().collect();
+        names.sort_unstable();
+        for name in names {
+            if let Some(old) = self.lookup_id(name) {
+                let b = self.unknown_like(old, false);
+                self.assign(name, b);
+            }
+        }
+        true
+    }
+
+    /// Rolls back the writes made since `mark`, in scopes still open.
+    fn end_branch(&mut self, mark: usize) {
+        while self.write_log.len() > mark {
+            let Some((idx, name, old)) = self.write_log.pop() else {
+                break;
+            };
+            if let Some(scope) = self.scopes.get_mut(idx) {
+                scope.vars.insert(name, old);
+            }
+        }
     }
 
     fn step_stmt(&mut self, node: Node, stack: &mut Vec<WalkTask>) -> bool {
@@ -2397,26 +2510,52 @@ impl<'a> Resolver<'a> {
                 }
             }
             stack.push(WalkTask::PopScope(false));
+            if is_case(node.ty()) {
+                stack.push(WalkTask::EndBranch(self.write_log.len()));
+            }
             // An `if` or `for` keeps its init statement and condition in the
-            // enclosing region; each branch and the loop body open their own.
-            let bodies: Vec<Node> = match node.ty() {
-                b"if_statement" => [b"consequence".as_slice(), b"alternative"]
-                    .into_iter()
-                    .filter_map(|f| node.field(f))
-                    .collect(),
-                b"for_statement" => node.field(b"body").into_iter().collect(),
-                _ => Vec::new(),
-            };
-            stack.extend(node.children().into_iter().rev().map(|c| {
-                if bodies
-                    .iter()
-                    .any(|b| b.start() == c.start() && b.end() == c.end())
-                {
-                    WalkTask::Branch(c)
-                } else {
-                    WalkTask::Stmt(c)
+            // enclosing region; each branch and the loop open their own. The
+            // names the branches write become unknown once the header ran.
+            match node.ty() {
+                b"if_statement" => {
+                    for f in [b"alternative".as_slice(), b"consequence"] {
+                        if let Some(b) = node.field(f) {
+                            stack.push(WalkTask::Branch(b));
+                        }
+                    }
+                    stack.push(WalkTask::MarkWritten(node));
+                    for f in [b"condition".as_slice(), b"initializer"] {
+                        if let Some(c) = node.field(f) {
+                            stack.push(WalkTask::Stmt(c));
+                        }
+                    }
                 }
-            }));
+                b"for_statement" => {
+                    stack.push(WalkTask::LoopBranch(node));
+                    stack.push(WalkTask::MarkWritten(node));
+                    for c in node.children().into_iter().rev() {
+                        match c.ty() {
+                            b"range_clause" => stack.push(WalkTask::Stmt(c)),
+                            b"for_clause" => {
+                                if let Some(init) = c.field(b"initializer") {
+                                    stack.push(WalkTask::Stmt(init));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {
+                    let children = node.children();
+                    let first_case = children.iter().position(|c| is_case(c.ty()));
+                    for (k, c) in children.into_iter().enumerate().rev() {
+                        stack.push(WalkTask::Stmt(c));
+                        if Some(k) == first_case {
+                            stack.push(WalkTask::MarkWritten(node));
+                        }
+                    }
+                }
+            }
             return true;
         }
         match node.ty() {
@@ -2435,6 +2574,7 @@ impl<'a> Resolver<'a> {
                         stack.push(WalkTask::Stmt(c));
                     }
                 }
+                stack.push(WalkTask::MarkWritten(node));
                 if has_short_define(node) {
                     if let Some(a) = alias {
                         stack.push(WalkTask::FinishTypeSwitchAlias(a));
@@ -3398,6 +3538,7 @@ pub(super) fn go(
             region: 0,
         }],
         next_region: 0,
+        write_log: Vec::new(),
         param_origins: HashMap::new(),
         param_args: HashMap::new(),
         method_param_targets: HashMap::new(),
