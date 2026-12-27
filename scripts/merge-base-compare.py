@@ -9,12 +9,14 @@ base records is absent from the working tree's output and not listed in
 tools/mergebasecompare/intended-removals.txt. See tools/mergebasecompare/README.md.
 
 The merge-base build is kept under the cache directory, keyed by its commit,
-and reused by later runs. Each Rust build uses fresh, private Cargo directories.
+and reused by later runs. Each working tree has its own Cargo dependency cache.
 
 Runs on Linux and macOS; see tools/mergebasecompare/README.md.
 """
 import argparse
+from contextlib import contextmanager
 import errno
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -36,16 +38,66 @@ def default_cache():
     return Path(base) / "entire-graph-merge-base-compare"
 
 
-def build(src, dest):
+def cargo_env(directory):
+    target = str(directory / "target")
+    return dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_TARGET_DIR=target,
+                CARGO_BUILD_BUILD_DIR=str(directory / "build"))
+
+
+def package_inputs(src):
+    """Include local build.rs inputs as well as the Rust sources, regardless of mtime."""
+    crate = src / "rust/graph-core"
+    files = [crate / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")]
+    for tree in (crate / "src", src / "internal/identity/revisions",
+                 src / "internal/sem/grammars", src / "internal/sem/zsh"):
+        files.extend(tree.rglob("*"))
+    digest = hashlib.sha256()
+    for path in sorted(files):
+        if path.is_file():
+            digest.update(os.fsencode(path.relative_to(src)) + b"\0")
+            with path.open("rb") as handle:
+                content = hashlib.sha256()
+                for block in iter(lambda: handle.read(1024 * 1024), b""):
+                    content.update(block)
+            digest.update(content.digest())
+    return digest.digest()
+
+
+@contextmanager
+def cargo_build(src, dest, cache):
+    """Give baselines fresh directories and each checkout a private, locked cache."""
+    if cache is None:
+        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+            yield cargo_env(Path(tmp))
+        return
+
+    import fcntl
+
+    key = hashlib.sha256(os.fsencode(src)).hexdigest()
+    cargo = cache / "v2" / "worktrees" / key
+    cargo.mkdir(parents=True, exist_ok=True)
+    with (cargo / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        env = cargo_env(cargo)
+        inputs = package_inputs(src)
+        # Cargo can miss backdated edits. Clean just the local package when
+        # its inputs change, leaving the compiled dependencies in place.
+        stamp = cargo / "inputs"
+        previous = stamp.read_bytes() if stamp.is_file() else None
+        stamp.unlink(missing_ok=True)
+        if previous != inputs and ((cargo / "target").exists() or (cargo / "build").exists()):
+            subprocess.run(["cargo", "clean", "--release", "--locked", "--package", "standalone-graph",
+                            "--manifest-path", "rust/graph-core/Cargo.toml"], check=True, cwd=src, env=env)
+        # Hold the lock until graph-core.py has copied the binary out. On
+        # failure, leave no stamp that could validate a partial build.
+        yield env
+        stamp.write_bytes(inputs)
+
+
+def build(src, dest, *, cache=None):
     """Build entire-graph and standalone-graph from src into dest."""
     dest.mkdir(parents=True, exist_ok=True)
-    # Cargo can treat older sources from a different checkout as fresh. Isolate
-    # both the final artifacts and the intermediate files, even when the caller
-    # has configured a separate build.build-dir.
-    with tempfile.TemporaryDirectory(prefix="cargo-", dir=dest.parent) as tmp:
-        target = str(Path(tmp) / "target")
-        env = dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_TARGET_DIR=target,
-                   CARGO_BUILD_BUILD_DIR=str(Path(tmp) / "build"))
+    with cargo_build(src, dest, cache) as env:
         subprocess.run([sys.executable, str(src / "scripts/graph-core.py"), "build", str(dest)],
                        check=True, env=env)
     subprocess.run(["go", "build", "-buildvcs=false", "-o", str(dest / "entire-graph"), "./cmd/entire-graph"],
@@ -106,7 +158,7 @@ def main():
     based = merge_base_build(cache, base)
     with tempfile.TemporaryDirectory(prefix="head-", dir=cache) as tmp:
         head = Path(tmp)
-        build(ROOT, head / "bin")
+        build(ROOT, head / "bin", cache=cache)
         tool = head / "mergebasecompare"
         subprocess.run(["go", "build", "-o", str(tool), "./tools/mergebasecompare"], check=True, cwd=ROOT)
         dirty = " with uncommitted changes" if git("status", "--porcelain") else ""

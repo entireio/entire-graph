@@ -70,26 +70,32 @@ some of the corpus's file names.
 
 ## Local build cache
 
-Each Rust build gets private Cargo target and intermediate directories, even
-when the shell or Cargo configuration sets paths for them. Sharing either
-directory can make Cargo reuse the other tree's code when a source file has
-an older timestamp. The local task leaves ordinary builds alone and discards
-its Cargo directories after copying each companion.
+The merge base, the working tree and ordinary Rust builds use separate Cargo
+target and intermediate directories, even when the shell or Cargo configuration
+sets paths for them. Sharing either directory can make Cargo reuse the other
+tree's code when a source file has an older timestamp.
 
 The cache defaults to `$XDG_CACHE_HOME/entire-graph-merge-base-compare`
 (usually `~/.cache/entire-graph-merge-base-compare`). Set
 `ENTIRE_GRAPH_COMPARE_CACHE` or pass `--cache-dir` to choose another location.
-The first run for a commit builds both sides. Later runs reuse the merge
-base's source and binaries in `v2/<commit>` and rebuild the working tree.
-Concurrent runs can build the same missing baseline. The first to finish
-publishes the whole directory in one rename and the others use that copy.
+
+The first run for a commit builds the baseline in a temporary directory.
+The first concurrent builder to finish publishes the source and binaries
+in `v2/<commit>` with one rename. Other runs reuse that complete copy.
+
+Each checkout keeps its own Cargo directories under `v2/worktrees/`, keyed by
+the checkout path. Every run asks Cargo to build the working tree. If the
+Rust sources or local build script inputs changed, the task cleans just
+`standalone-graph` so even backdated edits take effect. Cargo can reuse its
+compiled dependencies. Comparisons in the same checkout take turns until
+each has copied its companion into a private directory.
 
 Older `<commit>/` entries may contain a companion from the wrong tree.
 The task ignores them and leaves them in place. They can be removed when
 no older version of the task is using them.
 
-Run `mise run test:merge-base-compare` to check isolation with a small
-offline Rust crate and concurrent publication with simulated builds.
+Run `mise run test:merge-base-compare` to check isolation and dependency reuse
+with a small offline Rust crate and concurrent publication with simulated builds.
 
 ## Intended removals
 

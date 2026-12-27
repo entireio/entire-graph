@@ -36,7 +36,22 @@ class LocalBuilds(unittest.TestCase):
         for script in (SCRIPT, SCRIPT.with_name("graph-core.py")):
             shutil.copy2(script, repo / "scripts")
         (crate / "Cargo.toml").write_text(
-            '[package]\nname = "standalone-graph"\nversion = "0.1.0"\nedition = "2021"\n')
+            '[package]\nname = "standalone-graph"\nversion = "0.1.0"\nedition = "2021"\n'
+            '[dependencies]\ngrammar = { path = "grammar" }\n')
+        grammar = crate / "grammar"
+        (grammar / "src").mkdir(parents=True)
+        (grammar / "Cargo.toml").write_text('[package]\nname = "grammar"\nversion = "0.1.0"\nedition = "2021"\n')
+        (grammar / "src/lib.rs").write_text("pub fn parse() {}\n")
+        revision = repo / "internal/identity/revisions/core"
+        revision.parent.mkdir(parents=True)
+        revision.write_text("")
+        (crate / "build.rs").write_text("""
+fn main() {
+    let path = "../../internal/identity/revisions/core";
+    println!("cargo:rerun-if-changed={path}");
+    println!("cargo:rustc-env=SUFFIX={}", std::fs::read_to_string(path).unwrap());
+}
+""")
         source = crate / "src/main.rs"
 
         # Only the Go host and corpus runner are doubles. Report what the
@@ -78,17 +93,19 @@ done
             return subprocess.check_output(args, cwd=repo, text=True, env=env).splitlines()
 
         def write(value):
-            source.write_text(f'fn main() {{ println!("{value}"); }}\n')
+            source.write_text(f'fn main() {{ grammar::parse(); println!(concat!("{value}", env!("SUFFIX"))); }}\n')
 
         def commit_source(value):
             write(value)
-            run("git", "add", "scripts", "rust/graph-core/Cargo.toml", "rust/graph-core/Cargo.lock", source)
+            run("git", "add", "scripts", crate / "Cargo.toml", crate / "Cargo.lock",
+                crate / "build.rs", grammar, source, revision)
             run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                 "commit", "-qm", value)
 
         run("git", "init", "-q")
         write("ordinary")
-        run("cargo", "build", "--quiet", "--release", "--manifest-path", crate / "Cargo.toml")
+        run("cargo", "generate-lockfile", "--offline", "--manifest-path", crate / "Cargo.toml")
+        run("cargo", "build", "--quiet", "--locked", "--release", "--manifest-path", crate / "Cargo.toml")
         normal = crate / "target/release/standalone-graph"
         before = normal.read_bytes(), normal.stat().st_mtime_ns
         commit_source("base")
@@ -97,6 +114,17 @@ done
         legacy = self.cache / commit
         legacy.mkdir(parents=True)
         (legacy / ".built").touch()
+        # Count real compilations, independent of Cargo's log format.
+        wrapper = self.root / "rustc-wrapper"
+        wrapper.write_text("""#!/bin/sh
+case " $* " in
+    *" --emit"*) echo "$CARGO_MANIFEST_DIR" >> "$COMPILES" ;;
+esac
+exec "$@"
+""")
+        wrapper.chmod(0o755)
+        compiles = self.root / "compiles"
+        env.update(RUSTC_WRAPPER=str(wrapper), COMPILES=str(compiles))
         overrides = self.root / "overrides"
         env.update(CARGO_TARGET_DIR=str(overrides / "target"),
                    CARGO_BUILD_TARGET_DIR=str(overrides / "other-target"),
@@ -110,7 +138,47 @@ done
             self.assertEqual((normal.read_bytes(), normal.stat().st_mtime_ns), before)
             self.assertFalse(overrides.exists())
             self.assertTrue((legacy / ".built").is_file())
+        # A warm run without edits reuses the build script and executable.
+        warm = compiles.read_bytes()
+        self.assertEqual(run(*command), ["base", "base"])
+        self.assertEqual(compiles.read_bytes(), warm)
+        revision.write_text("-edited")
+        os.utime(revision, (946684800, 946684800))
+        self.assertEqual(run(*command), ["base", "base-edited"])
+        self.assertEqual((normal.read_bytes(), normal.stat().st_mtime_ns), before)
+        self.assertFalse(overrides.exists())
         self.assertCountEqual([p.name for p in self.cache.iterdir()], [commit, "v2"])
+        # Only one cold dependency build per side, despite backdated edits.
+        builds = compiles.read_text().splitlines()
+        self.assertEqual(builds.count(str(grammar)), 1, builds)
+        self.assertEqual(sum(Path(p).name == "grammar" for p in builds), 2, builds)
+
+    @unittest.skipIf(os.name == "nt", "the local comparison requires Linux or macOS")
+    def test_worktree_lock_and_failed_build(self):
+        import fcntl
+
+        src = self.root / "one"
+        dest = self.root / "bin"
+        with compare.cargo_build(src, dest, self.cache) as env:
+            target = Path(env["CARGO_TARGET_DIR"])
+            target.mkdir()
+            # A second open of this checkout's lock must fail without waiting.
+            with (target.parent / "lock").open("a") as peer:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(peer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with compare.cargo_build(self.root / "two", dest, self.cache) as other:
+            for key in ("CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"):
+                self.assertNotEqual(env[key], other[key])
+
+        with patch.object(compare.subprocess, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                with compare.cargo_build(src, dest, self.cache):
+                    raise RuntimeError("interrupted")
+            run.assert_not_called()
+            with compare.cargo_build(src, dest, self.cache) as retry:
+                self.assertEqual(retry["CARGO_TARGET_DIR"], str(target))
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][:2], ["cargo", "clean"])
 
     def test_concurrent_publication_and_reuse(self):
         # Hold both private builds halfway through, then race the real rename.
