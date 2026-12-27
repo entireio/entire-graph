@@ -50,10 +50,16 @@ fn fsharp_literals(text: &str) -> String {
     )
 }
 
-// A C preprocessor line, an Objective-C directive or a C comment keeps the
-// file Objective-C. Octave's `#` comments name no directive. MATLAB markers
-// inside a C block comment, and C markers inside a MATLAB `%{ ... %}` block,
-// do not count.
+// A `.m` file is MATLAB by its content, strongest evidence first. A C
+// preprocessor line, an Objective-C directive or a C comment keeps it
+// Objective-C; a MATLAB comment, function or class definition makes it
+// MATLAB. Without either, statements decide: C code (a brace opening or
+// closing a body, a method or typed declaration, an Objective-C literal or
+// message, outside C comments) keeps it Objective-C, and assignments, calls, control lines or
+// `end`, which C allows only inside a braced body, make it a MATLAB script.
+// A file with neither, empty for one, stays Objective-C. Octave's `#`
+// comments name no directive. MATLAB markers inside a C block comment, and
+// C markers inside a MATLAB `%{ ... %}` block, do not count.
 fn matlab(text: &str) -> bool {
     let c_family = re!(
         r"(?m)^[ \t]*(?:#[ \t]*(?:import|include|define|undef|if|ifdef|ifndef|elif|else|endif|pragma)\b|@(?:interface|implementation|protocol|class|end|import|property|synthesize)\b|//|/\*)"
@@ -61,7 +67,22 @@ fn matlab(text: &str) -> bool {
     let matlab =
         re!(r"(?m)^[ \t]*(?:%|function(?:[ \t]+[A-Za-z_\[]|[ \t]*\[)|classdef[ \t]+[A-Za-z_(])");
     let block = re!(r"(?ms)^[ \t]*%\{[ \t]*\r?$.*?^[ \t]*%\}[ \t]*\r?$");
-    matlab.is_match(&blank(text, re!(r"(?s)/\*.*?\*/"))) && !c_family.is_match(&blank(text, block))
+    let code = blank(text, block);
+    if c_family.is_match(&code) {
+        return false;
+    }
+    let text = blank(text, re!(r"(?s)/\*.*?\*/"));
+    if matlab.is_match(&text) {
+        return true;
+    }
+    let c_code = re!(
+        r#"(?m)[)\w][ \t]*\{[ \t]*\r?$|^[ \t]*\}[ \t]*(?:else\b|while\b|\r?$)|^[ \t]*[-+][ \t]*\([ \t]*\w|@["\[{]|\^[ \t]*\{|^[ \t]*\[\[|^[ \t]*case\b[^\n]*:[ \t]*\r?$|@(?:autoreleasepool|selector|encode|try|catch|finally|throw|synchronized|dynamic|optional|required)\b|^[ \t]*(?:typedef|struct|enum|union)[ \t]+\w|^[ \t]*return[ \t]+[^;\s%]|^[ \t]*(?:(?:unsigned|signed|const|static|extern|volatile|inline)[ \t]+)*(?:void|char|short|int|long|float|double|bool|id|[A-Za-z_]\w*_t|[A-Z]\w*)[ \t*]+[A-Za-z_]\w*[ \t]*[;=(\[,]|^[ \t]*\[[A-Za-z_]\w*[ \t]+[A-Za-z_]\w*(?::[^\]\n]*)?\][ \t]*;"#
+    );
+    let statement = re!(
+        r"(?m)^[ \t]*(?:end[ \t]*[;,]?[ \t]*\r?$|(?:if|elseif|while|for|parfor|switch|case|otherwise|try|catch|else)\b|\[[^\]\n=]*\][ \t]*=[^=]|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\([^()\n]*\)|\{[^{}\n]*\})*[ \t]*=[^=]|[A-Za-z_][\w.]*[ \t]*\([^\n]*\)[ \t]*[;,]?[ \t]*\r?$)"
+    );
+    // A trailing C comment can hide the brace that ends a line.
+    !c_code.is_match(&c_comments(&code)) && statement.is_match(&text)
 }
 
 // GLSL allows only comments before `#version`, so a version line inside an
@@ -181,6 +202,34 @@ mod tests {
             // A C marker inside a MATLAB block comment.
             ("%{\n#include \"mex.h\"\n// C side\n%}\nfunction y = f(x)\n  y = x;\nend\n", Some("MATLAB")),
             ("", None),
+            ("\n\n", None),
+            // A script of statements alone, with no comment or definition.
+            ("data = [3 1 2];\ns = sort(data);\nfprintf('%d\\n', s);\n", Some("MATLAB")),
+            ("x = 1;\nplot(x)\n", Some("MATLAB")),
+            ("[a, b] = deal(1, 2);\nr.total = a + b;\n", Some("MATLAB")),
+            ("for k = 1:3\n  disp(k)\nend\n", Some("MATLAB")),
+            ("c = {\n  'a', 'b'\n};\nshow(c)\n", Some("MATLAB")),
+            // Statements beside C code stay with the extension.
+            ("x = 1;\nint f(void) {\n  return x;\n}\n", None),
+            ("static int count = 0;\n", None),
+            ("NSString *name = @\"x\";\n", None),
+            ("- (void)run;\nx = 1;\n", None),
+            ("typedef struct Point Point;\n", None),
+            ("[self run];\nx = 1;\n", None),
+            ("x = 1;\n}\n", None),
+            ("@autoreleasepool\nx = f(1);\n", None),
+            // A trailing comment does not hide C code.
+            ("if (ready) { // go\n    count = count + 1;\n} // done\n", None),
+            ("while (n > 0) { /* loop */\n    n = n - 1;\n}  /* end */\n", None),
+            ("arr = @[a, b];\n", None),
+            ("d = @{k: v};\n", None),
+            ("dispatch_async(q, ^{\n  self.label.text = text;\n});\n", None),
+            ("[[NSApp delegate] run];\nx = 1;\n", None),
+            ("switch (k)\ncase 1:\n  x = 2;\n", None),
+            // A MATLAB anonymous function is no Objective-C literal.
+            ("f = @(x) x + 1;\ny = f(2);\n", Some("MATLAB")),
+            // A bare name names neither language.
+            ("NS_ASSUME_NONNULL_BEGIN\n", None),
         ] {
             assert_eq!(
                 classify("lib/a.m", "Objective-C", source.as_bytes()),

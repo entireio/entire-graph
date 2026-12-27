@@ -14,8 +14,9 @@ function p = fit(x, y)
 p = calibrate(x) + y;
 end
 
-file "analysis/values.m" 7
+file "analysis/values.m" 22
 x = 1;
+y = fit(x, 2);
 
 file "app/Widget.h" 82
 #import <Foundation/Foundation.h>
@@ -39,4 +40,8 @@ end
 function o = offset(x)
 o = x - 1;
 end
+
+file "app/show.m" 38
+r = calibrate(4);
+fprintf('%d\n', r);
 
