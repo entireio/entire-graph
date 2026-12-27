@@ -1453,6 +1453,21 @@ fn statements_start_where_the_lexer_says_and_commands_are_text() {
             "a = b -c;",
             &["f CALLS b", "f CALLS c"][..],
         ),
+        (
+            "command after catch's identifier",
+            "try\n  x = 1;\ncatch err hold on\nend",
+            &[][..],
+        ),
+        (
+            "call after catch's identifier",
+            "try\n  x = 1;\ncatch err show(err)\nend",
+            &["f CALLS show"][..],
+        ),
+        (
+            "call on the line after catch",
+            "try\n  x = 1;\ncatch\n  show(1);\nend",
+            &["f CALLS show"][..],
+        ),
         ("command", "hold on", &[][..]),
         (
             "call after a condition",
