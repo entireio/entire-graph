@@ -1410,3 +1410,62 @@ fn an_option_name_is_never_a_call_in_any_expression() {
         );
     }
 }
+
+#[test]
+fn a_quote_after_a_blank_is_a_string_when_it_closes_on_its_line() {
+    let hi = "function hi()\nend\n";
+    for (case, line, want) in [
+        (
+            "command string after a condition",
+            "if (x) disp 'hi', end",
+            &[][..],
+        ),
+        ("transpose after a blank", "y = x ';", &[][..]),
+        ("transpose of end after a blank", "y = x(end ');", &[][..]),
+        ("transpose with no blank", "y = x';", &[][..]),
+        (
+            "two quotes on the line read as a string",
+            "y = a ' + hi ';",
+            &[][..],
+        ),
+        (
+            "call after a transpose",
+            "y = x '; hi();",
+            &["f CALLS hi"][..],
+        ),
+        (
+            "call after a command string",
+            "disp 'x'; hi();",
+            &["f CALLS hi"][..],
+        ),
+        (
+            "string inside a list",
+            "y = [x 'hi']; hi();",
+            &["f CALLS hi"][..],
+        ),
+    ] {
+        let f = format!("function f(x)\n{line}\nend\n");
+        assert_eq!(edges(&[("hi.m", hi), ("f.m", &f)]), want, "{case}");
+    }
+}
+
+#[test]
+fn parameters_outputs_and_argument_counts_are_variables() {
+    let names = "function r = varargin()\nr = 1;\nend\nfunction r = varargout()\nr = 1;\nend\nfunction r = nargin()\nr = 1;\nend\nfunction r = nargout()\nr = 1;\nend\n";
+    let f = format!("function varargout = f(varargin)\nx = varargin{{1}};\ny = varargout;\nn = nargin + nargout;\nend\n{names}");
+    let got = edges(&[("f.m", &f)]);
+    assert!(!got.iter().any(|e| e.starts_with("f CALLS")), "{got:?}");
+}
+
+#[test]
+fn a_long_condition_line_is_walked_once() {
+    let mut src = String::from("function f(a)\nif a");
+    for _ in 0..200_000 {
+        src.push_str(" elseif a");
+    }
+    src.push_str("\nend\nend\n");
+    let start = std::time::Instant::now();
+    let _ = inventory(&[("f.m", &src)]);
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}

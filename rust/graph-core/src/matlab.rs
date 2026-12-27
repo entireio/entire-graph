@@ -324,12 +324,14 @@ fn lex(src: &str) -> (Vec<Token<'_>>, Option<&'static str>) {
         let start = i;
         let prev = out.last();
         let after_dot = prev.is_some_and(|t| t.kind == Kind::Punct && t.text == ".");
-        // A quote right after a value is the transpose operator.
-        // A quote after a value is the transpose operator; outside `[]` and
-        // `{}` also after a blank, `x '`, where a blank parts no elements.
+        // A quote right after a value is the transpose operator. After a
+        // blank, outside `[]` and `{}`, it may also open a command's string,
+        // `disp 'hi'`: a quote that closes later on the line is a string,
+        // and only one that does not, `y = x ';`, is a transpose. Inside
+        // `[]` and `{}` a blank parts elements, so it opens a string.
         let in_list = brackets.last().is_some_and(|&c| c != b'(');
         let transpose = c == b'\''
-            && (!space || !in_list)
+            && (!space || (!in_list && !string_end(b, i, c, false).1))
             && prev.is_some_and(|t| {
                 (t.kind == Kind::Ident && (!keyword(t.text) || (t.text == "end" && t.depth > 0)))
                     || matches!(t.kind, Kind::Number | Kind::Str)
@@ -911,10 +913,15 @@ pub(crate) fn scan(src: &str) -> Scan {
                 }
                 let (def, next) = function_header(&ts, i, i + 1, &stack, &out);
                 let idx = out.defs.len();
+                // Parameters, outputs and the argument counts are the
+                // function's variables, never call targets.
                 for name in def.params.iter().chain(&def.outputs) {
-                    if name != "~" && name != "varargin" && name != "varargout" {
+                    if name != "~" {
                         out.assign(idx, name, false);
                     }
+                }
+                for name in ["nargin", "nargout"] {
+                    out.assign(idx, name, false);
                 }
                 out.defs.push(def);
                 stack.push(Block::Function(idx));
@@ -1077,12 +1084,18 @@ pub(crate) fn scan(src: &str) -> Scan {
             || (t.is("@") && ts.get(i + 1).is_some_and(|p| p.is("(")))
         {
             // The condition ends at the statement's end or at a keyword
-            // that starts another, `if x else hold on`.
-            let end = (i + 1..skip_statement(&ts, i))
-                .find(|&k| {
-                    ts[k].ident() && ts[k].depth == 0 && keyword(ts[k].text) && !ts[k - 1].is(".")
-                })
-                .unwrap_or_else(|| skip_statement(&ts, i));
+            // that starts another, `if x else hold on`: one forward scan,
+            // and the walk resumes there.
+            let mut end = i + 1;
+            while end < ts.len()
+                && ts[end].kind != Kind::End
+                && !(ts[end].ident()
+                    && ts[end].depth == 0
+                    && keyword(ts[end].text)
+                    && !ts[end - 1].is("."))
+            {
+                end += 1;
+            }
             i = expression(&ts, i, end, func, &mut out);
             continue;
         }

@@ -1083,9 +1083,10 @@ method lookup. The reasons, in the words of that error:
 - MATLAB blocks nest deeper than 128 levels (deeper declarations are not
   read).
 
-A quote after a value is a transpose, outside `[]` and `{}` also after a
-blank (`x '`); inside them a blank parts elements, so `[x 'a']` holds a
-string. The legacy Go engine keeps
+A quote directly after a value is a transpose. After a blank, outside `[]`
+and `{}`, a quote that closes later on its line opens a string
+(`disp 'hi'`), and only one that does not is a transpose (`y = x ';`).
+Inside `[]` and `{}` a blank parts elements, so `[x 'a']` holds a string. The legacy Go engine keeps
 MATLAB inventory-only.
 
 ## Zig nested types and qualified calls
