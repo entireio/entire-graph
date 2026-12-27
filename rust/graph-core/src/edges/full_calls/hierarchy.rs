@@ -322,7 +322,10 @@ impl<'a> Index<'a> {
         bindings: impl Fn(&str) -> Option<&'b imports::Bindings<'b>>,
     ) -> Self {
         let type_imports = &modules.type_imports;
-        let mut index = Self::default();
+        let mut index = Self {
+            scala: receivers::scala::Dispatch::new(inv),
+            ..Self::default()
+        };
         index.cpp_externs(inv);
         let mut ambiguous = HashSet::new();
         let without_const = std::cell::RefCell::new(HashSet::new());

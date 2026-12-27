@@ -33,6 +33,7 @@ pub(super) struct Index<'a> {
     parent: HashMap<&'a str, &'a str>,
     python_multiple_bases: HashSet<&'a str>,
     ruby: self_class::Classes<'a>,
+    scala: receivers::scala::Dispatch<'a>,
     children: HashMap<&'a str, Vec<&'a str>>,
     // Every resolved supertype, interfaces included, in declaration order.
     supers: HashMap<&'a str, Vec<&'a str>>,

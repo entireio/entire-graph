@@ -5,6 +5,7 @@ mod declared;
 #[cfg(test)]
 mod js_property_tests;
 mod positions;
+pub(super) mod scala;
 pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
@@ -617,6 +618,9 @@ impl<'a> Calls<'a> {
         {
             return;
         }
+        if from.language == "Scala" {
+            idx.scala.emit(self, from, block, offset, emit);
+        }
         let stripped = match from.language.as_str() {
             "Ruby" => ruby::mask(block),
             "PHP" => dynamic::php_mask(block),
@@ -833,6 +837,11 @@ impl<'a> Calls<'a> {
         };
         for c in pattern.captures_iter(&stripped) {
             let raw = c.get(1).unwrap();
+            // Only parsed Scala selections may bind this, including when
+            // the parent order was undecidable and emitted no relation.
+            if from.language == "Scala" && raw.as_str() == "this" {
+                continue;
+            }
             if javascript || from.language == "TypeScript" {
                 let scan = self.js.get(from.file_path.as_str());
                 if let Some(ty) = scan.and_then(|s| {

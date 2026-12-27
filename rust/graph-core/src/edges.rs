@@ -1622,10 +1622,11 @@ impl Calls<'_> {
         mut tokens: Option<&mut scip::Tokens>,
     ) -> std::collections::BTreeMap<&'a str, bool> {
         let mut names = std::collections::BTreeMap::new();
-        let crate::syntax::call_sites::Exclusions::ScalaCalls(calls) = &self.source.call_exclusions
+        let crate::syntax::call_sites::Exclusions::ScalaCalls(facts) = &self.source.call_exclusions
         else {
             return names;
         };
+        let calls = &facts.direct;
         let first = calls.partition_point(|call| call.name.start < offset);
         for call in &calls[first..] {
             let site = &call.name;
