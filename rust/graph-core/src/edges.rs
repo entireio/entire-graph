@@ -1297,19 +1297,23 @@ struct Calls<'a> {
 /// Direct recursion: the edge from the caller to itself, when a bare call
 /// to its own name in its body can bind to nothing else. Each call scan
 /// drops that name because a scanned block also holds the declaration
-/// header; this asks again for the body alone. The call must lie below the
-/// line of the declaration's name token, which the syntax tree records, so
-/// a header never counts and a one-line body gets no edge. The caller must
-/// be the only declaration of the name in `same_file`, and the scan must
-/// not have found the name `shadowed` by an import, parameter or scope. A
-/// bare call in a method reaches the method only where the language calls
-/// an unqualified name on the receiver. `block` starts at byte `offset` of
-/// `content` and may be masked, keeping its byte positions.
+/// header; this asks again for the body alone. A call counts only below
+/// the line of the declaration's name token, which the syntax tree
+/// records, so a header never counts and a one-line body gets no edge;
+/// only outside every declaration nested in the caller, whose calls are
+/// its own; and only as a call, never as a callback argument or behind a
+/// qualifier (`a::f`, `a->f`, `$a`, `\\f`). The caller must be the only
+/// declaration of the name in `same_file`, and the scan must not have found
+/// the name `shadowed` by an import, parameter or scope. A bare call in a
+/// method reaches the method only where the language calls an unqualified
+/// name on the receiver. `block` starts at byte `offset` of `content` and
+/// may be masked, keeping its byte positions; `symbols` are the file's.
 pub(super) fn recursion(
     from: &Symbol,
     same_file: &[&Symbol],
     shadowed: bool,
     content: &[u8],
+    symbols: &[Symbol],
     block: &str,
     offset: usize,
 ) -> Option<Relation> {
@@ -1340,8 +1344,35 @@ pub(super) fn recursion(
         .nth(below - 1)?
         .0;
     let body = (from.source_start_byte + header + 1).checked_sub(offset)?;
-    let names = resolver::scan_names(block.get(body..)?, js(lang), lang == "Dart", false);
-    if !names.contains_key(from.name.as_str()) {
+    let text = block.get(body..)?;
+    let mut tokens = scip::Tokens::default();
+    resolver::scan_names_with_sites(
+        text,
+        js(lang),
+        lang == "Dart",
+        false,
+        None,
+        Some(&mut tokens),
+    );
+    let nested = |at: usize| {
+        symbols.iter().any(|s| {
+            s.id != from.id
+                && from.source_start_byte <= s.source_start_byte
+                && s.source_end_byte <= from.source_end_byte
+                && (s.source_start_byte..s.source_end_byte).contains(&at)
+        })
+    };
+    let qualified = |at: usize| {
+        let before = text.as_bytes()[..at].trim_ascii_end();
+        [b"::".as_slice(), b"->", b".", b"\\", b"$"]
+            .iter()
+            .any(|q| before.ends_with(q))
+    };
+    if !tokens
+        .offsets(&from.name)
+        .iter()
+        .any(|&at| !tokens.callback(at) && !qualified(at) && !nested(offset + body + at))
+    {
         return None;
     }
     let mut r = resolved_call(from, from, 0.92, RECURSIVE_REASON, "file", "exact");
@@ -1372,13 +1403,17 @@ impl Calls<'_> {
             || self
                 .py
                 .as_ref()
-                .is_some_and(|py| !py.generic_allowed(Some(from), name));
+                .is_some_and(|py| !py.generic_allowed(Some(from), name))
+            // The JavaScript scopes do not record a local `const` that
+            // shadows the function, so a JavaScript call is never decided.
+            || js(&from.language);
         let same_file = self.file.get(name).map_or(&[][..], Vec::as_slice);
         recursion(
             from,
             same_file,
             shadowed,
             &self.source.content,
+            &self.source.symbols,
             block,
             offset,
         )

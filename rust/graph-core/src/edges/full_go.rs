@@ -419,9 +419,9 @@ impl<'a> Index<'a> {
                         .symbols
                         .iter()
                         .any(|c| c.name == name && c.container_id == s.id);
-                    if let Some(r) =
-                        super::recursion(s, &same_file, shadowed, &f.content, &masked, offset)
-                    {
+                    if let Some(r) = super::recursion(
+                        s, &same_file, shadowed, &f.content, &f.symbols, &masked, offset,
+                    ) {
                         emit(r);
                     }
                 }

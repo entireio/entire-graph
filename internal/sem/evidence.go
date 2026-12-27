@@ -61,7 +61,9 @@ func WorstEvidenceState(states ...EvidenceState) EvidenceState {
 const RecursiveEvidence = "recursive"
 
 // RecursiveCall reports whether relation is direct recursion: a call from a
-// symbol to itself, marked with RecursiveEvidence. The edge is listed with
+// symbol to itself. The engine's recursion rule marks it with
+// RecursiveEvidence; a self-render of a JSX component, emitted before that
+// rule, is recursion too and carries render_site evidence. The edge is listed with
 // the others, but it never counts as a caller, callee or dependent, and it
 // carries no ranking signal; every consumer that gathers those skips it.
 // Mutual recursion is two ordinary edges and counts as usual.

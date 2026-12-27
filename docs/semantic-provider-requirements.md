@@ -105,7 +105,8 @@ profile never silently drops a relation family.
   with only the first evidence item, of kind `test_scope` or `test_support`
   (see [Rust tests](language-support.md#rust-tests)), so consumers can tell it
   from production code. The header still lists `TESTS` among the skipped
-  families, since the family itself is not computed.
+  families, since the family itself is not computed. A recursive self-call
+  likewise keeps its first evidence item, of kind `recursive` (see `CALLS`).
   **Speed/throughput claims belong to `fast`.**
 - `syntax-only` — file/symbol inventory and structure (`DEFINES`, `CONTAINS`)
   only, plus warnings, partial failures, and freshness metadata. No relation
@@ -333,15 +334,20 @@ Relation vocabulary:
   Direct recursion is an edge. A function that calls itself gets one `CALLS`
   edge from itself to itself, marked as recursive. A self-call is a real
   dependency: changing the function's contract changes its own call. The
-  mark is a first evidence item of kind `recursive` (kept in every profile)
+  mark is a first evidence item of kind `recursive` (kept in every profile
+  that emits the edge; C emits it in the full profile only)
   and the reason `direct recursion: call expression resolved to the caller
   itself`; the edge is `exact` at confidence 0.92, like any same-file call.
   The engine emits it only where the call can bind to nothing else: the
-  call lies in the body, below the line of the declaration's name, the
+  call lies in the body, below the line of the declaration's name and
+  outside any declaration nested in the function, it is a call (not a
+  callback argument) without a qualifier (`a::f`, `a->f`, `a.f`), the
   function is the only declaration of that name in its file, and no import,
   parameter or nested scope shadows the name. A method qualifies only in
   languages where a bare call reaches the receiver (Java, C#, C++, Dart,
-  Groovy, Kotlin, Scala, Ruby, Swift). A one-line body gets no edge. That
+  Groovy, Kotlin, Scala, Ruby, Swift). A one-line body gets no edge, and
+  neither does a JavaScript or TypeScript function, whose local declarations
+  the engine cannot yet tell from the function itself. That
   edge never counts as a caller or a dependent. `impact`, `risk` and
   `neighbors` report the same counts as without it, and a recursive function
   with no other caller still reports that it has none. A single-function

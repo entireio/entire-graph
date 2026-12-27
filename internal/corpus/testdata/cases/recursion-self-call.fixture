@@ -117,3 +117,53 @@ fun plain(n: Int): Int {
     return n + 1
 }
 
+file "q.rs" 88
+fn read(p: &str) -> String {
+    std::fs::read_to_string(p).unwrap();
+    fs::read(p)
+}
+
+file "q.cpp" 94
+void sort(int* a, int n)
+{
+    std::sort(a, a + n);
+}
+
+void Node::run()
+{
+    Other::run();
+}
+
+file "q.c" 64
+int write(struct s *sys, int fd)
+{
+    return sys->write(fd);
+}
+
+file "q.js" 185
+function log(x) {
+  const log = console.log;
+  log(x);
+}
+function tick() {
+  setTimeout(tick, 1000);
+}
+function outer() {
+  function inner() {
+    return outer();
+  }
+  return inner;
+}
+
+file "q.rb" 34
+def load(p)
+  Kernel::load(p)
+end
+
+file "q.php" 64
+<?php
+function save($o) {
+    $o->save();
+    Repo::save($o);
+}
+

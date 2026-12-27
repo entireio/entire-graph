@@ -299,6 +299,7 @@ impl<'a> Index<'a> {
                             &same_file,
                             shadowed,
                             &file.content,
+                            &file.symbols,
                             scanned,
                             offset,
                         ) {

@@ -3,7 +3,8 @@
 //! symbol through an import the engine resolved, directly or through a
 //! helper of its own file that it calls. Only resolved calls count: a name
 //! in a string or comment is no call, and a call the engine could not
-//! resolve, or resolved only by name, links nothing.
+//! resolve, or resolved only by name, links nothing. JavaScript-family
+//! specs are left to the spec pass, which links their test callbacks.
 
 use crate::model::{Evidence, Inventory, Relation};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -61,7 +62,11 @@ pub(crate) struct Calls {
 impl Calls {
     pub(crate) fn new(inv: &Inventory) -> Self {
         let mut this = Self::default();
-        for f in inv.files.iter().filter(|f| test_path(&f.path)) {
+        // A JavaScript-family test is a callback the spec pass links from
+        // its file; a named function in a spec file is a helper.
+        for f in inv.files.iter().filter(|f| {
+            test_path(&f.path) && !super::js(&f.language) && !super::js_importer(&f.path)
+        }) {
             for s in &f.symbols {
                 this.in_tests.insert(s.id.clone());
                 if !matches!(s.kind.as_str(), "function" | "method") {

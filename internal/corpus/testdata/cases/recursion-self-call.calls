@@ -1,7 +1,7 @@
-A function that calls its own name in its body gets one CALLS edge to itself, marked recursive; a declaration header, a parameter of the same name, a nested namesake, an overload and a method whose bare call reaches a module function give none, and mutual recursion stays two ordinary edges
+A function that calls its own name in its body gets one CALLS edge to itself, marked recursive; a declaration header, a parameter of the same name, a nested namesake, a qualified or arrow call of a same-named function, a callback reference, a call inside a nested function, an overload and a method whose bare call reaches a module function give none, JavaScript and TypeScript give none while their local declarations cannot be told from the function, and mutual recursion stays two ordinary edges
 + Python:a.py:function:fact -> Python:a.py:function:fact exact
-+ JavaScript:a.js:function:walk -> JavaScript:a.js:function:walk exact
-+ TypeScript:a.ts:function:count -> TypeScript:a.ts:function:count exact
+- JavaScript:a.js:function:walk -> JavaScript:a.js:function:walk
+- TypeScript:a.ts:function:count -> TypeScript:a.ts:function:count
 + Java:B.java:method:B.fact -> Java:B.java:method:B.fact exact
 + C:b.c:function:fact -> C:b.c:function:fact exact
 + Go:a.go:function:fib -> Go:a.go:function:fib exact
@@ -25,3 +25,11 @@ A function that calls its own name in its body gets one CALLS edge to itself, ma
 - Kotlin:b.kt:function:plain -> Kotlin:b.kt:function:plain
 - Java:A.java:method:A.over#sig:7617144ad15dc90e -> Java:A.java:method:A.over#sig:7617144ad15dc90e
 - Java:A.java:method:A.over#sig:c7dad5970c9d6680 -> Java:A.java:method:A.over#sig:c7dad5970c9d6680
+- Rust:q.rs:function:read -> Rust:q.rs:function:read
+- C++:q.cpp:function:sort -> C++:q.cpp:function:sort
+- C:q.c:function:write -> C:q.c:function:write
+- Ruby:q.rb:function:load -> Ruby:q.rb:function:load
+- PHP:q.php:function:save -> PHP:q.php:function:save
+- JavaScript:q.js:function:log -> JavaScript:q.js:function:log
+- JavaScript:q.js:function:tick -> JavaScript:q.js:function:tick
+- JavaScript:q.js:function:outer -> JavaScript:q.js:function:outer
