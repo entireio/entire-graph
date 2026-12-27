@@ -44,3 +44,7 @@ assignment; `main` emits that route today.
 A struct field that is ever given a stripping helper in the file gives no
 route where it is used as middleware, even after it is overwritten with a
 middleware that does not strip.
+
+A struct field written from an untracked value (a local, a parameter, a call
+result) in a file that contains stripping code gives no route where it is
+used as middleware.

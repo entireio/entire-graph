@@ -1755,8 +1755,8 @@ struct Resolver<'a> {
     param_value_use: HashSet<&'a str>,
     /// Declared types of package variables, for closures that capture them.
     pkg_var_types: HashMap<&'a str, &'a str>,
-    /// Field names given a stripping middleware anywhere in the file
-    /// (`collect_strip_fields`); order and overwrites are not analysed.
+    /// Fields whose writes may give them a stripping middleware
+    /// (`collect_strip_fields`).
     strip_fields: HashSet<&'a str>,
     /// Origins of names this file does not declare, one per name.
     undeclared_origins: HashMap<&'a str, OriginId>,
@@ -2358,54 +2358,29 @@ impl<'a> Resolver<'a> {
         oid
     }
 
-    /// Pre-pass: every field name given a stripping value anywhere in the
-    /// file, by assignment (`s.strip = …`) or composite literal
-    /// (`S{strip: …}`). Order and overwrites are not analysed.
+    /// Pre-pass over every write to a field in the file (`s.f = v` or
+    /// `S{f: v}`), reading only the expression written, with no value
+    /// tracking. A write is directly stripping (a stripping literal, or a
+    /// stripping same-file function or method named), directly
+    /// non-stripping (a non-stripping literal or same-file function or
+    /// method named, a selector into an imported package, `nil`), or
+    /// unknown (anything else: a local, a parameter, a call result, …). A
+    /// field may strip when any write is directly stripping, or when any
+    /// write is unknown and the file contains stripping code (its source
+    /// names `StripPrefix`). Order and overwrites are not analysed.
     fn collect_strip_fields(&mut self, root: Node) -> bool {
-        let mut stack = vec![(root, None::<Node>)];
-        let mut found: Vec<(&'a str, Node, Option<Node>)> = Vec::new();
-        // Per function (by start offset): every value given to each local
-        // (`:=`, `=`, `var`) and the parameter names; built in this one pass.
-        let mut locals: HashMap<(usize, &'a str), Vec<Node>> = HashMap::new();
-        let mut params: HashSet<(usize, &'a str)> = HashSet::new();
-        while let Some((n, func)) = stack.pop() {
+        let file_strips = self.src.contains("StripPrefix");
+        let mut funcs: HashSet<&'a str> = HashSet::new();
+        let mut writes: Vec<(&'a str, Node)> = Vec::new();
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
             if !charge(&mut self.budget, 1) {
                 return false;
             }
-            let func = if matches!(
-                n.ty(),
-                b"function_declaration" | b"method_declaration" | b"func_literal"
-            ) {
-                Some(n)
-            } else {
-                func
-            };
-            let key = func.map_or(0, |f| f.start());
             match n.ty() {
-                b"parameter_declaration" | b"variadic_parameter_declaration" => {
-                    for (name, _) in param_name_nodes(n, self.src) {
-                        params.insert((key, name));
-                    }
-                }
-                b"var_spec" => {
-                    let names = spec_names(n, self.src);
-                    let vals = n.field(b"value").map(list_items).unwrap_or_default();
-                    if names.len() == vals.len() {
-                        for (name, v) in names.into_iter().zip(vals) {
-                            locals.entry((key, name)).or_default().push(v);
-                        }
-                    }
-                }
-                b"short_var_declaration" => {
-                    let lhs = n.field(b"left").map(list_items).unwrap_or_default();
-                    let rhs = n.field(b"right").map(list_items).unwrap_or_default();
-                    if lhs.len() == rhs.len() {
-                        for (l, r) in lhs.into_iter().zip(rhs) {
-                            let l = unparen(l);
-                            if l.ty() == b"identifier" {
-                                locals.entry((key, self.text(l))).or_default().push(r);
-                            }
-                        }
+                b"function_declaration" | b"method_declaration" => {
+                    if let Some(name) = n.field(b"name") {
+                        funcs.insert(self.text(name));
                     }
                 }
                 b"assignment_statement" => {
@@ -2416,10 +2391,8 @@ impl<'a> Resolver<'a> {
                             let l = unparen(l);
                             if l.ty() == b"selector_expression" {
                                 if let Some(f) = l.field(b"field") {
-                                    found.push((self.text(f), r, func));
+                                    writes.push((self.text(f), r));
                                 }
-                            } else if l.ty() == b"identifier" {
-                                locals.entry((key, self.text(l))).or_default().push(r);
                             }
                         }
                     }
@@ -2445,48 +2418,56 @@ impl<'a> Resolver<'a> {
                             .filter(|_| val.ty() == b"literal_element")
                             .unwrap_or(val);
                         if matches!(key.ty(), b"identifier" | b"field_identifier") {
-                            found.push((self.text(key), val, func));
+                            writes.push((self.text(key), val));
                         }
                     }
                 }
                 _ => {}
             }
-            stack.extend(n.children().into_iter().map(|c| (c, func)));
+            stack.extend(n.children());
         }
-        // A local stored into a field strips if ANY value it is given in its
-        // function may strip (no ordering); a parameter does not. Each local
-        // is decided once.
-        let mut memo: HashMap<(usize, &'a str), bool> = HashMap::new();
-        for (name, val, func) in found {
+        for (field, val) in writes {
             let v = unparen(val);
-            let key = (func.map_or(0, |f| f.start()), self.text(v));
-            let strips = if v.ty() == b"identifier" && func.is_some() && locals.contains_key(&key) {
-                if let Some(&known) = memo.get(&key) {
-                    known
-                } else {
-                    let mut any = false;
-                    for &value in locals.get(&key).map(Vec::as_slice).unwrap_or(&[]) {
-                        let Some(st) = self.eval_may_strip(value) else {
-                            return false;
-                        };
-                        if st {
-                            any = true;
-                            break;
-                        }
-                    }
-                    memo.insert(key, any);
-                    any
+            // Some(true|false): directly (non-)stripping; None: unknown.
+            let direct = match v.ty() {
+                b"func_literal" => {
+                    let Some(st) = self.eval_may_strip(v) else {
+                        return false;
+                    };
+                    Some(st)
                 }
-            } else if v.ty() == b"identifier" && func.is_some() && params.contains(&key) {
-                false
-            } else {
-                let Some(st) = self.eval_may_strip(v) else {
-                    return false;
-                };
-                st
+                b"nil" => Some(false),
+                b"identifier" if self.text(v) == "nil" => Some(false),
+                b"identifier" if funcs.contains(self.text(v)) => {
+                    let name = self.text(v);
+                    Some(
+                        self.helpers
+                            .fn_params
+                            .get(name)
+                            .is_some_and(|m| m.iter().any(|&b| b)),
+                    )
+                }
+                b"selector_expression" => {
+                    let operand = v.field(b"operand").map(unparen);
+                    let sel = v.field(b"field").map(|f| self.text(f)).unwrap_or("");
+                    if operand.is_some_and(|o| {
+                        o.ty() == b"identifier" && self.imports.contains_key(self.text(o))
+                    }) {
+                        Some(false)
+                    } else if funcs.contains(sel) {
+                        Some(
+                            self.helpers
+                                .method_mask("", sel)
+                                .is_some_and(|m| m.first() == Some(&true)),
+                        )
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
             };
-            if strips {
-                self.strip_fields.insert(name);
+            if direct == Some(true) || (direct.is_none() && file_strips) {
+                self.strip_fields.insert(field);
             }
         }
         true
@@ -3147,18 +3128,7 @@ impl<'a> Resolver<'a> {
                         self.write_state(bid, b);
                     }
                 }
-                // A field assigned a stripping value: later uses strip.
-                if paired && l.ty() == b"selector_expression" {
-                    let Some(strips) = self.eval_may_strip(rhs[i]) else {
-                        return false;
-                    };
-                    if strips {
-                        if let Some(f) = l.field(b"field") {
-                            let name = self.text(f);
-                            self.strip_fields.insert(name);
-                        }
-                    }
-                }
+
                 continue;
             }
             let name = self.text(l);
@@ -4214,37 +4184,35 @@ impl<'a> Resolver<'a> {
                 let mut bad = self.param_value_use.contains(key.1);
                 let mut unplaced = false;
                 let n_args = self.param_args.get(&key).map_or(0, Vec::len);
-                {
-                    for k in 0..n_args {
-                        if !charge(&mut self.budget, 1) {
-                            return false;
-                        }
-                        let Some(arg) = self.param_args.get(&key).and_then(|a| a.get(k)) else {
-                            break;
-                        };
-                        let (arg_chain, arg_kind, arg_prefix_empty, arg_origin) =
-                            (arg.chain, arg.kind, arg.prefix.is_empty(), arg.origin);
-                        // A forwarded router a closure rewrote is unknown.
-                        let Some(rewritten) = self.chain_rewritten(arg_chain) else {
-                            return false;
-                        };
-                        if rewritten {
-                            bad = true;
-                        } else if arg_kind == BindingKind::Known && arg_prefix_empty {
-                            match arg_origin {
-                                None => {}
-                                Some(aoid) => match self.origins[aoid].place(&self.origins, 0) {
-                                    Some((base, placed)) if base.is_empty() => {
-                                        if !placed {
-                                            unplaced = true;
-                                        }
+                for k in 0..n_args {
+                    if !charge(&mut self.budget, 1) {
+                        return false;
+                    }
+                    let Some(arg) = self.param_args.get(&key).and_then(|a| a.get(k)) else {
+                        break;
+                    };
+                    let (arg_chain, arg_kind, arg_prefix_empty, arg_origin) =
+                        (arg.chain, arg.kind, arg.prefix.is_empty(), arg.origin);
+                    // A forwarded router a closure rewrote is unknown.
+                    let Some(rewritten) = self.chain_rewritten(arg_chain) else {
+                        return false;
+                    };
+                    if rewritten {
+                        bad = true;
+                    } else if arg_kind == BindingKind::Known && arg_prefix_empty {
+                        match arg_origin {
+                            None => {}
+                            Some(aoid) => match self.origins[aoid].place(&self.origins, 0) {
+                                Some((base, placed)) if base.is_empty() => {
+                                    if !placed {
+                                        unplaced = true;
                                     }
-                                    _ => bad = true,
-                                },
-                            }
-                        } else {
-                            bad = true;
+                                }
+                                _ => bad = true,
+                            },
                         }
+                    } else {
+                        bad = true;
                     }
                 }
                 if bad {
@@ -4966,6 +4934,36 @@ func multi() {
                 .join(", "),
         );
         src.push_str("}\n}\nfunc main() {\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/y"]);
+    }
+
+    #[test]
+    fn constructor_fields_from_parameters_beside_a_stripping_helper() {
+        // 5,000 fields written from parameters (unknown writes) in a file
+        // with one stripping helper: a field passed to `Use` may strip, so
+        // its router gives no route; the plain mux keeps its route.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let n = 5_000;
+        let mut src = String::from("package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc stripAPI(n http.Handler) http.Handler { return http.StripPrefix(\"/api\", n) }\ntype Server struct{ f0 func(http.Handler) http.Handler }\nfunc New(");
+        src.push_str(
+            &(0..n)
+                .map(|i| format!("a{i} func(http.Handler) http.Handler"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        src.push_str(") *Server {\n\treturn &Server{");
+        src.push_str(
+            &(0..n)
+                .map(|i| format!("f{i}: a{i}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        src.push_str("}\n}\nfunc (s *Server) routes(r *chi.Mux) {\n\tr.Use(s.f0)\n\tr.Get(\"/x\", h)\n}\nfunc main() {\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/y\", h)\n\thttp.ListenAndServe(\":1\", m)\n}\n");
         let start = std::time::Instant::now();
         let (reg, rows) = resolve_source(src);
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
