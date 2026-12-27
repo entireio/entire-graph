@@ -874,18 +874,18 @@ impl<'a> Bindings<'a, '_> {
             .then(|| first.to_vec())
     }
 
-    fn result(&mut self, expr: Node, src: &[u8]) -> Option<usize> {
-        let expr = match self.table_argument(expr, src) {
-            Some(first) => single(&first)?,
-            None => expr,
-        };
-        if expr.ty() == b"tableconstructor" {
+    fn result(&mut self, nodes: &[Node], src: &[u8]) -> Option<usize> {
+        let first = single(nodes).and_then(|expr| self.table_argument(expr, src));
+        let nodes = first.as_deref().unwrap_or(nodes);
+        if let Some(expr) = single(nodes).filter(|expr| expr.ty() == b"tableconstructor") {
             let table = self.table(None);
             self.fields(expr, src, table, None);
             return Some(table);
         }
-        match self.names.get(identifier(expr, src)?) {
-            Some(Value::Table(table)) => Some(*table),
+        // A returned selector has the same binding as a local alias.
+        // Only a definite table can supply exports to a caller.
+        match self.binding(nodes, src)? {
+            Value::Table(table) => Some(table),
             _ => None,
         }
     }
@@ -895,7 +895,7 @@ impl<'a> Bindings<'a, '_> {
         let mut first = Value::Unknown;
         if let Some((_, values)) = children.split_first().filter(|_| !stmt.has_error()) {
             for (index, part) in values.split(|c| c.ty() == b",").enumerate() {
-                if let Some(table) = single(part).and_then(|expr| self.result(expr, src)) {
+                if let Some(table) = self.result(part, src) {
                     self.promote(table, None, None);
                     if index == 0 {
                         first = Value::Table(table);

@@ -3020,6 +3020,33 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_require_selects_the_returned_subtable() {
+        for (tail, expected) in [
+            ("return M.sub", Some("M.sub.ping")),
+            ("local a = M.sub; return a", Some("M.sub.ping")),
+            ("return (M)['sub']", Some("M.sub.ping")),
+            ("return setmetatable(M.sub, {})", Some("M.sub.ping")),
+            ("return M.other, M.sub", Some("M.other.ping")),
+            ("local a = M.sub; M.sub = {}; return a", Some("M.sub.ping")),
+            ("local a = M.sub; a.ping = nil; return M.sub", None),
+            ("return M[key]", None),
+            ("return M.missing", None),
+            (
+                "local a = M.sub; if flag then return M.sub end; return a",
+                Some("M.sub.ping"),
+            ),
+            ("if flag then return M.sub end; return M.other", None),
+            ("local a = M; if flag then a = {} end; return a.sub", None),
+        ] {
+            let source = format!(
+                "local M = {{ sub = {{}}, other = {{}} }}; function M.ping() end; \
+                 function M.sub.ping() end; function M.other.ping() end; {tail}"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+    }
+
+    #[test]
     fn lua_table_aliases_keep_export_identity() {
         for tail in [
             "local exported = M; return exported",
