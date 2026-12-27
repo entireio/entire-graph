@@ -581,7 +581,7 @@ jobs:
           persist-credentials: false
       # The shared setup-go cache may have been populated by a job that
       # never compiled these test packages. Keep a dedicated cache for
-      # compile-and-plan. Every push to main saves a fresh entry
+      # compile-and-plan. Every push to main tries to save a fresh entry
       # under its commit, and every run restores the newest one, falling back to
       # an older go.sum, then to any entry of this job, then to a setup-go entry
       # (same two directories, so the archive is compatible; that key format is
@@ -650,10 +650,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
-      # Saved after the bundle is uploaded. Shards wait for this job to finish, so
-      # on main this costs them the few seconds the save takes.
+      # Shards need the uploaded bundle, but only future runs use this cache.
+      # Bound archiving separately so a slow save cannot consume the usual
+      # ten minutes left in the job after compilation and upload.
       - name: Save the build cache for later runs
         if: ${{ github.event_name == 'push' }}
+        timeout-minutes: 8
+        continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

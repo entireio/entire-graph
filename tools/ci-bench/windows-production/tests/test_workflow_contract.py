@@ -79,6 +79,7 @@ TARGETS = {
         },
         "bundleCompression": 0,
         "cachePlatform": "Windows-x64",
+        "cacheSaveOptions": {"timeout-minutes": 8, "continue-on-error": True},
         "components": ["prepare", "core", "shards", "other", "vet"],
         "otherName": "non-heavy packages",
         # run_shard.py's watchdog stops a hung test (5m) or the whole shard
@@ -267,6 +268,7 @@ def prepare_job(prefix, target):
                 "name": "Save the build cache for later runs",
                 # Pull requests restore only; a push (to main, the only push trigger) saves.
                 "if": "${{ github.event_name == 'push' }}",
+                **target.get("cacheSaveOptions", {}),
                 "uses": f"actions/cache/save@{CACHE}",
                 "with": {"path": cache_paths, "key": cache_key},
             },
@@ -884,6 +886,16 @@ def per_target_mutations(prefix):
 def workflow_mutations():
     mutations = all_targets(per_target_mutations)
     mutations += [
+        ("windows cache save loses its deadline", replace_in_job(
+            "windows-test-prepare", "        timeout-minutes: 8\n", ""
+        )),
+        ("windows cache save becomes required", replace_in_job(
+            "windows-test-prepare", "        continue-on-error: true\n", ""
+        )),
+        ("windows bundle upload becomes optional", replace_in_job(
+            "windows-test-prepare", "      - name: Upload immutable Windows test bundle\n",
+            "      - name: Upload immutable Windows test bundle\n        continue-on-error: true\n",
+        )),
         ("windows vet job continue-on-error", replace_in_job(
             "windows-test-vet", "    timeout-minutes: 10\n", "    timeout-minutes: 10\n    continue-on-error: true\n"
         )),
@@ -1090,7 +1102,12 @@ class WorkflowContractTests(unittest.TestCase):
                     else:
                         self.assertEqual(job["if"], NOT_DRAFT)
                     for step in job["steps"]:
-                        self.assertNotIn("continue-on-error", step)
+                        if name == "windows-test-prepare" and step is job["steps"][-1]:
+                            self.assertEqual(step["uses"].split("@")[0], "actions/cache/save")
+                            self.assertIs(step["continue-on-error"], True)
+                            self.assertLess(step["timeout-minutes"], job["timeout-minutes"])
+                        else:
+                            self.assertNotIn("continue-on-error", step)
                         if name == f"{prefix}-test" and step["if"] == "cancelled()":
                             self.assertEqual(step, REJECT_CANCELLED)
                         elif name == f"{prefix}-test" and step["if"] == LIVE_STEP:
