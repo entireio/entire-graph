@@ -129,28 +129,26 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 }
 
 // goRouteEngineDifferences names the cases where the Rust engine is meant to
-// give other routes than the Go engine, each with its reason.
+// give other routes than the Go engine; each value is the sentence of the
+// trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
-	// Intent (a): a parameter is not the package variable of the same name;
-	// the Go engine counts the parameter's write as the package variable's.
-	"variadic parameter writing its own name keeps a package variable": "intent (a)",
 	// Intent (b): a router behind http.StripPrefix through a same-file helper
 	// gets no route; the Go engine does not see the helper used as a
 	// middleware value.
-	"captured variable written in an if branch":                          "intent (b)",
-	"captured variable written in a loop body":                           "intent (b)",
-	"captured parameter updated by a body-level mixed short declaration": "intent (b)",
-	"captured parameter updated by plain assignment":                     "intent (b)",
-	"mixed short declaration updates the same-scope name":                "intent (b)",
-	"observer registered inside a branch stays with its router":          "intent (b)",
-	"captured middleware written after registering still suppresses":     "intent (b)",
-	"c/closure capturing middleware reassigned after Use":                "intent (b)",
-	"stored closure capturing a stripping middleware":                    "intent (b)",
-	"middleware argument: method value on a value parameter":             "intent (b)",
-	"middleware argument: method value on a pointer parameter":           "intent (b)",
-	"middleware argument: method value on a captured receiver":           "intent (b)",
-	"middleware argument: method value on a package variable":            "intent (b)",
-	"middleware argument: With of a named stripping function":            "intent (b)",
+	"captured variable written in an if branch":                          "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"captured variable written in a loop body":                           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"captured parameter updated by a body-level mixed short declaration": "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"captured parameter updated by plain assignment":                     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"mixed short declaration updates the same-scope name":                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"observer registered inside a branch stays with its router":          "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"captured middleware written after registering still suppresses":     "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"c/closure capturing middleware reassigned after Use":                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"stored closure capturing a stripping middleware":                    "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"middleware argument: method value on a value parameter":             "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"middleware argument: method value on a pointer parameter":           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"middleware argument: method value on a captured receiver":           "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"middleware argument: method value on a package variable":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"middleware argument: With of a named stripping function":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 }
 
 // runGoRouteSnapshotCases runs every case on the selected engine and on the
@@ -1225,7 +1223,7 @@ func h(w http.ResponseWriter, r *http.Request) {}
 func TestGoRouteTrail3687ScopeAndRegion(t *testing.T) {
 	runGoRouteSnapshotCases(t, []goRouteAccuracyCase{
 		{
-			name: "variadic parameter writing its own name keeps a package variable",
+			name: "variadic parameter writing its own name counts as a package variable write, as in the Go engine",
 			content: `package p
 import (
 	"net/http"
@@ -1240,7 +1238,6 @@ func main() {
 	http.ListenAndServe(":1", r)
 }
 `,
-			want: []string{"/v -> xH"},
 		},
 		{
 			name: "ordinary parameter shadows a constant",
@@ -2799,6 +2796,22 @@ func reg(r *chi.Mux) {
 }
 `,
 			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "With of a non-stripping middleware keeps both routes",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func pass(n http.Handler) http.Handler { return n }
+func reg(r *chi.Mux) {
+	r.With(pass).Get("/y", xH)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]", "/y -> xH [unplaced]"},
 		},
 	}, nil)
 }

@@ -49,8 +49,9 @@ struct Binding<'a> {
     /// every later value of it is unknown, whatever is assigned.
     addr_escaped: bool,
     /// Bindings a function literal held in this variable captures: a
-    /// `Use` of the variable watches them, as for a literal argument.
-    captures: Vec<BindingId>,
+    /// `Use` of the variable watches them, as for a literal argument. One
+    /// immutable set per closure, shared by every alias, never copied.
+    captures: Option<std::rc::Rc<[BindingId]>>,
     /// This state's node in `Resolver::chain_nodes`: its provenance, made
     /// once from its source's node when the state is created.
     chain: Option<usize>,
@@ -461,6 +462,23 @@ fn group_call_parts(node: Node, src: &str) -> Option<(Node, Node)> {
     let recv = unparen(fun.field(b"operand")?);
     let first = call_args(node).into_iter().next()?;
     Some((recv, first))
+}
+
+/// `recv.With(mw...)`: the receiver and the middleware arguments.
+fn with_call_parts(node: Node, src: &str) -> Option<(Node, Vec<Node>)> {
+    let node = unparen(node);
+    if node.ty() != b"call_expression" {
+        return None;
+    }
+    let fun = unparen(node.field(b"function")?);
+    if fun.ty() != b"selector_expression" {
+        return None;
+    }
+    let sel = fun.field(b"field")?;
+    if &src[sel.start()..sel.end()] != "With" {
+        return None;
+    }
+    Some((unparen(fun.field(b"operand")?), call_args(node)))
 }
 
 fn framework_for_path(path: &str) -> Option<&'static str> {
@@ -1035,6 +1053,11 @@ trait ScopeVisitor<'a> {
     fn pop_scope(&mut self) {}
     fn bind(&mut self, _name: &'a str, _rhs: Option<Node>, _ty: &'a str) {}
     fn assign_target(&mut self, _name: &'a str) {}
+    /// Whether a variadic parameter binds its name; the Go resolver's
+    /// written-package-variable scan does not treat it as a local.
+    fn binds_variadic(&self) -> bool {
+        true
+    }
     fn visit(&mut self, _node: Node, _budget: &mut usize) -> bool {
         true
     }
@@ -1175,6 +1198,7 @@ fn walk_scoped<'a, V: ScopeVisitor<'a>>(
                 }
                 continue;
             }
+            b"variadic_parameter_declaration" if !visitor.binds_variadic() => continue,
             b"parameter_declaration" | b"variadic_parameter_declaration" => {
                 let ty = node.field(b"type").map_or("", |t| bare_type_name(t, src));
                 for name in param_names(node, src) {
@@ -1281,6 +1305,9 @@ impl<'a> WrittenPkgVars<'a, '_> {
 }
 
 impl<'a> ScopeVisitor<'a> for WrittenPkgVars<'a, '_> {
+    fn binds_variadic(&self) -> bool {
+        false
+    }
     fn push_scope(&mut self) {
         self.locals.push(HashSet::new());
     }
@@ -2034,7 +2061,7 @@ impl<'a> Resolver<'a> {
         let mut b = Binding::unknown(true, expr_type_name(expr, self.src), depth);
         b.strip_mw = strip_mw;
         if expr.ty() == b"func_literal" {
-            b.captures = self.closure_captures(expr)?;
+            b.captures = Some(std::rc::Rc::from(self.closure_captures(expr)?));
         }
         b.mask_non_router = is_non_router_composite(expr, self.src, &self.imports);
         Some((b, None))
@@ -2050,6 +2077,20 @@ impl<'a> Resolver<'a> {
                 }
                 segs.push(grp_arg);
                 recv = grp_recv;
+                continue;
+            }
+            // chi's `r.With(mw...)`: the same router and prefix, behind the
+            // given middleware; one that may strip leaves it unknown.
+            if let Some((with_recv, mws)) = with_call_parts(recv, self.src) {
+                if !charge(&mut self.budget, 1 + mws.len()) || segs.len() >= MAX_GROUP_CHAIN {
+                    return None;
+                }
+                for mw in mws {
+                    if self.eval_may_strip(mw)? {
+                        return None;
+                    }
+                }
+                recv = with_recv;
                 continue;
             }
             break;
@@ -3298,13 +3339,13 @@ impl<'a> Resolver<'a> {
                                 }
                                 // A stored closure: watch what it captured,
                                 // one observer per captured binding.
-                                let n = self.bindings[bid].captures.len();
-                                if !charge(&mut self.budget, n) {
-                                    return false;
-                                }
-                                for k in 0..n {
-                                    let c = self.bindings[bid].captures[k];
-                                    self.mw_use_observers.entry(c).or_default().push(oid);
+                                if let Some(set) = self.bindings[bid].captures.clone() {
+                                    if !charge(&mut self.budget, set.len()) {
+                                        return false;
+                                    }
+                                    for &c in set.iter() {
+                                        self.mw_use_observers.entry(c).or_default().push(oid);
+                                    }
                                 }
                             }
                         } else if arg_u.ty() == b"func_literal" {
@@ -3323,7 +3364,9 @@ impl<'a> Resolver<'a> {
                 let target = unparen(args[1]);
                 // A router held in a field is shared by every struct with a
                 // field of that name, so a mount of it places none of them.
-                let target_is_field = self.field_router(target).is_some();
+                let target_is_field = self.field_router(target).is_some()
+                    // A `With` result mounted elsewhere is unknown, as in Go.
+                    || with_call_parts(target, self.src).is_some();
                 let sub = self.resolve_receiver(target);
                 let t_oid = sub.as_ref().and_then(|(b, _)| b.origin);
                 // Only a whole chi or fiber router strips the mount prefix; a
@@ -4036,6 +4079,10 @@ pub(super) fn go(
 mod tests {
     use super::*;
 
+    /// The large-input tests run one at a time: the parser's per-parse time
+    /// limit is wall-clock, and parallel large parses can exceed it.
+    static LARGE_INPUT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn resolve_source(content: String) -> (Registered, Vec<Relation>) {
         let mut parser = Parser::new(unsafe { tree_sitter_go() });
         let tree = parser.parse(content.as_bytes()).expect("parse Go source");
@@ -4103,6 +4150,7 @@ func multi() {
 
     #[test]
     fn many_package_variables_and_function_literals_stay_linear() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
         // 50,000 package variables and 50,000 function-literal assignments.
         // Limit: 10 seconds in a release build.
         let mut src = String::from(
@@ -4128,6 +4176,7 @@ func multi() {
 
     #[test]
     fn closure_naming_one_local_many_times_used_many_times() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
         // A stored closure naming one local 200,000 times, used by 50,000
         // `Use` lines: one observer per captured binding per use.
         // Limit: 10 seconds in a release build.
@@ -4150,8 +4199,57 @@ func multi() {
         assert_eq!(ids, ["external:route:/x"]);
     }
 
+    fn many_captures_source(captures: usize, aliases: usize, used: bool) -> String {
+        let mut src = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc main() {\n\tr := chi.NewRouter()\n",
+        );
+        for i in 0..captures {
+            src.push_str(&format!("\tc{i} := 0\n"));
+        }
+        src.push_str("\tf0 := func(n http.Handler) http.Handler {\n");
+        for i in 0..captures {
+            src.push_str(&format!("\t\t_ = c{i}\n"));
+        }
+        src.push_str("\t\treturn n\n\t}\n");
+        for i in 1..=aliases {
+            src.push_str(&format!("\tf{i} := f{}\n", i - 1));
+            if used {
+                src.push_str(&format!("\tr.Use(f{i})\n"));
+            }
+        }
+        src.push_str("\tr.Get(\"/x\", h)\n\thttp.ListenAndServe(\":1\", r)\n}\n");
+        src
+    }
+
+    #[test]
+    fn capture_set_is_shared_by_fifty_thousand_aliases() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        // 50,000 captures and 50,000 aliases of the closure: the set is
+        // shared, never copied. Limit: 10 seconds in a release build.
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(many_captures_source(50_000, 50_000, false));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
+    }
+
+    #[test]
+    fn fifty_thousand_aliases_each_passed_to_use() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        // 50,000 aliases of a closure with one capture, each passed to
+        // `Use`. Limit: 10 seconds in a release build.
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(many_captures_source(1, 50_000, true));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
+    }
+
     #[test]
     fn hundred_thousand_parameter_names_stay_linear() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
         // A declaration with 100,000 names beside a function with a router
         // parameter. Limit: 10 seconds in a release build.
         let names: Vec<String> = (0..100_000).map(|i| format!("a{i}")).collect();
@@ -4191,6 +4289,7 @@ func multi() {
 
     #[test]
     fn two_thousand_routes_on_the_last_of_two_thousand_aliases() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
         // Provenance is carried per binding state, so neither the aliases nor
         // the routes walk the chain. Limit: 10 seconds in a release build.
         let paths: Vec<String> = (0..2000).map(|i| format!("/n{i}")).collect();
@@ -4204,6 +4303,7 @@ func multi() {
 
     #[test]
     fn fifty_thousand_aliases_then_one_route() {
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
         // Limit: 10 seconds in a release build.
         let start = std::time::Instant::now();
         let (reg, rows) = resolve_source(alias_chain_source(50_000, &[(50_000, "/end")]));
