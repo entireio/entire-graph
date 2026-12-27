@@ -371,8 +371,9 @@ fn accessors_and_events_parse_and_are_not_dispatch_names() {
 
 #[test]
 fn malformed_headers_and_command_words_do_not_break_the_file() {
-    let (inv, _) = inventory(&[("A.m", "classdef (A]\nB < C\n")]);
-    assert_eq!(inv.files.len(), 1);
+    let (inv, failures) = inventory(&[("A.m", "classdef (A]\nB < C\n")]);
+    assert_eq!(inv.files[0].symbols.len(), 0);
+    assert_eq!(failures.len(), 1, "{failures:?}");
     let src = "function a()\nhelp function\nb();\nend\nfunction b()\nend\n";
     assert_eq!(edges(&[("a.m", src)]), ["a CALLS b"]);
 }
@@ -407,4 +408,305 @@ fn a_lattice_of_parents_is_searched_once_per_class() {
         .collect();
     let found = edges(&refs);
     assert_eq!(found.iter().filter(|e| e.contains("CALLS")).count(), 0);
+}
+
+const HELPER: &str = "function helper()\nend\n";
+
+#[test]
+fn names_in_strings_and_comments_bind_nothing() {
+    // A doubled quote in either quoting form, `%` and `#` comments, and
+    // block comments in both forms.
+    let src = "function a(x)\ns = 'it''s helper()';\nt = \"say \"\"helper()\"\" \";\n% helper()\n# helper()\n%{\nhelper()\n%}\n#{\nhelper()\n#}\nend\n";
+    assert!(edges(&[("helper.m", HELPER), ("a.m", src)]).is_empty());
+}
+
+#[test]
+fn a_quote_after_a_value_is_a_transpose() {
+    // Were a quote read as a string here, it would hide the call after it.
+    let src = "function b(x)\ny = x'; helper();\nz = x(1)'; helper();\nw = [x]'; helper();\nv = x.'; helper();\nu = \"ab\"'; helper();\nend\n";
+    assert_eq!(
+        edges(&[("helper.m", HELPER), ("b.m", src)]),
+        ["b CALLS helper"; 5]
+    );
+}
+
+#[test]
+fn a_string_two_dialects_end_apart_leaves_the_file_unbound() {
+    // `"path\"` ends at the backslash's quote in one dialect and escapes it
+    // in the other, so `helper(1)` may be code or text; nothing in the
+    // file binds, though its functions are declared.
+    let doubt = "function c()\ns = \"path\\\" helper(1) \";\nend\nfunction d()\nhelper();\nend\n";
+    assert_eq!(symbols(&[("c.m", doubt)]), ["function:c", "function:d"]);
+    assert!(edges(&[("helper.m", HELPER), ("c.m", doubt)]).is_empty());
+    // Escapes both dialects end alike leave the file certain.
+    let plain = "function e()\ns = \"a\\\\\"; helper();\nt = \"x\\n\"; helper();\nend\n";
+    assert_eq!(
+        edges(&[("helper.m", HELPER), ("e.m", plain)]),
+        ["e CALLS helper"; 2]
+    );
+}
+
+#[test]
+fn crlf_line_endings_read_like_lf() {
+    let crlf = COMPUTE.replace('\n', "\r\n");
+    let scale = "function out = scale(v, k)\r\nout = v * k;\r\nend\r\n";
+    let (inv, failures) = inventory(&[("compute.m", &crlf)]);
+    assert!(failures.is_empty(), "{failures:?}");
+    let lines: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| (s.qualified_name.clone(), s.start_line, s.end_line))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("compute".into(), 1, 13),
+            ("compute.inner".into(), 6, 12),
+            ("helper".into(), 15, 17)
+        ]
+    );
+    let cmd = "function a()\r\nhold on\r\nhelper();\r\n%{\r\nscale(1, 2);\r\n%}\r\nend\r\n";
+    assert_eq!(
+        edges(&[
+            ("compute.m", &crlf),
+            ("lib/scale.m", scale),
+            ("helper.m", HELPER),
+            ("on.m", "function on()\r\nend\r\n"),
+            ("a.m", cmd),
+        ]),
+        [
+            "compute CALLS helper",
+            "compute CALLS scale",
+            "compute CALLS compute.inner",
+            "a CALLS helper"
+        ]
+    );
+}
+
+#[test]
+fn alternative_closers_end_their_blocks() {
+    let src = "function a(x)\n if x\n  b();\n endif\n for k = 1:2\n  b();\n endfor\nendfunction\nfunction b()\n while true\n  helper();\n endwhile\n try\n  helper();\n catch err\n end_try_catch\nendfunction\n";
+    assert_eq!(symbols(&[("a.m", src)]), ["function:a", "function:b"]);
+    assert_eq!(
+        edges(&[("helper.m", HELPER), ("a.m", src)]),
+        ["a CALLS b", "a CALLS b", "b CALLS helper", "b CALLS helper"]
+    );
+    let class = "classdef K < handle\n properties\n  N\n endproperties\n methods\n  function go(obj)\n   obj.stop();\n  endfunction\n  function stop(obj)\n  endfunction\n endmethods\nendclassdef\n";
+    assert_eq!(edges(&[("K.m", class)]), ["K.go CALLS K.stop"]);
+}
+
+#[test]
+fn a_function_file_without_end_closes_at_the_file_end() {
+    let src = "function a()\nhelper();\nx = 1;\n% a trailing comment\n";
+    let (inv, failures) = inventory(&[("a.m", src)]);
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(inv.files[0].symbols[0].end_line, 3);
+    assert_eq!(
+        edges(&[("helper.m", HELPER), ("a.m", src)]),
+        ["a CALLS helper"]
+    );
+}
+
+#[test]
+fn closed_and_unclosed_functions_mixed_declare_and_bind_nothing() {
+    // `a` closes with `end` and `b` does not: where each function ends is
+    // not certain. The functions are declared; no call binds.
+    let mixed = "function a()\nb();\nend\nfunction b()\nhelper();\n";
+    // A block still open where the next function starts.
+    let open = "function c()\nif true\nhelper();\nfunction d()\nhelper();\nend\n";
+    for (path, src, names) in [("a.m", mixed, ["a", "b"]), ("c.m", open, ["c", "d"])] {
+        let (inv, failures) = inventory(&[(path, src), ("helper.m", HELPER)]);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        let declared: Vec<_> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| s.qualified_name.as_str())
+            .collect();
+        assert_eq!(declared, names);
+        let mut found = Vec::new();
+        resolve(&inv, &mut |e| found.push(e));
+        assert!(found.is_empty(), "{path}");
+    }
+}
+
+#[test]
+fn a_file_named_like_a_builtin_is_never_bound_by_a_call() {
+    // `disp` is on the fixed builtin list: its one path file binds nothing.
+    // `foo` binds to its one path file; `bar` has two, so it binds nothing.
+    let caller = "function c(x)\ndisp(x);\nfoo(x);\nbar(x);\nend\n";
+    let f = |name: &str| format!("function {name}(x)\nend\n");
+    let (disp, foo, bar) = (f("disp"), f("foo"), f("bar"));
+    assert_eq!(
+        edges(&[
+            ("c.m", caller),
+            ("disp.m", &disp),
+            ("foo.m", &foo),
+            ("a/bar.m", &bar),
+            ("b/bar.m", &bar),
+        ]),
+        ["c CALLS foo"]
+    );
+}
+
+#[test]
+fn a_method_a_read_subclass_may_override_binds_nothing() {
+    let shape = "classdef Shape < handle\n methods\n  function describe(obj)\n   obj.area();\n   render(obj);\n   obj.label();\n   obj.edges();\n   area(obj);\n  end\n  function area(obj)\n  end\n  function render(obj)\n  end\n  function label(obj)\n  end\n  function edges(obj)\n  end\n end\nend\n";
+    // Circle overrides `area` directly, Square overrides `label` through
+    // Rect, and Tri's parent was not read, so it may extend Shape.
+    let circle = "classdef Circle < Shape\n methods\n  function area(obj)\n  end\n end\nend\n";
+    let rect = "classdef Rect < Shape\nend\n";
+    let square = "classdef Square < Rect\n methods\n  function label(obj)\n  end\n end\nend\n";
+    let tri = "classdef Tri < Polygon\n methods\n  function edges(obj)\n  end\n end\nend\n";
+    assert_eq!(
+        edges(&[
+            ("Shape.m", shape),
+            ("Circle.m", circle),
+            ("Rect.m", rect),
+            ("Square.m", square),
+            ("Tri.m", tri),
+        ]),
+        [
+            "Shape.describe CALLS Shape.render",
+            "Circle EXTENDS Shape",
+            "Circle INHERITS Shape",
+            "Rect EXTENDS Shape",
+            "Rect INHERITS Shape",
+            "Square EXTENDS Rect",
+            "Square INHERITS Rect",
+        ]
+    );
+    // A method file in a class folder whose class was not read may override.
+    let folder = "function label(obj)\nend\n";
+    assert_eq!(
+        edges(&[("Shape.m", shape), ("@Other/label.m", folder)])
+            .iter()
+            .filter(|e| e.contains("label"))
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn accessors_have_their_class_as_container() {
+    let acc = "classdef Acc < handle\n properties (Dependent)\n  Balance\n end\n methods\n  function v = get.Balance(obj)\n   v = 1;\n  end\n  function set.Balance(obj, v)\n  end\n end\nend\n";
+    let (inv, failures) = inventory(&[("Acc.m", acc)]);
+    assert!(failures.is_empty(), "{failures:?}");
+    let syms = &inv.files[0].symbols;
+    let class = syms
+        .iter()
+        .find(|s| s.kind == "class")
+        .map(|s| s.id.clone());
+    let accessors: Vec<_> = syms
+        .iter()
+        .filter(|s| s.qualified_name.contains(".get.") || s.qualified_name.contains(".set."))
+        .collect();
+    assert_eq!(accessors.len(), 2);
+    for s in accessors {
+        assert_eq!(
+            Some(s.container_id.as_str()),
+            class.as_deref(),
+            "{}",
+            s.qualified_name
+        );
+    }
+}
+
+#[test]
+fn a_large_file_resolves_in_linear_time() {
+    // Each lookup reads indexes built once per file; scanning every
+    // definition per call would take minutes here.
+    let n = 100_000;
+    let mut src = String::from("function f0()\nend\n");
+    for i in 1..n {
+        src.push_str(&format!("function f{i}()\nf{}();\nend\n", i - 1));
+    }
+    let start = std::time::Instant::now();
+    let found = edges(&[("f0.m", &src)]);
+    assert_eq!(found.len(), n - 1);
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}
+
+#[test]
+fn a_class_folder_class_is_constructed_by_name() {
+    // The class file of `@Pen/` is the class, not a method name of it.
+    let pen = "classdef Pen\n methods\n  function obj = Pen()\n  end\n end\nend\n";
+    let ink = "function ink(obj)\nend\n";
+    let caller = "function c()\np = Pen();\nend\n";
+    assert_eq!(
+        edges(&[("@Pen/Pen.m", pen), ("@Pen/ink.m", ink), ("c.m", caller)]),
+        ["c CONSTRUCTS Pen"]
+    );
+}
+
+#[test]
+fn a_metaclass_query_constructs_nothing() {
+    let cls = "classdef Probe\nend\n";
+    let src = "function t()\nmc = ?Probe;\nm2 = ?pkg.Probe;\nend\n";
+    assert!(edges(&[("Probe.m", cls), ("+pkg/Probe.m", cls), ("t.m", src)]).is_empty());
+}
+
+#[test]
+fn arguments_blocks_close_with_their_own_end() {
+    let f = "function y = f(x)\narguments\n  x (1,1) double {mustBePositive}\nend\ny = helper(x);\nend\n";
+    let (inv, failures) = inventory(&[("f.m", f)]);
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(inv.files[0].symbols[0].end_line, 6);
+    let positive = "function mustBePositive(x)\nend\n";
+    assert_eq!(
+        edges(&[
+            ("f.m", f),
+            ("helper.m", HELPER),
+            ("mustBePositive.m", positive)
+        ]),
+        ["f CALLS helper"]
+    );
+    let class = "classdef C\n methods\n  function obj = C(x)\n   arguments (Repeating)\n    x double\n   end\n   y = helper(x);\n  end\n end\nend\n";
+    assert_eq!(symbols(&[("C.m", class)]), ["class:C", "method:C.C"]);
+    assert_eq!(
+        edges(&[("C.m", class), ("helper.m", HELPER)]),
+        ["C.C CALLS helper"]
+    );
+}
+
+#[test]
+fn unbalanced_brackets_are_reported_and_bind_nothing() {
+    let src = "function a()\nfoo(1\nfunction b()\nbar()\n";
+    let bar = "function bar()\nend\n";
+    let (inv, failures) = inventory(&[("a.m", src), ("bar.m", bar)]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    let mut found = Vec::new();
+    resolve(&inv, &mut |e| found.push(e));
+    assert!(found.is_empty());
+    let (_, failures) = inventory(&[("c.m", "function c()\nx = 1];\nend\n")]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+}
+
+#[test]
+fn wrongly_closed_groups_cost_one_statement() {
+    // Each `(` closed by `]` must not search the rest of the file.
+    let mut src = String::from("function a()\n");
+    for _ in 0..100_000 {
+        src.push_str("a(1];\n");
+    }
+    src.push_str("end\n");
+    let start = std::time::Instant::now();
+    let _ = inventory(&[("a.m", &src)]);
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}
+
+#[test]
+fn dotted_commands_and_do_as_a_name_bind_nothing() {
+    let verbose = "function verbose()\nend\n";
+    let doer = "function do(x)\nend\n";
+    let a = "function a()\nmypkg.setup verbose\nend\n";
+    let b = "function b()\ndo = 5;\ny = do(2);\nend\n";
+    assert!(edges(&[
+        ("verbose.m", verbose),
+        ("do.m", doer),
+        ("a.m", a),
+        ("b.m", b)
+    ])
+    .is_empty());
 }

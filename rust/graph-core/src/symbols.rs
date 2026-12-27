@@ -219,6 +219,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         } else {
             let owner = match parent(&e.name) {
                 Some(p) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
+                // A MATLAB property accessor `Class.get.Name` is a method of `Class`.
+                Some(p) if lang == "MATLAB" && e.kind == "method" && names.get(p).is_none() => p
+                    .strip_suffix(".get")
+                    .or_else(|| p.strip_suffix(".set"))
+                    .and_then(|class| names.get(class).copied()),
                 Some(p) => names.get(p).copied(),
                 None => lexical,
             };

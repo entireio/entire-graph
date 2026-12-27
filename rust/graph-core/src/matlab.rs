@@ -11,6 +11,7 @@
 //! shares the caller's workspace) and a call in a function that evaluates
 //! text or imports names bind nothing.
 use crate::model::*;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -100,6 +101,16 @@ fn closer(text: &str) -> bool {
     )
 }
 
+// `arguments` alone on its line, or with attributes `arguments (Repeating)`,
+// opens a block of argument declarations that closes with `end`.
+fn arguments_block(ts: &[Token], i: usize) -> bool {
+    ts[i].is("arguments")
+        && (i == 0 || ts[i - 1].kind == Kind::End)
+        && ts
+            .get(i + 1)
+            .is_none_or(|n| n.kind == Kind::End || (n.is("(") && n.space_before))
+}
+
 fn keyword(text: &str) -> bool {
     KEYWORDS.contains(&text) || closer(text)
 }
@@ -110,8 +121,36 @@ fn marker_line(rest: &str, marker: &str) -> bool {
     line.trim() == marker
 }
 
-fn lex(src: &str) -> Vec<Token<'_>> {
+// Where a string that opens at `start` ends: after its closing quote, or at
+// the end of the line. A doubled quote stands for one quote; with `escapes`,
+// a backslash also escapes the next character.
+fn string_end(b: &[u8], start: usize, quote: u8, escapes: bool) -> usize {
+    let mut j = start + 1;
+    while j < b.len() && b[j] != b'\n' {
+        if escapes && b[j] == b'\\' && b.get(j + 1).is_some_and(|&n| n != b'\n') {
+            j += 2;
+            continue;
+        }
+        if b[j] == quote {
+            if b.get(j + 1) == Some(&quote) {
+                j += 2;
+                continue;
+            }
+            return j + 1;
+        }
+        j += 1;
+    }
+    j.min(b.len())
+}
+
+// The tokens, and whether a double-quoted string ends at a different place
+// when a backslash escapes the quote after it, as one dialect reads it. The
+// reader then cannot tell code from text on that line.
+// The third value tells whether the brackets balance.
+fn lex(src: &str) -> (Vec<Token<'_>>, bool, bool) {
     let b = src.as_bytes();
+    let mut doubt = false;
+    let mut balanced = true;
     let mut out: Vec<Token> = Vec::new();
     let (mut i, mut line, mut depth) = (0usize, 1usize, 0usize);
     let mut space = true;
@@ -183,22 +222,16 @@ fn lex(src: &str) -> Vec<Token<'_>> {
         let transpose = c == b'\''
             && !space
             && prev.is_some_and(|t| {
-                matches!(t.kind, Kind::Ident | Kind::Number)
+                (t.kind == Kind::Ident && !keyword(t.text))
+                    || matches!(t.kind, Kind::Number | Kind::Str)
                     || matches!(t.text, ")" | "]" | "}" | "'" | ".'")
             });
         let kind;
         if c == b'"' || (c == b'\'' && !transpose) {
-            i += 1;
-            while i < b.len() && b[i] != b'\n' {
-                if b[i] == c {
-                    if b.get(i + 1) == Some(&c) {
-                        i += 2;
-                        continue;
-                    }
-                    i += 1;
-                    break;
-                }
-                i += 1;
+            i = string_end(b, i, c, false);
+            if c == b'"' && string_end(b, start, c, true) != i {
+                doubt = true;
+                i = src[start..].find('\n').map_or(b.len(), |k| start + k);
             }
             kind = Kind::Str;
         } else if c.is_ascii_alphabetic() || c == b'_' || c >= 0x80 {
@@ -238,7 +271,10 @@ fn lex(src: &str) -> Vec<Token<'_>> {
         let before = depth;
         match text {
             "(" | "[" | "{" => depth += 1,
-            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            ")" | "]" | "}" => {
+                balanced &= depth > 0;
+                depth = depth.saturating_sub(1);
+            }
             _ => {}
         }
         out.push(Token {
@@ -250,7 +286,7 @@ fn lex(src: &str) -> Vec<Token<'_>> {
         });
         space = false;
     }
-    out
+    (out, doubt, balanced && depth == 0)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -307,6 +343,16 @@ pub(crate) struct Scan {
     // names: any name in them may be a variable or an imported function.
     opaque: HashSet<usize>,
     pub error: Option<String>,
+    // The reader cannot tell where blocks or strings end: blocks that do
+    // not balance, or a string two dialects end at different places. The
+    // declarations stay; no call in the file binds and its methods answer
+    // no lookup.
+    pub uncertain: bool,
+    // Built once by `finish`: functions by their parent and name, the first
+    // definition of each qualified name, and each method's object parameter.
+    children: HashMap<(Option<usize>, String), usize>,
+    by_name: HashMap<String, usize>,
+    objects: Vec<Option<String>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -359,6 +405,7 @@ impl Scan {
     }
 
     fn finish(&mut self) {
+        self.uncertain |= self.error.is_some();
         self.roots = (0..self.defs.len())
             .map(|i| self.function_root(i))
             .collect();
@@ -367,6 +414,65 @@ impl Scan {
             self.variables.entry(root).or_default().extend(names);
         }
         self.opaque = self.opaque.iter().map(|&f| self.roots[f]).collect();
+        for (i, d) in self.defs.iter().enumerate() {
+            self.by_name.entry(d.name.clone()).or_insert(i);
+            if matches!(d.kind, DefKind::Function | DefKind::Method { .. }) {
+                let name = match d.parent {
+                    Some(_) => d.name.rsplit('.').next().unwrap_or(""),
+                    None => d.name.as_str(),
+                };
+                self.children
+                    .entry((d.parent, name.to_owned()))
+                    .or_insert(i);
+            }
+        }
+        // Per workspace, the names assigned whole, and how many of its
+        // definitions take each name as a parameter or output.
+        let mut whole: HashSet<(usize, &str)> = HashSet::new();
+        for (f, name) in &self.assigned_whole {
+            whole.insert((self.roots[*f], name.as_str()));
+        }
+        let mut declared: HashMap<(usize, &str), usize> = HashMap::new();
+        for (i, d) in self.defs.iter().enumerate() {
+            let names: HashSet<&str> = d
+                .params
+                .iter()
+                .chain(&d.outputs)
+                .map(String::as_str)
+                .collect();
+            for name in names {
+                *declared.entry((self.roots[i], name)).or_default() += 1;
+            }
+        }
+        self.objects = (0..self.defs.len())
+            .map(|i| self.object(i, &whole, &declared))
+            .collect();
+    }
+
+    // The object parameter of a non-static method, when the method never
+    // assigns the whole name, so it keeps the method's class.
+    fn object(
+        &self,
+        idx: usize,
+        whole: &HashSet<(usize, &str)>,
+        declared: &HashMap<(usize, &str), usize>,
+    ) -> Option<String> {
+        let def = &self.defs[idx];
+        let DefKind::Method { static_: false } = def.kind else {
+            return None;
+        };
+        let class = self.class_of(idx)?;
+        // A constructor's first parameter is an argument, not the object.
+        if def.name.rsplit('.').next() == self.defs[class].name.rsplit('.').next() {
+            return None;
+        }
+        let name = def.params.first()?;
+        let root = self.roots[idx];
+        let own = usize::from(def.params.contains(name) || def.outputs.contains(name));
+        // Another definition of the workspace that declares the name has its own.
+        let reassigned = whole.contains(&(root, name.as_str()))
+            || declared.get(&(root, name.as_str())).copied().unwrap_or(0) > own;
+        (!reassigned && name != "~").then(|| name.clone())
     }
 
     // The class a method belongs to.
@@ -380,45 +486,22 @@ impl Scan {
         None
     }
 
-    // The object parameter of a non-static method, when the method never
-    // assigns the whole name, so it keeps the method's class.
+    // The object parameter of the method that holds `caller`. A nested
+    // function reads the method's object from the shared workspace.
     pub(crate) fn self_param(&self, caller: usize) -> Option<&str> {
         let mut idx = caller;
-        // A nested function reads the method's object from the shared workspace.
         while let Some(p) = self.defs[idx].parent {
             if self.defs[p].kind == DefKind::Class {
                 break;
             }
             idx = p;
         }
-        let def = &self.defs[idx];
-        let DefKind::Method { static_: false } = def.kind else {
-            return None;
-        };
-        let class = self.class_of(idx)?;
-        // A constructor's first parameter is an argument, not the object.
-        if def.name.rsplit('.').next() == self.defs[class].name.rsplit('.').next() {
-            return None;
-        }
-        let name = def.params.first()?;
-        let root = self.roots[idx];
-        let reassigned = self.defs.iter().enumerate().any(|(i, d)| {
-            self.roots[i] == root
-                && (self.assigned_whole.contains(&(i, name.clone()))
-                    || (d.outputs.contains(name) || d.params.contains(name)) && i != idx)
-        });
-        (!reassigned && name != "~").then_some(name.as_str())
+        self.objects[idx].as_deref()
     }
 
-    // Functions directly inside `parent`.
-    pub(crate) fn children(&self, parent: Option<usize>) -> impl Iterator<Item = usize> + '_ {
-        self.defs
-            .iter()
-            .enumerate()
-            .filter(move |(_, d)| {
-                d.parent == parent && matches!(d.kind, DefKind::Function | DefKind::Method { .. })
-            })
-            .map(|(i, _)| i)
+    // The function directly inside `parent` with that name.
+    pub(crate) fn child(&self, parent: Option<usize>, name: &str) -> Option<usize> {
+        self.children.get(&(parent, name.to_owned())).copied()
     }
 }
 
@@ -437,8 +520,12 @@ impl Scan {
 
 pub(crate) fn scan(src: &str) -> Scan {
     let src = src.trim_start_matches('\u{feff}');
-    let ts = lex(src);
-    let mut out = Scan::default();
+    let (ts, doubt, balanced) = lex(src);
+    let mut out = Scan {
+        uncertain: doubt,
+        error: (!balanced).then(|| "MATLAB brackets do not balance".to_owned()),
+        ..Default::default()
+    };
     let last_line = ts
         .iter()
         .rev()
@@ -465,7 +552,7 @@ pub(crate) fn scan(src: &str) -> Scan {
                 if i == 0 || ts[i - 1].kind == Kind::End {
                     functions += 1;
                 }
-            } else if OPENERS.contains(&t.text) {
+            } else if OPENERS.contains(&t.text) || arguments_block(&ts, i) {
                 opens += 1;
             } else if closer(t.text) {
                 ends += 1;
@@ -519,15 +606,23 @@ pub(crate) fn scan(src: &str) -> Scan {
         let after_dot = i > 0 && ts[i - 1].is(".");
         if t.ident() && t.depth == 0 && !after_dot {
             if t.is("function") && at_start {
-                // An unterminated function ends where the next one starts.
+                // An unterminated function ends where the next one starts;
+                // a block still open there leaves the structure unknown.
                 if !terminated {
-                    while let Some(Block::Function(f)) = stack.last().copied() {
-                        out.defs[f].end = ts[..i]
-                            .iter()
-                            .rev()
-                            .find(|t| t.kind != Kind::End)
-                            .map_or(t.line, |t| t.line);
-                        stack.pop();
+                    let close = ts[..i]
+                        .iter()
+                        .rev()
+                        .find(|t| t.kind != Kind::End)
+                        .map_or(t.line, |t| t.line);
+                    while let Some(b) = stack.pop() {
+                        match b {
+                            Block::Function(f) => out.defs[f].end = close,
+                            _ => {
+                                out.error.get_or_insert_with(|| {
+                                    format!("block open at function on line {}", t.line)
+                                });
+                            }
+                        }
                     }
                 }
                 let (def, next) = function_header(&ts, i, i + 1, &stack, &out);
@@ -581,14 +676,24 @@ pub(crate) fn scan(src: &str) -> Scan {
                 i += 1;
                 continue;
             }
+            // Argument declarations name types and validators, never calls.
+            if at_start && arguments_block(&ts, i) {
+                stack.push(Block::Members(Section::Other));
+                i = skip_statement(&ts, i + 1);
+                statement_start = true;
+                continue;
+            }
             if OPENERS.contains(&t.text) {
                 stack.push(Block::Other);
             }
             // A statement can follow these on the same line: `else x = 1;`.
+            // `do` opens a loop only alone on its line; elsewhere it is a name.
+            let alone = ts.get(i + 1).is_none_or(|n| n.kind == Kind::End);
             if matches!(
                 t.text,
-                "else" | "try" | "otherwise" | "do" | "unwind_protect_cleanup"
-            ) {
+                "else" | "try" | "otherwise" | "unwind_protect_cleanup"
+            ) || (t.text == "do" && alone)
+            {
                 statement_start = true;
                 i += 1;
                 continue;
@@ -870,10 +975,17 @@ fn postfix_end(ts: &[Token], mut i: usize) -> usize {
             Some(t) if t.is("(") || t.is("{") => {
                 let depth = t.depth;
                 i += 1;
+                // Any closer of the group ends it, so a wrong one costs no
+                // scan past the statement.
                 while i < ts.len()
-                    && !(ts[i].depth == depth + 1 && (ts[i].is(")") || ts[i].is("}")))
+                    && ts[i].kind != Kind::End
+                    && !(ts[i].depth == depth + 1
+                        && (ts[i].is(")") || ts[i].is("}") || ts[i].is("]")))
                 {
                     i += 1;
+                }
+                if ts.get(i).is_some_and(|t| t.kind == Kind::End) {
+                    return i;
                 }
                 i += 1;
             }
@@ -922,19 +1034,22 @@ fn statement(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
         expression(ts, i + 1, after, func, out);
         return expression(ts, after + 1, end, func, out);
     }
-    // Command syntax: a name, a blank, then a word that is no operator
-    // followed by a blank. Its arguments are text.
-    if let Some(n) = ts
-        .get(i + 1)
-        .filter(|n| n.kind != Kind::End && n.space_before)
+    // Command syntax: a name, possibly dotted, a blank, then a word that is
+    // no operator followed by a blank. Its arguments are text.
+    let mut c = i + 1;
+    while ts.get(c).is_some_and(|d| d.is(".") && !d.space_before)
+        && ts.get(c + 1).is_some_and(|n| n.ident() && !n.space_before)
     {
+        c += 2;
+    }
+    if let Some(n) = ts.get(c).filter(|n| n.kind != Kind::End && n.space_before) {
         let operator = n.kind == Kind::Punct
             && !n.is("(")
             && !n.is("[")
             && !n.is("{")
             && !n.is("@")
             && (ts
-                .get(i + 2)
+                .get(c + 1)
                 .is_none_or(|m| m.space_before || m.kind == Kind::End)
                 || n.is("=")
                 || n.is("=="));
@@ -952,7 +1067,8 @@ fn expression(ts: &[Token], mut i: usize, end: usize, func: usize, out: &mut Sca
     while i < end {
         let t = ts[i];
         let after_dot = i > 0 && ts[i - 1].is(".");
-        let handle = i > 0 && ts[i - 1].is("@");
+        // `@f` is a handle and `?C` a class's metadata: neither calls.
+        let handle = i > 0 && (ts[i - 1].is("@") || ts[i - 1].is("?"));
         // The parameters of `@(x, y) ...` are variables.
         if t.is("@") && ts.get(i + 1).is_some_and(|p| p.is("(")) {
             let depth = t.depth + 1;
@@ -982,7 +1098,7 @@ fn expression(ts: &[Token], mut i: usize, end: usize, func: usize, out: &mut Sca
 // A name in an expression, with its dotted selectors.
 fn reference(ts: &[Token], i: usize, func: usize, out: &mut Scan) -> usize {
     let t = ts[i];
-    if i > 0 && ts[i - 1].is("@") {
+    if i > 0 && (ts[i - 1].is("@") || ts[i - 1].is("?")) {
         return i + 1;
     }
     if opaque_name(t.text) {
@@ -1219,20 +1335,42 @@ const HANDLE_METHODS: &[&str] = &[
 struct Unit<'a> {
     file: &'a File,
     scan: Scan,
+    // Per definition, the symbol the engine recorded for it.
+    symbols: Vec<Option<usize>>,
 }
 
-impl Unit<'_> {
+impl<'a> Unit<'a> {
+    fn new(file: &'a File) -> Self {
+        let scan = scan(&String::from_utf8_lossy(&file.content));
+        let mut at: HashMap<(usize, &str), usize> = HashMap::new();
+        for (k, s) in file.symbols.iter().enumerate() {
+            let name = if s.kind == "script" {
+                ""
+            } else {
+                s.name.as_str()
+            };
+            at.entry((s.start_line, name)).or_insert(k);
+        }
+        let symbols = scan
+            .defs
+            .iter()
+            .map(|d| {
+                let name = match d.kind {
+                    DefKind::Script => "",
+                    _ => d.name.rsplit('.').next().unwrap_or(""),
+                };
+                at.get(&(d.start, name)).copied()
+            })
+            .collect();
+        Unit {
+            file,
+            scan,
+            symbols,
+        }
+    }
     // The symbol the engine recorded for a definition.
     fn symbol(&self, def: usize) -> Option<&Symbol> {
-        let d = &self.scan.defs[def];
-        let leaf = d.name.rsplit('.').next().unwrap_or("");
-        self.file.symbols.iter().find(|s| {
-            s.start_line == d.start
-                && match d.kind {
-                    DefKind::Script => s.kind == "script",
-                    _ => s.name == leaf,
-                }
-        })
+        self.symbols[def].map(|k| &self.file.symbols[k])
     }
     // The primary function of a function file.
     fn primary(&self) -> Option<usize> {
@@ -1294,6 +1432,12 @@ struct Project<'a> {
     methods: HashSet<String>,
     // Class folders `@Name/Name.m` outside packages, by name.
     class_folders: HashMap<&'a str, Vec<usize>>,
+    // By method name, the classes that define it; None for a method file
+    // whose class folder holds no class that was read. A class file the
+    // reader is uncertain of may define any name.
+    definers: HashMap<String, Vec<Option<(usize, usize)>>>,
+    uncertain_classes: Vec<(usize, usize)>,
+    overrides: RefCell<HashMap<((usize, usize), String), bool>>,
 }
 
 impl<'a> Project<'a> {
@@ -1302,10 +1446,7 @@ impl<'a> Project<'a> {
             .files
             .iter()
             .filter(|f| !f.skip && f.language == "MATLAB")
-            .map(|file| Unit {
-                file,
-                scan: scan(&String::from_utf8_lossy(&file.content)),
-            })
+            .map(Unit::new)
             .collect();
         let mut project = Project {
             by_path: HashMap::new(),
@@ -1313,6 +1454,9 @@ impl<'a> Project<'a> {
             packaged: HashMap::new(),
             methods: HashSet::new(),
             class_folders: HashMap::new(),
+            definers: HashMap::new(),
+            uncertain_classes: Vec::new(),
+            overrides: RefCell::default(),
             units: Vec::new(),
         };
         for (i, u) in units.iter().enumerate() {
@@ -1342,20 +1486,105 @@ impl<'a> Project<'a> {
                     let accessor = class.ends_with(".get") || class.ends_with(".set");
                     if class.rsplit('.').next() != Some(name) && !accessor {
                         project.methods.insert(name.to_owned());
+                        if let Some(c) = d.parent.filter(|_| u.class().is_some()) {
+                            project
+                                .definers
+                                .entry(name.to_owned())
+                                .or_default()
+                                .push(Some((i, c)));
+                        }
                     }
                 }
             }
-            // A function file in a class folder is a method of that class.
-            if dir(path)
+            if let Some(c) = u.class().filter(|_| u.scan.uncertain) {
+                project.uncertain_classes.push((i, c));
+            }
+        }
+        // A function file in a class folder is a method of that class.
+        for u in &units {
+            let path = u.file.path.as_str();
+            let Some(class) = dir(path)
                 .rsplit('/')
                 .next()
-                .is_some_and(|c| c.starts_with('@'))
-            {
-                project.methods.insert(stem(path).to_owned());
+                .and_then(|c| c.strip_prefix('@'))
+            else {
+                continue;
+            };
+            let name = stem(path);
+            if name == class {
+                continue;
             }
+            project.methods.insert(name.to_owned());
+            let file = format!("{}/{class}.m", dir(path));
+            let owner = project
+                .by_path
+                .get(file.as_str())
+                .and_then(|&k| Some((k, units[k].class()?)));
+            project
+                .definers
+                .entry(name.to_owned())
+                .or_default()
+                .push(owner);
         }
         project.units = units;
         project
+    }
+
+    // Whether a class other than `class` that may extend it defines `name`,
+    // so a call on an object of `class` may run that definition instead.
+    fn overridden(&self, class: (usize, usize), name: &str) -> bool {
+        let key = (class, name.to_owned());
+        if let Some(&known) = self.overrides.borrow().get(&key) {
+            return known;
+        }
+        let found = self
+            .definers
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(self.uncertain_classes.iter().copied().map(Some))
+            .any(|d| match d {
+                None => true,
+                Some(d) => d != class && self.may_extend(d, class, &mut HashSet::new()),
+            });
+        self.overrides.borrow_mut().insert(key, found);
+        found
+    }
+
+    // Whether `class` extends `ancestor`, or may through a parent that was
+    // not read.
+    fn may_extend(
+        &self,
+        (unit, class): (usize, usize),
+        ancestor: (usize, usize),
+        visited: &mut HashSet<(usize, usize)>,
+    ) -> bool {
+        if (unit, class) == ancestor {
+            return true;
+        }
+        if !visited.insert((unit, class)) {
+            return false;
+        }
+        self.units[unit].scan.parents.iter().any(|(parent, _)| {
+            if parent.len() == 1 && parent[0] == "handle" {
+                return false;
+            }
+            match self.class_named(parent) {
+                Some(p) => self.may_extend(p, ancestor, visited),
+                None => true,
+            }
+        })
+    }
+
+    // The method a call on the caller's own object of `class` runs: one
+    // the class or its read parents define, when no class that may extend
+    // it defines the name too.
+    fn dispatch(&self, class: (usize, usize), name: &str) -> Result<Option<(usize, usize)>, ()> {
+        if self.overridden(class, name) {
+            return Err(());
+        }
+        self.method(class, name)
     }
 
     fn target(&self, unit: usize) -> Option<Target> {
@@ -1433,8 +1662,11 @@ impl<'a> Project<'a> {
             return Ok(None);
         }
         let u = &self.units[unit];
+        if u.scan.uncertain {
+            return Err(());
+        }
         let qualified = format!("{}.{name}", u.scan.defs[class].name);
-        let declared = u.scan.defs.iter().position(|d| d.name == qualified);
+        let declared = u.scan.by_name.get(&qualified).copied();
         if let Some(i) = declared {
             let d = &u.scan.defs[i];
             match d.kind {
@@ -1485,7 +1717,7 @@ impl<'a> Project<'a> {
         let u = &self.units[unit];
         let s = &u.scan;
         let caller = r.caller;
-        if s.defs[caller].kind == DefKind::Script || s.is_opaque(caller) {
+        if s.uncertain || s.defs[caller].kind == DefKind::Script || s.is_opaque(caller) {
             return None;
         }
         let head = r.path[0].as_str();
@@ -1494,7 +1726,9 @@ impl<'a> Project<'a> {
         if s.is_variable(caller, head) {
             // `obj.method(...)` on the method's own object.
             return match (&r.path[..], own, own_class) {
-                ([_, name], Some(o), Some(class)) if o == head => self.method(class, name).ok()?,
+                ([_, name], Some(o), Some(class)) if o == head => {
+                    self.dispatch(class, name).ok()?
+                }
                 _ => None,
             };
         }
@@ -1527,17 +1761,14 @@ impl<'a> Project<'a> {
         // each enclosing function.
         let mut scope = Some(caller);
         while let Some(f) = scope {
-            if let Some(n) = s
-                .children(Some(f))
-                .find(|&n| s.defs[n].name.rsplit('.').next() == Some(head))
-            {
+            if let Some(n) = s.child(Some(f), head) {
                 return Some((unit, n));
             }
             scope = s.defs[f]
                 .parent
                 .filter(|&p| s.defs[p].kind != DefKind::Class);
         }
-        if let Some(n) = s.children(None).find(|&n| s.defs[n].name == head) {
+        if let Some(n) = s.child(None, head) {
             return Some((unit, n));
         }
         let folder = dir(&u.file.path);
@@ -1555,9 +1786,13 @@ impl<'a> Project<'a> {
             };
         }
         if let (Some(o), Some(class)) = (own, own_class) {
+            // `m(obj, ...)` dispatches on the object: a method the class
+            // may have, and does not certainly lack, leaves no answer.
             if r.first_arg.as_deref() == Some(o) {
-                if let Ok(Some(m)) = self.method(class, head) {
-                    return Some(m);
+                match self.dispatch(class, head) {
+                    Ok(Some(m)) => return Some(m),
+                    Ok(None) => {}
+                    Err(()) => return None,
                 }
             }
         }

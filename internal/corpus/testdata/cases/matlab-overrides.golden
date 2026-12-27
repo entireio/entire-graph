@@ -1,0 +1,53 @@
+stats files=5 parsed=5 symbols=13 relations=32 partial_failures=0 completeness=ok
+languages MATLAB=semantic
+file "Circle.m" MATLAB
+file "Rect.m" MATLAB
+file "Shape.m" MATLAB
+file "Square.m" MATLAB
+file "Tri.m" MATLAB
+symbol MATLAB:Circle.m:class:Circle 1-7 "classdef Circle < Shape"
+symbol MATLAB:Circle.m:method:Circle.area 3-5 "function a = area(obj)" qualified "Circle.area" in MATLAB:Circle.m:class:Circle
+symbol MATLAB:Rect.m:class:Rect 1-2 "classdef Rect < Shape"
+symbol MATLAB:Shape.m:class:Shape 1-22 "classdef Shape < handle"
+symbol MATLAB:Shape.m:method:Shape.describe 3-8 "function d = describe(obj)" qualified "Shape.describe" in MATLAB:Shape.m:class:Shape
+symbol MATLAB:Shape.m:method:Shape.area 9-11 "function a = area(obj)" qualified "Shape.area" in MATLAB:Shape.m:class:Shape
+symbol MATLAB:Shape.m:method:Shape.render 12-14 "function r = render(obj)" qualified "Shape.render" in MATLAB:Shape.m:class:Shape
+symbol MATLAB:Shape.m:method:Shape.label 15-17 "function n = label(obj)" qualified "Shape.label" in MATLAB:Shape.m:class:Shape
+symbol MATLAB:Shape.m:method:Shape.edges 18-20 "function e = edges(obj)" qualified "Shape.edges" in MATLAB:Shape.m:class:Shape
+symbol MATLAB:Square.m:class:Square 1-7 "classdef Square < Rect"
+symbol MATLAB:Square.m:method:Square.label 3-5 "function n = label(obj)" qualified "Square.label" in MATLAB:Square.m:class:Square
+symbol MATLAB:Tri.m:class:Tri 1-7 "classdef Tri < Polygon"
+symbol MATLAB:Tri.m:method:Tri.edges 3-5 "function e = edges(obj)" qualified "Tri.edges" in MATLAB:Tri.m:class:Tri
+CALLS MATLAB:Shape.m:method:Shape.describe -> MATLAB:Shape.m:method:Shape.render exact 0.95 file/symbol
+CONTAINS MATLAB:Circle.m:class:Circle -> MATLAB:Circle.m:method:Circle.area exact 1 file/symbol
+CONTAINS MATLAB:Shape.m:class:Shape -> MATLAB:Shape.m:method:Shape.area exact 1 file/symbol
+CONTAINS MATLAB:Shape.m:class:Shape -> MATLAB:Shape.m:method:Shape.describe exact 1 file/symbol
+CONTAINS MATLAB:Shape.m:class:Shape -> MATLAB:Shape.m:method:Shape.edges exact 1 file/symbol
+CONTAINS MATLAB:Shape.m:class:Shape -> MATLAB:Shape.m:method:Shape.label exact 1 file/symbol
+CONTAINS MATLAB:Shape.m:class:Shape -> MATLAB:Shape.m:method:Shape.render exact 1 file/symbol
+CONTAINS MATLAB:Square.m:class:Square -> MATLAB:Square.m:method:Square.label exact 1 file/symbol
+CONTAINS MATLAB:Tri.m:class:Tri -> MATLAB:Tri.m:method:Tri.edges exact 1 file/symbol
+DATA_FLOWS MATLAB:Shape.m:method:Shape.describe -> MATLAB:Shape.m:method:Shape.render exact 0.7 file/symbol
+DEFINES file:Circle.m -> MATLAB:Circle.m:class:Circle exact 1 file/symbol
+DEFINES file:Circle.m -> MATLAB:Circle.m:method:Circle.area exact 1 file/symbol
+DEFINES file:Rect.m -> MATLAB:Rect.m:class:Rect exact 1 file/symbol
+DEFINES file:Shape.m -> MATLAB:Shape.m:class:Shape exact 1 file/symbol
+DEFINES file:Shape.m -> MATLAB:Shape.m:method:Shape.area exact 1 file/symbol
+DEFINES file:Shape.m -> MATLAB:Shape.m:method:Shape.describe exact 1 file/symbol
+DEFINES file:Shape.m -> MATLAB:Shape.m:method:Shape.edges exact 1 file/symbol
+DEFINES file:Shape.m -> MATLAB:Shape.m:method:Shape.label exact 1 file/symbol
+DEFINES file:Shape.m -> MATLAB:Shape.m:method:Shape.render exact 1 file/symbol
+DEFINES file:Square.m -> MATLAB:Square.m:class:Square exact 1 file/symbol
+DEFINES file:Square.m -> MATLAB:Square.m:method:Square.label exact 1 file/symbol
+DEFINES file:Tri.m -> MATLAB:Tri.m:class:Tri exact 1 file/symbol
+DEFINES file:Tri.m -> MATLAB:Tri.m:method:Tri.edges exact 1 file/symbol
+EXTENDS MATLAB:Circle.m:class:Circle -> MATLAB:Shape.m:class:Shape import_resolved 0.9 module/symbol
+EXTENDS MATLAB:Rect.m:class:Rect -> MATLAB:Shape.m:class:Shape import_resolved 0.9 module/symbol
+EXTENDS MATLAB:Square.m:class:Square -> MATLAB:Rect.m:class:Rect import_resolved 0.9 module/symbol
+INHERITS MATLAB:Circle.m:class:Circle -> MATLAB:Shape.m:class:Shape import_resolved 0.9 module/symbol
+INHERITS MATLAB:Rect.m:class:Rect -> MATLAB:Shape.m:class:Shape import_resolved 0.9 module/symbol
+INHERITS MATLAB:Square.m:class:Square -> MATLAB:Rect.m:class:Rect import_resolved 0.9 module/symbol
+SIMILAR_TO MATLAB:Circle.m:method:Circle.area -> MATLAB:Shape.m:method:Shape.area pattern 1 workspace/symbol
+SIMILAR_TO MATLAB:Shape.m:method:Shape.edges -> MATLAB:Tri.m:method:Tri.edges pattern 1 workspace/symbol
+SIMILAR_TO MATLAB:Shape.m:method:Shape.label -> MATLAB:Square.m:method:Square.label pattern 1 workspace/symbol
+records sha256 f7ac2bb923051269b2173b17659c8c35982561505914adf4a8b5f29064a18854
