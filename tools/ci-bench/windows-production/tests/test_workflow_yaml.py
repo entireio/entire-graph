@@ -20,7 +20,10 @@ class WorkflowYamlTests(unittest.TestCase):
         self.assertEqual(workflow["name"], "test")
         # Keys are never typed, so `on` stays a string.
         self.assertEqual(sorted(workflow["on"]), ["pull_request", "push", "workflow_dispatch"])
-        self.assertIsNone(workflow["on"]["pull_request"])
+        self.assertEqual(
+            workflow["on"]["pull_request"]["types"],
+            ["opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"],
+        )
         self.assertEqual(workflow["on"]["push"], {"branches": ["main"]})
         jobs = workflow["jobs"]
         self.assertEqual(

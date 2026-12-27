@@ -20,13 +20,19 @@ outside what that document states is in scope.
 
 ## How the code is checked
 
-Every pull request runs the security workflow: `cargo deny` checks the Rust
-engine's dependencies for RustSec advisories, licences and sources, every
-GitHub Action is pinned to a commit SHA, and a lint fails on any `unwrap` or
-`expect` call in the engine's non-test code that is not on its allow-list
-(`rust/graph-core/unwrap-allowlist.txt`, a count per file that only shrinks).
+Pull requests run the security workflow when ready for review. `cargo deny`
+checks the Rust engine's dependencies for RustSec advisories, licences and
+sources. CI checks that every GitHub Action is pinned to a commit SHA and
+fails on any `unwrap` or `expect` call in the engine's non-test code outside
+the allow-list (`rust/graph-core/unwrap-allowlist.txt`, a count per file
+that only shrinks).
 CodeQL analyzes the Go host and the Rust engine through the repository's
 default code scanning setup, a repository setting that this tree does not
-contain; GitHub rejects an advanced CodeQL workflow while that setup is on.
+contain. GitHub rejects an advanced CodeQL workflow while that setup is on.
+
+The scheduled conflict diagnostic uses only API metadata from GitHub. It
+can publish a neutral check on a conflicting, ready, same-repository head.
+It runs from the default branch and never checks out code or reads artifacts.
+
 OpenSSF Scorecard reviews the repository's practices. Dependabot updates Go
 modules, Cargo crates and Actions.
