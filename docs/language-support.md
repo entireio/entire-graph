@@ -508,10 +508,15 @@ The fast and full profiles record `Import-Module ./Rates.psm1`, a leading
 as `IMPORTS` edges to repository files. A call to a visible function in
 an imported file gets a `CALLS` edge with `import_resolved` resolution.
 If a literal module name or path has no unique repository target, Graph
-records a `name_only` import to `external:import:<specifier>` without
-binding any calls to that module. Graph lowercases the specifier in the
-ID so imports that differ only in case share an endpoint across files.
-The full profile keeps the original spelling in the import evidence.
+records a `name_only` import without binding any calls to that module.
+Bare names share a lowercase ID such as `external:import:absentrates`.
+For a relative path, the ID uses the same base as file lookup. For example,
+in `a/run.ps1`, both `using module ./Util.psm1` and
+`Import-Module "$PSScriptRoot/Util.psm1"` refer to
+`external:import:./a/util.psm1` when the file is missing.
+`Import-Module ./Util.psm1` refers to `external:import:./util.psm1` at the
+repository root. The full profile keeps the original spelling in the
+import evidence.
 
 Relative paths in `using module` use the declaring script's directory.
 Use `./Rates.psm1` or `.\Rates.psd1` to select a file beside the script.

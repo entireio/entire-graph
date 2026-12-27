@@ -8,8 +8,10 @@ directory. If `Rates/` contains only a README, `Import-Module ./Rates`
 stays unbound even when `Rates.psm1` exists beside the directory.
 Quoted paths support literal apostrophes and escaped dollar
 signs. Missing files and ambiguous module names stay unbound, even when
-one copy is at the repository root. Unbound imports that differ only in
-case share one external ID across files. Full evidence preserves the
-original spelling.
+one copy is at the repository root. Missing script-relative paths now
+identify the file relative to the declaring script, so scripts in
+different directories can refer to distinct missing modules. Equivalent
+paths and case variants of a module name share an external ID. Full
+evidence preserves the original spelling.
 The PowerShell identity revision advances so cached graphs pick up the
 corrected imports and calls.
