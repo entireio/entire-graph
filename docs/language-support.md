@@ -519,6 +519,13 @@ A bare specifier such as `Rates` or `Rates.psm1` names a module. Graph
 looks up the whole name, including any suffix, and requires a unique
 module location in the repository.
 
+Both `using module` and `Import-Module` honor an explicit filename.
+If `./Rates.psm1` is missing, `Rates.psm1.psm1` cannot supply its functions.
+A directory path such as `./Rates/` selects `Rates/Rates.psd1` or
+`Rates/Rates.psm1`, even when `Rates.psm1` sits beside the directory.
+In a double-quoted path, a backtick before a dollar sign makes it literal.
+For example, ``"./One`$Coin.psm1"`` selects the same file as `'./One$Coin.psm1'`.
+
 For `Import-Module` and dot-sourcing, Graph assumes the working directory
 is the repository root, even inside a dot-sourced script. In those two
 forms, `$PSScriptRoot` uses the directory of the script containing the

@@ -186,9 +186,12 @@ fn using_directives(statements: &[Node], src: &[u8], script: &mut Script) -> usi
         let Some(path) = module_path(arg, src) else {
             continue;
         };
-        // Directives run before variables are available. Single-quoted
-        // strings do not interpolate variables.
-        if !path.starts_with('\'') && path.contains('$') {
+        // Directives run before variables are available. In quoted strings
+        // the grammar distinguishes interpolation from a literal dollar.
+        if path.contains('$')
+            && (arg.ty() == b"generic_token"
+                || arg.find(&[b"variable", b"sub_expression"]).is_some())
+        {
             continue;
         }
         script.commands.push(Command {
