@@ -2,16 +2,32 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
+	"net"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
+	"time"
+
+	"golang.org/x/text/encoding/unicode"
 )
+
+func utf16Input(t *testing.T, order unicode.Endianness, text string) string {
+	t.Helper()
+	encoded, err := unicode.UTF16(order, unicode.UseBOM).NewEncoder().String(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
 
 func TestTaskInputParity(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "1")
@@ -34,6 +50,11 @@ func TestTaskInputParity(t *testing.T) {
 	const task = "CalibrateLedger 'single' \"double\" `literal` $(unexpanded)\nand $()"
 	write(t, inputs, "one task.txt", task)
 	path := filepath.Join(inputs, "one task.txt")
+	write(t, inputs, "wide.txt", utf16Input(t, unicode.LittleEndian, task))
+	widePath := filepath.Join(inputs, "wide.txt")
+	wideStdin := func() io.Reader {
+		return iotest.OneByteReader(strings.NewReader(utf16Input(t, unicode.BigEndian, task)))
+	}
 	unused := iotest.ErrReader(errors.New("unexpected stdin read"))
 	t.Run("query", func(t *testing.T) {
 		query := func(stdin io.Reader, command string, args ...string) string {
@@ -44,9 +65,11 @@ func TestTaskInputParity(t *testing.T) {
 			t.Fatalf("missing definition in inline result: %s", want)
 		}
 		for source, got := range map[string]string{
-			"file":  query(unused, "query", "--query-file", path),
-			"stdin": query(strings.NewReader(task), "query", "--query-file=-"),
-			"alias": query(nil, "search", "--query-file="+path),
+			"file":         query(unused, "query", "--query-file", path),
+			"stdin":        query(strings.NewReader(task), "query", "--query-file=-"),
+			"alias":        query(nil, "search", "--query-file="+path),
+			"UTF-16 file":  query(unused, "query", "--query-file", widePath),
+			"UTF-16 stdin": query(wideStdin(), "query", "--query-file=-"),
 		} {
 			if got != want {
 				t.Errorf("%s got %q, want %q", source, got, want)
@@ -71,6 +94,12 @@ func TestTaskInputParity(t *testing.T) {
 		}
 		if got := lookup(strings.NewReader(task), "--task-file", "-", "--allow-ancestor", "1"); !reflect.DeepEqual(got, want) {
 			t.Errorf("stdin got %+v, want %+v", got, want)
+		}
+		if got := lookup(unused, "--task-file", widePath); !reflect.DeepEqual(got, want) {
+			t.Errorf("UTF-16 file got %+v, want %+v", got, want)
+		}
+		if got := lookup(wideStdin(), "--task-file=-"); !reflect.DeepEqual(got, want) {
+			t.Errorf("UTF-16 stdin got %+v, want %+v", got, want)
 		}
 		for source, got := range map[string]contextResponse{
 			"inline": lookup(unused, "-task", task),
@@ -97,7 +126,131 @@ func TestTaskInputParity(t *testing.T) {
 		if got := run(t, unused, "explain", "--head", "--input-file", path); got != echoed || !strings.HasPrefix(got, log) {
 			t.Errorf("echoed file got %q, want %q", got, echoed)
 		}
+		write(t, inputs, "wide.log", utf16Input(t, unicode.LittleEndian, log))
+		if got := run(t, unused, "explain", "--head", "--input-file", filepath.Join(inputs, "wide.log"), "--no-echo"); got != want {
+			t.Errorf("UTF-16 file got %q, want %q", got, want)
+		}
+		stream := iotest.OneByteReader(strings.NewReader(utf16Input(t, unicode.BigEndian, log)))
+		if got := run(t, stream, "explain", "--head"); got != echoed {
+			t.Errorf("UTF-16 stdin got %q, want %q", got, echoed)
+		}
 	})
+}
+
+func TestTaskInputCancellationLeavesStdinUsable(t *testing.T) {
+	for _, cmd := range []struct{ name, flag string }{{"query", "--query-file"}, {"context", "--task-file"}} {
+		t.Run(cmd.name, func(t *testing.T) {
+			in, writer, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			defer writer.Close()
+			if _, err := io.WriteString(writer, "partial"); err != nil {
+				t.Fatal(err)
+			}
+			opts := Options{Stdin: in, Env: EntireEnv{RepoRoot: t.TempDir()}}
+			ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- Run(ctx, opts, []string{cmd.name, cmd.flag, "-"}) }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("want deadline error with writer still open, got %v", err)
+				}
+			case <-time.After(3 * time.Second):
+				writer.Close()
+				<-done
+				t.Fatal("blocked stdin read ignored cancellation")
+			}
+
+			// Cancellation must neither close stdin nor leave a read behind that
+			// can consume the next command's input.
+			if _, err := io.WriteString(writer, "next"); err != nil {
+				t.Fatal(err)
+			}
+			writer.Close()
+			if got, err := io.ReadAll(in); err != nil || string(got) != "next" {
+				t.Fatalf("stdin after cancellation = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestTaskInputCancelledBeforeRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	stdin := strings.NewReader("still available")
+	for _, path := range []string{"-", filepath.Join(t.TempDir(), "missing")} {
+		if _, err := readTaskInput(ctx, path, stdin); !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled task %q returned %v", path, err)
+		}
+	}
+	if stdin.Len() != int(stdin.Size()) {
+		t.Fatal("cancelled task consumed stdin")
+	}
+}
+
+func TestTaskInputInterruptsEmbeddedStream(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in, writer := net.Pipe() // synchronous in-memory stream
+		defer in.Close()
+		defer writer.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := readTaskInput(ctx, "-", in)
+			done <- err
+		}()
+		synctest.Wait() // the reader is blocked, with no bytes available
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected cancellation, got %v", err)
+		}
+		go func() {
+			_, err := io.WriteString(writer, "next")
+			done <- err
+		}()
+		var got [4]byte
+		if _, err := io.ReadFull(in, got[:]); err != nil || string(got[:]) != "next" {
+			t.Fatalf("stream after cancellation = %q, %v", got, err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestTaskInputMarkedText(t *testing.T) {
+	const text = "  測試📁\r\n"
+	for _, input := range []string{"\ufeff" + text, utf16Input(t, unicode.LittleEndian, text), utf16Input(t, unicode.BigEndian, text)} {
+		got, err := readTaskInput(t.Context(), "-", iotest.OneByteReader(strings.NewReader(input)))
+		if err != nil || got != text {
+			t.Errorf("split byte order mark and character reads got %q, %v", got, err)
+		}
+	}
+	for _, input := range []string{
+		"\xff\xfe",
+		utf16Input(t, unicode.LittleEndian, strings.Repeat("a", maxTaskInputBytes/2)),
+		utf16Input(t, unicode.BigEndian, strings.Repeat("界", maxTaskInputBytes/3+1)),
+	} {
+		if _, err := readTaskInput(t.Context(), "-", strings.NewReader(input)); err == nil {
+			t.Errorf("accepted empty or oversized marked input of %d bytes", len(input))
+		}
+	}
+}
+
+func TestExplainStreamsShortUnmarkedInput(t *testing.T) {
+	var out bytes.Buffer
+	probe := &explainStreamProbe{echoed: &out, head: "\n", tail: "done\n"}
+	if err := Run(t.Context(), Options{Stdin: probe, Stdout: &out}, []string{"explain"}); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != probe.head+probe.tail {
+		t.Fatalf("echoed %q", out.String())
+	}
 }
 
 func TestTaskInputValidation(t *testing.T) {
@@ -183,12 +336,12 @@ func TestContextRejectsDuplicateTaskSourcesBeforeReading(t *testing.T) {
 func TestTaskInputBoundsAndLiteralText(t *testing.T) {
 	const literal = "  --help\r\n'quoted' `tick` $()\n"
 	for _, value := range []string{literal, strings.Repeat("x", maxTaskInputBytes)} {
-		if got, err := readTaskInput("-", strings.NewReader(value)); err != nil || got != value {
+		if got, err := readTaskInput(t.Context(), "-", strings.NewReader(value)); err != nil || got != value {
 			t.Fatalf("got %d bytes, want %d unchanged: %v", len(got), len(value), err)
 		}
 	}
 	for _, value := range []string{"", " \t\n", strings.Repeat("x", maxTaskInputBytes+1)} {
-		if _, err := readTaskInput("-", strings.NewReader(value)); err == nil {
+		if _, err := readTaskInput(t.Context(), "-", strings.NewReader(value)); err == nil {
 			t.Errorf("accepted invalid input of length %d", len(value))
 		}
 	}

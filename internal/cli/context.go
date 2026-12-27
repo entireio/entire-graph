@@ -115,7 +115,7 @@ func runContext(ctx context.Context, opts Options, args []string) error {
 		return err
 	}
 	if flags.TaskFile != "" {
-		flags.Task, err = readTaskInput(flags.TaskFile, opts.Stdin)
+		flags.Task, err = readTaskInput(ctx, flags.TaskFile, opts.Stdin)
 		if err != nil {
 			return fmt.Errorf("reading --task-file: %w", err)
 		}

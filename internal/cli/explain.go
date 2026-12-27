@@ -262,9 +262,12 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	// below echoes each read as it happens and the scan keeps only one line plus a bounded name set,
 	// so peak memory no longer depends on how much the build printed.
 	echo := &explainEchoWriter{out: opts.Stdout}
-	var source io.Reader = input
+	source, err := decodeTextInput(input)
+	if err != nil {
+		return fmt.Errorf("reading build output from %s: %w", inputName, err)
+	}
 	if flags.Echo {
-		source = io.TeeReader(input, echo)
+		source = io.TeeReader(source, echo)
 	}
 	candidates, scanned, scanErr := explainCandidates(source, flags.MaxSymbols)
 	// Drain anything the scan did not reach before deciding anything. The scan now runs to end of

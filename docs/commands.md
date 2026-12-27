@@ -43,7 +43,12 @@ entire graph explain --repo . --input-file build.log --no-echo
 For `query`, supply exactly one of `--query-file`, `--query` or a positional
 query. For `context`, use either `--task-file` or `--task`. Both commands
 read the entire file or pipe as one task, including embedded newlines.
-They reject blank input and tasks over 1 MiB from these sources.
+They reject blank input and tasks over 1 MiB before or after decoding.
+An interrupt cancels a task even while its stdin pipe is still open.
+
+All three commands accept UTF-8 and UTF-16 with a byte order mark.
+Unmarked input stays unchanged. Marked input is decoded to UTF-8, including
+the output echoed by `explain`.
 
 `explain` still reads stdin by default. It streams the log and echoes it
 before the declarations unless you specify `--no-echo`. The task size
