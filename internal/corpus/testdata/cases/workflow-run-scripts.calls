@@ -12,3 +12,5 @@ A workflow job is linked to each repository script a step's run text runs by a l
 - YAML:.github/workflows/more.yml:job:jobs.win -> file:scripts/build.sh
 - YAML:.github/workflows/more.yml:job:jobs.matrix -> file:scripts/build.sh
 + YAML:.github/workflows/more.yml:job:jobs.plain -> file:scripts/build.sh exact
+- YAML:.github/workflows/hosted.yml:job:jobs.selfhosted -> file:scripts/build.sh
++ YAML:.github/workflows/hosted.yml:job:jobs.mac -> file:app/build.sh exact

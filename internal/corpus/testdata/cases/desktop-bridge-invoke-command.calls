@@ -9,3 +9,5 @@ A TypeScript invoke of the desktop bridge package calls the Rust command functio
 - TypeScript:src/local.ts:function:localInvoke -> Rust:src-tauri/src/main.rs:function:greet
 - TypeScript:src/store.ts:function:readStore -> Rust:plugins/store/src/lib.rs:function:read_store
 + file:src/store.ts -> Rust:src-tauri/src/main.rs:function:greet exact
++ TypeScript:src/oneline.ts:function:second -> Rust:app/src/main.rs:function:open_app exact
+- TypeScript:src/oneline.ts:function:first -> Rust:app/src/main.rs:function:open_app

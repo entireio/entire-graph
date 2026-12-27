@@ -90,3 +90,20 @@ export function readStore() {
 
 invoke("greet", { name: "start" });
 
+file "app/Cargo.toml" 41
+[package]
+name = "app"
+version = "0.1.0"
+
+file "app/src/main.rs" 117
+// The plugin crate uses tauri::plugin::Builder; this one does not.
+use tauri::command;
+
+#[command]
+fn open_app() {}
+
+file "src/oneline.ts" 142
+import { invoke } from "@tauri-apps/api/core";
+
+export function first() { return 1; } export function second() { return invoke("open_app"); }
+

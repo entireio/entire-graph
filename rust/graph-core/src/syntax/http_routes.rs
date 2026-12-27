@@ -135,6 +135,15 @@ fn init_method(n: Node, src: &[u8]) -> Option<String> {
                 }
             }
             b"spread_element" => return None,
+            // A getter, a method or a computed key named `method` is not a
+            // literal property: the method is unknown.
+            b"method_definition" => {
+                if c.field(b"name")
+                    .is_none_or(|k| k.ty() != b"property_identifier" || k.text(src) == b"method")
+                {
+                    return None;
+                }
+            }
             _ => {}
         }
     }
@@ -268,6 +277,8 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut facts = Facts::default();
     let mut apps = Vec::new();
+    // Apps declared with `export`: their routes count for nothing.
+    let mut exported_apps: Vec<String> = Vec::new();
     // Whether `axios` is the client package's own default import.
     let mut axios_package = false;
     // File-level declarations: constants, the app, imports.
@@ -335,6 +346,10 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
                     .is_some_and(|f| f.ty() == b"identifier" && f.text(src) == b"express")
                 && arguments(value).is_empty()
             {
+                if exported {
+                    // An exported app may be mounted under a prefix elsewhere.
+                    exported_apps.push(name.clone());
+                }
                 apps.push(name);
             }
         }
@@ -406,9 +421,14 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
                     p.ty() == b"variable_declarator"
                         && p.field(b"name").is_some_and(|m| m.start() == n.start())
                 });
+                // Only as the receiver of a member that is called.
                 let receiver = parent.is_some_and(|p| {
                     p.ty() == b"member_expression"
                         && p.field(b"object").is_some_and(|m| m.start() == n.start())
+                        && p.parent().is_some_and(|c| {
+                            c.ty() == b"call_expression"
+                                && c.field(b"function").is_some_and(|f| f.start() == p.start())
+                        })
                 });
                 if !declared && !receiver {
                     if let Some(name) = utf8(n, src) {
@@ -459,9 +479,9 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
             axios
         }
     });
-    facts
-        .routes
-        .retain(|r| !prefixed && !mounted.contains(&r.receiver));
+    facts.routes.retain(|r| {
+        !prefixed && !mounted.contains(&r.receiver) && !exported_apps.contains(&r.receiver)
+    });
     facts.calls.sort_by_key(|c| c.start);
     Some(facts)
 }

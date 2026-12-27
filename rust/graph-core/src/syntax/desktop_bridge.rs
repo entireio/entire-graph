@@ -39,7 +39,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             .map(str::to_owned)
     };
     let plugins: std::collections::HashSet<String> = files()
-        .filter(|f| f.language == "Rust" && contains(&f.content, b"plugin::Builder"))
+        .filter(|f| {
+            f.language == "Rust" && contains(&f.content, b"plugin::Builder") && builds_plugin(f)
+        })
         .filter_map(|f| krate(&f.path))
         .collect();
     let mut commands = BTreeMap::<String, Vec<&Symbol>>::new();
@@ -146,6 +148,20 @@ fn path(n: Node, src: &[u8]) -> Vec<u8> {
 /// The command name, function name and line of each Rust function carrying
 /// the command attribute, written qualified or bare after a `use` of it at
 /// the top level.
+/// Whether the file's code, not a comment or a string, names the plugin
+/// builder: a path or a `use` ending in `plugin::Builder`.
+fn builds_plugin(f: &File) -> bool {
+    let src = &f.content;
+    let Some(tree) = Parser::new(unsafe { tree_sitter_rust() }).parse(src) else {
+        return false;
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    nodes(root).into_iter().any(|n| {
+        matches!(n.ty(), b"scoped_identifier" | b"scoped_type_identifier")
+            && n.text(src).ends_with(b"plugin::Builder")
+    })
+}
+
 fn rust_commands(f: &File) -> Vec<(String, String, usize)> {
     let src = &f.content;
     let Some(tree) = Parser::new(unsafe { tree_sitter_rust() }).parse(src) else {
@@ -222,10 +238,9 @@ fn command_name(a: Node, src: &[u8], bare: bool, own: &[u8]) -> Option<Option<St
     Some(own())
 }
 
-/// The command name and line of each `invoke("name", ...)` whose callee is
+/// The command name and start byte of each `invoke("name", ...)` whose callee is
 /// the bridge package's `invoke`, imported by name in this file.
 fn invokes(f: &File) -> Vec<(String, usize)> {
-    // Each call with the byte it starts at.
     let src = &f.content;
     let Some(tree) = js_scopes::Scan::parse_tree(f, None) else {
         return vec![];

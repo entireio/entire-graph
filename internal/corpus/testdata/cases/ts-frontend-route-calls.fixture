@@ -52,3 +52,40 @@ export function unprefixed(id) {
   return fetch(`/orders/${id}`);
 }
 
+file "web/local_axios.ts" 102
+import axios from "./http";
+
+export function viaLocal(id) {
+  return axios.get(`/api/users/${id}`);
+}
+
+file "web/configured_axios.ts" 156
+import axios from "axios";
+
+const client = axios.create({ baseURL: "/v2" });
+
+export function viaConfigured(id) {
+  return axios.get(`/api/users/${id}`);
+}
+
+file "web/getter_method.ts" 109
+export function viaGetter(id) {
+  return fetch(`/api/users/${id}`, { get method() { return "DELETE"; } });
+}
+
+file "server/exported.ts" 145
+import express from "express";
+
+export const shop = express();
+
+function getCart(req, res) {
+  res.json({});
+}
+
+shop.get("/carts/:id", getCart);
+
+file "web/cart.ts" 65
+export function loadCart(id) {
+  return fetch(`/carts/${id}`);
+}
+

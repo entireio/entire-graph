@@ -1,4 +1,4 @@
-A frontend HTTP call binds only to the one backend route in the repository that may serve its method and path, through a parameter segment; a base URL counts only as a constant of the same file (an imported one gives no edge), and no edge goes to a route of another method, to one of several routes that may serve it, across a host, through a client name the file binds itself, or to a route of an app mounted or passed elsewhere
+A frontend HTTP call read from the tree binds to the one backend route in the repository that may serve its method and path, through a parameter segment, with a base URL only as a constant of the same file; it binds nothing through an imported base URL, a client name the file binds, an axios not default-imported from the client package or configured in the file, an init object whose method is not a literal property, a route of an exported or passed app, or when several routes may serve it; the shared-endpoint join is left as it is and keeps its own edges, including loadUsers to createUser and latest to latestItem
 + TypeScript:web/client.ts:function:loadUsers -> TypeScript:server/app.ts:function:listUsers
 - TypeScript:web/client.ts:function:addUser -> TypeScript:server/app.ts:function:createUser
 - TypeScript:web/client.ts:function:loadUser -> TypeScript:server/app.ts:function:getUser
@@ -9,3 +9,7 @@ A frontend HTTP call binds only to the one backend route in the repository that 
 - TypeScript:web/client.ts:function:pairUser -> TypeScript:server/app.ts:function:getUser
 - TypeScript:web/shadow.ts:function:preview -> TypeScript:server/app.ts:function:getUser
 - TypeScript:web/unprefixed.ts:function:unprefixed -> TypeScript:server/mounted.ts:function:getOrder
+- TypeScript:web/local_axios.ts:function:viaLocal -> TypeScript:server/app.ts:function:getUser
+- TypeScript:web/configured_axios.ts:function:viaConfigured -> TypeScript:server/app.ts:function:getUser
+- TypeScript:web/getter_method.ts:function:viaGetter -> TypeScript:server/app.ts:function:getUser
+- TypeScript:web/cart.ts:function:loadCart -> TypeScript:server/exported.ts:function:getCart

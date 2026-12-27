@@ -82,3 +82,15 @@ echo lint
 file "tools/report.py" 16
 print("report")
 
+file ".github/workflows/hosted.yml" 165
+on: push
+jobs:
+  selfhosted:
+    runs-on: self-hosted
+    steps:
+      - run: ./scripts/build.sh
+  mac:
+    runs-on: macos-14
+    steps:
+      - run: ./app/build.sh
+

@@ -154,13 +154,14 @@ impl<'a> Files<'a> {
         if steps.iter().any(|s| s.checkout && s.moves) {
             return;
         }
-        // With no shell set, the runner picks it: only a literal label that
-        // names no Windows runner runs a POSIX shell.
+        // With no shell set, the runner picks it: only a literal hosted
+        // label of a POSIX runner (`ubuntu-…`, `macos-…`) is known to run a
+        // POSIX shell; a self-hosted or custom label, a matrix or an
+        // expression is not.
         let posix_runner = runs_on.is_some_and(|r| {
             let r = r.trim().trim_matches(['"', '\'']);
-            !r.is_empty()
-                && !r.contains(['$', '{', '[', ' ', ','])
-                && !r.to_ascii_lowercase().contains("windows")
+            !r.contains(['$', '{', '[', ' ', ','])
+                && (r.starts_with("ubuntu-") || r.starts_with("macos-"))
         });
         let mut seen = BTreeSet::new();
         for step in steps {
