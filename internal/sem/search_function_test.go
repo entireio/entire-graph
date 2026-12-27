@@ -309,3 +309,61 @@ func TestSearchTextUsesNameInflections(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchMethodDocumentInsideContainer(t *testing.T) {
+	// The class is split for display. Its last window falls inside coat,
+	// which also gets its own complete lexical document.
+	source := `export class Kiln {
+  /** Cobalt
+      pigment
+      requires gradual heat
+   */
+  coat() {
+    const paint = 'saffron';
+` + strings.Repeat("    this.spin();\n", 95) + `    return 'stoneware';
+  }
+  spin() {}
+}
+`
+	repo := t.TempDir()
+	write(t, repo, "kiln.ts", source)
+	checkFunctionLookup(t, repo, "coat", "spin")
+	for _, prefix := range []string{"/* detached */\n\n", "other(); /* trailing */\n", "/* earlier */\nother();\n*/\n"} {
+		lines := strings.Split(prefix+"coat() {}", "\n")
+		if got := searchFunctionStart(lines, len(lines)); got != len(lines) {
+			t.Errorf("claimed unrelated lines after %q, got start %d", prefix, got)
+		}
+	}
+	lines := strings.Split(strings.TrimSuffix(source, "\n"), "\n")
+	symbols := []SymbolRecord{
+		{ID: "outer", Kind: "class", Name: "Kiln", StartLine: 1, EndLine: len(lines)},
+		{ID: "inner", Kind: "method", Name: "coat", StartLine: 6, EndLine: len(lines) - 2},
+	}
+	pool, _ := candidatesForFile(buildSearchQuery("saffron stoneware"), "kiln.ts", "TypeScript", lines, symbols,
+		SearchOptions{ContextLines: 2, MaxRegionLines: 20, MaxSnippetLines: 5})
+	methods := 0
+	for _, c := range pool {
+		if c.result.SymbolID == "inner" {
+			methods++
+		}
+	}
+	if methods != 1 {
+		t.Errorf("got %d lexical documents for one method before selection", methods)
+	}
+	for _, query := range []string{"saffron stoneware", "cobalt pigment stoneware"} {
+		results := queryFunctionFixture(t, repo, query)
+		hits := 0
+		for _, r := range results {
+			if r.SymbolName != "coat" || !containsString(r.Signals, "body") {
+				continue
+			}
+			hits++
+			if !containsString(r.Signals, "all-query-terms") {
+				t.Errorf("%q scored a fragment of coat at %d-%d: %v", query, r.StartLine, r.EndLine, r.Signals)
+			}
+		}
+		if hits != 1 || results[0].SymbolName != "coat" {
+			t.Errorf("%q got %d body hits on coat, want one at rank 1", query, hits)
+		}
+	}
+}

@@ -4183,6 +4183,11 @@ func candidatesForFile(q searchQuery, filePath, language string, lines []string,
 		regions := matchingLineRegions(q, lines, searchStart, end, options.ContextLines, options.MaxRegionLines)
 		for _, region := range regions {
 			attributed := attributeSearchRegion(q, lines, region[0], region[1], symbol, symbols)
+			if attributed.ID != "" && attributed.ID != symbol.ID {
+				// This window belongs to a parsed member. Its own iteration
+				// scores the complete document, including this window.
+				continue
+			}
 			if candidate, ok := makeSearchCandidate(q, filePath, language, lines, region[0], region[1], attributed, options.MaxSnippetLines); ok {
 				out = append(out, candidate)
 			}
@@ -4568,7 +4573,32 @@ func precedingDocumentationStart(lines []string, symbolStart, limit int) int {
 }
 
 func searchFunctionStart(lines []string, start int) int {
-	for start > 1 && searchLineIsComment(lines[start-2]) {
+	for start > 1 {
+		line := strings.TrimSpace(lines[start-2])
+		// A standalone block can have unprefixed interior lines. Include
+		// them only between adjacent delimiters, never across a previous
+		// block or a trailing comment on another declaration.
+		if strings.HasSuffix(line, "*/") && !strings.HasPrefix(line, "//") {
+			open := start - 1
+			for !strings.Contains(line, "/*") {
+				open--
+				if open == 0 {
+					return start
+				}
+				line = strings.TrimSpace(lines[open-1])
+				if strings.Contains(line, "*/") {
+					return start
+				}
+			}
+			if !strings.HasPrefix(line, "/*") {
+				return start
+			}
+			start = open
+			continue
+		}
+		if !searchLineIsComment(line) {
+			break
+		}
 		start--
 	}
 	return start
