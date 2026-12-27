@@ -1460,14 +1460,6 @@ func (file transcriptFile) readPath() string {
 	return file.path
 }
 
-func (c *statsCollector) summarise(ctx context.Context, file transcriptFile) (fileSummary, bool) {
-	item, ok := c.loadTranscript(ctx, file)
-	if ok {
-		c.countTranscript(item)
-	}
-	return item.summary, ok
-}
-
 func (c *statsCollector) countTranscript(item windowedTranscript) {
 	if c.tentativeSibling(item.file) {
 		c.considered++
