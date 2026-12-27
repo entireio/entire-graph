@@ -66,7 +66,11 @@ In `class Both extends Root with Left with Right`, an override in `Right`
 wins over one in `Left`. If both traits extend `Root` and only `Left`
 overrides `go`, the shared `Root` comes after `Left`. The same order
 applies to `this.go()`, `(this).go()`, `this go ()` and an unshadowed
-call to an inherited `go()`. Only parsed parent types participate.
+call to an inherited `go()`. An infix operator ending in a colon takes
+its receiver on the right. For example, `x :: this` calls `this.::(x)`,
+while `this :: xs` has `xs` as its receiver.
+
+Only parsed parent types participate.
 The inheritance edges and method lookup use the same parent declarations.
 A type declared in the current template takes precedence over an import.
 An explicit import can name a qualifier, and a wildcard respects renamed
@@ -77,11 +81,13 @@ inheritance edges. A known JVM base can supply an inherited method.
 
 Parameters, local functions, member values and pattern bindings shadow
 bare calls only where the binding is visible. A bare helper can refer to a
-visible import or enclosing method even when a parent is unknown. Inside
-a method, `import Utils.go` makes a subsequent `go()` in that block call
-`Utils.go` ahead of an inherited method. It leaves `this.go()` and calls
-outside the block unchanged. Missing parents and cycles cannot redirect
-a call to an unrelated method.
+visible import or enclosing method even when a parent is unknown. If
+`go` is inherited, an inner block that imports a different `go` makes
+a bare `go()` ambiguous. The resolver emits no call for that occurrence.
+This applies to method bodies and initializer blocks, including indented
+blocks. Explicit `this.go()` and calls outside the block keep their
+targets. Missing parents and cycles cannot redirect a call to an unrelated
+method.
 
 An override can inherit default arguments from its base signature. For
 example, `Root[A].go(x: A)` and an override of `go(x: Int)` in a child

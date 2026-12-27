@@ -38,7 +38,7 @@ pub(super) fn import_target<'a>(
     scope: &str,
     at: usize,
     name: &str,
-    method_local_only: bool,
+    block_local_only: bool,
     get: impl Fn(&str) -> Option<Option<&'a Symbol>>,
 ) -> Option<Option<&'a Symbol>> {
     let root = name.split('.').next()?;
@@ -48,7 +48,7 @@ pub(super) fn import_target<'a>(
             .get(&qualified(scope, key))
             .into_iter()
             .flatten()
-            .filter(|i| !method_local_only || i.method_local)
+            .filter(|i| !block_local_only || i.block_local)
             .filter(|i| i.visible.contains(&at) && !i.excluded.iter().any(|x| x == root))
     };
     let explicit = visible(root);

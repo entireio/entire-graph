@@ -349,8 +349,34 @@ impl<'i, 'a> Lookup<'i, 'a> {
         select(&methods, args).map(|s| (s, methods.len() == 1))
     }
 
-    // A method-local import can shadow a member. Only look outside the
-    // method when the receiver has no known member of that name.
+    // A block import and an accessible member have competing bindings:
+    // the import is nearer, but the member has higher precedence. A
+    // private base method is not an inherited binding.
+    fn conflicts_with_import(
+        &self,
+        order: &[&str],
+        id: &str,
+        name: &str,
+        imported: &Symbol,
+    ) -> bool {
+        order.iter().any(|&ty| {
+            let Some(member) = self.index.methods.get(ty).and_then(|m| m.get(name)) else {
+                return false;
+            };
+            let Some(owner) = self.owners.get(ty) else {
+                return member.id != imported.id;
+            };
+            owner.methods.get(name).is_none_or(|methods| {
+                methods.iter().any(|(symbol, method)| {
+                    symbol.id != imported.id
+                        && (ty == id
+                            || accessible(method, &owner.decl.path, &self.owners[id].decl.path))
+                })
+            })
+        })
+    }
+
+    // Template imports and outer scopes cannot displace a member.
     fn helper(
         &self,
         id: &'a str,
@@ -555,6 +581,12 @@ impl<'a> Dispatch<'a> {
                             .iter()
                             .any(|ty| index.methods.get(ty).is_some_and(|m| m.contains_key(name)));
                         match lookup.helper(id, &site, has_member) {
+                            Some(Some(helper))
+                                if has_member
+                                    && lookup.conflicts_with_import(&order, id, name, helper) =>
+                            {
+                                None
+                            }
                             Some(Some(helper)) => {
                                 lexical = true;
                                 Some((helper, false))
@@ -866,7 +898,101 @@ mod tests {
     }
 
     #[test]
-    fn scala_method_imports_precede_inherited_bare_calls() {
+    fn scala_right_associative_operators_use_the_right_receiver() {
+        check(
+            &[(
+                "Operators.scala",
+                r#"
+                class C {
+                    def +:(xs: List[C]) = 0
+                    def run(xs: List[C]) = this +: xs
+                    def grouped(xs: List[C]) = (this) +: (xs)
+                    def dot(xs: List[C]) = this.+:(xs)
+                    def append_:(i: Int) = i
+                    def wrong(i: Int) = this append_: (i)
+                    def reversed(i: Int) = this append_: i
+                    def right(i: Int) = i append_: this
+                    def ++(xs: List[C]) = 1
+                    def left(xs: List[C]) = this ++ xs
+                }
+                class Stack {
+                    def ::(x: Int) = 0
+                    def push() = 1 :: (this)
+                    def direct() = this.::(1)
+                }
+            "#,
+            )],
+            |rows| {
+                let short = |id: &str| id.split_once(":method:").unwrap().1.to_owned();
+                let mut calls = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS")
+                    .map(|r| (short(&r.from_id), short(&r.to_id)))
+                    .collect::<Vec<_>>();
+                calls.sort();
+                assert_eq!(
+                    calls,
+                    [
+                        ("C.dot".into(), "C.+:".into()),
+                        ("C.left".into(), "C.++".into()),
+                        ("C.right".into(), "C.append_:".into()),
+                        ("Stack.direct".into(), "Stack.::".into()),
+                        ("Stack.push".into(), "Stack.::".into()),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_initializer_imports_compete_only_inside_their_block() {
+        // Initializers have no method symbol. Inspect dispatch before the
+        // caller filter so a missing caller cannot mask a wrong selection.
+        let src = r#"
+            class Base { def go() = 0 }
+            object Utils { def go() = 1; def helper() = 2 }
+            class Field extends Base {
+                val x = { import Utils.go; go() }
+                val y = { import Utils._; go() }
+                val indented =
+                    import Utils.go
+                    go()
+                val z = { import Utils.helper; helper() }
+                val direct = go()
+            }
+        "#;
+        let mut inv = crate::inventory::fixture_files(&[("Fields.scala".into(), src.into())]);
+        inv.full = true;
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = &inv.files[0].symbols;
+        let id = |name: &str| symbols.iter().find(|s| s.name == name).unwrap().id.as_str();
+        let mut index = super::Index::default();
+        for s in symbols.iter().filter(|s| s.kind == "method") {
+            index
+                .methods
+                .entry(&s.container_id)
+                .or_default()
+                .insert(&s.name, s);
+        }
+        let field = id("Field");
+        let dispatch =
+            super::Dispatch::new(&inv, &index, std::iter::once((field, Some(id("Base")))));
+        let selected = dispatch.calls[field]
+            .iter()
+            .map(|s| (s.at, s.method.name.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            selected,
+            [
+                (src.rfind("helper()").unwrap(), "helper"),
+                (src.rfind("go()").unwrap(), "go"),
+            ]
+        );
+    }
+
+    #[test]
+    fn scala_block_imports_and_inherited_members_are_ambiguous() {
         check(
             &[
                 ("Base.scala", "class Base { def go(): Int = 0 }"),
@@ -883,11 +1009,19 @@ mod tests {
                         def early() = { go(); import Utils.go; 0 }
                         def aliased() = { import Utils.{other => go}; go() }
                         def wildcard() = { import Utils._; go() }
+                        def renamed() = { import Utils.{go => other}; other() }
                         def hidden() = { import Utils.{go => _, _}; go() }
                         def ambiguous() = { import Utils.go; import More.go; go() }
                         def missing() = { import Unknown.go; go() }
                     }
                     class D extends Base { import Utils.go; def run() = go() }
+                    class Plain {
+                        def run() = { import Utils.go; go() }
+                        def wildcard() = { import Utils._; go() }
+                        def aliased() = { import Utils.{other => go}; go() }
+                    }
+                    class Private { private def go() = 0 }
+                    class Child extends Private { def run() = { import Utils.go; go() } }
                 "#,
                 ),
             ],
@@ -895,16 +1029,17 @@ mod tests {
                 assert_eq!(
                     call_pairs(rows, |_| true),
                     [
-                        ("C.aliased", "Utils.other"),
                         ("C.early", "Base.go"),
                         ("C.hidden", "Base.go"),
                         ("C.plain", "Base.go"),
-                        ("C.run", "Utils.go"),
+                        ("C.renamed", "Utils.go"),
                         ("C.scoped", "Base.go"),
-                        ("C.scoped", "Utils.go"),
                         ("C.selected", "Base.go"),
-                        ("C.wildcard", "Utils.go"),
+                        ("Child.run", "Utils.go"),
                         ("D.run", "Base.go"),
+                        ("Plain.aliased", "Utils.other"),
+                        ("Plain.run", "Utils.go"),
+                        ("Plain.wildcard", "Utils.go"),
                     ]
                 );
             },

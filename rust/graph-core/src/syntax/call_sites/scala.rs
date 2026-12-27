@@ -98,17 +98,10 @@ pub(crate) struct Import {
     pub target: String,
     pub excluded: Vec<String>,
     #[serde(default)]
-    pub method_local: bool,
+    pub block_local: bool,
 }
 
-fn import(
-    n: Node,
-    region: Node,
-    scope: &str,
-    method_local: bool,
-    src: &[u8],
-    imports: &mut Imports,
-) {
+fn import(n: Node, region: Node, scope: &str, src: &[u8], imports: &mut Imports) {
     let mut bind = |name: String, target: String, excluded: Vec<String>| {
         imports
             .entry(qualified(scope, name))
@@ -117,7 +110,7 @@ fn import(
                 visible: n.end()..region.end(),
                 target,
                 excluded,
-                method_local,
+                block_local: matches!(region.ty(), b"block" | b"indented_block"),
             });
     };
     // Commas between import paths are direct children. A selector
@@ -367,14 +360,27 @@ pub(super) fn infix_arguments(mut right: Node) -> Option<Node> {
     }
 }
 
+fn right_associative(operator: Node, src: &[u8]) -> bool {
+    let name = operator.text(src);
+    name.strip_suffix(b"`").unwrap_or(name).ends_with(b":")
+}
+
 fn this_method(owner: usize, caller: Option<usize>, call: Node, src: &[u8]) -> Option<ThisCall> {
     let (field, args, form) = if call.ty() == b"infix_expression" {
-        if !is_this(call.field(b"left")?, src) {
-            return None;
-        }
         let op = call.field(b"operator")?;
+        let left = call.field(b"left")?;
         let right = call.field(b"right")?;
-        let args = infix_arguments(right).map_or_else(|| vec![right], |n| expressions(n).collect());
+        let args = if right_associative(op, src) {
+            if !is_this(right, src) {
+                return None;
+            }
+            vec![left]
+        } else {
+            if !is_this(left, src) {
+                return None;
+            }
+            infix_arguments(right).map_or_else(|| vec![right], |n| expressions(n).collect())
+        };
         (op, args, Form::Infix)
     } else {
         let arguments = call.field(b"arguments")?;
@@ -394,7 +400,7 @@ fn this_method(owner: usize, caller: Option<usize>, call: Node, src: &[u8]) -> O
         };
         (field, expressions(arguments).collect(), form)
     };
-    if field.ty() != b"identifier" {
+    if !matches!(field.ty(), b"identifier" | b"operator_identifier") {
         return None;
     }
     Some(ThisCall {
@@ -488,10 +494,15 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
     while let Some((n, mut owner, mut package, mut caller, mut region)) = todo.pop() {
         let children = n.children();
         if let Some(name) = scala_callee(n, &children) {
-            facts.direct.push(ScalaCall {
-                name: name.start()..name.end(),
-                infix: n.ty() == b"infix_expression",
-            });
+            let infix = n.ty() == b"infix_expression";
+            // In x op: (y), the parentheses enclose the receiver, not
+            // an argument list for a direct call on x.
+            if !infix || !right_associative(name, src) {
+                facts.direct.push(ScalaCall {
+                    name: name.start()..name.end(),
+                    infix,
+                });
+            }
         }
         let scope = owner
             .and_then(|at| declarations.types.get(&at))
@@ -507,14 +518,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         }
         match n.ty() {
             b"block" | b"indented_block" | b"template_body" => region = n,
-            b"import_declaration" => import(
-                n,
-                region,
-                scope,
-                caller.is_some(),
-                src,
-                &mut declarations.imports,
-            ),
+            b"import_declaration" => import(n, region, scope, src, &mut declarations.imports),
             b"class_definition" | b"trait_definition" | b"object_definition" => {
                 let name = n.field(b"name").and_then(|name| path(name, src));
                 owner = name.map(|name| qualified(scope, name)).map(|path| {
