@@ -646,6 +646,7 @@ impl<'a> Index<'a> {
         index.scala = receivers::scala::Dispatch::new(
             inv,
             &index,
+            &scala,
             index
                 .bases
                 .values()

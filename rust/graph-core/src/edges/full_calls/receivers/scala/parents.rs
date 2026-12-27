@@ -107,6 +107,13 @@ impl<'a> Parents<'a> {
                         .declarations
                         .insert(&symbol.id, (decl, &facts.imports));
                     result.templates.insert((&file.path, decl.start), symbol);
+                    for name in decl.type_members.keys() {
+                        // A type member hides outer names without declaring
+                        // a class or trait of its own.
+                        result
+                            .members
+                            .insert((&file.path, decl.start, name, false), None);
+                    }
                     let bases = decl
                         .parents
                         .iter()
@@ -204,6 +211,45 @@ impl<'a> Parents<'a> {
             .flatten()
     }
 
+    pub(super) fn parameter_kind(&self, source: &Symbol, name: &str) -> TypeKind<'a> {
+        let owner = if source.kind == "method" {
+            source.container_id.as_str()
+        } else {
+            source.id.as_str()
+        };
+        let Some((decl, _)) = self.declarations.get(owner) else {
+            return TypeKind::Unknown;
+        };
+        if decl.formals.iter().any(|formal| formal == name) {
+            return TypeKind::Unknown;
+        }
+        if matches!(
+            name,
+            "String"
+                | "Boolean"
+                | "Char"
+                | "Byte"
+                | "Short"
+                | "Int"
+                | "Long"
+                | "Float"
+                | "Double"
+                | "Any"
+        ) {
+            return TypeKind::Builtin;
+        }
+        // Only a bound declaration proves that a literal cannot match.
+        let search = Search {
+            index: self,
+            caller: &decl.path,
+            needed: Default::default(),
+        };
+        match search.lookup(source, name) {
+            Some(s) if s.language == "Scala" => TypeKind::Declared(&s.id),
+            _ => TypeKind::Unknown,
+        }
+    }
+
     // A nested parent can depend on a base declared later or in another
     // file. Resolve that spelling in its own declaration's context first.
     // An in-progress entry blocks cycles without recursing on the Rust stack.
@@ -265,10 +311,13 @@ impl<'a> Search<'_, 'a> {
                 .copied()
                 .filter(|s| s.is_none_or(|s| self.visible(s)))
         };
+        let (decl, _) = self.index.declarations.get(owner.id.as_str())?;
+        if !object && decl.formals.iter().any(|formal| formal == name) {
+            return Some(None);
+        }
         if let Some(found) = local(owner) {
             return Some(found);
         }
-        let (decl, _) = self.index.declarations.get(owner.id.as_str())?;
         if decl.parents.is_empty() {
             return None;
         }
@@ -280,6 +329,7 @@ impl<'a> Search<'_, 'a> {
         let mut active = HashSet::new();
         let mut done = HashSet::new();
         let mut found = None;
+        let mut incomplete = false;
         while let Some(step) = todo.pop() {
             let (ty, mut hidden) = match step {
                 Step::Visit(ty, hidden) => (ty, hidden),
@@ -324,11 +374,13 @@ impl<'a> Search<'_, 'a> {
                 if let Some(base) = target {
                     todo.push(Step::Visit(base, hidden));
                 } else if !hidden {
-                    return Some(None);
+                    incomplete = true;
                 }
             }
         }
-        found.map(Some)
+        // A missing base can compete with a known inherited member,
+        // but is not itself a declaration hiding an outer binding.
+        found.map(|member| (!incomplete).then_some(member))
     }
 
     // Once a stable qualifier is bound, a missing child must not fall
@@ -348,9 +400,21 @@ impl<'a> Search<'_, 'a> {
             .or_else(|| qualified.then_some(None))
     }
 
-    fn lookup(&self, from: &'a Symbol, name: &str) -> Option<&'a Symbol> {
-        let &(decl, imports) = self.index.declarations.get(from.id.as_str())?;
-        let mut outer = decl.enclosing;
+    fn lookup(&self, from: &Symbol, name: &str) -> Option<&'a Symbol> {
+        // A parent clause begins outside its template. A parameter
+        // type can also see members and imports inside the template.
+        let method = from.kind == "method";
+        let id = if method {
+            from.container_id.as_str()
+        } else {
+            from.id.as_str()
+        };
+        let &(decl, imports) = self.index.declarations.get(id)?;
+        let mut outer = if method {
+            Some(decl.start)
+        } else {
+            decl.enclosing
+        };
         let mut templates = Vec::new();
         while let Some(start) = outer {
             let &owner = self
@@ -396,7 +460,7 @@ impl<'a> Search<'_, 'a> {
         if let Some(absolute) = name.strip_prefix("_root_.") {
             return get("", absolute).flatten();
         }
-        for (depth, scope) in scopes(&decl.path).skip(1).enumerate() {
+        for (depth, scope) in scopes(&decl.path).skip(usize::from(!method)).enumerate() {
             let local = get(scope, name);
             // A member or a declaration in this compilation unit hides
             // the import. A same-package sibling has lower precedence.
@@ -408,7 +472,9 @@ impl<'a> Search<'_, 'a> {
             {
                 return local.flatten();
             }
-            if let Some(target) = import_target(imports, scope, decl.start, name, false, get) {
+            if let Some(target) =
+                import_target(imports, scope, from.source_start_byte, name, false, get)
+            {
                 return target;
             }
             if let Some(found) = local {

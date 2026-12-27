@@ -65,6 +65,9 @@ pub(crate) struct Declaration {
     pub enclosing: Option<usize>,
     pub in_package: bool,
     pub singleton: bool,
+    // Abstract type members bind a name even without a known definition.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub type_members: BTreeMap<String, Option<TypeName>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_to: Option<String>,
     // Preserve unknown positions without losing the other bases.
@@ -532,6 +535,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                             enclosing: owner,
                             in_package: package != 0,
                             singleton: n.ty() == b"object_definition",
+                            type_members: BTreeMap::new(),
                             private_to: private_to(&children, src),
                             parents: parents(n, src),
                             formals: formals(n, src),
@@ -541,6 +545,21 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                 });
                 region = n;
                 caller = None;
+            }
+            b"type_definition" if region.ty() == b"template_body" => {
+                if let (Some(decl), Some(name)) = (
+                    owner.and_then(|at| declarations.types.get_mut(&at)),
+                    n.field(b"name").and_then(|id| path(id, src)),
+                ) {
+                    let alias = n
+                        .field(b"type")
+                        .filter(|ty| !ty.has_error() && n.field(b"type_parameters").is_none())
+                        .map(|ty| type_name(ty, src));
+                    decl.type_members
+                        .entry(name)
+                        .and_modify(|ty| *ty = None)
+                        .or_insert(alias);
+                }
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
                 if caller.is_none() {

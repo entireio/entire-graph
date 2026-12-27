@@ -26,6 +26,7 @@ struct Selected<'a> {
 }
 
 struct Owner<'a> {
+    symbol: &'a Symbol,
     decl: &'a Declaration,
     imports: &'a Imports,
     enclosing: Option<&'a str>,
@@ -33,21 +34,54 @@ struct Owner<'a> {
 }
 
 type Bases<'a> = HashMap<&'a str, Vec<Option<&'a str>>>;
-type Arguments<'a> = HashMap<&'a str, String>;
+type Arguments<'a> = HashMap<&'a str, ParameterType<'a>>;
 
-fn specialize(ty: &TypeName, args: Option<&Arguments>, shadowed: &[String]) -> Option<String> {
-    let mut text = String::new();
+#[derive(Clone, PartialEq)]
+enum TypeKind<'a> {
+    Builtin,
+    Declared(&'a str),
+    Unknown,
+}
+
+#[derive(Clone, PartialEq)]
+struct ParameterType<'a> {
+    name: String,
+    kind: TypeKind<'a>,
+}
+
+// Carry the binding from the scope where a type argument was written.
+// Re-resolving its spelling in a base can capture an unrelated class.
+fn specialize<'a>(
+    ty: &TypeName,
+    args: Option<&Arguments<'a>>,
+    shadowed: &[String],
+    source: &Symbol,
+    types: &Parents<'a>,
+) -> Option<ParameterType<'a>> {
+    let mut name = String::new();
     for part in &ty.0 {
         let bound = args
             .and_then(|map| map.get(part.as_str()))
             .filter(|_| !shadowed.contains(part));
-        text.push_str(bound.unwrap_or(part));
+        if let Some(bound) = bound {
+            if ty.0.len() == 1 {
+                return Some(bound.clone());
+            }
+            name.push_str(&bound.name);
+        } else {
+            name.push_str(part);
+        }
         // Repeated nesting such as Pair[A, A] can grow exponentially.
-        if text.len() > 65536 {
+        if name.len() > 65536 {
             return None;
         }
     }
-    Some(text)
+    let kind = if shadowed.contains(&name) || ty.0.len() != 1 {
+        TypeKind::Unknown
+    } else {
+        types.parameter_kind(source, &name)
+    };
+    Some(ParameterType { name, kind })
 }
 
 // Reverse postorder visits a child before each of its parents. Compose
@@ -56,6 +90,7 @@ fn substitutions<'a>(
     order: &[&'a str],
     owners: &HashMap<&'a str, Owner<'a>>,
     bases: &Bases<'a>,
+    types: &Parents<'a>,
 ) -> Option<HashMap<&'a str, Arguments<'a>>> {
     let mut result = HashMap::new();
     for &id in order {
@@ -76,7 +111,10 @@ fn substitutions<'a>(
             }
             let mut values = Arguments::new();
             for (name, ty) in names.iter().zip(&parent.args) {
-                values.insert(name, specialize(ty, result.get(id), &[])?);
+                values.insert(
+                    name,
+                    specialize(ty, result.get(id), &[], owner.symbol, types)?,
+                );
             }
             if result.get(base).is_some_and(|existing| *existing != values) {
                 return None;
@@ -90,7 +128,7 @@ fn substitutions<'a>(
 struct Candidate<'a> {
     symbol: &'a Symbol,
     method: &'a Method,
-    types: Vec<String>,
+    types: Vec<ParameterType<'a>>,
 }
 
 impl Candidate<'_> {
@@ -177,10 +215,22 @@ fn visible_from(qualifier: &str, owner: &str, caller: &str) -> bool {
             .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.'))
 }
 
-fn applicable(candidate: &Candidate, defaults: &[bool], args: &[Argument]) -> Option<(bool, bool)> {
+struct Applicability<'a> {
+    rank: (bool, bool),
+    // Candidates can be compared only when the unverified conversions
+    // are the same at each argument position.
+    uncertain: Vec<(usize, &'a ParameterType<'a>)>,
+}
+
+fn applicable<'a>(
+    candidate: &'a Candidate,
+    defaults: &[bool],
+    args: &[Argument],
+) -> Option<Applicability<'a>> {
     let params = &candidate.method.params;
     let mut used = vec![false; params.len()];
     let mut widened = false;
+    let mut uncertain = Vec::new();
     for (position, arg) in args.iter().enumerate() {
         let i = if let Some(name) = &arg.name {
             params.iter().position(|p| &p.name == name)?
@@ -194,25 +244,23 @@ fn applicable(candidate: &Candidate, defaults: &[bool], args: &[Argument]) -> Op
             return None;
         }
         used[i] = true;
-        if let Some(literal) = arg.literal {
-            // Only exclude incompatible built-in literal types. An arbitrary
-            // expression or user type cannot decide between two overloads.
-            let ty = candidate.types[i].as_str();
-            if ty != literal {
-                match (literal, ty) {
-                    ("Int", "Long" | "Float" | "Double" | "Byte" | "Short" | "Char")
-                    | ("Long", "Float" | "Double")
-                    | ("Float", "Double")
-                    | ("Char", "Int" | "Long" | "Float" | "Double")
-                    | (_, "Any") => widened = true,
-                    (
-                        _,
-                        "String" | "Boolean" | "Char" | "Byte" | "Short" | "Int" | "Long" | "Float"
-                        | "Double",
-                    ) => return None,
-                    _ => {}
-                }
-            }
+        let ty = &candidate.types[i];
+        let Some(literal) = arg.literal else {
+            uncertain.push((position, ty));
+            continue;
+        };
+        match ty.kind {
+            TypeKind::Unknown => uncertain.push((position, ty)),
+            TypeKind::Declared(_) => return None,
+            TypeKind::Builtin if ty.name == literal => {}
+            TypeKind::Builtin => match (literal, ty.name.as_str()) {
+                ("Int", "Long" | "Float" | "Double" | "Byte" | "Short" | "Char")
+                | ("Long", "Float" | "Double")
+                | ("Float", "Double")
+                | ("Char", "Int" | "Long" | "Float" | "Double")
+                | (_, "Any") => widened = true,
+                _ => return None,
+            },
         }
     }
     let mut omitted = false;
@@ -224,13 +272,16 @@ fn applicable(candidate: &Candidate, defaults: &[bool], args: &[Argument]) -> Op
             omitted = true;
         }
     }
-    Some((omitted, widened))
+    Some(Applicability {
+        rank: (omitted, widened),
+        uncertain,
+    })
 }
 
 // Concrete methods take priority over abstract declarations of the same
 // signature. A unique abstract declaration is itself a valid call target.
 fn select<'a>(methods: &[Candidate<'a>], args: &[Argument]) -> Option<&'a Symbol> {
-    let mut best = None;
+    let mut best: Option<Applicability> = None;
     let mut winner = None;
     for (i, current) in methods.iter().enumerate() {
         let method = current.method;
@@ -253,12 +304,19 @@ fn select<'a>(methods: &[Candidate<'a>], args: &[Argument]) -> Option<&'a Symbol
         let Some(score) = applicable(current, &defaults, args) else {
             continue;
         };
-        if best == Some(score) {
-            winner = None;
-        } else if best.is_none_or(|prior| score < prior) {
-            best = Some(score);
-            winner = Some(current.symbol);
+        if let Some(prior) = &best {
+            if score.uncertain != prior.uncertain {
+                return None;
+            }
+            if score.rank == prior.rank {
+                winner = None;
+            }
+            if score.rank >= prior.rank {
+                continue;
+            }
         }
+        best = Some(score);
+        winner = Some(current.symbol);
     }
     winner
 }
@@ -274,13 +332,14 @@ struct Application<'a> {
 
 struct Lookup<'i, 'a> {
     index: &'i Index<'a>,
+    types: &'i Parents<'a>,
     owners: HashMap<&'a str, Owner<'a>>,
     objects: HashMap<&'a str, Option<&'a str>>,
     overloaded: HashSet<(&'a str, &'a str)>,
 }
 
 impl<'i, 'a> Lookup<'i, 'a> {
-    fn new(inv: &'a Inventory, index: &'i Index<'a>) -> Self {
+    fn new(inv: &'a Inventory, index: &'i Index<'a>, types: &'i Parents<'a>) -> Self {
         // The shared method index keeps one member per name. Never use
         // that representative to decide between distinct JVM overloads.
         let mut overloaded = HashSet::new();
@@ -304,6 +363,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
         }
         Self {
             index,
+            types,
             owners: HashMap::new(),
             objects: HashMap::new(),
             overloaded,
@@ -318,7 +378,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
         id: &str,
         name: &str,
         args: &[Argument],
-        bindings: &HashMap<&str, Arguments>,
+        bindings: &HashMap<&str, Arguments<'a>>,
     ) -> Option<(&'a Symbol, bool)> {
         let mut methods = Vec::new();
         for &ty in order {
@@ -341,7 +401,21 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 let types = method
                     .params
                     .iter()
-                    .map(|p| specialize(&p.ty, bindings.get(ty), &method.formals))
+                    .map(|p| {
+                        let alias = match p.ty.0.as_slice() {
+                            [name] if !method.formals.contains(name) => {
+                                owner.decl.type_members.get(name).and_then(Option::as_ref)
+                            }
+                            _ => None,
+                        };
+                        specialize(
+                            alias.unwrap_or(&p.ty),
+                            bindings.get(ty),
+                            &method.formals,
+                            symbol,
+                            self.types,
+                        )
+                    })
                     .collect::<Option<_>>()?;
                 methods.push(Candidate {
                     symbol,
@@ -442,6 +516,7 @@ impl<'a> Dispatch<'a> {
     pub(in crate::edges::full_calls) fn new(
         inv: &'a Inventory,
         index: &Index<'a>,
+        types: &Parents<'a>,
         parents: impl Iterator<Item = (&'a str, Option<&'a str>)>,
     ) -> Self {
         let files = inv.files.iter().filter_map(|file| {
@@ -465,7 +540,7 @@ impl<'a> Dispatch<'a> {
         for (from, to) in parents {
             bases.entry(from).or_default().push(to);
         }
-        let mut lookup = Lookup::new(inv, index);
+        let mut lookup = Lookup::new(inv, index, types);
         let mut sites = HashMap::new();
         for (file, facts, calls) in files {
             let mut by_start = HashMap::new();
@@ -506,6 +581,7 @@ impl<'a> Dispatch<'a> {
                 lookup.owners.insert(
                     id,
                     Owner {
+                        symbol: s,
                         decl,
                         imports: &facts.imports,
                         enclosing: None,
@@ -562,7 +638,7 @@ impl<'a> Dispatch<'a> {
         let mut result = Self::default();
         for (id, calls) in sites {
             let (order, visible, incomplete) = linearize(id, &bases);
-            let bindings = substitutions(&order, &lookup.owners, &bases);
+            let bindings = substitutions(&order, &lookup.owners, &bases, types);
             for site in calls {
                 let Application {
                     call,
@@ -981,8 +1057,12 @@ mod tests {
                 .insert(&s.name, s);
         }
         let field = id("Field");
-        let dispatch =
-            super::Dispatch::new(&inv, &index, std::iter::once((field, Some(id("Base")))));
+        let dispatch = super::Dispatch::new(
+            &inv,
+            &index,
+            &super::Parents::default(),
+            std::iter::once((field, Some(id("Base")))),
+        );
         let selected = dispatch.calls[field]
             .iter()
             .map(|s| (s.at, s.method.name.as_str()))
@@ -1555,6 +1635,199 @@ mod tests {
                 ("Reverse.run", "Left.go"),
                 ("Different.run", "Root.go"),
                 ("Child.run", "Child.pair"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_overloads_exclude_incompatible_declared_literal_types() {
+        check(
+            &[(
+                "Item.scala",
+                r#"
+            class Item
+            class Base { def go(x: Any) = 0 }
+            trait Extra extends Base { def go(x: Item) = 1 }
+            class C extends Base with Extra {
+                def run() = this.go(1)
+                def bare() = go("s")
+                def named() = this.go(x = true)
+                def unknown(x: Item) = this.go(x)
+            }
+            trait Specific extends Base { def go(x: Int) = 2 }
+            class Exact extends Base with Specific with Extra { def run() = this.go(1) }
+            class Only { def go(x: Item) = 3; def bad() = this.go(1) }
+        "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("C.bare", "Base.go"),
+                        ("C.named", "Base.go"),
+                        ("C.run", "Base.go"),
+                        ("Exact.run", "Specific.go"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_overloads_keep_unknown_parameter_types_uncertain() {
+        dispatch(
+            &[
+                ("Other.scala", "package unrelated\nclass Missing"),
+                (
+                    "Defs.scala",
+                    r#"
+                package app
+                class Item
+                class A
+                class Base { def go(x: Any) = 0 }
+                trait External extends Base { def go(x: Missing) = 1 }
+                trait Generic extends Base { def go[Item](x: Item) = 2 }
+                trait TypeParam[Item] extends Base { def go(x: Item) = 3 }
+                class Absent extends Base with External { def run() = this.go(1) }
+                class Unbound extends Base with Generic { def run() = this.go(1) }
+                class Param[A] extends Base with TypeParam[A] { def run() = this.go(1) }
+                class Concrete extends Base with TypeParam[Item] { def run() = this.go(1) }
+                class Primitive extends Base with TypeParam[Int] { def run() = this.go(1) }
+                class Literal extends Base { def go(x: Int) = 4; def run() = this.go(1) }
+                class Defaults {
+                    def pick(x: Int) = 0
+                    def pick(x: String, y: Int = 1) = 1
+                    def run() = this.pick(unknown)
+                }
+                class Pair { def pick(x: Any, y: String) = 0 }
+                class Other extends Pair {
+                    def pick(x: Int, y: String) = 1
+                    def run(s: String) = this.pick(1, s)
+                }
+            "#,
+                ),
+            ],
+            &[
+                ("Literal.run", "Literal.go"),
+                ("Other.run", "Other.pick"),
+                ("Concrete.run", "Base.go"),
+                ("Primitive.run", "TypeParam.go"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_shadowing_type_members_do_not_borrow_package_declarations() {
+        dispatch(
+            &[(
+                "Shadow.scala",
+                r#"
+            package app
+            class Item
+            trait Helper { def help() = 1 }
+            class Base { def go(x: Any) = 0 }
+            trait Imported extends Base { import missing.Item; def go(x: Item) = 1 }
+            trait Abstract extends Base { type Item; def go(x: Item) = 2 }
+            trait Alias extends Base { type Item = Int; def go(x: Item) = 3 }
+            class ImportCase extends Base with Imported { def run() = this.go(1) }
+            class AbstractCase extends Base with Abstract { def run() = this.go(1) }
+            class AliasCase extends Base with Alias { def run() = this.go(1) }
+            object Outer extends Missing {
+                type Helper = Other
+                class Masked extends Helper { def run() = this.help() }
+                class Explicit extends _root_.app.Helper { def run() = this.help() }
+            }
+            class Param[Helper] extends Missing {
+                class Blocked extends Helper { def run() = this.help() }
+            }
+        "#,
+            )],
+            &[
+                ("AliasCase.run", "Alias.go"),
+                ("Explicit.run", "Helper.help"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_unresolved_enclosing_bases_do_not_hide_visible_parents() {
+        check(
+            &[(
+                "App.scala",
+                r#"
+            package app
+            trait Helper { def go() = 1 }
+            object Main extends App {
+                class Impl extends Helper { def run() = this.go() }
+                class Qualified extends app.Helper { def run() = go() }
+                class Absolute extends _root_.app.Helper { def run() = this.go() }
+                class Nested extends Missing { class Inner extends Helper { def run() = this.go() } }
+                class Absent extends Unknown { def run() = this.go() }
+            }
+        "#,
+            )],
+            |rows| {
+                for class in ["Impl", "Qualified", "Absolute", "Inner"] {
+                    assert!(
+                        rows.iter().any(|r| r.kind == "IMPLEMENTS"
+                            && r.from_id.ends_with(&format!(":class:{class}"))
+                            && r.to_id == "fixture:Scala:App.scala:trait:Helper"),
+                        "{class}"
+                    );
+                }
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Absolute.run", "Helper.go"),
+                        ("Impl.run", "Helper.go"),
+                        ("Inner.run", "Helper.go"),
+                        ("Qualified.run", "Helper.go"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_unknown_enclosing_parent_preserves_shadowing_and_ambiguity() {
+        dispatch(
+            &[
+                ("Lib.scala", "package lib\ntrait Helper { def go() = 1 }"),
+                (
+                    "Package.scala",
+                    "package app\ntrait Helper { def go() = 2 }",
+                ),
+                (
+                    "Left.scala",
+                    "package app\ntrait Left { trait Helper { def go() = 4 } }",
+                ),
+                (
+                    "User.scala",
+                    r#"
+                package app
+                object Via extends Unknown {
+                    import lib.{Helper => Alias}
+                    class Imported extends Alias { def run() = this.go() }
+                    class Package extends Helper { def run() = this.go() }
+                }
+                object Shadow extends Unknown {
+                    trait Helper { def go() = 3 }
+                    class Local extends Helper { def run() = this.go() }
+                    object lib
+                    class Masked extends lib.Helper { def run() = this.go() }
+                }
+                object Partial extends Left with Missing { class Maybe extends Helper { def run() = go() } }
+                object Blocked extends Missing {
+                    import missing.Helper
+                    class UnknownImport extends Helper { def run() = this.go() }
+                }
+            "#,
+                ),
+            ],
+            &[
+                ("Imported.run", "Lib.scala:method:Helper.go"),
+                ("Package.run", "Package.scala:method:Helper.go"),
+                ("Local.run", "User.scala:method:Helper.go"),
             ],
         );
     }

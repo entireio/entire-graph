@@ -6,5 +6,8 @@ that competes with an inherited method leaves the bare call unresolved.
 Infix operators ending in a colon use the receiver on the right.
 Root-qualified parents and parents following an early initializer retain
 their inheritance links. Nested classes can use types inherited by their
-enclosing class, including through a shared ancestor. Ambiguous calls stay
-unresolved. Scala revision 12 refreshes cached parent and call relations.
+enclosing class, including through a shared ancestor. An external base of
+the enclosing class no longer hides a visible package type. Literal calls
+skip incompatible class overloads and stay unresolved when the choice
+depends on an unknown type. Scala revision 13 refreshes cached parent
+and call relations.

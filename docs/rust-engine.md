@@ -77,6 +77,10 @@ then visible types inherited from its parents. If `P` declares a trait
 `T` and `C extends P`, a class `D extends T` inside `C` inherits the
 methods of `P`'s `T`. Multiple paths to that same declaration agree.
 Distinct inherited candidates or a cycle leave the parent unresolved.
+An unresolved base of the enclosing template alone does not hide a visible
+type. For example, inside `object Main extends App`, both `extends Helper`
+and `extends app.Helper` can still name the trait in package `app`.
+A competing inherited member on an incomplete branch remains uncertain.
 A type declared in the current template takes precedence over an import.
 An explicit import can name a qualifier, and a wildcard respects renamed
 or excluded types. A path starting with `_root_.` starts at the root package,
@@ -99,10 +103,14 @@ example, `Root[A].go(x: A)` and an override of `go(x: Int)` in a child
 of `Root[Int]` have the same parameter type. A concrete implementation
 wins over an abstract declaration of the same signature. With no such
 implementation, a unique abstract declaration remains a call target.
-Named arguments and literal types can rule out overloads. If several
-targets remain equally applicable, the resolver emits no call. A missing
-final mixin blocks lookup through it, but an external ancestor above a
-known winner does not hide that winner. A cycle prevents inherited lookup.
+Named arguments and literal types can rule out overloads. Given a
+declared class `Item`, the call `this.go(1)` selects `go(x: Any)` over
+`go(x: Item)`. The resolver checks type arguments where they are written
+and respects type parameters and template aliases. When choosing a target
+would require deciding an unknown conversion, it emits no call. Tied
+overloads also stay unresolved. A missing final mixin blocks lookup
+through it, but an external ancestor above a known winner does not hide
+that winner. A cycle prevents inherited lookup.
 An unambiguous local override still wins.
 
 In the multilang-relations fixture, the Kotlin declaration
