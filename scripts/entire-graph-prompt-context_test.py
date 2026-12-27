@@ -507,6 +507,76 @@ class T(unittest.TestCase):
                 self.assertEqual(len(answer.splitlines()), 1)
                 self.assertIn(pc.IMPACT_HINT, answer)
 
+    def test_deletion_matches_only_the_enclosing_definition(self):
+        path = Path(self.d, "target.go")
+        body = "func A() {\n\ty()\n}\n"
+        following = "func B() {}\n"
+        path.write_text(body + following)
+        symbols = [dict(id="A", start_line=1, end_line=3), dict(id="B", start_line=4)]
+        for old, new, want in (
+                ("func A() {\n\tx()\n\ty()\n}", body.rstrip(), symbols[:1]),
+                ("\ty()\n\tx()\n}", "\ty()\n}", symbols[:1]),
+                ("func A() {\n\tx()\n", "func A() {\n", symbols[:1]),
+                (body + "func Gone() {}\n" + following, body + following, []),
+                ("func Gone() {}\n" + following, following, []),
+                (body + "func Gone() {}", body.rstrip(), []),
+                (body, body, [])):
+            with self.subTest(old=old, new=new):
+                event = dict(tool_name="Edit", tool_input=dict(old_string=old, new_string=new))
+                self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), want)
+
+    def test_empty_replacement_requires_a_verified_deletion_point(self):
+        path = Path(self.d, "target.go")
+        after = "func A() {\n}\nfunc B() {\n}\n"
+        path.write_text(after)
+        symbols = [dict(id="A", start_line=1, end_line=2), dict(id="B", start_line=3, end_line=4)]
+        edit = dict(old_string="\tx()\n", new_string="")
+        event = dict(tool_name="Edit", tool_input=edit)
+        # The same input and resulting file can describe two different edits.
+        for pos, want in ((after.index("}"), symbols[:1]), (after.rindex("}"), symbols[1:]),
+                          (after.index("func B"), [])):
+            before = after[:pos] + edit["old_string"] + after[pos:]
+            event["tool_response"] = {"originalFile": before.replace("\n", "\r\n")}
+            self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), want)
+        stale = after.replace("}\n", "\tx()\n}\n", 1) + "stale"
+        for response in (None, {}, {"originalFile": after}, {"originalFile": stale}):
+            event["tool_response"] = response
+            self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), [])
+
+    def test_empty_replacement_distinguishes_inline_and_between_functions(self):
+        path = Path(self.d, "target.go")
+        path.write_text("func A() {}\nfunc B() {}\n")
+        symbols = [dict(id="A", start_line=1), dict(id="B", start_line=2)]
+        for old, before, want in (
+                ("x()", "func A() {x()}\nfunc B() {}\n", symbols[:1]),
+                ("\nfunc Gone() {}", "func A() {}\nfunc Gone() {}\nfunc B() {}\n", []),
+                ("x()", "func A() {x()}\nfunc B() {x()}\n", [])):
+            with self.subTest(before=before):
+                event = dict(tool_name="Edit", tool_input=dict(old_string=old, new_string=""),
+                             tool_response=dict(originalFile=before))
+                self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), want)
+
+    def test_deletion_at_start_of_definition_keeps_the_changed_line(self):
+        path = Path(self.d, "target.py")
+        path.write_text("def run(): pass\n")
+        symbols = [dict(id="run", start_line=1)]
+        event = dict(tool_name="Edit", tool_input=dict(old_string="async ", new_string=""),
+                     tool_response=dict(originalFile="async def run(): pass\n"))
+        self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), symbols)
+        with patch.object(pc.time, "monotonic", side_effect=[0, 1]):
+            with self.assertRaises(TimeoutError):
+                pc.edited_symbols(event, path, symbols, 1)
+
+    def test_multiedit_tracks_empty_replacements_across_line_shifts(self):
+        path = Path(self.d, "target.go")
+        after = "func A() {\n}\nfunc B() {\n}\n"
+        path.write_text(after)
+        before = "func A() {\n\tx()\n}\nfunc B() {\n\ty()\n}\n"
+        symbols = [dict(id="A", start_line=1, end_line=2), dict(id="B", start_line=3, end_line=4)]
+        edits = [dict(old_string=call, new_string="") for call in ("\ty()\n", "\tx()\n")]
+        event = dict(tool_name="MultiEdit", tool_input=dict(edits=edits), tool_response=dict(originalFile=before))
+        self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), symbols)
+
     def test_multiedit_excludes_unchanged_context_and_unrequested_ids(self):
         path = Path(self.d, "target.go")
         path.write_text("first\nsecond\nthird\nfourth\n")

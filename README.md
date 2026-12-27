@@ -156,10 +156,16 @@ tree within that budget only if an older binary rejects `--head`. A cold index
 can take longer, in which case this session gets no prompt context.
 
 **After an edit.** `PostToolUse` reads the working tree, including uncommitted
-changes. For Edit and MultiEdit, the hook locates unique replacement text in
-the file and excludes unchanged context lines. It matches those lines to
-definition spans from `entire graph file` before asking `entire graph impact`
-about up to eight definitions in one batch. A Write covers the file. The hook
+changes. For Edit and MultiEdit, the hook locates unique replacement text
+and excludes unchanged context lines. For deleted lines it looks for a
+definition that spans the gap. For an empty replacement, the hook replays
+the edits on the original file from the tool response. Each edit must
+match uniquely and the result must equal the current file. A Write covers
+the file.
+
+The hook matches edits to definition spans from `entire graph file` and asks
+`entire graph impact` about up to eight definitions in one batch. The batch
+can reuse a full working-tree snapshot across those definitions. The hook
 labels truncated results and incomplete semantic analysis.
 
 The two lookups share a two-second deadline. To locate replacements, the

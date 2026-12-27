@@ -281,8 +281,43 @@ def edited_path(event, repo):
     return os.path.relpath(path, root)
 
 
+def empty_edit_offsets(event, edits, text, deadline):
+    """Replay unique edits on the reported preimage to locate empty replacements."""
+    response = event.get("tool_response")
+    before = response.get("originalFile") if isinstance(response, dict) else None
+    if not isinstance(before, str) or len(before) > MAX_EDIT_CHARS:
+        return []
+    before = before.replace("\r\n", "\n")
+    offsets = []
+    for edit in edits:
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        if not isinstance(edit, dict):
+            return []
+        old, new = edit.get("old_string"), edit.get("new_string")
+        if not isinstance(old, str) or not old or not isinstance(new, str):
+            return []
+        if max(len(old), len(new)) > MAX_EDIT_CHARS:
+            return []
+        old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
+        start = before.find(old)
+        if start < 0 or before.find(old, start + 1) >= 0:
+            return []
+        end = start + len(old)
+        # Later edits can move a gap or overwrite it entirely.
+        delta = len(new) - len(old)
+        offsets = [(p if p < start else p + delta, multiline)
+                   for p, multiline in offsets if p < start or p >= end]
+        if not new:
+            offsets.append((start, "\n" in old))
+        before = before[:start] + new + before[end:]
+        if len(before) > MAX_EDIT_CHARS:
+            return []
+    return offsets if before == text else []
+
+
 def edited_symbols(event, path, symbols, deadline):
-    """Match unique replacements in the post-edit text to parsed definition spans."""
+    """Match changed lines and verified deletion points to parsed definition spans."""
     inputs = event["tool_input"]
     if not symbols or event["tool_name"] == "Write":
         return symbols
@@ -296,10 +331,21 @@ def edited_symbols(event, path, symbols, deadline):
     if len(text) > MAX_EDIT_CHARS:
         return []
     matched = set()
+
+    def match_deletion(left, right):
+        # A whole-line deletion must be enclosed on both sides. Removing
+        # a function must not select the one just before or after it.
+        matched.update(s["id"] for s in symbols if
+                       s["start_line"] <= left and s.get("end_line", s["start_line"]) >= right)
+
+    has_empty = False
     for edit in edits:
         if time.monotonic() >= deadline:
             raise TimeoutError
         if not isinstance(edit, dict):
+            continue
+        if edit.get("new_string") == "":
+            has_empty = True
             continue
         replacement = text_field(edit, "new_string").replace("\r\n", "\n")
         start = text.find(replacement)
@@ -318,11 +364,25 @@ def edited_symbols(event, path, symbols, deadline):
         while min(len(old), len(new)) > first and old[-1] == new[-1]:
             old.pop()
             new.pop()
+        line = 1 + text.count("\n", 0, start)
         if first < len(new):
-            line = 1 + text.count("\n", 0, start)
             start_line, end_line = line + first, line + len(new) - 1
             matched.update(s["id"] for s in symbols if
                            s["start_line"] <= end_line and s.get("end_line", s["start_line"]) >= start_line)
+        elif first < len(old):
+            # Only context survived. The gap follows the unchanged prefix.
+            match_deletion(line + first - 1, line + first)
+    if has_empty:
+        for offset, multiline in empty_edit_offsets(event, edits, text, deadline):
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            left = right = 1 + text.count("\n", 0, offset)
+            if multiline and (not offset or text[offset - 1] == "\n"):
+                left -= 1
+            elif multiline and (offset == len(text) or text[offset] == "\n"):
+                # The edit took the preceding newline instead of the next.
+                right += 1
+            match_deletion(left, right)
     return [s for s in symbols if s["id"] in matched]
 
 
