@@ -193,6 +193,19 @@ return Invoice
 }
 
 #[test]
+fn lua_returned_alias_promotes_only_the_original_table() {
+    for (path, alias) in [
+        ("lib.lua", "local exported = M"),
+        ("lib.luau", "local exported: any = M"),
+    ] {
+        let source = format!("local data = {{}}; local M = {{}}; {alias}; return exported");
+        let inv = inventory(&[("Lua", path, &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        assert_eq!(symbols(&inv, path), ["module M"]);
+    }
+}
+
+#[test]
 fn lua_table_promotion_follows_file_bindings() {
     let source = r#"
 local stale = {}
@@ -577,6 +590,23 @@ fn valid_dialect_source_that_cannot_be_mapped_says_so() {
 
 // A cached Lua file rebuilds its module sites with the projection a cold
 // parse used, so its module calls do not depend on cache state.
+#[test]
+fn lua_alias_exports_survive_cache_rebuild() {
+    for (path, alias) in [("lib.lua", "local a = M"), ("lib.luau", "local a: any = M")] {
+        let source = format!(
+            "local M = {{}}; function M.ping() end; function M.drop() end; \
+             {alias}; a.drop = nil; return a"
+        );
+        let mut inv = inventory(&[("Lua", path, &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        let file = &mut inv.files[0];
+        let rebuilt = syntax::module_sites::rebuild(file);
+        let cold = file.module_sites.as_ref().map(|sites| &sites.lua_exports);
+        assert!(cold.is_some_and(|exports| exports.len() == 1 && exports.contains_key("ping")));
+        assert_eq!(cold, rebuilt.as_ref().map(|sites| &sites.lua_exports));
+    }
+}
+
 #[test]
 fn luau_module_sites_rebuild_like_a_cold_parse() {
     let code = "local api: any = require('./api')\nexport type Id = number\nlocal function run<T>(v: T): T\n  return api.ping(v) :: T\nend\nreturn run\n";

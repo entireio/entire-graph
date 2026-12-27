@@ -1,7 +1,8 @@
 //! Promote a file-local table only when a direct function member or
 //! file return identifies the binding. Luau uses the same projected tree.
 use super::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 // The grammar flattens `return t.x` and `return t[k]` into siblings.
 // Keep the punctuation that distinguishes them from a bare return.
@@ -66,11 +67,23 @@ fn bracket_key<'a>(expr: &[Node], src: &'a [u8]) -> BracketKey<'a> {
 pub(in crate::syntax) type Owners = HashMap<usize, usize>;
 pub(in crate::syntax) type Exports = BTreeMap<String, usize>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Value {
     Table(usize),
+    // Possible receivers invalidate exports but never establish a target.
+    Possible(Rc<[usize]>),
     Function(usize),
     Unknown,
+}
+
+impl Value {
+    fn tables(&self) -> &[usize] {
+        match self {
+            Self::Table(table) => std::slice::from_ref(table),
+            Self::Possible(tables) => tables,
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Default)]
@@ -92,10 +105,16 @@ struct Bindings<'a, 'd> {
     terminal: bool,
 }
 
+struct Write {
+    old: Option<Value>,
+    possible: BTreeSet<usize>,
+}
+
 #[derive(Default)]
 struct Scope<'a> {
     shadows: HashMap<&'a [u8], Option<Value>>,
-    writes: HashMap<&'a [u8], Option<Value>>,
+    writes: HashMap<&'a [u8], Write>,
+    may_skip_write: bool,
     conditional: bool,
     // A block can guarantee a return only if it covers every path and
     // each completed branch returned. Track the current branch separately.
@@ -110,7 +129,13 @@ impl<'a> Bindings<'a, '_> {
             if local {
                 scope.shadows.entry(name).or_insert(old);
             } else if !scope.shadows.contains_key(name) {
-                scope.writes.entry(name).or_insert(old);
+                scope.writes.entry(name).or_insert_with(|| {
+                    let mut possible = BTreeSet::new();
+                    if scope.may_skip_write {
+                        possible.extend(old.iter().flat_map(Value::tables));
+                    }
+                    Write { old, possible }
+                });
             }
         }
     }
@@ -132,9 +157,15 @@ impl<'a> Bindings<'a, '_> {
             for (name, old) in scope.shadows.drain() {
                 self.restore(name, old);
             }
-            for (&name, &old) in &scope.writes {
-                self.restore(name, old);
+            for (&name, write) in &mut scope.writes {
+                write
+                    .possible
+                    .extend(self.names.get(name).into_iter().flat_map(Value::tables));
+                self.restore(name, write.old.clone());
             }
+            // A name first assigned in a later branch kept its original
+            // value in the preceding branches.
+            scope.may_skip_write = true;
             self.scopes.push(scope);
         }
     }
@@ -147,9 +178,23 @@ impl<'a> Bindings<'a, '_> {
             for (name, old) in scope.shadows {
                 self.restore(name, old);
             }
-            for (name, old) in scope.writes {
-                self.restore(name, old);
-                self.bind(name, Value::Unknown, false);
+            for (name, mut write) in scope.writes {
+                let current = self.names.remove(name).unwrap_or(Value::Unknown);
+                let value = if scope.conditional {
+                    write.possible.extend(current.tables());
+                    if write.possible.is_empty() {
+                        Value::Unknown
+                    } else {
+                        Value::Possible(write.possible.into_iter().collect())
+                    }
+                } else if !current.tables().is_empty() {
+                    // A do block executes unconditionally.
+                    current
+                } else {
+                    Value::Unknown
+                };
+                self.restore(name, write.old);
+                self.bind(name, value, false);
             }
         }
     }
@@ -173,15 +218,15 @@ impl<'a> Bindings<'a, '_> {
 
     // An otherwise unbound qualified declaration can define a global
     // module. A shadow or a write to an unknown value cannot revive it.
-    fn receiver(&mut self, name: &'a [u8]) -> Option<usize> {
+    fn receiver(&mut self, name: &'a [u8]) -> Value {
         match self.names.get(name) {
-            Some(Value::Table(table)) => Some(*table),
+            Some(value) => value.clone(),
             None if self.scopes.is_empty() => {
                 let table = self.table(None);
                 self.names.insert(name, Value::Table(table));
-                Some(table)
+                Value::Table(table)
             }
-            _ => None,
+            _ => Value::Unknown,
         }
     }
 
@@ -219,13 +264,24 @@ impl<'a> Bindings<'a, '_> {
         }
     }
 
-    fn promote(&mut self, table: usize, function: Option<Node>) {
-        if let (Some(out), Some(row)) = (&mut self.out, self.tables[table].row) {
-            out.rows[row].flags &= !SCOPE_ONLY;
-            if let Some(function) = function {
-                self.owners.insert(function.end(), out.rows[row].node.end());
-            }
+    fn promote(
+        &mut self,
+        table: usize,
+        receiver: Option<&[u8]>,
+        function: Option<Node>,
+    ) -> Option<usize> {
+        let out = self.out.as_deref_mut()?;
+        let row = self.tables[table].row?;
+        // Aliases share exports, but only a direct member declaration
+        // belongs to the literal's lexical owner. A return has no receiver.
+        if receiver.is_some_and(|name| name != out.scope(Some(row))) {
+            return None;
         }
+        out.rows[row].flags &= !SCOPE_ONLY;
+        if let Some(function) = function {
+            self.owners.insert(function.end(), out.rows[row].node.end());
+        }
+        Some(row)
     }
 
     fn field(
@@ -238,9 +294,9 @@ impl<'a> Bindings<'a, '_> {
     ) {
         let end = match value {
             Some(n) if n.ty() == b"function" => {
-                self.promote(table, Some(n));
+                let row = self.promote(table, name, Some(n));
                 if let Some(out) = &mut self.out {
-                    if let Some(row) = self.tables[table].row {
+                    if let Some(row) = row {
                         out.emit(n, Kind::Function, Some(row), key, 0);
                     } else if let Some(name) = name {
                         out.emit(n, Kind::Function, None, &[name, key].join(&b'.'), 0);
@@ -251,7 +307,7 @@ impl<'a> Bindings<'a, '_> {
             Some(n) => {
                 let target = self.reference(n, src);
                 if target.is_some() {
-                    self.promote(table, None);
+                    self.promote(table, name, None);
                 }
                 target
             }
@@ -396,10 +452,12 @@ impl<'a> Bindings<'a, '_> {
         let Some(name) = identifier(call, src) else {
             return;
         };
-        if let Some(&Value::Table(table)) = self.names.get(name) {
+        if let Some(receiver) = self.names.get(name).cloned() {
             path.reverse();
             path.extend_from_slice(suffix);
-            self.assign_member(table, name, &path, None, src);
+            for &table in receiver.tables() {
+                self.assign_member(table, name, &path, None, src);
+            }
         }
     }
 
@@ -424,10 +482,8 @@ impl<'a> Bindings<'a, '_> {
                 continue;
             };
             if path.len() == 1 {
-                let value = value
-                    .filter(|_| self.scopes.is_empty())
-                    .map(|n| self.unwrap_table(n, src));
-                let binding = match value {
+                let value = value.map(|n| self.unwrap_table(n, src));
+                let binding = match value.filter(|_| self.scopes.is_empty()) {
                     Some(expr) if expr.ty() == b"tableconstructor" => {
                         let node = if multiple { *target } else { stmt };
                         let row = self.out.as_mut().filter(|_| local).map(|out| {
@@ -438,11 +494,21 @@ impl<'a> Bindings<'a, '_> {
                         Value::Table(table)
                     }
                     Some(expr) if expr.ty() == b"function_call" => Value::Table(self.table(None)),
-                    _ => Value::Unknown,
+                    // Later writes through either spelling affect the same table.
+                    _ => value
+                        .and_then(|expr| identifier(expr, src))
+                        .and_then(|id| self.names.get(id))
+                        .filter(|v| !v.tables().is_empty())
+                        .cloned()
+                        .unwrap_or(Value::Unknown),
                 };
                 writes.push((name, binding));
-            } else if let Some(table) = self.receiver(name) {
-                self.assign_member(table, name, &path[1..], value, src);
+            } else {
+                let receiver = self.receiver(name);
+                let value = value.filter(|_| matches!(receiver, Value::Table(_)));
+                for &table in receiver.tables() {
+                    self.assign_member(table, name, &path[1..], value, src);
+                }
             }
         }
         for (name, binding) in writes {
@@ -472,14 +538,15 @@ impl<'a> Bindings<'a, '_> {
         let Some(key) = member_path(path, src) else {
             return;
         };
-        let Some(table) = self.receiver(id) else {
-            return;
-        };
-        if path.len() == 2 {
-            // The ordinary walk already emitted the declaration.
-            self.promote(table, Some(stmt));
+        let receiver = self.receiver(id);
+        let definite = matches!(receiver, Value::Table(_));
+        for &table in receiver.tables() {
+            if definite && path.len() == 2 {
+                // The ordinary walk already emitted the declaration.
+                self.promote(table, Some(id), Some(stmt));
+            }
+            self.member(table, &key, definite.then_some(stmt.end()));
         }
-        self.member(table, &key, Some(stmt.end()));
     }
 
     // The unshadowed builtin returns its first argument. Other calls
@@ -528,7 +595,7 @@ impl<'a> Bindings<'a, '_> {
         if let Some((_, values)) = children.split_first().filter(|_| !stmt.has_error()) {
             for (index, part) in values.split(|c| c.ty() == b",").enumerate() {
                 if let Some(table) = single(part).and_then(|expr| self.result(expr, src)) {
-                    self.promote(table, None);
+                    self.promote(table, None, None);
                     if index == 0 {
                         first = Value::Table(table);
                     }
@@ -539,7 +606,7 @@ impl<'a> Bindings<'a, '_> {
         // every possible file return identifies the same binding.
         self.mark_terminal();
         self.returned = Some(match self.returned {
-            Some(earlier) if earlier != first => Value::Unknown,
+            Some(ref earlier) if *earlier != first => Value::Unknown,
             _ => first,
         });
     }
@@ -621,12 +688,14 @@ pub(in crate::syntax) fn modules(
                     return Default::default();
                 }
                 let children = stmt.children();
+                let exhaustive = stmt.ty() == b"do_statement"
+                    || (stmt.ty() == b"if_statement"
+                        && !stmt.has_error()
+                        && children.iter().any(|c| c.ty() == b"if_else"));
                 bindings.scopes.push(Scope {
                     conditional: stmt.ty() != b"do_statement",
-                    exhaustive: stmt.ty() == b"do_statement"
-                        || (stmt.ty() == b"if_statement"
-                            && !stmt.has_error()
-                            && children.iter().any(|c| c.ty() == b"if_else")),
+                    may_skip_write: !exhaustive,
+                    exhaustive,
                     ..Default::default()
                 });
                 stack.push(children.into_iter());

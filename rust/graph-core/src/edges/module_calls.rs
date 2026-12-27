@@ -963,6 +963,82 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_table_aliases_keep_export_identity() {
+        for tail in [
+            "local exported = M; return exported",
+            "local a = (M); local b = a; return (b)",
+            "local exported; exported = M; return exported",
+            "local a = setmetatable(M, mt); return a",
+            "local a = M; M = {}; return a",
+            "local exported; M, exported = {}, M; return exported",
+            "do local a = M; return a end",
+            "local exported; do exported = M end; return exported",
+            "if flag then local a = M; return a else return M end",
+            "local a = M; do local a = {}; a.ping = nil end; return a",
+        ] {
+            let source = format!("local M = {{}}; function M.ping() end; {tail}");
+            assert_lua_require("ping", &[(&source, Some("M.ping"))]);
+        }
+        assert_lua_require(
+            "ping",
+            &[
+                (
+                    "local M = {}; local a = M; function a.ping() end; return M",
+                    Some("a.ping"),
+                ),
+                (
+                    "local M = {}; local a = M; a.ping = function() end; return M",
+                    Some("a.ping"),
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn lua_alias_mutations_follow_the_bound_table() {
+        for (tail, expected) in [
+            ("a.ping = nil; return M", None),
+            ("a['ping'] = false; return M", None),
+            ("a[key] = nil; return M", None),
+            ("M.ping = nil; return a", None),
+            ("if flag then a.ping = nil end; return M", None),
+            ("a, a.ping = {}, nil; return M", None),
+            ("a.ping = send; return M", Some("send")),
+            ("a['other'] = nil; return M", Some("M.ping")),
+            ("a = {}; a.ping = nil; return M", Some("M.ping")),
+            ("a = unknown; return a", None),
+            ("if flag then a = {} end; return a", None),
+            ("if flag then M = {} end; M.ping = nil; return a", None),
+            ("if flag then a = {} end; a.ping = nil; return M", None),
+            (
+                "if flag then a = {} end; a.other = nil; return M",
+                Some("M.ping"),
+            ),
+            (
+                "local x; if flag then x = a end; x.ping = nil; return M",
+                None,
+            ),
+            (
+                "local x; if flag then x = a else x = {} end; local y = x; y[key] = nil; return M",
+                None,
+            ),
+            ("if flag then a = {} end; function a:ping() end; return M", None),
+            ("if flag then a = {} else a = {} end; a.ping = nil; return M", Some("M.ping")),
+            ("if flag then a = {} end; a = {}; a.ping = nil; return M", Some("M.ping")),
+            ("local x; if c then x = {} elseif d then x = a else x = {} end; x.ping = send; return M", None),
+            ("if flag then a = {} end; a.ping = send; return a", None),
+            ("local x = flag and M or other; return x", None),
+            ("return choose(a)", None),
+            ("local x = M.child; return x", None),
+        ] {
+            let source = format!(
+                "local function send() end; local M = {{}}; function M.ping() end; local a = M; {tail}"
+            );
+            assert_lua_require("ping", &[(&source, expected)]);
+        }
+    }
+
+    #[test]
     fn lua_require_needs_every_branch_to_return_the_same_table() {
         for (branches, target) in [
             ("if flag then return M else return M end", Some("M.ping")),
