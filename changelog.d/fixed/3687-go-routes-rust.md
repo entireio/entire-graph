@@ -39,4 +39,4 @@ passed or stored) leaves its parameter routes out.
 
 A route registered in a closure is lost when its middleware variable is later
 assigned a stripping helper, even if the closure runs only before that
-assignment.
+assignment; `main` emits that route today.

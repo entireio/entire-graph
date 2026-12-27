@@ -132,6 +132,8 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 // give other routes than the Go engine; each value is the sentence of the
 // trail's intent that requires the difference.
 var goRouteEngineDifferences = map[string]string{
+	"review 2b spread slice holding a stripping helper":                "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
+	"review 2c stripping closure stored in a field":                    "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"Route callback middleware stays inside the callback":              "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
 	"Route callback sibling beside a stripping callback is kept":       "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
 	"Group callback middleware stays inside the callback":              "kept as on main: the Go engine lets middleware inside a callback suppress the parent and its siblings",
@@ -3386,6 +3388,128 @@ func main() {
 }
 `,
 			want: []string{"/x -> xH"},
+		},
+		{
+			name: "review 2a mux served from a closure inside StripPrefix",
+			content: `package p
+import "net/http"
+func users(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	api := http.NewServeMux()
+	api.HandleFunc("/users", users)
+	http.Handle("/api/", http.StripPrefix("/api", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { api.ServeHTTP(w, r) })))
+}
+`,
+			want: []string{"/api/ (inline)"},
+		},
+		{
+			name: "review 2a control mux served from a closure without StripPrefix",
+			content: `package p
+import "net/http"
+func users(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	api := http.NewServeMux()
+	api.HandleFunc("/users", users)
+	http.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { api.ServeHTTP(w, r) }))
+}
+`,
+			want: []string{"/api/ (inline)", "/users -> users"},
+		},
+		{
+			name: "review 2b spread slice holding a stripping helper",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func reg(r *chi.Mux) {
+	mws := []func(http.Handler) http.Handler{stripAPI}
+	r.Use(mws...)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "review 2b control spread slice of non-stripping middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func reg(r *chi.Mux) {
+	mws := []func(http.Handler) http.Handler{pass}
+	r.Use(mws...)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "review 2c stripping closure stored in a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+type S struct{ strip func(http.Handler) http.Handler }
+func reg(r *chi.Mux, s *S) {
+	s.strip = func(h http.Handler) http.Handler { return http.StripPrefix("/api", h) }
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "review 2c control non-stripping closure stored in a field",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+type S struct{ strip func(http.Handler) http.Handler }
+func reg(r *chi.Mux, s *S) {
+	s.strip = func(h http.Handler) http.Handler { return h }
+	r.Use(s.strip)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "review 2d package router without constructor mounted here",
+			content: `package p
+import "github.com/gofiber/fiber/v2"
+func users(c *fiber.Ctx) error { return nil }
+var api *fiber.App
+func main() {
+	root := fiber.New()
+	root.Mount("/api", api)
+	api.Get("/users", users)
+	root.Listen(":1")
+}
+`,
+		},
+		{
+			name: "review 2d control package router without constructor, not mounted",
+			content: `package p
+import "github.com/gofiber/fiber/v2"
+func users(c *fiber.Ctx) error { return nil }
+var api *fiber.App
+func reg() { api.Get("/users", users) }
+`,
+			want: []string{"/users -> users [unplaced]"},
 		},
 	}, nil)
 }

@@ -214,6 +214,10 @@ struct StripHelpers<'a> {
     method_params: HashMap<FnKey<'a>, Vec<bool>>,
     fn_factories: HashSet<&'a str>,
     method_factories: HashSet<FnKey<'a>>,
+    /// By method name: the masks of every type's method of that name merged,
+    /// and whether any is a factory; built once, read in constant time.
+    merged_masks: HashMap<&'a str, Vec<bool>>,
+    factory_names: HashSet<&'a str>,
 }
 
 impl<'a> StripHelpers<'a> {
@@ -225,7 +229,7 @@ impl<'a> StripHelpers<'a> {
         if self.has_own_method(known_ty, sel_name) {
             self.method_factories.contains(&(known_ty, sel_name))
         } else {
-            self.method_factories.iter().any(|&(_, m)| m == sel_name)
+            self.factory_names.contains(sel_name)
         }
     }
 
@@ -233,9 +237,17 @@ impl<'a> StripHelpers<'a> {
         if self.has_own_method(known_ty, sel_name) {
             return self.method_params.get(&(known_ty, sel_name)).cloned();
         }
+        self.merged_masks.get(sel_name).cloned()
+    }
+
+    /// Refreshes the merged mask of one method name during the worklist.
+    fn index_one(&mut self, is_method: bool, name: &'a str) {
+        if !is_method {
+            return;
+        }
         let mut merged: Vec<bool> = Vec::new();
         for (&(_, m), mask) in &self.method_params {
-            if m != sel_name {
+            if m != name {
                 continue;
             }
             if merged.len() < mask.len() {
@@ -245,7 +257,24 @@ impl<'a> StripHelpers<'a> {
                 merged[i] |= b;
             }
         }
-        (!merged.is_empty()).then_some(merged)
+        if !merged.is_empty() {
+            self.merged_masks.insert(name, merged);
+        }
+    }
+
+    /// Builds the by-name tables; one pass over the method tables.
+    fn index(&mut self) {
+        for (&(_, m), mask) in &self.method_params {
+            let merged = self.merged_masks.entry(m).or_default();
+            if merged.len() < mask.len() {
+                merged.resize(mask.len(), false);
+            }
+            for (i, &b) in mask.iter().enumerate() {
+                merged[i] |= b;
+            }
+        }
+        self.merged_masks.retain(|_, m| !m.is_empty());
+        self.factory_names = self.method_factories.iter().map(|&(_, m)| m).collect();
     }
 }
 
@@ -1637,29 +1666,59 @@ fn compute_strip_helpers<'a>(
             body,
         ));
     }
-    loop {
-        let mut changed = false;
-        for &(is_method, recv_ty, name, ref slots, body) in &funcs {
-            let next = stripped_params(slots, body, src, imports, &helpers, &|_| None, budget)?;
-            if next.iter().any(|&b| b) {
-                let entry = if is_method {
-                    helpers.method_params.entry((recv_ty, name)).or_default()
-                } else {
-                    helpers.fn_params.entry(name).or_default()
-                };
-                if entry.len() < next.len() {
-                    entry.resize(next.len(), false);
+    // A worklist over the call relation: a function is walked again only
+    // when the mask of a function it names grows. Masks only grow, so each
+    // body is walked a bounded number of times; every walk is charged.
+    let names: HashSet<&'a str> = funcs.iter().map(|f| f.2).collect();
+    let mut callers: HashMap<&'a str, Vec<usize>> = HashMap::new();
+    for (i, f) in funcs.iter().enumerate() {
+        let mut stack = vec![f.4];
+        let mut named: HashSet<&'a str> = HashSet::new();
+        while let Some(n) = stack.pop() {
+            if !charge(budget, 1) {
+                return None;
+            }
+            if matches!(n.ty(), b"identifier" | b"field_identifier") {
+                let t = text(n);
+                if names.contains(t) && named.insert(t) {
+                    callers.entry(t).or_default().push(i);
                 }
-                for (i, &b) in next.iter().enumerate() {
-                    if b && !entry[i] {
-                        entry[i] = true;
-                        changed = true;
-                    }
+                continue;
+            }
+            stack.extend(n.children());
+        }
+    }
+    let mut queued = vec![true; funcs.len()];
+    let mut work: Vec<usize> = (0..funcs.len()).rev().collect();
+    while let Some(i) = work.pop() {
+        queued[i] = false;
+        let (is_method, recv_ty, name, ref slots, body) = funcs[i];
+        let next = stripped_params(slots, body, src, imports, &helpers, &|_| None, budget)?;
+        let mut changed = false;
+        if next.iter().any(|&b| b) {
+            let entry = if is_method {
+                helpers.method_params.entry((recv_ty, name)).or_default()
+            } else {
+                helpers.fn_params.entry(name).or_default()
+            };
+            if entry.len() < next.len() {
+                entry.resize(next.len(), false);
+            }
+            for (k, &b) in next.iter().enumerate() {
+                if b && !entry[k] {
+                    entry[k] = true;
+                    changed = true;
                 }
             }
         }
-        if !changed {
-            break;
+        if changed {
+            helpers.index_one(is_method, name);
+            for &c in callers.get(name).map(Vec::as_slice).unwrap_or(&[]) {
+                if !queued[c] {
+                    queued[c] = true;
+                    work.push(c);
+                }
+            }
         }
     }
     for &(is_method, recv_ty, name, _, body) in &funcs {
@@ -1671,6 +1730,7 @@ fn compute_strip_helpers<'a>(
             }
         }
     }
+    helpers.index();
     Some(helpers)
 }
 
@@ -1693,6 +1753,8 @@ struct Resolver<'a> {
     param_value_use: HashSet<&'a str>,
     /// Declared types of package variables, for closures that capture them.
     pkg_var_types: HashMap<&'a str, &'a str>,
+    /// Field names assigned a stripping middleware somewhere in the file.
+    strip_fields: HashSet<&'a str>,
     param_args: HashMap<(&'a str, &'a str, usize), Vec<Binding<'a>>>,
     method_param_targets: HashMap<&'a str, Vec<(&'a str, usize)>>,
     rewritten_decls: HashSet<usize>,
@@ -1874,6 +1936,43 @@ impl<'a> Resolver<'a> {
     fn eval_may_strip(&mut self, expr: Node) -> Option<bool> {
         let expr = unparen(expr);
         Some(match expr.ty() {
+            // `r.Use(mws...)`: the spread slice.
+            b"variadic_argument" => {
+                let inner = expr.children().into_iter().find(|c| c.ty() != b"...");
+                match inner {
+                    Some(i) => self.eval_may_strip(i)?,
+                    None => false,
+                }
+            }
+            // A slice literal of middleware: any element that may strip.
+            b"composite_literal" => {
+                let mut any = false;
+                if let Some(body) = expr.field(b"body") {
+                    for el in body.children() {
+                        let v = if el.ty() == b"literal_element" {
+                            el.children().into_iter().next().unwrap_or(el)
+                        } else {
+                            el
+                        };
+                        if matches!(v.ty(), b"{" | b"}" | b",") {
+                            continue;
+                        }
+                        if self.eval_may_strip(v)? {
+                            any = true;
+                            break;
+                        }
+                    }
+                }
+                any
+            }
+            // A field assigned a stripping value anywhere before (`s.strip`).
+            b"selector_expression"
+                if expr
+                    .field(b"field")
+                    .is_some_and(|f| self.strip_fields.contains(self.text(f))) =>
+            {
+                true
+            }
             b"selector_expression" => {
                 // A method value `w.Wrap` on a variable or package variable:
                 // a same-file method that strips the handler it is given.
@@ -2188,9 +2287,8 @@ impl<'a> Resolver<'a> {
             if !charge(&mut self.budget, 1) {
                 return false;
             }
-            if node.ty() == b"func_literal" {
-                continue;
-            }
+            // A function literal inside the wrapped handler may serve a
+            // router too (`api.ServeHTTP(w, r)`): it is inside the wrap.
             if let Some((_, oid)) = self.field_router(node) {
                 self.origins[oid].opaque = true;
                 continue;
@@ -2521,9 +2619,17 @@ impl<'a> Resolver<'a> {
                                 }
                             }
                             if let Some((fw, _unplaced)) = typed_root {
+                                // A router declared without a constructor in
+                                // this file: tracked, unplaced like a
+                                // parameter, so a mount here places it.
+                                let oid = self.new_origin(
+                                    fw,
+                                    matches!(fw, "http" | "chi" | "fiber"),
+                                    true,
+                                );
                                 let bid = self.new_binding(Binding::known(
                                     String::new(),
-                                    None,
+                                    Some(oid),
                                     fw,
                                     false,
                                     decl_ty,
@@ -2771,6 +2877,18 @@ impl<'a> Resolver<'a> {
         for (i, l) in lhs.into_iter().enumerate() {
             let l = unparen(l);
             if l.ty() != b"identifier" {
+                // A field assigned a stripping value: later uses strip.
+                if paired && l.ty() == b"selector_expression" {
+                    let Some(strips) = self.eval_may_strip(rhs[i]) else {
+                        return false;
+                    };
+                    if strips {
+                        if let Some(f) = l.field(b"field") {
+                            let name = self.text(f);
+                            self.strip_fields.insert(name);
+                        }
+                    }
+                }
                 continue;
             }
             let name = self.text(l);
@@ -3842,13 +3960,18 @@ impl<'a> Resolver<'a> {
     ///   are watchers on the router object: `StripPrefix`, `Mount`, a captured
     ///   stripping middleware or a serve call after the registration still
     ///   decide where the route is served.
+    /// Returns the paths of registrations the walk saw but suppressed: they
+    /// stay handled, so no route literal of another language appears for a
+    /// path the file registers.
     fn emit(
         mut self,
         f: &File,
         malformed: bool,
         named: &mut Vec<Relation>,
         inline: &mut Vec<Relation>,
-    ) {
+    ) -> Vec<String> {
+        let (named_start, inline_start) = (named.len(), inline.len());
+        let mut seen: Vec<String> = Vec::new();
         // One pass over the provenance nodes, parents first: a node is
         // rewritten when its declaration or an ancestor's was closure-written.
         let mut rewritten = vec![false; self.chain_nodes.len()];
@@ -3859,6 +3982,14 @@ impl<'a> Resolver<'a> {
         }
         let mut inline_candidates = Vec::new();
         for c in std::mem::take(&mut self.candidates) {
+            let seen_path = if c.is_pkg_http || c.binding.is_http() {
+                mux_path(&c.path).map(str::to_owned)
+            } else {
+                c.path
+                    .starts_with('/')
+                    .then(|| crate::edges::routes::join(&c.binding.prefix, &c.path))
+            };
+            seen.extend(seen_path);
             if c.chain
                 .is_some_and(|i| rewritten.get(i).copied().unwrap_or(false))
             {
@@ -3956,6 +4087,14 @@ impl<'a> Resolver<'a> {
         }
         inline_candidates.sort_by_key(|x| (x.0, x.1, x.2));
         inline.extend(inline_candidates.into_iter().map(|x| x.3));
+        let emitted: HashSet<&str> = named[named_start..]
+            .iter()
+            .chain(&inline[inline_start..])
+            .map(|r| r.to_id.trim_start_matches("external:route:"))
+            .collect();
+        seen.into_iter()
+            .filter(|p| !emitted.contains(p.as_str()))
+            .collect()
     }
 }
 
@@ -4033,6 +4172,7 @@ pub(super) fn go(
         param_origins: HashMap::new(),
         param_value_use: HashSet::new(),
         pkg_var_types: HashMap::new(),
+        strip_fields: HashSet::new(),
         param_args: HashMap::new(),
         method_param_targets: HashMap::new(),
         rewritten_decls: HashSet::new(),
@@ -4136,7 +4276,8 @@ pub(super) fn go(
     }
 
     let spans = std::mem::take(&mut r.spans);
-    r.emit(f, malformed, named, inline);
+    let suppressed = r.emit(f, malformed, named, inline);
+    reg.handled.extend(suppressed);
 
     if malformed {
         reg.failures.push(Diagnostic {
@@ -4378,6 +4519,41 @@ func multi() {
             assert!(reg.failures.is_empty(), "{:?}", reg.failures);
             assert_eq!(rows.len(), 1, "{rows:?}");
         }
+    }
+
+    #[test]
+    fn suppressed_registration_stays_handled() {
+        let src = "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {}\nfunc main() {\n\tapi := http.NewServeMux()\n\tapi.HandleFunc(\"/users\", h)\n\thttp.ListenAndServe(\":1\", http.StripPrefix(\"/api\", api))\n}\n";
+        let (r0, rows) = resolve_source(src.to_owned());
+        assert!(rows.is_empty(), "{rows:?}");
+        assert!(r0.handled.contains("/users"), "{:?}", r0.handled);
+    }
+
+    #[test]
+    fn two_thousand_helpers_in_reverse_call_order_do_not_mask_the_file() {
+        // h0 strips; h{i} calls h{i-1}; declared last-first, so a fixpoint
+        // over the file would re-walk every body per level. The worklist
+        // walks each body a bounded number of times. Limit: 10 seconds.
+        let _serial = LARGE_INPUT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut src = String::from(
+            "package p\nimport \"net/http\"\nfunc x(w http.ResponseWriter, r *http.Request) {}\n",
+        );
+        for i in (1..2000).rev() {
+            src.push_str(&format!(
+                "func h{i}(n http.Handler) http.Handler {{ return h{}(n) }}\n",
+                i - 1
+            ));
+        }
+        src.push_str(
+            "func h0(n http.Handler) http.Handler { return http.StripPrefix(\"/api\", n) }\n",
+        );
+        src.push_str("func main() {\n\tm := http.NewServeMux()\n\tm.HandleFunc(\"/x\", x)\n\thttp.ListenAndServe(\":1\", h1999(m))\n\to := http.NewServeMux()\n\to.HandleFunc(\"/y\", x)\n\thttp.ListenAndServe(\":2\", o)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/y"]);
     }
 
     #[test]

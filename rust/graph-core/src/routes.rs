@@ -241,6 +241,44 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
 mod tests {
     use super::*;
     #[test]
+    fn per_function_scope_handled_set_and_masks() {
+        let mut inv = Inventory {
+            key: "local/unit".into(),
+            ..Default::default()
+        };
+        let mut f = File {
+            path: "a.go".into(),
+            language: "Go".into(),
+            content: br#"package example
+import "net/http"
+func handler(w http.ResponseWriter, r *http.Request) {}
+func first() {
+ mux := http.NewServeMux()
+ mux.HandleFunc("/z",func(){})
+ wrap(mux)
+}
+func second() {
+ mux := http.NewServeMux()
+ mux.HandleFunc("/a",handler)
+ httptest.NewServer(mux)
+}
+"#
+            .to_vec(),
+            ..Default::default()
+        };
+        f.symbols = crate::symbols::records(&inv.key, &f, crate::parse(&f).entities);
+        inv.files.push(f);
+        let mut rows = Vec::new();
+        let reg = resolve(&inv, &mut |r| rows.push(r));
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].from_id.ends_with(":function:handler"));
+        assert!(rows[1].from_id.ends_with(":function:first"));
+        assert_eq!(rows[1].warning_codes, ["ROUTE_PREFIX_UNRESOLVED"]);
+        assert!(reg.handled.contains("/a"));
+        assert_eq!(reg.masks["a.go"].len(), 2);
+    }
+
+    #[test]
     fn serve_mux_patterns_and_placement() {
         assert_eq!(mux_path("POST example.com/x"), Some("/x"));
         assert_eq!(mux_path("GET /files/{name...}"), Some("/files/{name...}"));
@@ -254,6 +292,7 @@ mod tests {
             edge(&s, "/a", NAMED, false),
         ]);
         assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].resolution, "exact");
         assert!(rows[0].warning_codes.is_empty());
         assert_eq!(rows[1].warning_codes, vec!["ROUTE_PREFIX_UNRESOLVED"]);
     }
