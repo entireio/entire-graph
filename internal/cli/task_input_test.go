@@ -133,13 +133,14 @@ func TestTaskInputParity(t *testing.T) {
 			if got := run(t, unused, "explain", "--head", "--input-file", widePath, "--no-echo"); got != want {
 				t.Errorf("UTF-16 file got %q, want %q", got, want)
 			}
-			prefix := wide
-			if order == unicode.LittleEndian {
-				prefix += "\n" // the final byte in the log is zero
-			}
 			stream := iotest.OneByteReader(strings.NewReader(wide))
-			if got := run(t, stream, "explain", "--head"); got != prefix+want {
+			if got := run(t, stream, "explain", "--head"); got != wide+want {
 				t.Errorf("UTF-16 stdin got %q, want original bytes followed by %q", got, want)
+			}
+			// Removing the encoded LF must leave the declaration boundary unchanged.
+			write(t, inputs, "wide.log", wide[:len(wide)-2])
+			if got := run(t, unused, "explain", "--head", "--input-file", widePath); got != wide+want {
+				t.Errorf("unterminated UTF-16 file got %q, want encoded newline before %q", got, want)
 			}
 		}
 	})
@@ -306,9 +307,19 @@ func TestExplainStreamsShortUnmarkedInput(t *testing.T) {
 func TestExplainEchoesOriginalBytes(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct{ name, input, echo string }{
+		{"empty", "", ""},
 		{"UTF8 BOM", "\xef\xbb\xbfx\n", "\xef\xbb\xbfx\n"},
 		{"UTF16 BE", "\xfe\xff\x00x\x00\n", "\xfe\xff\x00x\x00\n"},
-		{"UTF16 LE", "\xff\xfex\x00\n\x00", "\xff\xfex\x00\n\x00\n"},
+		{"UTF16 LE", "\xff\xfex\x00\n\x00", "\xff\xfex\x00\n\x00"},
+		{"UTF16 BE unterminated", "\xfe\xff\x00x", "\xfe\xff\x00x\x00\n"},
+		{"UTF16 LE unterminated", "\xff\xfex\x00", "\xff\xfex\x00\n\x00"},
+		{"UTF16 BE CRLF", "\xfe\xff\x00\r\x00\n", "\xfe\xff\x00\r\x00\n"},
+		{"UTF16 LE CRLF", "\xff\xfe\r\x00\n\x00", "\xff\xfe\r\x00\n\x00"},
+		// A final 0x0a byte alone does not make the code unit a line feed.
+		{"UTF16 BE U+010A", "\xfe\xff\x01\x0a", "\xfe\xff\x01\x0a\x00\n"},
+		{"UTF16 LE U+0A01", "\xff\xfe\x01\x0a", "\xff\xfe\x01\x0a\n\x00"},
+		{"UTF16 BE BOM only", "\xfe\xff", "\xfe\xff\x00\n"},
+		{"UTF16 LE BOM only", "\xff\xfe", "\xff\xfe\n\x00"},
 		{"BOM only", "\xef\xbb\xbf", "\xef\xbb\xbf\n"},
 		{"CRLF", "x\r\n", "x\r\n"},
 		{"unterminated", "x", "x\n"},

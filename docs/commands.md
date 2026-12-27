@@ -50,10 +50,10 @@ All three commands accept UTF-8 and byte-order-marked UTF-16. They decode
 marked input for task ranking and diagnostic lookup.
 
 `explain` still reads stdin by default. It echoes the original bytes,
-including the byte order mark, before the declarations. As with a piped
-log, it appends a newline if the last byte is not a line feed. Use
-`--no-echo` for declarations alone. The task size limit does not apply
-to logs.
+including the byte order mark, before the declarations. If a nonempty
+log lacks a final line feed, `explain` appends one in the log's encoding,
+preserving UTF-16 byte order. Use `--no-echo` for declarations alone.
+The task size limit does not apply to logs.
 
 ## Exit status
 

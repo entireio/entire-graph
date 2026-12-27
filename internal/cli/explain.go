@@ -269,6 +269,12 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 		raw = io.TeeReader(raw, echo)
 	}
 	source := decodeTextInput(raw)
+	// Only the decoded stream can tell us whether the final character is
+	// a line feed. Either byte of a UTF-16 code unit can be 0x0a.
+	decoded := &explainEchoWriter{out: io.Discard}
+	if flags.Echo {
+		source = io.TeeReader(source, decoded)
+	}
 	candidates, scanned, scanErr := explainCandidates(source, flags.MaxSymbols)
 	// Drain anything the scan did not reach before deciding anything. The scan now runs to end of
 	// input on its own, so on the ordinary path this copies nothing — it stays because the echo rides
@@ -277,7 +283,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	if _, err := io.Copy(io.Discard, source); err != nil {
 		return fmt.Errorf("reading build output from %s: %w", inputName, err)
 	}
-	if err := echo.finish(); err != nil {
+	if err := echo.finish(decoded.lastByte); err != nil {
 		return err
 	}
 	if scanErr != nil {
@@ -338,14 +344,14 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	}
 }
 
-// explainEchoWriter passes the piped build output through and remembers whether it ended in a
-// newline, so the declaration block below it starts on a line of its own. It exists because the echo
-// is now a STREAM: nothing holds the last byte any more, so the writer has to be the thing that
-// noticed it.
+// explainEchoWriter passes output through immediately. Remember the first
+// two bytes for the UTF-16 byte order mark, even across one-byte reads.
 type explainEchoWriter struct {
-	out      io.Writer
-	lastByte byte
-	wrote    bool
+	out       io.Writer
+	prefix    [2]byte
+	prefixLen int
+	lastByte  byte
+	wrote     bool
 }
 
 func (w *explainEchoWriter) Write(chunk []byte) (int, error) {
@@ -354,18 +360,26 @@ func (w *explainEchoWriter) Write(chunk []byte) (int, error) {
 	}
 	written, err := w.out.Write(chunk)
 	if written > 0 {
+		w.prefixLen += copy(w.prefix[w.prefixLen:], chunk[:written])
 		w.wrote = true
 		w.lastByte = chunk[written-1]
 	}
 	return written, err
 }
 
-// finish terminates the echoed output if the build did not.
-func (w *explainEchoWriter) finish() error {
-	if !w.wrote || w.lastByte == '\n' {
+// finish terminates a nonempty, unterminated log in its original encoding.
+func (w *explainEchoWriter) finish(lastDecodedByte byte) error {
+	if !w.wrote || lastDecodedByte == '\n' {
 		return nil
 	}
-	_, err := io.WriteString(w.out, "\n")
+	ending := "\n"
+	switch w.prefix {
+	case [2]byte{0xff, 0xfe}:
+		ending = "\n\x00"
+	case [2]byte{0xfe, 0xff}:
+		ending = "\x00\n"
+	}
+	_, err := io.WriteString(w.out, ending)
 	return err
 }
 
