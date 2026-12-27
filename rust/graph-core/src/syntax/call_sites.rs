@@ -463,6 +463,11 @@ fn collect(root: Node, src: &[u8], lang: Language, clean: bool) -> (Vec<Range<us
             syntax_quote(n, &mut ranges, &mut todo);
             continue;
         }
+        if checked_go
+            .is_some_and(|source| super::registrations::go_route_callee(n, source).is_some())
+        {
+            checked_go = None;
+        }
         // Expire the preceding lambda before a sibling pushes a new binding.
         while params.last().is_some_and(|(_, _, end)| *end <= n.start()) {
             params.pop();
@@ -543,9 +548,7 @@ fn collect(root: Node, src: &[u8], lang: Language, clean: bool) -> (Vec<Range<us
                 if let Some(source) = checked_go {
                     let mut pending = children;
                     while let Some(part) = pending.pop() {
-                        if part.ty() == b"call_expression"
-                            && super::registrations::go_route_callee(part, source).is_some()
-                        {
+                        if super::registrations::go_route_callee(part, source).is_some() {
                             checked_go = None;
                             break;
                         }
@@ -614,11 +617,6 @@ fn collect(root: Node, src: &[u8], lang: Language, clean: bool) -> (Vec<Range<us
                 false
             }
             (Language::Go, b"call_expression") => {
-                if checked_go.is_some_and(|source| {
-                    super::registrations::go_route_callee(n, source).is_some()
-                }) {
-                    checked_go = None;
-                }
                 if let Some(callee) = n.field(b"function").filter(|c| c.ty() == b"identifier") {
                     if params
                         .iter()

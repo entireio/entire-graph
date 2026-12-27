@@ -200,6 +200,62 @@ struct HolderCall {
     outputs: Vec<OriginId>,
 }
 
+/// A method value binds its receiver when read. A method expression
+/// takes it from the eventual call, even after the function is copied.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Receiver {
+    Free,
+    Package,
+    Bound,
+    Explicit,
+    Saved(BindingId),
+}
+
+enum RouterStep {
+    Group(Node),
+    With(Vec<Node>),
+}
+
+enum Operand {
+    Expr(Node),
+    Saved(BindingId),
+}
+
+#[derive(Clone, Copy)]
+struct Callable<'a> {
+    key: FnKey<'a>,
+    receiver: Receiver,
+    /// A framework package function or a qualified router type.
+    framework: &'static str,
+}
+
+impl<'a> Callable<'a> {
+    fn function(name: &'a str) -> Self {
+        Self {
+            key: ("", name),
+            receiver: Receiver::Free,
+            framework: "",
+        }
+    }
+
+    /// This is the only place where an argument can become a receiver.
+    /// Every consumer indexes the returned slice by declaration slot.
+    fn operands(self, recv: Option<Node>, args: &[Node]) -> (Option<Node>, &[Node]) {
+        match (self.receiver, args) {
+            (Receiver::Explicit, [first, rest @ ..]) => (Some(unparen(*first)), rest),
+            (Receiver::Bound | Receiver::Package, _) => (recv, args),
+            _ => (None, args),
+        }
+    }
+
+    fn saved(self) -> Option<BindingId> {
+        match self.receiver {
+            Receiver::Saved(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// A stored factory can return a fixed middleware or read one from an
 /// outer variable at call time. Aliases share the same return information.
 #[derive(Default)]
@@ -217,8 +273,18 @@ struct Binding<'a> {
     origin: Option<OriginId>,
     framework: &'static str,
     mask_non_router: bool,
+    // A declared pointer has a known type but no actual router to pass.
+    nil_router: bool,
+    // Taking the address of a zero-value ServeMux yields a router,
+    // whereas taking the address of a router pointer can replace it.
+    mux_value: bool,
     strip_mw: bool,
     factory: Option<std::rc::Rc<MiddlewareFactory>>,
+    callable: Option<Callable<'a>>,
+    // A copy of an uncertain or captured function still observes the
+    // possible targets at its source. An ordinary copy is a snapshot.
+    callable_source: Option<BindingId>,
+    type_binding: Option<ReceiverType<'a>>,
     /// Taking a method value fixes its receiver at the time of the read.
     use_origin: Option<OriginId>,
     /// Whether any value this variable held may strip a prefix; never
@@ -396,11 +462,18 @@ struct Scope {
     region: usize,
 }
 
+#[derive(Default, Clone, Copy)]
+struct ReceiverType<'a> {
+    name: &'a str,
+    framework: &'static str,
+}
+
 #[derive(Default)]
 struct StripHelpers<'a> {
     /// Function fields with a potentially stripping write. An empty owner
     /// means the receiver of that write could not be identified.
     strip_fields: HashMap<&'a str, HashSet<&'a str>>,
+    aliases: HashMap<&'a str, ReceiverType<'a>>,
     declared_methods: HashSet<FnKey<'a>>,
     fn_params: HashMap<&'a str, Vec<bool>>,
     method_params: HashMap<FnKey<'a>, Vec<bool>>,
@@ -413,6 +486,128 @@ struct StripHelpers<'a> {
 }
 
 impl<'a> StripHelpers<'a> {
+    fn receiver_type(&self, mut name: &'a str) -> ReceiverType<'a> {
+        // Local alias targets are captured at declaration. Package aliases
+        // may refer forward, so bound the walk even on incomplete files.
+        for _ in 0..MAX_GROUP_CHAIN {
+            let Some(&base) = self.aliases.get(name) else {
+                return ReceiverType {
+                    name,
+                    framework: "",
+                };
+            };
+            if base.name.is_empty() {
+                return base;
+            }
+            name = base.name;
+        }
+        ReceiverType::default()
+    }
+
+    fn canonical_type(&self, name: &'a str) -> &'a str {
+        self.receiver_type(name).name
+    }
+
+    /// Resolve a callee in the current lexical scope. A local value wins
+    /// over a type name, including in (*T).f and T[index].f. Only a
+    /// declared method or a known framework type proves a method expression.
+    fn callable(
+        &self,
+        fun: Node,
+        src: &'a str,
+        imports: &HashMap<&str, &'static str>,
+        lookup: impl Fn(&str) -> Option<StripBinding<'a>>,
+    ) -> Option<Callable<'a>> {
+        let fun = unparen(fun);
+        let text = |n: Node| &src[n.start()..n.end()];
+        if fun.ty() == b"identifier" {
+            let name = text(fun);
+            return match lookup(name) {
+                Some(b) => b.callable,
+                None => Some(Callable::function(name)),
+            };
+        }
+        if fun.ty() != b"selector_expression" {
+            return None;
+        }
+        let recv = unparen(fun.field(b"operand")?);
+        let name = text(fun.field(b"field")?);
+        let base = receiver_base(recv, src);
+        let ty = match base.ty() {
+            b"index_expression" => unparen(base.field(b"operand")?),
+            b"type_instantiation_expression" => unstar(base.field(b"type")?),
+            _ => base,
+        };
+        let mut receiver = Receiver::Bound;
+        let mut framework = "";
+        let owner = if matches!(ty.ty(), b"identifier" | b"type_identifier") {
+            let id = text(ty);
+            if let Some(binding) = lookup(id) {
+                if let Some(alias) = binding.type_binding {
+                    receiver = Receiver::Explicit;
+                    framework = alias.framework;
+                    alias.name
+                } else if base.ty() == b"index_expression" {
+                    // The type of a collection is not its element type.
+                    ""
+                } else {
+                    binding.ty
+                }
+            } else if !framework_of(id, imports).is_empty() {
+                return Some(Callable {
+                    key: ("", name),
+                    receiver: Receiver::Package,
+                    framework: framework_of(id, imports),
+                });
+            } else if imports.contains_key(id) {
+                return None;
+            } else {
+                let named = self.receiver_type(id);
+                if self.has_own_method(named.name, name) || !named.framework.is_empty() {
+                    receiver = Receiver::Explicit;
+                    framework = named.framework;
+                    named.name
+                } else {
+                    ""
+                }
+            }
+        } else {
+            if let Some(fw) = type_framework(ty, src, imports) {
+                let pkg = ty.field(b"operand").or_else(|| ty.field(b"package"))?;
+                if lookup(text(pkg)).is_none() {
+                    framework = fw;
+                    receiver = Receiver::Explicit;
+                }
+            }
+            expr_type_name(recv, src)
+        };
+        Some(Callable {
+            key: (self.canonical_type(owner), name),
+            receiver,
+            framework,
+        })
+    }
+
+    fn strips_first(&self, callee: Callable<'a>) -> bool {
+        callee.receiver != Receiver::Explicit
+            && self
+                .mask(callee, 1)
+                .is_some_and(|m| m.first() == Some(&true))
+    }
+
+    fn mask(&self, callee: Callable<'a>, arity: usize) -> Option<&[bool]> {
+        match callee.receiver {
+            Receiver::Package
+                if (callee.framework, callee.key.1, arity) == ("http", "StripPrefix", 2) =>
+            {
+                Some(&[false, true])
+            }
+            Receiver::Free => self.fn_params.get(callee.key.1).map(Vec::as_slice),
+            _ if !callee.framework.is_empty() => None,
+            _ => self.selector_mask(callee.key.0, callee.key.1),
+        }
+    }
+
     fn field_strips(&self, ty: &'a str, field: &'a str) -> bool {
         !self.has_own_method(ty, field)
             && self
@@ -433,14 +628,17 @@ impl<'a> StripHelpers<'a> {
         }
     }
 
-    fn selector_mask(&self, known_ty: &'a str, sel_name: &'a str) -> Option<Vec<bool>> {
+    fn selector_mask(&self, known_ty: &'a str, sel_name: &'a str) -> Option<&[bool]> {
         if self.field_strips(known_ty, sel_name) {
-            return Some(vec![true]);
+            return Some(&[true]);
         }
         if self.has_own_method(known_ty, sel_name) {
-            return self.method_params.get(&(known_ty, sel_name)).cloned();
+            return self
+                .method_params
+                .get(&(known_ty, sel_name))
+                .map(Vec::as_slice);
         }
-        self.merged_masks.get(sel_name).cloned()
+        self.merged_masks.get(sel_name).map(Vec::as_slice)
     }
 
     /// Merges one method's grown mask into its name's merged mask; masks
@@ -522,7 +720,7 @@ fn receiver_base(node: Node, src: &str) -> Node {
     if node.ty() == b"unary_expression"
         && node
             .field(b"operator")
-            .is_some_and(|op| &src[op.start()..op.end()] == "*")
+            .is_some_and(|op| matches!(&src[op.start()..op.end()], "*" | "&"))
     {
         return node.field(b"operand").map(unparen).unwrap_or(node);
     }
@@ -576,16 +774,50 @@ fn callee_name(fun: Node, src: &str) -> &str {
     name.map_or("", |n| &src[n.start()..n.end()])
 }
 
-// Both the declaration pass and the route pass must recognize the same
-// calls, including parenthesized selectors and helpers without registrations.
-pub(in crate::syntax) fn go_route_callee(call: Node, src: &str) -> Option<&str> {
-    let method = callee_name(unparen(call.field(b"function")?), src);
-    (registration(method).is_some()
-        || matches!(
-            method,
-            "Group" | "Route" | "Mount" | "PathPrefix" | "StripPrefix"
-        ))
-    .then_some(method)
+// Both passes must see a registration even when the only call is
+// through a saved selector. A discarded selector is not a call.
+pub(in crate::syntax) fn go_route_callee(node: Node, src: &str) -> Option<&str> {
+    let route = |fun: Node| {
+        let method = callee_name(unparen(fun), src);
+        (registration(method).is_some()
+            || matches!(
+                method,
+                "Group" | "Route" | "Mount" | "PathPrefix" | "StripPrefix"
+            ))
+        .then_some(method)
+    };
+    let (rhs, left) = match node.ty() {
+        b"call_expression" => return route(node.field(b"function")?),
+        b"assignment_statement" | b"short_var_declaration" => {
+            (node.field(b"right")?, Some(node.field(b"left")?))
+        }
+        b"var_spec" => (node.field(b"value")?, None),
+        _ => return None,
+    };
+    let values = list_items(rhs);
+    if !values
+        .iter()
+        .any(|&n| unparen(n).ty() == b"selector_expression")
+    {
+        return None;
+    }
+    let names = match left {
+        Some(lhs) => list_items(lhs)
+            .into_iter()
+            .map(|n| &src[n.start()..n.end()])
+            .collect(),
+        None => spec_names(node, src),
+    };
+    if names.len() != values.len() {
+        return None;
+    }
+    // Prefer StripPrefix if the assignment stores several selectors.
+    names
+        .into_iter()
+        .zip(values)
+        .filter(|(name, v)| *name != "_" && unparen(*v).ty() == b"selector_expression")
+        .filter_map(|(_, v)| route(v))
+        .max_by_key(|&name| name == "StripPrefix")
 }
 
 // Index of the path argument and the registration's emission order.
@@ -653,25 +885,86 @@ fn param_names<'a>(param_decl: Node, src: &'a str) -> Vec<&'a str> {
         .collect()
 }
 
-fn func_param_slots(params: Node, src: &str) -> Vec<Option<(&str, &str)>> {
+/// Expand each declaration once per position. Blank and unnamed
+/// parameters occupy a slot even though there is no name to bind.
+struct Parameter<'a> {
+    name: &'a str,
+    start: usize,
+    ty: Node,
+}
+
+fn parameters(params: Node, src: &str) -> Vec<Parameter<'_>> {
     let mut slots = Vec::new();
-    for p in params.children() {
-        if is_param_decl(p.ty()) {
-            let ty = p.field(b"type").map_or("", |t| bare_type_name(t, src));
-            for name in param_names(p, src) {
-                slots.push((name != "_").then_some((name, ty)));
-            }
-        } else if p.ty() == b"variadic_parameter_declaration" {
-            slots.push(None);
+    for p in params
+        .children()
+        .into_iter()
+        .filter(|p| is_param_decl(p.ty()))
+    {
+        let Some(ty) = p.field(b"type") else { continue };
+        let names = param_name_nodes(p, src);
+        if names.is_empty() {
+            slots.push(Parameter {
+                name: "_",
+                start: p.start(),
+                ty,
+            });
+        } else {
+            slots.extend(
+                names
+                    .into_iter()
+                    .map(|(name, start)| Parameter { name, start, ty }),
+            );
         }
     }
     slots
+}
+
+fn func_param_slots(params: Node, src: &str) -> Vec<Option<(&str, &str)>> {
+    parameters(params, src)
+        .into_iter()
+        .map(|p| (p.name != "_").then(|| (p.name, bare_type_name(p.ty, src))))
+        .collect()
 }
 
 fn has_short_define(node: Node) -> bool {
     node.all_children()
         .iter()
         .any(|c| c.ty() == b":=" || (c.ty() == b"type_switch_guard" && has_short_define(*c)))
+}
+
+// A defined type shadows an outer type but does not inherit its methods.
+// A type alias denotes the type visible where the alias is declared.
+fn type_binding<'a>(
+    node: Node,
+    src: &'a str,
+    imports: &HashMap<&str, &'static str>,
+    lookup: impl Fn(&str) -> Option<ReceiverType<'a>>,
+) -> Option<(&'a str, ReceiverType<'a>)> {
+    let base = match node.ty() {
+        b"type_spec" => ReceiverType::default(),
+        b"type_alias" => {
+            let ty = node.field(b"type")?;
+            let name = bare_type_name(ty, src);
+            if name.is_empty() {
+                let framework = type_framework(ty, src, imports)
+                    .filter(|_| {
+                        unstar(ty)
+                            .field(b"package")
+                            .is_some_and(|p| lookup(&src[p.start()..p.end()]).is_none())
+                    })
+                    .unwrap_or("");
+                ReceiverType { name, framework }
+            } else {
+                lookup(name).unwrap_or(ReceiverType {
+                    name,
+                    framework: "",
+                })
+            }
+        }
+        _ => return None,
+    };
+    let name = node.field(b"name")?;
+    Some((&src[name.start()..name.end()], base))
 }
 
 fn bare_type_name<'a>(mut ty: Node, src: &'a str) -> &'a str {
@@ -724,42 +1017,6 @@ fn expr_type_name<'a>(expr: Node, src: &'a str) -> &'a str {
             .map_or("", |f| bare_type_name(f, src)),
         _ => "",
     }
-}
-
-fn group_call_parts(node: Node, src: &str) -> Option<(Node, Node)> {
-    let node = unparen(node);
-    if node.ty() != b"call_expression" {
-        return None;
-    }
-    let fun = unparen(node.field(b"function")?);
-    if fun.ty() != b"selector_expression" {
-        return None;
-    }
-    let sel = fun.field(b"field")?;
-    // chi's `Route` returns the sub-router mounted at its path, like `Group`.
-    if !matches!(&src[sel.start()..sel.end()], "Group" | "Route") {
-        return None;
-    }
-    let recv = unparen(fun.field(b"operand")?);
-    let first = call_args(node).into_iter().next()?;
-    Some((recv, first))
-}
-
-/// `recv.With(mw...)`: the receiver and the middleware arguments.
-fn with_call_parts(node: Node, src: &str) -> Option<(Node, Vec<Node>)> {
-    let node = unparen(node);
-    if node.ty() != b"call_expression" {
-        return None;
-    }
-    let fun = unparen(node.field(b"function")?);
-    if fun.ty() != b"selector_expression" {
-        return None;
-    }
-    let sel = fun.field(b"field")?;
-    if &src[sel.start()..sel.end()] != "With" {
-        return None;
-    }
-    Some((unparen(fun.field(b"operand")?), call_args(node)))
 }
 
 fn framework_for_path(path: &str) -> Option<&'static str> {
@@ -997,31 +1254,6 @@ fn constructor_framework(
     }
 }
 
-fn two_arg_strip_prefix_handler(
-    call: Node,
-    src: &str,
-    imports: &HashMap<&str, &'static str>,
-    is_shadowed: impl Fn(&str) -> bool,
-) -> Option<Node> {
-    let text = |n: Node| &src[n.start()..n.end()];
-    let fun = unparen(call.field(b"function")?);
-    if fun.ty() != b"selector_expression" {
-        return None;
-    }
-    let (Some(pkg), Some(sel)) = (fun.field(b"operand"), fun.field(b"field")) else {
-        return None;
-    };
-    if text(sel) != "StripPrefix"
-        || pkg.ty() != b"identifier"
-        || is_shadowed(text(pkg))
-        || framework_of(text(pkg), imports) != "http"
-    {
-        return None;
-    }
-    let args = call_args(call);
-    (args.len() == 2).then(|| args[1])
-}
-
 fn one_arg_strip_prefix(call: Node, src: &str, is_shadowed: impl Fn(&str) -> bool) -> bool {
     let text = |n: Node| &src[n.start()..n.end()];
     if call_args(call).len() != 1 {
@@ -1232,16 +1464,16 @@ fn collect_fields_and_embedded<'a>(
         if !charge(budget, 1) {
             return None;
         }
+        if !has_strip_call {
+            if let Some(method) = go_route_callee(n, src) {
+                has_strip_call = method == "StripPrefix";
+                has_route_call = true;
+            }
+        }
         match n.ty() {
             b"comment" => {
                 spans.push((n.start(), n.end()));
                 continue;
-            }
-            b"call_expression" => {
-                if let Some(method) = go_route_callee(n, src) {
-                    has_strip_call |= method == "StripPrefix";
-                    has_route_call = true;
-                }
             }
             b"type_spec" => {
                 if let (Some(name), Some(ty)) = (n.field(b"name"), n.field(b"type")) {
@@ -1722,6 +1954,8 @@ fn collect_written_pkg_vars<'a>(
 
 #[derive(Clone, Copy, Default)]
 struct StripBinding<'a> {
+    type_binding: Option<ReceiverType<'a>>,
+    callable: Option<Callable<'a>>,
     slot: Option<usize>,
     ty: &'a str,
     strips: bool,
@@ -1776,7 +2010,7 @@ fn mark_stripped_in<'a>(
 
 /// A captured name's binding as the enclosing walk sees it: declared type
 /// (empty for a function value) and whether its value may strip a prefix.
-type CapturedLookup<'a, 'b> = &'b dyn Fn(&str) -> Option<(&'a str, bool)>;
+type CapturedLookup<'a, 'b> = &'b dyn Fn(&str) -> Option<StripBinding<'a>>;
 
 struct StripParamWalk<'a, 'b> {
     src: &'a str,
@@ -1791,54 +2025,30 @@ struct StripParamWalk<'a, 'b> {
 
 impl<'a> StripParamWalk<'a, '_> {
     fn lookup(&self, name: &str) -> Option<StripBinding<'a>> {
-        self.scopes.current.get(name).copied().or_else(|| {
-            (self.captured)(name).map(|(ty, strips)| StripBinding {
-                slot: None,
-                ty,
-                strips,
-                scope: 0,
-            })
-        })
+        self.scopes
+            .current
+            .get(name)
+            .copied()
+            .or_else(|| (self.captured)(name))
     }
 
-    fn selector(&self, expr: Node) -> Option<(&'a str, &'a str)> {
-        let recv = unparen(expr.field(b"operand")?);
-        let field = expr.field(b"field")?;
-        let ty = if recv.ty() == b"identifier" {
-            let name = &self.src[recv.start()..recv.end()];
-            match self.lookup(name) {
-                Some(binding) => binding.ty,
-                None if self.imports.contains_key(name) => return None,
-                None => "",
-            }
-        } else {
-            expr_type_name(recv, self.src)
-        };
-        Some((ty, &self.src[field.start()..field.end()]))
+    fn callable(&self, fun: Node) -> Option<Callable<'a>> {
+        self.helpers
+            .callable(fun, self.src, self.imports, |name| self.lookup(name))
     }
 
     fn value(&self, rhs: Node) -> StripBinding<'a> {
         let rhs = unparen(rhs);
-        let strips = match rhs.ty() {
-            b"identifier" => {
-                let name = &self.src[rhs.start()..rhs.end()];
-                if let Some(binding) = self.lookup(name) {
-                    return binding;
-                }
-                self.helpers
-                    .fn_params
-                    .get(name)
-                    .is_some_and(|m| m.first() == Some(&true))
+        if rhs.ty() == b"identifier" {
+            if let Some(binding) = self.lookup(&self.src[rhs.start()..rhs.end()]) {
+                return binding;
             }
-            b"selector_expression" => self.selector(rhs).is_some_and(|(ty, name)| {
-                self.helpers
-                    .selector_mask(ty, name)
-                    .is_some_and(|m| m.first() == Some(&true))
-            }),
-            _ => false,
-        };
+        }
+        let callable = self.callable(rhs);
         StripBinding {
-            strips,
+            ty: expr_type_name(rhs, self.src),
+            strips: callable.is_some_and(|c| self.helpers.strips_first(c)),
+            callable,
             ..Default::default()
         }
     }
@@ -1860,6 +2070,18 @@ impl<'a> ScopeVisitor<'a> for StripParamWalk<'a, '_> {
         self.scopes.insert(name, binding);
     }
     fn visit(&mut self, n: Node, budget: &mut usize) -> bool {
+        if let Some((name, base)) = type_binding(n, self.src, self.imports, |name| {
+            self.lookup(name)
+                .map(|b| b.type_binding.unwrap_or_default())
+        }) {
+            self.scopes.insert(
+                name,
+                StripBinding {
+                    type_binding: Some(base),
+                    ..Default::default()
+                },
+            );
+        }
         if n.ty() == b"assignment_statement" {
             let lhs = n.field(b"left").map(list_items).unwrap_or_default();
             let rhs = n.field(b"right").map(list_items).unwrap_or_default();
@@ -1873,9 +2095,12 @@ impl<'a> ScopeVisitor<'a> for StripParamWalk<'a, '_> {
                             // A straight-line assignment replaces the old
                             // value. A nested branch might not execute.
                             if b.scope == self.scopes.scopes.len() {
-                                b.strips = value.strips;
-                                b.slot = value.slot;
+                                *b = StripBinding {
+                                    scope: b.scope,
+                                    ..value
+                                };
                             } else {
+                                b.callable = None;
                                 b.strips |= value.strips;
                                 b.slot = b.slot.or(value.slot);
                             }
@@ -1888,33 +2113,21 @@ impl<'a> ScopeVisitor<'a> for StripParamWalk<'a, '_> {
             return true;
         }
         let text = |x: Node| &self.src[x.start()..x.end()];
-        if let Some(handler) = two_arg_strip_prefix_handler(n, self.src, self.imports, |name| {
-            self.lookup(name).is_some_and(|b| b.slot.is_none())
-        }) {
-            return mark_stripped_in(handler, self.src, &self.scopes, &mut self.stripped, budget);
-        }
         if let Some(fun) = n.field(b"function").map(unparen) {
-            let mask = match fun.ty() {
-                b"identifier" if self.lookup(text(fun)).is_some_and(|b| b.strips) => {
-                    Some(vec![true])
-                }
-                b"identifier" => self
-                    .lookup(text(fun))
-                    .is_none()
-                    .then(|| self.helpers.fn_params.get(text(fun)).cloned())
-                    .flatten(),
-                b"selector_expression" => self
-                    .selector(fun)
-                    .and_then(|(ty, name)| self.helpers.selector_mask(ty, name)),
-                _ => None,
-            };
+            let callee = self.callable(fun);
+            let raw = call_args(n);
+            let args = callee.map_or(raw.as_slice(), |c| c.operands(None, &raw).1);
+            let mask = callee
+                .and_then(|c| self.helpers.mask(c, args.len()))
+                .or_else(|| {
+                    (fun.ty() == b"identifier" && self.lookup(text(fun)).is_some_and(|b| b.strips))
+                        .then_some(&[true][..])
+                });
             if let Some(mask) = mask {
-                let args = call_args(n);
-                for (i, strips) in mask.into_iter().enumerate() {
+                for (&strips, &arg) in mask.iter().zip(args) {
                     if strips
-                        && i < args.len()
                         && !mark_stripped_in(
-                            args[i],
+                            arg,
                             self.src,
                             &self.scopes,
                             &mut self.stripped,
@@ -2047,9 +2260,6 @@ fn compute_strip_helpers<'a>(
             continue;
         };
         let name = text(name);
-        if is_method && !recv_ty.is_empty() {
-            helpers.declared_methods.insert((recv_ty, name));
-        }
         let receiver = decl
             .field(b"receiver")
             .and_then(|r| child_of_type(r, b"parameter_declaration"))
@@ -2092,7 +2302,10 @@ fn compute_strip_helpers<'a>(
         let (is_method, recv_ty, name, ref slots, body, receiver) = funcs[i];
         let captured = |n: &str| {
             (receiver == Some(n))
-                .then_some((recv_ty, false))
+                .then_some(StripBinding {
+                    ty: recv_ty,
+                    ..Default::default()
+                })
                 .or_else(|| package(n))
         };
         let next = stripped_params(slots, body, src, imports, &helpers, &captured, budget)?;
@@ -2126,7 +2339,10 @@ fn compute_strip_helpers<'a>(
     for &(is_method, recv_ty, name, _, body, receiver) in &funcs {
         let captured = |n: &str| {
             (receiver == Some(n))
-                .then_some((recv_ty, false))
+                .then_some(StripBinding {
+                    ty: recv_ty,
+                    ..Default::default()
+                })
                 .or_else(|| package(n))
         };
         if returns_stripping_closure(body, src, imports, &helpers, &captured, budget)? {
@@ -2213,10 +2429,12 @@ struct Resolver<'a> {
     /// Visible variable and the depth of the scope that declared it.
     names: ScopedNames<'a, (BindingId, usize)>,
     param_origins: HashMap<(&'a str, &'a str, usize), OriginId>,
-    /// Functions with router parameters referenced other than as a call.
-    param_value_use: HashSet<&'a str>,
-    /// Every method declared in the file, by receiver type and name.
-    declared_methods: HashSet<(&'a str, &'a str)>,
+    /// Reads not consumed by a tracked assignment, keyed by syntax position.
+    callable_reads: HashMap<usize, FnKey<'a>>,
+    // A conditional write or a closure can change the function called
+    // through this variable. Other copies keep their own bindings.
+    uncertain_values: Vec<(BindingId, FnKey<'a>)>,
+    uncertain_calls: HashSet<BindingId>,
     declares_new: bool,
     /// Declared types of package variables, for closures that capture them.
     pkg_var_types: HashMap<&'a str, &'a str>,
@@ -2228,7 +2446,7 @@ struct Resolver<'a> {
     /// Current nesting of `eval_may_strip`.
     strip_depth: usize,
     param_args: HashMap<(&'a str, &'a str, usize), Vec<Binding<'a>>>,
-    method_param_targets: HashMap<&'a str, Vec<(&'a str, usize)>>,
+    method_param_targets: HashSet<(&'a str, usize)>,
     rewritten_decls: HashSet<usize>,
     mw_edges: Vec<(BindingId, BindingId)>,
     mw_use_observers: HashMap<BindingId, Vec<OriginId>>,
@@ -2659,7 +2877,7 @@ impl<'a> Resolver<'a> {
         &mut self,
         site: usize,
         key: HolderSlot<'a>,
-        arg: Node,
+        arg: Operand,
         updates: &mut HolderUpdates<'a>,
     ) -> bool {
         let Some(param) = self.holder_params.get(&key) else {
@@ -2667,15 +2885,21 @@ impl<'a> Resolver<'a> {
         };
         let ty = param.ty;
         let by_pointer = param.by_pointer;
-        let owner = self.holder_operand(arg).map(|id| self.holder_id(id));
+        let owner = match arg {
+            Operand::Expr(node) => self.holder_operand(node).map(|id| self.holder_id(id)),
+            Operand::Saved(id) => Some(id),
+        };
         let fields = if let Some(id) = owner {
             let actual_ty = self.bindings[id].type_name;
-            if !actual_ty.is_empty() && actual_ty != ty {
+            if !actual_ty.is_empty() && self.helpers.canonical_type(actual_ty) != ty {
                 return true;
             }
             self.holder_fields(ty, owner, by_pointer)
-        } else if expr_type_name(arg, self.src) == ty {
-            self.literal_fields(ty, arg, by_pointer)
+        } else if let Operand::Expr(node) = arg {
+            if self.helpers.canonical_type(expr_type_name(node, self.src)) != ty {
+                return true;
+            }
+            self.literal_fields(ty, node, by_pointer)
         } else {
             return true;
         };
@@ -2709,39 +2933,86 @@ impl<'a> Resolver<'a> {
         true
     }
 
-    fn pass_method_holders(
+    // Router origins and holder fields must read the same pre-call
+    // operands. Publish pointer writes only after every operand was read.
+    fn forward(
         &mut self,
         site: usize,
-        recv: Node,
-        method: &'a str,
+        target: Callable<'a>,
+        recv: Option<Node>,
         args: &[Node],
+        consumed: &mut [bool],
         updates: &mut HolderUpdates<'a>,
     ) -> bool {
-        let base = receiver_base(recv, self.src);
-        let method_expr = base.ty() == b"identifier"
-            && self.lookup_id(self.text(base)).is_none()
-            && self.declared_methods.contains(&(self.text(base), method));
-        let (ty, receiver, values) = if method_expr {
-            let Some((&first, rest)) = args.split_first() else {
-                return true;
-            };
-            (self.text(base), first, rest)
-        } else {
-            let ty = self.holder_operand(recv).map_or_else(
-                || expr_type_name(recv, self.src),
-                |id| self.bindings[id].type_name,
-            );
-            (ty, recv, args)
-        };
-        if ty.is_empty() || !self.declared_methods.contains(&(ty, method)) {
+        if !target.framework.is_empty() {
             return true;
         }
-        let key = (ty, method);
-        self.pass_holder(site, (key, None), receiver, updates)
-            && values
-                .iter()
-                .enumerate()
-                .all(|(i, &value)| self.pass_holder(site, (key, Some(i)), value, updates))
+        let (ty, name) = target.key;
+        let owner = if target.receiver == Receiver::Free {
+            ""
+        } else if self.helpers.has_own_method(ty, name) {
+            let actual = target
+                .saved()
+                .map(Operand::Saved)
+                .or_else(|| recv.map(Operand::Expr));
+            if let Some(actual) = actual {
+                if !self.pass_holder(site, (target.key, None), actual, updates) {
+                    return false;
+                }
+            }
+            ty
+        } else {
+            // Unknown or promoted methods retain the shared verdict.
+            // Never associate their receivers with a particular holder.
+            "*"
+        };
+        for (slot, &arg) in args.iter().enumerate() {
+            if !self.pass_holder(
+                site,
+                ((owner, name), Some(slot)),
+                Operand::Expr(arg),
+                updates,
+            ) {
+                return false;
+            }
+            let key = (owner, name, slot);
+            let tracked = if owner == "*" {
+                self.method_param_targets.contains(&(name, slot))
+            } else {
+                self.param_origins.contains_key(&key)
+            };
+            if !tracked {
+                continue;
+            }
+            if !charge(&mut self.budget, 1) {
+                return false;
+            }
+            let value = self.router_argument(arg).map_or_else(
+                || Binding::unknown(true, "", self.fn_depth),
+                |(binding, _)| binding,
+            );
+            // A router can be written into a holder field by this call.
+            // Keep the actual for that site, even if other callers use a
+            // different router in the same slot.
+            if !self.holder_params.is_empty() {
+                if let Some(&formal) = self.param_origins.get(&key) {
+                    let actual = if value.kind != BindingKind::Known || !value.prefix.is_empty() {
+                        // An unknown write cannot leave a bare field route.
+                        let unknown = self.new_origin("", false, true);
+                        self.installed_strip.insert(unknown);
+                        unknown
+                    } else {
+                        value
+                            .origin
+                            .unwrap_or_else(|| self.new_origin(value.framework, false, false))
+                    };
+                    self.holder_inputs.insert((site, formal), actual);
+                }
+            }
+            self.param_args.entry(key).or_default().push(value);
+            consumed[slot] = true;
+        }
+        true
     }
 
     // Intern one binding per field along the path. A closure writing an
@@ -2792,16 +3063,76 @@ impl<'a> Resolver<'a> {
         Some(b)
     }
 
-    fn recv_type_of(&self, recv: Node) -> &'a str {
-        if recv.ty() == b"identifier" {
-            let name = self.text(recv);
-            self.lookup_id(name).map_or_else(
-                || self.pkg_var_types.get(name).copied().unwrap_or(""),
-                |bid| self.bindings[bid].type_name,
-            )
-        } else {
-            expr_type_name(recv, self.src)
+    fn package_strip_binding(&self, name: &str) -> Option<StripBinding<'a>> {
+        let strips = self.strip_pkg_vars.contains(name);
+        let ty = self.pkg_var_types.get(name).copied();
+        (strips || ty.is_some() || self.pkg_vars.contains(name)).then_some(StripBinding {
+            ty: ty.unwrap_or(""),
+            callable: self
+                .lookup_id(name)
+                .and_then(|id| self.bindings[id].callable),
+            strips,
+            ..Default::default()
+        })
+    }
+
+    fn callable(&self, fun: Node) -> Option<Callable<'a>> {
+        self.helpers.callable(fun, self.src, &self.imports, |name| {
+            if let Some(id) = self.lookup_id(name) {
+                let b = &self.bindings[id];
+                return Some(StripBinding {
+                    ty: b.type_name,
+                    type_binding: b.type_binding,
+                    callable: b.callable,
+                    ..Default::default()
+                });
+            }
+            self.package_strip_binding(name)
+        })
+    }
+
+    /// Go evaluates a method value's receiver at the assignment. A value
+    /// receiver saves a copy of the fields. A pointer receiver keeps the
+    /// original storage, including writes made through another pointer.
+    fn save_callable(&mut self, expr: Node, b: &mut Binding<'a>) -> Option<()> {
+        let Some(mut target) = self.callable(expr) else {
+            return Some(());
+        };
+        let (ty, name) = target.key;
+        if target.receiver == Receiver::Bound {
+            let recv = unparen(expr.field(b"operand")?);
+            if let Some(param) = self.holder_params.get(&(target.key, None)) {
+                let pointer = param.by_pointer;
+                let owner = self.holder_operand(recv).map(|id| self.holder_id(id));
+                let saved = match (pointer, owner) {
+                    (true, Some(id)) => id,
+                    _ => {
+                        let fields = if owner.is_some() {
+                            self.holder_fields(ty, owner, false)?
+                        } else {
+                            self.literal_fields(ty, recv, pointer)?
+                        };
+                        let id = self.new_binding(Binding::unknown(true, ty, self.fn_depth));
+                        self.store_fields(id, fields);
+                        id
+                    }
+                };
+                target.receiver = Receiver::Saved(saved);
+            } else if !self.helpers.has_own_method(ty, name)
+                && (registration(name).is_some()
+                    || matches!(name, "Mount" | "Group" | "Route" | "With")
+                    || is_self_serve_method(name))
+            {
+                if let Some((router, _)) = self.resolve_receiver(recv) {
+                    if router.kind == BindingKind::Known && !router.framework.is_empty() {
+                        target.framework = router.framework;
+                        target.receiver = Receiver::Saved(self.new_binding(router));
+                    }
+                }
+            }
         }
+        b.callable = Some(target);
+        Some(())
     }
 
     /// Whether `expr` may be a stripping middleware. Nested at most
@@ -2855,48 +3186,43 @@ impl<'a> Resolver<'a> {
                 }
                 any
             }
-            b"selector_expression" => {
-                // A method value or a function field on a bound receiver.
-                let (Some(recv), Some(sel)) = (expr.field(b"operand"), expr.field(b"field")) else {
-                    return Some(false);
-                };
-                let recv = unparen(recv);
-                if recv.ty() == b"identifier"
-                    && self.imports.contains_key(self.text(recv))
-                    && !self.is_local_declared(self.text(recv))
-                {
-                    return Some(false);
-                }
-                let ty = self.recv_type_of(recv);
-                if ty.is_empty() {
-                    self.helpers.field_strips(ty, self.text(sel))
+            b"selector_expression" => self.callable(expr).is_some_and(|c| {
+                if c.key.0.is_empty() {
+                    self.helpers.field_strips("", c.key.1)
                 } else {
-                    self.helpers
-                        .selector_mask(ty, self.text(sel))
-                        .is_some_and(|m| m.first() == Some(&true))
+                    self.helpers.strips_first(c)
                 }
-            }
+            }),
             b"func_literal" => {
                 let mut budget = self.budget;
                 let lookups = std::cell::Cell::new(0usize);
                 let strips = {
                     let this = &*self;
                     let lookups = &lookups;
-                    let captured = |name: &str| -> Option<(&'a str, bool)> {
+                    let captured = |name: &str| -> Option<StripBinding<'a>> {
                         lookups.set(lookups.get() + 1);
                         if let Some(bid) = this.lookup_id(name) {
                             let b = &this.bindings[bid];
-                            // Preserve the helper fallback for captured
-                            // untyped, non-stripping values.
-                            if b.type_name.is_empty() && !b.strip_mw {
+                            // A deferred read with no classified target keeps
+                            // the existing conservative strip summary. A saved
+                            // callable or a typed binding is more specific.
+                            if b.callable.is_none()
+                                && b.type_binding.is_none()
+                                && b.type_name.is_empty()
+                                && !b.strip_mw
+                                && this.helpers.fn_params.contains_key(name)
+                            {
                                 return None;
                             }
-                            return Some((b.type_name, b.strip_mw));
+                            return Some(StripBinding {
+                                ty: b.type_name,
+                                type_binding: b.type_binding,
+                                strips: b.strip_mw,
+                                callable: b.callable,
+                                ..Default::default()
+                            });
                         }
-                        if this.strip_pkg_vars.contains(name) {
-                            return Some(("", true));
-                        }
-                        this.pkg_var_types.get(name).map(|&ty| (ty, false))
+                        this.package_strip_binding(name)
                     };
                     func_lit_strips(
                         expr,
@@ -2945,18 +3271,11 @@ impl<'a> Resolver<'a> {
                         }
                         b"func_literal" => self.factories.get(&fun.start()),
                         b"selector_expression" => {
-                            if let (Some(recv), Some(sel)) =
-                                (fun.field(b"operand"), fun.field(b"field"))
+                            if self
+                                .callable(fun)
+                                .is_some_and(|c| self.helpers.has_method_factory(c.key.0, c.key.1))
                             {
-                                let recv = unparen(recv);
-                                if recv.ty() != b"identifier"
-                                    || self.is_local_declared(self.text(recv))
-                                {
-                                    let known_ty = self.recv_type_of(recv);
-                                    if self.helpers.has_method_factory(known_ty, self.text(sel)) {
-                                        return Some(true);
-                                    }
-                                }
+                                return Some(true);
                             }
                             None
                         }
@@ -3025,14 +3344,10 @@ impl<'a> Resolver<'a> {
                 Handler::Named(name, ("", name))
             }
             b"selector_expression" => {
-                let (Some(recv), Some(field)) = (expr.field(b"operand"), expr.field(b"field"))
-                else {
-                    return Handler::Invalid;
-                };
-                let ty = self.recv_type_of(unparen(recv));
-                let key = (ty, self.text(field));
-                if !ty.is_empty() && self.declared_methods.contains(&key) {
-                    Handler::Named(self.text(expr), key)
+                if let Some(target) = self.callable(expr).filter(|c| {
+                    c.receiver == Receiver::Bound && self.helpers.has_own_method(c.key.0, c.key.1)
+                }) {
+                    Handler::Named(self.text(expr), target.key)
                 } else {
                     Handler::Unknown
                 }
@@ -3095,6 +3410,9 @@ impl<'a> Resolver<'a> {
         expr: Node,
     ) -> Option<(Binding<'a>, Option<BindingId>, FieldValues<'a>)> {
         let (mut b, source) = self.eval_value(expr)?;
+        if b.callable.is_some() {
+            self.callable_reads.remove(&unparen(expr).start());
+        }
         let mut fields = Vec::new();
         if self.router_members.contains_key(b.type_name) {
             if source.is_none() {
@@ -3135,8 +3453,7 @@ impl<'a> Resolver<'a> {
         let depth = self.fn_depth;
         // Only the builtin new(T) allocates the named holder. A function
         // or variable called new supplies no evidence about its result.
-        if !self.router_members.is_empty()
-            && expr.ty() == b"call_expression"
+        if expr.ty() == b"call_expression"
             && expr
                 .field(b"function")
                 .map(unparen)
@@ -3146,18 +3463,21 @@ impl<'a> Resolver<'a> {
         {
             if let [arg] = call_args(expr).as_slice() {
                 let ty = self.text(*arg);
-                if matches!(arg.ty(), b"identifier" | b"type_identifier")
-                    && !self.is_declared(ty)
-                    && self.router_members.contains_key(ty)
-                {
+                if matches!(arg.ty(), b"identifier" | b"type_identifier") && !self.is_declared(ty) {
                     let mut b = Binding::unknown(true, ty, depth);
                     b.holder = Holder::Pointer;
                     return Some((b, None));
                 }
             }
         }
-        if expr.ty() == b"unary_expression" && !self.router_members.is_empty() {
+        if expr.ty() == b"unary_expression" {
             if let Some(id) = self.holder_operand(expr) {
+                if self.bindings[id].mux_value && self.text(expr.field(b"operator")?) == "&" {
+                    let mut b = self.bindings[id].clone();
+                    b.mux_value = false;
+                    b.source_binding = Some(id);
+                    return Some((b, Some(id)));
+                }
                 let ty = self.bindings[id].type_name;
                 if self.router_members.contains_key(ty) {
                     let mut b = Binding::unknown(true, ty, depth);
@@ -3168,29 +3488,11 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        if let Some((recv, arg)) = group_call_parts(expr, self.src) {
-            let parent = self.resolve_receiver(recv);
-            let mut b = Binding::unknown(true, "", depth);
-            if let Some((pb, pbid)) = parent {
-                if matches!(pb.kind, BindingKind::Known | BindingKind::Untracked) {
-                    if let Some(seg) = self.eval_string(arg) {
-                        if seg.starts_with('/')
-                            && pb.prefix.len().saturating_add(seg.len()) <= MAX_PREFIX_BYTES
-                        {
-                            b = Binding::known(
-                                crate::edges::routes::join(&pb.prefix, &seg),
-                                pb.origin,
-                                pb.framework,
-                                true,
-                                "",
-                                depth,
-                            );
-                            b.source_binding = pbid;
-                        }
-                    }
-                }
-            }
-            return Some((b, None));
+        if self.router_step(expr).is_some() {
+            return Some(
+                self.resolve_receiver(expr)
+                    .unwrap_or_else(|| (Binding::unknown(true, "", depth), None)),
+            );
         }
         if let Some((fw, mountable)) =
             constructor_framework(expr, self.src, &self.imports, |n| self.is_local_declared(n))
@@ -3215,6 +3517,9 @@ impl<'a> Resolver<'a> {
             let name = self.text(expr);
             if let Some(src_id) = self.lookup_id(name) {
                 let mut b = self.bindings[src_id].clone();
+                if self.later_writes_reach(src_id) {
+                    b.callable_source.get_or_insert(src_id);
+                }
                 if !matches!(b.holder, Holder::Value) {
                     b.holder = Holder::Alias(self.holder_id(src_id));
                 }
@@ -3232,6 +3537,7 @@ impl<'a> Resolver<'a> {
             // An unbound name may be a same-file stripping middleware function.
             let mut b = Binding::unknown(true, "", depth);
             b.handler = self.handler_value(expr);
+            self.save_callable(expr, &mut b)?;
             b.strip_mw = self.eval_may_strip(expr)?;
             if self.helpers.fn_factories.contains(name) {
                 b.factory = Some(std::rc::Rc::new(MiddlewareFactory {
@@ -3244,6 +3550,7 @@ impl<'a> Resolver<'a> {
         let strip_mw = self.eval_may_strip(expr)?;
         let mut b = Binding::unknown(true, expr_type_name(expr, self.src), depth);
         b.handler = self.handler_value(expr);
+        self.save_callable(expr, &mut b)?;
         b.strip_mw = strip_mw;
         if expr.ty() == b"unary_expression"
             && expr
@@ -3318,33 +3625,60 @@ impl<'a> Resolver<'a> {
         true
     }
 
+    // A chained call has the same receiver and formal arguments as a
+    // standalone call. Leave the walk iterative for deeply nested groups.
+    fn router_step(&self, node: Node) -> Option<(Operand, RouterStep, &'static str)> {
+        let node = unparen(node);
+        if node.ty() != b"call_expression" {
+            return None;
+        }
+        let fun = unparen(node.field(b"function")?);
+        let c = self.callable(fun)?;
+        if !matches!(c.key.1, "Group" | "Route" | "With")
+            || matches!(c.receiver, Receiver::Free | Receiver::Package)
+            || self.helpers.has_own_method(c.key.0, c.key.1)
+        {
+            return None;
+        }
+        let raw = call_args(node);
+        let (recv, args) = c.operands(fun.field(b"operand").map(unparen), &raw);
+        let owner = c
+            .saved()
+            .map(Operand::Saved)
+            .or_else(|| recv.map(Operand::Expr))?;
+        let step = match c.key.1 {
+            "With" => RouterStep::With(args.to_vec()),
+            _ => RouterStep::Group(*args.first()?),
+        };
+        Some((owner, step, c.framework))
+    }
+
     fn resolve_receiver(&mut self, mut recv: Node) -> Option<(Binding<'a>, Option<BindingId>)> {
         let mut segs = Vec::new();
-        loop {
-            recv = unparen(recv);
-            if let Some((grp_recv, grp_arg)) = group_call_parts(recv, self.src) {
-                if !charge(&mut self.budget, 1) || segs.len() >= MAX_GROUP_CHAIN {
-                    return None;
-                }
-                segs.push(Err(grp_arg));
-                recv = grp_recv;
-                continue;
+        let mut saved = None;
+        while let Some((owner, step, framework)) = self.router_step(recv) {
+            let work = match &step {
+                RouterStep::Group(_) => 1,
+                RouterStep::With(mws) => 1 + mws.len(),
+            };
+            if !charge(&mut self.budget, work) || segs.len() >= MAX_GROUP_CHAIN {
+                return None;
             }
-            // chi's `r.With(mw...)`: a router placed where its receiver is,
-            // behind the given middleware (see `apply_middleware`).
-            if let Some((with_recv, mws)) = with_call_parts(recv, self.src) {
-                if !charge(&mut self.budget, 1 + mws.len()) || segs.len() >= MAX_GROUP_CHAIN {
-                    return None;
+            segs.push((step, framework));
+            match owner {
+                Operand::Expr(node) => recv = node,
+                Operand::Saved(id) => {
+                    saved = Some(id);
+                    break;
                 }
-                segs.push(Ok(mws));
-                recv = with_recv;
-                continue;
             }
-            break;
         }
+        recv = unparen(recv);
         let dereferenced = recv.ty() == b"unary_expression";
         recv = receiver_base(recv, self.src);
-        let (base, pbid) = if let Some(b) = self.field_value(recv) {
+        let (base, pbid) = if let Some(id) = saved {
+            (self.bindings[id].clone(), Some(id))
+        } else if let Some(b) = self.field_value(recv) {
             let id = b.source_binding;
             (b, id)
         } else if recv.ty() == b"identifier" {
@@ -3377,9 +3711,12 @@ impl<'a> Resolver<'a> {
         }
         let mut prefix = base.prefix;
         let mut origin = base.origin;
-        for seg in segs.into_iter().rev() {
+        for (seg, framework) in segs.into_iter().rev() {
+            if !framework.is_empty() && framework != base.framework {
+                return None;
+            }
             match seg {
-                Err(grp_arg) => {
+                RouterStep::Group(grp_arg) => {
                     let seg = self.eval_string(grp_arg)?;
                     if !seg.starts_with('/')
                         || prefix.len().saturating_add(seg.len()) > MAX_PREFIX_BYTES
@@ -3388,7 +3725,7 @@ impl<'a> Resolver<'a> {
                     }
                     prefix = crate::edges::routes::join(&prefix, &seg);
                 }
-                Ok(mws) => match origin {
+                RouterStep::With(mws) => match origin {
                     // A child router placed exactly where its parent is.
                     Some(parent) => {
                         let child = self.new_origin(base.framework, false, false);
@@ -4160,122 +4497,36 @@ impl<'a> Resolver<'a> {
         Some(out)
     }
 
-    /// Port of the Go resolver's `paramValueUse`, decision for decision.
-    /// Candidates are the functions and methods with a body and a router
-    /// parameter (Go's `rootParamFuncs`; methods also form `rootParamMethods`).
-    /// Every identifier spelled like a candidate is a value use, except:
-    /// - the callee of a call: `f(...)`, or the selected name of `x.f(...)`;
-    /// - the name of a function or method declaration;
-    /// - a name in a parameter, result or struct field list, and an interface
-    ///   method name (Go's `ast.Field` names, in `notValues`);
-    /// - a composite-literal key (`T{f: 1}`, in `notValues`);
-    /// - the selected name of a selector (`x.f`) unless `f` is a candidate
-    ///   method: then `s.f` is a method value and counts.
-    /// A parenthesised callee `(f)(x)` and every other position count, as in
-    /// Go, where only an identifier or selector callee is recorded as called.
-    fn collect_param_value_use(&mut self, root: Node) -> bool {
-        let funcs: HashSet<&'a str> = self.param_origins.keys().map(|k| k.1).collect();
-        let methods: HashSet<&'a str> = self
-            .param_origins
-            .keys()
-            .filter(|k| !k.0.is_empty())
-            .map(|k| k.1)
-            .collect();
-        if funcs.is_empty() {
-            return true;
+    /// A callee never appears here: calls walk the receiver and arguments.
+    /// A local assignment later consumes the read when it saves the target.
+    /// Other reads (including passing a saved method to unknown code) hide
+    /// the callers of this declaration, not of unrelated namesakes.
+    fn note_callable_read(&mut self, expr: Node) {
+        if self.param_origins.is_empty() {
+            return;
         }
-        let same = |a: Node, b: Node| a.start() == b.start() && a.end() == b.end();
-        // (node, excluded, is a selector's selected name)
-        let mut stack = vec![(root, false, false)];
-        while let Some((n, excluded, selected)) = stack.pop() {
-            if !charge(&mut self.budget, 1) {
-                return false;
-            }
-            if matches!(n.ty(), b"identifier" | b"field_identifier") {
-                let name = self.text(n);
-                if !excluded
-                    && funcs.contains(name)
-                    && (n.ty() == b"identifier" || (selected && methods.contains(name)))
-                {
-                    self.param_value_use.insert(name);
-                }
-                continue;
-            }
-            // Children that are never value uses.
-            let mut skip: Vec<Node> = Vec::new();
-            let mut skip_set: HashSet<(usize, usize)> = HashSet::new();
-            let mut sel: Option<Node> = None;
-            // A selector callee: its selected name is the called one.
-            let mut callee_selector: Option<Node> = None;
-            match n.ty() {
-                b"call_expression" => {
-                    if let Some(f) = n.field(b"function") {
-                        match f.ty() {
-                            b"identifier" => skip.push(f),
-                            b"selector_expression" => callee_selector = Some(f),
-                            _ => {}
-                        }
-                    }
-                }
-                b"selector_expression" => {
-                    sel = n.field(b"field");
-                    if excluded {
-                        skip.extend(sel);
-                    }
-                }
-                b"function_declaration"
-                | b"method_declaration"
-                | b"method_spec"
-                | b"method_elem" => skip.extend(n.field(b"name")),
-                b"parameter_declaration" | b"variadic_parameter_declaration" => {
-                    let ty_start = n.field(b"type").map_or(n.end(), |t| t.start());
-                    skip.extend(n.children().into_iter().filter(|c| c.start() < ty_start));
-                }
-                b"field_declaration" => {
-                    let ty_start = n.field(b"type").map_or(n.end(), |t| t.start());
-                    skip.extend(n.children().into_iter().filter(|c| c.start() < ty_start));
-                }
-                b"keyed_element" => {
-                    if let Some(key) = n.children().into_iter().find(|c| c.ty() != b"comment") {
-                        let inner = key.children().into_iter().find(|c| c.ty() != b"comment");
-                        skip.push(key);
-                        skip.extend(inner);
-                    }
-                }
-                _ => {}
-            }
-            // One budget step per excluded name; membership is constant time.
-            if !charge(&mut self.budget, skip.len()) {
-                return false;
-            }
-            skip_set.extend(skip.iter().map(|k| (k.start(), k.end())));
-            for c in n.children() {
-                if callee_selector.is_some_and(|f| same(f, c)) {
-                    stack.push((c, true, false));
-                    continue;
-                }
-                let is_sel = sel.is_some_and(|f| same(f, c));
-                let skipped = skip_set.contains(&(c.start(), c.end()));
-                // A keyed element's key holds the identifier one level down.
-                if skipped && !matches!(c.ty(), b"identifier" | b"field_identifier") {
-                    stack.push((c, false, false));
-                    if let Some(inner) = c.children().into_iter().find(|x| x.ty() != b"comment") {
-                        if matches!(inner.ty(), b"identifier" | b"field_identifier") {
-                            stack.pop();
-                            stack.push((inner, true, false));
-                        }
-                    }
-                    continue;
-                }
-                stack.push((c, skipped, is_sel));
-            }
+        if let Some(target) = self.callable(expr) {
+            let key = if target.receiver == Receiver::Free
+                || self.helpers.has_own_method(target.key.0, target.key.1)
+            {
+                target.key
+            } else {
+                ("*", target.key.1)
+            };
+            self.callable_reads.insert(expr.start(), key);
         }
-        true
+    }
+
+    fn uncertain_value(&mut self, id: BindingId, value: Option<Callable<'a>>) {
+        if let Some(c) = value.filter(|c| c.framework.is_empty()) {
+            self.uncertain_values.push((id, c.key));
+        }
     }
 
     fn build_pkg_scope(&mut self, root: Node) -> bool {
         let mut const_specs: Vec<(&'a str, Node)> = Vec::new();
         let mut var_specs: Vec<(&'a str, Node)> = Vec::new();
+        let mut functions = HashSet::new();
         let mut all_var_vals: Vec<Node> = Vec::new();
         let mut written_vars: HashSet<&'a str> = HashSet::new();
         let mut seen: HashSet<&'a str> = HashSet::new();
@@ -4289,6 +4540,13 @@ impl<'a> Resolver<'a> {
                 b"type_declaration" => {
                     for spec in decl_specs(decl, b"type_spec", b"type_spec_list") {
                         self.declare_router_layout(spec);
+                    }
+                    for alias in decl_specs(decl, b"type_alias", b"type_spec_list") {
+                        if let Some((name, base)) =
+                            type_binding(alias, self.src, &self.imports, |_| None)
+                        {
+                            self.helpers.aliases.insert(name, base);
+                        }
                     }
                 }
                 b"const_declaration" => {
@@ -4389,6 +4647,17 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 b"function_declaration" | b"method_declaration" => {
+                    if decl.ty() == b"function_declaration" {
+                        if let Some(name) = decl.field(b"name") {
+                            functions.insert(self.text(name));
+                        }
+                    } else {
+                        if let Some(name) = decl.field(b"name") {
+                            self.helpers
+                                .declared_methods
+                                .insert((recv_type_name(decl, self.src), self.text(name)));
+                        }
+                    }
                     if !collect_written_pkg_vars(
                         decl,
                         self.src,
@@ -4422,6 +4691,21 @@ impl<'a> Resolver<'a> {
             for &(name, val_node) in &candidates {
                 if !charge(&mut self.budget, 1) {
                     return false;
+                }
+                // A unique, unwritten package variable can save a method
+                // expression or a function, including a copy of another
+                // such variable. A bound receiver requires its own state.
+                if self.lookup_id(name).is_none() && self.pkg_vars.contains(name) {
+                    if let Some(c) = self.callable(val_node).filter(|c| {
+                        matches!(c.receiver, Receiver::Package | Receiver::Explicit)
+                            || (c.receiver == Receiver::Free && functions.contains(c.key.1))
+                    }) {
+                        let mut b = Binding::unknown(false, "", 0);
+                        b.callable = Some(c);
+                        let id = self.new_binding(b);
+                        self.declare(name, id);
+                        changed = true;
+                    }
                 }
                 if let Some(v) = eval_go_string(val_node, self.src, &|k| values.get(k).cloned(), 0)
                 {
@@ -4620,6 +4904,11 @@ impl<'a> Resolver<'a> {
                 pending.push((*name, b, src_id, fields));
             } else if let Some((fw, _unplaced)) = typed_root {
                 let mut b = Binding::known(String::new(), None, fw, true, decl_ty, self.fn_depth);
+                b.nil_router = vals.is_empty() && ty.is_some_and(|t| t.ty() == b"pointer_type");
+                b.mux_value = vals.is_empty() && fw == "http" && !b.nil_router;
+                if b.mux_value {
+                    b.origin = Some(self.new_origin(fw, true, false));
+                }
                 b.decl_start = *decl_start;
                 pending.push((*name, b, None, Vec::new()));
             } else {
@@ -4791,6 +5080,10 @@ impl<'a> Resolver<'a> {
         {
             receivers.push(oid);
         }
+        if self.uncertain_calls.contains(&bid) || self.bindings[bid].fn_depth < self.fn_depth {
+            self.uncertain_value(bid, self.bindings[bid].callable);
+            self.uncertain_value(bid, b.callable);
+        }
         if self.bindings[bid].fn_depth < self.fn_depth {
             // A write from a closure: out of sight, see `invalidate`.
             self.mark_rewritten(bid);
@@ -4839,6 +5132,7 @@ impl<'a> Resolver<'a> {
     fn unknown_like(&self, old: BindingId, strip_mw: bool) -> Binding<'a> {
         let o = &self.bindings[old];
         let mut b = Binding::unknown(true, o.type_name, o.fn_depth);
+        b.callable_source = Some(old);
         b.decl_start = o.decl_start;
         b.strip_mw = strip_mw || o.strip_mw;
         b.mask_non_router = o.mask_non_router;
@@ -4865,6 +5159,7 @@ impl<'a> Resolver<'a> {
         names.sort_unstable();
         for name in names {
             if let Some(old) = self.lookup_id(name) {
+                self.uncertain_value(old, self.bindings[old].callable);
                 let b = self.unknown_like(old, false);
                 self.assign(name, b);
             }
@@ -4899,6 +5194,7 @@ impl<'a> Resolver<'a> {
             let Some((bid, mut old)) = self.write_log.pop() else {
                 break;
             };
+            self.uncertain_value(bid, self.bindings[bid].callable);
             let cur = &self.bindings[bid];
             old.strip_mw |= cur.strip_mw;
             old.strip_ever |= cur.strip_ever;
@@ -4981,7 +5277,21 @@ impl<'a> Resolver<'a> {
             return true;
         }
         match node.ty() {
-            b"type_spec" => self.declare_router_layout(node),
+            b"type_spec" | b"type_alias" => {
+                if node.ty() == b"type_spec" {
+                    self.declare_router_layout(node);
+                }
+                if let Some((name, base)) = type_binding(node, self.src, &self.imports, |name| {
+                    self.lookup_id(name)
+                        .map(|id| self.bindings[id].type_binding.unwrap_or_default())
+                }) {
+                    let mut b = Binding::unknown(true, "", self.fn_depth);
+                    b.type_binding = Some(base);
+                    let id = self.new_binding(b);
+                    self.declare(name, id);
+                }
+                return true;
+            }
             b"type_switch_statement" => {
                 self.push_scope(false);
                 stack.push(WalkTask::PopScope(false));
@@ -5112,51 +5422,46 @@ impl<'a> Resolver<'a> {
             }
         }
         if let Some(params) = func.field(b"parameters") {
-            let mut slot = 0usize;
-            for p in params
-                .children()
-                .into_iter()
-                .filter(|c| is_param_decl(c.ty()))
+            for (
+                idx,
+                Parameter {
+                    name: pname,
+                    start: decl_start,
+                    ty,
+                },
+            ) in parameters(params, self.src).into_iter().enumerate()
             {
-                let Some(ty) = p.field(b"type") else {
-                    continue;
-                };
                 let ty_text = self.text(ty);
                 let bare = bare_type_name(ty, self.src);
-                for (pname, decl_start) in param_name_nodes(p, self.src) {
-                    let idx = slot;
-                    slot += 1;
-                    if pname == "_" {
-                        continue;
-                    }
-                    let mut b = if let Some((fw, _)) = param_root_type(ty, self.src, &self.imports)
-                    {
-                        let oid = self.param_origins.get(&(recv_ty, fn_name, idx)).copied();
-                        Binding::known(String::new(), oid, fw, true, bare, self.fn_depth)
-                    } else if is_http_client_type(ty, self.src, &self.imports)
-                        || matches!(ty_text, "*gin.Context" | "*fiber.Ctx" | "*echo.Context")
-                    {
-                        let mut b = Binding::unknown(true, bare, self.fn_depth);
-                        b.mask_non_router = true;
-                        b
-                    } else if ty_text.contains('.')
-                        || ty_text.contains("Group")
-                        || is_builtin_type(bare)
-                    {
-                        Binding::unknown(true, bare, self.fn_depth)
-                    } else if !bare.is_empty() && !bare.contains(['[', '(', '{', ' ']) {
-                        Binding::untracked(bare, self.fn_depth)
-                    } else {
-                        Binding::unknown(true, bare, self.fn_depth)
-                    };
-                    b.decl_start = decl_start;
-                    if ty.ty() == b"pointer_type" {
-                        b.holder = Holder::Pointer;
-                    }
-                    let bid = self.new_binding(b);
-                    self.bind_holder(((recv_ty, fn_name), Some(idx)), bid);
-                    self.declare(pname, bid);
+                if pname == "_" {
+                    continue;
                 }
+                let mut b = if let Some((fw, _)) = param_root_type(ty, self.src, &self.imports) {
+                    let oid = self.param_origins.get(&(recv_ty, fn_name, idx)).copied();
+                    Binding::known(String::new(), oid, fw, true, bare, self.fn_depth)
+                } else if is_http_client_type(ty, self.src, &self.imports)
+                    || matches!(ty_text, "*gin.Context" | "*fiber.Ctx" | "*echo.Context")
+                {
+                    let mut b = Binding::unknown(true, bare, self.fn_depth);
+                    b.mask_non_router = true;
+                    b
+                } else if ty_text.contains('.')
+                    || ty_text.contains("Group")
+                    || is_builtin_type(bare)
+                {
+                    Binding::unknown(true, bare, self.fn_depth)
+                } else if !bare.is_empty() && !bare.contains(['[', '(', '{', ' ']) {
+                    Binding::untracked(bare, self.fn_depth)
+                } else {
+                    Binding::unknown(true, bare, self.fn_depth)
+                };
+                b.decl_start = decl_start;
+                if ty.ty() == b"pointer_type" {
+                    b.holder = Holder::Pointer;
+                }
+                let bid = self.new_binding(b);
+                self.bind_holder(((recv_ty, fn_name), Some(idx)), bid);
+                self.declare(pname, bid);
             }
         }
         self.declare_named_results(func);
@@ -5192,6 +5497,16 @@ impl<'a> Resolver<'a> {
 
     fn step_expr(&mut self, node: Node, stack: &mut Vec<WalkTask>) -> bool {
         match node.ty() {
+            b"identifier" | b"selector_expression" => self.note_callable_read(node),
+            b"keyed_element" => {
+                // A field name in a composite literal is not a value read.
+                if let Some((key, value)) = keyed_operands(node) {
+                    if key.ty() == b"identifier" {
+                        stack.push(WalkTask::Expr(value));
+                        return true;
+                    }
+                }
+            }
             b"func_literal" => {
                 self.push_scope(true);
                 if let Some(scope) = self.scopes.last_mut() {
@@ -5236,8 +5551,11 @@ impl<'a> Resolver<'a> {
                 {
                     if let Some(operand) = node.field(b"operand").map(unparen) {
                         if operand.ty() == b"identifier" {
-                            self.mark_escaped(operand, false);
                             if let Some(bid) = self.lookup_id(self.text(operand)) {
+                                if self.bindings[bid].mux_value {
+                                    return true;
+                                }
+                                self.mark_escaped(operand, false);
                                 // As the Go resolver's `escape`: reads after
                                 // this are unknown; earlier routes keep their
                                 // snapshot.
@@ -5302,6 +5620,39 @@ impl<'a> Resolver<'a> {
         true
     }
 
+    fn router_argument(&mut self, arg: Node) -> Option<(Binding<'a>, Option<BindingId>)> {
+        let arg = unparen(arg);
+        if arg.ty() == b"unary_expression"
+            && arg
+                .field(b"operand")
+                .is_some_and(|n| unparen(n).ty() == b"composite_literal")
+            && constructor_framework(arg, self.src, &self.imports, |n| self.is_declared(n))
+                .is_some()
+        {
+            return self.eval_value(arg);
+        }
+        self.resolve_receiver(arg).filter(|(b, _)| !b.nil_router)
+    }
+
+    fn call_router(
+        &mut self,
+        receiver: Option<Node>,
+        target: Option<Callable<'a>>,
+    ) -> Option<(Binding<'a>, Option<BindingId>)> {
+        if let Some(id) = target.and_then(Callable::saved) {
+            return Some((self.bindings[id].clone(), Some(id)));
+        }
+        let (b, id) = self.resolve_receiver(receiver?)?;
+        if let Some(c) = target {
+            if !c.framework.is_empty()
+                && (b.kind != BindingKind::Known || b.framework != c.framework)
+            {
+                return None;
+            }
+        }
+        Some((b, id))
+    }
+
     fn step_call(&mut self, node: Node, stack: &mut Vec<WalkTask>) -> bool {
         // Keep the existing file budget for calls nested in deep blocks.
         if !charge(&mut self.budget, 2 * self.scopes.len() + 1) {
@@ -5310,16 +5661,38 @@ impl<'a> Resolver<'a> {
         let Some(fun) = node.field(b"function").map(unparen) else {
             return true;
         };
-        let args = call_args(node);
-        let method = callee_name(fun, self.src);
-        let recv_node = (fun.ty() == b"selector_expression")
+        // Keep the raw syntax for evaluation order, and one aligned list
+        // for every operation on the callee's formal parameters.
+        let raw_args = call_args(node);
+        let raw_recv = (fun.ty() == b"selector_expression")
             .then(|| fun.field(b"operand"))
             .flatten()
             .map(unparen);
+        let target = self.callable(fun);
+        if fun.ty() == b"identifier" {
+            if let Some(id) = self.lookup_id(self.text(fun)) {
+                if let Some(source) = self.bindings[id].callable_source {
+                    self.uncertain_calls.insert(source);
+                }
+                if self.later_writes_reach(id) {
+                    self.uncertain_calls.insert(id);
+                }
+            }
+        }
+        let (recv_node, args) = target.map_or((raw_recv, raw_args.as_slice()), |c| {
+            c.operands(raw_recv, &raw_args)
+        });
+        let saved = target.and_then(Callable::saved);
+        let declared = target.is_some_and(|c| self.helpers.has_own_method(c.key.0, c.key.1));
+        let method = if declared {
+            ""
+        } else {
+            target.map_or_else(|| callee_name(fun, self.src), |c| c.key.1)
+        };
         // The executable part of the callee: a selector's receiver, or the
         // whole callee when it is not a plain name (a call, an index, a type
         // assertion or a function literal; parentheses are already removed).
-        let callee = recv_node.or((fun.ty() != b"identifier").then_some(fun));
+        let callee = raw_recv.or((fun.ty() != b"identifier").then_some(fun));
 
         let package = |rn: Node| {
             if rn.ty() == b"identifier" && !self.is_local_declared(self.text(rn)) {
@@ -5328,7 +5701,9 @@ impl<'a> Resolver<'a> {
                 ""
             }
         };
-        let pkg_fw = recv_node.map_or("", package);
+        let pkg_fw = target
+            .filter(|c| c.receiver == Receiver::Package)
+            .map_or("", |c| c.framework);
         let default_client = recv_node.is_some_and(|rn| {
             callee_name(rn, self.src) == "DefaultClient"
                 && rn
@@ -5338,79 +5713,70 @@ impl<'a> Resolver<'a> {
         });
         let is_serve = is_serve_call(pkg_fw, method);
         // Serve calls (`http.ListenAndServe`, `httptest.NewServer`, `r.Run`, ...).
-        if let Some(rn) = recv_node {
-            if is_serve {
-                if let Some(&target) = args.last() {
-                    let mut target = unparen(target);
-                    // `ListenAndServe(addr, &mux)` serves `mux`.
-                    if target.ty() == b"unary_expression"
-                        && target
-                            .field(b"operator")
-                            .is_some_and(|op| self.text(op) == "&")
-                    {
-                        if let Some(op) = target.field(b"operand") {
-                            target = unparen(op);
-                        }
+        if is_self_serve_method(method) {
+            if let Some(oid) = saved.and_then(|id| self.bindings[id].origin) {
+                self.origins[oid].served = true;
+            }
+        }
+        if is_serve {
+            if let Some(&target) = args.last() {
+                let mut target = unparen(target);
+                // `ListenAndServe(addr, &mux)` serves `mux`.
+                if target.ty() == b"unary_expression"
+                    && target
+                        .field(b"operator")
+                        .is_some_and(|op| self.text(op) == "&")
+                {
+                    if let Some(op) = target.field(b"operand") {
+                        target = unparen(op);
                     }
-                    if target.ty() == b"identifier" {
-                        if let Some(bid) = self.lookup_id(self.text(target)) {
-                            if let Some(oid) = self.bindings[bid].origin {
-                                self.origins[oid].served = true;
-                            }
-                        }
-                    } else if let Some((_, oid)) = self.field_router(target) {
-                        // A field mux served directly is placed, as on main.
-                        if self.origins[oid].framework == "http" {
+                }
+                if target.ty() == b"identifier" {
+                    if let Some(bid) = self.lookup_id(self.text(target)) {
+                        if let Some(oid) = self.bindings[bid].origin {
                             self.origins[oid].served = true;
-                            self.origins[oid].unplaced = false;
                         }
                     }
-                }
-            } else if is_self_serve_method(method) && rn.ty() == b"identifier" {
-                if let Some(bid) = self.lookup_id(self.text(rn)) {
-                    if let Some(oid) = self.bindings[bid].origin {
+                } else if let Some((_, oid)) = self.field_router(target) {
+                    // A field mux served directly is placed, as on main.
+                    if self.origins[oid].framework == "http" {
                         self.origins[oid].served = true;
+                        self.origins[oid].unplaced = false;
                     }
                 }
             }
-        }
-
-        // `http.StripPrefix(p, h)` marks any router inside `h` as opaque.
-        if let Some(handler_arg) =
-            two_arg_strip_prefix_handler(node, self.src, &self.imports, |n| {
-                self.is_local_declared(n)
-            })
+        } else if let Some(rn) =
+            recv_node.filter(|n| is_self_serve_method(method) && n.ty() == b"identifier")
         {
-            if !self.mark_opaque_in(handler_arg) {
-                return false;
+            if let Some(bid) = self.lookup_id(self.text(rn)) {
+                if let Some(oid) = self.bindings[bid].origin {
+                    self.origins[oid].served = true;
+                }
             }
         }
 
+        // A strip call consumes the same formal positions as forwarding.
         // Same-file stripping helper calls, including a field called as
         // a function and a local copy of the middleware.
-        let strip_mask = match fun.ty() {
-            b"identifier"
-                if self
-                    .lookup_id(method)
-                    .is_some_and(|id| self.bindings[id].strip_mw) =>
-            {
-                Some(vec![true])
-            }
-            b"identifier" => (!self.is_local_declared(method))
-                .then(|| self.helpers.fn_params.get(method).cloned())
-                .flatten(),
-            b"selector_expression" => recv_node.and_then(|rn| {
-                if rn.ty() == b"identifier" && !self.is_declared(self.text(rn)) {
-                    return None;
-                }
-                self.helpers
-                    .selector_mask(self.recv_type_of(rn), self.text(fun.field(b"field")?))
-            }),
-            _ => None,
-        };
+        let strip_mask = target
+            .and_then(|c| self.helpers.mask(c, args.len()))
+            .or_else(|| {
+                (fun.ty() == b"identifier"
+                    && self
+                        .lookup_id(self.text(fun))
+                        .is_some_and(|id| self.bindings[id].strip_mw))
+                .then_some(&[true][..])
+            });
         if let Some(mask) = strip_mask {
-            for (i, strips) in mask.into_iter().enumerate() {
-                if strips && i < args.len() && !self.mark_opaque_in(args[i]) {
+            // Copy only positions with an actual argument, before mutating
+            // origins. A long signature need not be copied at every read.
+            let stripped: Vec<_> = mask
+                .iter()
+                .zip(args)
+                .filter_map(|(&strip, &arg)| strip.then_some(arg))
+                .collect();
+            for arg in stripped {
+                if !self.mark_opaque_in(arg) {
                     return false;
                 }
             }
@@ -5418,10 +5784,10 @@ impl<'a> Resolver<'a> {
 
         // `r.Use(mw...)` tracks both immediate and deferred StripPrefix middleware.
         let use_origin = match fun.ty() {
-            b"selector_expression" if method == "Use" => recv_node
-                .and_then(|rn| self.resolve_receiver(rn))
+            _ if method == "Use" && recv_node.is_some() => self
+                .call_router(recv_node, target)
                 .and_then(|(b, _)| b.origin),
-            b"identifier" => self.lookup_id(method).and_then(|id| {
+            b"identifier" => self.lookup_id(self.text(fun)).and_then(|id| {
                 let oid = self.bindings[id].use_origin?;
                 if !self.later_writes_reach(id) {
                     return Some(oid);
@@ -5436,17 +5802,18 @@ impl<'a> Resolver<'a> {
             _ => None,
         };
         if let Some(oid) = use_origin {
-            if !self.apply_middleware(&args, oid) {
+            if !self.apply_middleware(args, oid) {
                 return false;
             }
         }
 
         // `r.Mount(prefix, sub)` attaches sub's Origin to r's Origin.
         if method == "Mount" && args.len() == 2 {
-            if let Some(rn) = recv_node {
+            if recv_node.is_some() || saved.is_some() {
+                let mapped = target;
                 let target = unparen(args[1]);
                 // A mounted `With` result: the routers inside it are unknown.
-                if with_call_parts(target, self.src).is_some() {
+                if matches!(self.router_step(target), Some((_, RouterStep::With(_), _))) {
                     if !self.mark_opaque_in(target) {
                         return false;
                     }
@@ -5463,7 +5830,7 @@ impl<'a> Resolver<'a> {
                     // The receiver's own prefix (a `Route`/`Group` closure
                     // parameter) is part of the mount prefix.
                     let recv = self
-                        .resolve_receiver(rn)
+                        .call_router(recv_node, mapped)
                         .filter(|(b, _)| b.kind == BindingKind::Known)
                         .and_then(|(b, _)| Some((b.origin?, b.prefix)));
                     let full_prefix = |seg: String| {
@@ -5515,8 +5882,7 @@ impl<'a> Resolver<'a> {
                 }
                 if matches!(method, "Route" | "Group") {
                     if let Some(&closure) = args.iter().find(|n| n.ty() == b"func_literal") {
-                        let seed = recv_node.and_then(|rn| {
-                            let (pb, pbid) = self.resolve_receiver(rn)?;
+                        let seed = self.call_router(recv_node, target).and_then(|(pb, pbid)| {
                             if !matches!(pb.kind, BindingKind::Known | BindingKind::Untracked) {
                                 return Some((Binding::unknown(true, "", self.fn_depth + 1), None));
                             }
@@ -5558,128 +5924,55 @@ impl<'a> Resolver<'a> {
                         self.pending_callbacks.push(seed);
                         let idx = self.pending_callbacks.len() - 1;
                         stack.push(WalkTask::EnterCallback(closure, idx));
-                        let others = args.iter().copied().filter(|a| a.ty() != b"func_literal");
+                        let others = raw_args
+                            .iter()
+                            .copied()
+                            .filter(|a| a.ty() != b"func_literal");
                         push_call_operands(stack, callee, others.collect());
                         return true;
                     }
                 }
             }
-            push_call_operands(stack, callee, args);
+            push_call_operands(stack, callee, raw_args);
             return true;
         }
 
         // Same-file parameter forwarding + mountable escape tracking.
         let is_pkg_http = pkg_fw == "http";
-        // A package call names an import; a package variable is a receiver.
-        let is_pkg_call = recv_node.is_some_and(|rn| {
-            rn.ty() == b"identifier"
-                && !self.is_local_declared(self.text(rn))
-                && self.imports.contains_key(self.text(rn))
-        });
         let mut param_consumed = vec![false; args.len()];
         let mut updates = HolderUpdates::new();
-        match fun.ty() {
-            b"func_literal" => {
-                // A directly invoked literal has exactly one argument list.
-                // Seed only typed router parameters with a proven receiver.
-                if let Some(params) = fun.field(b"parameters") {
-                    let mut slot = 0;
-                    for p in params
-                        .children()
-                        .into_iter()
-                        .filter(|p| is_param_decl(p.ty()))
-                    {
-                        let ty = p
-                            .field(b"type")
-                            .and_then(|t| param_root_type(t, self.src, &self.imports));
-                        for (_, decl) in param_name_nodes(p, self.src) {
-                            if let (Some((fw, _)), Some(&arg)) = (ty, args.get(slot)) {
-                                if let Some((mut b, id)) = self.resolve_receiver(arg) {
-                                    if b.kind == BindingKind::Known && b.framework == fw {
-                                        b.source_binding = id;
-                                        self.literal_routers.insert(decl, b);
-                                        param_consumed[slot] = true;
-                                    }
-                                }
-                            }
-                            slot += 1;
-                        }
-                    }
-                }
-            }
-            b"identifier" if !self.is_local_declared(method) => {
-                for (i, &arg) in args.iter().enumerate() {
-                    if !self.pass_holder(node.end(), (("", method), Some(i)), arg, &mut updates) {
-                        return false;
-                    }
-                    if self.param_origins.contains_key(&("", method, i)) {
-                        if let Some((b, _)) = self.resolve_receiver(arg) {
-                            self.param_args.entry(("", method, i)).or_default().push(b);
-                            param_consumed[i] = true;
-                        } else {
-                            self.param_args
-                                .entry(("", method, i))
-                                .or_default()
-                                .push(Binding::unknown(true, "", self.fn_depth));
-                        }
-                    }
-                }
-            }
-            b"selector_expression" if !is_pkg_call => {
-                if let Some(rn) = recv_node.filter(|_| !self.holder_params.is_empty()) {
-                    if !self.pass_method_holders(node.end(), rn, method, &args, &mut updates) {
-                        return false;
-                    }
-                }
-                if let (Some(rn), Some(targets)) =
-                    (recv_node, self.method_param_targets.get(method).cloned())
+        if fun.ty() == b"func_literal" {
+            if let Some(params) = fun.field(b"parameters") {
+                for (slot, (p, &arg)) in parameters(params, self.src)
+                    .into_iter()
+                    .zip(args)
+                    .enumerate()
                 {
-                    // `S.reg(S{}, m)`: a method expression on a named type
-                    // reaches that type's method, arguments shifted by one.
-                    let method_expr = rn.ty() == b"identifier"
-                        && self.lookup_id(self.text(rn)).is_none()
-                        && self.declared_methods.contains(&(self.text(rn), method));
-                    let shift = usize::from(method_expr);
-                    let known_ty = if method_expr {
-                        self.text(rn)
-                    } else {
-                        self.recv_type_of(rn)
-                    };
-                    // A receiver whose type is unknown, or whose type has no
-                    // method of this name of its own (a promoted method),
-                    // may reach any method of that name: its arguments are
-                    // stored once, under the shared "*" receiver, as in Go.
-                    // A known type that declares the method itself, router
-                    // parameter or not, reaches only that method.
-                    let own =
-                        !known_ty.is_empty() && self.declared_methods.contains(&(known_ty, method));
-                    let mut slots: Vec<usize> = targets
-                        .iter()
-                        .filter(|&&(t, _)| !own || t == known_ty)
-                        .map(|&(_, slot)| slot)
-                        .collect();
-                    slots.sort_unstable();
-                    slots.dedup();
-                    for slot in slots {
-                        if !charge(&mut self.budget, 1) {
-                            return false;
-                        }
-                        if let Some(&arg) = args.get(slot + shift) {
-                            let val = self.resolve_receiver(arg).map_or_else(
-                                || Binding::unknown(true, "", self.fn_depth),
-                                |(b, _)| b,
-                            );
-                            let rty = if own { known_ty } else { "*" };
-                            self.param_args
-                                .entry((rty, method, slot))
-                                .or_default()
-                                .push(val);
-                            param_consumed[slot + shift] = true;
+                    if p.name == "_" {
+                        continue;
+                    }
+                    if let Some((fw, _)) = param_root_type(p.ty, self.src, &self.imports) {
+                        if let Some((mut b, id)) = self.router_argument(arg) {
+                            if b.kind == BindingKind::Known && b.framework == fw {
+                                b.source_binding = id;
+                                self.literal_routers.insert(p.start, b);
+                                param_consumed[slot] = true;
+                            }
                         }
                     }
                 }
             }
-            _ => {}
+        } else if let Some(target) = target {
+            if !self.forward(
+                node.end(),
+                target,
+                recv_node,
+                args,
+                &mut param_consumed,
+                &mut updates,
+            ) {
+                return false;
+            }
         }
 
         // Mask HTTP client / non-router calls.
@@ -5690,11 +5983,15 @@ impl<'a> Resolver<'a> {
                     let b = &self.bindings[bid];
                     b.mask_non_router
                         || (b.kind == BindingKind::Untracked
-                            && self.declared_methods.contains(&(b.type_name, method))
+                            && declared
                             && !self.embedded_routers.contains_key(b.type_name))
                 })
         });
-        if recv_is_non_router
+        // After an unknown assignment the declared method still tells
+        // us how arguments align. It does not prove a non-router value.
+        if (declared && target.is_some_and(|c| c.receiver != Receiver::Bound))
+            || (fun.ty() == b"identifier" && target.is_none() && self.is_declared(self.text(fun)))
+            || recv_is_non_router
             || pkg_fw == "fiber"
             || default_client
             || (fun.ty() == b"identifier" && method.ends_with("Request"))
@@ -5704,7 +6001,7 @@ impl<'a> Resolver<'a> {
                     | ("http" | "httptest", "NewRequest" | "NewRequestWithContext")
             )
         {
-            for arg in &args {
+            for arg in args {
                 if matches!(
                     arg.ty(),
                     b"interpreted_string_literal" | b"raw_string_literal"
@@ -5719,15 +6016,16 @@ impl<'a> Resolver<'a> {
                 if method == "Handle" && !self.text(args[0]).starts_with("\"/") {
                     self.spans.push((args[1].start(), args[1].end()));
                 }
-                let is_chained =
-                    recv_node.is_some_and(|rn| group_call_parts(rn, self.src).is_some());
+                let is_chained = recv_node.is_some_and(|rn| {
+                    matches!(self.router_step(rn), Some((_, RouterStep::Group(_), _)))
+                });
                 let resolved = if is_pkg_http {
                     Some((
                         Binding::known(String::new(), None, "http", false, "", 0),
                         None,
                     ))
                 } else {
-                    recv_node.and_then(|rn| self.resolve_receiver(rn))
+                    self.call_router(recv_node, target)
                 };
                 // An undeclared receiver resolves as a root router declared in
                 // another file of the package, as on main (`resolve_receiver`).
@@ -5795,7 +6093,7 @@ impl<'a> Resolver<'a> {
             self.pending_holder_fields.push(updates);
             stack.push(WalkTask::PublishHolderFields);
         }
-        push_call_operands(stack, callee, args);
+        push_call_operands(stack, callee, raw_args);
         true
     }
 
@@ -5805,26 +6103,21 @@ impl<'a> Resolver<'a> {
         let seed = self.pending_callbacks.get_mut(idx).and_then(Option::take);
         self.push_scope(true);
         if let Some(params) = closure.field(b"parameters") {
-            let mut first_param = true;
-            for p in params
-                .children()
-                .into_iter()
-                .filter(|c| is_param_decl(c.ty()))
-            {
-                let bare = p.field(b"type").map_or("", |t| bare_type_name(t, self.src));
-                for pname in param_names(p, self.src) {
-                    let b = if first_param {
-                        first_param = false;
-                        seed.as_ref().map_or_else(
-                            || Binding::unknown(true, bare, self.fn_depth),
-                            |(sb, _)| sb.clone(),
-                        )
-                    } else {
-                        Binding::unknown(true, bare, self.fn_depth)
-                    };
-                    let bid = self.new_binding(b);
-                    self.declare(pname, bid);
+            for (i, p) in parameters(params, self.src).into_iter().enumerate() {
+                if p.name == "_" {
+                    continue;
                 }
+                let bare = bare_type_name(p.ty, self.src);
+                let b = if i == 0 {
+                    seed.as_ref().map_or_else(
+                        || Binding::unknown(true, bare, self.fn_depth),
+                        |(sb, _)| sb.clone(),
+                    )
+                } else {
+                    Binding::unknown(true, bare, self.fn_depth)
+                };
+                let bid = self.new_binding(b);
+                self.declare(p.name, bid);
             }
         }
         stack.push(WalkTask::PopScope(true));
@@ -6166,7 +6459,12 @@ impl<'a> Resolver<'a> {
             return false;
         }
 
-        // Exact port of `goRouteResolver.taintParams`.
+        let mut escaped: HashSet<_> = self.callable_reads.values().copied().collect();
+        for &(id, key) in &self.uncertain_values {
+            if self.uncertain_calls.contains(&id) {
+                escaped.insert(key);
+            }
+        }
         loop {
             let mut changed = false;
             let mut shared_verdicts: HashMap<(&'a str, &'a str, usize), (bool, bool)> =
@@ -6180,7 +6478,8 @@ impl<'a> Resolver<'a> {
                     continue;
                 }
                 // A function used other than as a call hides its callers.
-                let mut bad = self.param_value_use.contains(key.1);
+                let mut bad = escaped.contains(&(key.0, key.1))
+                    || (!key.0.is_empty() && escaped.contains(&("*", key.1)));
                 let mut unplaced = false;
                 let Some((b0, u0)) = self.judge_args(key) else {
                     return false;
@@ -6471,15 +6770,16 @@ pub(super) fn go(
         handler_captures: Vec::new(),
         pending_callbacks: Vec::new(),
         param_origins: HashMap::new(),
-        param_value_use: HashSet::new(),
-        declared_methods: HashSet::new(),
+        callable_reads: HashMap::new(),
+        uncertain_values: Vec::new(),
+        uncertain_calls: HashSet::new(),
         declares_new: false,
         pkg_var_types: HashMap::new(),
         strip_pkg_vars: HashSet::new(),
         undeclared_origins: HashMap::new(),
         strip_depth: 0,
         param_args: HashMap::new(),
-        method_param_targets: HashMap::new(),
+        method_param_targets: HashSet::new(),
         rewritten_decls: HashSet::new(),
         mw_edges: Vec::new(),
         mw_use_observers: HashMap::new(),
@@ -6523,7 +6823,6 @@ pub(super) fn go(
         let fname = r.text(name_n);
         r.declares_new |= !is_method && fname == "new";
         if is_method && !recv_ty.is_empty() {
-            r.declared_methods.insert((recv_ty, fname));
             if !r.register_holder(
                 ((recv_ty, fname), None),
                 recv_ty,
@@ -6533,38 +6832,25 @@ pub(super) fn go(
                 return;
             }
         }
-        let mut slot = 0usize;
-        for p in params
-            .children()
-            .into_iter()
-            .filter(|c| is_param_decl(c.ty()))
-        {
-            let Some(ty) = p.field(b"type") else {
-                continue;
-            };
+        for (slot, p) in parameters(params, src).into_iter().enumerate() {
+            let ty = p.ty;
             let root_ty = param_root_type(ty, src, &r.imports);
-            for _ in param_names(p, src) {
-                if !r.router_members.is_empty()
-                    && !r.register_holder(
-                        ((recv_ty, fname), Some(slot)),
-                        bare_type_name(ty, src),
-                        ty.ty() == b"pointer_type",
-                    )
-                {
-                    emit_budget(reg, named);
-                    return;
+            if !r.router_members.is_empty()
+                && !r.register_holder(
+                    ((recv_ty, fname), Some(slot)),
+                    bare_type_name(ty, src),
+                    ty.ty() == b"pointer_type",
+                )
+            {
+                emit_budget(reg, named);
+                return;
+            }
+            if let Some((fw, unplaced)) = root_ty {
+                let oid = r.new_origin(fw, matches!(fw, "http" | "chi" | "fiber"), unplaced);
+                r.param_origins.insert((recv_ty, fname, slot), oid);
+                if is_method {
+                    r.method_param_targets.insert((fname, slot));
                 }
-                if let Some((fw, unplaced)) = root_ty {
-                    let oid = r.new_origin(fw, matches!(fw, "http" | "chi" | "fiber"), unplaced);
-                    r.param_origins.insert((recv_ty, fname, slot), oid);
-                    if is_method {
-                        r.method_param_targets
-                            .entry(fname)
-                            .or_default()
-                            .push((recv_ty, slot));
-                    }
-                }
-                slot += 1;
             }
         }
     }
@@ -6575,17 +6861,20 @@ pub(super) fn go(
     // same file budget, including on cycles.
     if facts.has_strip_call {
         loop {
-            let package = |name: &str| {
-                let strips = r.strip_pkg_vars.contains(name);
-                let ty = r.pkg_var_types.get(name).copied();
-                (strips || ty.is_some()).then_some((ty.unwrap_or(""), strips))
-            };
-            let Some(helpers) =
-                compute_strip_helpers(root, src, &r.imports, r.helpers, &package, &mut r.budget)
-            else {
+            let helpers = std::mem::take(&mut r.helpers);
+            let mut budget = r.budget;
+            let Some(helpers) = compute_strip_helpers(
+                root,
+                src,
+                &r.imports,
+                helpers,
+                &|n| r.package_strip_binding(n),
+                &mut budget,
+            ) else {
                 emit_budget(reg, named);
                 return;
             };
+            r.budget = budget;
             r.helpers = helpers;
             match r.collect_strip_fields(root) {
                 Some(true) => continue,
@@ -6596,10 +6885,6 @@ pub(super) fn go(
                 }
             }
         }
-    }
-    if !r.collect_param_value_use(root) {
-        emit_budget(reg, named);
-        return;
     }
     // Single statement/expression walk over every top-level declaration body and var initializer.
     for fdecl in top_decls {
@@ -6618,7 +6903,21 @@ pub(super) fn go(
             }
             b"var_declaration" => {
                 for spec in decl_specs(fdecl, b"var_spec", b"var_spec_list") {
-                    for v in spec.field(b"value").map(list_items).unwrap_or_default() {
+                    let names = spec_names(spec, src);
+                    for (i, v) in spec
+                        .field(b"value")
+                        .map(list_items)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if names
+                            .get(i)
+                            .and_then(|n| r.lookup_id(n))
+                            .is_some_and(|id| r.bindings[id].callable.is_some())
+                        {
+                            continue;
+                        }
                         if !r.run_walk(WalkTask::Expr(v)) {
                             emit_budget(reg, named);
                             return;
@@ -6770,6 +7069,16 @@ func bind(r *chi.Mux) {{
         assert_eq!(run("var broken ="), (1, vec![]));
         assert_eq!(run(r#"_ = http.StripPrefix("/v", r)"#), (1, vec![]));
         assert_eq!(run("_ = http.StripPrefix"), (0, vec![]));
+        assert_eq!(run("_ = r.Get"), (0, vec![]));
+        for invoke in [
+            r#"get:=r.Get; get("/view",page)"#,
+            r#"var get = (*chi.Mux).Get; get(r,"/view",page)"#,
+            r#"var get func(string,http.HandlerFunc); get=r.Get; get("/view",page)"#,
+            r#"type Local = http.ServeMux; m:=http.NewServeMux(); f:=(*Local).HandleFunc; f(m,"/view",page)"#,
+            r#"f:=http.HandleFunc; f("/view",page)"#,
+        ] {
+            assert_eq!(run(invoke), positive, "{invoke}");
+        }
         let interface = r#"type Routes interface {
         Get(string, http.HandlerFunc)
         Store([len("key")]byte)
@@ -8423,6 +8732,306 @@ func blockShadows() {
 "#,
         );
         assert_eq!(ids, vec!["external:route:/outer-ok"]);
+    }
+
+    fn check_served(case: &str, src: String, path: Option<&str>) {
+        let (reg, rows) = resolve_source(src);
+        assert!(reg.failures.is_empty(), "{case}");
+        let actual: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.to_id.as_str(),
+                    r.from_id.as_str(),
+                    r.warning_codes.is_empty(),
+                )
+            })
+            .collect();
+        let expected: Vec<_> = path.into_iter().map(|id| (id, "sym:page", true)).collect();
+        assert_eq!(actual, expected, "{case}");
+    }
+
+    #[test]
+    fn method_arguments_reach_only_the_written_holder() {
+        let template = r#"package site
+import "net/http"
+type Desk struct { M *http.ServeMux }
+func page(http.ResponseWriter, *http.Request) {}
+func private(http.ResponseWriter, *http.Request) {}
+func (d RECEIVER) set(_ int, keep, next *http.ServeMux) { d.M = next }
+func assign(d *Desk, r *http.ServeMux) { (*Desk).set(d, 1, nil, r) }
+func register(unknown func() *http.ServeMux) {
+    public, hidden := http.NewServeMux(), http.NewServeMux()
+    a, b := Desk{public}, Desk{public}
+    INVOKE
+    b.M.HandleFunc("/index", page)
+    a.M.HandleFunc("/secret", private)
+    http.ListenAndServe(":80", public)
+    http.ListenAndServe(":81", http.StripPrefix("/account", hidden))
+}
+"#;
+        for (case, receiver, invoke) in [
+            ("explicit", "*Desk", "(*Desk).set(&a, 1, public, hidden)"),
+            (
+                "saved",
+                "*Desk",
+                "p:=&a; set:=p.set; p=&b; set(1, public, hidden)",
+            ),
+            (
+                "expression",
+                "*Desk",
+                "set:=(*Desk).set; write:=set; write(&a, 1, public, hidden)",
+            ),
+            (
+                "separate callers",
+                "*Desk",
+                "assign(&a, hidden); assign(&b, public)",
+            ),
+            ("copy", "*Desk", "a = b; p:=&a; p.set(1, public, hidden)"),
+            (
+                "value receiver",
+                "Desk",
+                "a.M=hidden; b.set(1, public, hidden)",
+            ),
+            ("nil", "*Desk", "a.set(1, public, nil)"),
+            ("unknown", "*Desk", "a.set(1, public, unknown())"),
+        ] {
+            let src = template
+                .replace("RECEIVER", receiver)
+                .replace("INVOKE", invoke);
+            check_served(case, src, Some("external:route:/index"));
+        }
+    }
+
+    #[test]
+    fn stripping_reads_the_same_argument_through_saved_methods() {
+        let template = r#"package site
+import "net/http"
+type Desk struct{}
+func page(http.ResponseWriter, *http.Request) {}
+func private(http.ResponseWriter, *http.Request) {}
+func (*Desk) wrap(_ bool, keep, cut http.Handler) http.Handler {
+    strip := http.StripPrefix
+    return strip("/admin", cut)
+}
+func attach(a,b http.Handler) { INVOKE }
+func register() {
+    public, hidden := http.NewServeMux(), http.NewServeMux()
+    public.HandleFunc("/index",page)
+    hidden.HandleFunc("/secret",private)
+    attach(public,hidden)
+    http.ListenAndServe(":80",public)
+}
+"#;
+        for invoke in [
+            "(*Desk).wrap(&Desk{}, true, a, b)",
+            "d:=&Desk{}; d.wrap(true, a, b)",
+            "f:=(*Desk).wrap; apply:=f; apply(&Desk{}, true, a, b)",
+            "d:=&Desk{}; f:=d.wrap; f(true, a, b)",
+            "type Ref = *Desk; Ref.wrap(&Desk{}, true, a, b)",
+            "Desk:=&Desk{}; (*Desk).wrap(true, a, b)",
+        ] {
+            check_served(
+                invoke,
+                template.replace("INVOKE", invoke),
+                Some("external:route:/index"),
+            );
+        }
+    }
+
+    #[test]
+    fn calls_through_uncertain_function_variables_hide_their_arguments() {
+        let template = r#"package site
+import "net/http"
+type Desk struct{}
+func page(http.ResponseWriter, *http.Request) {}
+func (*Desk) install(m *http.ServeMux) { m.HandleFunc("/index", page) }
+var install = (*Desk).install
+func register(cond bool) {
+    m, hidden := http.NewServeMux(), http.NewServeMux()
+    d := &Desk{}
+    ignore := func(*http.ServeMux){}
+    INVOKE
+    http.ListenAndServe(":80", m)
+    http.ListenAndServe(":81", http.StripPrefix("/account", hidden))
+}
+"#;
+        for (invoke, served) in [
+            ("install(d,m); _=ignore", true),
+            (
+                "f:=d.install; saved:=f; f=ignore; saved(m); f(hidden)",
+                true,
+            ),
+            ("f:=d.install; if cond { f=ignore }; f(hidden)", false),
+            (
+                "f:=d.install; change:=func(){f=ignore}; change(); f(hidden)",
+                false,
+            ),
+            ("f:=ignore; cb:=func(){f(hidden)};f=d.install;cb()", false),
+            (
+                "var empty *http.ServeMux; install(d,empty); _=ignore",
+                false,
+            ),
+        ] {
+            check_served(
+                invoke,
+                template.replace("INVOKE", invoke),
+                served.then_some("external:route:/index"),
+            );
+        }
+    }
+
+    #[test]
+    fn saved_router_methods_keep_their_prefix_and_middleware() {
+        for select in [
+            "m.Group(\"/team\")",
+            "(*gin.Engine).Group(m,\"/team\")",
+            "group:=m.Group; group(\"/team\")",
+            "group:=(*gin.Engine).Group; group(m,\"/team\")",
+        ] {
+            let src = r#"package site
+import "github.com/gin-gonic/gin"
+func page(*gin.Context){}
+func bind() {
+    m:=gin.New()
+    SELECT.GET("/index",page)
+    m.Run(":80")
+}
+"#
+            .replace("SELECT", select);
+            check_served(select, src, Some("external:route:/team/index"));
+        }
+        for select in [
+            "m.With(MW)",
+            "(*chi.Mux).With(m, MW)",
+            "with:=m.With; with(MW)",
+            "with:=(*chi.Mux).With; with(m, MW)",
+            "use:=(*chi.Mux).Use; use(m, MW); m",
+        ] {
+            let template = r#"package site
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+func page(http.ResponseWriter,*http.Request){}
+func strip(h http.Handler) http.Handler {return http.StripPrefix("/team",h)}
+func same(h http.Handler) http.Handler {return h}
+func bind() {
+    m:=chi.NewRouter()
+    SELECT.Get("/index",page)
+    http.ListenAndServe(":80",m)
+}
+"#
+            .replace("SELECT", select);
+            check_served(
+                select,
+                template.replace("MW", "same"),
+                Some("external:route:/index"),
+            );
+            check_served(select, template.replace("MW", "strip"), None);
+        }
+    }
+
+    #[test]
+    fn calls_bind_router_parameters_after_the_receiver() {
+        let template = r#"package site
+import "net/http"
+
+type Desk struct{}
+type Office = Desk
+func page(http.ResponseWriter, *http.Request) {}
+func private(http.ResponseWriter, *http.Request) {}
+func RECEIVER mount(_ int, open, hidden, replaced, other *http.ServeMux, _ bool) {
+    open.HandleFunc("/index", page)
+    hidden.HandleFunc("/admin", private)
+    replaced.HandleFunc("/replaced", private)
+    other.HandleFunc("/other", private)
+}
+func register(unknown func() *http.ServeMux) {
+    public := http.NewServeMux()
+    alias := public
+    internal := http.NewServeMux()
+    edited := http.NewServeMux()
+    INVOKE
+    http.ListenAndServe(":8080", public)
+    http.ListenAndServe(":8081", http.StripPrefix("/team", internal))
+    func() { edited = http.NewServeMux() }()
+}
+"#;
+        for (case, receiver, invoke) in [
+            ("free", "", "mount(ARGS)"),
+            ("free_alias", "", "f := mount; copy := (f); copy(ARGS)"),
+            ("bound", "(*Desk)", "d:= &Desk{}; d.mount(ARGS)"),
+            ("bound_alias", "(*Desk)", "d:= &Desk{}; f := (d.mount); copy := f; (copy)(ARGS)"),
+            ("value", "(Desk)", "Desk.mount(Desk{},ARGS)"),
+            ("pointer", "(*Desk)", "(*Desk).mount(&Desk{},ARGS)"),
+            ("pointer_to_value", "(Desk)", "((*Desk).mount)(&Desk{},ARGS)"),
+            ("value_alias", "(Desk)", "f := (Desk.mount); f(Desk{},ARGS)"),
+            ("pointer_alias", "(*Desk)", "f := ((*Desk).mount); copy := (f); copy(&Desk{},ARGS)"),
+            ("comment", "(*Desk)", "(( * /* role */ (Desk)).mount)(&Desk{},ARGS)"),
+            ("shadow", "(*Desk)", "Desk := &Desk{}; (*Desk).mount(ARGS)"),
+            ("type_alias", "(*Desk)", "(*Office).mount(&Office{},ARGS)"),
+            ("local_alias","(*Desk)", "type Local = Desk; (*Local).mount(&Local{},ARGS)"),
+            ("local_pointer","(*Desk)", "type Local = *Desk; Local.mount(&Desk{},ARGS)"),
+            ("receiver_alias", "(*Desk)", "d:=&Desk{}; v:=d; v.mount(ARGS)"),
+            ("paren_bound", "(*Desk)", "d:=&Desk{}; ((d).mount)(ARGS)"),
+            ("receiver_name", "(d *Desk)", "(((*Desk)).mount)(&Desk{},ARGS)"),
+            ("alias_assignment", "(*Desk)", "var f func(int,*http.ServeMux,*http.ServeMux,*http.ServeMux,*http.ServeMux,bool); d:=&Desk{}; f=d.mount; f(ARGS)"),
+        ] {
+            let source = template
+                .replace("RECEIVER", receiver)
+                .replace("INVOKE", invoke)
+                .replace("ARGS", "1, alias, internal, edited, unknown(), true");
+            check_served(case, source, Some("external:route:/index"));
+        }
+    }
+
+    #[test]
+    fn method_expressions_forward_arguments_only_for_type_receivers() {
+        let src = r#"package catalog
+import "net/http"
+type Listings[T any] struct { Preview *http.ServeMux }
+type Members struct{}
+func page(http.ResponseWriter, *http.Request) {}
+func (s *Listings[T]) wire(label string, m *http.ServeMux) {
+    m.HandleFunc("/catalog", page)
+    s.Preview.HandleFunc("/preview", page)
+}
+func (*Members) wire(label string, m *http.ServeMux) {
+    m.HandleFunc("/account", page)
+}
+func register(s *Listings[int]) {
+    mux := http.NewServeMux()
+    ((*Listings[int]).wire)(s, "open", mux)
+    http.ListenAndServe(":8080", mux)
+    http.ListenAndServe(":8081", s.Preview)
+
+    hidden := http.NewServeMux()
+    Listings := &Members{}
+    (*Listings).wire("admin", hidden)
+    http.ListenAndServe(":8082", http.StripPrefix("/auth", hidden))
+}
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut routes: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.to_id.as_str(),
+                    r.from_id.as_str(),
+                    r.warning_codes.is_empty(),
+                )
+            })
+            .collect();
+        routes.sort_unstable();
+        assert_eq!(
+            routes,
+            [
+                ("external:route:/catalog", "sym:page", true),
+                ("external:route:/preview", "sym:page", true),
+            ]
+        );
     }
 
     #[test]

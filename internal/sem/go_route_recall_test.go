@@ -287,16 +287,18 @@ func runGoRouteSnapshotCases(t *testing.T, cases []goRouteAccuracyCase, stubs ma
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			checkGoRouteEngines(t, tc.name, tc.want, func() []string {
+			checkGoRouteEngines(t, tc.name, tc.want, func(t *testing.T) []string {
 				return goRouteSnapshotDetailSet(t, tc.content, stubs[tc.name])
 			})
 		})
 	}
 }
 
-func checkGoRouteEngines(t *testing.T, name string, want []string, snapshot func() []string) {
+// Keep the two assertions independently selectable. The rollback check also
+// needs the Rust result for the comparison when it runs on its own.
+func checkGoRouteEngines(t *testing.T, name string, want []string, snapshot func(*testing.T) []string) {
 	t.Helper()
-	check := func(engine string, got, expected []string) {
+	check := func(t *testing.T, engine string, got, expected []string) {
 		t.Helper()
 		sorted := append([]string(nil), expected...)
 		sort.Strings(sorted)
@@ -305,18 +307,22 @@ func checkGoRouteEngines(t *testing.T, name string, want []string, snapshot func
 		}
 	}
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
-	got := snapshot()
-	check("rust", got, want)
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-	goGot := snapshot()
-	if goWant, ok := goRouteGoEngineWant[name]; ok {
-		check("go", goGot, goWant)
-	}
-	_, differs := goRouteEngineDifferences[name]
-	_, lost := goRouteKnownRecallLosses[name]
-	if same := strings.Join(goGot, "\n") == strings.Join(got, "\n"); same == (differs || lost) {
-		t.Errorf("engine parity (intended difference: %v):\n  rust %q\n  go   %q", differs || lost, got, goGot)
-	}
+	got := snapshot(t)
+	t.Run("rust", func(t *testing.T) {
+		check(t, "rust", got, want)
+	})
+	t.Run("go", func(t *testing.T) {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+		goGot := snapshot(t)
+		if goWant, ok := goRouteGoEngineWant[name]; ok {
+			check(t, "go", goGot, goWant)
+		}
+		_, differs := goRouteEngineDifferences[name]
+		_, lost := goRouteKnownRecallLosses[name]
+		if same := strings.Join(goGot, "\n") == strings.Join(got, "\n"); same == (differs || lost) {
+			t.Errorf("engine parity (intended difference: %v):\n  rust %q\n  go   %q", differs || lost, got, goGot)
+		}
+	})
 }
 
 var goRouteRecallUnplacedCases = []goRouteAccuracyCase{
@@ -4917,7 +4923,7 @@ func checkGoRouteOwners(t *testing.T, name, source, peer string, want []string) 
 	if peer != "" {
 		writeFile(t, repo, "catalog.go", peer)
 	}
-	checkGoRouteEngines(t, name, want, func() []string {
+	checkGoRouteEngines(t, name, want, func(t *testing.T) []string {
 		return goRouteSnapshotSet(t, repo, true)
 	})
 }
@@ -5036,6 +5042,42 @@ func install(conf *Rules, a, b, c, d *chi.Mux) {
 		content: source,
 		want:    []string{"/health -> ready [unplaced]"},
 	}}, nil)
+}
+
+// Adjacent mux arguments distinguish a receiver offset from a missing handler.
+func TestGoRouteMethodArguments(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	const source = `package pages
+import "net/http"
+func page(http.ResponseWriter, *http.Request) {}
+
+type Endpoints struct{}
+
+func (*Endpoints) mount(version int, open, inner *http.ServeMux, audit bool) {
+	open.HandleFunc("/info", page)
+	inner.HandleFunc("/settings", page)
+}
+
+func register() {
+	open := http.NewServeMux()
+	private := http.NewServeMux()
+	%s
+	http.ListenAndServe(":8090", open)
+	http.ListenAndServe(":8091", http.StripPrefix("/admin", private))
+}
+`
+	for _, tc := range []struct{ name, call string }{
+		{"pointer method expression with adjacent mux arguments", "(*Endpoints).mount(&Endpoints{}, 2, open, private, true)"},
+		{"stored method expression", "f := (*Endpoints).mount; f(&Endpoints{}, 2, open, private, true)"},
+		{"bound method value", "f := (&Endpoints{}).mount; f(2, open, private, true)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := goRouteSnapshotDetailSet(t, fmt.Sprintf(source, tc.call), "")
+			if len(got) != 1 || got[0] != "/info -> page" {
+				t.Fatalf("got %q, want only /info -> page on the served mux", got)
+			}
+		})
+	}
 }
 
 // Keep the call-only files isolated. A second call must not be needed to
@@ -5476,7 +5518,7 @@ app.get("/wrapped", h);
 app.get("/newfound", h);
 app.get("/onlyjs", h);
 `)
-	routes := func() []string {
+	routes := func(t *testing.T) []string {
 		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "main-metadata")
 		if err != nil {
 			t.Fatal(err)
@@ -5495,9 +5537,10 @@ app.get("/onlyjs", h);
 		sort.Strings(out)
 		return out
 	}
-	got := routes()
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	got := routes(t)
 	// A warm run (caches written by the first) gives the same routes.
-	if warm := routes(); strings.Join(warm, "\n") != strings.Join(got, "\n") {
+	if warm := routes(t); strings.Join(warm, "\n") != strings.Join(got, "\n") {
 		t.Fatalf("warm run differs:\n  cold %q\n  warm %q", got, warm)
 	}
 	// The non-Go output is the same on both engines.
@@ -5510,25 +5553,29 @@ app.get("/onlyjs", h);
 		}
 		return out
 	}
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-	if goJS := jsOnly(routes()); strings.Join(goJS, "\n") != strings.Join(jsOnly(got), "\n") {
-		t.Fatalf("non-Go routes differ between engines:\n  rust %q\n  go   %q", jsOnly(got), goJS)
-	}
-	// The values main gives for these files.
-	want := []string{
-		"go /field 0.86 exact []",
-		"go /newfound 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
-		"go /remote 0.86 exact []",
-		"go /returned 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
-		"go /unplaced 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
-		"go /wrapped 0.86 exact []",
-		"js /newfound 0.82 exact []",
-		"js /onlyjs 0.82 exact []",
-		"js /suppressed 0.82 exact []",
-		"js /unplaced 0.82 exact []",
-		"js /wrapped 0.82 exact []",
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("routes:\n  got  %q\n  want %q", got, want)
-	}
+	t.Run("go", func(t *testing.T) {
+		t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+		if goJS := jsOnly(routes(t)); strings.Join(goJS, "\n") != strings.Join(jsOnly(got), "\n") {
+			t.Fatalf("non-Go routes differ between engines:\n  rust %q\n  go   %q", jsOnly(got), goJS)
+		}
+	})
+	t.Run("rust", func(t *testing.T) {
+		// The values main gives for these files.
+		want := []string{
+			"go /field 0.86 exact []",
+			"go /newfound 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
+			"go /remote 0.86 exact []",
+			"go /returned 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
+			"go /unplaced 0.66 pattern [ROUTE_PREFIX_UNRESOLVED]",
+			"go /wrapped 0.86 exact []",
+			"js /newfound 0.82 exact []",
+			"js /onlyjs 0.82 exact []",
+			"js /suppressed 0.82 exact []",
+			"js /unplaced 0.82 exact []",
+			"js /wrapped 0.82 exact []",
+		}
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("routes:\n  got  %q\n  want %q", got, want)
+		}
+	})
 }

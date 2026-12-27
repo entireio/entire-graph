@@ -60,13 +60,15 @@ through a router type declared in another file, a dereferenced function
 pointer, or a handler received from a channel. An ambiguous method name
 does not give a link to an unrelated handler.
 
-Go identity revision rises from 4 to 13, so cached Go graphs are rebuilt once
+Go identity revision rises from 4 to 14, so cached Go graphs are rebuilt once
 with the corrected routes.
 
-A variable copied from a constant (`p := initial`) is not followed as a
-route path, as in the Go fallback: such a route is no longer emitted. A
-function or method with a router parameter that is used as a value (aliased,
-passed or stored) leaves its parameter routes out.
+A variable copied from a constant (`p := initial`) no longer supplies a
+route path. Calls through a known function or method value keep the router
+in its declared parameter slot. Both `S.reg(S{}, mux)` and
+`(*S).reg(&S{}, mux)` pass `mux` to the same slot as a bound method call.
+A saved method keeps its receiver. If a callback escapes or a rewrite
+makes the caller uncertain, the affected parameter routes are omitted.
 
 A route registered in a closure is lost when its middleware variable is later
 assigned a stripping helper, even if the closure runs only before that
@@ -84,6 +86,4 @@ A package-level middleware variable is classified like a field, from its
 initializer and every write to it in the file. One ever assigned a stripping
 helper gives no route, even where it is used before that assignment, and one
 written from a same-file call result in a file that contains stripping code
-gives no route. A method
-expression call (`S.reg(S{}, mux)`) forwards its router to that method; the
-route is placed, where it was unplaced before.
+gives no route.
