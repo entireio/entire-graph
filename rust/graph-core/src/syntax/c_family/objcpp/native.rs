@@ -10,6 +10,8 @@ enum BindingScope {
     // A conflicting block import still hides earlier imports of the name.
     Import(Option<String>),
     Qualifier(String),
+    // The declaring block, shared by its types but private to this scope.
+    BlockType(String),
 }
 
 struct Binding {
@@ -134,11 +136,22 @@ impl Names {
                 && v.visible.contains(&at)
                 && matches!(
                     v.scope,
-                    BindingScope::Qualifier(_) | BindingScope::Import(_)
+                    BindingScope::Qualifier(_)
+                        | BindingScope::BlockType(_)
+                        | BindingScope::Import(_)
                 )
         }) {
             match &local.scope {
                 BindingScope::Qualifier(target) => target.clone(),
+                // Inside a local class, search its members and bases before
+                // the block that introduced the type.
+                BindingScope::BlockType(block) => {
+                    if enclosing_scopes(scope).any(|s| s == block) {
+                        component(scope, first, at, false)?
+                    } else {
+                        qualified(block, first)
+                    }
+                }
                 BindingScope::Import(Some(owner)) => {
                     component(owner, first, local.visible.start.checked_sub(1)?, true)?
                 }
@@ -291,23 +304,29 @@ impl Names {
         }
     }
 
-    fn declare_type(&mut self, n: Node, src: &[u8], scope: &str, global: bool, facts: &mut Facts) {
-        let Some(parent) = n.parent() else { return };
+    // Return the private owner, if any, for walking the type's body.
+    fn declare_type(
+        &mut self,
+        n: Node,
+        src: &[u8],
+        scope: &str,
+        global: bool,
+        facts: &mut Facts,
+    ) -> Option<String> {
+        let parent = n.parent()?;
         let alias = matches!(n.ty(), b"alias_declaration" | b"type_definition");
         // An elaborated type in e.g. 'struct Item *p' can refer to an
         // existing tag. Only a definition or standalone declaration
         // establishes a new tag here.
         if !alias && n.field(b"body").is_none() && parent.field(b"declarator").is_some() {
-            return;
+            return None;
         }
         let id = if n.ty() == b"type_definition" {
             n.field(b"declarator")
         } else {
             n.field(b"name")
         };
-        let Some(id) = id.filter(|id| matches!(id.ty(), b"type_identifier" | b"identifier")) else {
-            return;
-        };
+        let id = id.filter(|id| matches!(id.ty(), b"type_identifier" | b"identifier"))?;
         let name = text(id, src);
         if global && n.ty() == b"alias_declaration" && !n.has_error() {
             let base = n
@@ -326,28 +345,38 @@ impl Names {
             b"declaration" | b"field_declaration" | b"type_definition" => parent.parent(),
             _ => Some(parent),
         };
-        if let Some(block) = container.filter(|b| !global && b.ty() != b"field_declaration_list") {
-            // A block type hides an outer namespace alias. A type alias
-            // alone does not identify the class that owns its methods.
-            let owner = if alias {
-                format!("<type@{}>", id.start())
-            } else {
-                qualified(scope, name)
-            };
+        let block = container.filter(|b| !global && b.ty() != b"field_declaration_list");
+        let private = block.map(|block| {
+            // Carry enclosing block types into local classes, including
+            // their fields. The class scope already includes its own parents.
+            let outer = self
+                .values
+                .iter()
+                .rev()
+                .find_map(|v| match &v.scope {
+                    BindingScope::BlockType(path) if v.visible.contains(&block.start()) => {
+                        Some(path.as_str())
+                    }
+                    _ => None,
+                })
+                .filter(|path| enclosing_scopes(path).any(|s| s == scope))
+                .unwrap_or(scope);
+            let path = qualified(outer, &format!("<block@{}>", block.start()));
             self.values.push(Binding {
                 name: name.into(),
                 ty: None,
                 visible: id.end()..block.end(),
-                scope: BindingScope::Qualifier(owner),
+                scope: BindingScope::BlockType(path.clone()),
             });
-        } else {
-            facts
-                .types
-                .entry(scope.into())
-                .or_default()
-                .entry(name.into())
-                .or_insert(id.end());
-        }
+            path
+        });
+        facts
+            .types
+            .entry(private.as_deref().unwrap_or(scope).into())
+            .or_default()
+            .entry(name.into())
+            .or_insert(id.end());
+        private.map(|path| qualified(&path, name))
     }
 
     // An out-of-line definition can be the only evidence of a header
@@ -1260,13 +1289,14 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 }
             }
             b"class_specifier" | b"struct_specifier" | b"union_specifier" => {
-                names.declare_type(n, src, &scope, global, facts);
+                let child = names
+                    .declare_type(n, src, &scope, global, facts)
+                    .unwrap_or_else(|| match n.field(b"name") {
+                        Some(id) => qualified(&scope, text(id, src)),
+                        None => qualified(&scope, &format!("<unnamed@{}>", n.start())),
+                    });
                 end = n.end();
                 global = false;
-                let child = match n.field(b"name") {
-                    Some(id) => qualified(&scope, text(id, src)),
-                    None => qualified(&scope, &format!("<unnamed@{}>", n.start())),
-                };
                 scope = child.into();
                 names.enter(&scope, n, src, facts);
             }

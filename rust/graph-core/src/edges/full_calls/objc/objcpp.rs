@@ -12,6 +12,12 @@ impl Calls<'_> {
         full: Option<&'a Index<'_>>,
     ) -> Option<&'a Symbol> {
         let name = site.name.as_str();
+        let scope = |s: &Symbol| {
+            facts
+                .scopes
+                .get(&s.source_start_byte)
+                .map_or("", String::as_str)
+        };
         let native = self
             .file
             .get(name)
@@ -19,16 +25,12 @@ impl Calls<'_> {
             .flatten()
             .copied()
             .filter(|s| {
-                !s.local
-                    && matches!(s.kind.as_str(), "function" | "method")
+                // Local methods are candidates only under the parsed class
+                // owner. The lookup below must still select that exact scope.
+                matches!(s.kind.as_str(), "function" | "method")
+                    && (!s.local || (s.kind == "method" && facts.fields.contains_key(scope(s))))
                     && !facts.objc_starts.contains(&s.source_start_byte)
             });
-        let scope = |s: &Symbol| {
-            facts
-                .scopes
-                .get(&s.source_start_byte)
-                .map_or("", String::as_str)
-        };
         let prototype = |owner: &str| facts.prototypes.get(owner)?.get(name);
         // Namespace initializers have no caller to supply a lexical scope.
         let start = site

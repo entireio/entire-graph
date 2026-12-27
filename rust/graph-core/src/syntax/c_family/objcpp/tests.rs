@@ -2954,6 +2954,94 @@ fn namespace_initializers_search_outwards_and_honor_explicit_global_scope() {
 }
 
 #[test]
+fn local_classes_keep_their_declaring_block_and_do_not_capture_outer_receivers() {
+    let src = r#"struct T { int get() { return 1; } };
+int run() {
+    T before;
+    struct T { int get() { return 2; } };
+    T x;
+    return before.get() + x.get();
+}
+int nested() {
+    struct T { int get() { return 3; } };
+    int n;
+    {
+        struct T { static int get() { return 4; } };
+        ::T global;
+        n = T::get() + global.get();
+    }
+    T x;
+    return n + x.get();
+}
+int indirect(int (*callback)()) {
+    struct T { int (*get)(); };
+    T x{callback};
+    return x.get();
+}
+int outside() { T x; return x.get(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "nested -> T.get:1",
+            "nested -> T.get:12",
+            "nested -> T.get:9",
+            "outside -> T.get:1",
+            "run -> T.get:1",
+            "run -> T.get:4",
+        ]
+    );
+}
+
+#[test]
+fn local_class_members_resolve_types_from_their_lexical_owner() {
+    let src = r#"struct T { int get() { return 1; } };
+int run() {
+    struct T { int get() { return 2; } };
+    struct Holder {
+        T field;
+        int read() { return field.get(); }
+        int call() { return read(); }
+    };
+    struct Inner {
+        int use() { T x; return x.get(); }
+        struct T { int get() { return 3; } };
+    };
+    Holder h;
+    Inner inner;
+    return h.call() + inner.use();
+}
+int deeper() {
+    struct T { int get() { return 4; } };
+    {
+        struct Reader { T x; int read() { return x.get(); } };
+        struct Wrapper {
+            struct T { int get() { return 5; } };
+            int read() { T x; return x.get(); }
+        };
+        Reader a;
+        Wrapper b;
+        return a.read() + b.read();
+    }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "Holder.call -> Holder.read:6",
+            "Holder.read -> T.get:3",
+            "Inner.use -> T.get:11",
+            "Reader.read -> T.get:18",
+            "Wrapper.read -> T.get:22",
+            "deeper -> Reader.read:20",
+            "deeper -> Wrapper.read:23",
+            "run -> Holder.call:7",
+            "run -> Inner.use:10",
+        ]
+    );
+}
+
+#[test]
 fn local_class_messages_belong_only_to_the_innermost_callable() {
     let inv = inventory(
         r#"@implementation Light
