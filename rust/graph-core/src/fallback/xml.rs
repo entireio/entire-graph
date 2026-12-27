@@ -1,5 +1,6 @@
 //! A mapper declares statements by id. Keep the generic XML element inventory
 //! alongside them, including the original per-tag configuration records.
+use super::{LazyLock, Regex};
 use crate::model::{hash, normalize, Entity};
 use quick_xml::{
     events::{BytesStart, Event},
@@ -10,20 +11,23 @@ use quick_xml::{
 const INVALID: &str = "invalid mapper XML; statement bindings omitted";
 
 fn identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '$'))
-        && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+    // Compare the decoded spelling exactly. Combining marks can continue
+    // a Java identifier, but cannot start one.
+    re!(r"\A[\p{L}\p{Nl}\p{Sc}\p{Pc}][\p{L}\p{Nl}\p{Sc}\p{Pc}\p{Nd}\p{Mn}\p{Mc}]*\z").is_match(name)
 }
 
 // Check all the attributes, but decode only the one that supplies a name.
 // No document-defined entity is expanded and no DTD is loaded.
-fn attribute(tag: &BytesStart<'_>, key: &str) -> Result<Option<String>, &'static str> {
+fn attribute(tag: &BytesStart<'_>, key: Option<&str>) -> Result<Option<String>, &'static str> {
     let mut value = None;
     for attr in tag.attributes() {
         let attr = attr.map_err(|_| INVALID)?;
-        if attr.key.as_ref() == key {
+        // The reader accepts '<' between quotes. Only its escaped form is
+        // valid XML, even on tags that do not declare a statement.
+        if attr.value.contains('<') {
+            return Err(INVALID);
+        }
+        if Some(attr.key.as_ref()) == key {
             value = Some(
                 attr.normalized_value_with(
                     XmlVersion::Implicit1_0,
@@ -44,6 +48,9 @@ pub(super) fn statements(text: &str) -> Result<Vec<Entity>, &'static str> {
     // A single large attribute can be repeated in every qualified name.
     // Keep the total copied namespace bytes linear in the input size.
     let mut budget = text.len().saturating_mul(16);
+    // Reader positions exclude a leading UTF-8 BOM. Entity ranges and
+    // source slices both use byte offsets in the original file.
+    let offset = if text.starts_with('\u{feff}') { 3 } else { 0 };
     let mut xml = NsReader::from_str(text);
     xml.config_mut().check_comments = true;
     let mut namespace = None;
@@ -52,14 +59,14 @@ pub(super) fn statements(text: &str) -> Result<Vec<Entity>, &'static str> {
     let mut pending: Option<Entity> = None;
     let mut out = Vec::new();
     loop {
-        let start = xml.buffer_position() as usize;
+        let start = offset + xml.buffer_position() as usize;
         let event = match xml.read_event() {
             Ok(event) => event,
             // No evidence that an unrelated XML document is a mapper.
             Err(_) if namespace.is_none() => return Ok(Vec::new()),
             Err(_) => return Err(INVALID),
         };
-        let end = xml.buffer_position() as usize;
+        let end = offset + xml.buffer_position() as usize;
         let start_line = line;
         line += text.as_bytes()[start..end]
             .iter()
@@ -81,8 +88,8 @@ pub(super) fn statements(text: &str) -> Result<Vec<Entity>, &'static str> {
                     if !plain || tag_name.as_ref() != "mapper" {
                         return Ok(out);
                     }
-                    let Some(name) =
-                        attribute(&tag, "namespace")?.filter(|n| n.split('.').all(identifier))
+                    let Some(name) = attribute(&tag, Some("namespace"))?
+                        .filter(|n| n.split('.').all(identifier))
                     else {
                         return Ok(out);
                     };
@@ -94,7 +101,7 @@ pub(super) fn statements(text: &str) -> Result<Vec<Entity>, &'static str> {
                     Some(owner),
                 ) = (depth, plain, tag_name.as_ref(), namespace.as_deref())
                 {
-                    if let Some(id) = attribute(&tag, "id")?.filter(|id| identifier(id)) {
+                    if let Some(id) = attribute(&tag, Some("id"))?.filter(|id| identifier(id)) {
                         budget = budget.checked_sub(owner.len()).ok_or(
                             "mapper namespace expansion exceeds the file budget; statement bindings omitted"
                         )?;
@@ -110,9 +117,7 @@ pub(super) fn statements(text: &str) -> Result<Vec<Entity>, &'static str> {
                     }
                 } else {
                     // Syntax errors in nested tags also invalidate the document.
-                    for attr in tag.attributes() {
-                        attr.map_err(|_| INVALID)?;
-                    }
+                    attribute(&tag, None)?;
                 }
                 depth += usize::from(open);
             }
@@ -132,7 +137,7 @@ pub(super) fn statements(text: &str) -> Result<Vec<Entity>, &'static str> {
             if let Some(mut statement) = pending.take() {
                 statement.end_line = line;
                 statement.source_end_byte = end;
-                let block = &text[statement.source_start_byte..end];
+                let block = text.get(statement.source_start_byte..end).ok_or(INVALID)?;
                 statement.body_hash = hash(&normalize(block));
                 statement.fingerprint = crate::syntax::fingerprint(&statement, block);
                 out.push(statement);
@@ -156,7 +161,7 @@ mod tests {
   <select id='get2'/><insert id='add'><selectKey id='key'/></insert>
   <update id="set"/><delete id="drop"/>
   <sql id="piece"><select id="nested"/></sql>
-  <select id="other.name"/><select id="${dynamic}"/><select/>
+  <select id="other.name"/><select id="${dynamic}"/><select id="by-key"/><select/>
   <select xmlns="urn:other" id="foreign"/>
 </mapper>"#;
         let symbols = statements(text).expect("valid mapper");
@@ -179,6 +184,32 @@ mod tests {
         assert!(blocks[0].ends_with("</select>"));
         assert_eq!(blocks[1], "<select id='get2'/>");
         assert_eq!(blocks[2], "<insert id='add'><selectKey id='key'/></insert>");
+    }
+
+    #[test]
+    fn mapper_bom_preserves_original_ranges_lines_and_hashes() {
+        for (owner, body) in [
+            ("p.É", "<select id='get'/>"),
+            ("p.M", "<select id='café'/>"),
+            ("p.M", "\n<select id='get'>\n value\n</select>"),
+        ] {
+            let plain = format!("<mapper namespace='{owner}'>{body}</mapper>");
+            let marked = format!("\u{feff}{plain}");
+            let expected = statements(&plain).expect("plain XML");
+            let actual = statements(&marked).expect("XML with BOM");
+            assert_eq!(actual.len(), 1);
+            let (a, b) = (&actual[0], &expected[0]);
+            assert_eq!(&marked[a.source_start_byte..a.source_end_byte], body.trim());
+            assert_eq!((a.start_line, a.end_line), (b.start_line, b.end_line));
+            assert_eq!(a.body_hash, b.body_hash);
+            assert_eq!(a.fingerprint, b.fingerprint);
+        }
+    }
+
+    #[test]
+    fn mapper_accepts_escaped_attribute_values() {
+        let text = "<mapper namespace='p.M'><select id='get' test='a &lt; b'/></mapper>";
+        assert_eq!(statements(text).expect("valid XML")[0].name, "p.M.get");
     }
 
     #[test]
@@ -220,6 +251,8 @@ mod tests {
             "</mapper>trailing",
             "<select id='a' id='b'/></mapper>",
             "<select id='&unknown;'/></mapper>",
+            "<select id='bad' test='a < b'/></mapper>",
+            "<sql id='extra'><if test='a < b'/></sql></mapper>",
         ] {
             let text = format!("<mapper namespace='a.B'><select id='get'/>{tail}");
             let parsed = crate::fallback::parse("b.xml", "XML", text.as_bytes());

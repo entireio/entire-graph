@@ -2,7 +2,7 @@
 //! A statement id supplies no parameter types, so an overload is ambiguous.
 use super::{code, receiver_tree, text, ts_tree_root_node, type_name};
 use crate::model::{Diagnostic, Evidence, File, Inventory, Relation, Symbol};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 struct Interface<'a> {
@@ -14,12 +14,48 @@ struct Interface<'a> {
 // filter for re-reading a file), then by the exact package declaration.
 type Targets<'a> = HashMap<&'a str, HashMap<&'a str, Interface<'a>>>;
 
-fn index<'a>(file: &'a File, source: &'a str, root: super::Node, targets: &mut Targets<'a>) {
-    let package = code(root)
-        .find(|n| n.ty() == b"package_declaration")
-        .and_then(|n| code(n).find(|c| matches!(c.ty(), b"identifier" | b"scoped_identifier")))
+fn package_name(root: super::Node, source: &str) -> Option<String> {
+    // A damaged header or a second package cannot establish an owner.
+    let mut nodes = code(root);
+    let first = nodes.next()?;
+    if first.ty() == b"ERROR" || nodes.any(|n| n.ty() == b"package_declaration") {
+        return None;
+    }
+    if first.ty() != b"package_declaration" {
+        return Some(String::new());
+    }
+    if first.has_error() {
+        return None;
+    }
+    code(first)
+        .find(|n| matches!(n.ty(), b"identifier" | b"scoped_identifier"))
         .map(|n| type_name(n, source))
-        .unwrap_or_default();
+        .filter(|name| !name.is_empty())
+}
+
+fn index<'a>(
+    file: &'a File,
+    source: &'a str,
+    root: super::Node,
+    package: &str,
+    targets: &mut Targets<'a>,
+) {
+    // Recovery can hide a declaration. Invalidate only its exact owner,
+    // leaving sound declarations in this file and other packages usable.
+    if root.has_error() {
+        let intact: HashSet<_> = code(root)
+            .filter(|decl| !decl.has_error())
+            .filter_map(|decl| decl.field(b"name"))
+            .map(|name| text(name, source))
+            .collect();
+        for symbol in file.symbols.iter().filter(|s| s.container_id.is_empty()) {
+            if !intact.contains(symbol.name.as_str()) {
+                if let Some(packages) = targets.get_mut(symbol.name.as_str()) {
+                    packages.remove(package);
+                }
+            }
+        }
+    }
     let methods: HashMap<_, _> = file
         .symbols
         .iter()
@@ -32,13 +68,13 @@ fn index<'a>(file: &'a File, source: &'a str, root: super::Node, targets: &mut T
         };
         let Some(owner) = targets
             .get_mut(text(name, source))
-            .and_then(|packages| packages.get_mut(package.as_str()))
+            .and_then(|packages| packages.get_mut(package))
         else {
             continue;
         };
         // A second type with the same package and name invalidates every
         // candidate, even if it declares a different method set.
-        if owner.declared || decl.ty() != b"interface_declaration" {
+        if owner.declared || decl.has_error() || decl.ty() != b"interface_declaration" {
             owner.declared = true;
             owner.methods.clear();
             continue;
@@ -101,8 +137,8 @@ pub(crate) fn resolve(
             match receiver_tree(file, source, inv.scope_timeout.as_ref()) {
                 Ok(tree) => {
                     let root = unsafe { ts_tree_root_node(tree.0) };
-                    if !root.has_error() {
-                        index(file, source, root, &mut targets);
+                    if let Some(package) = package_name(root, source) {
+                        index(file, source, root, &package, &mut targets);
                         continue;
                     }
                 }
@@ -262,6 +298,60 @@ interface Items {
     }
 
     #[test]
+    fn mapper_matches_combining_marks_without_normalizing_names() {
+        let edges = links(vec![
+            file(
+                "m.xml",
+                "<mapper namespace='cafe\u{301}.M\u{301}'><select id='cafe\u{301}'/></mapper>",
+            ),
+            file(
+                "M.java",
+                "package cafe\u{301}; interface M\u{301} { int café(); int cafe\u{301}(); }",
+            ),
+        ]);
+        assert_eq!(edges.len(), 1);
+        assert!(edges[0].to_id.ends_with(":method:M\u{301}.cafe\u{301}"));
+    }
+
+    #[test]
+    fn mapper_keeps_intact_interfaces_despite_unrelated_errors() {
+        for (other, expected) in [
+            ("package q; interface M { int other(); }", 1),
+            ("package q; interface M { int other( ; }", 1),
+            ("package p; interface M { int other(); }", 0),
+            ("package p; interface M { int other( ; }", 0),
+        ] {
+            let mut inv = Inventory {
+                files: vec![
+                    file(
+                        "m.xml",
+                        "<mapper namespace='p.M'><select id='get'/></mapper>",
+                    ),
+                    file(
+                        "M.java",
+                        "package p; interface M { int get(); } class Broken { int x = ; }",
+                    ),
+                    file(
+                        "Other.java",
+                        &format!("{other} class Unrelated {{ int x = ; }}"),
+                    ),
+                ],
+                ..Default::default()
+            };
+            crate::populate(&mut inv);
+            for _ in 0..2 {
+                let mut edges = Vec::new();
+                resolve(&inv, &mut |edge| edges.push(edge), &mut Vec::new());
+                assert_eq!(edges.len(), expected, "{other}");
+                if let Some(edge) = edges.first() {
+                    assert!(edge.to_id.ends_with(":M.java:method:M.get"));
+                }
+                inv.files.reverse();
+            }
+        }
+    }
+
+    #[test]
     fn mapper_damaged_candidate_cannot_make_another_declaration_unique() {
         let mut inv = Inventory {
             files: vec![
@@ -275,11 +365,16 @@ interface Items {
             ..Default::default()
         };
         crate::populate(&mut inv);
-        // Keep the declarations but make the scope read fail on one file.
-        inv.files[2].content = b"package p; interface M {".to_vec();
-        for _ in 0..2 {
-            resolve(&inv, &mut |_| panic!("unproven binding"), &mut Vec::new());
-            inv.files.reverse();
+        // Keep the symbols but damage either the declaration or its package.
+        for damaged in [
+            "package p; interface M {",
+            "package ; interface M { int write(); }",
+        ] {
+            inv.files[2].content = damaged.into();
+            for _ in 0..2 {
+                resolve(&inv, &mut |_| panic!("unproven binding"), &mut Vec::new());
+                inv.files.reverse();
+            }
         }
     }
 

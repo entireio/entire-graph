@@ -459,9 +459,12 @@ Relation vocabulary:
   Actions workflow jobs, Kustomize sections, common JSON/TOML/XML project
   configuration, and Make targets. Gradle build files point to
   `external:config:gradle:plugin:<id>` for applied literal plugin IDs.
-  In the Rust engine, an XML `mapper` also defines a `statement` symbol
-  for each direct `select`, `insert`, `update` or `delete` with a literal
-  `id`. Its qualified name joins the mapper's `namespace` and that id.
+  In the Rust engine, an unqualified XML `mapper` defines a `statement` symbol
+  for a direct, unqualified `select`, `insert`, `update` or `delete` child
+  when the literal `namespace` consists of one or more dot-separated Java
+  identifiers and the literal `id` is a single Java identifier. For example,
+  `byKey` qualifies and `by-key` does not. The qualified name joins the
+  namespace and id, preserving the exact spelling of combining marks.
   In fast and full profiles, `CONFIGURES` links the statement to the
   matching abstract method declared directly on a top-level Java interface.
   The namespace must match the declared package and interface exactly.
