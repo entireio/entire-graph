@@ -138,6 +138,44 @@ func TestSearchAttachedDocumentation(t *testing.T) {
 	}
 }
 
+func TestSearchRustDocumentationLiterals(t *testing.T) {
+	for _, tc := range []struct{ name, attribute string }{
+		{"unicode", `#[doc = "Use \u{03B1}"]`},
+		{"quoted bracket", `#[doc = r#"Use "]" here"#]`},
+		{"multiline", "#[doc = \"Use\nalpha\"]"},
+		{"raw multiline", "#[doc = r#\"Use\nalpha\"#]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			write(t, repo, "units.rs", "/// marigold\n/// apricot\n"+tc.attribute+
+				"\npub fn polish() -> &'static str { \"saffron\" }\n")
+			hits := queryFunctionFixture(t, repo, "marigold saffron")
+			if len(hits) != 1 || hits[0].SymbolName != "polish" || hits[0].StartLine != 1 ||
+				!containsString(hits[0].Signals, "all-query-terms") {
+				t.Fatalf("wanted one result combining docs and body, got %+v", hits)
+			}
+		})
+	}
+}
+
+func TestSearchRustAttributeDocumentAcrossStores(t *testing.T) {
+	// The apparent attribute and item terminators are text inside the raw string.
+	source := `pub fn earlier() {}
+/// marigold
+#[doc = r##"Use "]" here;
+#[inline]
+}
+"# still inside"##] #[inline] // trailing ]
+pub fn polish() -> &'static str { "saffron" }
+`
+	checkScoringModes(t, map[string]string{"units.rs": source}, "marigold saffron", func(t *testing.T, hits []SearchResult) {
+		if len(hits) != 1 || hits[0].SymbolID != "local/sample:Rust:units.rs:function:polish" ||
+			hits[0].StartLine != 2 || hits[0].SymbolStartLine != 7 || !containsString(hits[0].Signals, "all-query-terms") {
+			t.Fatalf("wanted only polish with its full documentation, got %+v", hits)
+		}
+	})
+}
+
 func TestSearchDocumentationBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		language, prefix string
@@ -146,6 +184,18 @@ func TestSearchDocumentationBoundaries(t *testing.T) {
 		{"Rust", "/// first\n#[doc = \"a ] // b\"]\n#[inline] // ]\n", 1},
 		{"Rust", "/// first\n#[inline] #[cold]\n", 1},
 		{"Rust", "/// first\n#[inline] #[cold] // both\n", 1},
+		{"Rust", "/// first\n#[doc = \"Use \\u{1F600} \\\" ] \\\"\"] // more ]\n", 1},
+		{"Rust", "/// first\n#[doc = \"Use\\\n   alpha\"]\n", 1},
+		{"Rust", "/// first\n#[doc = r\"Use /* ] */\"]\n", 1},
+		{"Rust", "/// first\n#[doc = r#\"Use\n// ]\"#]\n", 1},
+		{"Rust", "/// first\n#[doc = \"Use\n\n}\nalpha\"] /* outer /* ] */ */\n", 1},
+		{"Rust", "/// first\n#[doc = r#\"Use\"#] /* more\ntext */\n", 1},
+		{"Rust", "#[allow(dead_code)]\nimpl Kiln {\n    /// first\n    #[doc = r#\"Use \" ]\"#]\n", 3},
+		{"Rust", "#[allow(dead_code)]\nmod kiln {\n    /// first\n    #[doc = \"\\u{03B1}\"]\n", 3},
+		{"Rust", "/// detached\n#[doc = r#\"Use ]\"]\n", 3},
+		{"Rust", "/// detached\n#[doc = \"Use\nalpha]\n", 4},
+		{"Rust", "/// detached\n#[doc = r#\"]\"#]\n\n", 4},
+		{"Rust", "/// detached\n#[doc = r#\"]\"#] fn earlier() {} #[cold]\n", 3},
 		{"Rust", "/// first\n#[cfg_attr(\n    feature = \"[\", // ]\n    inline\n)] /* note */\n", 1},
 		{"Rust", "/// detached\n\n#[inline]\n", 3},
 		{"Rust", "/// detached\n#[inline]\nfn earlier() {} // ]\n", 4},

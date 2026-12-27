@@ -4204,14 +4204,13 @@ func candidatesForFile(q searchQuery, filePath, language string, lines []string,
 		document := !q.declarationLookup && symbol.ID != "" && searchEnclosableSymbolKind(symbol.Kind) && !q.namesDeclaration(&symbol)
 		searchStart := start
 		if document {
-			// A blank line separates a detached comment from the declaration.
-			// ContextLines limits displayed context, not the words we score.
-			searchStart = docs.functionStart(start)
 			// The file index orders declarations by start line. A preceding
 			// sibling may itself begin with a comment-like character.
+			first := 1
 			if i > 0 && symbols[i-1].EndLine < start {
-				searchStart = maxInt(searchStart, symbols[i-1].EndLine+1)
+				first = maxInt(first, symbols[i-1].EndLine+1)
 			}
+			searchStart = docs.functionStart(first, start)
 		} else {
 			searchStart = precedingDocumentationStart(lines, start, options.ContextLines)
 		}
@@ -4637,45 +4636,57 @@ func precedingDocumentationStart(lines []string, symbolStart, limit int) int {
 	return start
 }
 
-// Rust outer attributes may span lines or share a line. Only accept
-// complete attribute groups between the docs and parsed declaration.
-// Brackets inside strings and trailing comments do not delimit a group.
-func searchRustAttributeStart(lines []string, end int) int {
-	start := end
-	for start > 0 && !strings.HasPrefix(strings.TrimSpace(lines[start-1]), "#[") {
-		// Do not walk back through earlier items for an unrelated array.
-		line := strings.TrimSpace(lines[start-1])
-		if strings.HasSuffix(line, ";") || strings.HasSuffix(line, "}") {
-			return 0
-		}
-		start--
+// Search records locate the declaration but omit its outer attributes.
+// Ask the same Rust grammar for their spans in the preceding fragment.
+// A quoted bracket, an escaped rune or a line inside a raw string cannot
+// start or end a group of attributes.
+func searchRustAttributeStarts(lines []string, first, end int) map[int]int {
+	starts := make(map[int]int)
+	for first <= end && !strings.HasPrefix(strings.TrimSpace(lines[first-1]), "#") {
+		first++
 	}
-	if start == 0 {
-		return 0
+	if first > end {
+		return starts
 	}
-	var tokens scanner.Scanner
-	tokens.Init(strings.NewReader(strings.Join(lines[start-1:end], "\n")))
-	tokens.Mode = scanner.ScanStrings | scanner.ScanChars | scanner.ScanComments | scanner.SkipComments
-	tokens.Error = func(*scanner.Scanner, string) {} // Malformed input is a boundary.
-	for tok := tokens.Scan(); tok != scanner.EOF; tok = tokens.Scan() {
-		if tok != '#' || tokens.Scan() != '[' {
-			return 0
+	tree, _ := parseScript(context.Background(), strings.Join(lines[first-1:end], "\n"), treeSitterLanguages[".rs"].grammar)
+	if tree == nil {
+		return starts
+	}
+	defer tree.Close()
+	// The fragment may open a module or impl whose closing brace is
+	// beyond the declaration. Follow its final, unfinished list without
+	// descending into the contents of an attribute or an error node.
+	root := tree.RootNode()
+	for root.NamedChildCount() > 0 {
+		last := root.NamedChild(int(root.NamedChildCount()) - 1)
+		if !last.HasError() || last.IsError() || last.Type() == "attribute_item" {
+			break
 		}
-		for depth := 1; depth > 0; {
-			switch tokens.Scan() {
-			case scanner.EOF:
-				return 0
-			case '[':
-				depth++
-			case ']':
-				depth--
+		root = last
+	}
+	for i, count := 0, int(root.NamedChildCount()); i < count; i++ {
+		node := root.NamedChild(i)
+		point := node.StartPoint()
+		line := first + int(point.Row)
+		if node.Type() == "line_comment" {
+			continue
+		}
+		if !node.HasError() && (node.Type() == "attribute_item" || node.Type() == "block_comment") {
+			// Adjacent attributes and trailing block comments may share
+			// a line. The group must begin with a standalone attribute.
+			start := starts[line]
+			if node.Type() == "attribute_item" && strings.TrimSpace(lines[line-1][:point.Column]) == "" {
+				start = line
+			}
+			if start != 0 {
+				starts[first+int(node.EndPoint().Row)] = start
+				continue
 			}
 		}
+		// Code or a malformed item after an attribute ends its group.
+		delete(starts, line)
 	}
-	if tokens.ErrorCount != 0 {
-		return 0
-	}
-	return start
+	return starts
 }
 
 type searchFunctionDocs struct {
@@ -4747,20 +4758,24 @@ func (d *searchFunctionDocs) blockStart(end int) int {
 
 func searchFunctionStart(lines []string, start int, language string) int {
 	docs := searchFunctionDocs{lines: lines, language: language}
-	return docs.functionStart(start)
+	return docs.functionStart(1, start)
 }
 
-func (d *searchFunctionDocs) functionStart(start int) int {
+func (d *searchFunctionDocs) functionStart(first, start int) int {
 	lines, language := d.lines, d.language
-	for start > 1 {
+	var attributes map[int]int
+	for start > first {
 		line := strings.TrimSpace(lines[start-2])
-		if language == "Rust" && strings.HasPrefix(line, "//!") {
-			return start
-		}
-		if language == "Rust" && strings.Contains(line, "]") && !strings.HasPrefix(line, "//") {
-			if attr := searchRustAttributeStart(lines, start-1); attr > 0 {
+		if language == "Rust" {
+			if attributes == nil && (strings.Contains(line, "]") || strings.HasSuffix(line, "*/")) {
+				attributes = searchRustAttributeStarts(lines, first, start-1)
+			}
+			if attr := attributes[start-1]; attr > 0 {
 				start = attr
 				continue
+			}
+			if strings.HasPrefix(line, "//!") {
+				return start
 			}
 		}
 		// A private member in JS or TS is never a hash comment.
@@ -4786,7 +4801,7 @@ func (d *searchFunctionDocs) functionStart(start int) int {
 		}
 		start--
 	}
-	return start
+	return maxInt(start, first)
 }
 
 func makeSearchCandidate(q searchQuery, filePath, language string, lines []string, start, end int, symbol SymbolRecord, maxSnippetLines int) (searchCandidate, bool) {

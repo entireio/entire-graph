@@ -39,9 +39,11 @@ with nearby context. A distant repeat therefore need not enlarge the
 passage. The displayed window favors distinct query words close together.
 Its size does not change the document's term counts or length.
 
-Search follows Rust documentation across multiline attributes and
-attributes with trailing comments. It excludes Rust module documentation
-and treats a blank line before the declaration as a break.
+Search follows Rust function documentation across outer attributes and
+their trailing comments. Unicode escapes, quotes, closing brackets and
+blank lines inside ordinary or raw strings leave the attribute intact.
+A blank line before the declaration breaks the connection. Search
+excludes module documentation from the function.
 
 A match in a name earns the same credit as a match in the signature,
 plus a bonus proportional to the share of distinct query words the name
