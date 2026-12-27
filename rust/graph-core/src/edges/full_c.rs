@@ -36,6 +36,8 @@ pub(crate) struct Index<'a> {
     file_types: HashMap<&'a str, Vec<&'a Symbol>>,
     // `Inventory::unjudged_bare_calls`.
     unjudged: bool,
+    // Each file's source, for the bases a class declares.
+    contents: HashMap<&'a str, &'a [u8]>,
 }
 
 // Borrow the resolved bases for this file only. The call index can
@@ -130,10 +132,12 @@ impl<'a> Index<'a> {
         let mut classes = HashMap::new();
         let mut namespaces = HashSet::new();
         let mut file_types = HashMap::new();
+        let mut contents = HashMap::new();
         for f in &inv.files {
             if !matches!(f.language.as_str(), "C" | "C++" | "Objective-C") {
                 continue;
             }
+            contents.insert(f.path.as_str(), &f.content[..]);
             for s in &f.symbols {
                 // One borrowed slice per aggregate avoids a second global
                 // index of every Linux field. Only a typed access looks up
@@ -168,6 +172,7 @@ impl<'a> Index<'a> {
             namespaces,
             file_types,
             unjudged: inv.unjudged_bare_calls,
+            contents,
         }
     }
 
@@ -510,9 +515,23 @@ impl<'a> Resolver<'a> {
                     Some(self.supers),
                     &Lookup {
                         find: &|id| self.index.class(id),
-                        file_types: self.types,
+                        enclosing: &self
+                            .types
+                            .iter()
+                            .copied()
+                            .filter(|t| {
+                                t.source_start_byte < t.source_end_byte
+                                    && t.source_start_byte <= from.source_start_byte
+                                    && from.source_end_byte <= t.source_end_byte
+                            })
+                            .collect::<Vec<_>>(),
+                        children: &|_| vec![],
                         types: &|_| vec![],
                         path: &|_| None,
+                        declared: &|s| {
+                            let content = self.index.contents.get(s.file_path.as_str())?;
+                            Some(super::full_calls::declared_bases(s, content))
+                        },
                     },
                 )
             });

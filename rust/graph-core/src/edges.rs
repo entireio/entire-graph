@@ -1334,6 +1334,82 @@ pub(crate) fn mark_recursive(r: &mut Relation, from: &Symbol) {
     );
 }
 
+/// A file's symbols by id, and its types: sorted by start, each with the
+/// innermost type whose span holds it, and by container.
+#[derive(Default)]
+struct FileTypes {
+    by_id: HashMap<String, usize>,
+    types: Vec<usize>,
+    parent: Vec<Option<usize>>,
+    children: HashMap<String, Vec<usize>>,
+}
+
+impl FileTypes {
+    fn new(symbols: &[Symbol]) -> Self {
+        let by_id = symbols
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id.clone(), i))
+            .collect();
+        let mut types: Vec<usize> = (0..symbols.len())
+            .filter(|&i| {
+                is_type(&symbols[i]) && symbols[i].source_start_byte < symbols[i].source_end_byte
+            })
+            .collect();
+        types.sort_by_key(|&i| {
+            (
+                symbols[i].source_start_byte,
+                std::cmp::Reverse(symbols[i].source_end_byte),
+            )
+        });
+        // The open spans, innermost last: each type's parent is the nearest
+        // open one that still holds it.
+        let mut parent = Vec::with_capacity(types.len());
+        let mut open: Vec<usize> = vec![];
+        for (k, &i) in types.iter().enumerate() {
+            while open
+                .last()
+                .is_some_and(|&o| symbols[types[o]].source_end_byte < symbols[i].source_end_byte)
+            {
+                open.pop();
+            }
+            parent.push(open.last().copied());
+            open.push(k);
+        }
+        let mut children: HashMap<String, Vec<usize>> = HashMap::new();
+        for &i in &types {
+            children
+                .entry(symbols[i].container_id.to_string())
+                .or_default()
+                .push(i);
+        }
+        FileTypes {
+            by_id,
+            types,
+            parent,
+            children,
+        }
+    }
+
+    // The types whose span holds `from`, innermost first.
+    fn enclosing<'s>(&self, symbols: &'s [Symbol], from: &Symbol) -> Vec<&'s Symbol> {
+        let start = from.source_start_byte;
+        let mut at = self
+            .types
+            .partition_point(|&i| symbols[i].source_start_byte <= start)
+            .checked_sub(1);
+        let mut out = vec![];
+        while let Some(k) = at {
+            let t = &symbols[self.types[k]];
+            if from.source_end_byte <= t.source_end_byte {
+                out.push(t);
+            }
+            at = self.parent[k];
+        }
+        out
+    }
+}
+
 /// What the bare-call reach rule knows of one caller (see `Calls::bare_reaches`).
 struct CallerReach {
     // False where the caller's bare calls keep their eligibility by name.
@@ -1363,7 +1439,7 @@ struct Calls<'a> {
     supers: Option<&'a HashMap<&'a str, Vec<&'a str>>>,
     // This file's symbols by id, its types, and what its syntax tree tells
     // the bare-call reach rule, read on first use.
-    by_id: std::cell::OnceCell<(HashMap<String, usize>, Vec<usize>)>,
+    by_id: std::cell::OnceCell<FileTypes>,
     bare_facts: std::cell::OnceCell<Option<crate::syntax::bare_calls::Facts>>,
     // The reach rule's facts of the last caller asked about, by its id.
     caller_reach: std::cell::RefCell<Option<(String, std::rc::Rc<CallerReach>)>>,
@@ -1777,18 +1853,7 @@ impl Calls<'_> {
     fn build_caller_reach(&self, from: Option<&Symbol>) -> CallerReach {
         let lang = self.source.language.as_str();
         let symbols = &self.source.symbols;
-        let (by_id, types_at) = self.by_id.get_or_init(|| {
-            let by_id = symbols
-                .iter()
-                .enumerate()
-                .map(|(i, s)| (s.id.clone(), i))
-                .collect();
-            let types = (0..symbols.len())
-                .filter(|&i| is_type(&symbols[i]))
-                .collect();
-            (by_id, types)
-        });
-        let file_types: Vec<&Symbol> = types_at.iter().map(|&i| &symbols[i]).collect();
+        let files = self.by_id.get_or_init(|| FileTypes::new(symbols));
         let mut caller = CallerReach {
             judged: true,
             reach: Reach::unjudged(),
@@ -1830,7 +1895,27 @@ impl Calls<'_> {
             }),
             "Rust" | "Scala" | "Java" => facts.is_some(),
             _ => true,
-        };
+        } && !facts.is_some_and(|f| f.unmodelled)
+            && match lang {
+                // A static import names its target: a C# `using static`, or a
+                // Groovy one; and a Groovy `@Delegate`, read from the masked
+                // text in a language without a tree here.
+                "C#" => self
+                    .type_imports
+                    .csharp_static_types(&self.source.path, span.start)
+                    .next()
+                    .is_none(),
+                "Groovy" => {
+                    let text = resolver::masked(&String::from_utf8_lossy(&self.source.content));
+                    !text.contains("import static") && !text.contains("@Delegate")
+                }
+                // A Scala package object's members reach its whole package.
+                "Scala" => !self
+                    .global
+                    .get("package")
+                    .is_some_and(|all| all.iter().any(|s| s.language == "Scala")),
+                _ => true,
+            };
         if lang == "Rust" {
             if let Some(f) = facts {
                 let within = |sites: &[(String, usize)]| -> HashSet<String> {
@@ -1872,20 +1957,34 @@ impl Calls<'_> {
                 roots.push(t.id.as_str());
             }
         }
-        let holds = |s: &Symbol| {
-            s.source_start_byte <= from.source_start_byte
-                && from.source_end_byte <= s.source_end_byte
-        };
-        // A Dart extension's type: the one type of that name declared in
-        // this file, which no import can shadow; else none.
-        for extension in file_types.iter().filter(|s| holds(s)) {
-            if let Some(on) = dart_on(extension) {
-                if let [t] = file_types
-                    .iter()
-                    .filter(|t| t.name == on)
-                    .collect::<Vec<_>>()[..]
-                {
-                    roots.push(t.id.as_str());
+        let enclosing = files.enclosing(symbols, from);
+        let chain = std::iter::successors(files.by_id.get(from.container_id.as_str()), |&&i| {
+            files.by_id.get(symbols[i].container_id.as_str())
+        })
+        .map(|&i| &symbols[i]);
+        // The type a Dart extension or mixin is on, resolved as a type name
+        // in this file; an extension type, or a name that does not resolve,
+        // leaves the caller as it was.
+        for declaration in enclosing.iter().copied().chain(chain) {
+            if declaration.language == "Dart" && declaration.signature.starts_with("extension type")
+            {
+                caller.judged = false;
+                return caller;
+            }
+            if let Some(on) = dart_on(declaration) {
+                let candidates = named(on).filter(|s| is_type(s) && s.language == "Dart");
+                match self.type_imports.choose(
+                    self.source,
+                    Some(from),
+                    on,
+                    self.bindings.get(on),
+                    candidates,
+                ) {
+                    type_imports::Choice::Bound(t) => roots.push(t.id.as_str()),
+                    _ => {
+                        caller.judged = false;
+                        return caller;
+                    }
                 }
             }
         }
@@ -1934,7 +2033,7 @@ impl Calls<'_> {
         // A type id in any file: the caller's own, else the workspace's by
         // the qualified name its id ends in.
         let find = |id: &str| -> Option<&Symbol> {
-            if let Some(&i) = by_id.get(id) {
+            if let Some(&i) = files.by_id.get(id) {
                 return Some(&symbols[i]);
             }
             let qualified = id.rsplit(':').next()?.split("#sig").next()?;
@@ -1949,9 +2048,28 @@ impl Calls<'_> {
             self.supers,
             &Lookup {
                 find: &find,
-                file_types: &file_types,
+                enclosing: &enclosing,
+                children: &|id| {
+                    files
+                        .children
+                        .get(id)
+                        .into_iter()
+                        .flatten()
+                        .map(|&i| &symbols[i])
+                        .collect()
+                },
                 types: &types,
                 path: &|id| self.type_imports.type_path(id),
+                declared: &|s| {
+                    // Scala bases are read by its own resolver: count those
+                    // its declared header names.
+                    if s.language == "Scala" {
+                        let words = s.signature.split_whitespace();
+                        return Some(words.filter(|w| matches!(*w, "extends" | "with")).count());
+                    }
+                    let file = self.modules.file(&s.file_path)?;
+                    Some(full_calls::declared_bases(s, &file.content))
+                },
             },
         );
         caller

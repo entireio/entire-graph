@@ -42,6 +42,11 @@ pub(in crate::edges) fn has_bases(file: &File) -> bool {
             .any(|s| is_type(s) && !bases(s, &file.content).is_empty())
 }
 
+/// How many bases `symbol` declares, as the hierarchy reads them.
+pub(in crate::edges) fn declared_bases(symbol: &Symbol, content: &[u8]) -> usize {
+    bases(symbol, content).len()
+}
+
 fn bases(symbol: &Symbol, content: &[u8]) -> Vec<(String, Option<bool>)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();

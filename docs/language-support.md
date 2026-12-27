@@ -659,16 +659,17 @@ method. The rule only removes edges: a method the caller cannot reach still
 counts as a namesake, so no other candidate becomes unique and no confidence
 rises.
 
-The rule does not judge a call whose target something else names or whose
-bare name another scope can rebind; those bind as before: a name an import
-binds (a Java `import static`, single or on demand, a C# `using static`, any
-import binding), a Kotlin caller holding a lambda (a receiver such as
-`with(s) { fetch() }` or `apply { }`), a Groovy caller holding a closure or
-any nested block, a Scala file with an import, an Elixir module with `import`
-or `use`, a Rust call with a path (`Type::name()`), and Ruby. The data-flow
-pass is not judged either. Ancestors come from the full profile's type
-hierarchy; the fast profile has none, so there an inherited method gets no
-edge, and a base class outside the repository is unknown in either profile.
+A caller is judged only when its reach is completely known. It keeps its
+eligibility by name, exactly as before, when a construct the rule does not
+model shows in its declaration or file: a name an import names (a Java
+`import static`, a C# `using static`, a Scala wildcard import or one ending in
+the name, any import binding), a Kotlin lambda, context receiver or star
+import, a Groovy closure or nested block, `import static` or `@Delegate`, a
+Scala self-type, extension, export or package object, a Dart extension type,
+a Lombok `@Delegate`, an Elixir `import` or `use`, a Rust call with a path, or
+Ruby; and when a type in its reach has a base the type hierarchy did not
+resolve (an external or template base), which in the fast profile, which has
+no hierarchy, is any base. The data-flow pass is not judged.
 
 ## Astro and Svelte
 

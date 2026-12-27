@@ -27,6 +27,11 @@ pub(crate) struct Facts {
     /// names Scala imports end in or select.
     pub(crate) scala_wildcard: bool,
     pub(crate) scala_names: std::collections::HashSet<String>,
+    /// Whether the file shows a construct that brings members into a bare
+    /// name's reach and that the reach rule does not model: a Kotlin context
+    /// receiver or star import, a Scala self-type, extension or export, a
+    /// Lombok `@Delegate` or `@ExtensionMethod`.
+    pub(crate) unmodelled: bool,
 }
 
 /// The facts of a Rust, Elixir, Scala, Java or Kotlin source; None for
@@ -46,6 +51,7 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
         let masked = mask::kotlin(src, path.ends_with(".kts"));
         let mut parser = Parser::new(unsafe { tree_sitter_kotlin() });
         let mut anonymous = vec![];
+        let mut unmodelled = false;
         if let Some(tree) = parser.parse(&masked) {
             let mut stack = vec![(unsafe { ts_tree_root_node(tree.0) }, 0usize)];
             while let Some((n, depth)) = stack.pop() {
@@ -53,16 +59,22 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
                     continue;
                 }
                 let kids = n.all_children();
-                if n.ty() == b"object_literal" {
-                    let body = kids.iter().find(|k| k.ty() == b"class_body");
-                    let ty = kids
-                        .iter()
-                        .find(|k| k.ty() == b"delegation_specifier")
-                        .and_then(|d| first_type(*d));
-                    if let (Some(body), Some(ty)) = (body, ty) {
-                        let name = String::from_utf8_lossy(&masked[ty.start()..ty.end()]);
-                        anonymous.push((body.start()..body.end(), name.into_owned()));
+                match n.ty() {
+                    b"object_literal" => {
+                        let body = kids.iter().find(|k| k.ty() == b"class_body");
+                        // Every supertype, by the last name of its type.
+                        for d in kids.iter().filter(|k| k.ty() == b"delegation_specifier") {
+                            if let (Some(body), Some(ty)) = (body, last_type(*d)) {
+                                let name = String::from_utf8_lossy(&masked[ty.start()..ty.end()]);
+                                anonymous.push((body.start()..body.end(), name.into_owned()));
+                            }
+                        }
                     }
+                    b"context_receivers" | b"context_receiver" => unmodelled = true,
+                    b"import_header" => {
+                        unmodelled |= kids.iter().any(|k| k.ty() == b"wildcard_import")
+                    }
+                    _ => {}
                 }
                 stack.extend(kids.into_iter().map(|k| (k, depth + 1)));
             }
@@ -70,6 +82,7 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
         return Some(Facts {
             lambdas,
             anonymous,
+            unmodelled,
             ..Default::default()
         });
     }
@@ -121,6 +134,15 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
                         b"import" | b"use" => facts.imports.push(n.start()),
                         _ => {}
                     }
+                }
+            }
+            ("Scala", b"self_type" | b"extension_definition" | b"export_declaration") => {
+                facts.unmodelled = true
+            }
+            ("Java", b"marker_annotation" | b"annotation") => {
+                if let Some(name) = kids.iter().find(|k| k.ty() == b"identifier") {
+                    let name = &src[name.start()..name.end()];
+                    facts.unmodelled |= matches!(name, b"Delegate" | b"ExtensionMethod");
                 }
             }
             ("Scala", b"import_declaration") => {
@@ -184,12 +206,22 @@ pub(crate) fn read(path: &str, language: &str, src: &[u8]) -> Option<Facts> {
     Some(facts)
 }
 
-// The first type name a Kotlin delegation specifier names: `Base` of
-// `Base()` or `p.Base<T>`.
-fn first_type(n: Node) -> Option<Node> {
+// The type a Kotlin delegation specifier names, by its last name: `Base`
+// of `Base()` or `p.Base<T>`.
+fn last_type(n: Node) -> Option<Node> {
+    let user = find(n, b"user_type")?;
+    user.all_children()
+        .into_iter()
+        .filter(|k| k.ty() == b"type_identifier")
+        .last()
+        .or_else(|| find(user, b"type_identifier"))
+}
+
+// The first node of kind `ty` at or below `n`, depth first.
+fn find(n: Node, ty: &[u8]) -> Option<Node> {
     let mut stack = vec![(n, 0usize)];
     while let Some((m, d)) = stack.pop() {
-        if m.ty() == b"type_identifier" {
+        if m.ty() == ty {
             return Some(m);
         }
         if d < 16 {

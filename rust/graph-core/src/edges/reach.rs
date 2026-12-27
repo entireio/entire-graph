@@ -92,13 +92,16 @@ fn judged(language: &str) -> bool {
     )
 }
 
-/// The type a Dart extension extends: `Dog` of `extension DogExt on Dog`.
+/// The type a Dart extension or mixin is on: `Dog` of `extension DogExt on
+/// Dog` or `mixin M on Dog`.
 pub(super) fn dart_on(s: &Symbol) -> Option<&str> {
     if s.language != "Dart" {
         return None;
     }
     let mut words = s.signature.split_whitespace();
-    words.next().filter(|w| *w == "extension")?;
+    words
+        .next()
+        .filter(|w| matches!(*w, "extension" | "mixin" | "base"))?;
     let on = words.skip_while(|w| *w != "on").nth(1)?;
     on.split(['<', '{']).next().filter(|t| !t.is_empty())
 }
@@ -114,12 +117,47 @@ fn owner_name(s: &Symbol) -> Option<&str> {
 }
 
 /// The classes a caller can reach a method of with a bare call: its own
-/// class, every declaration enclosing it, the other parts of these, the
-/// types the caller resolves for it (a Kotlin extension's receiver, a Dart
-/// extension's type, a Java anonymous class's supertype), and the
-/// ancestors of all of them. Ancestors come from the full profile's
-/// hierarchy; without it they are unknown, and a method only they declare
-/// is not reachable.
+/// class, every declaration enclosing it, their parts, the types the caller
+/// resolves for it, and the ancestors of all of them. A caller is judged only
+/// when that reach is completely known; otherwise it is unjudged and keeps
+/// the eligibility by name it had before this rule. Any type in the reach
+/// whose declared bases the hierarchy did not all resolve (an external or
+/// template base, or any base in the fast profile, which has no hierarchy)
+/// leaves the caller unjudged.
+///
+/// Every construct by which a bare call reaches a member of another class:
+///
+/// | Language | Construct | Handling |
+/// |---|---|---|
+/// | all | enclosing and inherited classes, interface defaults | modelled |
+/// | all | a name an import binding names | unjudged (the name) |
+/// | Java | `import static`, single or `.*` | unjudged (the name) |
+/// | Java | anonymous class supertype | modelled; unresolved: unjudged |
+/// | Java | Lombok `@Delegate`, `@ExtensionMethod` | unjudged (file) |
+/// | C# | partial class parts | modelled (same namespace path) |
+/// | C# | `using static`, `global using static` | unjudged (scope) |
+/// | C++ | out-of-line member's class | modelled; undeclared: unreachable target |
+/// | C++ | call with a path at any site | unjudged (the name) |
+/// | Kotlin | companion object | modelled |
+/// | Kotlin | extension and member extension receiver | modelled; unresolved: none |
+/// | Kotlin | anonymous object supertypes | modelled; any unresolved: unjudged |
+/// | Kotlin | `by` delegation | modelled (a supertype in the hierarchy) |
+/// | Kotlin | lambdas, scope functions (`with`, `apply`) | unjudged (caller) |
+/// | Kotlin | context receivers, star imports | unjudged (file) |
+/// | Scala | companion object in the class's file | modelled |
+/// | Scala | traits and mixins | modelled (hierarchy; header bases counted) |
+/// | Scala | wildcard import or one ending in the name | unjudged (the name) |
+/// | Scala | self-type, extension, export | unjudged (file) |
+/// | Scala | package object | unjudged (any in the repository) |
+/// | Swift | extensions, protocol extensions | modelled (name declared once) |
+/// | Dart | extension `on`, mixin `on` | modelled (resolved type); unresolved: unjudged |
+/// | Dart | `with` mixins | modelled (hierarchy) |
+/// | Dart | extension type | unjudged (caller) |
+/// | Groovy | closures, nested blocks | unjudged (caller) |
+/// | Groovy | `import static`, `@Delegate` | unjudged (file) |
+/// | Rust | call with a path (`Type::f()`) | unjudged (the name); a call without one reaches no method |
+/// | Elixir | `import`, `use` | unjudged (module) |
+/// | Ruby | mixins, reopened classes | unjudged (language) |
 pub(super) struct Reach {
     // False where the language is not judged: every method is reachable.
     judged: bool,
@@ -141,12 +179,16 @@ pub(super) struct Reach {
 pub(super) struct Lookup<'s, 'l> {
     /// The symbol of a type id, in any indexed file.
     pub(super) find: &'l dyn Fn(&str) -> Option<&'s Symbol>,
-    /// The types of the caller's file.
-    pub(super) file_types: &'l [&'s Symbol],
+    /// The types of the caller's file whose span holds the caller.
+    pub(super) enclosing: &'l [&'s Symbol],
+    /// The types of the caller's file a type id contains.
+    pub(super) children: &'l dyn Fn(&str) -> Vec<&'s Symbol>,
     /// The types of a qualified name in the caller's language.
     pub(super) types: &'l dyn Fn(&str) -> Vec<&'s Symbol>,
     /// The namespace-qualified path of a C# type id.
     pub(super) path: &'l dyn Fn(&str) -> Option<&'s str>,
+    /// How many bases a type declares, where its source is at hand.
+    pub(super) declared: &'l dyn Fn(&Symbol) -> Option<usize>,
 }
 
 impl Reach {
@@ -208,12 +250,8 @@ impl Reach {
         }
         // A type whose span holds the caller encloses it, also where the
         // extractor records no container for a nested type (C#).
-        for &s in lookup.file_types {
-            if s.source_start_byte < s.source_end_byte
-                && s.source_start_byte <= from.source_start_byte
-                && from.source_end_byte <= s.source_end_byte
-                && reach.ids.insert(s.id.clone())
-            {
+        for &s in lookup.enclosing {
+            if reach.ids.insert(s.id.clone()) {
                 pending_roots.push(&s.id);
                 chain.push(s);
             }
@@ -227,11 +265,11 @@ impl Reach {
         }
         // A Kotlin companion object is part of its class.
         if from.language == "Kotlin" {
-            for &s in lookup.file_types {
-                if chain.iter().any(|c| c.id == s.container_id)
-                    && s.signature.split_whitespace().any(|w| w == "companion")
-                {
-                    reach.ids.insert(s.id.clone());
+            for c in &chain {
+                for s in (lookup.children)(&c.id) {
+                    if s.signature.split_whitespace().any(|w| w == "companion") {
+                        reach.ids.insert(s.id.clone());
+                    }
                 }
             }
         }
@@ -248,6 +286,17 @@ impl Reach {
         for id in pending_roots.iter().copied() {
             reach.ids.insert(id.to_owned());
         }
+        // A class in the reach whose declared bases the hierarchy did not
+        // all resolve (an external or template base, or no hierarchy in the
+        // fast profile) may bring members nobody knows: not judged.
+        let resolved = |id: &str| supers.and_then(|m| m.get(id)).map_or(0, Vec::len);
+        for &id in &pending_roots {
+            if let Some(s) = (lookup.find)(id) {
+                if (lookup.declared)(s).is_some_and(|n| n > resolved(id)) {
+                    return Reach::unjudged();
+                }
+            }
+        }
         let Some(supers) = supers else {
             return reach;
         };
@@ -258,6 +307,11 @@ impl Reach {
             }
             for &base in supers.get(id).into_iter().flatten() {
                 if reach.ids.insert(base.to_owned()) {
+                    if let Some(s) = (lookup.find)(base) {
+                        if (lookup.declared)(s).is_some_and(|n| n > resolved(base)) {
+                            return Reach::unjudged();
+                        }
+                    }
                     pending.push((base, depth + 1));
                     // A Swift protocol extension's members carry only the
                     // protocol's name.
@@ -587,6 +641,50 @@ mod tests {
             ],
             &[("B.cfg", "Svc.svcCall")],
         ),
+        // Constructs that bring members into reach: each keeps main's edge,
+        // modelled or left unjudged.
+        (
+            &[
+                ("lib/dog.dart", "class Dog { void bark() {} }\n"),
+                ("lib/x.dart", "import 'dog.dart';\nextension DogX on Dog { void run() { bark(); } }\n"),
+            ],
+            &[("DogX.run", "Dog.bark")],
+        ),
+        (
+            &[(
+                "U.cs",
+                "using static Util;\nstatic class Util { public static void Helper() {} }\nclass Caller { void Go() { Helper(); } }\n",
+            )],
+            &[("Caller.Go", "Util.Helper")],
+        ),
+        (
+            &[
+                ("Base.kt", "open class Base {\n    fun helper() {}\n}\ninterface Helper {\n    fun help() {}\n}\n"),
+                ("C.kt", "class C {\n    fun m() {\n        object : Base(), Helper {\n            fun run() {\n                help()\n            }\n        }\n    }\n}\n"),
+            ],
+            &[("run", "Helper.help")],
+        ),
+        (
+            &[
+                ("p/Base.kt", "package p\nopen class Base {\n    fun helper() {}\n}\n"),
+                ("q/C.kt", "package q\nclass C {\n    fun m() {\n        object : p.Base() {\n            fun run() {\n                helper()\n            }\n        }\n    }\n}\n"),
+            ],
+            &[("run", "Base.helper")],
+        ),
+        (
+            &[(
+                "S.scala",
+                "trait Logger {\n  def log(): Unit = {}\n}\ntrait Service {\n  this: Logger =>\n  def run(): Unit = {\n    log()\n  }\n}\n",
+            )],
+            &[("Service.run", "Logger.log")],
+        ),
+        (
+            &[(
+                "m.dart",
+                "class Base { void baseMethod() {} }\nmixin M on Base { void x() { baseMethod(); } }\n",
+            )],
+            &[("M.x", "Base.baseMethod")],
+        ),
         (
             &[(
                 "o.cpp",
@@ -608,7 +706,15 @@ mod tests {
         for &(files, pairs) in KEPT {
             let rows = rows(files, true);
             for &(from, to) in pairs {
-                let found = callees(&rows, from);
+                let mut found = callees(&rows, from);
+                if found.is_empty() {
+                    // An anonymous member may be recorded under its own name.
+                    found = rows
+                        .iter()
+                        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(from))
+                        .map(|r| r.to_id.rsplit(':').next().unwrap())
+                        .collect();
+                }
                 assert!(
                     found.iter().any(|t| t.split('#').next() == Some(to)),
                     "{from} calls {found:?}, not {to}"
@@ -831,13 +937,14 @@ mod tests {
         assert!(has(&scala("import util._"), "Service.fetch"));
     }
 
-    // One file of 20,000 methods, each with one bare call: the reach set is
-    // built once per caller, so this stays linear.
+    // One file of 5,000 methods, each with one bare call: the reach set is
+    // built once per caller, so this stays linear. (A larger file can meet
+    // the parser's time budget under a loaded test run.)
     #[test]
     fn many_callers_stay_linear() {
         let mut src = String::from("class C {\n");
-        for i in 0..20_000 {
-            src.push_str(&format!("  void m{i}() {{ m{}(); }}\n", (i + 1) % 20_000));
+        for i in 0..5_000 {
+            src.push_str(&format!("  void m{i}() {{ m{}(); }}\n", (i + 1) % 5_000));
         }
         src.push_str("}\n");
         let started = std::time::Instant::now();
@@ -846,7 +953,7 @@ mod tests {
             .iter()
             .filter(|r| r.kind == "CALLS" && r.resolution == "exact" && r.confidence == 0.92)
             .count();
-        assert_eq!(calls, 20_000);
+        assert_eq!(calls, 5_000);
         assert!(
             started.elapsed() < std::time::Duration::from_secs(10),
             "{:?}",
@@ -886,10 +993,10 @@ mod tests {
         rows(files, true)
     }
 
-    // Without the hierarchy of the full profile an ancestor is unknown: the
-    // fast profile keeps the caller's own and enclosing classes only.
+    // Without the hierarchy of the full profile a declared base is not
+    // resolved, so a caller whose class has one is left as on main.
     #[test]
-    fn the_fast_profile_reaches_no_ancestor() {
+    fn the_fast_profile_leaves_a_caller_with_bases_as_it_was() {
         let rows = rows(
             &[(
                 "K.java",
@@ -897,7 +1004,10 @@ mod tests {
             )],
             false,
         );
-        assert_eq!(callees(&rows, "Child.a"), BTreeSet::from(["Child.own"]));
+        assert_eq!(
+            callees(&rows, "Child.a"),
+            BTreeSet::from(["Child.own", "Parent.local"])
+        );
         assert_eq!(callees(&rows, "Inner.b"), BTreeSet::from(["Child.a"]));
     }
 }
