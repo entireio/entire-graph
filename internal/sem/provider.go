@@ -1849,7 +1849,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		if listing == nil {
 			listing = sc.paths
 		}
-		if verdicts, verr := mFileVerdicts(ctx, engine, listing, sc.read); verr != nil {
+		if verdicts, verr := mFileVerdicts(ctx, engine, listing, cancellableRead); verr != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

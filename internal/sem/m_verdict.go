@@ -21,9 +21,10 @@ type mVerdict struct {
 	Tier     string `json:"tier"`
 }
 
-// decided reports whether the repository or folder decided the language;
-// only a file-tier verdict leaves it to the file's content.
-func (v mVerdict) decided() bool { return v.Tier != "file" }
+// decided reports whether the verdict is final when the file is read, the
+// companion's guard aside. Every tier is: the file tier comes from the same
+// classifier and carries the majority's language for content naming none.
+func (v mVerdict) decided() bool { return true }
 
 // mLanguageFallbackCode reports that the companion could not decide .m
 // languages for the repository, so every .m file was routed by its path and
@@ -31,6 +32,20 @@ func (v mVerdict) decided() bool { return v.Tier != "file" }
 const mLanguageFallbackCode = "W_M_LANGUAGE_FALLBACK"
 
 func isMPath(p string) bool { return strings.EqualFold(path.Ext(p), ".m") }
+
+// mVerdictBatchBytes bounds the raw .m bytes one batch of the exchange
+// carries; a file larger than the bound goes alone.
+var mVerdictBatchBytes = 4 << 20
+
+// mSourceLanguage is the language a file is sent to the companion with, and
+// whether its repository or folder decided it. A file the overlay reused
+// keeps the language it was read as, guard included.
+func mSourceLanguage(r providerFileResult, verdicts map[string]mVerdict) (string, bool) {
+	if v, ok := verdicts[r.path]; ok && v.decided() && !r.reused {
+		return v.Language, true
+	}
+	return r.language, false
+}
 
 // mFileVerdicts asks the companion once, with the whole listing, for the
 // language of every .m file. The companion names the .m files whose content
@@ -90,19 +105,35 @@ func exchangeMVerdicts(in interface{ Write([]byte) (int, error) }, dec *json.Dec
 	if err := dec.Decode(&need); err != nil {
 		return nil, fmt.Errorf("companion offers no .m verdict: %w", err)
 	}
-	contents := make(map[string]string, len(need.Need))
+	// The contents go in batches of at most mVerdictBatchBytes raw bytes
+	// (a larger file alone); the companion classifies each file as it
+	// arrives and keeps only that, so neither side holds every file.
+	batch, size := map[string]string{}, 0
+	flush := func(done bool) error {
+		err := enc.Encode(map[string]any{"batch": batch, "done": done})
+		batch, size = map[string]string{}, 0
+		return err
+	}
 	for _, w := range need.Need {
 		p, ok := back[w]
 		if !ok {
 			return nil, fmt.Errorf("companion asked for an unlisted path %q", w)
 		}
+		text, ok := read(p)
+		if !ok {
+			continue
+		}
+		if size > 0 && size+len(text) > mVerdictBatchBytes {
+			if err := flush(false); err != nil {
+				return nil, err
+			}
+		}
 		// Raw bytes as hex: a JSON string would lose any byte that is not
 		// UTF-8, such as a UTF-16 byte-order mark.
-		if text, ok := read(p); ok {
-			contents[w] = hex.EncodeToString([]byte(text))
-		}
+		batch[w] = hex.EncodeToString([]byte(text))
+		size += len(text)
 	}
-	if err := enc.Encode(map[string]any{"contents": contents}); err != nil {
+	if err := flush(true); err != nil {
 		return nil, err
 	}
 	var reply struct {

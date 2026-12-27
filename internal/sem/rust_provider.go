@@ -123,12 +123,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		func(r providerFileResult) error {
 			src := rustSource{Path: rustWirePath(r.path), Size: len(r.source), Skip: !r.parsed}
 			if r.file != nil {
-				// A file the overlay reused keeps the language it was read
-				// as, guard included.
-				if v, ok := sc.mVerdicts[r.path]; ok && v.decided() && !r.reused {
-					r.language = v.Language
-					src.Decided = true
-				}
+				r.language, src.Decided = mSourceLanguage(r, sc.mVerdicts)
 				src.ID, src.Language = rustWirePath(r.file.ID), r.language
 				p.count++
 			}

@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"context"
 	"maps"
 	"os"
 	"path/filepath"
@@ -704,5 +705,94 @@ func TestSelectiveAndFullSnapshotsReadAMFileAlike(t *testing.T) {
 	full, selective := language(nil), language([]string{"calls.m"})
 	if full != "MATLAB" || selective != full {
 		t.Fatalf("full %q, selective %q", full, selective)
+	}
+}
+
+// TestMVerdictBatchesBoundTheExchange: contents spread over several batches
+// give the verdicts one batch gives, and a cancelled exchange ends with an
+// error the provider reports as its one fallback warning.
+func TestMVerdictBatchesBoundTheExchange(t *testing.T) {
+	engine, err := rustEnginePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"A.h": "", "ok.m": "X(red)\n"}
+	for k := range 12 {
+		files["f"+strings.Repeat("x", k)+".m"] = "function y = f(x)\ny = x;\nend\n"
+	}
+	files["stray.m"] = "#import <Foundation/Foundation.h>\n@implementation A\n@end\n"
+	paths := slices.Sorted(maps.Keys(files))
+	read := func(p string) (string, bool) { s, ok := files[p]; return s, ok }
+	decide := func(bound int) map[string]mVerdict {
+		saved := mVerdictBatchBytes
+		mVerdictBatchBytes = bound
+		defer func() { mVerdictBatchBytes = saved }()
+		v, err := mFileVerdicts(t.Context(), engine, paths, read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if one, many := decide(1<<30), decide(40); !maps.Equal(one, many) {
+		t.Fatalf("one batch %+v, many %+v", one, many)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancelling := func(p string) (string, bool) { cancel(); return files[p], true }
+	_, err = mFileVerdicts(ctx, engine, paths, cancelling)
+	if err == nil {
+		t.Fatal("a cancelled exchange gave verdicts")
+	}
+	if w := mLanguageFallbackWarning(err); w.Code != mLanguageFallbackCode {
+		t.Fatalf("warning %+v", w)
+	}
+}
+
+// TestAReusedFileKeepsItsLanguage: a file the overlay reused is sent in the
+// language it was read as, the guard's Objective-C under a MATLAB verdict
+// included; a file read afresh is sent in its verdict's language.
+func TestAReusedFileKeepsItsLanguage(t *testing.T) {
+	verdicts := map[string]mVerdict{"Bridge.m": {"MATLAB", "repo"}}
+	if l, decided := mSourceLanguage(providerFileResult{path: "Bridge.m", language: "Objective-C", reused: true}, verdicts); l != "Objective-C" || decided {
+		t.Fatalf("reused: %q %v", l, decided)
+	}
+	if l, decided := mSourceLanguage(providerFileResult{path: "Bridge.m", language: "Objective-C"}, verdicts); l != "MATLAB" || !decided {
+		t.Fatalf("fresh: %q %v", l, decided)
+	}
+}
+
+// TestAStrayFileChangesNoOtherKey: in a MATLAB repository one file whose
+// content names Objective-C keeps its own language and leaves every other
+// .m file's verdict and key as they were.
+func TestAStrayFileChangesNoOtherKey(t *testing.T) {
+	engine, err := rustEnginePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"script.m": "X(red)\n"}
+	for k := range 20 {
+		files["f"+strings.Repeat("x", k)+".m"] = "function y = f(x)\ny = x;\nend\n"
+	}
+	keys := func(files map[string]string) map[string]string {
+		paths := slices.Sorted(maps.Keys(files))
+		v, err := mFileVerdicts(t.Context(), engine, paths, func(p string) (string, bool) { s, ok := files[p]; return s, ok })
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &indexExtraction{entry: cacheEntry{relative: "ns"}, mVerdicts: v}
+		out := map[string]string{}
+		for p, source := range files {
+			language, _ := mSourceLanguage(providerFileResult{path: p, language: "Objective-C"}, v)
+			out[p] = c.inputKey(providerFileResult{path: p, language: language, source: source}, "rev")
+		}
+		return out
+	}
+	without := keys(files)
+	with := maps.Clone(files)
+	with["stray.m"] = "#import <Foundation/Foundation.h>\n@implementation A\n@end\n"
+	withKeys := keys(with)
+	delete(withKeys, "stray.m")
+	if !maps.Equal(without, withKeys) {
+		t.Fatal("the stray file changed another file's key")
 	}
 }

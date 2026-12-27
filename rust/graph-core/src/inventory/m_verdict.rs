@@ -54,10 +54,11 @@ pub(crate) struct Verdict {
 }
 
 impl Verdict {
-    /// Whether the repository or a folder decided: only a file-tier verdict
-    /// leaves the language to the content rule when the file is read.
+    /// Whether the verdict is final when the file is read, the guard aside.
+    /// Every tier is: the file tier comes from the same classifier and also
+    /// carries the majority's language for content that names none.
     pub(crate) fn decided(&self) -> bool {
-        self.tier != Tier::File
+        true
     }
 }
 
@@ -210,39 +211,68 @@ pub(crate) fn plan<'a>(paths: impl IntoIterator<Item = &'a str>) -> Plan {
 // What one folder decides by its own files.
 #[derive(Clone, Copy)]
 enum Outcome {
-    Decided(&'static str),
-    // Strong evidence for both, or content that disagrees: the files decide.
+    // Strong evidence (true) or the strict majority of its decisive files.
+    Decided(&'static str, bool),
+    // Strong evidence for both, or decisive files that tie: the files decide.
     Mixed,
     // Nothing: the parent decides.
     Undecided,
 }
 
-// The language every file naming one agrees on, None when none names one,
-// Err when they disagree.
-fn agreed(named: impl Iterator<Item = Option<bool>>) -> Result<Option<&'static str>, ()> {
-    let sides: BTreeSet<bool> = named.flatten().collect();
-    match sides.len() {
-        0 => Ok(None),
-        1 => Ok(Some(if sides.contains(&true) {
-            MATLAB
-        } else {
-            OBJECTIVE_C
-        })),
-        _ => Err(()),
+fn language(matlab: bool) -> &'static str {
+    if matlab {
+        MATLAB
+    } else {
+        OBJECTIVE_C
     }
 }
 
+// The language the strict majority of decisive classifications names; None
+// when none is decisive or they tie.
+fn majority(named: impl Iterator<Item = Option<bool>>) -> Option<&'static str> {
+    let (m, o) = named.flatten().fold(
+        (0usize, 0usize),
+        |(m, o), x| if x { (m + 1, o) } else { (m, o + 1) },
+    );
+    match m.cmp(&o) {
+        std::cmp::Ordering::Greater => Some(MATLAB),
+        std::cmp::Ordering::Less => Some(OBJECTIVE_C),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+/// A `.m` file's content classification: Some(true) MATLAB, Some(false)
+/// Objective-C, None when it names neither.
+pub(crate) fn classify_bytes(data: &[u8]) -> Option<bool> {
+    classify(data)
+}
+
 impl Plan {
-    /// The `.m` files whose bytes the verdict needs, in path order.
+    /// The `.m` files whose content the verdict needs, in path order.
     pub(crate) fn needs(&self) -> Vec<String> {
         self.ms.clone()
     }
 
     /// Every `.m` file's verdict, given the bytes of the files `needs`
     /// names; a file whose bytes are missing names no language.
+    #[cfg(test)]
     pub(crate) fn decide<'b>(
         self,
         content: impl Fn(&str) -> Option<&'b [u8]>,
+    ) -> BTreeMap<String, Verdict> {
+        let named = self
+            .ms
+            .iter()
+            .map(|p| (p.clone(), content(p).and_then(classify)))
+            .collect();
+        self.decide_classified(&named)
+    }
+
+    /// Every `.m` file's verdict, given the classification of the files
+    /// `needs` names; a file without one names no language.
+    pub(crate) fn decide_classified(
+        self,
+        named: &BTreeMap<String, Option<bool>>,
     ) -> BTreeMap<String, Verdict> {
         let Plan {
             mut decided,
@@ -253,32 +283,43 @@ impl Plan {
         if ms.is_empty() {
             return decided;
         }
-        let named: BTreeMap<&str, Option<bool>> = ms
-            .iter()
-            .map(|p| (p.as_str(), content(p).and_then(classify)))
-            .collect();
-        let by_file = |n: Option<bool>| if n == Some(true) { MATLAB } else { OBJECTIVE_C };
-        // No strong evidence: the repository's content together.
+        let of = |p: &str| named.get(p).copied().flatten();
+        // A content majority never overrides a file whose own content names
+        // the other language: that file keeps it, at the file tier.
+        let by_majority = |p: &str, l: &'static str, tier: Tier| match of(p) {
+            Some(n) if language(n) != l => Verdict {
+                language: language(n),
+                tier: Tier::File,
+            },
+            _ => Verdict { language: l, tier },
+        };
+        let repo_majority = majority(ms.iter().map(|p| of(p)));
         if !both {
-            if let Ok(agreed) = agreed(named.values().copied()) {
-                let language = agreed.unwrap_or(OBJECTIVE_C);
+            // No strong evidence: the repository's content, by majority.
+            if !ms.iter().any(|p| of(p).is_some()) {
                 for p in &ms {
                     decided.insert(
                         p.clone(),
                         Verdict {
-                            language,
+                            language: OBJECTIVE_C,
                             tier: Tier::RepoContent,
                         },
                     );
                 }
                 return decided;
             }
+            if let Some(l) = repo_majority {
+                for p in &ms {
+                    decided.insert(p.clone(), by_majority(p, l, Tier::RepoContent));
+                }
+                return decided;
+            }
         }
-        // Mixed: each folder by its own strong evidence, then its own `.m`
-        // files' content together, then its nearest decided parent.
+        // Mixed: each folder by its own strong evidence, then the majority of
+        // its own decisive files, then its nearest decided parent.
         let mut by_dir: BTreeMap<&str, Vec<Option<bool>>> = BTreeMap::new();
-        for (p, n) in &named {
-            by_dir.entry(dir(p)).or_default().push(*n);
+        for p in &ms {
+            by_dir.entry(dir(p)).or_default().push(of(p));
         }
         let mut memo: HashMap<String, Outcome> = HashMap::new();
         let mut outcome = |d: &str| -> Outcome {
@@ -287,36 +328,56 @@ impl Plan {
             }
             let o = match folders.get(d) {
                 Some(e) if e.objc && e.matlab => Outcome::Mixed,
-                Some(e) => e.one_sided().map_or(Outcome::Undecided, Outcome::Decided),
-                None => match by_dir.get(d).map(|n| agreed(n.iter().copied())) {
-                    Some(Ok(Some(l))) => Outcome::Decided(l),
-                    Some(Err(())) => Outcome::Mixed,
-                    _ => Outcome::Undecided,
-                },
+                Some(e) => e
+                    .one_sided()
+                    .map_or(Outcome::Undecided, |l| Outcome::Decided(l, true)),
+                None => {
+                    let named = by_dir.get(d).map(Vec::as_slice).unwrap_or(&[]);
+                    match majority(named.iter().copied()) {
+                        Some(l) => Outcome::Decided(l, false),
+                        None if named.iter().any(Option::is_some) => Outcome::Mixed,
+                        None => Outcome::Undecided,
+                    }
+                }
             };
             memo.insert(d.to_owned(), o);
             o
         };
         for p in &ms {
-            let n = named.get(p.as_str()).copied().flatten();
-            let mut folder = Some(dir(&p).to_owned());
-            let mut verdict = Verdict {
-                language: by_file(n),
-                tier: Tier::File,
-            };
+            let mut folder = Some(dir(p).to_owned());
+            let mut verdict = None;
             while let Some(f) = folder {
                 match outcome(&f) {
-                    Outcome::Decided(language) => {
-                        verdict = Verdict {
-                            language,
+                    Outcome::Decided(l, true) => {
+                        verdict = Some(Verdict {
+                            language: l,
                             tier: Tier::Folder,
-                        };
+                        });
+                        break;
+                    }
+                    Outcome::Decided(l, false) => {
+                        verdict = Some(by_majority(p, l, Tier::Folder));
                         break;
                     }
                     Outcome::Mixed => break,
                     Outcome::Undecided => folder = (!f.is_empty()).then(|| dir(&f).to_owned()),
                 }
             }
+            // The file rule: its own content, else the majority of its
+            // folder's decisive files, else the repository's, else
+            // Objective-C.
+            let verdict = verdict.unwrap_or_else(|| {
+                let l = of(p).map(language).unwrap_or_else(|| {
+                    let folder = by_dir.get(dir(p)).map(Vec::as_slice).unwrap_or(&[]);
+                    majority(folder.iter().copied())
+                        .or(repo_majority)
+                        .unwrap_or(OBJECTIVE_C)
+                });
+                Verdict {
+                    language: l,
+                    tier: Tier::File,
+                }
+            });
             decided.insert(p.clone(), verdict);
         }
         decided
@@ -333,8 +394,9 @@ pub(crate) fn verdicts<'a, 'b>(
 }
 
 /// `--m-verdict-v1`: one line `{"paths": [...]}` in, one line
-/// `{"need": [...]}` out, one line `{"contents": {path: hex}}` in, one line
-/// `{"verdicts": {path: {"language", "tier"}}}` out.
+/// `{"need": [...]}` out; then lines `{"batch": {path: hex}}` in, each file
+/// classified as it arrives and its bytes dropped, until `{"done": true}`;
+/// then one line `{"verdicts": {path: {"language", "tier"}}}` out.
 pub(crate) fn run() -> std::io::Result<()> {
     use std::io::{BufRead, Write};
     #[derive(serde::Deserialize)]
@@ -342,8 +404,11 @@ pub(crate) fn run() -> std::io::Result<()> {
         paths: Vec<String>,
     }
     #[derive(serde::Deserialize)]
-    struct Contents {
-        contents: BTreeMap<String, String>,
+    struct Batch {
+        #[serde(default)]
+        batch: BTreeMap<String, String>,
+        #[serde(default)]
+        done: bool,
     }
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
@@ -355,16 +420,22 @@ pub(crate) fn run() -> std::io::Result<()> {
     serde_json::to_writer(&mut out, &serde_json::json!({ "need": plan.needs() }))?;
     out.write_all(b"\n")?;
     out.flush()?;
-    line.clear();
-    input.read_line(&mut line)?;
-    let contents: Contents = serde_json::from_str(&line).map_err(std::io::Error::other)?;
-    // Each file's raw bytes, sent as hex so no byte is lost on the way.
-    let raw: BTreeMap<&str, Vec<u8>> = contents
-        .contents
-        .iter()
-        .filter_map(|(p, h)| Some((p.as_str(), unhex(h)?)))
-        .collect();
-    let verdicts = plan.decide(|p| raw.get(p).map(Vec::as_slice));
+    let mut named: BTreeMap<String, Option<bool>> = BTreeMap::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line)? == 0 {
+            return Err(std::io::Error::other("the .m contents ended before done"));
+        }
+        let batch: Batch = serde_json::from_str(&line).map_err(std::io::Error::other)?;
+        for (p, h) in batch.batch {
+            // Raw bytes as hex, so no byte is lost on the way.
+            named.insert(p, unhex(&h).and_then(|b| classify(&b)));
+        }
+        if batch.done {
+            break;
+        }
+    }
+    let verdicts = plan.decide_classified(&named);
     serde_json::to_writer(&mut out, &serde_json::json!({ "verdicts": verdicts }))?;
     out.write_all(b"\n")?;
     out.flush()
@@ -503,7 +574,7 @@ mod tests {
                 row("data/run.m", MATLAB, Folder),
                 row("ios/A.m", OBJECTIVE_C, Folder),
                 row("ios/sub/B.m", MATLAB, Folder),
-                row("odd/calls.m", OBJECTIVE_C, File),
+                row("odd/calls.m", MATLAB, File),
                 row("scripts/run.m", MATLAB, Folder),
             ]
         );
@@ -621,6 +692,56 @@ mod tests {
         assert_eq!(classify(&utf16), Some(true));
         assert_eq!(unhex("00ff7a"), Some(vec![0, 255, b'z']));
         assert_eq!(unhex("0g"), None);
+    }
+
+    #[test]
+    fn a_file_naming_no_language_follows_the_majority() {
+        use Tier::*;
+        // A MATLAB repository of 20 function files, one stray Objective-C file
+        // and a call-only script.
+        let names: Vec<String> = (0..20).map(|k| format!("f{k}.m")).collect();
+        let mut files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), FUNCTION)).collect();
+        files.push(("script.m", CALLS));
+        let without = run(&files);
+        files.push(("stray.m", OBJC));
+        let with = run(&files);
+        assert!(with.contains(&row("script.m", MATLAB, RepoContent)));
+        assert!(with.contains(&row("stray.m", OBJECTIVE_C, File)));
+        // The stray file changes no other file's verdict.
+        let others: Vec<_> = with
+            .iter()
+            .filter(|(p, _, _)| p != "stray.m")
+            .cloned()
+            .collect();
+        assert_eq!(others, without);
+        // The mirror image: an Objective-C library with one stray MATLAB file.
+        let mut files: Vec<(&str, &[u8])> = vec![
+            ("A.m", OBJC),
+            ("B.m", OBJC),
+            ("C.m", C_BODY),
+            ("calls.m", CALLS),
+        ];
+        let without = run(&files);
+        files.push(("stray.m", FUNCTION));
+        let with = run(&files);
+        assert!(with.contains(&row("calls.m", OBJECTIVE_C, RepoContent)));
+        assert!(with.contains(&row("stray.m", MATLAB, File)));
+        let others: Vec<_> = with
+            .iter()
+            .filter(|(p, _, _)| p != "stray.m")
+            .cloned()
+            .collect();
+        assert_eq!(others, without);
+        // A 1:1 tie: decisive files keep their own, the call-only file is
+        // Objective-C.
+        assert_eq!(
+            run(&[("f.m", FUNCTION), ("A.m", OBJC), ("calls.m", CALLS)]),
+            [
+                row("A.m", OBJECTIVE_C, File),
+                row("calls.m", OBJECTIVE_C, File),
+                row("f.m", MATLAB, File)
+            ]
+        );
     }
 
     #[test]

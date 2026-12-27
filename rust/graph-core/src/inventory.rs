@@ -912,12 +912,14 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
         .copied()
         .filter(|b| needs.contains(b.path))
         .collect();
-    let mut texts: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+    // Each needed file is classified as it is read; only that is kept.
+    let mut named: std::collections::BTreeMap<String, Option<bool>> =
+        std::collections::BTreeMap::new();
     batch(&root, &wanted, |path, blob| {
-        texts.insert(path.to_owned(), blob.data);
+        named.insert(path.to_owned(), m_verdict::classify_bytes(&blob.data));
         Ok(())
     })?;
-    inv.m_verdicts = plan.decide(|p| texts.get(p).map(Vec::as_slice));
+    inv.m_verdicts = plan.decide_classified(&named);
     batch(&root, &selected, |path, blob| {
         include(&mut inv, path, blob);
         Ok(())

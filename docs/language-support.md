@@ -1233,13 +1233,14 @@ and asset catalogs (`.xcodeproj`, `.xcworkspace`, `.pbxproj`, `.xcassets`),
 `.podspec`, `Podfile` and `.pch`; for MATLAB `.mat`, `.mlx`, `.slx`,
 `.mlapp` and `.m` files in `+package` or `@class` folders. A `.h` file, a
 `private` folder, `.fig` and `.prj` are neutral. Strong evidence for one
-language decides every `.m` file of the repository. Without any, the `.m`
-files' content decides together: if every file whose content names a
-language agrees, all of them are that language, and none naming one is
-Objective-C. Strong evidence for both, or content that disagrees, sends
-each folder through the same two steps over its own files, then to its
-nearest decided parent; a folder nothing decides leaves each file to its
-content, Objective-C when that names no language. Under a MATLAB verdict a
+language decides every `.m` file of the repository. Without any, the
+language the strict majority of the `.m` files' content names decides
+them all, and none naming one is Objective-C. Strong evidence for both, or
+a tie, sends each folder through the same two steps over its own files,
+then to its nearest decided parent; a folder nothing decides leaves each
+file to its content. A file whose content names a language always keeps
+it; one whose content names none takes the strict majority of its folder,
+then of the repository, then Objective-C. Under a MATLAB verdict a
 file whose content is decisively Objective-C is read as Objective-C. The
 verdict comes from the whole listing, before any selection, and with the
 tier that decided it is part of a `.m` file's cache key.

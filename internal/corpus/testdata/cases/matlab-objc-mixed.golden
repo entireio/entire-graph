@@ -1,7 +1,6 @@
-stats files=11 parsed=11 symbols=13 relations=23 partial_failures=2 completeness=degraded
+stats files=11 parsed=11 symbols=14 relations=24 partial_failures=1 completeness=degraded
 languages MATLAB=semantic Objective-C++=inventory-only Objective-C=semantic
 failure E_PARSE_ERROR "ios/Looks.m"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 1 near \"y\"; missing ; at line 3 column 4 near \"end\""
-failure E_PARSE_ERROR "odd/table.m"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"X(red)\\nX(blue)\""
 file "both/Bridge.m" Objective-C
 file "both/f.m" MATLAB
 file "both/x.mm" Objective-C++
@@ -11,7 +10,7 @@ file "data/fit.m" MATLAB
 file "ios/Looks.m" Objective-C
 file "ios/Widget.h" Objective-C
 file "ios/Widget.m" Objective-C
-file "odd/table.m" Objective-C
+file "odd/table.m" MATLAB
 file "scripts/prep.m" MATLAB
 external external:type:NSObject type "NSObject"
 symbol Objective-C:both/Bridge.m:class:Bridge 2-5 "@implementation Bridge - (void)run { [self stop]; } - (void)stop {} @end"
@@ -25,6 +24,7 @@ symbol Objective-C:ios/Widget.h:class:Widget 2-4 "@interface Widget : NSObject -
 symbol Objective-C:ios/Widget.m:class:Widget 2-5 "@implementation Widget - (void)draw { [self layout]; } - (void)layout {} @end"
 symbol Objective-C:ios/Widget.m:method:Widget.draw 3-3 "- (void)draw" qualified "Widget.draw" in Objective-C:ios/Widget.m:class:Widget
 symbol Objective-C:ios/Widget.m:method:Widget.layout 4-4 "- (void)layout" qualified "Widget.layout" in Objective-C:ios/Widget.m:class:Widget
+symbol MATLAB:odd/table.m:script:table 1-2 "table"
 symbol MATLAB:scripts/prep.m:function:prep 2-4 "function r = prep(x)"
 symbol MATLAB:scripts/prep.m:function:offset 6-8 "function o = offset(x)"
 CALLS MATLAB:data/fit.m:function:fit -> MATLAB:scripts/prep.m:function:prep import_resolved 0.9 module/symbol
@@ -46,8 +46,9 @@ DEFINES file:ios/Widget.h -> Objective-C:ios/Widget.h:class:Widget exact 1 file/
 DEFINES file:ios/Widget.m -> Objective-C:ios/Widget.m:class:Widget exact 1 file/symbol
 DEFINES file:ios/Widget.m -> Objective-C:ios/Widget.m:method:Widget.draw exact 1 file/symbol
 DEFINES file:ios/Widget.m -> Objective-C:ios/Widget.m:method:Widget.layout exact 1 file/symbol
+DEFINES file:odd/table.m -> MATLAB:odd/table.m:script:table exact 1 file/symbol
 DEFINES file:scripts/prep.m -> MATLAB:scripts/prep.m:function:offset exact 1 file/symbol
 DEFINES file:scripts/prep.m -> MATLAB:scripts/prep.m:function:prep exact 1 file/symbol
 EXTENDS Objective-C:ios/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:ios/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
-records sha256 815bdfb206b15997840106b6b80922cd8d355d0e656be4e593aa1aec06fbbe7b
+records sha256 9857b88210f746cbb531898ef39ccd626b0a70dc89d9cbbd96110ba99de805b8
