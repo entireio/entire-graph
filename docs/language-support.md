@@ -646,15 +646,20 @@ supplies it.
 In Java, C#, C++, Kotlin, Scala, Swift, Dart and Groovy, a call without a
 receiver such as `fetch()` binds to a method only when the method belongs to
 a class the caller can reach: its own class, a class that encloses it, or an
-ancestor of either. Parts of one class count as that class: a C# partial
-class, a Scala companion object, a Kotlin companion object, a Swift
-extension, the receiver type of a Kotlin extension function and the type a
-Dart extension is on. A C++ member defined out of line has the class of its
-declaration. So `fetch()` inside `Caller.go()` gives no edge to
+ancestor of either. Parts of one class count as that class and their
+ancestors as its own: a C# `partial` class, a Scala class and its companion
+object in one file, a Kotlin companion object, a Swift extension (a protocol
+extension's members reach the classes that adopt the protocol), the receiver
+type of a Kotlin extension function and the type a Dart extension is on. A
+C++ member defined out of line has the class of its declaration, as a caller
+and as a target. So `fetch()` inside `Caller.go()` gives no edge to
 `Service.fetch` of an unrelated class, in the same file or another one. A
-function outside every class, a constructor and a target named by an import
-(a Java `import static`, a C# `using static`, a Scala import) are not judged
-by this rule.
+method the caller cannot reach still makes a name ambiguous: it does not
+leave another file's namesake as the one match. A function outside every
+class, a constructor, a qualified C++ call and a target an import binds (a
+Java `import static` of a method its class declares, a C# `using static`, a
+Scala import) are not judged by this rule. A Java static import of an
+inherited member takes the name-only path and so gets no edge.
 
 Ancestors come from the full profile's type hierarchy. The fast profile has
 none, so there a bare call reaches only the caller's own and enclosing

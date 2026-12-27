@@ -23,7 +23,7 @@ symbol Dart:shapes.dart:function:main 16-16 "void main()"
 symbol Dart:shapes_part.dart:function:partFn 2-2 "double partFn()"
 CALLS Dart:shapes.dart:function:main -> Dart:shapes.dart:method:Circle.area type_inferred 0.85 file/symbol
 CALLS Dart:shapes.dart:method:Circle.area -> Dart:shapes.dart:function:helper exact 0.92 file/symbol
-CALLS Dart:shapes.dart:method:CircleX.twice -> Dart:shapes.dart:method:Circle.area exact 0.92 file/symbol
+CALLS Dart:shapes.dart:method:CircleX.twice -> Dart:shapes.dart:method:Circle.area name_only 0.62 file/symbol
 CALLS Dart:shapes_part.dart:function:partFn -> Dart:shapes.dart:function:helper import_resolved 0.9 module/symbol
 CONSTRUCTS Dart:shapes.dart:function:main -> Dart:shapes.dart:class:Circle exact 0.92 file/symbol
 CONTAINS Dart:shapes.dart:class:Circle -> Dart:shapes.dart:method:Circle.Circle exact 1 file/symbol
@@ -54,4 +54,4 @@ IMPORTS file:shapes.dart -> file:shapes_part.dart import_resolved 0.9 module/fil
 IMPORTS file:shapes_part.dart -> file:shapes.dart import_resolved 0.9 module/file
 INHERITS Dart:shapes.dart:class:Circle -> Dart:shapes.dart:class:Shape exact 0.9 file/symbol
 OVERRIDES Dart:shapes.dart:method:Circle.area -> Dart:shapes.dart:method:Shape.area exact 0.85 module/symbol
-records sha256 7bfa1bab94883448c96cffe55abfc059f677a7d5bcee96a6b6b138e9213d0f15
+records sha256 041415043b508f6fe0f0b90307759358521d72ed60db34570afbcd0388ad1e65

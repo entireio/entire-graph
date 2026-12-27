@@ -1159,10 +1159,10 @@ fn java_sealed_class_supertypes_stop_at_permits() {
             "package app;\n\nimport static p.Child.foo;\n\npublic class App {\n    public int go() {\n        return foo();\n    }\n}\n",
         ),
     ]);
-    assert_eq!(
-        calls(&rows, "src/app/App.java:App.go"),
-        ["CALLS src/app/App.java:App.go -> src/p/Parent.java:Parent.foo"]
-    ); // The class relation reads the same header: Parent, not `Parent permits Leaf`.
+    // An inherited member takes the name-only path, where a bare call
+    // reaches no method of a class the caller cannot reach.
+    assert_name_only(&rows, "src/app/App.java:App.go");
+    // The class relation reads the same header: Parent, not `Parent permits Leaf`.
     let extends: Vec<_> = rows.iter().filter(|r| r.starts_with("EXTENDS ")).collect();
     assert_eq!(
         extends,
@@ -1189,10 +1189,9 @@ fn java_relative_nested_superclass_resolves_through_its_outer_type() {
             "package app;\n\nimport static p.Child.foo;\n\npublic class App {\n    public int go() {\n        return foo();\n    }\n}\n",
         ),
     ]);
-    assert_eq!(
-        calls(&rows, "src/app/App.java:App.go"),
-        ["CALLS src/app/App.java:App.go -> src/p/Outer.java:Base.foo"]
-    );
+    // An inherited member takes the name-only path, where a bare call
+    // reaches no method of a class the caller cannot reach.
+    assert_name_only(&rows, "src/app/App.java:App.go");
 }
 
 fn edges_into(rows: &[String], prefix: &str) -> usize {
@@ -1794,15 +1793,8 @@ fn java_static_imports_outside_the_boundary_fall_back_to_name_only() {
             "package app;\n\nimport static p.K.create;\n\npublic class App {\n    public int go() {\n        return create();\n    }\n}\n",
         ),
     ]);
-    // Both reach main's name-only targets, and neither gets an external edge.
-    assert_eq!(
-        calls(&rows, "src/u/U.java:U.r"),
-        ["CALLS src/u/U.java:U.r -> src/b/Base.java:Base.f"]
-    );
-    assert_eq!(
-        calls(&rows, "src/app/App.java:App.go"),
-        ["CALLS src/app/App.java:App.go -> src/p/K.kt:K.Factory.create"]
-    );
+    // Both take the name-only path, where a bare call reaches no method of
+    // a class the caller cannot reach, and neither gets an external edge.
     for from in ["src/u/U.java:U.r", "src/app/App.java:App.go"] {
         assert_name_only(&rows, from);
     }

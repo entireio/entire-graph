@@ -429,7 +429,7 @@ impl Calls<'_> {
         // reach. The import paths below (a binding, a Java static import, a
         // C# `using static`) name their target and are not judged here, nor
         // are the names of the flow pass (`allow_methods`), which spell
-        // qualified calls bare.
+        // qualified calls bare. The same-file and global lookups below are.
         let reach = std::cell::OnceCell::new();
         let reaches = |s: &Symbol| {
             allow_methods
@@ -768,14 +768,17 @@ impl Calls<'_> {
         // candidates have already been considered in the active script's
         // lexical scope. Do not reintroduce hidden names via the workspace.
         let mut it = candidates.filter(|s| {
-            (lang != "Svelte" || s.file_path != self.source.path)
-                && self.unbound_visible(from, s)
-                && reaches(s)
+            (lang != "Svelte" || s.file_path != self.source.path) && self.unbound_visible(from, s)
         });
         let Some(first) = it.next() else {
             return vec![];
         };
         let Some(second) = it.next() else {
+            // A method the caller cannot reach gets no edge, though as a
+            // namesake it still makes the name ambiguous.
+            if !reaches(first) {
+                return vec![];
+            }
             // Another file's name reaches this one through scope: a Python
             // import or a JavaScript or TypeScript global declaration.
             let (reason, scope) = match lang {

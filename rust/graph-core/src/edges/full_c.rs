@@ -451,28 +451,43 @@ impl<'a> Resolver<'a> {
             }
         }
         // A bare C++ call binds to a method only of a class the caller can
-        // reach. A qualified call names its class in its path; C has no
-        // methods to reach and is not judged, nor are the names of the flow
-        // pass (`allow_methods`).
+        // reach; a member defined out of line has the class of its
+        // declaration. A qualified call names its class in its path; C has
+        // no methods to reach and is not judged, nor are the names of the
+        // flow pass (`allow_methods`).
         let reach = std::cell::OnceCell::new();
-        let candidates = candidates.filter(|s| {
-            allow_methods
-                || calls.iter().any(|call| call.path == s.qualified_name)
-                || reach
-                    .get_or_init(|| {
-                        Reach::new(
-                            &from.language,
-                            Some(from),
-                            self.index.class_owner(from).unwrap_or(""),
-                            self.symbols,
-                            Some(self.supers),
-                        )
-                    })
-                    .reaches(s)
-        });
+        let reaches = |s: &Symbol| {
+            if allow_methods
+                || calls
+                    .iter()
+                    .any(|call| call.path.contains('.') && call.path == s.qualified_name)
+            {
+                return true;
+            }
+            let reach = reach.get_or_init(|| {
+                Reach::new(
+                    &from.language,
+                    Some(from),
+                    self.index.class_owner(from).unwrap_or(""),
+                    self.symbols,
+                    Some(self.supers),
+                    &|_| vec![],
+                )
+            });
+            match s.cpp.as_ref().filter(|m| !m.definition_name.is_empty()) {
+                Some(_) if s.kind != "method" => self
+                    .index
+                    .class_owner(s)
+                    .is_none_or(|owner| reach.reaches_class(owner)),
+                _ => reach.reaches(s),
+            }
+        };
         let mut best: Option<&Symbol> = None;
         let mut n = 0;
-        for to in candidates.clone().filter(|s| s.file_path == from.file_path) {
+        for to in candidates
+            .clone()
+            .filter(|s| s.file_path == from.file_path && reaches(s))
+        {
             n += 1;
             if best.is_none_or(|b| {
                 b.start_line.abs_diff(from.start_line) > to.start_line.abs_diff(from.start_line)
@@ -506,7 +521,12 @@ impl<'a> Resolver<'a> {
             }
             multiple = true;
         }
+        // A method the caller cannot reach gets no edge, though as a
+        // namesake it still makes the name ambiguous.
         if !multiple {
+            if !reaches(first) {
+                return;
+            }
             send(
                 first,
                 0.68,
@@ -516,7 +536,7 @@ impl<'a> Resolver<'a> {
                 None,
             );
         } else {
-            for to in candidates {
+            for to in candidates.filter(|s| reaches(s)) {
                 send(
                     to,
                     0.62,

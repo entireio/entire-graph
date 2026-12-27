@@ -1710,6 +1710,18 @@ impl Calls<'_> {
             from.map_or("", |s| s.container_id.as_str()),
             &self.source.symbols,
             self.supers,
+            &|name| {
+                let short = name.rsplit('.').next().unwrap_or(name);
+                self.global
+                    .get(short)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|s| {
+                        is_type(s) && s.qualified_name == name && s.language == self.source.language
+                    })
+                    .collect()
+            },
         )
     }
 
@@ -2057,8 +2069,10 @@ impl Calls<'_> {
                         );
                     }
                 } else if lang == "Dart" {
+                    // A namesake the caller cannot reach still makes the
+                    // name ambiguous; it only gets no edge.
                     if let Some(to) =
-                        dart::sibling(&self.source.path, candidates.filter(|s| reaches(s)))
+                        dart::sibling(&self.source.path, candidates).filter(|s| reaches(s))
                     {
                         add(
                             to,

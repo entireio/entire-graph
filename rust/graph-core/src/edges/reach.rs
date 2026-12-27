@@ -1,6 +1,7 @@
-//! Which methods a bare call (`fetch()`, no receiver) can bind to. Every
-//! bare-call path of the fast and full profiles asks `Reach` before it
-//! accepts a candidate of kind `method`.
+//! Which methods a bare call (`fetch()`, no receiver) can bind to. The
+//! bare-call paths of the fast scan, `bound_targets` and the C++ resolver
+//! ask `Reach` before they accept a candidate of kind `method`; import
+//! paths and the flow pass name or spell their targets otherwise.
 use super::*;
 
 /// The languages where a bare call may name a method of an enclosing class.
@@ -43,6 +44,27 @@ pub(super) fn kotlin_receiver(s: &Symbol) -> Option<&str> {
     )
 }
 
+// The receiver class of a Kotlin extension function, unless the receiver
+// is one of its own type parameters (`fun <T : Bound> T.f()`), which the
+// extension pass reads with its bound.
+fn kotlin_receiver_class(s: &Symbol) -> Option<&str> {
+    let receiver = kotlin_receiver(s)?;
+    let parameters = s
+        .signature
+        .split_once("fun")
+        .map(|(_, rest)| rest.trim_start())
+        .filter(|rest| rest.starts_with('<'))
+        .and_then(|rest| rest[1..].split_once('>'))
+        .map_or("", |(list, _)| list);
+    let declared = parameters.split(',').any(|p| {
+        p.split(':')
+            .next()
+            .and_then(|p| p.split_whitespace().next_back())
+            == Some(receiver)
+    });
+    (!declared).then_some(receiver)
+}
+
 // The languages whose bare calls `Reach` judges. In Rust the bare-name
 // scan also collects `Type::name()` paths, an Elixir `import` makes another
 // module's functions bare-callable and is not read, and Ruby's ancestry is
@@ -65,11 +87,15 @@ fn dart_on(s: &Symbol) -> Option<&str> {
     on.split(['<', '{']).next().filter(|t| !t.is_empty())
 }
 
-// Languages that declare one type in several parts: C# partial classes, a
-// Scala companion object, Swift extensions and Rust `impl` blocks. Their
-// parts share the qualified name but not the symbol.
-fn parts(language: &str) -> bool {
-    matches!(language, "C#" | "Scala" | "Swift" | "Rust")
+// Whether `s` is one part of a type declared in several, which share the
+// qualified name but not the symbol: a C# `partial` class, a Scala class
+// and its companion object in one file, a Swift type and its extensions.
+fn part(s: &Symbol) -> bool {
+    match s.language.as_str() {
+        "C#" => s.signature.split_whitespace().any(|w| w == "partial"),
+        "Scala" | "Swift" => true,
+        _ => false,
+    }
 }
 
 // The qualified name of the type that declares `s`: `Caller` of
@@ -83,57 +109,66 @@ fn owner_name(s: &Symbol) -> Option<&str> {
 }
 
 /// The classes a caller can reach a method of with a bare call: its own
-/// class, every declaration enclosing it, the ancestors of each, and the
-/// parts of any of them declared apart (partial classes, companion objects,
-/// extensions). Ancestors come from the full profile's hierarchy; without
-/// it they are unknown, and a method only they declare is not reachable.
+/// class, every declaration enclosing it, the other parts of these (partial
+/// classes, companion objects, extensions and the type a Dart extension is
+/// on), and the ancestors of all of them. Ancestors come from the full
+/// profile's hierarchy; without it they are unknown, and a method only they
+/// declare is not reachable.
 pub(super) struct Reach<'s> {
     // False where the language is not judged: every method is reachable.
     judged: bool,
     ids: HashSet<&'s str>,
+    // Qualified names of the parts, for a member recorded without a
+    // container (a Swift extension's); a Scala name counts in the caller's
+    // file only, where a companion object must be declared.
     names: HashSet<&'s str>,
+    file: &'s str,
 }
 
 impl<'s> Reach<'s> {
     /// `language` is the caller's file's; `owner` is the class of `from`
     /// (its container, or for a C++ member defined out of line the class of
-    /// its declaration); `symbols` are the symbols of the caller's file.
+    /// its declaration); `symbols` are the symbols of the caller's file;
+    /// `types` gives the types of a qualified name in the caller's language.
     pub(super) fn new(
         language: &str,
         from: Option<&'s Symbol>,
         owner: &'s str,
         symbols: &'s [Symbol],
         supers: Option<&'s HashMap<&'s str, Vec<&'s str>>>,
+        types: &dyn Fn(&str) -> Vec<&'s Symbol>,
     ) -> Self {
         let mut reach = Reach {
             judged: judged(language),
             ids: HashSet::new(),
             names: HashSet::new(),
+            file: "",
         };
         let Some(from) = from.filter(|_| reach.judged) else {
             return reach;
         };
-        let parts = parts(&from.language);
-        if parts && from.kind == "method" {
+        reach.file = &from.file_path;
+        let mut chain: Vec<&'s Symbol> = vec![];
+        let mut named: Vec<&'s str> = vec![];
+        if from.language == "Swift" && from.kind == "method" {
             // A Swift extension's method has no container, only its name.
-            reach.names.extend(owner_name(from));
+            named.extend(owner_name(from));
         }
-        reach.names.extend(kotlin_receiver(from));
-        let mut chain = vec![];
+        named.extend(kotlin_receiver_class(from));
         let mut at = if is_type(from) || from.kind == "module" {
             from.id.as_str()
         } else {
             owner
         };
+        // The caller's class may be declared in another file (a C++ header):
+        // its ancestors count even when its symbol is not at hand.
+        let mut roots: Vec<&'s str> = vec![];
         while !at.is_empty() && reach.ids.insert(at) {
-            chain.push(at);
+            roots.push(at);
             let Some(s) = symbols.iter().find(|s| s.id == at) else {
                 break;
             };
-            if parts {
-                reach.names.insert(&s.qualified_name);
-            }
-            reach.names.extend(dart_on(s));
+            chain.push(s);
             at = &s.container_id;
         }
         // A type whose span holds the caller encloses it, also where the
@@ -145,27 +180,44 @@ impl<'s> Reach<'s> {
                 && from.source_end_byte <= s.source_end_byte
                 && reach.ids.insert(&s.id)
             {
-                chain.push(&s.id);
-                if parts {
-                    reach.names.insert(&s.qualified_name);
-                }
+                roots.push(&s.id);
+                chain.push(s);
             }
+        }
+        for s in &chain {
+            if part(s) {
+                named.push(&s.qualified_name);
+            }
+            named.extend(dart_on(s));
         }
         // A Kotlin companion object is part of its class.
         if from.language == "Kotlin" {
             for s in symbols {
                 if is_type(s)
-                    && chain.contains(&s.container_id.as_str())
+                    && chain.iter().any(|c| c.id == s.container_id)
                     && s.signature.split_whitespace().any(|w| w == "companion")
                 {
                     reach.ids.insert(&s.id);
                 }
             }
         }
+        for name in named {
+            reach.names.insert(name);
+            for s in types(name) {
+                // An extension's type is one type; parts must be parts, and a
+                // Scala companion sits in its class's file.
+                if (part(s) || matches!(from.language.as_str(), "Dart" | "Kotlin"))
+                    && (s.language != "Scala" || s.file_path == from.file_path)
+                    && reach.ids.insert(&s.id)
+                {
+                    roots.push(&s.id);
+                }
+            }
+        }
         let Some(supers) = supers else {
             return reach;
         };
-        let mut pending: Vec<_> = chain.iter().map(|&id| (id, 0)).collect();
+        let mut pending: Vec<_> = roots.into_iter().map(|id| (id, 0)).collect();
         while let Some((id, depth)) = pending.pop() {
             if depth > 32 {
                 continue;
@@ -173,10 +225,22 @@ impl<'s> Reach<'s> {
             for &base in supers.get(id).into_iter().flatten() {
                 if reach.ids.insert(base) {
                     pending.push((base, depth + 1));
+                    // A Swift protocol extension's members carry only the
+                    // protocol's name, the last field of its id.
+                    if from.language == "Swift" {
+                        if let Some((_, name)) = base.rsplit_once(':') {
+                            reach.names.insert(name.split('#').next().unwrap_or(name));
+                        }
+                    }
                 }
             }
         }
         reach
+    }
+
+    /// Whether a bare call can bind to a method of the class `owner`.
+    pub(super) fn reaches_class(&self, owner: &str) -> bool {
+        !self.judged || self.ids.contains(owner)
     }
 
     /// Whether a bare call can bind to `to`. Anything but a method, a
@@ -192,7 +256,10 @@ impl<'s> Reach<'s> {
         {
             return true;
         }
-        self.ids.contains(to.container_id.as_str()) || name.is_some_and(|n| self.names.contains(n))
+        self.ids.contains(to.container_id.as_str())
+            || name.is_some_and(|n| {
+                self.names.contains(n) && (to.language != "Scala" || to.file_path == self.file)
+            })
     }
 }
 
@@ -428,6 +495,34 @@ mod tests {
             )],
             &[("Child.a", "Parent.local"), ("ChildX.viaExt", "Child.a")],
         ),
+        (
+            &[(
+                "k.dart",
+                "class Parent { void local() {} }\nclass Child extends Parent {}\nextension ChildX on Child { void viaExt() { local(); } }\n",
+            )],
+            &[("ChildX.viaExt", "Parent.local")],
+        ),
+        (
+            &[
+                ("P.swift", "protocol P {}\nextension P { func h() {} }\nclass Parent { func local() {} }\nclass Child: Parent {}\n"),
+                ("C.swift", "class C: P { func go() { h() } }\nextension Child { func x() { local() } }\n"),
+            ],
+            &[("C.go", "P.h"), ("Child.x", "Parent.local")],
+        ),
+        (
+            &[(
+                "o.cpp",
+                "class Out { public:\n  void inl() {}\n  void outLine();\n};\nvoid Out::outLine() { inl(); }\n",
+            )],
+            &[("outLine", "Out.inl")],
+        ),
+        (
+            &[
+                ("d.h", "class Base { public: void shared(); };\nclass Derived : public Base { public: void go(); };\n"),
+                ("d.cpp", "#include \"d.h\"\nvoid Base::shared() {}\nvoid Derived::go() { shared(); }\n"),
+            ],
+            &[("go", "shared")],
+        ),
     ];
 
     #[test]
@@ -441,6 +536,33 @@ mod tests {
                     "{from} calls {found:?}, not {to}"
                 );
             }
+        }
+    }
+
+    // A C++ member defined out of line belongs to its class, as a target too;
+    // a C# or Scala name shared with an unrelated type is not a part of it.
+    #[test]
+    fn same_names_and_out_of_line_definitions_do_not_make_a_class_reachable() {
+        for files in [
+            &[(
+                "s.cpp",
+                "class Service { public: void fetch(); };\nvoid Service::fetch() {}\nclass Caller { public:\n  void own() {}\n  void go() { fetch(); own(); }\n};\n",
+            )][..],
+            &[
+                ("A.cs", "namespace A { class Caller {\n  void own() {}\n  void go() { fetch(); own(); }\n} }\n"),
+                ("B.cs", "namespace B { class Caller { void fetch() {} } }\n"),
+            ],
+            &[
+                ("A.scala", "class Caller {\n  def own(): Unit = {}\n  def go(): Unit = {\n    fetch()\n    own()\n  }\n}\n"),
+                ("B.scala", "package b\nobject Caller {\n  def fetch(): Unit = {}\n}\n"),
+            ],
+        ] {
+            let rows = rows(files, true);
+            let found = callees(&rows, "Caller.go");
+            assert!(
+                found.iter().all(|t| t.starts_with("Caller.own")),
+                "{files:?}: {found:?}"
+            );
         }
     }
 
