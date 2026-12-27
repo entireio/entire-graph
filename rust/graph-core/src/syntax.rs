@@ -754,7 +754,6 @@ fn parse_tree(
     }
     let masked = match lang {
         Language::TypeScript => std::borrow::Cow::Owned(mask::typescript(src, tsx)),
-        Language::Zsh => std::borrow::Cow::Owned(mask::zsh(src)),
         Language::Java => std::borrow::Cow::Owned(mask::java(src)),
         Language::FSharp => std::borrow::Cow::Owned(mask::fsharp(src)),
         Language::CSharp => std::borrow::Cow::Owned(mask::csharp(src)),

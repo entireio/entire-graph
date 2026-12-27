@@ -656,10 +656,40 @@ and browser-side script tags in Astro are outside this analysis.
 
 ## Shell scripts
 
+In Bash and Zsh, `source` and `.` create an `IMPORTS` edge to a script in
+the same language. A literal path resolves beside the calling script first,
+then from the repository root. For example, after `source ./lib.zsh` or
+`. "./lib.zsh"`, a call to a function defined in that file resolves through
+the import. Both edges have resolution `import_resolved` and confidence
+`0.9`. This also works in an extensionless script with a Zsh shebang.
+Calls to functions defined in the same file have resolution `exact` and
+confidence `0.92` whether or not the script sources another file.
+
+In Zsh, after `here=$(dirname "$0")`, both `source "$here/sub"/lib.zsh`
+and `. "$here/sub/lib.zsh"` use the library in `sub`. The assignment must
+reach the command. A function can use a directory captured at the top
+level. Inside a function, Zsh sets `$0` to the function name by default,
+so evaluating `dirname "$0"` there cannot establish the script directory.
+The same applies when the script has already reassigned `$0`. A directory
+captured before that write remains usable. Assigning `here` after the
+source command or using `$BASH_SOURCE` cannot establish the directory.
+
+Zsh records the file import in `( . ./lib.zsh; helper )` and resolves
+`helper` inside the subshell. The imported function goes out of scope
+when the subshell exits. This also applies to command and process
+substitutions. In `source <(emit)` the generated input has no static
+filename. Quoting the same characters, as in `source '<(emit)'`, names
+a literal file.
+
+For missing or dynamic source paths the shells intentionally differ.
+Zsh suppresses name-only matches for commands in the affected scope.
+Local definitions and resolved imports can still identify the target.
+A missing literal path can still appear as an external import. Bash
+keeps its generic command lookup, which can produce a `name_only`
+match in the full profile.
+
 In Bash, a command that names a script file (`./b.sh`, `bash b.sh`) is a
-`CALLS` edge from the caller to that file, and `source` or `.` of a file is an
-`IMPORTS` edge through which its functions resolve. A literal path resolves
-beside the calling script, then from the repository root.
+`CALLS` edge from the caller to that file.
 
 A path built from the script's own directory resolves beside the script and
 nowhere else: `"$(dirname "$0")/b.sh"`, or `"$here/b.sh"` and

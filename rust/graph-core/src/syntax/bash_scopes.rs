@@ -1,4 +1,4 @@
-//! Which paths of a Bash script built from the directory the script lives
+//! Which paths of a shell script built from the directory the script lives
 //! in, such as `"$here/b.sh"` or `"$(dirname "$0")/b.sh"`, still name a file
 //! beside it where they are used.
 //!
@@ -15,6 +15,8 @@ use std::ops::Range;
 /// Where a shell path resolves from.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) enum Base {
+    /// A parsed source command whose argument is not a static path.
+    Unknown,
     /// Beside the calling file, then under the repository root.
     #[default]
     Caller,
@@ -86,6 +88,8 @@ pub(crate) struct Effects {
 /// The analysis of one file: its `Shell`, and where its paths are.
 pub(super) struct Analysis {
     pub shell: Shell,
+    // A Zsh source in a child shell makes its functions visible only there.
+    pub child_sources: HashMap<usize, usize>,
     // Each path under the script's own directory, by the start of its word:
     // the path below the directory, and its site.
     paths: HashMap<usize, (String, usize)>,
@@ -116,8 +120,8 @@ pub(super) fn interpreter(command: &str) -> Option<Option<&'static str>> {
     })
 }
 
-pub(super) fn analyze(root: Node, src: &str) -> Analysis {
-    let events = Events::collect(root, src);
+pub(super) fn analyze(root: Node, src: &str, lang: Language) -> Analysis {
+    let events = Events::collect(root, src, lang);
     let sites = events.evaluate(&Facts::new(&events));
     let sources = (events.sources.iter())
         .map(|target| Sourced {
@@ -135,6 +139,7 @@ pub(super) fn analyze(root: Node, src: &str) -> Analysis {
             effects: events.effects(),
         },
         paths: events.paths,
+        child_sources: events.child_sources,
     }
 }
 
@@ -148,6 +153,25 @@ struct Form {
     zero: bool,
 }
 
+impl Form {
+    // Zsh's default FUNCTION_ARGZERO makes $0 the function name inside
+    // a function. BASH_SOURCE is an ordinary variable throughout Zsh.
+    fn trusted_in_zsh(self, facts: &Facts, site: &Event) -> bool {
+        self.zero
+            && site.scope.function.is_none()
+            && !facts.names.get("0").is_some_and(|writes| {
+                writes.iter().any(|w| {
+                    w.scope.function.is_none()
+                        && w.scope
+                            .child
+                            .as_ref()
+                            .is_none_or(|child| child.contains(&site.at))
+                        && facts.before(place_of(w), place(site.at, &site.scope), true)
+                })
+            })
+    }
+}
+
 // Where an event runs.
 #[derive(Debug, Clone, Default)]
 struct Scope {
@@ -155,7 +179,7 @@ struct Scope {
     function: Option<Range<usize>>,
     // In a child shell: a subshell, a substitution, a pipeline stage or a
     // command that `&` sends to the background.
-    child: bool,
+    child: Option<Range<usize>>,
     // In an own-directory form, whose `cd` moves only its child shell.
     form: bool,
     // The innermost part that may not run: a branch of `if` or `case`, the
@@ -220,10 +244,12 @@ struct Event {
 
 #[derive(Default)]
 struct Events {
+    zsh: bool,
     list: Vec<Event>,
     defines: HashSet<String>,
     loops: Vec<Range<usize>>,
     sources: Vec<Option<(String, Base)>>,
+    child_sources: HashMap<usize, usize>,
     paths: HashMap<usize, (String, usize)>,
     sites: usize,
     // The sites whose path is not quoted, which splits on a space in the
@@ -260,9 +286,12 @@ impl Events {
         });
     }
 
-    fn collect(root: Node, src: &str) -> Self {
+    fn collect(root: Node, src: &str, lang: Language) -> Self {
         let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
-        let mut ev = Self::default();
+        let mut ev = Self {
+            zsh: lang == Language::Zsh,
+            ..Self::default()
+        };
         // Variable names an enclosing node has already accounted for.
         let mut claimed = HashSet::<usize>::new();
         // Names declared local so far, by the start of their function.
@@ -331,12 +360,18 @@ impl Events {
                 }
             }
             for child in n.children().into_iter().rev() {
+                // Zsh runs the last foreground pipeline stage in the caller.
+                let separate = background.contains(&child.start())
+                    || (n.ty() == b"pipeline" && (!ev.zsh || child.end() != n.end()));
                 let scope = Scope {
                     function: function.clone(),
-                    child: scope.child
-                        || inner
-                        || n.ty() == b"pipeline"
-                        || background.contains(&child.start()),
+                    child: if separate {
+                        Some(child.start()..child.end())
+                    } else if inner {
+                        Some(span.clone())
+                    } else {
+                        scope.child.clone()
+                    },
                     form,
                     branch: narrower(scope.branch.clone(), branch(n, child)),
                     onward: false,
@@ -464,6 +499,10 @@ impl Events {
                     let mut keeps = true;
                     let mut readonly = keyword == b"readonly";
                     for c in n.children() {
+                        if ev.zsh && assigns_zero(c, src) {
+                            ev.push(c.start()..c.end(), &scope, Kind::Write { name: "0".into() });
+                            continue;
+                        }
                         match c.ty() {
                             b"word" => {
                                 let Some(flag) =
@@ -575,7 +614,7 @@ impl Events {
                     };
                     let plain = n.all_children().iter().any(|c| c.ty() == b"=");
                     let form = value.and_then(|v| own_dir(v, src).map(|f| (f, v)));
-                    let keeps = keeps.filter(|_| plain && !scope.child);
+                    let keeps = keeps.filter(|_| plain && scope.child.is_none());
                     let (Some(local), Some((form, value))) = (keeps, form) else {
                         ev.push(span, &scope, Kind::Write { name });
                         continue;
@@ -630,6 +669,14 @@ impl Events {
                 }
                 b"command" => {
                     if let Some(cmd) = n.field(b"name") {
+                        if ev.zsh && assigns_zero(unwrap(cmd, b"command_name"), src) {
+                            ev.push(
+                                cmd.start()..cmd.end(),
+                                &scope,
+                                Kind::Write { name: "0".into() },
+                            );
+                            continue;
+                        }
                         ev.site(cmd, src, &scope, &mut claimed);
                         let runs = literal(text(cmd)).is_some_and(|c| {
                             matches!(c, "source" | ".") || interpreter(c).is_some()
@@ -698,7 +745,7 @@ impl Events {
     // An own-directory path in `word`: its site, and the event of its head.
     fn site(&mut self, word: Node, src: &str, scope: &Scope, claimed: &mut HashSet<usize>) {
         let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
-        let Some((head, path)) = own_path(word, src) else {
+        let Some((head, path)) = own_path(word, src, self.zsh) else {
             return;
         };
         let site = self.sites;
@@ -731,7 +778,7 @@ impl Events {
     fn parse(code: &str) -> Option<Self> {
         let tree = Parser::new(unsafe { tree_sitter_bash() }).parse(code.as_bytes())?;
         let root = unsafe { ts_tree_root_node(tree.0) };
-        (!root.has_error()).then(|| Self::collect(root, code))
+        (!root.has_error()).then(|| Self::collect(root, code, Language::Bash))
     }
 
     // The code of the trap the command at `span` sets: each of its events
@@ -782,11 +829,22 @@ impl Events {
         // starts with.
         let mut writes = Vec::<String>::new();
         let mut opaque = false;
+        // Even a redirected source only loads functions into its own shell.
+        if let Some(child) = scope
+            .child
+            .as_ref()
+            .filter(|_| self.zsh && matches!(name, "source" | "."))
+        {
+            self.child_sources.insert(span.start, child.end);
+        }
         match name {
             "eval" => opaque = true,
             "source" | "." if fed => opaque = true,
             "source" | "." => {
                 let target = args.first().and_then(|a| {
+                    if self.zsh && process_substitution(*a, src) {
+                        return None;
+                    }
                     let spec = text(*a);
                     match literal(spec) {
                         Some(spec) => Some((spec.to_owned(), Base::Caller)),
@@ -1006,7 +1064,7 @@ impl Events {
                 Kind::Read {
                     name,
                     site: Some(site),
-                } => sites[*site] = facts.read(name, e),
+                } => sites[*site] = facts.read(name, e, self.zsh),
                 Kind::Direct { form, site, value } => {
                     let q = place(value.start, &e.scope);
                     let need = Need {
@@ -1014,7 +1072,9 @@ impl Events {
                         place: true,
                     };
                     sites[*site] = Site {
-                        trusted: !facts.blocked && !facts.moved(q),
+                        trusted: !facts.blocked
+                            && !facts.moved(q)
+                            && (!self.zsh || form.trusted_in_zsh(facts, e)),
                         guard: (facts.sources_before(q, value.start).into_iter())
                             .map(|i| (i, need.clone()))
                             .collect(),
@@ -1201,7 +1261,7 @@ impl<'a> Facts<'a> {
     // own-directory capture or a read, a capture reaches the read, and no
     // capture is evaluated after the shell may have moved, nor read after
     // it when it is relative.
-    fn read(&self, name: &str, e: &Event) -> Site {
+    fn read(&self, name: &str, e: &Event, zsh: bool) -> Site {
         let at = e.at;
         let q = place(at, &e.scope);
         let on_name = || {
@@ -1278,17 +1338,71 @@ impl<'a> Facts<'a> {
         let hidden = (unsets.iter())
             .filter(|(u, reach)| reach.contains(&at) && u.at < at)
             .any(|(u, _)| !visible.iter().any(|(c, ..)| u.at < c.at && c.at < at));
-        let reaches = visible.iter().any(|(c, ..)| match &c.scope.function {
+        // Events are sorted by position. Start at the last visible capture.
+        let reaching = visible.iter().rfind(|(c, ..)| match &c.scope.function {
             None => match (place_of(c), q) {
                 (Place::At(c), Place::At(q) | Place::Onward(q)) => c <= q,
                 _ => false,
             },
             Some(f) => Some(f) == function && c.at < at,
         });
+        let Some((last, form, ..)) = reaching else {
+            return site(false);
+        };
+        // Check $0 where the assignment evaluated it. A function can read
+        // a top-level capture unless a conditional or deferred capture may
+        // replace it with an untrusted value.
+        if zsh
+            && (!form.trusted_in_zsh(self, last)
+                || captures.iter().any(|(c, form, ..)| {
+                    !form.trusted_in_zsh(self, c)
+                        && self.before(place_of(c), q, true)
+                        && (c.end > last.at
+                            || c.scope.onward
+                            || c.scope.function != last.scope.function)
+                }))
+        {
+            return site(false);
+        }
         // The point where a form is evaluated decides its directory.
         let moved = captures.iter().any(|(.., v, _)| self.moved(*v)) || (relative && self.moved(q));
-        site(!hidden && reaches && !moved)
+        site(!hidden && !moved)
     }
+}
+
+// The Zsh grammar parses a numeric assignment as a command word. Only a
+// leading, unquoted word can supply the assignment operator, even when
+// the value continues in a quoted string or expansion.
+fn assigns_zero(node: Node, src: &str) -> bool {
+    let first = if node.ty() == b"concatenation" {
+        let Some(first) = node.children().into_iter().next() else {
+            return false;
+        };
+        first
+    } else {
+        node
+    };
+    first.ty() == b"word"
+        && src
+            .get(first.start()..first.end())
+            .is_some_and(|word| word.starts_with("0=") || word.starts_with("0+="))
+}
+
+// The Zsh grammar may split a process substitution from the adjacent
+// literal prefix, and parses =(...) as an unquoted word.
+pub(super) fn process_substitution(node: Node, src: &str) -> bool {
+    let dynamic = |n: Node| {
+        n.ty() == b"process_substitution"
+            || (n.ty() == b"word"
+                && src
+                    .get(n.start()..n.end())
+                    .is_some_and(|word| word.starts_with("=(")))
+    };
+    dynamic(node)
+        || (node.ty() == b"concatenation" && node.children().into_iter().any(dynamic))
+        || node
+            .sibling(true)
+            .is_some_and(|next| next.start() == node.end() && next.ty() == b"process_substitution")
 }
 
 // A name the shell itself assigns, which never holds a directory the script
@@ -1516,10 +1630,19 @@ fn arguments(command: Node) -> Vec<Node> {
 // The node a wrapper holds when it holds exactly one, such as the string
 // of `"$(...)"` or the command name of `"$here/b.sh"`.
 fn unwrap(node: Node, wrapper: &[u8]) -> Node {
-    match node.children().as_slice() {
-        [only] if node.ty() == wrapper => *only,
-        _ => node,
+    if node.ty() != wrapper {
+        return node;
     }
+    let children = node.children();
+    let [only] = children.as_slice() else {
+        return node;
+    };
+    // Zsh hides literal text around an expansion. Only unwrap when the
+    // expansion fills the entire quoted string.
+    if wrapper == b"string" && (node.start() + 1 != only.start() || only.end() + 1 != node.end()) {
+        return node;
+    }
+    *only
 }
 
 // The pieces a shell word concatenates, with quoted strings opened up.
@@ -1550,23 +1673,44 @@ fn bare(expansion: Node) -> Option<Node> {
 // `"${SCRIPT_DIR}/b.sh"`, `$here/b.sh` or `"$(dirname "$0")/b.sh"`. Its head,
 // and the path below the directory. Any other expansion in the word leaves
 // the path unknown.
-fn own_path(word: Node, src: &str) -> Option<(Head, String)> {
-    let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
+fn own_path(word: Node, src: &str, zsh: bool) -> Option<(Head, String)> {
+    let word = unwrap(word, b"command_name");
     let mut parts = vec![];
-    flatten(unwrap(word, b"command_name"), &mut parts);
-    let (head, rest) = parts.split_first()?;
+    // Bash exposes string_content nodes. In Zsh opening the strings here
+    // would discard literal text, so retain their parsed boundaries.
+    match (zsh, word.ty()) {
+        (true, b"concatenation") => parts = word.children(),
+        (true, _) => parts.push(word),
+        (false, _) => flatten(word, &mut parts),
+    }
+    let (first, rest) = parts.split_first()?;
+    let mut tail = String::new();
+    let head = if first.ty() == b"string" {
+        let contents = first.children();
+        let [head] = contents.as_slice() else {
+            return None;
+        };
+        if head.start() != first.start() + 1 {
+            return None;
+        }
+        tail.push_str(src.get(head.end()..first.end())?.strip_suffix('"')?);
+        *head
+    } else {
+        *first
+    };
     let head = match head.ty() {
-        b"command_substitution" => Head::Form(own_dir(*head, src)?, head.start()..head.end()),
+        b"command_substitution" => Head::Form(own_dir(head, src)?, head.start()..head.end()),
         b"simple_expansion" | b"expansion" => {
-            Head::Variable(bare(*head).filter(|v| v.ty() == b"variable_name")?)
+            Head::Variable(bare(head).filter(|v| v.ty() == b"variable_name")?)
         }
         _ => return None,
     };
-    let mut tail = String::new();
     for part in rest {
+        let text = src.get(part.start()..part.end())?;
         let piece = match part.ty() {
-            b"word" | b"string_content" => text(*part),
-            b"raw_string" => text(*part).strip_prefix('\'')?.strip_suffix('\'')?,
+            b"word" | b"string_content" => text,
+            b"raw_string" => text.strip_prefix('\'')?.strip_suffix('\'')?,
+            b"string" if part.children().is_empty() => text.strip_prefix('"')?.strip_suffix('"')?,
             _ => return None,
         };
         tail.push_str(piece);
