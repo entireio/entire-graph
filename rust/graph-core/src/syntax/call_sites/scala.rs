@@ -793,8 +793,11 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         ) {
             region = n;
         }
+        // A field initializer can contain local defs without an enclosing
+        // method. A nested template starts its own member scope.
+        let in_template = region.ty() == b"template_body";
         if owner.is_some() {
-            bindings.collect(n, region, caller.is_some(), src);
+            bindings.collect(n, region, !in_template, src);
         }
         match n.ty() {
             b"block" | b"indented_block" | b"template_body" => region = n,
@@ -832,7 +835,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                         .field(b"type")
                         .filter(|ty| !ty.has_error() && n.field(b"type_parameters").is_none())
                         .map(|ty| type_name(ty, src));
-                    if region.ty() == b"template_body" {
+                    if in_template {
                         decl.type_members
                             .entry(name)
                             .and_modify(|ty| *ty = None)
@@ -847,7 +850,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                 }
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
-                if caller.is_none() {
+                if in_template {
                     if let Some(method) = method(n, &children, src) {
                         declarations.methods.insert(n.start(), method);
                     }

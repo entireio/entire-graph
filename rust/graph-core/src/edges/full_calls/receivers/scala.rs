@@ -1525,6 +1525,63 @@ mod tests {
     }
 
     #[test]
+    fn scala_field_initializer_functions_stay_in_their_block() {
+        let src = r#"
+            class C {
+                def go(x: Int) = x
+                val init = { def go(x: Int) = x; go(1) }
+                def run() = this.go(1)
+                def bare() = go(1)
+            }
+            class First {
+                val init = { def go(x: Int) = 2; def use() = go(1); use() }
+                def go(x: Int) = 3
+                def run() = this.go(1)
+            }
+            trait Base { def go(x: Int) = 4 }
+            class Child extends Base {
+                val init =
+                    def go(x: Int) = 5
+                    def local() = go(1)
+                    def member() = this.go(1)
+                    local()
+                def run() = this.go(1)
+                def bare() = go(1)
+            }
+            class Absent {
+                val init = { def go(x: Int) = 6; go(1) }
+                def run() = this.go(1)
+                def bare() = go(1)
+            }
+        "#;
+        check_with_inventory(&[("Initializer.scala", src)], |inv, rows| {
+            // The local and member can have identical names and signatures.
+            let symbols = &inv.files[0].symbols;
+            let mut got = Vec::new();
+            for call in rows.iter().filter(|r| r.kind == "CALLS") {
+                let from = symbols.iter().find(|s| s.id == call.from_id).unwrap();
+                let to = symbols.iter().find(|s| s.id == call.to_id).unwrap();
+                got.push((from.qualified_name.as_str(), to.source_start_byte));
+            }
+            got.sort_unstable();
+            let at = |body| src.find(&format!("def go(x: Int) = {body}")).unwrap();
+            assert_eq!(
+                got,
+                [
+                    ("C.bare", at("x")),
+                    ("C.run", at("x")),
+                    ("Child.bare", at("4")),
+                    ("Child.local", at("5")),
+                    ("Child.member", at("4")),
+                    ("Child.run", at("4")),
+                    ("First.run", at("3")),
+                    ("First.use", at("2")),
+                ]
+            );
+        });
+    }
+
+    #[test]
     fn scala_initializer_imports_compete_only_inside_their_block() {
         // Initializers have no method symbol. Inspect dispatch before the
         // caller filter so a missing caller cannot mask a wrong selection.

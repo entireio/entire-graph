@@ -30,5 +30,7 @@ parameterless override of `def go()` still receives `this.go()`, and
 `this.go(1, 2)` can reach a method taking one `(Int, Int)` tuple when no
 direct overload applies. An unknown tuple alias can no longer cause a
 different overload to win by default. A method accepting `Unit` can take
-a discarded literal when no ordinary conversion applies. The Scala
-revision change refreshes cached calls.
+a discarded literal when no ordinary conversion applies. A local function
+in a field initializer no longer hides a member with the same name from
+`this` or from calls outside the block. The Scala revision change
+refreshes cached calls.

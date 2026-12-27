@@ -102,9 +102,11 @@ visible import or enclosing method even when a parent is unknown. If
 `go` is inherited, an inner block that imports a different `go` makes
 a bare `go()` ambiguous. The resolver emits no call for that occurrence.
 This applies to method bodies and initializer blocks, including indented
-blocks. Explicit `this.go()` and calls outside the block keep their
-targets. Missing parents and cycles cannot redirect a call to an unrelated
-method.
+blocks. A function declared inside a field initializer can serve a bare
+call in that block. Only declarations in the template body enter the
+member overload set, so `this.go()` and calls outside the block keep
+their targets. Missing parents and cycles cannot redirect a call to an
+unrelated method.
 
 For `this.go(1)`, an applicable method such as `def go(n: Int)` takes
 priority. A literal can be discarded for a built-in `Unit` parameter
