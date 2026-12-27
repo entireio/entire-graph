@@ -240,7 +240,7 @@ For measurements, use an otherwise idle machine and a release build of
 the companion. Keep the file-access probe separate from these runs.
 
 ```sh
-python3 scripts/benchmark-warm-index.py --binary ./entire-graph --measure --runs 9
+python3 scripts/benchmark-warm-index.py --binary ./entire-graph --measure --runs 3
 ```
 
 The script creates separate repositories of 1,000, 3,000 and 10,000 Go
@@ -253,6 +253,8 @@ fresh CLI processes for `query`, `def`, `neighbors` and `impact` with
 The script checks the answers and cache hits outside each measurement.
 It prints raw wall-clock samples and medians as JSON and exits nonzero
 if the 3,000-file query median reaches 0.8 seconds.
+See [warm lookup measurements](#warm-lookup-measurements) for the
+three-round comparison and its CPU activity limits.
 
 On a new tree, the native indexer can reuse declarations from the previous
 index across commits and branches. A local pack under `extraction/v3-<core identity revision>`
@@ -340,6 +342,72 @@ at most eight files per run. A cache entry that is present but cannot be
 read is rebuilt, and the rebuilt answer carries the run warning
 `W_CACHE_ENTRY_REBUILT`, which `index` names in its text summary and lookups
 print after the answer.
+
+### Warm lookup measurements
+
+On the 3,000-file fixture, all three warm `query --head` runs finished in
+under 0.8 seconds with the updated build. The median was **0.7263 seconds**,
+down from 1.7404 seconds on the baseline. The other three commands showed
+small differences in both directions.
+
+The table compares baseline `6aea52edd` and updated build `b2a11f9ee` on
+macOS 27.3.1 with 18 physical cores, 18 logical CPUs and 36 GiB of memory.
+All values are wall-clock seconds. Samples appear in run order. Spread is
+the maximum minus the minimum, calculated before rounding.
+
+| Files | Command | Baseline samples | Median | Spread | Updated samples | Median | Spread |
+| ---: | --- | --- | ---: | ---: | --- | ---: | ---: |
+| 1000 | `query` | 1.4149, 1.3726, 1.3723 | 1.3726 | 0.0425 | 0.6427, 0.6360, 0.6400 | 0.6400 | 0.0067 |
+| 1000 | `def` | 0.5719, 0.5719, 0.5684 | 0.5719 | 0.0035 | 0.5882, 0.5728, 0.5751 | 0.5751 | 0.0154 |
+| 1000 | `neighbors` | 0.6519, 0.6561, 0.6588 | 0.6561 | 0.0069 | 0.6485, 0.6662, 0.6527 | 0.6527 | 0.0177 |
+| 1000 | `impact` | 0.6553, 0.6536, 0.6502 | 0.6536 | 0.0051 | 0.6541, 0.6561, 0.6500 | 0.6541 | 0.0061 |
+| 3000 | `query` | 1.7354, 1.7404, 1.7542 | 1.7404 | 0.0188 | 0.7263, 0.7231, 0.7336 | 0.7263 | 0.0105 |
+| 3000 | `def` | 0.6537, 0.6554, 0.6672 | 0.6554 | 0.0135 | 0.6563, 0.6569, 0.6538 | 0.6563 | 0.0031 |
+| 3000 | `neighbors` | 0.7650, 0.7566, 0.7618 | 0.7618 | 0.0084 | 0.7545, 0.7564, 0.7667 | 0.7564 | 0.0122 |
+| 3000 | `impact` | 0.7695, 0.7577, 0.7608 | 0.7608 | 0.0118 | 0.7644, 0.7619, 0.7688 | 0.7644 | 0.0069 |
+| 10000 | `query` | 3.1017, 3.0879, 3.0807 | 3.0879 | 0.0210 | 1.0422, 1.0310, 1.0317 | 1.0317 | 0.0111 |
+| 10000 | `def` | 0.9380, 0.9500, 0.9440 | 0.9440 | 0.0120 | 0.9577, 0.9391, 0.9936 | 0.9577 | 0.0544 |
+| 10000 | `neighbors` | 1.0917, 1.0905, 1.1040 | 1.0917 | 0.0135 | 1.0920, 1.0968, 1.0944 | 1.0944 | 0.0048 |
+| 10000 | `impact` | 1.0826, 1.0929, 1.0942 | 1.0929 | 0.0116 | 1.0883, 1.0889, 1.1001 | 1.0889 | 0.0118 |
+
+Both builds used the same native companion and the same generated Git
+tree at each size, with separate cache directories. The paired run used
+the fixture generator and answer checks from
+[`benchmark-warm-index.py`](../scripts/benchmark-warm-index.py). The
+[command above](#prewarming-with-index) runs one build at a time. For this
+comparison, a separate driver alternated build order across three rounds
+after one untimed warm-up per command and build. It ran the 3,000-file
+query first, followed by the other commands at that size, then the
+1,000- and 10,000-file fixtures.
+
+Each sample covered one fresh CLI process with `--head --profile full
+--format json`. All lookups targeted `FindQuartzSpindle`. The query used
+`--top-k 8 --max-context-bytes 4096`, neighbors used `--direction in` and
+impact used `--depth 2`. All 72 accepted answers reported an index cache
+hit and returned the expected definition or caller. The updated query
+used the index for text selection in all nine runs. The baseline used
+`git-tree-grep`. After indexing, `edges`, `symbols` and `snapshot` each
+reported `phase=cache-hit source=index` with no parse events on the updated
+build at every size. The baseline reported parse events for all nine
+exports. Export checks and file-access probes were outside the timings.
+
+The driver held an exclusive workload lock and required at least 90% host
+CPU idle time for 0.75 seconds immediately before and after each sample.
+During the command it subtracted child CPU usage from host activity and
+allowed at most 10% estimated background use plus three CPU counter ticks
+for rounding. Seven accepted samples needed that allowance, with a maximum
+estimated background load of 10.188%. All six 3,000-file query samples
+met the 10% limit without the allowance.
+
+Of 281 attempts, 209 were excluded for background activity (39 during,
+135 after and 35 during and after the command). The driver also deferred
+854 starts while the host was busy. After reaching the retry limit on
+the last 3,000-file query, it retained the five accepted samples, verified
+the same fixture commit, tree and binaries, rebuilt the caches and
+resumed with longer retry limits and the same CPU criteria. Each slot
+kept the first qualifying sample regardless of latency. The high exclusion
+rate and three samples per build and command limit these results to quiet
+intervals on this machine and workload.
 
 ### Memory and temporary storage
 
