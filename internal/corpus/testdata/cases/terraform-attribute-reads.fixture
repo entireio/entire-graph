@@ -1,0 +1,7 @@
+fixture-archive v1
+file "main.tf" 159
+resource "service_node" "api" {}
+output "endpoint" {
+  value = "${service_node.api.host}:${service_node.api.port}"
+  description = "service_node.api.literal"
+}

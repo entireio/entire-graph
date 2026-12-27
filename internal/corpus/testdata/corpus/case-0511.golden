@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=6 relations=15 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=6 relations=11 partial_failures=0 completeness=ok
 languages C++=semantic
 file "a.cc" C++
 file "b.cc" C++
@@ -19,11 +19,7 @@ DEFINES file:c.cc -> C++:c.cc:class:Mine exact 1 file/symbol
 DEFINES file:c.cc -> C++:c.cc:function:mk exact 1 file/symbol
 IMPORTS file:b.cc -> external:import:chrono name_only 0.8 external/external
 IMPORTS file:b.cc -> external:import:string name_only 0.8 external/external
-PARAM_TYPE C++:b.cc:function:time_point -> C++:a.cc:type:seconds name_only 0.75 module/symbol
 PARAM_TYPE C++:c.cc:function:mk -> C++:c.cc:class:Mine exact 0.85 file/symbol
-RETURNS_TYPE C++:b.cc:function:time_point -> C++:a.cc:type:seconds name_only 0.75 module/symbol
 RETURNS_TYPE C++:c.cc:function:mk -> C++:c.cc:class:Mine exact 0.85 file/symbol
-USES_TYPE C++:b.cc:function:time_point -> C++:a.cc:class:string name_only 0.75 module/symbol
-USES_TYPE C++:b.cc:function:time_point -> C++:a.cc:type:seconds name_only 0.75 module/symbol
 USES_TYPE C++:c.cc:function:mk -> C++:c.cc:class:Mine exact 0.85 file/symbol
-records sha256 1809ffc27c233c4b39441af404c518b82e9fa2c23d755bd2a5e13168fb93d430
+records sha256 bdbc0acd94536593d3a036605ea6cefa7a3c3d05f8399c1ee46b992511a634bf

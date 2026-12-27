@@ -1,4 +1,6 @@
+use super::modules::Mode;
 use super::*;
+use crate::syntax::import_context::Site as ImportSite;
 use std::collections::{BTreeMap, BTreeSet};
 
 // Both IMPORTS and the incremental dependency planner use this spelling.
@@ -16,7 +18,7 @@ pub struct Binding<'a> {
     // A namespace import denotes the module itself even when it exports
     // a class with the same spelling.
     pub(super) module: bool,
-    // A destructured import belongs to the declaration selected by the
+    // A local loader binding belongs to the declaration selected by the
     // lexical scope walk. Different functions may bind the same local name.
     pub(super) destructured: Option<Box<HashMap<usize, Binding<'a>>>>,
     // Original declaration name, independent of the imported local spelling.
@@ -453,7 +455,10 @@ pub(super) fn template_bindings<'a>(
 pub(super) struct ImportSpecs {
     names: BTreeSet<String>,
     lines: HashMap<String, usize>,
-    deferred: HashMap<String, crate::syntax::import_context::Site>,
+    deferred: HashMap<String, ImportSite>,
+    // A require in an ES module (or a dynamic import in a .cts file)
+    // can resolve to a different file than a static import of the same name.
+    alternate: BTreeMap<String, (Mode, Option<ImportSite>)>,
 }
 
 impl ImportSpecs {
@@ -464,6 +469,35 @@ impl ImportSpecs {
         for (name, line) in other.lines {
             self.lines.entry(name).or_insert(line);
         }
+        for (name, (mode, site)) in other.alternate {
+            self.record_alternate(&name, mode, site);
+        }
+    }
+
+    fn record_alternate(&mut self, name: &str, mode: Mode, site: Option<ImportSite>) {
+        let entry = self
+            .alternate
+            .entry(name.to_owned())
+            .or_insert((mode, site));
+        if site.is_none() {
+            entry.1 = None;
+        }
+    }
+
+    fn entries<'a>(
+        &'a self,
+        f: &'a File,
+        mode: Mode,
+    ) -> impl Iterator<Item = (&'a str, Mode, Option<ImportSite>)> {
+        self.names
+            .iter()
+            .chain(&f.script_sources)
+            .map(move |name| (name.as_str(), mode, self.deferred.get(name).copied()))
+            .chain(
+                self.alternate
+                    .iter()
+                    .map(|(name, &(mode, site))| (name.as_str(), mode, site)),
+            )
     }
 
     // Keep the first deferred site only if every occurrence of this
@@ -509,12 +543,22 @@ pub(super) fn declarations<'a>(
     let specs = &mut imports_found.names;
     let import_lines = &mut imports_found.lines;
     let mut bindings = Bindings::new();
+    let default_mode = modules.js_maps.static_mode(&f.path);
+    // Mode only affects package maps. Keep a single IMPORTS entry (and
+    // its eager/deferred status) when both loaders reach the same file.
+    let alternate = |spec: &str, mode: Mode| {
+        mode != default_mode
+            && !spec.starts_with('.')
+            && modules.resolve_in(&f.path, spec, mode).map(|r| r.0)
+                != modules.resolve_in(&f.path, spec, default_mode).map(|r| r.0)
+    };
     let mut bind_at = |local: &str,
                        spec: &str,
                        member: Option<&str>,
                        non_default: bool,
                        module: bool,
-                       at: Option<usize>| {
+                       at: Option<usize>,
+                       mode: Mode| {
         let local = local.trim();
         let spec = spec.trim();
         if !local.is_empty() && !spec.is_empty() {
@@ -533,7 +577,8 @@ pub(super) fn declarations<'a>(
             binding.js_non_default |= non_default;
             binding.module |= module && f.language == "TypeScript";
             binding.js_namespace |= module && js(&f.language);
-            if let Some((i, ..)) = modules.resolve(&f.path, spec) {
+            binding.js_whole_require |= at.is_some() && member.is_none() && mode == Mode::Require;
+            if let Some((i, ..)) = modules.resolve_in(&f.path, spec, mode) {
                 let target = if js(&f.language) {
                     let (target, key) = follow_js_member(
                         modules,
@@ -566,18 +611,20 @@ pub(super) fn declarations<'a>(
                 }
             } else if js_importer(&f.path)
                 && !spec.starts_with('.')
-                && modules
+                && (modules
                     .js_maps
                     .ts_targets(&f.path, spec)
                     .is_some_and(|(pattern, _, _)| pattern != "*")
+                    || (f.language == "TypeScript" && modules.has_export_map(spec)))
             {
+                // Suffix matching must not restore a blocked package subpath.
                 binding.missing_alias = true;
             }
         }
     };
     let mut bind_member =
         |local: &str, spec: &str, member: Option<&str>, non_default: bool, module: bool| {
-            bind_at(local, spec, member, non_default, module, None)
+            bind_at(local, spec, member, non_default, module, None, default_mode)
         };
     if js(&f.language) {
         if let Some(sources) = modules.reexports.get(f.path.as_str()) {
@@ -585,9 +632,18 @@ pub(super) fn declarations<'a>(
         }
         let component = matches!(f.language.as_str(), "Svelte" | "Astro");
         if let Some(sites) = &f.import_sites {
-            for span in sites.declarations.values() {
+            for (&at, span) in &sites.declarations {
                 if let Some(module) = content.get(span.clone()).filter(|s| !s.trim().is_empty()) {
-                    specs.insert(module.to_owned());
+                    if f.language == "TypeScript"
+                        && sites.ts_loaders.contains_key(&at)
+                        && alternate(module, Mode::Require)
+                    {
+                        imports_found
+                            .alternate
+                            .insert(module.to_owned(), (Mode::Require, None));
+                    } else {
+                        specs.insert(module.to_owned());
+                    }
                 }
             }
         }
@@ -774,78 +830,139 @@ pub(super) fn declarations<'a>(
                 )
             }
             let mut namespaces = Vec::new();
-            // Bind computed loaders at their parsed call boundaries. A
-            // comment between the callee and its argument is immaterial.
-            let destructured: HashMap<_, _> =
-                re!(r"\b(?:const|let|var)\s+\{([^{}]+)\}\s*=\s*await\s+(import)\s*\(")
-                    .captures_iter(content)
-                    .map(|c| (c.get(2).unwrap().start(), c.get(1).unwrap()))
-                    .collect();
-            let mut pending = Vec::new();
-            for (&at, loader) in f.import_sites.iter().flat_map(|sites| &sites.loaders) {
-                let value = loader.target.as_str();
-                imports_found.record(f, value, at);
-                if let Some(items) = destructured.get(&at) {
-                    for item in items.as_str().split(',') {
-                        let (member, local) = names(item);
-                        pending.push((local, value.to_owned(), member, items.start() - 1));
+            if f.language == "TypeScript" {
+                if let Some(sites) = &f.import_sites {
+                    for (&at, parsed) in &sites.ts_loaders {
+                        let mode = if parsed.require {
+                            Mode::Require
+                        } else {
+                            Mode::Import
+                        };
+                        let value = if let Some(loader) = sites.loaders.get(&at) {
+                            let value = loader.target.as_str();
+                            if !alternate(value, mode) {
+                                imports_found.record(f, value, at);
+                            } else if let Some(site) = sites.locations.get(&at) {
+                                imports_found.record_alternate(value, mode, *site);
+                            }
+                            if loader.computed && !modules.full() {
+                                continue;
+                            }
+                            value
+                        } else if let Some(source) = sites
+                            .declarations
+                            .get(&at)
+                            .and_then(|s| content.get(s.clone()))
+                        {
+                            // An import-equals declaration was recorded with the other static imports.
+                            source
+                        } else {
+                            continue;
+                        };
+                        for binding in &parsed.bindings {
+                            let Some(local) = content.get(binding.local.clone()) else {
+                                continue;
+                            };
+                            let member =
+                                binding.member.as_ref().and_then(|m| content.get(m.clone()));
+                            let named = member.is_some_and(|m| m != "default");
+                            // The receiver and bare-call passes select locals by
+                            // declaration. Only module bindings belong to the file.
+                            let namespace = member.is_none() && !parsed.require;
+                            if let Some(pos) = binding.declaration {
+                                bind_at(local, value, member, named, namespace, Some(pos), mode);
+                                if member.is_none()
+                                    || sites.locations.get(&at).is_some_and(Option::is_some)
+                                {
+                                    continue;
+                                }
+                            } else if member.is_none() {
+                                namespaces.push((local, parsed.require));
+                            }
+                            bind_at(local, value, member, named, namespace, None, mode);
+                        }
                     }
-                    continue;
                 }
-                if modules.full() && loader.computed {
-                    let Some(prefix) = content.get(..at) else {
+            } else {
+                // Bind computed loaders at their parsed call boundaries. A
+                // comment between the callee and its argument is immaterial.
+                let destructured: HashMap<_, _> =
+                    re!(r"\b(?:const|let|var)\s+\{([^{}]+)\}\s*=\s*await\s+(import)\s*\(")
+                        .captures_iter(content)
+                        .map(|c| (c.get(2).unwrap().start(), c.get(1).unwrap()))
+                        .collect();
+                let mut pending = Vec::new();
+                for (&at, loader) in f.import_sites.iter().flat_map(|sites| &sites.loaders) {
+                    let value = loader.target.as_str();
+                    imports_found.record(f, value, at);
+                    if let Some(items) = destructured.get(&at) {
+                        for item in items.as_str().split(',') {
+                            let (member, local) = names(item);
+                            pending.push((local, value.to_owned(), member, items.start() - 1));
+                        }
                         continue;
-                    };
-                    let line = prefix.rsplit([';', '\n']).next().unwrap_or_default();
-                    if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
-                        let Some(names) = c.get(1).or_else(|| c.get(2)) else { continue };
-                        let require = content[at..].starts_with("require");
-                        for item in names.as_str().split(',') {
-                            let tail = c.get(2).and_then(|_| content.get(loader.end..));
-                            let (local, selected, named) = loader_member(item, tail, require, &mut namespaces);
-                            bind_member(local, value, selected, named, tail.is_some() && selected.is_none() && !require);
+                    }
+                    if modules.full() && loader.computed {
+                        let Some(prefix) = content.get(..at) else {
+                            continue;
+                        };
+                        let line = prefix.rsplit([';', '\n']).next().unwrap_or_default();
+                        if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
+                            let Some(names) = c.get(1).or_else(|| c.get(2)) else { continue };
+                            let require = content[at..].starts_with("require");
+                            for item in names.as_str().split(',') {
+                                let tail = c.get(2).and_then(|_| content.get(loader.end..));
+                                let (local, selected, named) = loader_member(item, tail, require, &mut namespaces);
+                                bind_member(local, value, selected, named, tail.is_some() && selected.is_none() && !require);
+                            }
                         }
                     }
                 }
-            }
-            for re in [
-                re!(
-                    r#"\b(?:const|let|var)\s+\{(?P<members>[^}]+)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
-                ),
-                re!(
-                    r#"\b(?:const|let|var)\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"]+)['"]\s*\)"#
-                ),
-                re!(
-                    r#"\b(?:const|let|var)\s+(?P<require>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
-                ),
-            ] {
-                for c in re.captures_iter(content) {
-                    let require = c.name("require").is_some();
-                    let tail = (require || c.name("namespace").is_some())
-                        .then(|| &content[c.get(0).unwrap().end()..]);
-                    // The lexical scope walk reports a destructured name as a
-                    // local declaration at its pattern. Bind it there as well.
-                    let pattern = c.name("members").map(|m| m.start() - 1);
-                    for item in c.get(1).unwrap().as_str().split(',') {
-                        let (local, selected, named) =
-                            loader_member(item, tail, require, &mut namespaces);
-                        let module = !require && tail.is_some() && selected.is_none();
-                        bind_member(local, &c[2], selected, named, module);
-                        if let Some(pos) = pattern {
-                            pending.push((local, c[2].to_owned(), selected.unwrap_or(local), pos));
+                for re in [
+                    re!(
+                        r#"\b(?:const|let|var)\s+\{(?P<members>[^}]+)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    ),
+                    re!(
+                        r#"\b(?:const|let|var)\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    ),
+                    re!(
+                        r#"\b(?:const|let|var)\s+(?P<require>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    ),
+                ] {
+                    for c in re.captures_iter(content) {
+                        let require = c.name("require").is_some();
+                        let tail = (require || c.name("namespace").is_some())
+                            .then(|| &content[c.get(0).unwrap().end()..]);
+                        // The lexical scope walk reports a destructured name as a
+                        // local declaration at its pattern. Bind it there as well.
+                        let pattern = c.name("members").map(|m| m.start() - 1);
+                        for item in c.get(1).unwrap().as_str().split(',') {
+                            let (local, selected, named) =
+                                loader_member(item, tail, require, &mut namespaces);
+                            let module = !require && tail.is_some() && selected.is_none();
+                            bind_member(local, &c[2], selected, named, module);
+                            if let Some(pos) = pattern {
+                                pending.push((
+                                    local,
+                                    c[2].to_owned(),
+                                    selected.unwrap_or(local),
+                                    pos,
+                                ));
+                            }
                         }
                     }
                 }
-            }
-            for (local, spec, member, pos) in pending {
-                bind_at(
-                    local,
-                    &spec,
-                    Some(member),
-                    member != "default",
-                    false,
-                    Some(pos),
-                );
+                for (local, spec, member, pos) in pending {
+                    bind_at(
+                        local,
+                        &spec,
+                        Some(member),
+                        member != "default",
+                        false,
+                        Some(pos),
+                        default_mode,
+                    );
+                }
             }
             for (local, require) in namespaces {
                 if let Some(binding) = bindings.get_mut(local) {
@@ -934,7 +1051,7 @@ pub(super) fn declarations<'a>(
         }
         ext => {
             let re = match ext {
-                "sh" | "bash" | "zsh" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
+                "sh" | "bash" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
                 "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" | "cu" | "cuh" | "ino"
                 | "metal" => {
                     re!(r#"^\s*#\s*include\s+[<"]([^>"]+)[>"]"#)
@@ -1173,14 +1290,16 @@ pub(super) fn emit_specs(
             .entry((import.spec.as_str(), i))
             .or_insert(import.deferred);
     }
-    if !specs.deferred.is_empty() || own_dir.values().any(Option::is_some) {
-        for name in specs
-            .names
-            .iter()
-            .filter(|name| !specs.deferred.contains_key(*name))
-            .chain(&f.script_sources)
-        {
-            if let Some((i, ..)) = modules.resolve(&f.path, name) {
+    let default_mode = modules.js_maps.static_mode(&f.path);
+    if !specs.deferred.is_empty()
+        || specs.alternate.values().any(|(_, site)| site.is_some())
+        || own_dir.values().any(Option::is_some)
+    {
+        for (name, mode, site) in specs.entries(f, default_mode) {
+            if site.is_some() {
+                continue;
+            }
+            if let Some((i, ..)) = modules.resolve_in(&f.path, name, mode) {
                 eager.insert(i);
             }
         }
@@ -1199,12 +1318,13 @@ pub(super) fn emit_specs(
     if ext == "cs" {
         usings.extend(modules.type_imports.csharp_usings(&f.path));
     }
+    let usings = usings
+        .into_iter()
+        .map(|(target, spec)| (target, spec, Mode::Import, None));
     let ordinary = specs
-        .names
-        .iter()
-        .chain(&f.script_sources)
-        .map(|s| (s.as_str(), s.as_str()));
-    for (target, spec) in usings.into_iter().chain(ordinary) {
+        .entries(f, default_mode)
+        .map(|(name, mode, site)| (name, name, mode, site));
+    for (target, spec, mode, site) in usings.chain(ordinary) {
         let mut r = Relation {
             from_id: f.id.clone(),
             kind: "IMPORTS".into(),
@@ -1216,7 +1336,7 @@ pub(super) fn emit_specs(
         let found = if named_type {
             modules.csharp_type(target)
         } else {
-            modules.resolve(&f.path, target)
+            modules.resolve_in(&f.path, target, mode)
         };
         if let Some((i, confidence, reason)) = found {
             r.to_id = modules.id(i).to_owned();
@@ -1296,8 +1416,7 @@ pub(super) fn emit_specs(
         r.evidence
             .push(Evidence::new(kind, &f.path, line, line, spec));
         if let Some((i, ..)) = found {
-            r.evidence
-                .extend(marker(i, specs.deferred.get(spec).copied()));
+            r.evidence.extend(marker(i, site));
         }
         emit(r);
     }
@@ -1323,6 +1442,626 @@ pub(super) fn emit_specs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typescript_instances_use_the_constructor_loader_in_scope() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("widget.ts", b"export class Widget { run() {} }"),
+            ("other.ts", b"export class Widget { run() {} }"),
+            ("main.ts", br#"import { Widget } from './other';
+                export function outer() { const w = new Widget(); w.run(); }
+                export function local() { const { Widget } = require('./widget'); const w = new Widget(); w.run(); }
+                export function renamed() { const { Widget: W } = require('./widget'); const w = new W(); w.run(); }
+                export function changed(other: any) { let { Widget } = require('./widget'); Widget = other; const w = new Widget(); w.run(); }
+                export function hidden(require: any) { const { Widget } = require('./widget'); const w = new Widget(); w.run(); }"#),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with(":method:Widget.run") {
+                assert_eq!(r.resolution, "type_inferred");
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        for (caller, target) in [
+            ("outer", "other"),
+            ("local", "widget"),
+            ("renamed", "widget"),
+        ] {
+            assert!(
+                calls
+                    .iter()
+                    .any(|(from, to)| from.ends_with(&format!(":function:{caller}"))
+                        && to.ends_with(&format!(":{target}.ts:method:Widget.run"))),
+                "{calls:?}"
+            );
+        }
+        assert_eq!(calls.len(), 3, "{calls:?}");
+    }
+
+    #[test]
+    fn typescript_namespace_calls_use_the_visible_loader_declaration() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("lib/package.json", br#"{"name":"lib","exports":{"import":"./esm.mts","require":"./cjs.cts"}}"#),
+            ("lib/esm.mts", b"export function run() {}"),
+            ("lib/cjs.cts", b"export function run() {}"),
+            ("main.mts", br#"import * as api from "lib";
+                export function outer() { api.run(); }
+                export function inner() { const api = require("lib"); api.run(); }
+                export function both() { api.run(); { const api = require("lib"); api.run(); } }
+                export function restored() { { const api = unknown(); api.run(); } api.run(); }
+                export function parameter(api: any) { api.run(); }
+                export function changed(other: any) { let api = require("lib"); api = other; api.run(); }
+                export function missing() { api.run(); const api = require("lib"); }
+                export function localOnly() { const other = require("lib"); other.run(); }
+                export function fulfilled() { return import("lib").then(m => m.run()); }
+                export function annotated() { return import("lib").then((m: any) => m.run()); }
+                export function rejected() { return import("lib").then(undefined, m => m.run()); }
+                export function unrelated() { return import("lib").catch(m => m.run()); }
+                export function sibling() { other.run(); }"#),
+            ("hidden.mts", br#"import * as api from "lib";
+                export function lookalike(require) { const api = require("lib"); api.run(); }"#),
+            ("main.cts", br#"import * as api from "lib";
+                export function common() { api.run(); }
+                export async function dynamic() { const api = await import("lib"); api.run(); }"#),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with(":function:run") {
+                assert_eq!(r.resolution, "import_resolved");
+                calls.push((r.from_id, r.to_id));
+            }
+        });
+        for (caller, want) in [
+            ("outer", vec!["esm.mts"]),
+            ("inner", vec!["cjs.cts"]),
+            ("both", vec!["cjs.cts", "esm.mts"]),
+            ("restored", vec!["esm.mts"]),
+            ("lookalike", vec![]),
+            ("parameter", vec![]),
+            ("changed", vec![]),
+            ("missing", vec![]),
+            ("localOnly", vec!["cjs.cts"]),
+            ("fulfilled", vec!["esm.mts"]),
+            ("annotated", vec!["esm.mts"]),
+            ("rejected", vec![]),
+            ("unrelated", vec![]),
+            ("sibling", vec![]),
+            ("common", vec!["cjs.cts"]),
+            ("dynamic", vec!["esm.mts"]),
+        ] {
+            let mut actual: Vec<_> = calls
+                .iter()
+                .filter(|(from, _)| from.ends_with(&format!(":function:{caller}")))
+                .map(|(_, to)| {
+                    to.rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .trim_end_matches(":function:run")
+                })
+                .collect();
+            actual.sort_unstable();
+            assert_eq!(actual, want, "{caller}: {calls:?}");
+        }
+    }
+
+    #[test]
+    fn typescript_loader_entries_only_split_distinct_package_targets() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("main.mts", br#"import same = require("./local");
+                import { run } from "lib";
+                export function show() { const api = require("lib"); api.run(); same.run(); run(); }"#),
+            ("local.ts", b"export function run() {}"),
+            ("lib/package.json", br#"{"name":"lib","exports":{"import":"./shared.ts","require":"./shared.ts"}}"#),
+            ("lib/shared.ts", b"export function run() {}"),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let modules = modules::Modules::new(&inv);
+        let file = inv.files.iter().find(|f| f.path == "main.mts").unwrap();
+        let source = std::str::from_utf8(&file.content).unwrap();
+        let (_, specs) = declarations(file, source, &modules, false);
+        assert!(specs.alternate.is_empty());
+        assert_eq!(
+            specs.names,
+            BTreeSet::from(["./local".into(), "lib".into()])
+        );
+        assert!(specs.deferred.is_empty());
+    }
+
+    #[test]
+    fn typescript_assertions_keep_only_the_runtime_loader_binding() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("lib.ts", b"export function run() {}"),
+            (
+                "main.ts",
+                br#"
+                const api = require("./lib") as typeof import("./lib");
+                const checked = (require("./lib") satisfies typeof import("./lib"))!;
+                const cast = <typeof import("./lib")>require("./lib");
+                const named = (require("./lib") as any).run!;
+                const {run: invoke} = require("./lib") as any;
+                export function asserted() { api.run(); }
+                export function constrained() { checked.run(); }
+                export function angle() { cast.run(); }
+                export function member() { named(); }
+                export function pattern() { invoke(); }
+                export async function awaited() {
+                    const value = (await (import("./lib") as Promise<any>))!;
+                    value.run();
+                }
+                export function shadow(require: any) {
+                    const {run: invoke} = require("./lib") as any;
+                    invoke();
+                }
+                export function unrelated(other: any) {
+                    const fake = other as typeof import("./lib");
+                    const result = require("./lib").factory() as any;
+                    const pending = import("./lib") as any;
+                    fake.run(); result.run(); pending.run();
+                }
+            "#,
+            ),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut callers = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.to_id.ends_with("lib.ts:function:run") {
+                assert_eq!(r.resolution, "import_resolved");
+                callers.push(r.from_id);
+            }
+        });
+        callers.sort();
+        let names: Vec<_> = callers
+            .iter()
+            .filter_map(|id| id.rsplit(':').next())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "angle",
+                "asserted",
+                "awaited",
+                "constrained",
+                "member",
+                "pattern"
+            ]
+        );
+    }
+
+    #[test]
+    fn typescript_private_package_targets_skip_importer_aliases() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            (
+                "app/tsconfig.json",
+                br##"{"compilerOptions":{
+                "customConditions":["source"],
+                "paths":{"lib":["./shim.ts"],"#override":["./shim.ts"]}
+            }}"##,
+            ),
+            (
+                "import-map.json",
+                br#"{"imports":{"lib/part":"./app/shim.ts"}}"#,
+            ),
+            (
+                "app/package.json",
+                br##"{"imports":{
+                "#via":"lib","#part":"lib/part","#override":"lib"
+            }}"##,
+            ),
+            (
+                "lib/package.json",
+                br#"{"name":"lib","exports":{
+                ".":{"source":"./src.ts","import":"./dist.ts"},
+                "./part":{"source":"./src.ts","import":"./dist.ts"}
+            }}"#,
+            ),
+            ("lib/src.ts", b"export function run() {}"),
+            ("lib/dist.ts", b"export function run() {}"),
+            ("app/shim.ts", b"export function run() {}"),
+            (
+                "app/direct.ts",
+                br#"import {run} from "lib"; export function direct(){ run(); }"#,
+            ),
+            (
+                "app/via.ts",
+                br##"import {run} from "#via"; export function via(){ run(); }"##,
+            ),
+            (
+                "app/map.ts",
+                br#"import {run} from "lib/part"; export function map(){ run(); }"#,
+            ),
+            (
+                "app/part.ts",
+                br##"import {run} from "#part"; export function part(){ run(); }"##,
+            ),
+            (
+                "app/override.ts",
+                br##"import {run} from "#override"; export function override(){ run(); }"##,
+            ),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS" || r.kind == "CALLS" {
+                assert_eq!(r.resolution, "import_resolved");
+                edges.push((r.from_id, r.to_id));
+            }
+        });
+        for (name, target) in [
+            ("direct", "app/shim.ts"),
+            ("map", "app/shim.ts"),
+            ("override", "app/shim.ts"),
+            ("via", "lib/src.ts"),
+            ("part", "lib/src.ts"),
+        ] {
+            assert!(
+                edges.contains(&(
+                    format!("{}:file:app/{name}.ts", inv.key),
+                    format!("{}:file:{target}", inv.key),
+                )),
+                "{name}: {edges:?}"
+            );
+            assert!(
+                edges.contains(&(
+                    format!("{}:TypeScript:app/{name}.ts:function:{name}", inv.key),
+                    format!("{}:TypeScript:{target}:function:run", inv.key),
+                )),
+                "{name}: {edges:?}"
+            );
+        }
+        assert_eq!(edges.len(), 10);
+    }
+
+    #[test]
+    fn typescript_omitted_workspace_builds_keep_imports_and_calls() {
+        for (output, source) in [
+            ("lib/index.js", "lib/src/index.ts"),
+            ("build/index.js", "lib/src/index.ts"),
+            ("esm/index.js", "lib/src/index.ts"),
+            ("dist/esm/index.js", "lib/src/index.ts"),
+            ("dist/index.mjs", "lib/src/index.ts"),
+            ("dist/index.js", "lib/src/index.tsx"),
+            ("esm/index.mjs", "lib/src/index.mts"),
+            ("dist/cjs/index.cjs", "lib/src/index.cts"),
+            ("build/index.jsx", "lib/src/index.tsx"),
+            ("dist/index.js", "lib/src/index.ts"),
+            (".build/src/index.js", "lib/src/index.ts"),
+        ] {
+            let manifest = serde_json::json!({
+                "name": "lib", "exports": {".": {"import": format!("./{output}")}}
+            })
+            .to_string();
+            // Test each layout both on its own and with a competing root
+            // entry. Missing outputs must keep ordinary package precedence.
+            for with_root in [false, true] {
+                let mut files: Vec<(&str, &[u8])> = vec![
+                    ("lib/package.json", manifest.as_bytes()),
+                    (source, b"export function run() {}"),
+                    (
+                        "app/tsconfig.json",
+                        br#"{"compilerOptions":{"customConditions":["source"]}}"#,
+                    ),
+                    (
+                        "app/main.ts",
+                        br#"import { run } from "lib";
+                        export function use() { run(); }"#,
+                    ),
+                ];
+                if with_root {
+                    files.push(("lib/index.ts", b"export function run() {}"));
+                }
+                let expected = if with_root { "lib/index.ts" } else { source };
+                let mut inv = crate::inventory::fixture_bytes(&files);
+                crate::populate_with_options(&mut inv, 1, false);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                let mut imports = Vec::new();
+                let mut calls = Vec::new();
+                super::super::resolve(&inv, &mut |r| {
+                    if r.kind == "IMPORTS" && r.from_id.ends_with("app/main.ts") {
+                        assert_eq!(r.resolution, "import_resolved", "{output}");
+                        imports.push(r.to_id);
+                    } else if r.kind == "CALLS" && r.from_id.ends_with(":function:use") {
+                        assert_eq!(r.resolution, "import_resolved", "{output}");
+                        calls.push(r.to_id);
+                    }
+                });
+                assert_eq!(
+                    imports,
+                    [format!("{}:file:{expected}", inv.key)],
+                    "{output}, root {with_root}"
+                );
+                assert_eq!(
+                    calls,
+                    [format!("{}:TypeScript:{expected}:function:run", inv.key)],
+                    "{output}, root {with_root}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn typescript_self_targets_end_selection_before_edge_suppression() {
+        let direct = r#"{"source":"./index.ts","import":"./dist.ts"}"#;
+        for (spec, exports, target) in [
+            ("lib", direct, "index"),
+            ("#local", direct, "index"),
+            ("#stem", direct, "index"),
+            ("#via", direct, "index"),
+            ("lib", r#"["./index.ts","./dist.ts"]"#, "index"),
+            (
+                "lib",
+                r#"{"source":"./index.js","import":"./dist.ts"}"#,
+                "index",
+            ),
+            ("#via", r#""./dist/index.js""#, "index"),
+            ("#via", "null", "index"),
+            (
+                "lib",
+                r#"{"source":"./missing.ts","import":"./dist.ts"}"#,
+                "dist",
+            ),
+        ] {
+            let manifest = format!(
+                r##"{{
+                "name":"lib","exports":{exports},
+                "imports":{{
+                    "#local":{direct},
+                    "#stem":{{"source":"./index","import":"./dist.ts"}},
+                    "#via":{{"source":"lib","import":"./dist.ts"}}
+                }}
+            }}"##
+            );
+            let caller = format!(
+                r#"import {{run as selected}} from "{spec}";
+                export function use() {{ selected(); }}"#
+            );
+            let entry = format!("{caller}\nexport function run() {{}}");
+            let mut inv = crate::inventory::fixture_bytes(&[
+                (
+                    "lib/tsconfig.json",
+                    br#"{"compilerOptions":{"customConditions":["source"]}}"#,
+                ),
+                ("lib/package.json", manifest.as_bytes()),
+                ("lib/index.ts", entry.as_bytes()),
+                ("lib/sibling.ts", caller.as_bytes()),
+                ("lib/dist.ts", b"export function run() {}"),
+            ]);
+            crate::populate_with_options(&mut inv, 1, false);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut edges = Vec::new();
+            super::super::resolve(&inv, &mut |r| {
+                if (r.kind == "IMPORTS" || r.kind == "CALLS") && !r.to_id.starts_with("external:") {
+                    assert_eq!(r.resolution, "import_resolved");
+                    edges.push((r.from_id, r.to_id));
+                }
+            });
+            let mut expected = Vec::new();
+            for from in ["index", "sibling"] {
+                if from != target {
+                    expected.push((
+                        format!("{}:file:lib/{from}.ts", inv.key),
+                        format!("{}:file:lib/{target}.ts", inv.key),
+                    ));
+                    expected.push((
+                        format!("{}:TypeScript:lib/{from}.ts:function:use", inv.key),
+                        format!("{}:TypeScript:lib/{target}.ts:function:run", inv.key),
+                    ));
+                }
+            }
+            edges.sort();
+            expected.sort();
+            assert_eq!(edges, expected, "{spec} with exports {exports}");
+        }
+    }
+
+    #[test]
+    fn typescript_missing_active_export_keeps_root_self_reference() {
+        for (config, resolved) in [
+            (None, true),
+            (
+                Some(r#"{"compilerOptions":{"outDir":"dist","rootDir":"."}}"#),
+                true,
+            ),
+            (Some(r#"{"compilerOptions":{"outDir":"dis"}}"#), false),
+            (Some(r#"{"compilerOptions":{"rootDir":"src"}}"#), false),
+            (Some(r#"{"compilerOptions":{"rootDir":".."}}"#), false),
+            (Some(r#"{"compilerOptions":{"outDir":"/dist"}}"#), false),
+        ] {
+            let mut files: Vec<(&str, &[u8])> = vec![
+                (
+                    "package.json",
+                    br#"{"name":"app","exports":"./dist/index.js"}"#,
+                ),
+                ("index.ts", b"export function run() {}"),
+                ("src/index.ts", b"export function run() {}"),
+                (
+                    "main.ts",
+                    br#"import { run } from "app"; export function use() { run(); }"#,
+                ),
+            ];
+            if let Some(project) = config {
+                files.push(("tsconfig.json", project.as_bytes()));
+            }
+            let mut inv = crate::inventory::fixture_bytes(&files);
+            crate::populate_with_options(&mut inv, 1, false);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut edges = Vec::new();
+            super::super::resolve(&inv, &mut |r| {
+                if (r.kind == "IMPORTS" || r.kind == "CALLS") && !r.to_id.starts_with("external:") {
+                    assert_eq!(r.resolution, "import_resolved");
+                    edges.push((r.from_id, r.to_id));
+                }
+            });
+            let expected = if resolved {
+                vec![
+                    (
+                        format!("{}:TypeScript:main.ts:function:use", inv.key),
+                        format!("{}:TypeScript:index.ts:function:run", inv.key),
+                    ),
+                    (
+                        format!("{}:file:main.ts", inv.key),
+                        format!("{}:file:index.ts", inv.key),
+                    ),
+                ]
+            } else {
+                vec![]
+            };
+            edges.sort();
+            assert_eq!(edges, expected, "{config:?}");
+        }
+    }
+
+    #[test]
+    fn typescript_missing_exports_do_not_bind_conventional_files() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            ("app/tsconfig.json", br#"{"compilerOptions":{"moduleResolution":"bundler","customConditions":["source"]}}"#),
+            ("app/package.json", br##"{"imports":{"#via":"lib"}}"##),
+            ("lib/package.json", br#"{"name":"lib","exports":{
+                ".":{"source":"./missing.ts","import":"./dist.ts"},
+                "./feature":{"source":"./missing.ts","import":"./dist.ts"},
+                "./denied":{"source":null,"import":"./dist.ts"},
+                "./unknown":{"source":"./missing.ts"}
+            }}"#),
+            ("lib/dist.ts", b"export function run() {}"),
+            ("lib/index.ts", b"export function run() {}"),
+            ("lib/feature.ts", b"export function run() {}"),
+            ("lib/denied.ts", b"export function run() {}"),
+            ("lib/unknown.ts", b"export function run() {}"),
+            ("app/main.ts", br##"
+                import {run as direct} from "lib";
+                import {run as forwarded} from "#via";
+                import {run as feature} from "lib/feature";
+                import {run as denied} from "lib/denied";
+                import {run as unknown} from "lib/unknown";
+                export function first() { direct(); }
+                export function second() { forwarded(); }
+                export function third() { feature(); }
+                export function blocked() { denied(); unknown(); }
+            "##),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut callers = Vec::new();
+        let mut imports = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS"
+                && r.from_id.ends_with("app/main.ts")
+                && r.resolution == "import_resolved"
+            {
+                imports.push(r.to_id);
+            } else if r.kind == "CALLS" && r.to_id.ends_with(":function:run") {
+                assert!(
+                    r.to_id.ends_with("lib/dist.ts:function:run"),
+                    "{:?}",
+                    r.to_id
+                );
+                assert_eq!(r.resolution, "import_resolved");
+                callers.push(r.from_id);
+            }
+        });
+        let dist = inv.files.iter().find(|file| file.path == "lib/dist.ts");
+        assert!(
+            dist.is_some_and(|file| {
+                !imports.is_empty() && imports.iter().all(|id| id == &file.id)
+            }),
+            "{imports:?}"
+        );
+        callers.sort();
+        let names: Vec<_> = callers
+            .iter()
+            .filter_map(|id| id.rsplit(':').next())
+            .collect();
+        assert_eq!(names, ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn typescript_bindings_follow_their_parsed_loader_and_deferred_site() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            (
+                "lib/package.json",
+                br#"{"name":"lib","exports":{"import":"./esm.mts","require":"./cjs.cts"}}"#,
+            ),
+            ("lib/esm.mts", b"export function run() {}"),
+            ("lib/cjs.cts", b"export function run() {}"),
+            (
+                "main.cts",
+                br#"import { run } from "lib";
+                export function early() { run(); }
+                export async function later() { const { run } = await import("lib"); run(); }"#,
+            ),
+            (
+                "mixed.mts",
+                br#"import { run } from "lib";
+                export function outer() { run(); }
+                export function inner() { const { run } = require("lib"); run(); }"#,
+            ),
+            (
+                "other.ts",
+                br#"const name = "li";
+                const { run: pick } = require(/* loader */ "lib");
+                const { run: computed } = require(name + "b");
+                export function first() { pick(); }
+                export function second() { computed(); }
+                const named = require("lib").run;
+                export function third() { named(); }
+                export async function fourth() { const api = await import(/* loader */ "lib"); api.run(); }
+                const result = require("lib").run();
+                export function chained() { result(); }
+                function shadow(require) { const { run } = require("lib"); run(); }"#,
+            ),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = Vec::new();
+        let mut imports = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.resolution == "import_resolved" {
+                calls.push((r.from_id, r.to_id));
+            } else if r.kind == "IMPORTS" && r.from_id.ends_with("main.cts") {
+                imports.push((
+                    r.to_id,
+                    r.evidence.iter().any(|e| e.kind == "breakable_import"),
+                ));
+            }
+        });
+        assert_eq!(imports.len(), 2, "{imports:?}");
+        assert!(imports
+            .iter()
+            .all(|(id, deferred)| id.ends_with("esm.mts") == *deferred));
+        for (caller, file) in [
+            ("early", "cjs.cts"),
+            ("later", "esm.mts"),
+            ("outer", "esm.mts"),
+            ("inner", "cjs.cts"),
+            ("first", "cjs.cts"),
+            ("second", "cjs.cts"),
+            ("third", "cjs.cts"),
+            ("fourth", "esm.mts"),
+        ] {
+            let targets: Vec<_> = calls
+                .iter()
+                .filter(|(from, _)| from.ends_with(caller))
+                .collect();
+            assert_eq!(targets.len(), 1, "{caller}: {calls:?}");
+            assert!(
+                targets[0].1.ends_with(&format!("{file}:function:run")),
+                "{targets:?}"
+            );
+        }
+        for name in ["shadow", "chained"] {
+            assert!(
+                !calls.iter().any(|(from, _)| from.ends_with(name)),
+                "{calls:?}"
+            );
+        }
+    }
+
     #[test]
     fn type_can_be_the_default_import_identifier() {
         let mut inv = Inventory {

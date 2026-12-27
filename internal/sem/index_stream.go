@@ -108,7 +108,10 @@ func (t *ProviderRecordsCacheTransaction) ReplayIndex(emit func(any) error) (boo
 			fileChangesWith: header.Completeness.Relations["FILE_CHANGES_WITH"]}, len(history))
 	}
 	noteCacheVersionRead(entry.root, "search", searchSnapshotCacheVersion())
-	source := sourceContext{absRepo: t.absRepo, key: t.repositoryKey, commit: t.commit, tree: t.tree}
+	source := sourceContext{
+		absRepo: t.absRepo, key: t.repositoryKey, commit: t.commit, tree: t.tree,
+		checkouts: header.Checkouts,
+	}
 	return true, cache.emitStream(t.ctx, leanHeader(source, t.providerVersion, spec), history, emit)
 }
 

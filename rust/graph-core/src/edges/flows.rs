@@ -492,9 +492,12 @@ pub(super) fn scan(
         if name == from.name {
             continue;
         }
-        // PHP constructors and bare calls can share a name, so resolve each
-        // fact at its own offsets before combining evidence by target.
-        if name != previous || from.language == "PHP" || (js(&from.language) && scoped(&name)) {
+        // PHP constructors and functions can share a name. In C++, two
+        // blocks can import different targets under the same short name.
+        if name != previous
+            || matches!(from.language.as_str(), "PHP" | "C++")
+            || (js(&from.language) && scoped(&name))
+        {
             current = targets(&name, &offsets, &text);
             previous = name
         }

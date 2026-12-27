@@ -469,6 +469,62 @@ func TestNeighborsAndImpactAnswerSeveralSymbols(t *testing.T) {
 	}
 }
 
+// The post-edit hook asks for up to eight definitions on a dirty tree. Count
+// actual loads instead of depending on how fast the machine can rebuild it.
+func TestImpactBatchLoadsEditedWorktreeOnce(t *testing.T) {
+	repo := newLookupFixture(t)
+	write(t, repo, "pkg/a/late.go", "package a\nfunc Late() {}\nfunc CheckLate() { Late() }\n")
+	names := []string{"Start", "Helper", "Leaf", "Dispatch", "mainly", "health", "CheckLate", "Late"}
+	args := []string{"impact", "--depth", "1", "--limit", "3", "--format", "json"}
+	for _, name := range names {
+		args = append(args, "--symbol", name)
+	}
+	var stdout, stderr bytes.Buffer
+	env := EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir(), TraceLoad: true}
+	if err := Run(t.Context(), Options{Version: "test", Env: env, Stdout: &stdout, Stderr: &stderr}, args); err != nil {
+		t.Fatalf("impact: %v\n%s", err, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != len(names) {
+		t.Fatalf("got %d answers for %d symbols", len(lines), len(names))
+	}
+	for i, line := range lines {
+		answer := decodeLookup[impactResponse](t, line)
+		if answer.Focus == nil || answer.Focus.Name != names[i] {
+			t.Fatalf("want %s, got %+v", names[i], answer.Focus)
+		}
+		if names[i] == "Late" && (len(answer.Callers.Entries) != 1 || answer.Callers.Entries[0].Endpoint.Name != "CheckLate") {
+			t.Fatalf("missing edited caller: %+v", answer.Callers)
+		}
+	}
+	if strings.Count(stderr.String(), "entire-graph: index load ") != 1 || !strings.Contains(stderr.String(), "index load full") {
+		t.Fatalf("want one full working-tree load, got:\n%s", stderr.String())
+	}
+}
+
+func TestImpactBatchKeepsFocusedReadsSeparate(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "1")
+	repo, cache := newLookupFixture(t), t.TempDir()
+	mustLookup(t, repo, "index", "--head", "--cache-dir", cache, "--format", "json")
+	var stdout, stderr bytes.Buffer
+	opts := Options{Version: "test", Env: EntireEnv{RepoRoot: repo, TraceLoad: true}, Stdout: &stdout, Stderr: &stderr}
+	args := []string{"impact", "--depth", "1", "--limit", "3", "--cache-dir", cache,
+		"--symbol", "mainly", "--symbol", "Leaf", "--format", "json"}
+	if err := Run(t.Context(), opts, args); err != nil {
+		t.Fatalf("impact: %v\n%s", err, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(stderr.String(), "index load focused") {
+		t.Fatalf("expected focused lookup and two answers: %s\n%s", stderr.String(), stdout.String())
+	}
+	// The first focus has no relationship to Leaf or its caller.
+	second := decodeLookup[impactResponse](t, lines[1])
+	if second.Focus == nil || second.Focus.Name != "Leaf" || second.Callers.Direct != 1 ||
+		len(second.Callers.Entries) != 1 || second.Callers.Entries[0].Endpoint.Name != "Helper" {
+		t.Fatalf("second focus lost its caller: %+v", second.Callers)
+	}
+}
+
 func TestJSONAnswersCarryNextSteps(t *testing.T) {
 	repo := newLookupFixture(t)
 	steps := decodeLookup[impactResponse](t, mustLookup(t, repo, "impact", "--symbol", "Start", "--format", "json")).NextSteps

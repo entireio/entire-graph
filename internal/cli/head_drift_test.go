@@ -364,3 +364,58 @@ func TestHeadDriftWarningsInEveryCommandAndOutputMode(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckoutHeadDriftUsesSelectedCommits(t *testing.T) {
+	repo, pin, named := checkoutFixture(t)
+	for _, part := range []struct {
+		name, file, selection, commit string
+	}{
+		{"pinned", "dep/lib.ts", "--submodules", pin},
+		{"named", "parts/first/lib.ts", "--nested-repo", named},
+	} {
+		t.Run(part.name, func(t *testing.T) {
+			flags := []string{"--head", "--format", "json", "--cache-dir", t.TempDir(), part.selection}
+			dir := strings.TrimSuffix(part.file, "/lib.ts")
+			if part.selection == "--nested-repo" {
+				flags = append(flags, dir)
+			}
+			for _, args := range [][]string{
+				{"def", part.name},
+				{"query", "--query", part.name, "--profile", "full"},
+				{"neighbors", "--symbol", part.name, "--direction", "in"},
+				{"impact", "--symbol", part.name},
+				{"explain", "--no-echo"},
+				{"file", part.file},
+			} {
+				text := runHeadDriftCLI(t, repo, part.file+":1: Cannot find name '"+part.name+"'.\n", append(args, flags...)...)
+				if got := headDriftJSONPaths(t, text); !slices.Equal(got, []string{part.file}) {
+					t.Errorf("%s drift paths %v, want %s", args[0], got, part.file)
+				}
+			}
+			checkDef := func(want ...string) {
+				t.Helper()
+				got := headDriftJSONPaths(t, runHeadDriftCLI(t, repo, "", append([]string{"def", part.name}, flags...)...))
+				if !slices.Equal(got, want) {
+					t.Errorf("drift paths %v, want %v", got, want)
+				}
+			}
+			if part.name == "pinned" {
+				// A clean but advanced submodule HEAD still differs from the pin.
+				child := filepath.Join(repo, dir)
+				if head := strings.TrimSpace(gitOutput(t, child, "rev-parse", "HEAD")); head == pin || head == "" {
+					t.Fatalf("expected a committed child HEAD beyond pin %s, got %s", pin, head)
+				}
+				git(t, child, "checkout", "HEAD", "--", "lib.ts", ".graphignore")
+				if err := os.Remove(filepath.Join(child, "untracked.ts")); err != nil {
+					t.Fatal(err)
+				}
+				if status := gitOutput(t, child, "status", "--porcelain"); status != "" {
+					t.Fatalf("advanced submodule is dirty: %s", status)
+				}
+				checkDef(part.file)
+			}
+			write(t, repo, part.file, gitOutput(t, filepath.Join(repo, dir), "show", part.commit+":lib.ts"))
+			checkDef()
+		})
+	}
+}

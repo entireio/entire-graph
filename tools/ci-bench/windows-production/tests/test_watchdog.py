@@ -19,6 +19,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
@@ -205,12 +206,22 @@ class WatchdogLaunchTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
     def test_a_stop_after_the_budget_ends_within_the_budget_plus_the_stop_deadline(self):
+        # The expired deadline leaves no time to wait for the kill. Reap the
+        # single child outside the timed call, before Windows removes its stderr log.
+        popen = subprocess.Popen
+
+        def start_child(*args, **kwargs):
+            child = popen(*args, **kwargs)
+            self.addCleanup(child.wait, timeout=10)
+            return child
+
         # The budget passed longer ago than the stop deadline, for instance while
         # an earlier launch was being stopped: this launch is killed at once.
-        result, console, elapsed = self.launch(
-            "hang", test_timeout=None, deadline_after=-30.0, stop_seconds=5.0,
-            processes=self.slow_listing(),
-        )
+        with mock.patch.object(watchdog.subprocess, "Popen", start_child):
+            result, console, elapsed = self.launch(
+                "silent", test_timeout=None, deadline_after=-30.0, stop_seconds=5.0,
+                processes=self.slow_listing(),
+            )
         self.assertEqual(result.fired.reason, "shard-budget")
         self.assertLess(elapsed, 3.0)
         self.assertEqual(result.report["processListingError"], "no time left in the stop deadline")

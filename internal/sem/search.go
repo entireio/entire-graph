@@ -1866,8 +1866,10 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	usagePreselection := searchScanTelemetry{}
 	identifierUsages := expandIdentifierUsageCandidates(
 		ctx, expansionSeeds, q, symbolsByID, symbolsByFile, read, fileLanguages, options,
+		// A parent tree grep cannot see consumers inside selected children.
+		// Fall back to scanning the combined inventory with its bound reader.
 		committedUsageFileSelector(
-			repo, selection.commit, useHead, fileLanguages, options.Deep, selection.filesScanned, &usagePreselection, options.searchText,
+			repo, selection.commit, useHead && !HasCheckouts(ctx), fileLanguages, options.Deep, selection.filesScanned, &usagePreselection, options.searchText,
 		),
 	)
 	usageFilesRead := queryReads.files - usageFilesBefore
@@ -2566,6 +2568,18 @@ func openSearchContentReader(
 	if resolvedMaxParseBytes >= 0 {
 		maxBytes = max(defaultMaxParseBytes, resolvedMaxParseBytes)
 	}
+	if HasCheckouts(ctx) {
+		// Parent Git has no blobs for the additional paths.
+		opts := ProviderSnapshotOptions{Worktree: !useHead, IgnoreFiles: ignoreFiles, IncludeFiles: includeFiles, MaxParseBytes: maxBytes}
+		if useHead {
+			opts.revision = commit
+		}
+		source, err := prepareSource(ctx, repo, opts)
+		if err != nil {
+			return nil, nil, err
+		}
+		return source.read, source.close, nil
+	}
 	if useHead {
 		treePathPrefix, err := gitutil.RepoPrefix(ctx, repo)
 		if err != nil {
@@ -2985,7 +2999,7 @@ func preselectSearchFiles(
 		// tree, which is what a worktree search indexes; a HEAD search must grep the commit itself.
 		// A working-tree grep reads every tracked path, including any under a mount point the
 		// listing skipped, so it is not used when the listing skipped one.
-		gitGrepUsable: source.commit != "" && len(source.worktreeMounts) == 0,
+		gitGrepUsable: source.commit != "" && len(source.worktreeMounts) == 0 && !HasCheckouts(ctx),
 	}
 	if !options.Worktree {
 		selection.gitGrepTreeish = source.commit
@@ -3015,7 +3029,7 @@ func preselectSearchFiles(
 	coldCompleteFollows := options.coldCompleteEligible && source.commit != "" &&
 		coldCompleteSnapshotFits(repositoryFiles)
 	grepPatterns, grepSafe := searchGitGrepPatterns(q.terms)
-	if (exactFullPreindex || coldCompleteFollows) && !options.Worktree && !options.Deep && grepSafe {
+	if selection.gitGrepUsable && (exactFullPreindex || coldCompleteFollows) && !options.Worktree && !options.Deep && grepSafe {
 		grepPaths := source.paths
 		var indexed []string
 		if index := options.searchText; exactFullPreindex && index != nil {
@@ -3201,7 +3215,7 @@ func preselectSearchFiles(
 	gitIndexPasses := 1
 	// Same reason as gitGrepUsable above: Git's working-tree grep would read tracked paths
 	// under a mount point the listing skipped.
-	if len(source.worktreeMounts) == 0 && shouldUseGitGrepPreselection(options, len(source.paths)) {
+	if !HasCheckouts(ctx) && len(source.worktreeMounts) == 0 && shouldUseGitGrepPreselection(options, len(source.paths)) {
 		allowed := make(map[string]bool, len(source.paths))
 		for _, filePath := range source.paths {
 			allowed[filePath] = true

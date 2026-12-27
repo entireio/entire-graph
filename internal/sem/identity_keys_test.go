@@ -1,6 +1,8 @@
 package sem
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -284,6 +286,7 @@ func TestTreeKeyLanguagesCoverEverySnapshotLanguage(t *testing.T) {
 	repo := identityTestRepo(t, map[string]string{
 		"cpp.h":    "namespace n { class Box { public: int v; }; }\n",
 		"objc.h":   "@interface Box : NSObject\n@end\n",
+		"twice.m":  "function y = twice(x)\ny = 2 * x;\nend\n",
 		"tool":     "#!/usr/bin/env python3\ndef main():\n    return 1\n",
 		"run":      "#!/bin/sh\nhello() { echo hi; }\n",
 		"Rakefile": "task :build do\n  puts 'x'\nend\n",
@@ -572,4 +575,237 @@ func indexEntryPaths(entries []IndexEntry) []string {
 		paths = append(paths, entry.Relative)
 	}
 	return paths
+}
+
+// TestMVerdictKeysChangeOnlyWhereTheVerdictFlips covers the language of .m
+// files decided for the repository, then a folder, then the file. One
+// interface file added to a folder of a MATLAB-only repository changes the key of exactly
+// the .m files whose verdict flips; every other key, and every key of a file
+// that is not .m, stays byte-identical to the key without any verdict.
+func TestMVerdictKeysChangeOnlyWhereTheVerdictFlips(t *testing.T) {
+	engine, err := rustEnginePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	function := "function y = f(x)\ny = x;\nend\n"
+	before := map[string]string{
+		"+pkg/f.m":   function,
+		"a/g.m":      "X(red)\n",
+		"b/h.m":      function,
+		"lib/util.c": "int x;\n",
+		"README.md":  "notes\n",
+	}
+	after := maps.Clone(before)
+	after["a/View.xib"] = "<document/>\n"
+	decide := func(files map[string]string) map[string]mVerdict {
+		paths := slices.Sorted(maps.Keys(files))
+		read := func(p string) (string, bool) { s, ok := files[p]; return s, ok }
+		v, err := mFileVerdicts(t.Context(), engine, paths, read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	keys := func(files map[string]string, verdicts map[string]mVerdict) map[string]string {
+		c := &indexExtraction{entry: cacheEntry{relative: "ns"}, mVerdicts: verdicts}
+		out := map[string]string{}
+		for p, source := range files {
+			language := "Objective-C"
+			if !isMPath(p) {
+				language = "other"
+			}
+			if v, ok := verdicts[p]; ok {
+				language = v.Language
+			}
+			out[p] = c.inputKey(providerFileResult{path: p, language: language, source: source}, "rev")
+		}
+		return out
+	}
+	vBefore, vAfter := decide(before), decide(after)
+	// Function files keep MATLAB by their own strong evidence; the call-only
+	// file follows its scope.
+	if !maps.Equal(vBefore, map[string]mVerdict{"+pkg/f.m": {"MATLAB", "file"}, "a/g.m": {"MATLAB", "repo"}, "b/h.m": {"MATLAB", "file"}}) {
+		t.Fatalf("before: %+v", vBefore)
+	}
+	want := map[string]mVerdict{
+		"+pkg/f.m": {"MATLAB", "file"},
+		"a/g.m":    {"Objective-C", "folder"},
+		"b/h.m":    {"MATLAB", "file"},
+	}
+	if !maps.Equal(vAfter, want) {
+		t.Fatalf("after: %+v", vAfter)
+	}
+	kBefore, kAfter := keys(before, vBefore), keys(after, vAfter)
+	plain := keys(before, nil)
+	for p := range before {
+		flipped := vBefore[p] != vAfter[p]
+		if changed := kBefore[p] != kAfter[p]; changed != flipped {
+			t.Errorf("%s: key changed %v, verdict flipped %v", p, changed, flipped)
+		}
+		if !isMPath(p) && kBefore[p] != plain[p] {
+			t.Errorf("%s: a file that is not .m has another key", p)
+		}
+	}
+	// A companion that cannot answer is an error the provider reports.
+	if _, err := mFileVerdicts(t.Context(), filepath.Join(t.TempDir(), "missing"), slices.Sorted(maps.Keys(before)), func(string) (string, bool) { return "", false }); err == nil {
+		t.Fatal("a missing companion gave verdicts")
+	}
+}
+
+// TestOverlayReusesAMFileOnlyUnderTheSameVerdict: an unchanged .m file is
+// read in the same language under the same verdict, whatever the guard made
+// of it, and is read again when its verdict changed or is unknown.
+func TestOverlayReusesAMFileOnlyUnderTheSameVerdict(t *testing.T) {
+	cached := map[string]FileRecord{
+		"a/f.m":  {Path: "a/f.m", Blob: "b1", ID: "f", Language: "Objective-C"},
+		"a/g.go": {Path: "a/g.go", Blob: "b2", ID: "g", Language: "Go"},
+	}
+	matlab := mVerdict{"MATLAB", "repo"}
+	for _, c := range []struct {
+		name      string
+		now, head map[string]mVerdict
+		path      string
+		reuse     bool
+	}{
+		// Read as Objective-C by the guard under a MATLAB verdict: reused.
+		{"guarded file, same verdict", map[string]mVerdict{"a/f.m": matlab}, map[string]mVerdict{"a/f.m": matlab}, "a/f.m", true},
+		// The folder turned mixed: the file decides now.
+		{"folder turns mixed", map[string]mVerdict{"a/f.m": {"Objective-C", "file"}}, map[string]mVerdict{"a/f.m": {"MATLAB", "folder"}}, "a/f.m", false},
+		{"head verdicts unknown", map[string]mVerdict{"a/f.m": matlab}, nil, "a/f.m", false},
+		{"a file that is not .m", nil, nil, "a/g.go", true},
+	} {
+		o := &bodyOverlay{files: cached, mVerdicts: c.now, headMVerdicts: c.head}
+		r := providerFileResult{path: c.path}
+		file := FileRecord{Path: c.path, Blob: cached[c.path].Blob, ID: cached[c.path].ID}
+		if got := o.reuse(&r, file, ""); got != c.reuse {
+			t.Errorf("%s: reuse %v, want %v", c.name, got, c.reuse)
+		}
+	}
+}
+
+// TestSelectiveAndFullSnapshotsReadAMFileAlike: the verdict comes from the
+// whole listing, so a snapshot restricted to one file reads it as the full
+// one does.
+func TestSelectiveAndFullSnapshotsReadAMFileAlike(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := identityTestRepo(t, map[string]string{"data.mat": "x", "calls.m": "X(red)\n", "f.m": "function y = f(x)\ny = x;\nend\n"})
+	language := func(only []string) string {
+		got := ""
+		err := streamSnapshotWithWorkerCount(t.Context(), repo, "test-version", ProviderSnapshotOptions{Worktree: true, OnlyFiles: only}, 1, func(record any) error {
+			if f, ok := record.(FileRecord); ok && f.Path == "calls.m" {
+				got = f.Language
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	full, selective := language(nil), language([]string{"calls.m"})
+	if full != "MATLAB" || selective != full {
+		t.Fatalf("full %q, selective %q", full, selective)
+	}
+}
+
+// TestMVerdictBatchesBoundTheExchange: contents spread over several batches
+// give the verdicts one batch gives, and a cancelled exchange ends with an
+// error the provider reports as its one fallback warning.
+func TestMVerdictBatchesBoundTheExchange(t *testing.T) {
+	engine, err := rustEnginePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"A.h": "", "ok.m": "X(red)\n"}
+	for k := range 12 {
+		files["f"+strings.Repeat("x", k)+".m"] = "function y = f(x)\ny = x;\nend\n"
+	}
+	files["stray.m"] = "#import <Foundation/Foundation.h>\n@implementation A\n@end\n"
+	paths := slices.Sorted(maps.Keys(files))
+	read := func(p string) (string, bool) { s, ok := files[p]; return s, ok }
+	decide := func(bound int) map[string]mVerdict {
+		saved := mVerdictBatchBytes
+		mVerdictBatchBytes = bound
+		defer func() { mVerdictBatchBytes = saved }()
+		v, err := mFileVerdicts(t.Context(), engine, paths, read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if one, many := decide(1<<30), decide(40); !maps.Equal(one, many) {
+		t.Fatalf("one batch %+v, many %+v", one, many)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancelling := func(p string) (string, bool) { cancel(); return files[p], true }
+	_, err = mFileVerdicts(ctx, engine, paths, cancelling)
+	if err == nil {
+		t.Fatal("a cancelled exchange gave verdicts")
+	}
+	if w := mLanguageFallbackWarning(err); w.Code != mLanguageFallbackCode {
+		t.Fatalf("warning %+v", w)
+	}
+}
+
+// TestAReusedFileKeepsItsLanguage: a file the overlay reused is sent in the
+// language it was read as, the guard's Objective-C under a MATLAB verdict
+// included; a file read afresh is sent in its verdict's language.
+func TestAReusedFileKeepsItsLanguage(t *testing.T) {
+	verdicts := map[string]mVerdict{"Bridge.m": {"MATLAB", "repo"}}
+	if l, decided := mSourceLanguage(providerFileResult{path: "Bridge.m", language: "Objective-C", reused: true}, verdicts); l != "Objective-C" || decided {
+		t.Fatalf("reused: %q %v", l, decided)
+	}
+	if l, decided := mSourceLanguage(providerFileResult{path: "Bridge.m", language: "Objective-C"}, verdicts); l != "MATLAB" || !decided {
+		t.Fatalf("fresh: %q %v", l, decided)
+	}
+}
+
+// TestAStrayFileChangesNoOtherKey: in a MATLAB repository one file whose
+// content names Objective-C keeps its own language and leaves every other
+// .m file's verdict and key as they were.
+func TestAStrayFileChangesNoOtherKey(t *testing.T) {
+	engine, err := rustEnginePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"script.m": "X(red)\n"}
+	for k := range 20 {
+		files["f"+strings.Repeat("x", k)+".m"] = "function y = f(x)\ny = x;\nend\n"
+	}
+	keys := func(files map[string]string) map[string]string {
+		paths := slices.Sorted(maps.Keys(files))
+		v, err := mFileVerdicts(t.Context(), engine, paths, func(p string) (string, bool) { s, ok := files[p]; return s, ok })
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &indexExtraction{entry: cacheEntry{relative: "ns"}, mVerdicts: v}
+		out := map[string]string{}
+		for p, source := range files {
+			language, _ := mSourceLanguage(providerFileResult{path: p, language: "Objective-C"}, v)
+			out[p] = c.inputKey(providerFileResult{path: p, language: language, source: source}, "rev")
+		}
+		return out
+	}
+	without := keys(files)
+	with := maps.Clone(files)
+	with["stray.m"] = "#import <Foundation/Foundation.h>\n@implementation A\n@end\n"
+	withKeys := keys(with)
+	delete(withKeys, "stray.m")
+	if !maps.Equal(without, withKeys) {
+		t.Fatal("the stray file changed another file's key")
+	}
+}
+
+// TestMFallbackVerdictsReadEveryMFileAsObjectiveC: when the companion cannot
+// decide, every .m file, and nothing else, is Objective-C.
+func TestMFallbackVerdictsReadEveryMFileAsObjectiveC(t *testing.T) {
+	got := mFallbackVerdicts([]string{"a/f.m", "B.M", "c.h", "d.mm", "e.go"})
+	want := map[string]mVerdict{"a/f.m": {"Objective-C", "fallback"}, "B.M": {"Objective-C", "fallback"}}
+	if !maps.Equal(got, want) {
+		t.Fatalf("fallback %+v", got)
+	}
+	if w := mLanguageFallbackWarning(errors.New("x")); !strings.Contains(w.EffectOnCompleteness, "every .m file is read as Objective-C") {
+		t.Fatalf("warning %q", w.EffectOnCompleteness)
+	}
 }

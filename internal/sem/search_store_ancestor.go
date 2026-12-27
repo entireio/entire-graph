@@ -189,7 +189,19 @@ func resolveAncestorSearchStore(ctx context.Context, repo, providerVersion, cach
 			// Same key as the exact lookup that just missed.
 			continue
 		}
-		key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, candidate.Tree, options, ctx)
+		// Probe only the ancestor's key. Keep the current child paths,
+		// commits and omissions, so a different pin or named HEAD cannot
+		// match. The context used to read source stays bound to HEAD.
+		keyCtx := ctx
+		if view := checkouts(ctx); view != nil {
+			if view.repo != absRepo || view.tree != tree {
+				return refuse("checkout scope", errors.New("repository changed during checkout discovery"))
+			}
+			ancestor := *view
+			ancestor.tree = candidate.Tree
+			keyCtx = context.WithValue(ctx, checkoutViewKey{}, &ancestor)
+		}
+		key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, candidate.Tree, options, keyCtx)
 		if err != nil {
 			return refuse("ancestor key", err)
 		}

@@ -444,13 +444,19 @@ impl<'a> Calls<'a> {
         idx: &'s Index<'a>,
         receiver: &str,
     ) -> Option<&'s HashMap<&'a str, &'a Symbol>> {
-        let binding = self.bindings.get(receiver)?;
+        Self::bound_commonjs_object(idx, self.bindings.get(receiver)?)
+    }
+
+    pub(super) fn bound_commonjs_object<'s, 'i>(
+        idx: &'s Index<'i>,
+        binding: &imports::Binding<'_>,
+    ) -> Option<&'s HashMap<&'i str, &'i Symbol>> {
         if !binding.js_whole_require || binding.resolved.len() != 1 {
             return None;
         }
         idx.declared
             .commonjs_objects
-            .get(binding.resolved.iter().next()?)
+            .get(*binding.resolved.iter().next()?)
     }
 
     // The declaration must be unique within the imported module. An alias
@@ -1043,11 +1049,11 @@ impl<'a> Calls<'a> {
         emit: &mut dyn FnMut(Relation),
     ) {
         let lang = from.language.as_str();
-        let owner = if lang == "C++" && from.container_id.is_empty() {
+        let owner = if lang == "C++" && from.kind == "function" {
             from.cpp
                 .as_ref()
                 .and_then(|m| m.definition_name.rsplit_once("::"))
-                .and_then(|(path, _)| self.nearest(idx, from, hierarchy::last_segment(path), None))
+                .and_then(|(path, _)| self.nearest(idx, from, path, None))
                 .map_or("", |s| s.id.as_str())
         } else {
             from.container_id.as_str()

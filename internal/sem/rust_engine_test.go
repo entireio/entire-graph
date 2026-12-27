@@ -185,8 +185,8 @@ func TestRustCommandIsStdioOnly(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", binary)
 	t.Setenv("GIT_CONFIG_COUNT", "9")
 	t.Setenv("SAMPLE_SECRET", "private")
-	for changes, want := range map[bool]string{false: "--provider-v2", true: "--parse-v2"} {
-		cmd := rustCommand(t.Context(), binary, changes)
+	for _, want := range []string{rustProviderMode, rustParseMode, rustMVerdictMode} {
+		cmd := rustCommand(t.Context(), binary, want)
 		if cmd.Path != binary || len(cmd.Args) != 2 || cmd.Args[1] != want {
 			t.Fatalf("unexpected worker command %v", cmd.Args)
 		}

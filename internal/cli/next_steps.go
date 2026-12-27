@@ -54,13 +54,13 @@ func defNextSteps(response defResponse, flags defFlags) []nextStep {
 }
 
 func (flags neighborFlags) view() lookupView {
-	return lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+	return lookupView{checkoutFlags: flags.checkoutFlags, Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
 }
 
 func (flags impactFlags) view() lookupView {
-	return lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+	return lookupView{checkoutFlags: flags.checkoutFlags, Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
 }
 
 func (flags defFlags) view() lookupView {
-	return lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+	return lookupView{checkoutFlags: flags.checkoutFlags, Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
 }

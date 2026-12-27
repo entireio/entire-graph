@@ -28,7 +28,7 @@ func TestWalkWorktreeFilesPrunesSkippedMountPointsUnread(t *testing.T) {
 		t.Fatal(err)
 	}
 	var paths []string
-	warnings, err := visitWalkWorktreeFiles(t.Context(), repo, ignores, nil, nil, false, []string{"mnt"}, func(rel string) bool {
+	warnings, err := visitWalkWorktreeFiles(t.Context(), repo, ignores, nil, nil, nestedRepoPruning{}, []string{"mnt"}, func(rel string) bool {
 		paths = append(paths, rel)
 		return true
 	})
@@ -126,7 +126,7 @@ func TestPrunedExclusionAccountingStopsAtSkippedMountPoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	ledger := &repoIgnoreLedger{}
-	if _, err := visitWalkWorktreeFiles(t.Context(), repo, ignores, func(string) bool { return false }, ledger, false,
+	if _, err := visitWalkWorktreeFiles(t.Context(), repo, ignores, func(string) bool { return false }, ledger, nestedRepoPruning{},
 		[]string{"hidden/mnt"}, func(string) bool { return true }); err != nil {
 		t.Fatal(err)
 	}

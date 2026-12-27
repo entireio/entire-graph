@@ -34,6 +34,27 @@ func TestDiagnosticEffectScope(t *testing.T) {
 	}
 }
 
+func TestWarningMayOmitFiles(t *testing.T) {
+	t.Parallel()
+
+	for _, code := range []string{
+		"W_FILE_LIMIT", "W_WALK_UNREADABLE_DIRECTORY", "W_WALK_UNREADABLE_IGNORE_POLICY", "W_WALK_MOUNT_SKIPPED",
+		"W_GITDIR_POINTER_READ_BUDGET", "W_GITDIR_POINTER_UNREADABLE", "W_GITDIR_SWEEP_BUDGET",
+		"W_GITDIR_SWEEP_CANCELLED", "W_GITDIR_SWEEP_UNREADABLE_DIRECTORY",
+	} {
+		w := ProviderWarning{Code: code, FilePath: "example"}
+		if !w.MayOmitFiles() || DiagnosticEffectScope(code, w.FilePath) != EffectScopeSnapshot {
+			t.Errorf("%s must report snapshot-wide inventory loss", code)
+		}
+	}
+	for _, code := range []string{"W_WORKTREE_SNAPSHOT", repoIgnoreDisclosureCode, HeadWorktreeDiffersCode, CacheEntryRebuiltCode} {
+		w := ProviderWarning{Code: code, FilePath: "example"}
+		if w.MayOmitFiles() {
+			t.Errorf("%s incorrectly reported an incomplete inventory", code)
+		}
+	}
+}
+
 func TestPartialFailureAffectsCode(t *testing.T) {
 	t.Parallel()
 

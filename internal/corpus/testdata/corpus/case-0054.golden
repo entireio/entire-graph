@@ -1,4 +1,4 @@
-stats files=10 parsed=10 symbols=41 relations=80 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=42 relations=83 partial_failures=0 completeness=ok
 languages C#=semantic C++=semantic Go=semantic Java=semantic Kotlin=semantic PHP=semantic Python=semantic Rust=semantic Swift=semantic TypeScript=semantic
 file "F.cs" C#
 file "F.java" Java
@@ -39,8 +39,9 @@ symbol Go:f.go:field:MHolder.Deps 6-6 "Deps []*MDep" qualified "MHolder.Deps" in
 symbol Kotlin:f.kt:class:NDep 3-3 "class NDep"
 symbol Kotlin:f.kt:class:NHolder 5-7 "class NHolder"
 symbol Kotlin:f.kt:field:NHolder.dep 6-6 "dep NDep" qualified "NHolder.dep" in Kotlin:f.kt:class:NHolder
-symbol PHP:f.php:class:PDep 3-3 "class PDep"
-symbol PHP:f.php:class:PHolder 4-6 "class PHolder"
+symbol PHP:f.php:namespace:Demo 2-6 "namespace Demo"
+symbol PHP:f.php:class:Demo.PDep 3-3 "class PDep" qualified "Demo.PDep" in PHP:f.php:namespace:Demo
+symbol PHP:f.php:class:Demo.PHolder 4-6 "class PHolder" qualified "Demo.PHolder" in PHP:f.php:namespace:Demo
 symbol Python:f.py:function:kmark 4-5 "def kmark(fn)"
 symbol Python:f.py:class:KDep 8-9 "class KDep"
 symbol Python:f.py:class:KHolder 12-18 "class KHolder"
@@ -71,6 +72,8 @@ CONTAINS Java:F.java:class:FHolder -> Java:F.java:field:FHolder.dep exact 1 file
 CONTAINS Java:F.java:class:FHolder -> Java:F.java:field:FHolder.deps exact 1 file/symbol
 CONTAINS Java:F.java:class:FHolder -> Java:F.java:method:FHolder.go exact 1 file/symbol
 CONTAINS Kotlin:f.kt:class:NHolder -> Kotlin:f.kt:field:NHolder.dep exact 1 file/symbol
+CONTAINS PHP:f.php:namespace:Demo -> PHP:f.php:class:Demo.PDep exact 1 file/symbol
+CONTAINS PHP:f.php:namespace:Demo -> PHP:f.php:class:Demo.PHolder exact 1 file/symbol
 CONTAINS Python:f.py:class:KHolder -> Python:f.py:method:KHolder.go exact 1 file/symbol
 CONTAINS Rust:f.rs:struct:LHolder -> Rust:f.rs:field:LHolder.dep exact 1 file/symbol
 CONTAINS Swift:f.swift:class:OHolder -> Swift:f.swift:field:OHolder.dep exact 1 file/symbol
@@ -100,8 +103,9 @@ DEFINES file:f.go -> Go:f.go:type:MHolder exact 1 file/symbol
 DEFINES file:f.kt -> Kotlin:f.kt:class:NDep exact 1 file/symbol
 DEFINES file:f.kt -> Kotlin:f.kt:class:NHolder exact 1 file/symbol
 DEFINES file:f.kt -> Kotlin:f.kt:field:NHolder.dep exact 1 file/symbol
-DEFINES file:f.php -> PHP:f.php:class:PDep exact 1 file/symbol
-DEFINES file:f.php -> PHP:f.php:class:PHolder exact 1 file/symbol
+DEFINES file:f.php -> PHP:f.php:class:Demo.PDep exact 1 file/symbol
+DEFINES file:f.php -> PHP:f.php:class:Demo.PHolder exact 1 file/symbol
+DEFINES file:f.php -> PHP:f.php:namespace:Demo exact 1 file/symbol
 DEFINES file:f.py -> Python:f.py:class:KDep exact 1 file/symbol
 DEFINES file:f.py -> Python:f.py:class:KHolder exact 1 file/symbol
 DEFINES file:f.py -> Python:f.py:function:kmark exact 1 file/symbol
@@ -132,9 +136,9 @@ USES_TYPE Go:f.go:type:MHolder -> Go:f.go:type:MDep exact 0.85 file/symbol
 USES_TYPE Java:F.java:class:FHolder -> Java:F.java:class:FDep import_resolved 0.85 module/symbol
 USES_TYPE Java:F.java:method:FHolder.go -> Java:F.java:annotation:FMark import_resolved 0.85 module/symbol
 USES_TYPE Kotlin:f.kt:class:NHolder -> Kotlin:f.kt:class:NDep exact 0.85 file/symbol
-USES_TYPE PHP:f.php:class:PHolder -> PHP:f.php:class:PDep import_resolved 0.85 module/symbol
+USES_TYPE PHP:f.php:class:Demo.PHolder -> PHP:f.php:class:Demo.PDep import_resolved 0.85 module/symbol
 USES_TYPE Python:f.py:class:KHolder -> Python:f.py:class:KDep exact 0.85 file/symbol
 USES_TYPE Rust:f.rs:struct:LHolder -> Rust:f.rs:struct:LDep exact 0.85 file/symbol
 USES_TYPE Swift:f.swift:class:OHolder -> Swift:f.swift:class:ODep exact 0.85 file/symbol
 USES_TYPE TypeScript:f.ts:class:HHolder -> TypeScript:f.ts:class:HDep exact 0.85 file/symbol
-records sha256 9f92ba4e77a227e6d8a3422585d6a7ef28eecc3771447cd7bb4e5f7bad7c13bf
+records sha256 cf083226ed43d478bab9a2214e4248d270f6e9bd1cb0e6a4583559106f3882a7

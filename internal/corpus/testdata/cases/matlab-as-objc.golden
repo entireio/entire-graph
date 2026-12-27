@@ -1,6 +1,9 @@
-stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
-languages MATLAB=inventory-only
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages MATLAB=semantic
 file "a.m.matlab/foo.m" MATLAB
-symbol MATLAB:a.m.matlab/foo.m:document:foo 1-7 "matlab document foo"
-DEFINES file:a.m.matlab/foo.m -> MATLAB:a.m.matlab/foo.m:document:foo exact 1 file/symbol
-records sha256 646dab7aa0d3dd6eae258dfccc1ee1e551a80b767dc97a3e233bd911cd7da5b4
+symbol MATLAB:a.m.matlab/foo.m:function:foo 1-3 "function y = foo(x)"
+symbol MATLAB:a.m.matlab/foo.m:function:bar 4-6 "function y = bar(x)"
+CALLS MATLAB:a.m.matlab/foo.m:function:foo -> MATLAB:a.m.matlab/foo.m:function:bar exact 0.95 file/symbol
+DEFINES file:a.m.matlab/foo.m -> MATLAB:a.m.matlab/foo.m:function:bar exact 1 file/symbol
+DEFINES file:a.m.matlab/foo.m -> MATLAB:a.m.matlab/foo.m:function:foo exact 1 file/symbol
+records sha256 f2493f3d4a92b80983d8df412c7754cc8fe0a795348eb31eb5d970fafb70cd07

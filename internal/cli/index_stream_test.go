@@ -70,6 +70,33 @@ func TestIndexWarmsRecordStreams(t *testing.T) {
 	}
 }
 
+// The lean stream header must describe the same child commits as the index,
+// including a submodule whose working checkout has advanced past its pin.
+func TestIndexReplayPreservesSelectedCheckouts(t *testing.T) {
+	repo, pin, named := checkoutFixture(t)
+	cache := t.TempDir()
+	run := func(args ...string) (string, string) {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		args = append(args, "--repo", repo, "--cache-dir", cache, "--profile", "full", "--submodules", "--nested-repo", "parts/first")
+		if err := Run(t.Context(), Options{Stdout: &out, Stderr: &stderr}, args); err != nil {
+			t.Fatalf("%v: %v, stderr=%s", args, err, stderr.String())
+		}
+		return out.String(), stderr.String()
+	}
+	run("index", "--head", "--format", "json")
+	want, _ := run("snapshot", "--no-cache")
+	header, _, _ := strings.Cut(want, "\n")
+	if !strings.Contains(header, pin) || !strings.Contains(header, named) {
+		t.Fatalf("uncached header missing selected commits: %s", header)
+	}
+	got, progress := run("snapshot", "--progress")
+	if !strings.Contains(progress, "phase=cache-hit source=index") || got != want {
+		gotHeader, _, _ := strings.Cut(got, "\n")
+		t.Fatalf("indexed snapshot differs from selected source: %s\nwant header %s\ngot header %s", progress, header, gotHeader)
+	}
+}
+
 // Changing a pair of files and reverting the edit restores the indexed
 // tree at a new commit with different FILE_CHANGES_WITH evidence.
 func TestIndexReplayRefreshesHistoryAtSameTree(t *testing.T) {
