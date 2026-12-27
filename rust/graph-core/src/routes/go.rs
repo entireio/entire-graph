@@ -1016,6 +1016,35 @@ func bad(
     }
 
     #[test]
+    fn budget_exhausted_factory_file_emits_no_partial_routes() {
+        let factory = make_file(
+            "factory.go",
+            &format!(
+                "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc early(w http.ResponseWriter, r *http.Request) {{}}\nfunc newSub() *chi.Mux {{\n\tr := chi.NewRouter()\n\tr.Get(\"/early\", early)\n{}\n\treturn r\n}}\n",
+                "\t_ = 1\n".repeat(500)
+            ),
+        );
+        let main = make_file(
+            "main.go",
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc localH(w http.ResponseWriter, r *http.Request) {}\nfunc main() { root := chi.NewRouter(); root.Mount(\"/api\", newSub()); root.Get(\"/local\", localH); http.ListenAndServe(\":8080\", root) }\n",
+        );
+        let mut reg = Registered::default();
+        let out = walk::resolve_package_with_budget(&[&factory, &main], &mut reg, Some(2500));
+        assert!(reg
+            .failures
+            .iter()
+            .any(|d| d.file_path == "factory.go" && d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"));
+        assert!(!out.per_file[1]
+            .named
+            .iter()
+            .any(|r| r.to_id == "external:route:/api/early"));
+        assert!(out.per_file[1]
+            .named
+            .iter()
+            .any(|r| r.to_id == "external:route:/local"));
+    }
+
+    #[test]
     fn factory_diamond_expansion_is_capped() {
         let mut factories = String::from(
             "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc leaf(w http.ResponseWriter, r *http.Request) {}\nfunc f16() *chi.Mux { r := chi.NewRouter(); r.Get(\"/end\", leaf); return r }\n",

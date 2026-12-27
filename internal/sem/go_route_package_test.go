@@ -2039,6 +2039,83 @@ func main() {
 		}
 	})
 
+	t.Run("method_receiver_shadowing_import_alias_resolves_method", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "routes.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+)
+
+type Server struct{}
+
+func (http *Server) register(r *gin.Engine) {
+	r.GET("/x", http.ready)
+}
+
+func (http *Server) ready(w http.ResponseWriter, r *http.Request) {}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "Server.ready", "/x"); !ok {
+			t.Fatalf("method receiver shadowing import alias lost Server.ready -> /x (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findCallsRelation(snapshot, "Server.register", "Server.ready"); !ok {
+			t.Fatalf("missing CALLS Server.register -> Server.ready (calls: %v)", callsRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("chi_mount_of_cross_file_servemux_factory_does_not_compose_prefix", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "mux.go", `package app
+
+import "net/http"
+
+func pingMux(w http.ResponseWriter, r *http.Request) {}
+func pingHandler(w http.ResponseWriter, r *http.Request) {}
+
+func newMux() *http.ServeMux {
+	m := http.NewServeMux()
+	m.HandleFunc("/ping", pingMux)
+	return m
+}
+
+func newMuxHandler() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("/ping2", pingHandler)
+	return m
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/api", newMux())
+	root.Mount("/v2", newMuxHandler())
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{"/api/ping", "/v2/ping2"} {
+			if hasAnyRoute(snapshot, forbidden) {
+				t.Fatalf("Chi mount composed invalid ServeMux prefix %s (routes: %v)", forbidden, routeRelationKeys(snapshot))
+			}
+		}
+	})
+
 	t.Run("reassigned_factory_router_drops_stale_routes", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "sub.go", `package app

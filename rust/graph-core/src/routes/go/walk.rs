@@ -1226,13 +1226,22 @@ fn bind_local_rhs<'a>(
                         })
                     }
                 } else if is_returned && in_factory {
-                    LocalRouter::Known(RouterState {
-                        framework: fw.to_owned(),
-                        prefix: Some(String::new()),
-                        is_http: fw == "http",
-                        unplaced: false,
-                        factory: Some((current_fn.clone(), pidx)),
-                    })
+                    if fw == "http" {
+                        if let Some(summary) = facts.factories.get_mut(current_fn) {
+                            summary.tainted = true;
+                            summary.routes.clear();
+                            summary.child_mounts.clear();
+                        }
+                        LocalRouter::Unknown
+                    } else {
+                        LocalRouter::Known(RouterState {
+                            framework: fw.to_owned(),
+                            prefix: Some(String::new()),
+                            is_http: false,
+                            unplaced: false,
+                            factory: Some((current_fn.clone(), pidx)),
+                        })
+                    }
                 } else {
                     LocalRouter::Unknown
                 })

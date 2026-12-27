@@ -172,6 +172,9 @@ impl<'a> ScopeStack<'a> {
             .rev()
             .any(|s| s.param_or_var_names.contains(name))
     }
+    pub fn is_local_binding(&self, name: &str) -> bool {
+        self.scopes.iter().any(|s| s.locals.contains(name))
+    }
     pub fn is_client(&self, name: &str, pkg: &PackageFacts<'a>) -> bool {
         for s in self.scopes.iter().rev() {
             if s.clients.contains(name) {
@@ -257,11 +260,6 @@ impl<'a> PackageFacts<'a> {
             return None;
         }
         if let Some((recv, member)) = h.split_once('.') {
-            // Never resolve a selector on an imported package alias or
-            // externally typed variable to a local symbol.
-            if imports.contains(recv) {
-                return None;
-            }
             if let Some((recv_ident, recv_ty)) = scopes.method_receiver {
                 if recv == recv_ident {
                     // Confirm the innermost binding for `recv` still refers to the
@@ -279,6 +277,11 @@ impl<'a> PackageFacts<'a> {
                     }
                     return None;
                 }
+            }
+            // Never resolve a selector on an imported package alias (unless
+            // shadowed by a local binding) or externally typed variable.
+            if imports.contains(recv) && !scopes.is_local_binding(recv) {
+                return None;
             }
             if scopes.is_external_typed(recv, self) {
                 return None;
@@ -786,7 +789,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                             if let Some(base) = type_base_name(rt) {
                                 facts.fn_return_types.insert(key.clone(), base.to_owned());
                             }
-                            if root_framework_for_type(rt).is_some_and(is_mountable_framework)
+                            if matches!(root_framework_for_type(rt), Some("chi" | "fiber"))
                                 || matches!(rt, "chi.Router" | "fiber.Router" | "http.Handler")
                             {
                                 fn_return_router.insert(key.clone(), idx);
@@ -1401,7 +1404,6 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                                 while let Some(id_node) = id_stack.pop() {
                                                     if id_node.ty() == b"identifier" {
                                                         let id = node_text(src, id_node);
-                                                        let mut resolved_local = false;
                                                         for sidx in (0..fact_scopes.len()).rev() {
                                                             if let Some(val) =
                                                                 fact_consts[sidx].get(id)
@@ -1410,16 +1412,13 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                                                     id.to_owned(),
                                                                     val.clone(),
                                                                 );
-                                                                resolved_local = true;
                                                                 break;
                                                             }
                                                             if fact_scopes[sidx].contains(id) {
                                                                 shadowed.insert(id.to_owned());
-                                                                resolved_local = true;
                                                                 break;
                                                             }
                                                         }
-                                                        let _ = resolved_local;
                                                     } else {
                                                         id_stack.extend(id_node.children());
                                                     }
