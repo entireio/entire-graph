@@ -2136,7 +2136,7 @@ func main() {
 		writeFile(t, repo, "paths.go", `package app
 
 var prefix = "/old"
-var prefixPtr = &prefix
+var prefixPtr = &(prefix)
 
 func init() {
 	*prefixPtr = dynamicPrefix()
@@ -2186,6 +2186,57 @@ func register(r *gin.Engine) {
 		}
 		if _, ok := findHandlesRoute(ctrlSnap, "h", "/old/x"); !ok {
 			t.Fatalf("control missing /old/x (routes: %v)", routeRelationKeys(ctrlSnap))
+		}
+	})
+
+	t.Run("shadowed_constructor_does_not_infer_package_return_type", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "server.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+type Server struct{}
+type Other struct{}
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+
+func NewServer() *Server { return &Server{} }
+
+func (s *Server) Routes() *chi.Mux {
+	r := chi.NewRouter()
+	r.Get("/ping", ping)
+	return r
+}
+
+func (o *Other) Routes() *chi.Mux {
+	return chi.NewRouter()
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func mountShadowed(NewServer func() *Other) {
+	s := NewServer()
+	root := chi.NewRouter()
+	root.Mount("/api", s.Routes())
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/api/ping") {
+			t.Fatalf("shadowed constructor leaked Server.Routes -> /api/ping (routes: %v)", routeRelationKeys(snapshot))
 		}
 	})
 

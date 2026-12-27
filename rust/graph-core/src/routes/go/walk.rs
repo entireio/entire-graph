@@ -1286,8 +1286,10 @@ fn bind_local_rhs<'a>(
                     }
                 }
                 let cname = node_text(src, callee).trim();
-                if let Some(ty) = facts.fn_return_types.get(&FnKey::func(cname)) {
-                    new_var_type = Some(ty.clone());
+                if !scopes.is_local_value(cname) {
+                    if let Some(ty) = facts.fn_return_types.get(&FnKey::func(cname)) {
+                        new_var_type = Some(ty.clone());
+                    }
                 }
             }
             Some(LocalRouter::Unknown)

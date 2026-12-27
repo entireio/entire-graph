@@ -997,16 +997,9 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                         ));
                     } else {
                         if cur.ty() == b"unary_expression" {
-                            if let Some(operand) = cur.field(b"operand") {
-                                let op = src
-                                    .get(cur.start()..operand.start())
-                                    .map(str::trim)
-                                    .unwrap_or("");
-                                if op == "&" && operand.ty() == b"identifier" {
-                                    let id = node_text(src, operand);
-                                    if var_names.contains(id) {
-                                        var_written.insert(id.to_owned());
-                                    }
+                            if let Some(id) = unwrap_addr_ident(cur, src) {
+                                if var_names.contains(id) {
+                                    var_written.insert(id.to_owned());
                                 }
                             }
                         }
@@ -1229,23 +1222,10 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                 }
                             }
                             b"unary_expression" => {
-                                let op = src
-                                    .get(
-                                        n.start()
-                                            ..n.field(b"operand").map_or(n.start(), |o| o.start()),
-                                    )
-                                    .map(str::trim)
-                                    .unwrap_or("");
-                                if op == "&" {
-                                    if let Some(operand) = n.field(b"operand") {
-                                        if operand.ty() == b"identifier" {
-                                            let id = node_text(src, operand);
-                                            if !fact_is_shadowed(&fact_scopes, id)
-                                                && var_names.contains(id)
-                                            {
-                                                var_written.insert(id.to_owned());
-                                            }
-                                        }
+                                if let Some(id) = unwrap_addr_ident(n, src) {
+                                    if !fact_is_shadowed(&fact_scopes, id) && var_names.contains(id)
+                                    {
+                                        var_written.insert(id.to_owned());
                                     }
                                 }
                             }
