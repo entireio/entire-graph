@@ -2370,6 +2370,29 @@ func register() {
 		}
 	})
 
+	t.Run("local_router_identifier_alias_preserves_state", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "app.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func handler(c *gin.Context) {}
+
+func register() {
+	r := gin.New()
+	api := r
+	api.GET("/x", handler)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "handler", "/x"); !ok {
+			t.Fatalf("missing /x from local router alias api := r (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
 	t.Run("reassigned_factory_router_drops_stale_routes", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "sub.go", `package app

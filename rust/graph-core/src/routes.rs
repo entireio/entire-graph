@@ -1,6 +1,8 @@
 // Route registrations precede the per-symbol literal scan. The scan must
 // ignore registration arguments even when no local handler can be named.
-use super::{tree_sitter_go, ts_node_start_point, ts_tree_root_node, Node, Parser};
+use super::{
+    tree_sitter_go, ts_node_end_point, ts_node_start_point, ts_tree_root_node, Node, Parser,
+};
 use crate::model::*;
 use regex::Regex;
 use std::{

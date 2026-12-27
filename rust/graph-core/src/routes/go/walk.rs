@@ -887,10 +887,7 @@ pub(super) fn resolve_package_with_budget(
                         }
                         let is_name = re!(r"^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?$").is_match(h);
                         let line = unsafe { ts_node_start_point(n).row } as usize + 1;
-                        let end_line = line
-                            + src
-                                .get(n.start()..n.end())
-                                .map_or(0, |s| s.bytes().filter(|&b| b == b'\n').count());
+                        let end_line = (unsafe { ts_node_end_point(n).row } as usize + 1).max(line);
                         let chained = recv.contains(".Group(");
                         let ev_kind = match order {
                             0 => "go_http_handle_func",
@@ -1328,6 +1325,12 @@ fn bind_local_rhs<'a>(
                 }
             }
             Some(LocalRouter::NotRouter)
+        } else if rhs_node.ty() == b"identifier" {
+            let rname = node_text(src, rhs_node);
+            if let Some(fl) = scopes.lookup_factory(rname) {
+                new_factory_local = Some(fl);
+            }
+            Some(scopes.lookup_router(rname, facts))
         } else if rhs_node.ty() == b"selector_expression" {
             Some(
                 resolve_receiver_node(rhs_node, src, scopes, facts, 0)
