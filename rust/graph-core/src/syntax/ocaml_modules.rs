@@ -29,6 +29,9 @@ pub(crate) struct Modules {
     /// Each named member starts at its own `let` or `and`, but is visible
     /// throughout the same recursive definition, including earlier bodies.
     pub recursive_groups: HashMap<usize, Range<usize>>,
+    /// A value defined inside an inline `open` is visible only through the
+    /// end of the surrounding structure. Keyed by its definition's start.
+    opened_values: HashMap<usize, usize>,
     /// Every first-class module unpacked with `(val e : S)`: its `val`
     /// binds no name.
     pub packed: Vec<Range<usize>>,
@@ -225,6 +228,15 @@ pub(crate) struct Open {
 pub(crate) const NESTING: usize = 64;
 
 impl Modules {
+    /// All the members of a split group share the scope of its `let`.
+    pub fn opened_until(&self, start: usize) -> Option<usize> {
+        if self.opened_values.is_empty() {
+            return None;
+        }
+        let item = self.recursive_groups.get(&start).map_or(start, |r| r.start);
+        self.opened_values.get(&item).copied()
+    }
+
     /// Whether a structure inside a local open whose scope starts at
     /// `after` holds code at `at`, so its items come before the open.
     /// Structures nested too deep to tell count as one.
@@ -280,7 +292,8 @@ pub(super) fn structure_item(n: Node, parent: Node, src: &[u8]) -> Option<Struct
     Some(StructureItem::Private)
 }
 
-/// Items from an inline include or open bind in the surrounding scope.
+/// An inline include or open gives its bindings the surrounding lexical
+/// owner. Only the include exports them. See [`Modules::opened_until`].
 /// At file scope there is no module to own separate member symbols.
 pub(super) fn structure_owner(mut body: Node) -> Option<Node> {
     loop {
@@ -457,8 +470,16 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
     // Each node with its parent and the item of the file or of a structure
     // that holds it: asking a node for its parent walks down from the root,
     // which a deep nesting makes costly.
-    let mut stack = vec![(root, None::<Node>, root)];
-    while let Some((n, parent, item)) = stack.pop() {
+    let mut stack = vec![(root, None::<Node>, root, None)];
+    while let Some((n, parent, item, mut open_end)) = stack.pop() {
+        // Carry the scope through parentheses, constraints and includes.
+        // A nested open ends at its own enclosing structure.
+        if n.ty() == b"open_module" {
+            open_end = parent.map(Node::end);
+        }
+        if let Some(end) = open_end.filter(|_| n.ty() == b"value_definition") {
+            out.opened_values.insert(n.start(), end);
+        }
         let children = n.children();
         let group = |start, range| {
             out.recursive_groups.insert(start, range);
@@ -547,7 +568,9 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             _ => {}
         }
         let items = matches!(n.ty(), b"compilation_unit" | b"structure");
-        stack.extend((children.into_iter()).map(|c| (c, Some(n), if items { c } else { item })));
+        stack.extend(
+            (children.into_iter()).map(|c| (c, Some(n), if items { c } else { item }, open_end)),
+        );
     }
     out.opens.sort_by_key(|o| o.range.start);
     for (i, m) in out.declared.iter().enumerate() {

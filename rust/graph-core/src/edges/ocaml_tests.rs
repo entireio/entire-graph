@@ -92,6 +92,104 @@ end
 }
 
 #[test]
+fn an_inline_open_keeps_recursive_siblings_local_while_include_exports_them() {
+    for (item, exported) in [("open", 2), ("include", 5)] {
+        let source = format!(
+            r#"module Box = struct
+  let step n = n + 1
+  {item} struct
+    let rec walk n = if n = 0 then 0 else step (n - 1)
+    and step n = walk n
+  end
+  let inside n = step n
+end
+let outside n = Box.step n
+"#
+        );
+        let files = [
+            ("opened.ml", source.as_str()),
+            ("uses.ml", "let cross n = Opened.Box.step n\n"),
+        ];
+        for full in [false, true] {
+            let (inv, rows) = populated(&files, full);
+            let symbol = |id: &str| {
+                let mut symbols = inv.files.iter().flat_map(|f| &f.symbols);
+                symbols.find(|s| s.id == id).unwrap()
+            };
+            let mut calls = Vec::new();
+            for r in rows.iter().filter(|r| r.kind == "CALLS") {
+                let to = symbol(&r.to_id);
+                assert_eq!(r.resolution, "exact");
+                assert_eq!(to.file_path, "opened.ml");
+                calls.push((symbol(&r.from_id).name.as_str(), to.start_line));
+            }
+            calls.sort_unstable();
+            assert_eq!(
+                calls,
+                [
+                    ("cross", exported),
+                    ("inside", 5),
+                    ("outside", exported),
+                    ("step", 4),
+                    ("walk", 5),
+                ],
+                "{item}, full={full}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_inline_open_without_an_export_supplies_no_qualified_target() {
+    let source = r#"module Box = struct
+  open (struct let rec walk n = step n and step n = walk n end)
+  let inside n = step n
+end
+let outside n = Box.step n
+"#;
+    assert_calls(
+        &[
+            ("opened.ml", source),
+            ("uses.ml", "let cross n = Opened.Box.walk n\n"),
+            // A syntax error in the caller leaves only file-name lookup.
+            (
+                "broken.ml",
+                "let fallback n = Opened.Box.walk n\nlet bad = (\n",
+            ),
+        ],
+        &[
+            "opened.ml:method:Box.inside -> opened.ml:method:Box.step",
+            "opened.ml:method:Box.step -> opened.ml:method:Box.walk",
+            "opened.ml:method:Box.walk -> opened.ml:method:Box.step",
+        ],
+    );
+}
+
+#[test]
+fn an_inline_open_ends_at_the_surrounding_structure() {
+    let source = r#"module Box = struct
+  include struct
+    let step n = n + 1
+    open struct let rec walk n = step n and step n = walk n end
+    let inside n = step n
+  end
+  let after n = step n
+end
+let outside n = Box.step n
+"#;
+    assert_calls(
+        &[("nested.ml", source)],
+        &[
+            "nested.ml:function:outside -> nested.ml:method:Box.step@3",
+            "nested.ml:method:Box.after -> nested.ml:method:Box.step@3",
+            "nested.ml:method:Box.inside -> nested.ml:method:Box.step@4",
+            "nested.ml:method:Box.step@4 -> nested.ml:method:Box.walk",
+            "nested.ml:method:Box.walk -> nested.ml:method:Box.step@4",
+        ],
+    );
+}
+
+#[test]
 fn packed_recursive_bindings_do_not_shadow_the_enclosing_module() {
     for group in [
         "let rec entry n = if n = 0 then 0 else step (n - 1)\n    and step n = entry n",

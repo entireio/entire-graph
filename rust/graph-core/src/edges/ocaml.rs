@@ -150,6 +150,16 @@ impl Files<'_> {
         tree.as_ref()
     }
 
+    /// Values from an inline open share the enclosing module's container
+    /// for lexical lookup but are absent from its exports.
+    fn is_opened_value(&self, binding: &Symbol) -> bool {
+        self.by_path
+            .get(binding.file_path.as_str())
+            .and_then(|&file| self.tree(file))
+            .and_then(|tree| tree.opened_until(binding.source_start_byte))
+            .is_some()
+    }
+
     /// The names of the modules from the file down to a container,
     /// outermost first. None when they nest deeper than NESTING.
     fn chain(&self, container: &str) -> Option<Vec<&str>> {
@@ -600,6 +610,7 @@ impl<'a> Scope<'a> {
                             && module.eq_ignore_ascii_case(root(&s.file_path))
                             && !self.files.owners.contains(s.container_id.as_str())
                             && (self.files.chain(&s.container_id)).is_some_and(|c| c == *path)
+                            && !self.files.is_opened_value(s)
                     })
                     .collect();
                 // Each implementation decides its own member: its latest
@@ -641,7 +652,7 @@ impl<'a> Scope<'a> {
                     .iter()
                     .copied()
                     .filter(callable)
-                    .filter(|s| s.container_id == symbol.id)
+                    .filter(|s| s.container_id == symbol.id && !self.files.is_opened_value(s))
                     .max_by_key(|s| s.source_start_byte)
                     .map(|s| (s.source_start_byte, vec![s]));
                 self.provided(&m.includes, own)
@@ -878,6 +889,9 @@ impl<'a> Scope<'a> {
             .copied()
             .filter(|s| {
                 s.file_path == from.file_path
+                    && tree
+                        .opened_until(s.source_start_byte)
+                        .is_none_or(|end| at < end)
                     && (self.visible_at(s, at)
                         || s.source_end_byte <= at && self.in_enclosing(s, at))
             })
@@ -1135,7 +1149,9 @@ pub(super) fn scan(
         // Each site is looked up where it is; a target reached from two
         // sites is one edge.
         let mut targets = Vec::new();
-        let root_of = |s: &Symbol, module: &str| module.eq_ignore_ascii_case(root(&s.file_path));
+        let root_of = |s: &Symbol, module: &str| {
+            module.eq_ignore_ascii_case(root(&s.file_path)) && !scope.files.is_opened_value(s)
+        };
         // Non-recursive right-hand sides see the previous binding. Pick
         // the nearest declaration before applying the callable-value test:
         // a nearer value must not expose an older function.

@@ -279,6 +279,11 @@ recursive groups retain a single symbol. In a file-level `include struct`
 or `open struct`, a later member of the group hides an earlier function
 of the same name until a new binding takes effect.
 
+Inside a module, `open struct ... end` makes its values visible locally
+until the surrounding structure ends. A call to `Box.step` still selects
+the exported `step` even when a local open shadows it inside `Box`.
+`include struct ... end` also exports its values.
+
 ## OCaml qualified calls
 
 The Rust engine binds a module-qualified call such as `Square.make 1` to
