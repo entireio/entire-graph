@@ -38,7 +38,7 @@ type verifiedWorktree struct {
 // permits serving the committed graph directly.
 func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotOptions) *verifiedWorktree {
 	abs, err := filepath.Abs(repo)
-	if err != nil || options.ProjectVersion != nil {
+	if err != nil || options.ProjectVersion != nil || HasCheckouts(ctx) {
 		return nil
 	}
 	ctx, safe := newGitMetadataValidation(ctx, abs)

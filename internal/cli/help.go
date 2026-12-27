@@ -779,6 +779,9 @@ func findCommandDoc(name string) (commandDoc, bool) {
 			if d.aliasOf != "" {
 				return findCommandDoc(d.aliasOf)
 			}
+			if supportsCheckouts(d.name) {
+				d.flags = checkoutFlagDocs(d.flags)
+			}
 			return d, true
 		}
 	}

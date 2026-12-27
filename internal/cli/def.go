@@ -53,6 +53,7 @@ const (
 )
 
 type defFlags struct {
+	checkoutFlags
 	Repo    string
 	Symbols []string
 	Symbol  string
@@ -167,7 +168,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	if flags.MaxContextBytes > 0 && flags.MaxContextBytes < len(symbols) {
 		return fmt.Errorf("def --max-context-bytes %d cannot allocate one byte to each of %d names", flags.MaxContextBytes, len(symbols))
 	}
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return err
 	}
@@ -693,6 +694,12 @@ func parseDefFlags(args []string) (defFlags, error) {
 			var item string
 			item, err = value()
 			flags.IgnoreFile = append(flags.IgnoreFile, item)
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, index)
+			if err != nil {
+				return flags, err
+			}
+			index = next
 		case "--include-file":
 			var item string
 			item, err = value()

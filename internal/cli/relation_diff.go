@@ -101,6 +101,9 @@ func parseRelationDiffFlags(args []string) (relationDiffFlags, error) {
 			}
 			continue
 		}
+		if arg == "--submodules" || arg == "--nested-repo" {
+			return flags, fmt.Errorf("unknown relation-diff flag %q", arg)
+		}
 		if arg == "--worktree" {
 			return flags, errors.New("relation-diff compares the working tree when --head is not given; --worktree is not needed")
 		}

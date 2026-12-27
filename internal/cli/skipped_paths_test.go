@@ -287,3 +287,320 @@ func TestHealthTextCapsSkippedPaths(t *testing.T) {
 		t.Fatalf("health text did not cap the list:\n%s", text)
 	}
 }
+
+// Gitlinks, independent child object databases and a checkout ahead of its
+// pin cannot be represented by a flat source fixture. Build them in place,
+// without a remote, a clone, or a submodule update.
+func checkoutFixture(t *testing.T) (repo, pin, named string) {
+	t.Helper()
+	t.Setenv("GIT_ALLOW_PROTOCOL", "")
+	repo = t.TempDir()
+	initRepo := func(dir string) {
+		git(t, repo, "init", "-q", dir)
+		git(t, dir, "config", "user.name", "Graph Test")
+		git(t, dir, "config", "user.email", "graph@example.invalid")
+	}
+	initRepo(repo)
+	commitChild := func(path, name string) string {
+		dir := filepath.Join(repo, path)
+		initRepo(dir)
+		write(t, dir, "lib.ts", "export function "+name+"() { return 1 }\n")
+		write(t, dir, ".graphignore", "private.ts\n")
+		write(t, dir, "private.ts", "export function privateChild() {}\n")
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-qm", "child")
+		return strings.TrimSpace(gitOutput(t, dir, "rev-parse", "HEAD"))
+	}
+	pin = commitChild("dep", "pinned")
+	named = commitChild("parts/first", "named")
+	commitChild("other", "unlisted")
+	write(t, repo, "app.ts", `import { pinned } from "./dep/lib"
+import { named } from "./parts/first/lib"
+import { control } from "./control"
+export function use() { return pinned() + named() + control() }
+`)
+	write(t, repo, "control.ts", "export function control() { return 0 }\n")
+	write(t, repo, ".gitmodules", "[submodule \"dep\"]\n\tpath = dep\n\turl = ./unused\n")
+	git(t, repo, "add", "app.ts", "control.ts", ".gitmodules")
+	git(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+pin+",dep")
+	git(t, repo, "commit", "-qm", "parent")
+	git(t, repo, "submodule", "absorbgitdirs", "dep")
+	dep := filepath.Join(repo, "dep")
+	write(t, dep, "lib.ts", "export function drifted() {}\n")
+	git(t, dep, "commit", "-qam", "move HEAD beyond pin")
+	write(t, dep, "lib.ts", "export function dirty() {}\n")
+	write(t, dep, ".graphignore", "lib.ts\n")
+	write(t, dep, "untracked.ts", "export function untracked() {}\n")
+	write(t, repo, "parts/first/lib.ts", "export function dirtyNamed() {}\n")
+	return repo, pin, named
+}
+
+func TestCheckoutSelectionAndPinnedImports(t *testing.T) {
+	repo, pin, named := checkoutFixture(t)
+	child := filepath.Join(repo, "dep")
+	before := strings.TrimSpace(gitOutput(t, child, "rev-parse", "HEAD"))
+	cache := t.TempDir()
+	snapshot := func(args ...string) string {
+		return runGraph(t, repo, append([]string{"snapshot", "--cache-dir", cache}, args...)...)
+	}
+	check := func(text string, sub, nest bool) {
+		t.Helper()
+		var header sem.SnapshotHeader
+		first, body, _ := strings.Cut(text, "\n")
+		if err := json.Unmarshal([]byte(first), &header); err != nil {
+			t.Fatal(err)
+		}
+		checkouts := map[string]sem.Checkout{}
+		for _, c := range header.Checkouts {
+			checkouts[c.Path] = c
+		}
+		dep := checkouts["dep"]
+		if dep.Kind != "submodule" || (dep.Skipped == "") != sub || (sub && dep.Commit != pin) {
+			t.Fatalf("wrong pin or disposition: %+v", header.Checkouts)
+		}
+		if n, ok := checkouts["parts/first"]; ok != nest || (nest && (n.Kind != "nested_repository" || n.Commit != named)) {
+			t.Fatalf("wrong nested selection: %+v", header.Checkouts)
+		}
+		imports := map[string]bool{}
+		calls := map[string]bool{}
+		for line := range strings.SplitSeq(strings.TrimSpace(body), "\n") {
+			var r struct {
+				Type       string `json:"type"`
+				To         string `json:"to_id"`
+				From       string `json:"from_id"`
+				Resolution string `json:"resolution"`
+			}
+			if err := json.Unmarshal([]byte(line), &r); err != nil {
+				t.Fatal(err)
+			}
+			if r.Resolution != "import_resolved" {
+				continue
+			}
+			if r.Type == "IMPORTS" && strings.HasSuffix(r.From, ":file:app.ts") {
+				imports[strings.TrimPrefix(r.To, header.RepoKey+":file:")] = true
+			}
+			if r.Type == "CALLS" && strings.HasSuffix(r.From, ":function:use") {
+				calls[strings.TrimPrefix(r.To, header.RepoKey+":TypeScript:")] = true
+			}
+		}
+		for _, tc := range []struct {
+			path, name string
+			want       bool
+		}{
+			{"control.ts", "control", true}, {"dep/lib.ts", "pinned", sub}, {"parts/first/lib.ts", "named", nest},
+		} {
+			if imports[tc.path] != tc.want || calls[tc.path+":function:"+tc.name] != tc.want {
+				t.Fatalf("import/call for %s want %t, got imports %v calls %v", tc.path, tc.want, imports, calls)
+			}
+		}
+		for _, bad := range []string{"drifted", "dirty", "untracked.ts", "private.ts", "other/lib.ts"} {
+			if strings.Contains(body, bad) {
+				t.Fatalf("snapshot leaked %q", bad)
+			}
+		}
+	}
+	plain := snapshot()
+	check(plain, false, false)
+	sub := snapshot("--submodules")
+	check(sub, true, false)
+	one := snapshot("--nested-repo=parts/first")
+	check(one, false, true)
+	both := snapshot("--submodules", "--nested-repo", "parts/first")
+	check(both, true, true)
+	check(snapshot("--worktree", "--submodules", "--nested-repo", "parts/first"), true, true)
+
+	git(t, repo, "config", "--local", "graph.submodules", "true")
+	if snapshot() != sub {
+		t.Fatal("submodule setting differs from flag")
+	}
+	git(t, repo, "config", "--local", "--add", "graph.nestedRepo", "parts/first")
+	if snapshot("--nested-repo", "parts/first") != both {
+		t.Fatal("configured selection or duplicate name changed snapshot")
+	}
+	git(t, repo, "config", "--local", "graph.submodules", "false")
+	if snapshot() != one {
+		t.Fatal("nested setting differs from flag")
+	}
+	git(t, repo, "config", "--local", "--unset-all", "graph.nestedRepo")
+	if snapshot() != plain {
+		t.Fatal("opt-in data reached default cache")
+	}
+	if strings.TrimSpace(gitOutput(t, child, "rev-parse", "HEAD")) != before || gitOutput(t, child, "status", "--porcelain") == "" {
+		t.Fatal("child checkout changed")
+	}
+}
+
+func TestCheckoutIndexAndNavigation(t *testing.T) {
+	repo, pin, named := checkoutFixture(t)
+	cache := t.TempDir()
+	index := func(flags ...string) indexResponse {
+		t.Helper()
+		var out indexResponse
+		text := runGraph(t, repo, append([]string{"index", "--json", "--cache-dir", cache}, flags...)...)
+		if err := json.Unmarshal([]byte(text), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	basic := index()
+	if basic.SkippedPaths.ByReason["submodule"] != 1 || basic.SkippedPaths.ByReason["nested_repository"] != 2 {
+		t.Fatalf("default skip report = %+v", basic.SkippedPaths)
+	}
+	flags := []string{"--nested-repo", "parts/first", "--submodules"}
+	first := index(flags...)
+	if first.IndexCacheHit || first.SkippedPaths.ByReason["submodule"] != 0 || first.SkippedPaths.ByReason["nested_repository"] != 1 {
+		t.Fatalf("wrong extended index: %+v", first)
+	}
+	if again := index(flags...); !again.IndexCacheHit || !reflect.DeepEqual(first.Checkouts, again.Checkouts) {
+		t.Fatalf("index did not preserve provenance: %+v", again.Checkouts)
+	}
+	for _, args := range [][]string{
+		{"query", "--head", "--profile", "full", "--query", "pinned", "--format", "json"},
+		{"def", "pinned", "--format", "text"},
+		{"neighbors", "--symbol", "pinned", "--direction", "in", "--head", "--format", "json"},
+		{"impact", "--symbol", "pinned", "--head", "--format", "json"},
+	} {
+		text := runGraph(t, repo, append(append(args, "--cache-dir", cache), flags...)...)
+		if !strings.Contains(text, "dep/lib.ts") || strings.Contains(text, "drifted") || strings.Contains(text, "dirty") {
+			t.Fatalf("%s read the wrong child: %s", args[0], text)
+		}
+		if args[0] == "query" || args[0] == "def" {
+			if !strings.Contains(text, "return 1") {
+				t.Fatalf("%s missed committed source: %s", args[0], text)
+			}
+		} else if !strings.Contains(text, "app.ts") || !strings.Contains(text, "--submodules") || !strings.Contains(text, "--nested-repo") {
+			t.Fatalf("%s lost caller or next-step selection: %s", args[0], text)
+		}
+	}
+	dir := filepath.Join(repo, "parts", "first")
+	git(t, dir, "commit", "-qam", "advance selected clone")
+	next := index(flags...)
+	if next.IndexCacheHit || len(next.Checkouts) != 2 || next.Checkouts[0].Commit != pin || next.Checkouts[1].Commit == named || next.Checkouts[1].Commit != strings.TrimSpace(gitOutput(t, dir, "rev-parse", "HEAD")) {
+		t.Fatalf("named HEAD change did not invalidate the selected index: %+v", next.Checkouts)
+	}
+	if !index().IndexCacheHit {
+		t.Fatal("child head invalidated the ordinary index")
+	}
+}
+
+func TestCheckoutMissingPinAndUnknownNames(t *testing.T) {
+	repo, _, _ := checkoutFixture(t)
+	absent := strings.TrimSpace(gitOutput(t, repo, "rev-parse", "HEAD"))
+	for _, path := range []string{"dep", "uninitialized"} {
+		git(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+absent+","+path)
+	}
+	git(t, repo, "commit", "-qm", "unavailable child objects")
+	text := runGraph(t, repo, "snapshot", "--submodules")
+	if !strings.Contains(text, "pinned commit unavailable locally") || !strings.Contains(text, "not initialized") || strings.Contains(text, "dep/lib.ts") || strings.Contains(text, "drifted") {
+		t.Fatalf("missing pin used a substitute: %s", text)
+	}
+	for _, name := range []string{"", ".", "../dep", "parts/../dep", ".git", "dep", "dep/inside", "absent", "app.ts", filepath.ToSlash(repo)} {
+		err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()}}, []string{"snapshot", "--nested-repo", name})
+		if err == nil || !strings.Contains(err.Error(), "nested repository") {
+			t.Errorf("nested name %q: %v", name, err)
+		}
+	}
+}
+
+func TestCheckoutPathBoundaries(t *testing.T) {
+	repo, _, _ := checkoutFixture(t)
+	// This Git directory is local and on the same volume, but outside the
+	// workspace. A gitfile must not turn it into a named child.
+	outside := t.TempDir()
+	git(t, outside, "init", "-q")
+	write(t, outside, "outside.ts", "export function outside() {}\n")
+	git(t, outside, "add", ".")
+	git(t, outside, "-c", "user.name=Graph Test", "-c", "user.email=graph@example.invalid", "commit", "-qm", "outside")
+	write(t, repo, "redirect/.git", "gitdir: "+filepath.ToSlash(filepath.Join(outside, ".git"))+"\n")
+	write(t, repo, "parent/.git", "gitdir: ../.git\n")
+	write(t, repo, "sibling/.git", "gitdir: ../other/.git\n")
+	refuse := func(paths ...string) {
+		t.Helper()
+		args := []string{"snapshot"}
+		for _, p := range paths {
+			args = append(args, "--nested-repo", p)
+		}
+		var out bytes.Buffer
+		err := Run(t.Context(), Options{Version: "test", Env: EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()}, Stdout: &out}, args)
+		if err == nil || out.Len() != 0 {
+			t.Errorf("expected refusal before indexing %q, got %v (%d bytes)", paths, err, out.Len())
+		}
+	}
+	refuse("parent")
+	refuse("sibling")
+	refuse("redirect")
+	refuse("DEP")
+	refuse("parts/first", "parts")
+	refuse("parts/first", "parts/first/inner")
+	if err := os.Symlink(filepath.Join(repo, "parts"), filepath.Join(repo, "linked")); err == nil {
+		refuse("linked/first")
+	}
+	selected := runGraph(t, repo, "snapshot", "--nested-repo", "parts/first", "--nested-repo", "other")
+	for _, path := range []string{"parts/first/lib.ts", "other/lib.ts"} {
+		if !strings.Contains(selected, `"path":"`+path+`"`) {
+			t.Fatalf("missing %s", path)
+		}
+	}
+	if strings.Contains(selected, "outside.ts") || strings.Contains(selected, `"path":"dep/lib.ts"`) {
+		t.Fatal("named checkout selected an unrelated repository")
+	}
+}
+
+func TestCheckoutLocalSettingsAndChildLanguages(t *testing.T) {
+	repo, _, _ := checkoutFixture(t)
+	// Included settings and manifests cannot opt a repository in.
+	write(t, repo, ".git/options", "[graph]\n\tsubmodules = true\n\tnestedRepo = parts/first\n")
+	git(t, repo, "config", "--local", "include.path", "options")
+	plain := runGraph(t, repo, "snapshot")
+	if strings.Contains(plain, "W_GIT_WORKTREE_FALLBACK") || strings.Contains(plain, "\"path\":\"dep/lib.ts\"") || strings.Contains(plain, "\"path\":\"parts/first/lib.ts\"") {
+		t.Fatal("included config opted in to checkout discovery")
+	}
+	// The parent has no Python files. A composite index must cover the
+	// child's languages without changing the revision set of the parent.
+	dir := filepath.Join(repo, "other")
+	write(t, dir, "child.py", "def child_only():\n    return 1\n")
+	git(t, dir, "add", "child.py")
+	git(t, dir, "commit", "-qm", "child language")
+	git(t, repo, "config", "--local", "--add", "graph.nestedRepo", "other")
+	cache := t.TempDir()
+	for _, wantHit := range []bool{false, true} {
+		text := runGraph(t, repo, "index", "--json", "--cache-dir", cache)
+		var index indexResponse
+		if err := json.Unmarshal([]byte(text), &index); err != nil {
+			t.Fatal(err)
+		}
+		if index.IndexCacheHit != wantHit {
+			t.Fatalf("composite cache hit = %t, want %t", index.IndexCacheHit, wantHit)
+		}
+	}
+	text := runGraph(t, repo, "def", "--head", "child_only", "--cache-dir", cache)
+	if !strings.Contains(text, "other/child.py") || !strings.Contains(text, "return 1") {
+		t.Fatal("index lost source for a child-only language")
+	}
+}
+
+func TestCheckoutConfigPreservesWorktreeFallback(t *testing.T) {
+	t.Setenv("GIT_ALLOW_PROTOCOL", "")
+	repo := t.TempDir()
+	write(t, repo, ".git", "gitdir: ./missing-dir\n")
+	write(t, repo, "app.ts", "export function fallback() {}\n")
+	if text := runGraph(t, repo, "snapshot", "--worktree"); !strings.Contains(text, "\"path\":\"app.ts\"") {
+		t.Fatal("unusable Git metadata prevented filesystem discovery")
+	}
+}
+
+func TestCheckoutInventoryPolicy(t *testing.T) {
+	repo, _, _ := checkoutFixture(t)
+	flags := []string{"snapshot", "--submodules", "--nested-repo", "parts/first"}
+	write(t, repo, ".graphignore", "parts/first/lib.ts\n")
+	text := runGraph(t, repo, flags...)
+	if strings.Contains(text, `"path":"parts/first/lib.ts"`) || !strings.Contains(text, `"path":"dep/lib.ts"`) {
+		t.Fatal("parent policy was not applied to prefixed paths")
+	}
+	// One file budget covers the sorted union, not each root in turn.
+	t.Setenv("ENTIRE_GRAPH_MAX_FILES", "3")
+	text = runGraph(t, repo, flags...)
+	if !strings.Contains(text, "W_FILE_LIMIT") || !strings.Contains(text, `"path":"control.ts"`) || strings.Contains(text, `"path":"dep/lib.ts"`) {
+		t.Fatalf("combined listing was not capped once in path order: %s", text)
+	}
+}

@@ -670,6 +670,9 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		return errors.New("--format scip cannot be combined with --progress; stderr is reserved for the JSON omission note")
 	}
 	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	if err == nil {
+		ctx, err = sem.WithCheckouts(ctx, repo, flags.submodules, flags.nested)
+	}
 	if err != nil {
 		return err
 	}
@@ -1155,6 +1158,7 @@ type commonFlags struct {
 }
 
 type providerFlags struct {
+	checkoutFlags
 	Workers      int
 	Repo         string
 	Format       string
@@ -1331,6 +1335,12 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 				return flags, nil, errors.New("--ignore-file requires a value")
 			}
 			flags.IgnoreFiles = append(flags.IgnoreFiles, args[i])
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, i)
+			if err != nil {
+				return flags, nil, err
+			}
+			i = next
 		case "--include-file":
 			i++
 			if i >= len(args) {

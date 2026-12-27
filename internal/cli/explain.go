@@ -213,6 +213,7 @@ func explainWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 }
 
 type explainFlags struct {
+	checkoutFlags
 	Repo            string
 	Profile         string
 	CacheDir        string
@@ -280,7 +281,7 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 		// header over an empty list would claim otherwise.
 		return nil
 	}
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return err
 	}
@@ -786,6 +787,12 @@ func parseExplainFlags(args []string) (explainFlags, error) {
 			if v, err = value(); err == nil {
 				flags.IgnoreFile = append(flags.IgnoreFile, v)
 			}
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, index)
+			if err != nil {
+				return flags, err
+			}
+			index = next
 		case "--include-file":
 			var v string
 			if v, err = value(); err == nil {

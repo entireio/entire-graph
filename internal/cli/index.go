@@ -13,6 +13,7 @@ import (
 )
 
 type indexFlags struct {
+	checkoutFlags
 	Workers      int
 	Repo         string
 	Profile      string
@@ -32,6 +33,7 @@ type indexFlags struct {
 }
 
 type indexResponse struct {
+	Checkouts []sem.Checkout `json:"checkouts,omitempty"`
 	sem.IndexResolutionStats
 	Store           sem.IndexStoreStats    `json:"store_publication"`
 	FilesNotReused  []sem.IndexMiss        `json:"files_not_reused"`
@@ -98,7 +100,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	if err != nil {
 		return err
 	}
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return err
 	}
@@ -169,6 +171,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		partialFailures = []sem.PartialFailure{}
 	}
 	response := indexResponse{
+		Checkouts:            header.Checkouts,
 		FormatVersion:        1,
 		Provider:             sem.ProviderName,
 		ProviderVersion:      opts.Version,
@@ -415,6 +418,12 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 				return flags, nil, err
 			}
 			flags.IgnoreFiles, index = append(flags.IgnoreFiles, value), next
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, index)
+			if err != nil {
+				return flags, nil, err
+			}
+			index = next
 		case "--include-file":
 			value, next, err := searchFlagValue(args, index)
 			if err != nil {

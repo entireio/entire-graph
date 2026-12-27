@@ -276,6 +276,9 @@ type SnapshotHeader struct {
 	Commit           string   `json:"commit"`
 	Tree             string   `json:"tree"`
 	Languages        []string `json:"languages"`
+	// Checkouts describes included child commits and skipped gitlinks.
+	// Commit and Tree above continue to identify the parent alone.
+	Checkouts []Checkout `json:"checkouts,omitempty"`
 	// LanguageTiers classifies each language present in this snapshot as
 	// "semantic" (grammar-backed extraction) or "inventory-only" (file
 	// discovery + basic symbols), so a consumer can scope trust per language.
@@ -1305,6 +1308,7 @@ type oversizeReader func(path string) (oversizeFile, bool)
 // the file list, a per-file content reader, and git-state warnings. It holds no
 // file content itself.
 type sourceContext struct {
+	checkouts  []Checkout
 	extraction *indexExtraction
 	overlay    *bodyOverlay
 	absRepo    string
@@ -1347,7 +1351,13 @@ func (sc sourceContext) oversizeAt(path string) (oversizeFile, bool) {
 // they require the full parse. BuildProviderSnapshot merges the two back into a
 // complete in-memory header.
 func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) SnapshotHeader {
+	features := slices.Clone(schemaFeatures)
+	if len(sc.checkouts) > 0 {
+		features = append(features, "checkouts")
+		slices.Sort(features)
+	}
 	return SnapshotHeader{
+		Checkouts:        sc.checkouts,
 		SchemaVersion:    SchemaVersion,
 		Provider:         ProviderName,
 		ProviderVersion:  providerVersion,
@@ -1358,7 +1368,7 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		Tree:             sc.tree,
 		Languages:        []string{},
 		Capabilities:     []string{"ndjson", "stable-symbol-id-v1", "local-only", "partial-failures"},
-		SchemaFeatures:   append([]string(nil), schemaFeatures...),
+		SchemaFeatures:   features,
 		LanguageVersions: parserVersions(),
 		Profile:          string(spec.name),
 		ProfileLimits:    ProfileLimits{Evidence: evidenceLimit(spec), CallResolution: spec.callResolution},
@@ -2470,18 +2480,38 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	if options.extraction != nil {
 		indexReaders = providerWorkersForBudget(boundedProviderWorkerCount(snapshotWorkerCount(options.Workers)), resolveMaxParseBytes(options.MaxParseBytes), membudget.Growth())
 	}
+	view := checkouts(ctx)
+	maxFiles := options.MaxFiles
+	if view != nil {
+		if view.repo != absRepo || view.tree != tree {
+			return sourceContext{}, errors.New("repository changed during checkout discovery")
+		}
+		maxFiles = -1 // cap the combined, sorted listing once
+	}
 	opened, err := openSource(ctx, absRepo, committedRevision, sourceOptions{
 		indexReaders:     indexReaders,
 		ignoreFiles:      options.IgnoreFiles,
 		includeFiles:     options.IncludeFiles,
 		cachePolicy:      options.cachePolicy,
 		maxReadBytes:     resolveMaxParseBytes(options.MaxParseBytes),
-		maxFiles:         options.MaxFiles,
+		maxFiles:         maxFiles,
 		trackRepoIgnored: options.trackRepoIgnored,
 	})
 	if err != nil {
 		return sourceContext{}, err
 	}
+	if view != nil {
+		opened, err = addCheckouts(ctx, opened, view, resolveMaxParseBytes(options.MaxParseBytes), options.MaxFiles)
+		if err != nil {
+			return sourceContext{}, err
+		}
+	}
+	for _, skip := range opened.skipped {
+		if skip.Reason == SkipSubmodule && (view == nil || !view.selected(skip.Path)) {
+			opened.checkouts = append(opened.checkouts, Checkout{Path: skip.Path, Kind: SkipSubmodule, Skipped: "disabled"})
+		}
+	}
+	slices.SortFunc(opened.checkouts, compareCheckoutPaths)
 	paths := opened.paths
 	if len(options.OnlyFiles) > 0 {
 		allowed := make(map[string]bool, len(options.OnlyFiles))
@@ -2528,6 +2558,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		commit:      commit,
 		tree:        tree,
 		paths:       paths,
+		checkouts:   opened.checkouts,
 		emptyFiles:  opened.emptyFiles,
 		read:        opened.read,
 		readPrefix:  opened.readPrefix,
@@ -14415,6 +14446,7 @@ type sourceOptions struct {
 // the oversize registry that explains refused reads, a closer, and any
 // listing-level warnings.
 type openedSource struct {
+	checkouts  []Checkout
 	paths      []string
 	emptyFiles map[string]bool // only paths the listing proved empty
 	read       contentReader

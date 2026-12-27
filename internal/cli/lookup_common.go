@@ -21,6 +21,7 @@ import (
 
 // graphLookupFlags is the flag set the whole-graph lookups share.
 type graphLookupFlags struct {
+	checkoutFlags
 	Repo         string
 	Format       string
 	Profile      string
@@ -63,6 +64,8 @@ func (flags *graphLookupFlags) parseShared(args []string, index int) (int, bool,
 		var item string
 		item, index, err = value()
 		flags.IgnoreFile = append(flags.IgnoreFile, item)
+	case "--submodules", "--nested-repo":
+		index, err = flags.parseCheckout(args, index)
 	case "--include-file":
 		var item string
 		item, index, err = value()
@@ -92,7 +95,7 @@ func (flags graphLookupFlags) validateFormat(command string) error {
 // answer from, through the same cache as neighbors and impact. The returned
 // repo is the one the command resolved.
 func loadGraphLookupSnapshot(ctx context.Context, opts Options, flags graphLookupFlags) (sem.ProviderSnapshot, string, error) {
-	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	ctx, repo, err := flags.resolveCheckout(ctx, opts.Env, flags.Repo)
 	if err != nil {
 		return sem.ProviderSnapshot{}, "", err
 	}
@@ -245,6 +248,7 @@ func symbolSelectorArgs(endpoint neighborEndpoint) []string {
 // tree (working or committed), and the index variant (profile, cache
 // directory and policy files).
 type lookupView struct {
+	checkoutFlags
 	Repo        string
 	Worktree    bool
 	Profile     string
@@ -270,6 +274,12 @@ func (view lookupView) args() []string {
 	if view.CacheDir != "" {
 		args = append(args, "--cache-dir", view.CacheDir)
 	}
+	if view.submodules {
+		args = append(args, "--submodules")
+	}
+	for _, name := range view.nested {
+		args = append(args, "--nested-repo", name)
+	}
 	for _, file := range view.IgnoreFile {
 		args = append(args, "--ignore-file", file)
 	}
@@ -280,7 +290,7 @@ func (view lookupView) args() []string {
 }
 
 func (flags graphLookupFlags) view() lookupView {
-	return lookupView{Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
+	return lookupView{checkoutFlags: flags.checkoutFlags, Repo: flags.Repo, Worktree: flags.Worktree, Profile: flags.Profile, CacheDir: flags.CacheDir, IgnoreFile: flags.IgnoreFile, IncludeFile: flags.IncludeFile}
 }
 
 // suggest is newNextStep for a command about one definition: verb, the

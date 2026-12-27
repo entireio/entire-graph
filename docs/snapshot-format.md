@@ -176,6 +176,17 @@ authoritative summary whether or not the header says so. The profile
 metadata is **header-only**: it is known up front and is therefore not
 repeated in the summary.
 
+**`checkouts` describes additional input trees and skipped gitlinks.** When
+present, this header-only array is sorted by parent-relative `path` and
+advertised in `schema_features`. Each entry has a `kind` of `submodule` or
+`nested_repository`. Included entries carry the exact `commit` read.
+A `skipped` string explains an omission, such as `disabled`. A requested
+submodule whose pin is unavailable still names that pin.
+
+The top-level `commit` and `tree` identify the parent. Include `checkouts`
+when comparing inputs. Child paths and IDs use the parent root and namespace.
+See [Include local checkouts](commands.md#include-local-checkouts).
+
 **`repo_key` is the symbol-ID namespace, not a repository identity.** Remote
 URLs are checked in the provider's established compatibility order: the last
 configured `remote.origin.url` is checked first, then every non-origin remote

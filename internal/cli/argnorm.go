@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -162,6 +163,10 @@ func commandArgSpecFor(command string) (commandArgSpec, bool) {
 		command = "version"
 	}
 	spec, ok := commandArgSpecs[command]
+	if supportsCheckouts(command) {
+		spec.values = append(slices.Clone(spec.values), "--nested-repo")
+		spec.repeatable = append(slices.Clone(spec.repeatable), "--nested-repo")
+	}
 	return spec, ok
 }
 
