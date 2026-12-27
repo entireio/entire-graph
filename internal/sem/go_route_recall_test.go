@@ -1789,6 +1789,107 @@ func main() {
 }
 `,
 		},
+		{
+			name: "two-level Group chain gives one route",
+			content: `package p
+import "github.com/gin-gonic/gin"
+func xH() {}
+func main() {
+	r := gin.New()
+	r.Group("/a").Group("/b").GET("/x", xH)
+	r.Run()
+}
+`,
+			want: []string{"/a/b/x -> xH"},
+		},
+		{
+			name: "three-level Group chain gives one route",
+			content: `package p
+import "github.com/gin-gonic/gin"
+func xH() {}
+func main() {
+	r := gin.New()
+	r.Group("/a").Group("/b").Group("/c").GET("/x", xH)
+	r.Run()
+}
+`,
+			want: []string{"/a/b/c/x -> xH"},
+		},
+		{
+			name: "chain ending in a Route callback gives no unshown route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Route("/a", func(r chi.Router) {}).Route("/b", func(r chi.Router) { r.Get("/x", xH) })
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "route registered before a closure-written router is assigned keeps its route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func aH(w http.ResponseWriter, r *http.Request) {}
+func bH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Get("/a", aH)
+	x := chi.NewRouter()
+	func() { x = chi.NewRouter() }()
+	r = x
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/a -> aH"},
+		},
+		{
+			name: "router reassigned after registering keeps earlier routes and follows the new value",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func aH(w http.ResponseWriter, r *http.Request) {}
+func bH(w http.ResponseWriter, r *http.Request) {}
+func main() {
+	r := chi.NewRouter()
+	r.Get("/a", aH)
+	r = chi.NewRouter()
+	r.Get("/b", bH)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/a -> aH", "/b -> bH"},
+		},
+		{
+			name: "captured middleware written after registering still suppresses",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func aH(w http.ResponseWriter, r *http.Request) {}
+func bH(w http.ResponseWriter, r *http.Request) {}
+func passThrough(next http.Handler) http.Handler { return next }
+func stripAPI(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+func main() {
+	r := chi.NewRouter()
+	mw := passThrough
+	r.Use(func(next http.Handler) http.Handler { return mw(next) })
+	r.Get("/a", aH)
+	mw = stripAPI
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
 	}, nil)
 }
 

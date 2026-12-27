@@ -173,6 +173,8 @@ enum WalkTask {
     MarkWritten(Node),
     /// A function body walked in the scope that holds the parameters.
     BodyInScope(Node),
+    /// A `Route`/`Group` callback, entered after its call's operands.
+    EnterCallback(Node, usize),
 }
 
 struct Scope<'a> {
@@ -235,8 +237,10 @@ struct Candidate<'a> {
     verb: Option<String>,
     is_chained: bool,
     is_pkg_http: bool,
+    /// The router's state when the route was registered.
     binding: Binding<'a>,
-    binding_id: Option<BindingId>,
+    /// Declarations along the router's source chain at registration.
+    chain_decls: Vec<usize>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,6 +1035,17 @@ fn push_operands(node: Node, stack: &mut Vec<WalkTask>) {
     );
 }
 
+/// Pushes a call's operands so the receiver (or called function literal) is
+/// walked first and the arguments after it, in order: every call the walk
+/// special-cases goes through here, so a chained receiver's own arguments are
+/// never skipped.
+fn push_call_operands(stack: &mut Vec<WalkTask>, callee: Option<Node>, args: Vec<Node>) {
+    stack.extend(args.into_iter().rev().map(WalkTask::Expr));
+    if let Some(c) = callee {
+        stack.push(WalkTask::Expr(c));
+    }
+}
+
 fn child_of_type(n: Node, ty: &[u8]) -> Option<Node> {
     n.children().into_iter().find(|c| c.ty() == ty)
 }
@@ -1621,6 +1636,8 @@ struct Resolver<'a> {
     next_region: usize,
     /// Writes of `write_state`: the variable and its state before the write.
     write_log: Vec<(BindingId, Binding<'a>)>,
+    /// Seeds of `Route`/`Group` callbacks waiting for `EnterCallback`.
+    pending_callbacks: Vec<Option<(Binding<'a>, Option<BindingId>)>>,
     candidates: Vec<Candidate<'a>>,
     spans: Vec<(usize, usize)>,
     fn_depth: usize,
@@ -2265,6 +2282,9 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 WalkTask::EndBranch(mark) => self.end_branch(mark),
+                WalkTask::EnterCallback(closure, idx) => {
+                    self.enter_callback(closure, idx, &mut stack)
+                }
                 WalkTask::BodyInScope(body) => {
                     stack.extend(body.children().into_iter().rev().map(WalkTask::Stmt));
                 }
@@ -2404,10 +2424,7 @@ impl<'a> Resolver<'a> {
             if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
                 self.mw_edges.push((sid, existing));
             }
-            let bid = self.assign(name, b);
-            if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
-                self.mw_edges.push((sid, bid));
-            }
+            self.write_state(existing, b);
         }
         true
     }
@@ -2519,7 +2536,6 @@ impl<'a> Resolver<'a> {
         true
     }
 
-    /// Rolls back the writes made since `mark`, in scopes still open.
     /// Leaving a branch restores each variable's state from before its
     /// writes; a value that may strip there still may after the branch.
     fn end_branch(&mut self, mark: usize) {
@@ -3097,40 +3113,16 @@ impl<'a> Resolver<'a> {
                             b.source_binding = pbid;
                             Some((b, pbid))
                         });
-                        self.push_scope(true);
-                        if let Some(params) = closure.field(b"parameters") {
-                            let mut first_param = true;
-                            for p in params
-                                .children()
-                                .into_iter()
-                                .filter(|c| is_param_decl(c.ty()))
-                            {
-                                let bare =
-                                    p.field(b"type").map_or("", |t| bare_type_name(t, self.src));
-                                for pname in param_names(p, self.src) {
-                                    let b = if first_param {
-                                        first_param = false;
-                                        seed.as_ref().map_or_else(
-                                            || Binding::unknown(true, bare, self.fn_depth),
-                                            |(sb, _)| sb.clone(),
-                                        )
-                                    } else {
-                                        Binding::unknown(true, bare, self.fn_depth)
-                                    };
-                                    let bid = self.new_binding(b);
-                                    self.declare(pname, bid);
-                                }
-                            }
-                        }
-                        stack.push(WalkTask::PopScope(true));
-                        if let Some(b) = closure.field(b"body") {
-                            stack.push(WalkTask::BodyInScope(b));
-                        }
+                        self.pending_callbacks.push(seed);
+                        let idx = self.pending_callbacks.len() - 1;
+                        stack.push(WalkTask::EnterCallback(closure, idx));
+                        let others = args.iter().copied().filter(|a| a.ty() != b"func_literal");
+                        push_call_operands(stack, recv_node, others.collect());
                         return true;
                     }
                 }
             }
-            stack.extend(args.into_iter().rev().map(WalkTask::Expr));
+            push_call_operands(stack, recv_node, args);
             return true;
         }
 
@@ -3262,6 +3254,7 @@ impl<'a> Resolver<'a> {
                             ""
                         };
                         let line = unsafe { ts_node_start_point(node).row } as usize + 1;
+                        let chain_decls = self.chain_decls(binding_id);
                         self.candidates.push(Candidate {
                             order,
                             offset: node.start(),
@@ -3272,7 +3265,7 @@ impl<'a> Resolver<'a> {
                             is_chained,
                             is_pkg_http,
                             binding,
-                            binding_id,
+                            chain_decls,
                         });
                     }
                 }
@@ -3302,17 +3295,47 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        if let Some(rn) = recv_node {
-            stack.push(WalkTask::Expr(rn));
-        } else if fun.ty() == b"func_literal" {
-            stack.push(WalkTask::Expr(fun));
-        }
-        stack.extend(args.into_iter().rev().map(WalkTask::Expr));
+        let callee = recv_node.or((fun.ty() == b"func_literal").then_some(fun));
+        push_call_operands(stack, callee, args);
         true
     }
 
+    /// Enters a `Route`/`Group` callback once its call's receiver and other
+    /// arguments were walked: the first parameter is seeded with the router.
+    fn enter_callback(&mut self, closure: Node, idx: usize, stack: &mut Vec<WalkTask>) {
+        let seed = self.pending_callbacks.get_mut(idx).and_then(Option::take);
+        self.push_scope(true);
+        if let Some(params) = closure.field(b"parameters") {
+            let mut first_param = true;
+            for p in params
+                .children()
+                .into_iter()
+                .filter(|c| is_param_decl(c.ty()))
+            {
+                let bare = p.field(b"type").map_or("", |t| bare_type_name(t, self.src));
+                for pname in param_names(p, self.src) {
+                    let b = if first_param {
+                        first_param = false;
+                        seed.as_ref().map_or_else(
+                            || Binding::unknown(true, bare, self.fn_depth),
+                            |(sb, _)| sb.clone(),
+                        )
+                    } else {
+                        Binding::unknown(true, bare, self.fn_depth)
+                    };
+                    let bid = self.new_binding(b);
+                    self.declare(pname, bid);
+                }
+            }
+        }
+        stack.push(WalkTask::PopScope(true));
+        if let Some(b) = closure.field(b"body") {
+            stack.push(WalkTask::BodyInScope(b));
+        }
+    }
+
     fn propagate_mw_and_taint_params(&mut self) -> bool {
-        // Propagate strip_mw along alias/reassignment edges.
+        // Propagate strip_ever along alias edges.
         loop {
             let mut changed = false;
             for &(from, to) in &self.mw_edges {
@@ -3386,21 +3409,35 @@ impl<'a> Resolver<'a> {
         true
     }
 
-    fn is_binding_rewritten(&self, mut bid: Option<BindingId>) -> bool {
+    /// The declarations along `bid`'s source chain as it stands now; a route
+    /// candidate takes this snapshot when it is registered.
+    fn chain_decls(&self, mut bid: Option<BindingId>) -> Vec<usize> {
         let mut seen = HashSet::new();
+        let mut out = Vec::new();
         while let Some(id) = bid {
             if !seen.insert(id) {
                 break;
             }
             let ds = self.bindings[id].decl_start;
-            if ds != 0 && self.rewritten_decls.contains(&ds) {
-                return true;
+            if ds != 0 {
+                out.push(ds);
             }
             bid = self.bindings[id].source_binding;
         }
-        false
+        out
     }
 
+    /// What emission reads, and why each read is safe:
+    /// - `c.binding` (prefix, origin, framework) and `c.chain_decls` are
+    ///   snapshots taken when the route was registered; later writes to the
+    ///   router variable never reach them, and emission reads no variable.
+    /// - `rewritten_decls` is a watcher: a closure that captured one of the
+    ///   snapshot's declarations and writes it may run before or after the
+    ///   registration, so a closure write anywhere suppresses the route.
+    /// - `origins` (opaque, served, mounts, mount prefix, escaped, unplaced)
+    ///   are watchers on the router object: `StripPrefix`, `Mount`, a captured
+    ///   stripping middleware or a serve call after the registration still
+    ///   decide where the route is served.
     fn emit(
         mut self,
         f: &File,
@@ -3410,7 +3447,10 @@ impl<'a> Resolver<'a> {
     ) {
         let mut inline_candidates = Vec::new();
         for c in std::mem::take(&mut self.candidates) {
-            if self.is_binding_rewritten(c.binding_id) {
+            if c.chain_decls
+                .iter()
+                .any(|d| self.rewritten_decls.contains(d))
+            {
                 continue;
             }
             let is_http = c.is_pkg_http || c.binding.is_http();
@@ -3577,6 +3617,7 @@ pub(super) fn go(
         }],
         next_region: 0,
         write_log: Vec::new(),
+        pending_callbacks: Vec::new(),
         param_origins: HashMap::new(),
         param_args: HashMap::new(),
         method_param_targets: HashMap::new(),
