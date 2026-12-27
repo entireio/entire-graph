@@ -207,6 +207,7 @@ type statsResponse struct {
 	SessionsDir               string       `json:"sessions_dir"`
 	CodexSessionsDir          string       `json:"codex_sessions_dir,omitempty"`
 	CursorSessionsDir         string       `json:"cursor_sessions_dir,omitempty"`
+	CursorSessionsDirMissing  bool         `json:"cursor_sessions_dir_missing,omitempty"`
 	OversizedCodexTranscripts int          `json:"oversized_codex_transcripts_skipped"`
 	UnconfirmedBatches        int          `json:"unconfirmed_batches"`
 	IncompleteCalls           int          `json:"incomplete_calls"`
@@ -1231,6 +1232,10 @@ func (c *statsCollector) session(key string) *sessionAcc {
 	return acc
 }
 
+func (c *statsCollector) tentativeSibling(file transcriptFile) bool {
+	return c.singleTranscript != "" && file.path != c.singleTranscript
+}
+
 // run parses the candidate transcripts and folds them into sessions.
 //
 // First prune whole sessions by mtime. A project's transcripts can reach gigabytes,
@@ -1243,10 +1248,20 @@ func (c *statsCollector) session(key string) *sessionAcc {
 // Pruning is decided per SESSION, not per file, so a subagent transcript can never be separated
 // from the transcript that owns it.
 func (c *statsCollector) run(ctx context.Context, files []transcriptFile, cutoff time.Time) {
-	c.considered = len(files)
 	c.cache.retain(append(slices.Clip(files), c.pruned...))
+	// Pruned Cursor files belong to this checkout. Pruned Codex rollouts
+	// come from a global store and have no confirmed checkout yet.
+	c.considered = 0
+	for _, file := range c.pruned {
+		if strings.HasPrefix(file.session, "cursor\x00") {
+			c.considered++
+		}
+	}
 	bySession := make(map[string][]transcriptFile)
 	for _, file := range files {
+		if !c.tentativeSibling(file) {
+			c.considered++
+		}
 		bySession[file.session] = append(bySession[file.session], file)
 	}
 	for key, group := range bySession {
@@ -1348,31 +1363,17 @@ func (c *statsCollector) mergeTranscripts(ctx context.Context, key string, files
 		if ctx.Err() != nil {
 			return
 		}
-		sibling := c.singleTranscript != "" && file.path != c.singleTranscript
-		if sibling && file.identifyStandaloneSession() {
-			c.considered--
-			continue
-		}
 		before := c.fromCache
 		summary, ok := c.summarise(ctx, file)
 		if !ok {
 			continue
 		}
-		// Discovery sees only a prefix. The full summary, including a cache
-		// hit, can identify Cursor after a long preamble. The selected file
-		// comes first, before any putative Claude subagent transcripts.
 		if c.singleTranscript != "" && summary.Cursor {
-			if sibling {
-				c.considered--
-				c.fromCache = before
-				continue
-			}
-			c.considered -= len(files)
-			files = nil
+			files = nil // The selected file is first and owns no subagents.
 		}
+		item := windowedTranscript{file: file, summary: summary, cached: c.fromCache != before}
 		c.transcripts++
 		c.malformed += summary.Malformed
-		item := windowedTranscript{file: file, summary: summary, cached: c.fromCache != before}
 		if !cutoff.IsZero() && summary.FirstUnixNano != 0 && summary.FirstUnixNano < cutoff.UnixNano() {
 			// A Cursor file in the same directory as a Claude session
 			// has independent replay IDs, even with identical call IDs.
@@ -1433,10 +1434,34 @@ func (file transcriptFile) readPath() string {
 }
 
 func (c *statsCollector) summarise(ctx context.Context, file transcriptFile) (fileSummary, bool) {
-	if summary, ok := c.cache.lookup(file); ok {
-		c.fromCache++
-		return summary, true
+	sibling := c.tentativeSibling(file)
+	if sibling && file.identifyStandaloneSession() {
+		return fileSummary{}, false
 	}
+	summary, cached := c.cache.lookup(file)
+	if !cached {
+		var ok bool
+		summary, ok = c.readSummary(ctx, file)
+		if !ok {
+			return fileSummary{}, false
+		}
+		c.cache.store(file, summary)
+	}
+	// A long preamble can hide the host from the prefix probe. Admit
+	// siblings only after checking the complete (possibly cached) summary.
+	if sibling {
+		if summary.Cursor {
+			return fileSummary{}, false
+		}
+		c.considered++
+	}
+	if cached {
+		c.fromCache++
+	}
+	return summary, true
+}
+
+func (c *statsCollector) readSummary(ctx context.Context, file transcriptFile) (fileSummary, bool) {
 	path := file.readPath()
 	var summary fileSummary
 	var ok bool
@@ -1450,7 +1475,6 @@ func (c *statsCollector) summarise(ctx context.Context, file transcriptFile) (fi
 	if !ok || ctx.Err() != nil {
 		return fileSummary{}, false
 	}
-	c.cache.store(file, summary)
 	return summary, true
 }
 
@@ -3115,6 +3139,9 @@ func statsModelSummary(report statsResponse) string {
 func writeStatsText(out io.Writer, report statsResponse) {
 	fmt.Fprintln(out, "entire graph stats")
 	fmt.Fprintf(out, "  repo:     %s\n", valueOrUnset(report.RepoRoot))
+	if report.CursorSessionsDirMissing {
+		fmt.Fprintln(out, "  Cursor: no matching transcript directory for this checkout")
+	}
 	if !report.SessionsDirFound {
 		fmt.Fprintf(out, "  sessions: not found (looked in %s)\n", report.SessionsDir)
 		fmt.Fprintln(out)

@@ -416,8 +416,13 @@ checkouts, or `--transcript <path>` for a single rollout. Codex subagents have
 separate session IDs. A Claude transcript still includes its subagent files.
 
 Stats also reads Cursor JSONL under the checkout's
-`~/.cursor/projects/<path-slug>/agent-transcripts/` directory. Each file is a
-separate session. The reader recognizes structured tool uses and results in
+`~/.cursor/projects/<path-slug>/agent-transcripts/` directory. It tries the
+checkout's spelling first, then a spelling with punctuation replaced by
+hyphens. If neither directory exists, it tries the resolved checkout path.
+Only the first matching directory is used. When automatic discovery finds
+no matching directory, `--verbose` says so and JSON includes
+`cursor_sessions_dir_missing: true`. Each file is a separate session.
+The reader recognizes structured tool uses and results in
 role messages, plus `tool_call` streams with `started` and `completed` events.
 Matching call IDs keep a repeated start or completion from counting twice.
 Only structured commands and tool inputs count. A message that just quotes a

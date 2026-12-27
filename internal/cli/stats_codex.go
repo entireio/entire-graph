@@ -17,8 +17,8 @@ import (
 
 // Only the stats command probes Codex metadata. The Claude status line never
 // walks a Codex home or opens unrelated transcripts.
-// statsTranscripts also returns the Codex rollouts skipped only because their
-// mtime precedes the cutoff and no session in the window shares them. Their
+// statsTranscripts also returns the Cursor files and Codex rollouts skipped
+// because their mtime precedes the cutoff and no active session shares them. Their
 // memo entries must survive a narrow window for a later wider one.
 func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time) ([]transcriptFile, []transcriptFile, *os.Root, error) {
 	var files, pruned []transcriptFile
@@ -43,35 +43,37 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 		}
 		return files, nil, nil, nil
 	}
-	if dir, cursors := cursorTranscripts(report.RepoRoot); len(cursors) > 0 {
+	cursorDir, cursors, cursorPruned := cursorTranscripts(report.RepoRoot, cutoff)
+	report.CursorSessionsDirMissing = cursorDir == ""
+	if len(cursors)+len(cursorPruned) > 0 {
 		files = append(files, cursors...)
-		report.CursorSessionsDir = dir
+		report.CursorSessionsDir = cursorDir
 		if !report.SessionsDirFound {
-			report.SessionsDir, report.SessionsDirFound = dir, true
+			report.SessionsDir, report.SessionsDirFound = cursorDir, true
 		}
 	}
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
 		user, err := os.UserHomeDir()
 		if err != nil {
-			return files, nil, nil, nil
+			return files, cursorPruned, nil, nil
 		}
 		home = filepath.Join(user, ".codex")
 	}
 	if remoteVolume(home) || report.RepoRoot == "" || remoteVolume(report.RepoRoot) {
-		return files, nil, nil, nil
+		return files, cursorPruned, nil, nil
 	}
 	dir, err := filepath.Abs(filepath.Join(home, "sessions"))
 	if err != nil || remoteVolume(dir) {
-		return files, nil, nil, nil
+		return files, cursorPruned, nil, nil
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeIrregular != 0 {
-		return files, nil, nil, nil
+		return files, cursorPruned, nil, nil
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return files, nil, nil, nil
+		return files, cursorPruned, nil, nil
 	}
 	repo := filepath.Clean(report.RepoRoot)
 	canonical, err := filepath.EvalSymlinks(repo)
@@ -132,7 +134,7 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 		}
 		pruned = kept
 	}
-	return files, pruned, root, nil
+	return files, append(pruned, cursorPruned...), root, nil
 }
 
 // codexNamesActiveSession reports a rollout file name that ends with the ID

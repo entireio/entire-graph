@@ -6,7 +6,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 )
 
 func (r *transcriptRecord) cursorMessage() bool {
@@ -30,38 +32,64 @@ func cursorPrefix(prefix []byte) bool {
 	return false
 }
 
-// Cursor stores project transcripts either directly in agent-transcripts
-// or in one subdirectory per session. Never search the other projects.
-func cursorTranscripts(repo string) (string, []transcriptFile) {
+// Preserve the exact spelling before trying the punctuation-folded form.
+// Cursor omits the drive colon and leading separators. Use one directory
+// only, and never follow a link inside the transcript store.
+func cursorTranscriptDir(home, repo string) string {
+	slugs := sessionSlugCandidates(strings.ReplaceAll(repo, ":", ""))
+candidate:
+	for _, slug := range slices.Backward(slugs) {
+		slug = strings.TrimLeft(slug, "-")
+		if !filepath.IsLocal(slug) || slug == "." {
+			continue
+		}
+		dir := home
+		for _, part := range []string{".cursor", "projects", slug, "agent-transcripts"} {
+			dir = filepath.Join(dir, part)
+			if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeIrregular != 0 {
+				continue candidate
+			}
+		}
+		return dir
+	}
+	return ""
+}
+
+// Each Cursor file is its own session, so pruning by mtime here needs no
+// replay or subagent grouping. Keep old paths for cache retention.
+func cursorTranscripts(repo string, cutoff time.Time) (dir string, files, pruned []transcriptFile) {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) || !filepath.IsAbs(repo) || remoteVolume(home) || remoteVolume(repo) {
-		return "", nil
+		return "", nil, nil
 	}
-	slug := strings.TrimLeft(strings.NewReplacer("/", "-", ":", "").Replace(filepath.ToSlash(filepath.Clean(repo))), "-")
-	if !filepath.IsLocal(slug) || slug == "." {
-		return "", nil
-	}
-	dir := home
-	for _, part := range []string{".cursor", "projects", slug, "agent-transcripts"} {
-		dir = filepath.Join(dir, part)
-		if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeIrregular != 0 {
-			return "", nil
+	repo = filepath.Clean(repo)
+	dir = cursorTranscriptDir(home, repo)
+	if dir == "" {
+		if resolved, err := filepath.EvalSymlinks(repo); err == nil && resolved != repo && !remoteVolume(resolved) {
+			dir = cursorTranscriptDir(home, resolved)
 		}
 	}
-	var files []transcriptFile
+	if dir == "" {
+		return "", nil, nil
+	}
 	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || !entry.Type().IsRegular() || !strings.HasSuffix(path, ".jsonl") {
 			return nil
 		}
 		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
-			files = append(files, transcriptFile{
+			file := transcriptFile{
 				path: path, identity: path, session: "cursor\x00" + path,
 				size: info.Size(), modTime: info.ModTime(),
-			})
+			}
+			if !cutoff.IsZero() && file.modTime.Before(cutoff) {
+				pruned = append(pruned, file)
+			} else {
+				files = append(files, file)
+			}
 		}
 		return nil
 	})
-	return dir, files
+	return dir, files, pruned
 }
 
 // Keep command classification, path attribution and delivery order shared

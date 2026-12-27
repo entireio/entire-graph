@@ -85,6 +85,31 @@ func TestStatsCursorStream(t *testing.T) {
 	}
 }
 
+func TestStatsCursorStreamResults(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, tool    string
+		calls, errors int
+		bytes         int64
+	}{
+		{"unknown", `{"editToolCall":{"args":{"command":"entire graph query"},"result":{"success":{"stdout":"ignored"}}}}`, 0, 0, 0},
+		{"no match", `{"shellToolCall":{"args":{"command":"entire graph query"},"result":{"success":{"stdout":"none","exitCode":2}}}}`, 1, 0, 4},
+		{"ambiguous", `{"shellToolCall":{"args":{"command":"entire graph def"},"result":{"success":{"stdout":"a or b","exitCode":3}}}}`, 1, 0, 6},
+		{"stderr", `{"shellToolCall":{"args":{"command":"entire graph query"},"result":{"success":{"stdout":"a.go:1","stderr":"warn","exitCode":0}}}}`, 1, 0, 10},
+		{"failure", `{"shellToolCall":{"args":{"command":"entire graph query"},"result":{"success":{"stderr":"bad","exitCode":1}}}}`, 1, 1, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTranscript(t, dir, "stream.jsonl", `{"type":"tool_call","subtype":"completed","call_id":"q","tool_call":`+tc.tool+`}`)
+			r := runStatsJSON(t, "--repo", t.TempDir(), "--sessions-dir", dir, "--format", "json", "--since", "all", "--no-cache")
+			if r.Transcripts != 1 || r.MalformedLinesSkipped != 0 || r.ExplorationCalls != 0 ||
+				r.GraphCalls != tc.calls || r.GraphReturnedBytes != tc.bytes || r.GraphLocateError != tc.errors {
+				t.Fatalf("transcripts=%d malformed=%d exploration=%d graph=%d bytes=%d errors=%d", r.Transcripts, r.MalformedLinesSkipped, r.ExplorationCalls, r.GraphCalls, r.GraphReturnedBytes, r.GraphLocateError)
+			}
+		})
+	}
+}
+
 func TestStatsCursorWindowAndCache(t *testing.T) {
 	t.Parallel()
 	dir, repo, cache := t.TempDir(), t.TempDir(), t.TempDir()
@@ -111,20 +136,34 @@ func TestStatsCursorWindowAndCache(t *testing.T) {
 	}
 }
 
-func TestStatsCursorProjectDiscovery(t *testing.T) {
-	home, repo := t.TempDir(), t.TempDir()
+// The checkout and its two possible project names are independent literals.
+// Only the drive prefix varies across platforms.
+func cursorDiscoveryFixture(t *testing.T) (repo, exact, folded string) {
+	t.Helper()
+	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
+	volume := filepath.VolumeName(home)
+	drive := strings.TrimSuffix(volume, ":")
+	repo = filepath.Join(volume+string(filepath.Separator), "synthetic-stats-3512", "demo.app_v1 local")
 	root := filepath.Join(home, ".cursor", "projects")
-	slug := strings.TrimLeft(strings.NewReplacer("/", "-", ":", "").Replace(filepath.ToSlash(repo)), "-")
-	dir := filepath.Join(root, slug, "agent-transcripts")
+	exact = filepath.Join(root, drive+"synthetic-stats-3512-demo.app_v1 local", "agent-transcripts")
+	folded = filepath.Join(root, drive+"synthetic-stats-3512-demo-app-v1-local", "agent-transcripts")
+	return repo, exact, folded
+}
+
+func TestStatsCursorProjectDiscovery(t *testing.T) {
+	repo, dir, folded := cursorDiscoveryFixture(t)
+	root := filepath.Dir(filepath.Dir(dir))
 	raw, err := os.ReadFile(filepath.Join("testdata", "stats-hosts", "cursor.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	writeTranscript(t, dir, "id/id.jsonl", string(raw))
+	// The exact directory wins when both spellings exist.
+	writeTranscript(t, folded, "other.jsonl", string(raw))
 	writeTranscript(t, root, "other/agent-transcripts/foreign.jsonl", string(raw))
 	if err := os.Symlink(filepath.Join(root, "other", "agent-transcripts", "foreign.jsonl"), filepath.Join(dir, "linked.jsonl")); err != nil {
 		t.Logf("link control unavailable: %v", err)
@@ -148,6 +187,102 @@ func TestStatsCursorProjectDiscovery(t *testing.T) {
 	empty := runStatsJSON(t, append(args, "--sessions-dir", t.TempDir())...)
 	if empty.CursorSessionsDir != "" || empty.Sessions != 0 || empty.ByHost == nil || len(empty.ByHost) != 0 {
 		t.Fatalf("explicit override leaked automatic sessions: %+v", empty)
+	}
+}
+
+func TestStatsCursorFoldedProject(t *testing.T) {
+	repo, _, folded := cursorDiscoveryFixture(t)
+	const line = `{"role":"assistant","message":{"usage":{"input_tokens":23}}}`
+	writeTranscript(t, folded, "folded.jsonl", line)
+	r := runStatsJSON(t, "--repo", repo, "--since", "all", "--no-cache", "--format", "json")
+	if r.CursorSessionsDir != folded || r.Sessions != 1 || r.ByHost["cursor"] == nil || r.ByHost["cursor"].SessionTokens.Total != 23 {
+		t.Fatalf("directory=%q sessions=%d hosts=%+v", r.CursorSessionsDir, r.Sessions, r.ByHost)
+	}
+}
+
+func TestStatsCursorMissingDirectory(t *testing.T) {
+	repo, exact, _ := cursorDiscoveryFixture(t)
+	other := t.TempDir()
+	writeTranscript(t, other, "outside.jsonl", `{"role":"assistant","message":{"usage":{"input_tokens":71}}}`)
+	if err := os.MkdirAll(filepath.Dir(exact), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, exact); err != nil {
+		t.Logf("directory link control unavailable: %v", err)
+	}
+	var out bytes.Buffer
+	args := []string{"--repo", repo, "--verbose", "--no-cache"}
+	if err := runStats(t.Context(), Options{Stdout: &out}, args); err != nil {
+		t.Fatal(err)
+	}
+	const diagnostic = "Cursor: no matching transcript directory"
+	if !strings.Contains(out.String(), diagnostic) || strings.Contains(out.String(), "cursor: sessions") {
+		t.Fatalf("automatic discovery: %s", out.String())
+	}
+	out.Reset()
+	if err := runStats(t.Context(), Options{Stdout: &out}, append(args, "--sessions-dir", other)); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), diagnostic) || !strings.Contains(out.String(), "cursor: sessions 1") {
+		t.Fatalf("explicit selection: %s", out.String())
+	}
+}
+
+func TestStatsCursorCheckoutAlias(t *testing.T) {
+	cursorDiscoveryFixture(t)
+	target, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(target, alias); err != nil {
+		t.Logf("checkout link unavailable: %v", err)
+		return
+	}
+	// Only the resolved checkout has a project directory.
+	slug := strings.TrimLeft(sessionSlugCandidates(strings.ReplaceAll(target, ":", ""))[0], "-")
+	dir := filepath.Join(os.Getenv("HOME"), ".cursor", "projects", slug, "agent-transcripts")
+	writeTranscript(t, dir, "resolved.jsonl", `{"role":"assistant","message":{"usage":{"input_tokens":37}}}`)
+	r := runStatsJSON(t, "--repo", alias, "--since", "all", "--no-cache", "--format", "json")
+	if r.CursorSessionsDir != dir || r.Sessions != 1 || r.ByHost["cursor"] == nil || r.SessionTokens.Total != 37 {
+		t.Fatalf("directory=%q sessions=%d tokens=%d", r.CursorSessionsDir, r.Sessions, r.SessionTokens.Total)
+	}
+}
+
+func TestStatsCursorPruneBeforeDiscovery(t *testing.T) {
+	repo, dir, _ := cursorDiscoveryFixture(t)
+	const event = `{"role":"assistant","message":{"usage":{"input_tokens":1}}}`
+	old := time.Now().Add(-48 * time.Hour)
+	writeTranscript(t, dir, "old.jsonl", event)
+	oldPath := filepath.Join(dir, "old.jsonl")
+	if err := os.Chtimes(oldPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	for i := range statsCacheMinTranscripts {
+		writeTranscript(t, dir, fmt.Sprintf("%d.jsonl", i), event)
+	}
+	info, err := os.Stat(filepath.Join(dir, "0.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The exact boundary stays eligible. The older file is retained only
+	// for the memo, even when there is no Codex sessions directory.
+	report := statsResponse{RepoRoot: repo}
+	files, pruned, root, err := statsTranscripts(statsFlags{}, &report, info.ModTime())
+	if root != nil {
+		root.Close()
+	}
+	if err != nil || len(files) != statsCacheMinTranscripts || len(pruned) != 1 || pruned[0].path != oldPath {
+		t.Fatalf("active=%d pruned=%d err=%v", len(files), len(pruned), err)
+	}
+	args := []string{"--repo", repo, "--format", "json", "--cache-dir", t.TempDir(), "--since"}
+	full := runStatsJSON(t, append(args, "all")...)
+	narrow := runStatsJSON(t, append(args, "1d")...)
+	warm := runStatsJSON(t, append(args, "all")...)
+	if full.Transcripts != statsCacheMinTranscripts+1 || narrow.Transcripts != statsCacheMinTranscripts ||
+		narrow.TranscriptsConsidered != full.Transcripts || narrow.TranscriptsFromCache != narrow.Transcripts ||
+		warm.TranscriptsFromCache != full.Transcripts || !reflect.DeepEqual(full.ByHost, warm.ByHost) {
+		t.Fatalf("full=%d narrow=%d considered=%d cached=%d warm=%d", full.Transcripts, narrow.Transcripts, narrow.TranscriptsConsidered, narrow.TranscriptsFromCache, warm.TranscriptsFromCache)
 	}
 }
 
@@ -254,6 +389,31 @@ func TestStatsClaudeSingleExcludesStandaloneSiblings(t *testing.T) {
 			r.Sessions != 1 || len(r.ByHost) != 1 || r.ByHost["claude"] == nil ||
 			r.GraphCalls != 1 || r.ExplorationCalls != 1 || r.SessionTokens.Total != 0 {
 			t.Fatalf("files=%d considered=%d cached=%d sessions=%d hosts=%+v", r.Transcripts, r.TranscriptsConsidered, r.TranscriptsFromCache, r.Sessions, r.ByHost)
+		}
+	}
+}
+
+func TestStatsSingleTranscriptCacheAccounting(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// The parent spans the cutoff and needs a rescan. The subagent stays
+	// cached, and a cached sibling identified as Cursor is out of scope.
+	writeTranscript(t, dir, "p.jsonl",
+		toolUseLine(t, statsTime(-48*time.Hour), "Bash", "old", map[string]any{"command": "entire graph query"}),
+		toolUseLine(t, statsTime(-time.Hour), "Bash", "new", map[string]any{"command": "entire graph impact"}))
+	writeTranscript(t, dir, "p/subagents/a.jsonl",
+		toolUseLine(t, statsTime(-time.Hour), "Read", "read", map[string]any{"file_path": "demo.go"}))
+	writeTranscript(t, dir, "p/subagents/b.jsonl", cursorLatePreamble(),
+		`{"role":"assistant","message":{"usage":{"input_tokens":91}}}`)
+	args := []string{"--repo", t.TempDir(), "--format", "json", "--cache-dir", t.TempDir(), "--transcript", filepath.Join(dir, "p.jsonl"), "--since"}
+	for _, tc := range []struct {
+		window      string
+		hits, calls int
+	}{{"all", 0, 2}, {"1d", 1, 1}, {"all", 2, 2}} {
+		r := runStatsJSON(t, append(args, tc.window)...)
+		if r.TranscriptsConsidered != 2 || r.Transcripts != 2 || r.TranscriptsFromCache != tc.hits ||
+			r.GraphCalls != tc.calls || r.ExplorationCalls != 1 || r.SessionTokens.Total != 0 || r.Sessions != 1 || r.ByHost["claude"] == nil {
+			t.Fatalf("%s: considered=%d parsed=%d hits=%d graph=%d exploration=%d tokens=%d sessions=%d", tc.window, r.TranscriptsConsidered, r.Transcripts, r.TranscriptsFromCache, r.GraphCalls, r.ExplorationCalls, r.SessionTokens.Total, r.Sessions)
 		}
 	}
 }
