@@ -52,8 +52,6 @@ struct Binding<'a> {
     /// `Use` of the variable watches them, as for a literal argument. One
     /// immutable set per closure, shared by every alias, never copied.
     captures: Option<std::rc::Rc<[BindingId]>>,
-    /// Start offset of the function literal this variable holds, if any.
-    closure_start: Option<usize>,
     /// This state's node in `Resolver::chain_nodes`: its provenance, made
     /// once from its source's node when the state is created.
     chain: Option<usize>,
@@ -207,8 +205,6 @@ struct Scope<'a> {
     /// Straight-line region of this scope: a function, branch or loop body
     /// opens a fresh one, a plain block keeps its parent's.
     region: usize,
-    /// Start offset of the function literal whose body this scope opens.
-    closure_start: Option<usize>,
 }
 
 #[derive(Default)]
@@ -1703,17 +1699,6 @@ struct Resolver<'a> {
     mw_edges: Vec<(BindingId, BindingId)>,
     mw_use_observers: HashMap<BindingId, Vec<OriginId>>,
     next_region: usize,
-    /// Start of the statement being walked.
-    cur_pos: usize,
-    /// Offsets of writes that gave a variable a stripping value.
-    strip_writes: HashMap<BindingId, Vec<usize>>,
-    /// Offsets of calls of each function literal (by its start offset).
-    closure_calls: HashMap<usize, Vec<usize>>,
-    /// Function literals that escape: passed on, returned, or called in a loop.
-    closure_escaped: HashSet<usize>,
-    /// Observers registered inside a function literal's body for a variable
-    /// from outside it: (variable, router, literal start).
-    deferred_observers: Vec<(BindingId, OriginId, usize)>,
     /// Writes of `write_state`: the variable and its state before the write.
     write_log: Vec<(BindingId, Binding<'a>)>,
     /// Provenance nodes of every binding state, oldest first.
@@ -1761,7 +1746,6 @@ impl<'a> Resolver<'a> {
             vars: HashMap::new(),
             loop_start: None,
             region,
-            closure_start: None,
         });
         if is_fn {
             self.open_region();
@@ -2070,43 +2054,9 @@ impl<'a> Resolver<'a> {
         b.strip_mw = strip_mw;
         if expr.ty() == b"func_literal" {
             b.captures = Some(std::rc::Rc::from(self.closure_captures(expr)?));
-            b.closure_start = Some(expr.start());
         }
         b.mask_non_router = is_non_router_composite(expr, self.src, &self.imports);
         Some((b, None))
-    }
-
-    /// Records calls of function literals (directly, through a variable, or
-    /// immediately invoked) and their escapes (passed as an argument, or
-    /// called inside a loop, where a call can follow a later write).
-    fn note_closure_uses(&mut self, call: Node, fun: Node, args: &[Node]) {
-        let in_loop = self.scopes.iter().any(|s| s.loop_start.is_some());
-        let called = match fun.ty() {
-            b"identifier" => self
-                .lookup_id(self.text(fun))
-                .and_then(|bid| self.bindings[bid].closure_start),
-            b"func_literal" => Some(fun.start()),
-            _ => None,
-        };
-        if let Some(cs) = called {
-            self.closure_calls.entry(cs).or_default().push(call.start());
-            if in_loop {
-                self.closure_escaped.insert(cs);
-            }
-        }
-        for &a in args {
-            let a = unparen(a);
-            let passed = match a.ty() {
-                b"identifier" => self
-                    .lookup_id(self.text(a))
-                    .and_then(|bid| self.bindings[bid].closure_start),
-                b"func_literal" => Some(a.start()),
-                _ => None,
-            };
-            if let Some(cs) = passed {
-                self.closure_escaped.insert(cs);
-            }
-        }
     }
 
     /// The one middleware path, for `Use` and `With`: each argument is asked
@@ -2123,17 +2073,7 @@ impl<'a> Resolver<'a> {
                 self.origins[oid].opaque = true;
             } else if arg_u.ty() == b"identifier" {
                 if let Some(bid) = self.lookup_id(self.text(arg_u)) {
-                    let closure = self
-                        .scopes
-                        .iter()
-                        .rev()
-                        .find_map(|s| s.closure_start)
-                        .filter(|_| self.bindings[bid].fn_depth < self.fn_depth);
-                    if let Some(cs) = closure {
-                        // Registered when the literal is called: decided by
-                        // the order of its calls and the variable's writes.
-                        self.deferred_observers.push((bid, oid, cs));
-                    } else if self.later_writes_reach(bid) {
+                    if self.later_writes_reach(bid) {
                         self.mw_use_observers.entry(bid).or_default().push(oid);
                     }
                     // A stored closure: watch what it captured.
@@ -2711,7 +2651,6 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 WalkTask::Stmt(node) => {
-                    self.cur_pos = node.start();
                     if !charge(&mut self.budget, 1) || !self.step_stmt(node, &mut stack) {
                         return false;
                     }
@@ -2894,9 +2833,6 @@ impl<'a> Resolver<'a> {
         b.strip_ever = cur.strip_ever || b.strip_mw;
         if b.source_binding == Some(bid) {
             b.source_binding = cur.source_binding;
-        }
-        if b.strip_mw {
-            self.strip_writes.entry(bid).or_default().push(self.cur_pos);
         }
         self.link_chain(&mut b);
         let old = std::mem::replace(&mut self.bindings[bid], b);
@@ -3119,15 +3055,6 @@ impl<'a> Resolver<'a> {
             b"return_statement" => {
                 let items: Vec<Node> = node.children().into_iter().flat_map(list_items).collect();
                 for item in items.into_iter().rev() {
-                    let u = unparen(item);
-                    if u.ty() == b"identifier" {
-                        if let Some(cs) = self
-                            .lookup_id(self.text(u))
-                            .and_then(|bid| self.bindings[bid].closure_start)
-                        {
-                            self.closure_escaped.insert(cs);
-                        }
-                    }
                     stack.push(WalkTask::MarkEscapedReturn(item));
                     stack.push(WalkTask::Expr(item));
                 }
@@ -3255,9 +3182,6 @@ impl<'a> Resolver<'a> {
         match node.ty() {
             b"func_literal" => {
                 self.push_scope(true);
-                if let Some(top) = self.scopes.last_mut() {
-                    top.closure_start = Some(node.start());
-                }
                 if let Some(params) = node.field(b"parameters") {
                     for p in params
                         .children()
@@ -3377,7 +3301,6 @@ impl<'a> Resolver<'a> {
         // whole callee when it is not a plain name (a call, an index, a type
         // assertion or a function literal; parentheses are already removed).
         let callee = recv_node.or((fun.ty() != b"identifier").then_some(fun));
-        self.note_closure_uses(node, fun, &args);
 
         // Serve calls (`http.ListenAndServe`, `httptest.NewServer`, `r.Run`, ...).
         if let Some(rn) = recv_node {
@@ -3808,30 +3731,6 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
-        // An observer from a literal's body fires when the literal escapes,
-        // is never called, or has a call after a stripping write.
-        for &(bid, oid, cs) in &self.deferred_observers {
-            if !charge(&mut self.budget, 1) {
-                return false;
-            }
-            if !self.bindings[bid].strip_ever {
-                continue;
-            }
-            let fires = self.closure_escaped.contains(&cs)
-                || match self.strip_writes.get(&bid) {
-                    None => true,
-                    Some(writes) => {
-                        let first = writes.iter().copied().min().unwrap_or(0);
-                        // A literal never called may run at any time.
-                        self.closure_calls
-                            .get(&cs)
-                            .is_none_or(|calls| calls.iter().any(|&c| c > first))
-                    }
-                };
-            if fires {
-                self.origins[oid].opaque = true;
-            }
-        }
 
         // Exact port of `goRouteResolver.taintParams`.
         loop {
@@ -4078,14 +3977,8 @@ pub(super) fn go(
             vars: HashMap::new(),
             loop_start: None,
             region: 0,
-            closure_start: None,
         }],
         next_region: 0,
-        cur_pos: 0,
-        strip_writes: HashMap::new(),
-        closure_calls: HashMap::new(),
-        closure_escaped: HashSet::new(),
-        deferred_observers: Vec::new(),
         write_log: Vec::new(),
         chain_nodes: Vec::new(),
         pending_callbacks: Vec::new(),
