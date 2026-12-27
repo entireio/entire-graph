@@ -29,3 +29,25 @@ export async function pairUser(a, b) { return fetch(`/api/users/${a}-${b}`); }
 file "web/config.ts" 27
 export const API = "/api";
 
+file "server/mounted.ts" 183
+import express from "express";
+
+const app = express();
+const api = express();
+
+function getOrder(req, res) {
+  res.json({});
+}
+
+api.get("/orders/:id", getOrder);
+app.use("/v1", api);
+
+file "web/shadow.ts" 144
+export function preview(fetch, id) {
+  return fetch(`/api/users/${id}`);
+}
+
+export function unprefixed(id) {
+  return fetch(`/orders/${id}`);
+}
+

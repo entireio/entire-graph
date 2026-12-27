@@ -29,6 +29,8 @@ pub(crate) struct Route {
     pub(crate) method: String,
     pub(crate) path: String,
     pub(crate) handler: String,
+    // The app the route is registered on.
+    receiver: String,
 }
 
 #[derive(Default)]
@@ -222,6 +224,7 @@ fn call(n: Node, src: &[u8], apps: &[String]) -> (Option<Call>, Option<Route>) {
                 method: verb.to_ascii_uppercase(),
                 path,
                 handler,
+                receiver: String::from_utf8_lossy(receiver).into_owned(),
             }),
         _ => None,
     };
@@ -324,6 +327,11 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
             }
         }
     }
+    // The calls of the bare `fetch` client, by start: the others name `axios`.
+    let mut fetches = std::collections::HashSet::new();
+    // Apps another app mounts (`app.use("/v1", api)`): their routes are
+    // served under a prefix this table does not compose.
+    let mut mounted = std::collections::HashSet::new();
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         match n.ty() {
@@ -369,8 +377,26 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
                     _ => {}
                 }
             }
+            b"call_expression"
+                if n.field(b"function")
+                    .and_then(|f| f.field(b"property"))
+                    .is_some_and(|p| p.text(src) == b"use") =>
+            {
+                for a in arguments(n).into_iter().filter(|a| a.ty() == b"identifier") {
+                    if let Some(name) = utf8(a, src).filter(|n| apps.contains(n)) {
+                        mounted.insert(name);
+                    }
+                }
+            }
             b"call_expression" => match call(n, src, &apps) {
-                (Some(c), _) => facts.calls.push(c),
+                (Some(c), _) => {
+                    if n.field(b"function")
+                        .is_some_and(|f| f.ty() == b"identifier")
+                    {
+                        fetches.insert(c.start);
+                    }
+                    facts.calls.push(c)
+                }
                 (_, Some(r)) => facts.routes.push(r),
                 _ => {}
             },
@@ -378,6 +404,19 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
         }
         stack.extend(n.children());
     }
+    // A client name the file binds itself (a parameter, a local, an import
+    // of `fetch`, a second `axios`) may be any function: its calls bind
+    // nothing.
+    let bound = |name: &str| facts.declared.get(name).copied().unwrap_or(0);
+    let (fetch, axios) = (bound("fetch") == 0, bound("axios") <= 1);
+    facts.calls.retain(|c| {
+        if fetches.contains(&c.start) {
+            fetch
+        } else {
+            axios
+        }
+    });
+    facts.routes.retain(|r| !mounted.contains(&r.receiver));
     facts.calls.sort_by_key(|c| c.start);
     Some(facts)
 }

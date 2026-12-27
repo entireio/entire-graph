@@ -10,3 +10,5 @@ A frontend HTTP call binds to the one backend route of its method and path, thro
 - TypeScript:web/client.ts:function:latest -> TypeScript:server/app.ts:function:getItem
 - TypeScript:web/client.ts:function:billingUsers -> TypeScript:server/app.ts:function:listUsers
 - TypeScript:web/client.ts:function:pairUser -> TypeScript:server/app.ts:function:getUser
+- TypeScript:web/shadow.ts:function:preview -> TypeScript:server/app.ts:function:getUser
+- TypeScript:web/shadow.ts:function:unprefixed -> TypeScript:server/mounted.ts:function:getOrder
