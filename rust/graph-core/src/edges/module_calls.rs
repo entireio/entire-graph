@@ -3047,6 +3047,137 @@ void outer() { ping(); }
     }
 
     #[test]
+    fn lua_field_alias_writes_follow_the_selected_binding() {
+        for ty in ["", ": any"] {
+            for (body, expected) in [
+                (
+                    "local h = { api = M }; h.api.ping = replace",
+                    Some("replace"),
+                ),
+                ("local h = {}; h.api = M; h.api.ping = nil", None),
+                ("local h = { api = setmetatable(M, mt) }; h.api.ping = nil", None),
+                ("local setmetatable = unknown; local h = { api = setmetatable(M, mt) }; h.api.ping = nil", Some("send")),
+                (
+                    "local h = { box = { api = M } }; h.box['api'].ping = nil",
+                    None,
+                ),
+                (
+                    "local h = { api = M }; h.api = {}; h.api.ping = nil",
+                    Some("send"),
+                ),
+                ("local h = { api = M }; h.api.other = nil", Some("send")),
+                ("local h = { api = M }; h.api[key] = nil", None),
+                ("local h = { [key] = M }; h.api.ping = nil", None),
+                ("local h = {}; h[key] = M; h.api.ping = nil", None),
+                (
+                    "local h = {}; h[key] = M; h.api = {}; h.api.ping = nil",
+                    Some("send"),
+                ),
+                (
+                    "local h = {api = {}}; while c do h.api.ping = nil; h.api = M end",
+                    None,
+                ),
+                (
+                    "local h = {}; local a = h; if c then a = {} end; a.api = M; h.api.ping = nil",
+                    None,
+                ),
+                (
+                    "local h = {}; if c then h.api = M end; function h.api.ping() end",
+                    None,
+                ),
+                (
+                    "local h = {}; if c then h.api = M end; h.api.ping = nil",
+                    None,
+                ),
+                (
+                    "local h = { api = M }; if c then h.api = {} end; h.api.ping = nil",
+                    None,
+                ),
+                (
+                    "local h = { api = M }; h.api, h.api.ping = {}, replace",
+                    Some("replace"),
+                ),
+            ] {
+                let source = format!(
+                    "local function send() end; local function replace() end; \
+                     local M{ty} = {{ping = send}}; {body}; return M"
+                );
+                assert_lua_require("ping", &[(&source, expected)]);
+            }
+        }
+    }
+
+    #[test]
+    fn lua_shared_table_fields_bound_expansion_and_keep_unrelated_calls() {
+        for ty in ["", ": any"] {
+            let mut source = format!("local M{ty} = {{}}; function M.ping() end; M.self = M; ");
+            source.push_str("local h = {a = M, b = M}; M.back = h; return h");
+            for member in ["a.ping", "b.ping"] {
+                assert_lua_require(member, &[(&source, Some("M.ping"))]);
+            }
+            let mut aliases =
+                format!("local M{ty} = {{}}; function M.ping() end; local h = {{}}; ");
+            for i in 0..80 {
+                aliases.push_str(&format!("h.slot{i} = M; "));
+            }
+            aliases.push_str("return h");
+            assert_lua_require("slot79.ping", &[(&aliases, Some("M.ping"))]);
+            let late = format!(
+                "local M{ty} = {{}}; if c then return M end; function M.sub.ping() end; return M"
+            );
+            assert_lua_require("sub.ping", &[(&late, None)]);
+            let mut graph = format!("local M{ty} = {{}}; function M.ping() end; local t = M; ");
+            for _ in 0..32 {
+                graph.push_str("t = {a = t, b = t}; ");
+            }
+            graph.push_str("return {root = t, ping = M.ping}");
+            assert_lua_require("ping", &[(&graph, Some("M.ping"))]);
+        }
+    }
+
+    #[test]
+    fn lua_forwarded_members_copy_the_original_function() {
+        for ty in ["", ": any"] {
+            for (body, expected) in [
+                ("return {ping = B.ping}", Some("B.ping")),
+                ("local M = {}; M.ping = B.ping; return M", Some("B.ping")),
+                (
+                    "local M = {ping = (B)['ping']}; B.ping = nil; return M",
+                    Some("B.ping"),
+                ),
+                (
+                    "local M = {}; B.ping, M.ping = nil, B.ping; return M",
+                    Some("B.ping"),
+                ),
+                (
+                    "local M; B.ping, M = nil, {ping = B.ping}; return M",
+                    Some("B.ping"),
+                ),
+                (
+                    "local M = {child = {}}; M.child.ping = B.ping; return M.child",
+                    Some("B.ping"),
+                ),
+                ("local f = B.ping; return {ping = f}", Some("B.ping")),
+                ("return {ping = B[which]}", None),
+                ("return {ping = B.other}", None),
+                ("if c then B.ping = nil end; return {ping = B.ping}", None),
+            ] {
+                let source = format!("local B{ty} = {{}}; function B.ping() end; {body}");
+                assert_lua_require("ping", &[(&source, expected)]);
+            }
+        }
+    }
+
+    #[test]
+    fn lua_separate_table_initialization_keeps_imported_calls() {
+        for decl in ["local Invoice", "local Invoice: any"] {
+            let source =
+                format!("{decl}\nInvoice = {{}}\nfunction Invoice.ping() end\nreturn Invoice");
+            assert_lua_require("ping", &[(&source, Some("Invoice.ping"))]);
+        }
+    }
+
+    #[test]
     fn lua_table_aliases_keep_export_identity() {
         for tail in [
             "local exported = M; return exported",

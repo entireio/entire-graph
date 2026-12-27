@@ -116,7 +116,13 @@ pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
         ));
         return None;
     };
-    collect(unsafe { ts_tree_root_node(tree.0) }, &f.content, lang)
+    // Match the declaration walk's position-preserving Luau projection.
+    let src = if lang == Language::Lua {
+        &*text
+    } else {
+        &f.content
+    };
+    collect(unsafe { ts_tree_root_node(tree.0) }, src, lang)
 }
 
 // Declaration names and callable arities must use the same function head.

@@ -918,12 +918,15 @@ fn parse_masked(
         } else {
             import_context::collect(root, src, lang)
         };
+        // Lua identifier nodes can include preceding whitespace. In Luau
+        // that span can cover an erased annotation on the previous line.
+        let module_src = if lang == Language::Lua { &*masked } else { src };
         if lang == Language::Scala && call_sites::needed(lang, src) {
             parsed.call_exclusions = call_sites::scala_calls(root);
         } else if let ParseMode::Scip { cached } = mode {
             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
             if cached {
-                parsed.module_sites = module_sites::collect(root, src, lang);
+                parsed.module_sites = module_sites::collect(root, module_src, lang);
                 return parsed;
             }
         } else {
@@ -949,9 +952,10 @@ fn parse_masked(
             _ => extra::walk(root, src, lang),
         };
         let (lua_owners, lua_exports) = (lang == Language::Lua)
-            .then(|| extra::lua::modules(root, src, Some(&mut out)))
+            .then(|| extra::lua::modules(root, module_src, Some(&mut out)))
             .unzip();
-        parsed.module_sites = module_sites::collect_with_lua_exports(root, src, lang, lua_exports);
+        parsed.module_sites =
+            module_sites::collect_with_lua_exports(root, module_src, lang, lua_exports);
         parsed.entities = out
             .rows
             .iter()

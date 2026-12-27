@@ -193,6 +193,70 @@ return Invoice
 }
 
 #[test]
+fn lua_separate_initialization_keeps_the_file_local_declaration() {
+    for (path, ty) in [("lib.lua", ""), ("lib.luau", ": any")] {
+        let source = format!(
+            "local Invoice{ty}\nInvoice = {{}}\nfunction Invoice.ping() end\nreturn Invoice"
+        );
+        let mut inv = inventory(&[("Lua", path, &source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        assert_eq!(
+            symbols(&inv, path),
+            ["module Invoice", "function Invoice.ping"]
+        );
+        let file = &mut inv.files[0];
+        let table = &file.symbols[0];
+        assert_eq!((table.start_line, table.end_line), (1, 1));
+        assert_eq!(file.symbols[1].container_id, table.id);
+        let rebuilt = syntax::module_sites::rebuild(file);
+        let cold = file.module_sites.as_ref().map(|sites| &sites.lua_exports);
+        assert!(cold.is_some_and(|exports| exports.contains_key("ping")));
+        assert_eq!(cold, rebuilt.as_ref().map(|sites| &sites.lua_exports));
+
+        for body in [
+            "Global = {}; function Global.ping() end",
+            "local A; do local A = {}; function A.ping() end end; return A",
+            "local A; if c then A = {} end; return A",
+            "local A; A = {amount = 42}",
+        ] {
+            let inv = inventory(&[("Lua", path, body)]);
+            assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+            assert!(
+                !symbols(&inv, path).iter().any(|s| s.starts_with("module ")),
+                "{body}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lua_alias_declarations_keep_the_table_owner_and_member_spelling() {
+    for (path, ty) in [("lib.lua", ""), ("lib.luau", ": any")] {
+        for tail in ["", "return Invoice"] {
+            let source = format!(
+                "local Invoice{ty} = {{}}; local writer{ty} = Invoice; \
+                 function writer.ping() end; writer['read'] = function() end; \
+                 local data = {{}}; local alias = data; alias.rate = 15; {tail}"
+            );
+            let inv = inventory(&[("Lua", path, &source)]);
+            assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+            assert_eq!(
+                symbols(&inv, path),
+                [
+                    "module Invoice",
+                    "function writer.ping",
+                    "function writer.read"
+                ]
+            );
+            let rows = &inv.files[0].symbols;
+            for member in &rows[1..] {
+                assert_eq!(member.container_id, rows[0].id, "{source}");
+            }
+        }
+    }
+}
+
+#[test]
 fn lua_returned_alias_promotes_only_the_original_table() {
     for (path, alias) in [
         ("lib.lua", "local exported = M"),
