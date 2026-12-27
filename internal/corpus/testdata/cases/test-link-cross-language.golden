@@ -1,9 +1,10 @@
-stats files=11 parsed=11 symbols=11 relations=17 partial_failures=0 completeness=ok
+stats files=12 parsed=12 symbols=12 relations=18 partial_failures=0 completeness=ok
 languages C++=semantic C=semantic Go=semantic Python=semantic Swift=semantic
 file "Sources/Fmt/fmt.swift" Swift
 file "clamp.c" C
 file "clean.py" Python
 file "tests/clamp_test.cpp" C++
+file "tests/fmt_test.c" C
 file "tests/test_clamp.py" Python
 file "tests/test_clean.py" Python
 file "tests/test_fmt.py" Python
@@ -16,6 +17,7 @@ symbol Swift:Sources/Fmt/fmt.swift:function:fmt 1-3 "func fmt(_ s: String) -> St
 symbol C:clamp.c:function:clamp 1-4 "int clamp(int x)"
 symbol Python:clean.py:function:clean 1-2 "def clean(s)"
 symbol C++:tests/clamp_test.cpp:function:test_clamp 1-3 "void test_clamp()"
+symbol C:tests/fmt_test.c:function:test_fmt 1-2 "void test_fmt(void)"
 symbol Python:tests/test_clamp.py:function:test_clamp 1-2 "def test_clamp()"
 symbol Python:tests/test_clean.py:function:test_clean 1-2 "def test_clean()"
 symbol Python:tests/test_fmt.py:function:test_fmt 1-2 "def test_fmt()"
@@ -28,6 +30,7 @@ DEFINES file:Sources/Fmt/fmt.swift -> Swift:Sources/Fmt/fmt.swift:function:fmt e
 DEFINES file:clamp.c -> C:clamp.c:function:clamp exact 1 file/symbol
 DEFINES file:clean.py -> Python:clean.py:function:clean exact 1 file/symbol
 DEFINES file:tests/clamp_test.cpp -> C++:tests/clamp_test.cpp:function:test_clamp exact 1 file/symbol
+DEFINES file:tests/fmt_test.c -> C:tests/fmt_test.c:function:test_fmt exact 1 file/symbol
 DEFINES file:tests/test_clamp.py -> Python:tests/test_clamp.py:function:test_clamp exact 1 file/symbol
 DEFINES file:tests/test_clean.py -> Python:tests/test_clean.py:function:test_clean exact 1 file/symbol
 DEFINES file:tests/test_fmt.py -> Python:tests/test_fmt.py:function:test_fmt exact 1 file/symbol
@@ -40,4 +43,4 @@ TESTS C++:tests/clamp_test.cpp:function:test_clamp -> C:clamp.c:function:clamp n
 TESTS Go:text/calc_test.go:function:TestTotal -> Go:text/calc.go:function:Sum package 0.8 module/symbol
 TESTS Python:tests/test_clamp.py:function:test_clamp -> C:clamp.c:function:clamp name_only 0.8 module/symbol
 TESTS Python:tests/test_clean.py:function:test_clean -> Python:clean.py:function:clean name_only 0.8 module/symbol
-records sha256 9912a9489bf1201878510421fc7d2defa25ad152cbc0494d086051999fc3211f
+records sha256 b16fac7b55e7eab2391e37fe13b8f8912b56bdeb2dbee31db7be6d10718be3af

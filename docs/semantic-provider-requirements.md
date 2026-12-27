@@ -546,13 +546,13 @@ Relation vocabulary:
     host's conventional test-path rule names; the engine keeps one copy of
     that rule for these links and the spec passes.
   - With `test_name` evidence, a name links a test only to code of its own
-    language family (C, C++, Objective-C, CUDA and Swift; the JVM languages;
+    language family (C, C++, Objective-C and CUDA; the JVM languages;
     the .NET languages; JavaScript, TypeScript and the component formats),
     to native C, C++ or CUDA code (a harness of any language can exercise it
     through an extension or a binary), or to code its file imports under
     that name. It never links a test to a same-named symbol of any other
     language: a Python test is not linked to a Go or Swift function, nor a
-    Swift test to a Go one.
+    C or Swift test to a Go, Python or Swift one.
 - `SIMILAR_TO` — near-duplicate symbol bodies, found by MinHash+LSH over
   normalized function/method bodies. Tiny bodies are suppressed and only pairs
   above an estimated-Jaccard threshold are emitted, with the estimate as

@@ -5,3 +5,4 @@ A test is linked by name only to code of its own language family, to native C, C
 + TESTS Go:text/calc_test.go:function:TestTotal -> Go:text/calc.go:function:Sum package
 - TESTS Python:tests/test_fmt.py:function:test_fmt -> Swift:Sources/Fmt/fmt.swift:function:fmt
 + TESTS Python:tests/test_clamp.py:function:test_clamp -> C:clamp.c:function:clamp name_only
+- TESTS C:tests/fmt_test.c:function:test_fmt -> Swift:Sources/Fmt/fmt.swift:function:fmt

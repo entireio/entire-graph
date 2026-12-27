@@ -58,3 +58,7 @@ file "tests/test_clamp.py" 34
 def test_clamp():
     assert True
 
+file "tests/fmt_test.c" 24
+void test_fmt(void) {
+}
+

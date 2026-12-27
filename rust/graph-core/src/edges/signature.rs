@@ -417,7 +417,7 @@ fn zig_types<'a>(
 /// alone; a test of one may test code of another.
 fn family(language: &str) -> &str {
     match language {
-        "C" | "C++" | "Objective-C" | "Objective-C++" | "CUDA" | "Swift" => "C",
+        "C" | "C++" | "Objective-C" | "Objective-C++" | "CUDA" => "C",
         "Java" | "Kotlin" | "Scala" | "Groovy" | "Clojure" => "JVM",
         "C#" | "F#" | "Visual Basic .NET" => ".NET",
         "JavaScript" | "TypeScript" | "TSX" | "JSX" | "Vue" | "Svelte" | "Astro" => "JavaScript",
