@@ -544,10 +544,12 @@ each clone you want to include.
 entire graph snapshot --repo . --worktree --nested-repo consumer --nested-repo library
 ```
 
-Graph reads ordinary workspace files and the named commits, skips other
-clones, and leaves the parent commit and tree empty. Without a selection,
-the ordinary filesystem walk still reads live files in these directories.
-A plain workspace has no parent Git configuration or submodule pins.
+Graph reads ordinary workspace files and the named commits. The snapshot
+header lists other sibling clones the walk skips as `nested_repository`
+entries with `"skipped": "disabled"` and no commit. The parent commit and
+tree stay empty. Without a selection, the filesystem walk still reads live
+files in these directories. A plain workspace has no parent Git configuration
+or submodule pins.
 
 Child reads always use those commits, including when the parent uses
 `--worktree`. The selection is one level deep. Child paths are prefixed with

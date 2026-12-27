@@ -1054,15 +1054,21 @@ func TestCheckoutNamedWorkspace(t *testing.T) {
 			library := child("library", "lib.ts", "export function answer() { return 42 }\n")
 			write(t, root, "library/lib.ts", "export function dirtyLibrary() {}\n")
 			write(t, root, "parent.ts", "export function parentControl() {}\n")
-			if !strings.Contains(runGraph(t, root, "snapshot", "--worktree"), ":function:dirtyLibrary") {
+			header := func(data string) sem.SnapshotHeader {
+				t.Helper()
+				var h sem.SnapshotHeader
+				if err := json.NewDecoder(strings.NewReader(data)).Decode(&h); err != nil {
+					t.Fatal(err)
+				}
+				return h
+			}
+			ordinary := runGraph(t, root, "snapshot", "--worktree")
+			if !strings.Contains(ordinary, ":function:dirtyLibrary") || len(header(ordinary).Checkouts) != 0 {
 				t.Fatal("ordinary filesystem fallback changed")
 			}
 			flags := []string{"--nested-repo", "library", "--nested-repo", "consumer"}
 			data := runGraph(t, root, append([]string{"snapshot", "--worktree"}, flags...)...)
-			var h sem.SnapshotHeader
-			if err := json.NewDecoder(strings.NewReader(data)).Decode(&h); err != nil {
-				t.Fatal(err)
-			}
+			h := header(data)
 			want := []sem.Checkout{
 				{Path: "consumer", Kind: "nested_repository", Commit: consumer},
 				{Path: "library", Kind: "nested_repository", Commit: library},
@@ -1101,8 +1107,28 @@ func TestCheckoutNamedWorkspace(t *testing.T) {
 			}
 			refuseCheckout(t, root, "worktree view", "snapshot", "--nested-repo", "consumer")
 			one := runGraph(t, root, "snapshot", "--worktree", "--nested-repo", "consumer")
-			if strings.Contains(one, "library/lib.ts") || strings.Contains(one, "dirtyLibrary") {
-				t.Fatal("unselected child entered an explicit workspace view")
+			if strings.Contains(one, "library/lib.ts") || strings.Contains(one, "dirtyLibrary") || !strings.Contains(one, ":consumer/app.ts:function:caller") {
+				t.Fatal("consumer-only workspace has the wrong source files")
+			}
+			if got := header(one).Checkouts; !slices.Equal(got, []sem.Checkout{
+				want[0],
+				{Path: "library", Kind: "nested_repository", Skipped: "disabled"},
+			}) {
+				t.Errorf("consumer-only checkouts: %+v", got)
+			}
+			other := runGraph(t, root, "snapshot", "--worktree", "--nested-repo", "library")
+			if got := header(other).Checkouts; !slices.Equal(got, []sem.Checkout{
+				{Path: "consumer", Kind: "nested_repository", Skipped: "disabled"},
+				want[1],
+			}) || strings.Contains(other, "consumer/app.ts") || !strings.Contains(other, ":library/lib.ts:function:answer") {
+				t.Errorf("library-only checkout selection: %+v", got)
+			}
+			// The pointer sweep also visits ignored subtrees for metadata.
+			// That must not publish an ignored clone as a skipped checkout.
+			write(t, root, ".graphignore", "library/\n")
+			ignored := runGraph(t, root, "snapshot", "--worktree", "--nested-repo", "consumer")
+			if got := header(ignored).Checkouts; !slices.Equal(got, want[:1]) {
+				t.Errorf("ignored clone disclosed: %+v", got)
 			}
 			if _, err := os.Lstat(filepath.Join(root, ".git")); !os.IsNotExist(err) {
 				t.Fatal("workspace acquired parent metadata")

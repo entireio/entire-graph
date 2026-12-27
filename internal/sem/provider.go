@@ -2515,8 +2515,8 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		}
 	}
 	for _, skip := range opened.skipped {
-		if skip.Reason == SkipSubmodule && (view == nil || !view.selected(skip.Path)) {
-			opened.checkouts = append(opened.checkouts, Checkout{Path: skip.Path, Kind: SkipSubmodule, Skipped: "disabled"})
+		if (skip.Reason == SkipSubmodule || skip.Reason == SkipNestedRepository) && (view == nil || !view.selected(skip.Path)) {
+			opened.checkouts = append(opened.checkouts, Checkout{Path: skip.Path, Kind: skip.Reason, Skipped: "disabled"})
 		}
 	}
 	slices.SortFunc(opened.checkouts, compareCheckoutPaths)
@@ -14716,7 +14716,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 	if err != nil {
 		return openedSource{}, err
 	}
-	var skipped []SkippedPath
+	skipped := info.skipped
 	for _, link := range info.gitlinks {
 		if !ignores.Ignored(link, true) {
 			skipped = append(skipped, SkippedPath{Path: link, Reason: SkipSubmodule, Detail: "submodule contents are not part of the parent worktree"})
@@ -21029,7 +21029,7 @@ func walkWorktreeFilesAfterGitFailure(
 	empty map[string]bool,
 	cause error,
 ) ([]string, []ProviderWarning, []string, error) {
-	paths, warnings, mounts, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, hasGitIndex, empty)
+	paths, warnings, mounts, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, nestedRepoPruning{enabled: hasGitIndex}, empty)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -21130,6 +21130,7 @@ func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher
 type worktreeListingInfo struct {
 	empty    map[string]bool
 	gitlinks []string
+	skipped  []SkippedPath
 }
 
 // worktreeSourceListing is worktreeSourceFiles plus the mount points the listing
@@ -21175,7 +21176,15 @@ func worktreeSourceListingWithLister(
 				return nil, nil, nil, errors.New("repository changed during checkout discovery")
 			}
 			dirTracked := func(string) bool { return false }
-			return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, true, empty)
+			prune := nestedRepoPruning{enabled: true}
+			if info != nil {
+				prune.report = func(path string) {
+					if !view.selected(path) {
+						info.skipped = append(info.skipped, SkippedPath{Path: path, Reason: SkipNestedRepository, Detail: "nested repository not selected"})
+					}
+				}
+			}
+			return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, prune, empty)
 		}
 		overlap = view.overlappingName
 	}
@@ -21206,7 +21215,7 @@ func worktreeSourceListingWithLister(
 			return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, false, empty, trackedErr)
 		}
 		dirTracked := func(string) bool { return false }
-		return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false, empty)
+		return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, nestedRepoPruning{}, empty)
 	}
 	dirTracked := func(rel string) bool {
 		_, ok := trackedDirs[rel]
@@ -21233,7 +21242,7 @@ func worktreeSourceListingWithLister(
 		if repositoryHasGitMetadata(repo) {
 			return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, true, empty, err)
 		}
-		return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false, empty)
+		return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, nestedRepoPruning{}, empty)
 	}
 	// Git listed the tree, so it has already applied the checkout's own
 	// .git/info/exclude to the only content that list governs — untracked files.
@@ -21598,8 +21607,13 @@ func listingOrderKey(entry fs.DirEntry) string {
 // narrower test, and not every ignored path, is what this mode can disclose
 // honestly.
 func walkWorktreeFiles(ctx context.Context, repo string, ignores ignoreMatcher, dirTracked func(string) bool, ledger *repoIgnoreLedger) ([]string, []ProviderWarning, error) {
-	paths, warnings, _, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false, nil)
+	paths, warnings, _, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, nestedRepoPruning{}, nil)
 	return paths, warnings, err
+}
+
+type nestedRepoPruning struct {
+	enabled bool
+	report  func(string)
 }
 
 // Prune nested repositories when the parent index establishes ownership
@@ -21608,7 +21622,7 @@ func walkWorktreeFiles(ctx context.Context, repo string, ignores ignoreMatcher, 
 //
 // It also returns the mount points the walk pruned, for the source reader that
 // must refuse them too.
-func walkWorktreeFilesWithGitScope(ctx context.Context, repo string, ignores ignoreMatcher, dirTracked func(string) bool, ledger *repoIgnoreLedger, pruneNested bool, empty map[string]bool) ([]string, []ProviderWarning, []string, error) {
+func walkWorktreeFilesWithGitScope(ctx context.Context, repo string, ignores ignoreMatcher, dirTracked func(string) bool, ledger *repoIgnoreLedger, prune nestedRepoPruning, empty map[string]bool) ([]string, []ProviderWarning, []string, error) {
 	// Every filesystem fallback enters through here, including paths selected
 	// before Git's index listing succeeds. Require the same complete held-root
 	// safety proof so an earlier Git failure cannot bypass mount detection.
@@ -21619,7 +21633,7 @@ func walkWorktreeFilesWithGitScope(ctx context.Context, repo string, ignores ign
 		return nil, nil, nil, err
 	}
 	var paths []string
-	warnings, err := visitWalkWorktreeFiles(ctx, repo, ignores, dirTracked, ledger, pruneNested, mounts, func(rel string) bool {
+	warnings, err := visitWalkWorktreeFiles(ctx, repo, ignores, dirTracked, ledger, prune, mounts, func(rel string) bool {
 		paths = append(paths, rel)
 		return true
 	})
@@ -21636,11 +21650,11 @@ func visitWalkWorktreeFiles(
 	ignores ignoreMatcher,
 	dirTracked func(string) bool,
 	ledger *repoIgnoreLedger,
-	pruneNested bool,
+	prune nestedRepoPruning,
 	mounts []string,
 	visit func(string) bool,
 ) ([]ProviderWarning, error) {
-	return visitWalkWorktreeFilesWithRawLimit(ctx, repo, ignores, dirTracked, ledger, pruneNested, mounts, 0, visit)
+	return visitWalkWorktreeFilesWithRawLimit(ctx, repo, ignores, dirTracked, ledger, prune, mounts, 0, visit)
 }
 
 var errWorktreeRawPathLimit = errors.New("filesystem worktree raw path limit exceeded")
@@ -21710,7 +21724,7 @@ func visitWalkWorktreeFilesWithRawLimit(
 	ignores ignoreMatcher,
 	dirTracked func(string) bool,
 	ledger *repoIgnoreLedger,
-	pruneNested bool,
+	prune nestedRepoPruning,
 	mounts []string,
 	rawPathLimit int,
 	visit func(string) bool,
@@ -21729,7 +21743,7 @@ func visitWalkWorktreeFilesWithRawLimit(
 	}
 	skippedMounts := gitDirs.skippedMounts
 	stack.skippedMounts = skippedMounts
-	var paths []string
+	var paths, pruned []string
 	frames := []worktreeWalkFrame{{rel: ""}}
 	var walkErr error
 	for len(frames) > 0 {
@@ -21837,7 +21851,10 @@ func visitWalkWorktreeFilesWithRawLimit(
 					continue
 				}
 			}
-			if pruneNested && rel != "" && dirTracked != nil && !dirTracked(rel) && gitDirs.nestedWorkingTree(rel) {
+			if prune.enabled && rel != "" && dirTracked != nil && !dirTracked(rel) && gitDirs.nestedWorkingTree(rel) {
+				if prune.report != nil {
+					pruned = append(pruned, rel)
+				}
 				// Preserve outer tracked paths. Even when a nested checkout
 				// is excluded, its pointers can name metadata elsewhere.
 				gitDirs.observePrunedSubtree(rel)
@@ -21973,6 +21990,13 @@ func visitWalkWorktreeFilesWithRawLimit(
 	// once more against every pointer the whole walk found — and against the
 	// candidates promoted for the pointers it could NOT read.
 	gitDirs.promoteUnverifiedGitDirs()
+	// A later gitfile can also identify a pruned directory as metadata.
+	// Report only checkout roots visible after the complete pointer sweep.
+	for _, rel := range pruned {
+		if !gitDirs.excluded(rel) {
+			prune.report(rel)
+		}
+	}
 	kept := paths[:0]
 	for _, rel := range paths {
 		if gitDirs.excluded(rel) {

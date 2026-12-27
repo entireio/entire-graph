@@ -176,7 +176,7 @@ authoritative summary whether or not the header says so. The profile
 metadata is **header-only**: it is known up front and is therefore not
 repeated in the summary.
 
-**`checkouts` describes additional input trees and skipped gitlinks.** When
+**`checkouts` describes included and skipped checkouts.** When
 present, this header-only array is sorted by parent-relative `path` and
 advertised in `schema_features`. Each entry has a `kind` of `submodule` or
 `nested_repository`. Included entries carry the exact `commit` read.
@@ -184,6 +184,9 @@ A `skipped` string explains an omission, such as `disabled`. A requested
 submodule whose pin is unavailable still names that pin. A worktree
 snapshot reports disabled gitlinks from stage zero of the Git index.
 Selected submodules always use the pins in the parent's committed tree.
+When you name clones in a plain workspace, the walk reports each unselected
+clone it skips as a `nested_repository` with `"skipped": "disabled"` and
+no `commit`.
 
 The top-level `commit` and `tree` identify the parent. Include `checkouts`
 when comparing inputs. Child paths and IDs use the parent root and namespace.
