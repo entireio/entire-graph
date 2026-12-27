@@ -247,6 +247,8 @@ fn operand_name<'s>(expr: Node, src: &'s [u8]) -> Option<&'s str> {
         _ => return None,
     };
     // An escape or a doubled quote spells a name other than its text.
+    // Defensive only: no function name can hold these characters, so the
+    // raw text would bind nothing either.
     if name.contains(['`', '\'', '"']) {
         return None;
     }

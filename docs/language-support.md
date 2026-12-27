@@ -985,8 +985,8 @@ path: `.` sources the file and `&` gives no edge. Graph skips other
 dynamic invocations (`& $cmd`, `& (Get-Command x)`, `& "$dir\tool.ps1"`),
 module-qualified names behind `&`, external cmdlets and ambiguous call
 targets. Two declarations of one name in one scope are ambiguous, except a
-`global:` declaration beside one other: a `global:` call reaches the first
-and any other call the second, unless an import or a dot-sourced script
+`global:` declaration beside one plain declaration: a `global:` call
+reaches the first and any other call the second, unless an import or a dot-sourced script
 declares the name too. It never runs PowerShell or loads installed
 modules.
 

@@ -337,20 +337,17 @@ impl<'a> Index<'a> {
     }
 
     // Two declarations of one name in one scope replace each other, except
-    // a `global:` one beside one other: a `global:` call reaches the first
-    // and any other lookup finds the second. Returns the binding of the
-    // name and that `global:` twin.
+    // a `global:` one beside one plain one: a `global:` call reaches the
+    // first and any other lookup finds the second. Returns the binding of
+    // the name and that `global:` twin.
     fn declared<'s>(&self, symbols: &[&'s Symbol]) -> (Option<&'s Symbol>, Option<&'s Symbol>) {
-        let global = |s: &Symbol| self.visibility(s) == Visibility::Global;
         match *symbols {
             [only] => (Some(only), None),
-            [a, b] if global(a) != global(b) => {
-                if global(a) {
-                    (Some(b), Some(a))
-                } else {
-                    (Some(a), Some(b))
-                }
-            }
+            [a, b] => match (self.visibility(a), self.visibility(b)) {
+                (Visibility::Global, Visibility::Local) => (Some(b), Some(a)),
+                (Visibility::Local, Visibility::Global) => (Some(a), Some(b)),
+                _ => (None, None),
+            },
             _ => (None, None),
         }
     }
@@ -638,8 +635,9 @@ impl<'a> Index<'a> {
         let mut imported = HashSet::new();
         let mut unbound = HashSet::new();
         let mut bindings = HashMap::<(Option<usize>, String), Option<&Symbol>>::new();
-        // A `global:` declaration and the other declaration of its name.
-        let mut global_twins = HashMap::<(Option<usize>, String), (&Symbol, &Symbol)>::new();
+        // A file-scope `global:` declaration and the plain declaration of
+        // its name, by name. A `global:` call looks only at file scope.
+        let mut global_twins = HashMap::<String, (&Symbol, &Symbol)>::new();
         let mut declared = HashMap::<(Option<usize>, String), Vec<&Symbol>>::new();
         let ids: HashMap<_, _> = file
             .symbols
@@ -668,8 +666,8 @@ impl<'a> Index<'a> {
         }
         for (key, symbols) in declared {
             let (binding, twin) = self.declared(&symbols);
-            if let (Some(other), Some(twin)) = (binding, twin) {
-                global_twins.insert(key.clone(), (twin, other));
+            if let (None, Some(other), Some(twin)) = (key.0, binding, twin) {
+                global_twins.insert(key.1.clone(), (twin, other));
             }
             bindings.insert(key, binding);
         }
@@ -792,7 +790,7 @@ impl<'a> Index<'a> {
             // import or sibling script has rebound the name, `global:`
             // reaches the twin.
             if cmd.selector == Some(Visibility::Global) {
-                if let Some(&(twin, other)) = global_twins.get(&(None, name.clone())) {
+                if let Some(&(twin, other)) = global_twins.get(name) {
                     if other.id == target.id {
                         target = twin;
                     }
@@ -1995,8 +1993,6 @@ function Run {
     & ./lib.ps1
     & 'lib.ps1'
     & { Write-Log }
-    & "Write`-Log"
-    & 'Write''Log'
 }
 "#,
             ),
@@ -2073,8 +2069,11 @@ function Run {
                 (7, "function Helper"),
             ]
         );
-        // Two `global:` declarations, or a third one, stay ambiguous.
+        // Two `global:` declarations, a third one, or a `global:` one beside
+        // a `script:` or `private:` one stay ambiguous.
         for source in [
+            "function global:Helper {}\nfunction script:Helper {}\nglobal:Helper\nHelper\nscript:Helper\n",
+            "function private:Helper {}\nfunction global:Helper {}\nglobal:Helper\nHelper\n",
             "function global:Helper {}\nfunction global:Helper {}\nglobal:Helper\nHelper\n",
             "function global:Helper {}\nfunction Helper {}\nfunction Helper {}\nglobal:Helper\nHelper\n",
             "function global:Helper {}\nfunction Helper {}\nfunction global:Helper {}\nglobal:Helper\nHelper\n",
