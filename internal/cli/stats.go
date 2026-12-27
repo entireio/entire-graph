@@ -1265,19 +1265,27 @@ func (c *statsCollector) run(ctx context.Context, files []transcriptFile, cutoff
 		bySession[file.session] = append(bySession[file.session], file)
 	}
 	for key, group := range bySession {
-		if ctx.Err() != nil {
-			return
-		}
-		for _, file := range group {
+		// A path-based directory group can still contain standalone Cursor
+		// files whose host record was beyond the prefix probe. Only a member
+		// of the shared session can extend its window.
+		checkOwner := c.singleTranscript == "" && !cutoff.IsZero() && len(group) > 1 && !group[0].codex
+		for i, file := range group {
+			if ctx.Err() != nil {
+				return
+			}
 			if !cutoff.IsZero() && file.modTime.Before(cutoff) {
 				continue
 			}
-			// A fresh sibling can keep its expired parent in the window only
-			// if it belongs to that session. Reuse the probe during the merge.
 			var active *windowedTranscript
-			if c.tentativeSibling(file) {
+			if checkOwner || c.tentativeSibling(file) {
 				item, ok := c.loadTranscript(ctx, file)
 				if !ok {
+					continue
+				}
+				if item.summary.Cursor {
+					// Count this independent session once, then keep looking
+					// for a recent member of the shared session.
+					c.mergeTranscripts(ctx, key, group[i:i+1], cutoff, &item)
 					continue
 				}
 				active = &item
@@ -1376,7 +1384,7 @@ func (c *statsCollector) mergeTranscripts(ctx context.Context, key string, files
 		}
 		var item windowedTranscript
 		if active != nil && !file.modTime.Before(cutoff) {
-			// Earlier fresh siblings already failed the ownership check.
+			// Earlier fresh siblings were counted separately or excluded.
 			// Older files still supply replay history in the original order.
 			if file.path != active.file.path {
 				continue
@@ -1391,12 +1399,14 @@ func (c *statsCollector) mergeTranscripts(ctx context.Context, key string, files
 			}
 		}
 		summary := item.summary
-		if c.singleTranscript != "" && summary.Cursor {
-			if active != nil {
-				// A late Cursor parent owns no subagents to extend its window.
-				return
+		if summary.Cursor {
+			if c.singleTranscript != "" {
+				files = nil // The selected file is first and owns no subagents.
 			}
-			files = nil // The selected file is first and owns no subagents.
+			// A recent Claude file cannot revive an expired Cursor session.
+			if !cutoff.IsZero() && file.modTime.Before(cutoff) {
+				continue
+			}
 		}
 		c.countTranscript(item)
 		c.transcripts++

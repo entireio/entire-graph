@@ -502,6 +502,75 @@ func TestStatsTranscriptSiblingWindow(t *testing.T) {
 	}
 }
 
+func TestStatsDirectorySiblingWindow(t *testing.T) {
+	t.Parallel()
+	// Moving the host record past the prefix must not change which session
+	// owns a file's mtime. Keep both layouts large enough to enable caching.
+	const cursor = `{"role":"assistant","message":{"usage":{"input_tokens":19}}}`
+	preamble := cursorLatePreamble()
+	claude := toolUseLine(t, "", "Bash", "q", map[string]any{"command": "entire graph query"}) + "\n" +
+		usageLine(t, "", 73, 0, 0, 0)
+	read := toolUseLine(t, statsTime(0), "Read", "r", map[string]any{"file_path": "demo.go"})
+	late := preamble + cursor
+	cursorOnly := map[string]*statsHostCounts{
+		"cursor": {Sessions: 1, SessionTokens: statsTokens{Input: 19, Total: 19}},
+	}
+	claudeOnly := map[string]*statsHostCounts{
+		"claude": {Sessions: 1, GraphCalls: 1, SessionTokens: statsTokens{Input: 73, Total: 73}},
+	}
+	mixed := map[string]*statsHostCounts{
+		"cursor": cursorOnly["cursor"],
+		"claude": {Sessions: 1, GraphCalls: 1, ExplorationCalls: 1, SessionTokens: statsTokens{Input: 73, Total: 73}},
+	}
+	for _, tc := range []struct {
+		name, parent string
+		siblings     []string
+		wantFiles    int
+		want         map[string]*statsHostCounts
+	}{
+		{"early Cursor sibling", claude, []string{cursor + "\n" + preamble}, 1, cursorOnly},
+		{"late Cursor sibling", claude, []string{late}, 1, cursorOnly},
+		{"expired late Cursor parent", late, []string{claude}, 1, claudeOnly},
+		{"genuine subagent last", claude, []string{late, read}, 3, mixed},
+		{"genuine subagent first", claude, []string{read, late}, 3, mixed},
+		{"two independent siblings", claude, []string{late, late}, 2, map[string]*statsHostCounts{
+			"cursor": {Sessions: 2, SessionTokens: statsTokens{Input: 38, Total: 38}},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, cache := t.TempDir(), t.TempDir()
+			writeTranscript(t, dir, "parent.jsonl", tc.parent)
+			old := time.Now().Add(-60 * 24 * time.Hour)
+			if err := os.Chtimes(filepath.Join(dir, "parent.jsonl"), old, old); err != nil {
+				t.Fatal(err)
+			}
+			for i, sibling := range tc.siblings {
+				writeTranscript(t, dir, fmt.Sprintf("parent/subagents/%d.jsonl", i), sibling)
+			}
+			var sessions, calls int
+			var tokens int64
+			for _, host := range tc.want {
+				sessions += host.Sessions
+				calls += host.GraphCalls
+				tokens += host.SessionTokens.Total
+			}
+			args := []string{"--repo", t.TempDir(), "--sessions-dir", dir, "--format", "json", "--since", "7d"}
+			check := func(mode string, hits int, options ...string) {
+				t.Helper()
+				r := runStatsJSON(t, append(args, options...)...)
+				if r.TranscriptsConsidered != 1+len(tc.siblings) || r.Transcripts != tc.wantFiles || r.TranscriptsFromCache != hits ||
+					r.Sessions != sessions || r.GraphCalls != calls || r.SessionTokens.Total != tokens || !reflect.DeepEqual(r.ByHost, tc.want) {
+					t.Errorf("%s: considered=%d files=%d hits=%d sessions=%d calls=%d tokens=%d Claude=%+v Cursor=%+v",
+						mode, r.TranscriptsConsidered, r.Transcripts, r.TranscriptsFromCache, r.Sessions, r.GraphCalls, r.SessionTokens.Total, r.ByHost["claude"], r.ByHost["cursor"])
+				}
+			}
+			check("uncached", 0, "--no-cache")
+			check("cold", 0, "--cache-dir", cache)
+			check("warm", tc.wantFiles, "--cache-dir", cache)
+		})
+	}
+}
+
 func TestStatuslineTranscriptSiblingScope(t *testing.T) {
 	t.Parallel()
 	dir, cache := t.TempDir(), t.TempDir()
