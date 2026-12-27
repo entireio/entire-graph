@@ -131,14 +131,23 @@ enum BindingKind {
     Unknown,
 }
 
-/// Capture the target at the registration site, while lexical bindings
-/// are in scope. An unknown parameter is not an inline handler.
+/// A registration can have a known path without a known handler symbol.
 #[derive(Clone, Copy, Default)]
 enum Handler<'a> {
     #[default]
     Unknown,
+    Invalid,
     Inline,
     Named(&'a str, FnKey<'a>),
+    Captured(usize),
+}
+
+/// A closure reads a variable at invocation. A later write to that binding
+/// invalidates the target, but leaves the registration itself intact.
+struct HandlerCapture<'a> {
+    binding: BindingId,
+    state: Option<usize>,
+    target: Handler<'a>,
 }
 
 #[derive(Clone, Default)]
@@ -1809,6 +1818,7 @@ fn returns_stripping_closure<'a>(
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
     helpers: &StripHelpers<'a>,
+    captured: CapturedLookup<'a, '_>,
     budget: &mut usize,
 ) -> Option<bool> {
     let mut stack = vec![body];
@@ -1824,7 +1834,7 @@ fn returns_stripping_closure<'a>(
                 for item in list_items(child) {
                     let item = unparen(item);
                     if item.ty() == b"func_literal"
-                        && func_lit_strips(item, src, imports, helpers, &|_| None, budget)?
+                        && func_lit_strips(item, src, imports, helpers, captured, budget)?
                     {
                         return Some(true);
                     }
@@ -1842,6 +1852,7 @@ fn compute_strip_helpers<'a>(
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
     mut helpers: StripHelpers<'a>,
+    package: CapturedLookup<'a, '_>,
     budget: &mut usize,
 ) -> Option<StripHelpers<'a>> {
     if !src.contains("StripPrefix") {
@@ -1910,7 +1921,11 @@ fn compute_strip_helpers<'a>(
     while let Some(i) = work.pop() {
         queued[i] = false;
         let (is_method, recv_ty, name, ref slots, body, receiver) = funcs[i];
-        let captured = |n: &str| (receiver == Some(n)).then_some((recv_ty, false));
+        let captured = |n: &str| {
+            (receiver == Some(n))
+                .then_some((recv_ty, false))
+                .or_else(|| package(n))
+        };
         let next = stripped_params(slots, body, src, imports, &helpers, &captured, budget)?;
         let mut changed = false;
         if next.iter().any(|&b| b) {
@@ -1939,8 +1954,13 @@ fn compute_strip_helpers<'a>(
             }
         }
     }
-    for &(is_method, recv_ty, name, _, body, _) in &funcs {
-        if returns_stripping_closure(body, src, imports, &helpers, budget)? {
+    for &(is_method, recv_ty, name, _, body, receiver) in &funcs {
+        let captured = |n: &str| {
+            (receiver == Some(n))
+                .then_some((recv_ty, false))
+                .or_else(|| package(n))
+        };
+        if returns_stripping_closure(body, src, imports, &helpers, &captured, budget)? {
             if is_method {
                 helpers.method_factories.insert((recv_ty, name));
             } else {
@@ -2028,6 +2048,8 @@ struct Resolver<'a> {
     write_log: Vec<(BindingId, Binding<'a>)>,
     /// Provenance nodes of every binding state, oldest first.
     chain_nodes: Vec<ChainNode>,
+    /// Captured handler reads, each referring only to earlier reads.
+    handler_captures: Vec<HandlerCapture<'a>>,
     /// Seeds of `Route`/`Group` callbacks waiting for `EnterCallback`.
     pending_callbacks: Vec<Option<(Binding<'a>, Option<BindingId>)>>,
     candidates: Vec<Candidate<'a>>,
@@ -2378,14 +2400,33 @@ impl<'a> Resolver<'a> {
         })
     }
 
-    fn handler_value(&self, expr: Node) -> Handler<'a> {
+    fn read_handler(&mut self, id: BindingId) -> Handler<'a> {
+        let b = &self.bindings[id];
+        if b.fn_depth >= self.fn_depth
+            || !matches!(b.handler, Handler::Named(..) | Handler::Captured(_))
+        {
+            return b.handler;
+        }
+        let index = self.handler_captures.len();
+        self.handler_captures.push(HandlerCapture {
+            binding: id,
+            state: b.chain,
+            target: b.handler,
+        });
+        Handler::Captured(index)
+    }
+
+    fn handler_value(&mut self, expr: Node) -> Handler<'a> {
         let expr = unparen(expr);
         match expr.ty() {
             b"identifier" => {
                 let name = self.text(expr);
+                if matches!(name, "_" | "nil") {
+                    return Handler::Invalid;
+                }
                 if let Some(id) = self.lookup_id(name) {
                     if self.bindings[id].local {
-                        return self.bindings[id].handler;
+                        return self.read_handler(id);
                     }
                 }
                 Handler::Named(name, ("", name))
@@ -2393,7 +2434,7 @@ impl<'a> Resolver<'a> {
             b"selector_expression" => {
                 let (Some(recv), Some(field)) = (expr.field(b"operand"), expr.field(b"field"))
                 else {
-                    return Handler::Unknown;
+                    return Handler::Invalid;
                 };
                 let ty = self.recv_type_of(unparen(recv));
                 let key = (ty, self.text(field));
@@ -2404,11 +2445,12 @@ impl<'a> Resolver<'a> {
                 }
             }
             b"func_literal" | b"call_expression" => Handler::Inline,
-            _ => Handler::Unknown,
+            b"index_expression" | b"type_assertion_expression" => Handler::Unknown,
+            _ => Handler::Invalid,
         }
     }
 
-    fn registration_handler(&self, arg: Node, handle: bool) -> Handler<'a> {
+    fn registration_handler(&mut self, arg: Node, handle: bool) -> Handler<'a> {
         if !handle {
             return self.handler_value(arg);
         }
@@ -2498,6 +2540,7 @@ impl<'a> Resolver<'a> {
             let name = self.text(expr);
             if let Some(src_id) = self.lookup_id(name) {
                 let mut b = self.bindings[src_id].clone();
+                b.handler = self.read_handler(src_id);
                 // As in the Go implementation, a variable copied from a
                 // constant is not a constant: its path is not followed.
                 b.const_val = None;
@@ -2785,7 +2828,8 @@ impl<'a> Resolver<'a> {
     /// an imported factory is safe only if its arguments cannot pass on a
     /// stripping middleware. Unknown writes remain conservative in a file
     /// with stripping code, regardless of declaration or execution order.
-    fn collect_strip_fields(&mut self, root: Node) -> bool {
+    /// Returns whether another helper pass can learn from a new write.
+    fn collect_strip_fields(&mut self, root: Node) -> Option<bool> {
         enum Step<'a> {
             Node(Node, &'a str),
             /// Leaving a scope; `true` for a function or literal.
@@ -2843,12 +2887,12 @@ impl<'a> Resolver<'a> {
                 Step::Node(n, owner) => (n, owner),
             };
             if !charge(&mut self.budget, 1) {
-                return false;
+                return None;
             }
             match n.ty() {
                 b"function_declaration" | b"method_declaration" | b"func_literal" => {
                     if fn_depth >= MAX_FN_NESTING {
-                        return false;
+                        return None;
                     }
                     facts.locals.push();
                     fn_depth += 1;
@@ -2980,9 +3024,7 @@ impl<'a> Resolver<'a> {
             }
             for (receiver, field, val) in field_writes {
                 let v = unparen(val);
-                let Some(direct) = self.classify_write(v, &funcs, &facts, 0) else {
-                    return false;
-                };
+                let direct = self.classify_write(v, &funcs, &facts, 0)?;
                 if let Some(ty) = receiver {
                     writes.push((ty, field, direct));
                 } else {
@@ -3002,9 +3044,11 @@ impl<'a> Resolver<'a> {
                     .map(|c| Step::Node(c, literal_owner)),
             );
         }
+        let mut changed = false;
         for (ty, field, direct) in writes {
             if direct == Some(true) || (direct.is_none() && file_strips) {
-                self.helpers
+                changed |= self
+                    .helpers
                     .strip_fields
                     .entry(field)
                     .or_default()
@@ -3013,10 +3057,10 @@ impl<'a> Resolver<'a> {
         }
         for (var, direct) in var_writes {
             if direct == Some(true) || (direct.is_none() && file_strips) {
-                self.strip_pkg_vars.insert(var);
+                changed |= self.strip_pkg_vars.insert(var);
             }
         }
-        true
+        Some(changed)
     }
 
     /// The direct classification of an expression written to a field or a
@@ -5084,6 +5128,19 @@ impl<'a> Resolver<'a> {
                     .or_insert(Some(symbol));
             }
         }
+        // Resolve nested captures once, in dependency order. A copy made
+        // outside a closure keeps its value across writes to the original.
+        let mut captures = Vec::with_capacity(self.handler_captures.len());
+        for read in &self.handler_captures {
+            let target = if self.bindings[read.binding].chain != read.state {
+                Handler::Unknown
+            } else if let Handler::Captured(parent) = read.target {
+                captures[parent]
+            } else {
+                read.target
+            };
+            captures.push(target);
+        }
         let mut inline_candidates = Vec::new();
         for c in std::mem::take(&mut self.candidates) {
             if c.chain
@@ -5141,7 +5198,11 @@ impl<'a> Resolver<'a> {
                 .verb
                 .as_deref()
                 .map_or_else(|| path.clone(), |v| format!("{v} {path}"));
-            if let Handler::Named(h, key) = c.handler {
+            let handler = match c.handler {
+                Handler::Captured(index) => captures[index],
+                h => h,
+            };
+            if let Handler::Named(h, key) = handler {
                 // A receiver inferred solely from a route-shaped call
                 // still requires a unique method name. A known router
                 // can use the handler's declared receiver to disambiguate.
@@ -5151,21 +5212,27 @@ impl<'a> Resolver<'a> {
                 {
                     continue;
                 }
-                let Some(Some(s)) = targets.get(&key) else {
+                if let Some(target) = targets.get(&key) {
+                    let Some(s) = target else { continue };
+                    let kind = match c.order {
+                        0 => "go_http_handle_func",
+                        1 => "go_http_handler_func",
+                        _ if c.is_chained => "go_router_group_method",
+                        _ => "go_router_method",
+                    };
+                    let mut r = edge(s, &path, NAMED, unplaced);
+                    r.evidence[0] = Evidence::symbol(kind, s, &format!("{detail} -> {h}"));
+                    named.push(r);
                     continue;
-                };
-                let kind = match c.order {
-                    0 => "go_http_handle_func",
-                    1 => "go_http_handler_func",
-                    _ if c.is_chained => "go_router_group_method",
-                    _ => "go_router_method",
-                };
-                let mut r = edge(s, &path, NAMED, unplaced);
-                r.evidence[0] = Evidence::symbol(kind, s, &format!("{detail} -> {h}"));
-                named.push(r);
-                continue;
+                }
             }
-            if malformed || matches!(c.handler, Handler::Unknown) {
+            // A function from another file, an imported selector or an
+            // unstable alias still registers this path. Attribute the
+            // registration to its enclosing symbol, never a guessed target.
+            if malformed
+                || matches!(handler, Handler::Invalid)
+                || (c.binding.kind == BindingKind::Untracked && !matches!(handler, Handler::Inline))
+            {
                 continue;
             }
             if let Some(s) = f
@@ -5236,20 +5303,13 @@ pub(super) fn go(
         emit_budget(reg, named);
         return;
     };
-    let Some(helpers) =
-        compute_strip_helpers(root, src, &imports, StripHelpers::default(), &mut budget)
-    else {
-        emit_budget(reg, named);
-        return;
-    };
-
     let mut r = Resolver {
         src,
         imports,
         router_fields: HashMap::new(),
         embedded_routers,
         pkg_vars: HashSet::new(),
-        helpers,
+        helpers: StripHelpers::default(),
         origins: Vec::new(),
         bindings: Vec::new(),
         scopes: vec![Scope {
@@ -5260,6 +5320,7 @@ pub(super) fn go(
         next_region: 0,
         write_log: Vec::new(),
         chain_nodes: Vec::new(),
+        handler_captures: Vec::new(),
         pending_callbacks: Vec::new(),
         param_origins: HashMap::new(),
         param_value_use: HashSet::new(),
@@ -5335,19 +5396,31 @@ pub(super) fn go(
         }
     }
 
-    if !r.collect_strip_fields(root) {
-        emit_budget(reg, named);
-        return;
-    }
-    // Field writes can name helpers, and a helper can in turn call a
-    // stripping field. Propagate those calls through the same worklist.
-    if !r.helpers.strip_fields.is_empty() {
-        let Some(helpers) = compute_strip_helpers(root, src, &r.imports, r.helpers, &mut r.budget)
+    // A helper may wrap a field and itself be stored in another field or
+    // package variable. Each helper pass closes over calls. Only a new
+    // stripping write can then change the result. Both walks spend the
+    // same file budget, including on cycles.
+    loop {
+        let package = |name: &str| {
+            let strips = r.strip_pkg_vars.contains(name);
+            let ty = r.pkg_var_types.get(name).copied();
+            (strips || ty.is_some()).then_some((ty.unwrap_or(""), strips))
+        };
+        let Some(helpers) =
+            compute_strip_helpers(root, src, &r.imports, r.helpers, &package, &mut r.budget)
         else {
             emit_budget(reg, named);
             return;
         };
         r.helpers = helpers;
+        match r.collect_strip_fields(root) {
+            Some(true) => continue,
+            Some(false) => break,
+            None => {
+                emit_budget(reg, named);
+                return;
+            }
+        }
     }
     if !r.collect_param_value_use(root) {
         emit_budget(reg, named);
@@ -5450,6 +5523,102 @@ mod tests {
     fn route_ids(src: &str) -> Vec<String> {
         let (_, rows) = resolve_source(src.to_owned());
         rows.into_iter().map(|r| r.to_id).collect()
+    }
+
+    #[test]
+    fn stored_helpers_reach_fields_and_package_variables_to_a_fixed_point() {
+        let src = r#"package site
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+type Stage struct { apply func(http.Handler) http.Handler }
+type Other struct { apply func(http.Handler) http.Handler }
+type Stack struct { outer func(http.Handler) http.Handler }
+var stage Stage
+var other Other
+var stack Stack
+var global = relay
+func trim(h http.Handler) http.Handler { return http.StripPrefix("/assets", h) }
+func pass(h http.Handler) http.Handler { return h }
+func relay(h http.Handler) http.Handler { f := stage.apply; return f(h) }
+func stored(h http.Handler) http.Handler { return global(h) }
+func open(h http.Handler) http.Handler { return other.apply(h) }
+func shadow(h http.Handler) http.Handler { global := pass; return global(h) }
+func serve(http.ResponseWriter, *http.Request) {}
+func register(a,b,c,d,e,f *chi.Mux) {
+    a.Use(stack.outer)
+    a.Get("/field", serve)
+    b.Use(global)
+    b.Get("/global", serve)
+    c.Use(relay)
+    c.Get("/direct", serve)
+    d.Use(open)
+    d.Get("/other", serve)
+    e.Use(shadow)
+    e.Get("/shadow", serve)
+    f.Get("/health", serve)
+}
+func init() { stack.outer = stored; other.apply = pass; stage.apply = trim }
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            [
+                "external:route:/health",
+                "external:route:/other",
+                "external:route:/shadow"
+            ]
+        );
+    }
+
+    #[test]
+    fn captured_handler_reads_keep_only_stable_targets() {
+        let src = r#"package site
+import "github.com/gin-gonic/gin"
+func initial(*gin.Context) {}
+func next(*gin.Context) {}
+
+func install() {
+    r := gin.New()
+    current := initial
+    copyNow := current
+    r.GET("/early", current)
+    register := func() {
+        saved := current
+        r.GET("/moved", current)
+        r.GET("/copy", saved)
+        r.GET("/stable", copyNow)
+        func() { r.GET("/nested", saved) }()
+        { current := next; r.GET("/shadow", current) }
+    }
+    current = next
+    register()
+    r.GET("/late", current)
+}
+"#;
+        let (reg, rows) = resolve_source(src.into());
+        assert!(reg.failures.is_empty());
+        let mut owners: Vec<_> = rows
+            .iter()
+            .map(|r| (r.to_id.as_str(), r.from_id.as_str()))
+            .collect();
+        owners.sort_unstable();
+        assert_eq!(
+            owners,
+            [
+                ("external:route:/copy", "sym:install"),
+                ("external:route:/early", "sym:initial"),
+                ("external:route:/late", "sym:next"),
+                ("external:route:/moved", "sym:install"),
+                ("external:route:/nested", "sym:install"),
+                ("external:route:/shadow", "sym:next"),
+                ("external:route:/stable", "sym:initial"),
+            ]
+        );
     }
 
     #[test]

@@ -60,6 +60,13 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 		src += "\n" + stubs
 	}
 	writeFile(t, repo, "routes.go", src)
+	return goRouteSnapshotSet(t, repo, false)
+}
+
+// Owner checks use the actual symbol ID even if the printed selector
+// points to a different declaration. Both views check placement metadata.
+func goRouteSnapshotSet(t *testing.T, repo string, byOwner bool) []string {
+	t.Helper()
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
 		t.Fatal(err)
@@ -104,6 +111,9 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 				t.Fatalf("inline route %s metadata: got (%.2f, %q), want (%.2f, %q): %#v",
 					route, relation.Confidence, relation.Resolution, wantConf, wantRes, relation)
 			}
+			if byOwner {
+				mark = " " + lastSegment(relation.FromID) + mark
+			}
 			out = append(out, route+" (inline)"+mark)
 		case "go_http_handle_func", "go_http_handler_func", "go_router_method", "go_router_group_method":
 			wantConf, wantRes := 0.86, "exact"
@@ -119,6 +129,10 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 				t.Fatalf("named route %s missing handler in evidence detail %q: %#v", route, ev.Detail, relation)
 			}
 			from := lastSegment(relation.FromID)
+			if byOwner {
+				out = append(out, route+" "+from+mark)
+				continue
+			}
 			if _, method, hasDot := strings.Cut(handler, "."); hasDot {
 				if !strings.HasSuffix(from, "."+method) {
 					t.Fatalf("named route %s handler symbol %q does not match %q: %#v", route, from, handler, relation)
@@ -135,10 +149,13 @@ func goRouteSnapshotDetailSet(t *testing.T, content, stubs string) []string {
 	return out
 }
 
-// goRouteEngineDifferences names the cases where the Rust engine is meant to
-// give other routes than the Go engine; each value is the sentence of the
-// trail's intent that requires the difference.
+// goRouteEngineDifferences explains each deliberate difference in route
+// recovery or handler attribution between the two engines.
 var goRouteEngineDifferences = map[string]string{
+	"calls through middleware fields":                                                       "A stripping field must suppress a bare route through a closure or local alias.",
+	"handler aliases and method receivers":                                                  "Resolve actual handler bindings, with no exact handler edge for a shadowed parameter or imported selector.",
+	"stored stripping helpers":                                                              "A helper stored in another field or package variable must still suppress unstripped paths.",
+	"captured handler reassignment":                                                         "Only stable handler values have an exact target. The captured variable may have changed before the closure ran.",
 	"package variable from an imported chain of a stripping helper":                         "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"package variable from an imported call taking a stripping helper":                      "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 	"field from an imported call taking a stripping helper":                                 "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
@@ -203,9 +220,16 @@ var goRouteEngineDifferences = map[string]string{
 	"middleware argument: With of a named stripping function":            "(b) A router that sits behind http.StripPrefix, whether inside a Use closure or in a helper in the same file, gets no route with the unstripped path.",
 }
 
-// goRouteGoEngineWant holds the Go engine's own routes for listed cases that
-// the Go-only detail runner also checks.
+// goRouteGoEngineWant pins the Go engine's expected routes for the detail
+// runner and for snapshot cases with explicit per-engine controls.
 var goRouteGoEngineWant = map[string][]string{
+	"calls through middleware fields": {"/download -> render", "/file -> render [unplaced]", "/index -> render"},
+	"handler aliases and method receivers": {
+		"/alias Detail [unplaced]", "/deferred load [unplaced]", "/detail Detail [unplaced]",
+		"/external Detail [unplaced]", "/lookup Detail", "/private (inline) bind [unplaced]", "/unknown Detail [unplaced]",
+	},
+	"stored stripping helpers":      {"/direct -> ready [unplaced]", "/field -> ready [unplaced]", "/global -> ready [unplaced]", "/health -> ready [unplaced]"},
+	"captured handler reassignment": {"/direct (inline) setup", "/moved (inline) setup", "/stable (inline) setup"},
 	"a ServeMux handed to a same-file stripping helper, and a returned or Group-passed one": nil,
 }
 
@@ -222,29 +246,41 @@ var goRouteKnownRecallLosses = map[string]string{
 	"With inside a closure called before the reassignment":                           "a route registered in a closure is lost when its middleware variable is later assigned a stripping helper; call order is not analysed",
 }
 
-// runGoRouteSnapshotCases runs every case on the selected engine and on the
-// Go engine, and requires the same routes from both unless the case is listed
-// in goRouteEngineDifferences.
+// runGoRouteSnapshotCases checks each case in both engines. Only listed
+// differences and known recall losses may produce different results.
 func runGoRouteSnapshotCases(t *testing.T, cases []goRouteAccuracyCase, stubs map[string]string) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := goRouteSnapshotDetailSet(t, tc.content, stubs[tc.name])
-			want := append([]string(nil), tc.want...)
-			sort.Strings(want)
-			if strings.Join(got, "\n") != strings.Join(want, "\n") {
-				t.Errorf("snapshot routes:\n  got  %q\n  want %q", got, want)
-			}
-			t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
-			goGot := goRouteSnapshotDetailSet(t, tc.content, stubs[tc.name])
-			_, intended := goRouteEngineDifferences[tc.name]
-			if _, lost := goRouteKnownRecallLosses[tc.name]; lost {
-				intended = true
-			}
-			if same := strings.Join(goGot, "\n") == strings.Join(got, "\n"); same == intended {
-				t.Errorf("engine parity (intended difference: %v):\n  rust %q\n  go   %q", intended, got, goGot)
-			}
+			checkGoRouteEngines(t, tc.name, tc.want, func() []string {
+				return goRouteSnapshotDetailSet(t, tc.content, stubs[tc.name])
+			})
 		})
+	}
+}
+
+func checkGoRouteEngines(t *testing.T, name string, want []string, snapshot func() []string) {
+	t.Helper()
+	check := func(engine string, got, expected []string) {
+		t.Helper()
+		sorted := append([]string(nil), expected...)
+		sort.Strings(sorted)
+		if strings.Join(got, "\n") != strings.Join(sorted, "\n") {
+			t.Errorf("%s snapshot routes:\n  got  %q\n  want %q", engine, got, sorted)
+		}
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	got := snapshot()
+	check("rust", got, want)
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	goGot := snapshot()
+	if goWant, ok := goRouteGoEngineWant[name]; ok {
+		check("go", goGot, goWant)
+	}
+	_, differs := goRouteEngineDifferences[name]
+	_, lost := goRouteKnownRecallLosses[name]
+	if same := strings.Join(goGot, "\n") == strings.Join(got, "\n"); same == (differs || lost) {
+		t.Errorf("engine parity (intended difference: %v):\n  rust %q\n  go   %q", differs || lost, got, goGot)
 	}
 }
 
@@ -4794,20 +4830,11 @@ func bind(r *chi.Mux, f *Files, i *Index) {
 	http.ListenAndServe(":8081", open)
 }
 `
-	for _, tc := range []struct {
-		engine string
-		want   []string
-	}{
-		{"rust", []string{"/index -> render"}},
-		{"go", []string{"/download -> render", "/file -> render [unplaced]", "/index -> render"}},
-	} {
-		t.Run(tc.engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
-			if got := goRouteSnapshotDetailSet(t, source, ""); strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
-				t.Fatalf("routes %q, want %q", got, tc.want)
-			}
-		})
-	}
+	runGoRouteSnapshotCases(t, []goRouteAccuracyCase{{
+		name:    "calls through middleware fields",
+		content: source,
+		want:    []string{"/index -> render"},
+	}}, nil)
 }
 
 // Check the actual symbol, not only the selector printed in the evidence.
@@ -4842,33 +4869,105 @@ type Index struct{}
 func (*Index) Get(string, http.HandlerFunc) {}
 func lookup(idx *Index) { idx.Get("/lookup", Detail) }
 `
-	for _, tc := range []struct {
-		engine string
-		want   []string
-	}{
-		{"rust", []string{"/alias list", "/detail Detail", "/private Private.Show"}},
-		{"go", []string{"/alias Detail", "/deferred load", "/detail Detail", "/external Detail", "/lookup Detail", "/private bind", "/unknown Detail"}},
-	} {
-		t.Run(tc.engine, func(t *testing.T) {
-			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
-			repo := t.TempDir()
-			writeFile(t, repo, "site.go", source)
-			snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, r := range snapshot.Relations {
-				if r.Type == "HANDLES_ROUTE" {
-					got = append(got, strings.TrimPrefix(r.ToID, "external:route:")+" "+lastSegment(r.FromID))
-				}
-			}
-			sort.Strings(got)
-			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
-				t.Fatalf("route owners %q, want %q", got, tc.want)
-			}
-		})
+	checkGoRouteOwners(t, "handler aliases and method receivers", source, "", []string{
+		"/alias list [unplaced]", "/detail Detail [unplaced]", "/private Private.Show [unplaced]",
+		"/unknown (inline) bind [unplaced]", "/external (inline) bind [unplaced]", "/deferred (inline) create [unplaced]",
+	})
+}
+
+func checkGoRouteOwners(t *testing.T, name, source, peer string, want []string) {
+	t.Helper()
+	repo := t.TempDir()
+	writeFile(t, repo, "site.go", source)
+	if peer != "" {
+		writeFile(t, repo, "catalog.go", peer)
 	}
+	checkGoRouteEngines(t, name, want, func() []string {
+		return goRouteSnapshotSet(t, repo, true)
+	})
+}
+
+func TestGoRouteCrossFileHandlers(t *testing.T) {
+	const peer = `package site
+import "net/http"
+func catalog(http.ResponseWriter, *http.Request) {}
+`
+	const source = `package site
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"example.test/views"
+)
+func install(dynamic string, forward http.HandlerFunc) {
+	mux := chi.NewRouter()
+	mux.Get("/catalog", catalog)
+	mux.Get("/export", views.Download)
+	mux.Get("/forward", forward)
+	h := views.New()
+	mux.Get("/method", h.Index)
+	mux.Get("/inline", func(w http.ResponseWriter, req *http.Request) { catalog(w, req) })
+	mux.Get(dynamic, views.Download)
+	http.ListenAndServe(":9001", mux)
+}
+`
+	checkGoRouteOwners(t, "cross-file handler registrations", source, peer, []string{
+		"/catalog (inline) install", "/export (inline) install", "/forward (inline) install",
+		"/method (inline) install", "/inline (inline) install",
+	})
+}
+
+func TestGoRouteCapturedHandler(t *testing.T) {
+	const source = `package dashboard
+import "github.com/gin-gonic/gin"
+func before(*gin.Context) {}
+func after(*gin.Context) {}
+func setup() {
+	engine := gin.New()
+	target := before
+	bind := func() { engine.GET("/moved", target) }
+	target = after
+	bind()
+	current := after
+	stable := func() { engine.GET("/stable", current) }
+	stable()
+	engine.GET("/direct", target)
+}
+`
+	checkGoRouteOwners(t, "captured handler reassignment", source, "", []string{
+		"/moved (inline) setup", "/stable after", "/direct after",
+	})
+}
+
+func TestGoRouteStoredMiddleware(t *testing.T) {
+	const source = `package site
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+type Filter struct { strip func(http.Handler) http.Handler }
+type Rules struct { auth func(http.Handler) http.Handler }
+var filter Filter
+func trim(next http.Handler) http.Handler { return http.StripPrefix("/internal", next) }
+func layer(next http.Handler) http.Handler { alias := filter.strip; return alias(next) }
+func init() { filter.strip = trim }
+var global = layer
+func ready(http.ResponseWriter, *http.Request) {}
+func install(conf *Rules, a, b, c, d *chi.Mux) {
+	conf.auth = layer
+	a.Use(conf.auth)
+	a.Get("/field", ready)
+	b.Use(global)
+	b.Get("/global", ready)
+	c.Use(layer)
+	c.Get("/direct", ready)
+	d.Get("/health", ready)
+}
+`
+	runGoRouteSnapshotCases(t, []goRouteAccuracyCase{{
+		name:    "stored stripping helpers",
+		content: source,
+		want:    []string{"/health -> ready [unplaced]"},
+	}}, nil)
 }
 
 // The provider emits an unplaced route with a lowered confidence, a pattern

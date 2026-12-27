@@ -34,14 +34,17 @@ receiver type and the handler passed to the call. A call that wraps a
 different handler leaves the route intact. An imported middleware factory
 can take data such as a duration, a typed configuration field or an options
 literal without losing routes because another function strips a prefix.
-Callbacks and unknown arguments still require conservative handling.
+Callbacks and unknown arguments still require conservative handling. A
+stripping helper stored in another middleware field or package variable
+continues to suppress the unstripped route.
 
-Named handlers follow local aliases and known method receivers. An unknown
-handler parameter or an imported selector no longer gives a route to an
-unrelated local function. Inline handler factories keep their registration
-site.
+Named handlers follow stable local aliases and known method receivers.
+When a handler lives in another file or package, comes from a parameter,
+or may change before a closure runs, the route stays on the enclosing
+registration site with pattern confidence. This avoids linking it to an
+unrelated function with the same name or a stale handler value.
 
-Go identity revision rises from 4 to 6, so cached Go graphs are rebuilt once
+Go identity revision rises from 4 to 7, so cached Go graphs are rebuilt once
 with the corrected routes.
 
 A variable copied from a constant (`p := initial`) is not followed as a
