@@ -586,6 +586,8 @@ func TestRecursiveCallEveryCommand(t *testing.T) {
 func TestNameMatchedTestKeepsItsEvidence(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init", "-q")
+	git(t, repo, "config", "user.name", "Test Link Test")
+	git(t, repo, "config", "user.email", "test-link@example.invalid")
 	write(t, repo, "calc.py", "def add(a, b):\n    return a + b\n")
 	write(t, repo, "tests/test_calc.py", "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n")
 	contextAncestorCommit(t, repo, "base")

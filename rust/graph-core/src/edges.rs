@@ -1410,9 +1410,11 @@ pub(super) fn recursion(
     let calls = tokens.offsets(&from.name);
     let name = from.name.as_bytes();
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80;
-    let bytes = text.as_bytes();
-    // Every whole-word use of the name in the body, which the masked block
-    // keeps out of strings and comments.
+    // Every whole-word use of the name in the body outside strings and
+    // comments: a caller may pass the block unmasked, so it is masked here,
+    // keeping byte positions, as the call scan skips literals.
+    let masked = resolver::masked(text);
+    let bytes = masked.as_bytes();
     let mut uses = (0..bytes.len().saturating_sub(name.len() - 1)).filter(|&at| {
         bytes[at..].starts_with(name)
             && !bytes
@@ -1959,6 +1961,32 @@ mod tests {
                     assert_eq!(r.reason, RECURSIVE_REASON);
                 }
             }
+        }
+    }
+
+    // A comment or a string naming the function is no use of it: the body
+    // is masked before its uses are counted, whatever block the scan passed.
+    #[test]
+    fn recursion_ignores_the_name_in_comments_and_strings() {
+        let rust = "fn walk(n: u32) -> u32 {\n    // walk again\n    log(\"walk\");\n    if n == 0 { 0 } else { walk(n - 1) }\n}\n\nfn log(_: &str) {}\n";
+        for full in [false, true] {
+            let mut inv = Inventory {
+                full,
+                files: vec![file("src/lib.rs", "Rust", rust)],
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let mut rows = vec![];
+            resolve_masked(
+                &inv,
+                &mut |r| rows.push(r),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let selves: Vec<_> = rows.iter().filter(|r| r.from_id == r.to_id).collect();
+            assert_eq!(selves.len(), 1, "full={full}: {selves:?}");
+            assert!(selves[0].to_id.ends_with("src/lib.rs:function:walk"));
+            assert!(recursive(selves[0]));
         }
     }
 

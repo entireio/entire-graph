@@ -1,0 +1,1 @@
+cases/test-link-cross-language full relation TESTS Python:tests/test_parse.py:function:test_parse -> Go:text/parse.go:function:parse # A Python test cannot call a Go function by its name: neither language runs the other's code, and the test file imports nothing under that name, so the name match linked the test to an unrelated function.
