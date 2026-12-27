@@ -535,6 +535,30 @@ Relation vocabulary:
   variables, and `module.NAME.OUT` depends on the child's output. Names declared
   twice in one module, and remote module sources, get no edge; `override.tf`
   and `*_override.tf` files declare nothing of their own.
+  In Terraform `.tf` files the Rust engine also links each reading block to
+  each distinct resource or data source attribute it reads. For example,
+  `aws_vpc.main.id` in the root module adds a dependency on
+  `external:config:terraform:attribute:.:aws_vpc.main.id` alongside the block
+  dependency. The module directory replaces `.` in a subdirectory. The
+  target names the first attribute after the instance selector, including
+  provider-computed attributes. It requires a unique block in the same
+  module. `resource.aws_vpc.main.id` and `aws_vpc.main.id` link to the
+  same block and attribute. A whole-resource reference links only to the
+  block. In a resource or data source lifecycle postcondition,
+  `self.id` reads the enclosing instance's `id`. A resource's provisioner
+  and connection blocks also bind `self`. Other contexts, including
+  preconditions, do not. In an override file, `self` requires a unique
+  original declaration of that address in the same module.
+  Dynamic iterators shadow resource names inside `labels` and `content`,
+  leaving `for_each` in the outer scope. Both block and attribute links
+  follow these expression scopes and ignore comments and literal text.
+  A syntax error in a block body preserves links for complete arguments.
+  If the parser recovers only a resource or data source header, it still
+  counts for duplicate detection but cannot supply a target. An incomplete
+  selector produces no dependency even when a comment separates the
+  selector from its receiver. The file retains its parse diagnostic.
+  Full-profile `terraform_attribute` evidence locates the read.
+  Plain `.hcl` files add no Terraform attribute dependencies.
   In `build.gradle` and `build.gradle.kts`, literal project dependencies link
   the build files of modules included by the nearest Gradle settings file,
   using the default directory layout. A leading colon selects the build root.
