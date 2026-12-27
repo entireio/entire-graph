@@ -1634,6 +1634,91 @@ mod tests {
     }
 
     #[test]
+    fn typescript_private_package_targets_skip_importer_aliases() {
+        let mut inv = crate::inventory::fixture_bytes(&[
+            (
+                "app/tsconfig.json",
+                br##"{"compilerOptions":{
+                "customConditions":["source"],
+                "paths":{"lib":["./shim.ts"],"#override":["./shim.ts"]}
+            }}"##,
+            ),
+            (
+                "import-map.json",
+                br#"{"imports":{"lib/part":"./app/shim.ts"}}"#,
+            ),
+            (
+                "app/package.json",
+                br##"{"imports":{
+                "#via":"lib","#part":"lib/part","#override":"lib"
+            }}"##,
+            ),
+            (
+                "lib/package.json",
+                br#"{"name":"lib","exports":{
+                ".":{"source":"./src.ts","import":"./dist.ts"},
+                "./part":{"source":"./src.ts","import":"./dist.ts"}
+            }}"#,
+            ),
+            ("lib/src.ts", b"export function run() {}"),
+            ("lib/dist.ts", b"export function run() {}"),
+            ("app/shim.ts", b"export function run() {}"),
+            (
+                "app/direct.ts",
+                br#"import {run} from "lib"; export function direct(){ run(); }"#,
+            ),
+            (
+                "app/via.ts",
+                br##"import {run} from "#via"; export function via(){ run(); }"##,
+            ),
+            (
+                "app/map.ts",
+                br#"import {run} from "lib/part"; export function map(){ run(); }"#,
+            ),
+            (
+                "app/part.ts",
+                br##"import {run} from "#part"; export function part(){ run(); }"##,
+            ),
+            (
+                "app/override.ts",
+                br##"import {run} from "#override"; export function override(){ run(); }"##,
+            ),
+        ]);
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut edges = Vec::new();
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS" || r.kind == "CALLS" {
+                assert_eq!(r.resolution, "import_resolved");
+                edges.push((r.from_id, r.to_id));
+            }
+        });
+        for (name, target) in [
+            ("direct", "app/shim.ts"),
+            ("map", "app/shim.ts"),
+            ("override", "app/shim.ts"),
+            ("via", "lib/src.ts"),
+            ("part", "lib/src.ts"),
+        ] {
+            assert!(
+                edges.contains(&(
+                    format!("{}:file:app/{name}.ts", inv.key),
+                    format!("{}:file:{target}", inv.key),
+                )),
+                "{name}: {edges:?}"
+            );
+            assert!(
+                edges.contains(&(
+                    format!("{}:TypeScript:app/{name}.ts:function:{name}", inv.key),
+                    format!("{}:TypeScript:{target}:function:run", inv.key),
+                )),
+                "{name}: {edges:?}"
+            );
+        }
+        assert_eq!(edges.len(), 10);
+    }
+
+    #[test]
     fn typescript_omitted_workspace_builds_keep_imports_and_calls() {
         for (output, source) in [
             ("lib/index.js", "lib/src/index.ts"),

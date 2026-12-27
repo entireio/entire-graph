@@ -50,19 +50,33 @@ the project boundary. Active conditions follow the order in `package.json`.
 An inactive condition or missing target file lets the next active branch
 of that key resolve. An active `null` target blocks later conditions.
 An exhausted export map never falls through to an unrelated package
-index or subpath. An explicit filename cannot select a directory. When
-all concrete targets are absent, a workspace export can resolve to a unique
-TypeScript source under `src/` if the build path mirrors the requested entry.
-For example, an omitted `./dist/esm/index.mjs` or `./lib/index.js` can select
-`src/index.ts` or `src/index.tsx`. If both exist, the entry stays unresolved.
-A top-level `"exports": null` leaves ordinary package lookup
-available. When a private import names a workspace package, its exports
-use the same conditions as a direct import from that file.
+index or subpath. An explicit filename cannot select a directory.
+A top-level `"exports": null` leaves ordinary package lookup available.
+
+When every active target file is absent, a TypeScript import can still
+reach the source of an unbuilt workspace export. The exporting package's
+own config supplies `outDir` and `rootDir`, including inherited settings.
+The output must be inside the configured `outDir`. A configured `rootDir`
+preserves the path below the output directory, so `generated/parts/a.js`
+with `outDir: "generated"` and `rootDir: "code"` maps to `code/parts/a.ts`.
+The lookup stays within the package.
+
+For missing settings, the resolver uses a limited heuristic. Without
+`outDir` it recognizes only `dist`, `.build`, `build`, `out`, `lib`, `esm`
+and `cjs`. Without `rootDir` the build path must mirror the requested
+entry after optional `esm`, `cjs` or `src` layers. The resolver checks
+`src/` first, then the package root. For the package entry alone, an
+omitted `main.js` can also use `src/index.ts` if no matching main source
+exists. Competing source extensions at the same location leave the entry
+unresolved.
 
 An explicit TypeScript `paths` match with a local target takes precedence
 over either package map. Scoped and global import maps take precedence
 over both `paths` and workspace packages, even without a matching path.
-If no map or path target exists, package lookup continues.
+If no map or path target exists, package lookup continues. These mappings
+apply once to the original specifier. When a private import such as
+`#via` names a workspace package, its exports use the importing file's
+conditions directly, even if a path alias shadows the package name.
 
 Static imports in `.cts` select `require` and those in `.mts` select
 `import`. In Node16 and NodeNext projects, `.ts` and `.tsx` use the nearest

@@ -88,41 +88,6 @@ impl Package {
             .filter(|rest| rest.is_empty() || rest.starts_with('/'))
     }
 
-    // An omitted build may mirror an entry under src/. Strip only build
-    // directories, retaining the entire requested subpath and any /index.
-    fn mirrored_source(
-        &self,
-        module: &str,
-        target: &str,
-        files: &structure::Index,
-    ) -> Option<usize> {
-        let (output, ext) = js_maps::package_relative(target)?.rsplit_once('.')?;
-        let sources: &[&str] = match ext {
-            "js" | "jsx" => &["ts", "tsx"],
-            "mjs" => &["mts", "ts", "tsx"],
-            "cjs" => &["cts", "ts", "tsx"],
-            _ => return None,
-        };
-        let (dir, mut name) = output.split_once('/')?;
-        if !matches!(dir, "dist" | ".build" | "build" | "lib" | "esm" | "cjs") {
-            return None;
-        }
-        while name != module && name.strip_suffix("/index") != Some(module) {
-            let (layer, rest) = name.split_once('/')?;
-            if !matches!(layer, "esm" | "cjs" | "src") {
-                return None;
-            }
-            name = rest;
-        }
-        // An inferred output cannot disambiguate competing source files.
-        let base = clean(&self.root, &format!("src/{name}"));
-        let mut matches = sources
-            .iter()
-            .filter_map(|ext| files.file(&format!("{base}.{ext}")));
-        let source = matches.next()?;
-        matches.next().is_none().then_some(source)
-    }
-
     fn resolution(&self, i: usize, export: bool) -> Resolution {
         match (self.root.is_empty(), export) {
             (true, true) => (
@@ -698,7 +663,10 @@ impl<'a> Modules<'a> {
                         // Never fall back to an unrelated index or subpath.
                         if !pkg.root.is_empty() {
                             let source = |target: &str| {
-                                pkg.mirrored_source(module, target, &self.local)
+                                self.js_maps
+                                    .mirrored_source(&pkg.root, rest, target, |file| {
+                                        self.local.file(file)
+                                    })
                                     .filter(different)
                             };
                             if let Some(i) = lookup_export(exports, &key, conditions, source)? {
