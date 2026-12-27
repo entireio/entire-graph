@@ -281,8 +281,36 @@ is printed after the text or agent answer and never counts toward coverage;
 the quoted lines are then not the file's own bytes, so read the file before
 using one as an edit anchor.
 
-`index --report <path>` additionally writes a Markdown summary of the built
-graph for human review.
+`index --report <path>` writes a Markdown summary of the built graph for
+human review. A filename such as `[read](dest).go` appears as literal text.
+The command checks a hidden checksum before refreshing a generated report.
+For earlier reports without a checksum, it checks the metadata, table order,
+row formats and totals. Incomplete tables and inconsistent counts block the
+write. Edits that still form a valid earlier report can be indistinguishable
+from generated text.
+
+To replace an unrelated file or an annotated report, check the path and
+pass `--force-report`. This can reuse a warm index. The separate `--force`
+flag rebuilds the index and keeps the report overwrite guard in place.
+
+Both `--report` and the record streams' `--output` create missing parent
+directories and leave an identical readable file and its modification time
+untouched. For a write-only destination, `--output` and `--force-report`
+replace the file without comparing contents unless both files are empty.
+Without `--force-report`, the previous report must be readable for validation.
+
+For regular files, both options write to a temporary file in the destination
+directory and rename it into place only after the write succeeds. A failed
+write leaves the previous file intact and removes empty directories created
+for that write. Replacing a file preserves its permission bits. New files
+respect the process umask.
+Read-only files and [the checkout's symlink rules](trust-and-security.md)
+remain protected even with `--force-report`.
+
+`--report` requires a regular file even with `--force-report`. For an existing
+named pipe or character device such as `/dev/null`, `--output` sends records
+directly to the checked destination. The writer never renames or removes
+the sink. A failed stream can leave the reader with a partial result.
 
 A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
 a snapshot that carries one is never stored, whether built by `index`, a
