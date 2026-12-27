@@ -74,9 +74,26 @@ pub(crate) fn decided_language(language: &str, data: &[u8]) -> Option<&'static s
     (language == MATLAB && classify(data) == Some(false)).then_some(OBJECTIVE_C)
 }
 
-// The one content classifier: Some(true) MATLAB, Some(false) Objective-C.
+// The one content classifier: Some(true) MATLAB, Some(false) Objective-C,
+// over the source decoded as the parser decodes it (UTF-16 with a BOM).
 fn classify(data: &[u8]) -> Option<bool> {
-    super::shared::m_content(&String::from_utf8_lossy(data))
+    let decoded = crate::encoding::decode(data).ok().flatten();
+    let text = decoded.as_deref().unwrap_or(data);
+    super::shared::m_content(&String::from_utf8_lossy(text))
+}
+
+// The bytes of a hex string, None when it is not one.
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let b = text.as_bytes();
+    if b.len() % 2 != 0 {
+        return None;
+    }
+    b.chunks(2)
+        .map(|p| {
+            let digit = |c: u8| (c as char).to_digit(16);
+            Some((digit(p[0])? * 16 + digit(p[1])?) as u8)
+        })
+        .collect()
 }
 
 pub(crate) fn is_m(path: &str) -> bool {
@@ -316,7 +333,7 @@ pub(crate) fn verdicts<'a, 'b>(
 }
 
 /// `--m-verdict-v1`: one line `{"paths": [...]}` in, one line
-/// `{"need": [...]}` out, one line `{"contents": {path: text}}` in, one line
+/// `{"need": [...]}` out, one line `{"contents": {path: hex}}` in, one line
 /// `{"verdicts": {path: {"language", "tier"}}}` out.
 pub(crate) fn run() -> std::io::Result<()> {
     use std::io::{BufRead, Write};
@@ -341,7 +358,13 @@ pub(crate) fn run() -> std::io::Result<()> {
     line.clear();
     input.read_line(&mut line)?;
     let contents: Contents = serde_json::from_str(&line).map_err(std::io::Error::other)?;
-    let verdicts = plan.decide(|p| contents.contents.get(p).map(|s| s.as_bytes()));
+    // Each file's raw bytes, sent as hex so no byte is lost on the way.
+    let raw: BTreeMap<&str, Vec<u8>> = contents
+        .contents
+        .iter()
+        .filter_map(|(p, h)| Some((p.as_str(), unhex(h)?)))
+        .collect();
+    let verdicts = plan.decide(|p| raw.get(p).map(Vec::as_slice));
     serde_json::to_writer(&mut out, &serde_json::json!({ "verdicts": verdicts }))?;
     out.write_all(b"\n")?;
     out.flush()
@@ -586,6 +609,18 @@ mod tests {
             tier: Tier::Folder,
         };
         assert_eq!(read_as(objc, FUNCTION), OBJECTIVE_C);
+    }
+
+    #[test]
+    fn content_is_decoded_as_the_parser_decodes_it() {
+        // A UTF-16 MATLAB function with a byte-order mark.
+        let mut utf16 = vec![0xFF, 0xFE];
+        for unit in "function y = f(x)\ny = x;\nend\n".encode_utf16() {
+            utf16.extend(unit.to_le_bytes());
+        }
+        assert_eq!(classify(&utf16), Some(true));
+        assert_eq!(unhex("00ff7a"), Some(vec![0, 255, b'z']));
+        assert_eq!(unhex("0g"), None);
     }
 
     #[test]

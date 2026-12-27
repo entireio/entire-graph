@@ -2,6 +2,7 @@ package sem
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -95,8 +96,10 @@ func exchangeMVerdicts(in interface{ Write([]byte) (int, error) }, dec *json.Dec
 		if !ok {
 			return nil, fmt.Errorf("companion asked for an unlisted path %q", w)
 		}
+		// Raw bytes as hex: a JSON string would lose any byte that is not
+		// UTF-8, such as a UTF-16 byte-order mark.
 		if text, ok := read(p); ok {
-			contents[w] = text
+			contents[w] = hex.EncodeToString([]byte(text))
 		}
 	}
 	if err := enc.Encode(map[string]any{"contents": contents}); err != nil {
