@@ -80,6 +80,37 @@ impl<'a> ParameterType<'a> {
         }
     }
 
+    // Split only the outer tuple. Substituted type arguments can themselves
+    // contain tuples or applications with several arguments.
+    fn tuple_inputs(&self) -> Option<Vec<Self>> {
+        use TypePart::Punctuation;
+        let [Punctuation("("), body @ .., Punctuation(")")] = self.0.as_slice() else {
+            return None;
+        };
+        let mut inputs = Vec::new();
+        let mut depth = 0usize;
+        let mut start = 0;
+        for (i, part) in body.iter().enumerate() {
+            match part {
+                Punctuation("(" | "[") => depth += 1,
+                Punctuation(")" | "]") => depth = depth.checked_sub(1)?,
+                Punctuation(",") if depth == 0 => {
+                    if i == start {
+                        return None;
+                    }
+                    inputs.push(Self(body[start..i].to_vec()));
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        if depth != 0 || inputs.is_empty() || start == body.len() {
+            return None;
+        }
+        inputs.push(Self(body[start..].to_vec()));
+        Some(inputs)
+    }
+
     // Scala arrays are invariant. Never infer this property for a
     // shadowing class called Array or an unresolved type constructor.
     fn concrete_array(&self) -> bool {
@@ -116,7 +147,7 @@ fn specialize<'a>(
             parts.push(TypePart::MethodParameter(index));
         } else if let Some(bound) = args.and_then(|map| map.get(part.as_str())) {
             parts.extend_from_slice(&bound.0);
-        } else if matches!(part.as_str(), "[" | "]" | ",") {
+        } else if matches!(part.as_str(), "(" | ")" | "[" | "]" | ",") {
             parts.push(TypePart::Punctuation(part));
         } else {
             parts.push(types.parameter_type(source, part, call_at));
@@ -193,30 +224,40 @@ impl<'a> Candidate<'a> {
                 .map(|p| p.repeated))
     }
 
-    fn apply_result(&self, site: &Application, bases: &Bases<'a>) -> Option<&'a Symbol> {
+    // Both forms of adaptation require a matching positional input list.
+    // A known mismatch excludes this candidate, an uncertain literal blocks
+    // selection of a different candidate.
+    fn accepts_inputs(
+        &self,
+        inputs: &[ParameterType<'a>],
+        site: &Application,
+        bases: &Bases<'a>,
+    ) -> Option<bool> {
+        if inputs.len() != site.call.args.len()
+            || site.call.args.iter().any(|arg| arg.name.is_some())
+        {
+            return Some(false);
+        }
         let type_args = site.type_args.as_deref();
         if let Some(actual) = type_args {
             if !self.accepts_types(actual, bases)? {
-                return None;
+                return Some(false);
             }
-        }
-        let inputs = self.result_inputs.as_ref()?;
-        if inputs.len() != site.call.args.len() {
-            return None;
         }
         for (position, input) in inputs.iter().enumerate() {
-            let arg = &site.call.args[position];
             let ty = input.applied(type_args.unwrap_or_default());
-            if arg.name.is_some() || ty.0.contains(&TypePart::Ambiguous) {
+            if ty.0.contains(&TypePart::Ambiguous) {
                 return None;
             }
-            if matches!(conversion(site, position, ty)?, Conversion::Uncertain)
-                && arg.literal.is_some()
-            {
-                return None;
+            match conversion(site, position, ty) {
+                None => return Some(false),
+                Some(Conversion::Uncertain) if site.call.args[position].literal.is_some() => {
+                    return None
+                }
+                _ => {}
             }
         }
-        Some(self.symbol)
+        Some(true)
     }
 
     // A missing parent can hide a body without severing a known override.
@@ -506,6 +547,7 @@ fn select<'a>(
     let mut best: Option<(&Symbol, Applicability)> = None;
     let mut others = Vec::new();
     let mut parameterless = Vec::new();
+    let mut single = Vec::new();
     for (i, current) in methods.iter().enumerate() {
         let method = current.method;
         if type_args.is_some_and(|types| types.len() != method.formals.len()) {
@@ -531,6 +573,10 @@ fn select<'a>(
                 parameterless.push(current);
                 continue;
             }
+        }
+        if site.call.args.len() > 1 && matches!(method.parameters(), [p] if !p.repeated) {
+            single.push(current);
+            continue;
         }
         let defaults = current.defaults(&methods[i + 1..], defaults_only, bases);
         let Some(score) = applicable(current, &defaults, site) else {
@@ -563,12 +609,30 @@ fn select<'a>(
     // A later declaration may beat an earlier tie. Only emit a target
     // when it wins against every other applicable overload.
     let Some((symbol, score)) = best else {
-        // Only after direct overloads fail can the arguments apply to a
-        // returned function. Its inputs never participate in overriding.
+        // Scala 2 can pack several arguments into a single tuple. Never
+        // let this break a tie between directly applicable overloads.
+        let mut adapted = None;
+        for candidate in single {
+            let ty = candidate.types[0].applied(type_args.unwrap_or_default());
+            let Some(inputs) = ty.tuple_inputs() else {
+                continue;
+            };
+            if candidate.accepts_inputs(&inputs, site, bases)?
+                && adapted.replace(candidate.symbol).is_some()
+            {
+                return None;
+            }
+        }
+        if adapted.is_some() {
+            return adapted;
+        }
+        // The arguments may instead apply to a returned function.
         let [winner] = parameterless.as_slice() else {
             return None;
         };
-        return winner.apply_result(site, bases);
+        return winner
+            .accepts_inputs(winner.result_inputs.as_deref()?, site, bases)?
+            .then_some(winner.symbol);
     };
     others
         .iter()
@@ -2185,6 +2249,92 @@ mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn scala_auto_tuples_only_matching_positional_arguments() {
+        check(
+            &[(
+                "Tuples.scala",
+                r#"
+                class C {
+                    def go(p: (Int, Int)) = p._1
+                    def run() = this.go(1, 2)
+                    def bare() = go(1, 2)
+                    def grouped() = this.go((1, 2))
+                    def wrong() = this.go(1, "two")
+                    def excess() = this.go(1, 2, 3)
+                    def named() = this.go(p = 1, n = 2)
+                }
+                class Single { def go(p: Int) = p; def run() = this.go(1, 2) }
+                class Fn { def go(p: (Int, Int) => Int) = 0; def run() = this.go(1, 2) }
+                trait Root[A] { def go(p: (A, String)) = p._1 }
+                trait Left extends Root[Int] { override def go(p: (Int, String)) = 1 }
+                trait Right extends Root[Int] { override def go(p: (Int, String)) = 2 }
+                class Both extends Left with Right { def run() = this.go(1, "x") }
+                class Reverse extends Right with Left { def run() = this.go(1, "x") }
+                class Inherited extends Root[Int] {
+                    def run() = this.go(1, "x")
+                    def wrong() = this.go("x", 1)
+                }
+                class Hidden extends Root[Int] with Missing { def run() = this.go(1, "x") }
+                class Nested {
+                    def go(p: ((Int, Int), String)) = p._2
+                    def run() = this.go((1, 2), "s")
+                    def wrong() = this.go(1, 2, "s")
+                }
+                trait Generic[T] { def go(p: T) = p }
+                class Child extends Generic[(Int, Int)] { def run() = this.go(1, 2) }
+                class Explicit {
+                    def go[T](p: (T, Int)) = p
+                    def run() = this.go[String]("s", 1)
+                    def wrong() = this.go[String](1, 1)
+                }
+                "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Both.run", "Right.go"),
+                        ("C.bare", "C.go"),
+                        ("C.grouped", "C.go"),
+                        ("C.run", "C.go"),
+                        ("Child.run", "Generic.go"),
+                        ("Explicit.run", "Explicit.go"),
+                        ("Inherited.run", "Root.go"),
+                        ("Nested.run", "Nested.go"),
+                        ("Reverse.run", "Left.go"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_direct_overloads_precede_auto_tupling() {
+        let tuple = "def go(p: (Int, Int)) =";
+        for (direct, want) in [
+            ("def go(x: Long, y: Long) =", "def go(x: Long, y: Long) ="),
+            ("def go(xs: Int*) =", "def go(xs: Int*) ="),
+            ("def go(x: String, y: Int) =", tuple),
+        ] {
+            for (a, b) in [(tuple, direct), (direct, tuple)] {
+                let src = format!("class C {{ {a} 1; {b} 2; def run() = this.go(1, 2) }}");
+                check_overloads(&src, &[("C.run", want)]);
+            }
+        }
+        check_overloads(
+            r#"
+            class Tied {
+                def go(x: Long, y: Long) = x
+                def go(x: Double, y: Double) = y
+                def go(p: (Int, Int)) = p._1
+                def run() = this.go(1, 2)
+            }
+            "#,
+            &[],
+        );
     }
 
     #[test]

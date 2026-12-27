@@ -287,6 +287,13 @@ fn type_name(n: Node, src: &[u8]) -> TypeName {
             b"generic_type" | b"type_arguments" => {
                 todo.extend(part.all_children().into_iter().rev());
             }
+            b"tuple_type" if !part.has_error() => {
+                if let Some(inner) = only_expression(part) {
+                    todo.push(inner);
+                } else {
+                    todo.extend(part.all_children().into_iter().rev());
+                }
+            }
             b"comment" | b"block_comment" => {}
             _ => {
                 let written = path(part, src)

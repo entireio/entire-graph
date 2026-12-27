@@ -107,7 +107,10 @@ targets. Missing parents and cycles cannot redirect a call to an unrelated
 method.
 
 For `this.go(1)`, an applicable method such as `def go(n: Int)` takes
-priority. If no method accepts the arguments directly, the resolver
+priority. Scala 2 can adapt several positional arguments to a single
+tuple parameter. For example, `this.go(1, 2)` can call
+`def go(p: (Int, Int))` if no direct overload applies. A tie between
+direct overloads stays unresolved. If neither form applies, the resolver
 checks the function returned by a unique parameterless method. For
 example, `def go: Int => Int = x => x` receives a call edge for
 `this.go(1)`. With `def go(): Int => Int`, the caller must first invoke

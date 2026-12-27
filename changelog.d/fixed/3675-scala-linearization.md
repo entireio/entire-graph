@@ -26,5 +26,6 @@ unknown mixin hides the base method. Calls such as `Outer.this.go()`
 resolve on the named enclosing template, even when an inner class has
 its own `go`. A call such as `this.go(1)` can reach a parameterless
 `def go: Int => Int` when no direct overload applies. In Scala 2, a
-parameterless override of `def go()` still receives `this.go()`. The
-Scala revision change refreshes cached calls for these overrides.
+parameterless override of `def go()` still receives `this.go()`, and
+`this.go(1, 2)` can reach a method taking one `(Int, Int)` tuple when no
+direct overload applies. The Scala revision change refreshes cached calls.
