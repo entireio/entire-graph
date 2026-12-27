@@ -294,16 +294,28 @@ mise run test:focus -- ./internal/sem TestRev2FinderLanguages   # one package an
 mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
-mise run check   # fmt + vet + the Go tests CI runs + Rust tests and lints + build
 mise run compare:merge-base   # corpus records of the working tree vs its merge base with origin/main
 ```
 
-`check` runs the Go tests CI runs and no more: the plain suite (`test`), the
-one race test CI runs (`test:race:guard`, the sidecar/full-load equivalence
-guard) and the cache-encoder step without the jsonv2 experiment
-(`test:nojsonv2`). The whole suite under the race detector is the opt-in
-`mise run test:race`; it takes over 30 minutes on an 8-core machine. Run it
-when you change Go code that shares state across goroutines.
+The `check` task runs formatting, vet, builds, Rust tests and lints, script
+tests and the local Go tier. That tier covers language behavior, goldens,
+the engine boundary, the CLI command surface, corpus replay and small
+packages. The `check:full` task replaces the local selection with the full
+Go suite (`test`) and CI's two additional steps, the equivalence race guard
+(`test:race:guard`) and the cache encoder without jsonv2 (`test:nojsonv2`).
+The whole race suite (`test:race`) stays opt-in outside both gates.
+
+For changes in the CI tier, select the affected area with `mise run` and
+one of `test:search` (including exact-name sweeps), `test:repo` (repository
+access and Git), `test:cache` (including records and stores), `test:diff-risk`
+(diff, risk and comparison tooling) or `test:robustness` (resource limits,
+failure handling and the benchmark command). Use named tests for a narrower
+check. CI continues to run both tiers.
+
+When adding, renaming or removing a Go test file, update the path in
+[`scripts/go-test-tiers.txt`](scripts/go-test-tiers.txt). Every test file
+gets one row, including platform-specific files and test helpers. Run
+`mise run test:tiers` to check the assignments without running either tier.
 
 For local iteration, pass one package and one or more literal Go test names to
 `test:focus`. It compiles once, checks the roots, shows available historical CI
@@ -319,9 +331,10 @@ Before pushing a parser or resolver change, run `mise run compare:merge-base`.
 It builds the merge base with `origin/main` and the working tree, replays the
 fixture corpus through both in every profile, and fails on a symbol or
 relation the merge base records and the working tree drops. CI runs the same
-check as `merge-base compare` on every pull request. A removal you intend goes
-into `tools/mergebasecompare/intended-removals.txt` with its reason, in the
-same change; see `tools/mergebasecompare/README.md`.
+check as `merge-base compare` on pull requests ready for review. Record each
+intended removal and its reason in a new file under
+`tools/mergebasecompare/intended-removals/` in the same change.
+See `tools/mergebasecompare/README.md`.
 
 Select by behavior. Go tests cover CLI output, caching, Git and the maintained
 Rust engine as well as explicit Go rollback. For a language change, include
@@ -378,10 +391,10 @@ would be served stale caches by users who upgrade. That cost is accepted:
 with the binary in release keys, every release would discard every cache and
 a bump of one language could not keep the others' caches. So every change
 that alters what the engine emits for a language bumps a revision, whether
-or not it re-keys symbols; the merge-base comparison on every pull request
-lists each corpus record a change adds, removes or alters, which is where a
-missing bump shows. A development build (version `dev`, `v0.0.0-ci`, or a
-`git describe` result away from a tag), a nightly, and any
+or not it re-keys symbols. Once a pull request is ready for review, the
+merge-base comparison lists each corpus record a change adds, removes or
+alters, which is where a missing bump shows. A development build (version
+`dev`, `v0.0.0-ci`, or a `git describe` result away from a tag), a nightly, and any
 `ENTIRE_GRAPH_RUST_BINARY` companion also key on the binary's SHA-256, so
 only releases depend on the rule. The rule is stated in code at
 `writeCacheEngine` in `internal/sem/cache_key.go`; `mise run

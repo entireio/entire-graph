@@ -1,0 +1,1 @@
+corpus/case-1087 fast,full relation CONSTRUCTS Scala:Point.scala:method:Plain.id -> Scala:Point.scala:class:Plain # Plain(x: Int) declares the class. The method id on the same line only reads x.

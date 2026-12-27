@@ -149,13 +149,21 @@ or runner to name it.
 
 `tests/test_workflow_contract.py` parses `.github/workflows/test.yml` and
 compares every job on all targets' test path, key by key and step by step,
-with the jobs it builds from one table. An edit that could let a required
-check pass without the tests having passed (an aggregate that no longer runs
-`if: always()`, a `continue-on-error`, a disabling `if`, an `|| true`, a
-hardcoded shard matrix, a job dropped from `needs`, a removed trigger) changes
-the parsed structure and fails the test; its `MUTATIONS` table applies each
-such edit to the real file and requires that it is reported. Changing the test
-path means changing that table in the same commit.
+with the jobs it builds from one table. Draft events start no jobs. Their
+skipped checks have a ` (draft)` suffix so they cannot satisfy a required
+check on the same commit. Ready runs keep the required names.
+
+The aggregates and lint use `${{ always() && !github.event.pull_request.draft }}`.
+On cancellation they stop the work and report failure, even if every
+dependency already passed. In a live run the aggregates still produce
+coverage reports after a failed shard. Each aggregate requires every
+component to succeed.
+
+The `MUTATIONS` table tests changes to these guards, `continue-on-error`, a
+disabling `if`, an `|| true`, a hardcoded shard matrix, a job dropped from
+`needs` and removed triggers. It applies each edit to the real file and
+requires the contract test to report it. Changing the test path means
+changing that table in the same commit.
 
 Action references are compared by name and pin strength, not by release, so a
 version bump needs no change to the table. `actions/checkout`, `setup-go` and

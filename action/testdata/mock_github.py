@@ -5,7 +5,7 @@ and the action end to end without touching a real pull request.
 It serves GET (paginated) and POST on /repos/<owner>/<name>/issues/<n>/comments
 and PATCH and DELETE on /repos/<owner>/<name>/issues/comments/<id>, answers 401 without
 the expected token, and writes its state (comments and the request log) to a
-JSON file after every request. Run as a script it listens on 127.0.0.1 and
+JSON file before sending each response. Run as a script it listens on 127.0.0.1 and
 writes its URL to --url-file.
 """
 
@@ -32,8 +32,10 @@ class State:
 
     def save(self):
         if self.path:
-            with open(self.path, "w", encoding="utf-8") as handle:
+            partial = f"{self.path}.partial"
+            with open(partial, "w", encoding="utf-8") as handle:
                 json.dump({"comments": self.comments, "requests": self.requests}, handle, indent=2)
+            os.replace(partial, self.path)
 
 
 def make_handler(state):
@@ -42,6 +44,8 @@ def make_handler(state):
             pass
 
         def reply(self, status, payload):
+            # The workflow can read the file as soon as the client returns.
+            state.save()
             data = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
@@ -78,6 +82,7 @@ def make_handler(state):
                         if len(kept) == len(state.comments):
                             return self.reply(404, {"message": "Not Found"})
                         state.comments = kept
+                        state.save()
                         self.send_response(204)
                         self.send_header("Content-Length", "0")
                         self.end_headers()
@@ -89,8 +94,9 @@ def make_handler(state):
                                 return self.reply(200, comment)
                         return self.reply(404, {"message": "Not Found"})
                     return self.reply(404, {"message": "Not Found"})
-                finally:
+                except Exception:
                     state.save()
+                    raise
 
         def do_GET(self):
             self.handle_any("GET")

@@ -1,0 +1,3 @@
+C# object creation cannot call unrelated methods named for the type
+- C#:A.cs:method:U.Mk -> C#:B.cs:method:Helpers.List
+- C#:A.cs:method:U.Mk -> C#:B.cs:method:Helpers.WaitForSeconds

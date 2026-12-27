@@ -3,6 +3,7 @@
 include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod apex;
+pub(crate) mod bash_scopes;
 mod bindings;
 mod blocks;
 pub(crate) mod c_family;
@@ -29,6 +30,8 @@ pub(crate) mod verilog;
 mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
+mod csharp_paths;
+pub(crate) use csharp_paths::{path_key, same_name, same_path, spellings, UsingKind, UsingLevel};
 pub(crate) mod csharp_patterns;
 pub(crate) mod field_types;
 pub(crate) mod java_scopes;
@@ -46,6 +49,7 @@ mod proto;
 pub(crate) mod python_scopes;
 mod recovery;
 pub(crate) mod references;
+pub(crate) mod ruby_scopes;
 pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
@@ -54,6 +58,7 @@ mod secondary;
 pub(crate) mod solidity;
 mod sql;
 pub(crate) use sql::tables as sql_tables;
+pub(crate) mod zig_paths;
 
 const LIMIT: u32 = 5000;
 const TIMEOUT_MICROS: u64 = 5_000_000;
@@ -193,6 +198,7 @@ fn receiver_tree(
             "C#" => (tree_sitter_c_sharp(), None),
             "Rust" => (tree_sitter_rust(), None),
             "Objective-C" => (tree_sitter_objc(), Some(mask::objc(source.as_bytes()))),
+            "Ruby" => (tree_sitter_ruby(), None),
             _ => unreachable!(),
         }
     };
@@ -883,7 +889,9 @@ fn parse_masked(
                 continue;
             }
         }
-        if let ParseMode::Scip { cached } = mode {
+        if lang == Language::Scala && call_sites::needed(lang, src) {
+            parsed.call_exclusions = call_sites::scala_calls(root);
+        } else if let ParseMode::Scip { cached } = mode {
             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
             if cached {
                 parsed.module_sites = module_sites::collect(root, src, lang);

@@ -1,0 +1,2 @@
+Scala methods inside a given retain their enclosing instance
+- Scala:A.scala:function:show -> Scala:A.scala:function:helper

@@ -1,0 +1,2 @@
+Python cls resolves the current class method without a competing free function
++ Python:apps/svc.py:method:SearchIndexService.run -> Python:apps/svc.py:method:SearchIndexService.variables_manquantes

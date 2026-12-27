@@ -1,0 +1,4 @@
+PHP nested anonymous methods use the inner dependency field
++ PHP:Use.php:function:Outer.anon.go -> PHP:Svc.php:method:B.run
+- PHP:Use.php:method:Outer.anon -> PHP:Svc.php:method:A.run
++ PHP:Use.php:method:Other.plain -> PHP:Svc.php:method:B.run

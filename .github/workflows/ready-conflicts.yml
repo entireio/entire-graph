@@ -1,0 +1,78 @@
+name: Ready pull request conflicts
+
+# GitHub suppresses pull_request runs for conflicting heads. A branch push
+# carries no draft state and the event policy blocks pull_request_target.
+# Only the default branch's schedule can publish this advisory. No checkout,
+# artifacts, PR code, branch names or repository secrets enter this job.
+on:
+  schedule:
+    - cron: '11,26,41,56 * * * *'
+
+permissions:
+  pull-requests: read
+  checks: write
+
+concurrency: ready-conflicts
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Explain missing checks on conflicting ready heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          query=$(cat <<'GRAPHQL'
+          query($owner: String!, $name: String!, $endCursor: String) {
+            repository(owner: $owner, name: $name) {
+              pullRequests(first: 100, states: OPEN, after: $endCursor) {
+                nodes { number isDraft isCrossRepository mergeable headRefOid baseRefOid }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }
+          GRAPHQL
+          )
+          candidates=$(gh api graphql --paginate -f query="$query" \
+            -f owner="$GITHUB_REPOSITORY_OWNER" -f name="${GITHUB_REPOSITORY#*/}" \
+            --jq '.data.repository.pullRequests.nodes[] |
+              select(.isDraft == false and .isCrossRepository == false and .mergeable == "CONFLICTING") |
+              [.number, .headRefOid, .baseRefOid] | @tsv')
+
+          diagnose() {
+            local number=$1 head=$2 base=$3 name existing current
+            # One historical notice per PR and head. A base can move and a
+            # commit can back multiple PRs, so never leave a failing status
+            # on the shared commit or use the name of a required check.
+            name="Merge conflict observed on PR #$number"
+            existing=$(gh api -X GET "$repo/commits/$head/check-runs" -f check_name="$name" \
+              --jq '.check_runs[] | select(.app.slug == "github-actions") | .id') || return 1
+            [[ -z "$existing" ]] || return 0
+
+            # Recheck both revisions, readiness and conflict immediately
+            # before writing. Unknown mergeability waits for the next scan.
+            current=$(gh api "$repo/pulls/$number" --jq '
+              select(.state == "open" and .draft == false and .mergeable == false and
+                .head.repo.id != null and .head.repo.id == .base.repo.id) |
+              [.head.sha, .base.sha] | @tsv') || return 1
+            [[ "$current" == "$head"$'\t'"$base" ]] || return 0
+            gh api --silent -X POST "$repo/check-runs" \
+              -f name="$name" -f head_sha="$head" -f conclusion=neutral \
+              -f "details_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$number" \
+              -f "output[title]=A merge conflict can prevent pull request checks from starting" \
+              -f "output[summary]=PR #$number conflicted with base $base when checked. Resolve any remaining conflicts and push to the ready PR to start CI."
+          }
+
+          # Report a partial scan only after trying every other candidate.
+          failed=0
+          while IFS=$'\t' read -r number head base; do
+            [[ -n "$number" ]] || continue
+            if ! diagnose "$number" "$head" "$base"; then
+              echo "::error::Could not complete the conflict diagnostic for PR #$number."
+              failed=1
+            fi
+          done <<< "$candidates"
+          exit "$failed"
