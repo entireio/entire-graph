@@ -171,11 +171,17 @@ func (o *outputFile) unchanged(info os.FileInfo) bool {
 		o.previous.ModTime().Equal(info.ModTime()) && o.previous.Mode() == info.Mode()
 }
 
-// Compare without loading a snapshot into memory or trusting size alone.
+// Compare readable files without loading a snapshot into memory.
 func (o *outputFile) compare(ctx context.Context, size int64, check func(io.Reader) error) (bool, error) {
 	// Check actual write access (including ACLs) without truncating the old
 	// file. Permission to create the temporary file alone is insufficient.
 	old, err := o.dir.OpenFile(o.name, os.O_RDWR, 0)
+	// Records and explicitly forced reports can replace a write-only file.
+	// A guarded report always needs to read the previous contents.
+	writeOnly := check == nil && errors.Is(err, fs.ErrPermission)
+	if writeOnly {
+		old, err = o.dir.OpenFile(o.name, os.O_WRONLY, 0)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -186,6 +192,10 @@ func (o *outputFile) compare(ctx context.Context, size int64, check func(io.Read
 	}
 	if !o.unchanged(info) {
 		return false, fmt.Errorf("destination %q changed during output", o.name)
+	}
+	if writeOnly {
+		// Only two empty files can be proven equal without reading.
+		return size == 0 && info.Size() == 0, nil
 	}
 	if check != nil {
 		if err := check(io.NewSectionReader(old, 0, info.Size())); err != nil {

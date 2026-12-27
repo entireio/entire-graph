@@ -291,8 +291,12 @@ pass `--force-report`. This can reuse a warm index. The separate `--force`
 flag rebuilds the index and keeps the report overwrite guard in place.
 
 Both `--report` and the record streams' `--output` create missing parent
-directories and leave an identical file and its modification time untouched.
-They write to a temporary file in the destination directory and rename it
+directories and leave an identical readable file and its modification time
+untouched. For a write-only destination, `--output` and `--force-report`
+replace the file without comparing contents unless both files are empty.
+Without `--force-report`, the previous report must be readable for validation.
+
+Both options write to a temporary file in the destination directory and rename it
 into place only after the write succeeds. A failed write leaves the previous
 file intact and removes empty directories created for that write. Replacing
 a file preserves its permission bits. New files respect the process umask.

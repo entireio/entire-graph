@@ -87,6 +87,75 @@ func TestOutputFileReplacementPermissions(t *testing.T) {
 	assertVictimIntact(t, report, "new")
 }
 
+func TestOutputFileWriteOnlyDestination(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires enforcement of Unix owner permission bits")
+	}
+	for _, tc := range []struct {
+		name      string
+		mode      os.FileMode
+		old, next string
+		report    bool
+		force     bool
+		denied    bool
+	}{
+		{name: "same size records", mode: 0o200, old: "old", next: "new"},
+		{name: "empty records", mode: 0o200},
+		{name: "guarded report", mode: 0o200, old: "notes", next: "report", report: true, denied: true},
+		{name: "forced report", mode: 0o200, old: "notes", next: "report", report: true, force: true},
+		// A write bit for others does not grant the owner write access.
+		{name: "owner read only", mode: 0o402, old: "old", next: "new", denied: true},
+		{name: "owner no access", mode: 0o002, old: "old", next: "new", denied: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path, previous := filepath.Join(dir, "output"), filepath.Join(dir, "previous")
+			write(t, dir, "output", tc.old)
+			if err := os.Link(path, previous); err != nil {
+				t.Fatal(err)
+			}
+			before := markOutputTime(t, path)
+			if err := os.Chmod(path, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if tc.report {
+				err = writeReportFile(t.Context(), dir, path, tc.next, tc.force)
+			} else {
+				err = writeOutputFileUnder(dir, path, []byte(tc.next), 0o666)
+			}
+			if tc.denied {
+				if !errors.Is(err, fs.ErrPermission) {
+					t.Fatalf("want permission denied, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := after.Mode().Perm(); got != tc.mode {
+				t.Fatalf("mode = %04o, want %04o", got, tc.mode)
+			}
+			want := tc.next
+			if tc.denied || tc.old == tc.next {
+				assertOutputUnchanged(t, path, before)
+				want = tc.old
+			} else if os.SameFile(before, after) {
+				t.Fatal("replacement changed the original inode in place")
+			}
+			for _, name := range []string{previous, path} {
+				if err := os.Chmod(name, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertVictimIntact(t, previous, tc.old)
+			assertVictimIntact(t, path, want)
+		})
+	}
+}
+
 func TestOutputFilePreservesDestinationOnFailure(t *testing.T) {
 	for _, failure := range []string{"canceled", "closed", "replaced", "appeared"} {
 		t.Run(failure, func(t *testing.T) {
