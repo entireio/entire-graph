@@ -712,6 +712,126 @@ Root *meter;
     );
 }
 
+// The destinations have identical public names. Check each caller against
+// its own target so swapping two calls cannot preserve the expected result.
+fn calls_with_target_lines(src: &str) -> Vec<String> {
+    let inv = inventory(src, false, true);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols: std::collections::HashMap<_, _> =
+        inv.files[0].symbols.iter().map(|s| (&s.id, s)).collect();
+    let mut calls = Vec::new();
+    crate::edges::resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" {
+            let to = symbols[&r.to_id];
+            calls.push(format!(
+                "{} -> {}:{}",
+                symbols[&r.from_id].qualified_name, to.qualified_name, to.start_line
+            ));
+        }
+    });
+    calls.sort();
+    calls
+}
+
+#[test]
+fn namespace_aliases_bind_at_the_declaration_and_survive_reopening() {
+    let src = r#"namespace A { int pulse() { return 1; } }
+namespace B { int pulse() { return 2; } }
+namespace N {
+    int before() { return A::pulse(); }
+    namespace A = B;
+    int run() { return A::pulse(); }
+    int outer() { return ::A::pulse(); }
+    namespace B { int pulse() { return 3; } }
+}
+namespace N {
+    int again() { return A::pulse(); }
+    int direct() { return B::pulse(); }
+}
+int qualified() { return N::A::pulse(); }
+int outside() { return A::pulse(); }
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "again -> pulse:2",
+            "before -> pulse:1",
+            "direct -> pulse:8",
+            "outer -> pulse:1",
+            "outside -> pulse:1",
+            "qualified -> pulse:2",
+            "run -> pulse:2"
+        ]
+    );
+}
+
+#[test]
+fn namespace_alias_chains_keep_block_and_global_qualification_distinct() {
+    let src = r#"namespace A { int pulse() { return 1; } }
+namespace Library { namespace API { int pulse() { return 2; } } }
+namespace Root = ::Library;
+namespace N {
+    namespace Link = Root /* qualifier */ :: API;
+    namespace A = Link;
+    using A::pulse;
+    int imported() { return pulse(); }
+    int block() { namespace A = ::A; return A::pulse(); }
+    int after() { return A::pulse(); }
+    int nested() { namespace Local = ::N::A; return Local::pulse(); }
+}
+"#;
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "after -> pulse:2",
+            "block -> pulse:1",
+            "imported -> pulse:2",
+            "nested -> pulse:2"
+        ]
+    );
+}
+
+#[test]
+fn nearer_types_hide_namespace_aliases_only_in_their_scope() {
+    let src = r#"namespace A { int pulse() { return 1; } }
+namespace B { int pulse() { return 2; } }
+struct Own { static int pulse() { return 3; } };
+namespace N {
+    namespace A = B;
+    int direct() { return A::pulse(); }
+    int local() { using A = Own; return A::pulse(); }
+    int block() { namespace A = ::A; { using A = Own; return A::pulse(); } }
+    struct C { using A = Own; int method() { return A::pulse(); } };
+    namespace M { struct A { static int pulse() { return 4; } }; int nearer() { return A::pulse(); } }
+    int after() { return A::pulse(); }
+}
+"#;
+    // A type alias is not a proven method owner. Never substitute the
+    // hidden namespace for it. A directly declared type is still usable.
+    assert_eq!(
+        calls_with_target_lines(src),
+        [
+            "after -> pulse:2",
+            "direct -> pulse:2",
+            "nearer -> A.pulse:10"
+        ]
+    );
+}
+
+#[test]
+fn unknown_namespace_alias_targets_hide_outer_names() {
+    let src = r#"#include "Hidden.h"
+namespace A { int pulse() { return 1; } }
+namespace N {
+    namespace A = Hidden;
+    int missing() { return A::pulse(); }
+    int outer() { return ::A::pulse(); }
+}
+int local() { namespace A = ::Hidden; return A::pulse(); }
+"#;
+    assert_eq!(calls_with_target_lines(src), ["outer -> pulse:2"]);
+}
+
 #[test]
 fn relative_owners_select_the_declared_type_before_looking_up_the_member() {
     let global = "struct Motor { int run() { return 0; } static int count() { return 1; } };\n";

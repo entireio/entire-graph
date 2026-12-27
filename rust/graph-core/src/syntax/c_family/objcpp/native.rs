@@ -9,6 +9,7 @@ enum BindingScope {
     Instance,
     Local,
     Import(String),
+    Qualifier(String),
 }
 
 struct Binding {
@@ -24,6 +25,7 @@ struct Binding {
 #[derive(Default)]
 struct Names {
     scopes: HashSet<String>,
+    aliases: HashMap<String, String>,
     values: Vec<Binding>,
 }
 
@@ -37,24 +39,101 @@ fn qualified(scope: &str, name: &str) -> String {
 
 impl Names {
     fn owner(&self, scope: &str, name: &str, facts: &Facts) -> String {
-        let (scope, name) = name.strip_prefix("::").map_or((scope, name), |n| ("", n));
+        self.qualified_owner(scope, name, &self.values, facts)
+    }
+
+    fn qualified_owner(
+        &self,
+        scope: &str,
+        name: &str,
+        locals: &[Binding],
+        facts: &Facts,
+    ) -> String {
+        let (scope, name, locals) = name
+            .strip_prefix("::")
+            .map_or((scope, name, locals), |n| ("", n, &[]));
         // A private type may be used outside its namespace block. Only
         // the first component of a relative name searches outwards.
         let child = |parent: &str, part: &str| {
             facts
                 .namespace_scopes(parent)
                 .map(|s| qualified(s, part))
-                .find(|path| self.scopes.contains(path))
+                .find_map(|path| {
+                    self.aliases
+                        .get(&path)
+                        .cloned()
+                        .or_else(|| self.scopes.contains(&path).then_some(path))
+                })
         };
         let mut parts = name.split("::");
         let first = parts.next().unwrap_or_default();
-        let Some(mut path) = enclosing_scopes(scope).find_map(|s| child(s, first)) else {
+        let local = locals
+            .iter()
+            .rev()
+            .take_while(|v| v.scope != BindingScope::File)
+            .find_map(|v| match &v.scope {
+                BindingScope::Qualifier(target) if v.name == first => Some(target.clone()),
+                _ => None,
+            });
+        let Some(mut path) =
+            local.or_else(|| enclosing_scopes(scope).find_map(|s| child(s, first)))
+        else {
             return name.to_owned();
         };
         for part in parts {
             path = child(&path, part).unwrap_or_else(|| qualified(&path, part));
         }
         path
+    }
+
+    fn namespace_alias(
+        &mut self,
+        n: Node,
+        src: &[u8],
+        scope: &str,
+        block_end: Option<usize>,
+        facts: &Facts,
+    ) {
+        let Some(id) = n.field(b"name") else { return };
+        let Some(target) = n.children().into_iter().find(|c| {
+            c.start() >= id.end()
+                && matches!(
+                    c.ty(),
+                    b"namespace_identifier" | b"nested_namespace_specifier"
+                )
+        }) else {
+            return;
+        };
+        let mut path = String::new();
+        let mut pending = vec![target];
+        while let Some(part) = pending.pop() {
+            match part.ty() {
+                b"namespace_identifier" | b"::" => path.push_str(text(part, src)),
+                b"nested_namespace_specifier" => {
+                    pending.extend(part.all_children().into_iter().rev())
+                }
+                b"comment" => {}
+                _ => return,
+            }
+        }
+        // Bind once, before introducing the alias. A later namespace of
+        // the same name cannot change its target. An unknown target still
+        // hides any outer namespace with the alias's name.
+        let name = text(id, src);
+        let mut owner = self.owner(scope, &path, facts);
+        if !self.scopes.contains(&owner) {
+            owner = format!("<namespace@{}>", n.start());
+        }
+        if let Some(end) = block_end {
+            self.values.push(Binding {
+                name: name.into(),
+                ty: None,
+                visible: n.end()..end,
+                scope: BindingScope::Qualifier(owner),
+            });
+        } else {
+            self.aliases.insert(qualified(scope, name), owner);
+        }
     }
 
     fn import(
@@ -149,14 +228,21 @@ impl Names {
             _ => Some(parent),
         };
         if let Some(block) = container.filter(|b| !global && b.ty() != b"field_declaration_list") {
+            // A block type hides an outer namespace alias. A type alias
+            // alone does not identify the class that owns its methods.
+            let owner = if alias {
+                format!("<type@{}>", id.start())
+            } else {
+                qualified(scope, name)
+            };
             self.values.push(Binding {
                 name: name.into(),
                 ty: None,
                 visible: id.end()..block.end(),
-                scope: BindingScope::Local,
+                scope: BindingScope::Qualifier(owner),
             });
         } else {
-            if alias && global && !scope.is_empty() {
+            if alias && !scope.is_empty() {
                 self.scopes.insert(qualified(scope, name));
             }
             facts
@@ -525,7 +611,12 @@ fn call(
                     return Some(None);
                 }
                 // Resolve relative types where the field was declared.
-                return Some(field.ty.as_deref().map(|ty| names.owner(owner, ty, facts)));
+                return Some(
+                    field
+                        .ty
+                        .as_deref()
+                        .map(|ty| names.qualified_owner(owner, ty, &[], facts)),
+                );
             }
             let Some(base) = facts.bases.get(owner)?.as_deref() else {
                 break;
@@ -722,11 +813,26 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 if namespace && name.is_none() {
                     facts.anonymous.insert(scope.to_string(), child.clone());
                 }
+                // A nested namespace definition introduces each qualifier.
+                if namespace
+                    && n.field(b"name")
+                        .is_some_and(|id| id.ty() == b"nested_namespace_specifier")
+                {
+                    names.scopes.extend(
+                        enclosing_scopes(&child)
+                            .skip(1)
+                            .take_while(|parent| *parent != scope.as_ref())
+                            .map(str::to_owned),
+                    );
+                }
                 scope = child.into();
                 names.enter(&scope, n, src, facts);
             }
             b"alias_declaration" | b"type_definition" | b"enum_specifier" => {
                 names.declare_type(n, src, &scope, global, facts);
+            }
+            b"namespace_alias_definition" if !n.has_error() => {
+                names.namespace_alias(n, src, &scope, (!global).then_some(end), facts);
             }
             b"using_declaration" if !n.has_error() => {
                 names.import(n, src, &scope, (!global).then_some(end), facts);
