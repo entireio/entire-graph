@@ -140,7 +140,7 @@ accepts `--max-depth`. `cycles` needs the full profile for import evidence.
 | Command | What it does |
 | --- | --- |
 | `file <path>...` | What a file defines (with nesting), what it imports (internal targets first, with resolution and confidence), and which files import it. A unique path suffix names a file. Exit 2 when no indexed file matches. |
-| `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`; `--undirected` crosses relations either way. Exit 2 when no path is recorded within `--max-depth` (default 8). |
+| `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`. `--undirected` crosses relations either way and breaks ties in favor of a path entirely inside the repository. If every shortest path crosses an external symbol, text labels the external symbol and JSON sets `via_external` to `true`. Exit 2 when no path is recorded within `--max-depth` (default 8). |
 | `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`, and file-based routes such as Next.js `src/app/**/route.ts`) with their handlers, tools (`HANDLES_TOOL` and tool symbols), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
 | `cycles` | File import cycles, grouped by strongly connected component. `--condensed` shows every component and highlights pairs joined by a single edge. |
 
