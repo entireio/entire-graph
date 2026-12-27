@@ -72,6 +72,11 @@ while `this :: xs` has `xs` as its receiver.
 
 Only parsed parent types participate.
 The inheritance edges and method lookup use the same parent declarations.
+For a nested class, each enclosing template supplies its own types first,
+then visible types inherited from its parents. If `P` declares a trait
+`T` and `C extends P`, a class `D extends T` inside `C` inherits the
+methods of `P`'s `T`. Multiple paths to that same declaration agree.
+Distinct inherited candidates or a cycle leave the parent unresolved.
 A type declared in the current template takes precedence over an import.
 An explicit import can name a qualifier, and a wildcard respects renamed
 or excluded types. A path starting with `_root_.` starts at the root package,

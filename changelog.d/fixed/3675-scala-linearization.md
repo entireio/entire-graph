@@ -5,5 +5,6 @@ generic overrides, abstract declarations and local bindings. A block import
 that competes with an inherited method leaves the bare call unresolved.
 Infix operators ending in a colon use the receiver on the right.
 Root-qualified parents and parents following an early initializer retain
-their inheritance links. Ambiguous calls stay unresolved. Scala revision
-11 refreshes cached parent and call relations.
+their inheritance links. Nested classes can use types inherited by their
+enclosing class, including through a shared ancestor. Ambiguous calls stay
+unresolved. Scala revision 12 refreshes cached parent and call relations.

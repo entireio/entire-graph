@@ -65,6 +65,8 @@ pub(crate) struct Declaration {
     pub enclosing: Option<usize>,
     pub in_package: bool,
     pub singleton: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_to: Option<String>,
     // Preserve unknown positions without losing the other bases.
     pub parents: Vec<Option<Parent>>,
     pub formals: Vec<String>,
@@ -530,6 +532,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                             enclosing: owner,
                             in_package: package != 0,
                             singleton: n.ty() == b"object_definition",
+                            private_to: private_to(&children, src),
                             parents: parents(n, src),
                             formals: formals(n, src),
                         },

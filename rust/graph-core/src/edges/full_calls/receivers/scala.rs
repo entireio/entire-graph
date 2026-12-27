@@ -157,9 +157,13 @@ fn linearize<'a>(start: &'a str, bases: &Bases<'a>) -> (Vec<&'a str>, usize, boo
 }
 
 fn accessible(method: &Method, owner: &str, caller: &str) -> bool {
-    let Some(qualifier) = &method.private_to else {
-        return true;
-    };
+    method
+        .private_to
+        .as_deref()
+        .is_none_or(|q| visible_from(q, owner, caller))
+}
+
+fn visible_from(qualifier: &str, owner: &str, caller: &str) -> bool {
     let mut scope = owner;
     while let Some((outer, name)) = scope.rsplit_once('.') {
         if name == qualifier {
@@ -395,7 +399,8 @@ impl<'i, 'a> Lookup<'i, 'a> {
                     .map(|(s, _)| s),
             )
         };
-        let imported = |path: &str| {
+        let imported = |scope: &str, path: &str| {
+            let path = parents::qualified(scope, path);
             let (prefix, method) = path.rsplit_once('.')?;
             let Some(object) = *self.objects.get(prefix)? else {
                 return Some(None);
@@ -1786,6 +1791,250 @@ mod tests {
             "#,
             )],
             &[("Both.run", "Right.go")],
+        );
+    }
+
+    #[test]
+    fn scala_inherited_nested_type_links_parent_and_calls() {
+        check(
+            &[(
+                "Nested.scala",
+                r#"
+            class P { trait T { def go() = 1 } }
+            class C extends P {
+                class D extends T { def run() = this.go(); def bare() = go() }
+            }
+        "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [("D.bare", "T.go"), ("D.run", "T.go")]
+                );
+                let bases: Vec<_> = rows
+                    .iter()
+                    .filter(|r| {
+                        r.from_id.ends_with(":class:D")
+                            && matches!(r.kind.as_str(), "EXTENDS" | "IMPLEMENTS")
+                    })
+                    .map(|r| (r.kind.as_str(), r.to_id.as_str()))
+                    .collect();
+                assert_eq!(
+                    bases,
+                    [("IMPLEMENTS", "fixture:Scala:Nested.scala:trait:T")]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_nested_member_lookup_respects_scope_and_qualified_paths() {
+        dispatch(
+            &[
+                (
+                    "Members.scala",
+                    r#"
+                package lib
+                trait Parent {
+                    trait Service { def work() = 1 }
+                    object Items { trait Worker { def task() = 2 } }
+                }
+                trait Left extends Parent
+                trait Right extends Parent
+            "#,
+                ),
+                (
+                    "Decoy.scala",
+                    "package app\ntrait Service { def work() = 99 }",
+                ),
+                (
+                    "Client.scala",
+                    r#"
+                package app
+                import lib.{Parent => Alias}
+                class Inherited extends Alias {
+                    class Child extends Service { def run() = this.work() }
+                    class Nest { class Deep extends Service { def run() = work() } }
+                    class Qualified extends Items.Worker { def run() = this.task() }
+                }
+                class Diamond extends lib.Left with lib.Right {
+                    class Derived extends Service { def run() = work() }
+                }
+                class Shadow extends lib.Parent {
+                    trait Service { def work() = 5 }
+                    class Local extends Service { def run() = this.work() }
+                }
+                object Scope extends lib.Parent
+                class Outside extends Scope.Service { def run() = this.work() }
+                class RootPath extends _root_.app.Service { def run() = this.work() }
+                class Absent extends missing.Service { def run() = this.work() }
+            "#,
+                ),
+            ],
+            &[
+                ("Child.run", "Members.scala:method:Service.work"),
+                ("Deep.run", "Members.scala:method:Service.work"),
+                ("Qualified.run", "Members.scala:method:Worker.task"),
+                ("Derived.run", "Members.scala:method:Service.work"),
+                ("Local.run", "Client.scala:method:Service.work"),
+                ("Outside.run", "Members.scala:method:Service.work"),
+                ("RootPath.run", "Decoy.scala:method:Service.work"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_inherited_type_conflicts_and_cycles_block_outer_decoys() {
+        check(
+            &[
+                ("Left.scala", "trait Left { trait T { def go() = 1 } }"),
+                ("Right.scala", "trait Right { trait T { def go() = 2 } }"),
+                ("Decoy.scala", "trait T { def go() = 3 }"),
+                (
+                    "App.scala",
+                    r#"
+                class Both extends Left with Right { class Conflict extends T { def run() = this.go() } }
+                class A extends B
+                class B extends A { class Cycle extends T { def run() = go() } }
+                class Partial extends Left with Unknown { class Missing extends T { def run() = go() } }
+                class Good extends Left { class Only extends T { def run() = this.go() } }
+            "#,
+                ),
+            ],
+            |rows| {
+                assert_eq!(call_pairs(rows, |_| true), [("Only.run", "T.go")]);
+                for name in ["Conflict", "Cycle", "Missing"] {
+                    assert!(
+                        !rows
+                            .iter()
+                            .any(|r| matches!(r.kind.as_str(), "EXTENDS" | "IMPLEMENTS")
+                                && r.from_id.ends_with(&format!(":class:{name}"))
+                                && !r.to_id.starts_with("external:")),
+                        "{name}"
+                    );
+                }
+                assert!(rows.iter().any(|r| r.from_id.ends_with(":Only.run")
+                    && r.to_id.ends_with("Left.scala:method:T.go")));
+            },
+        );
+    }
+
+    #[test]
+    fn scala_inherited_types_require_acyclic_visible_members() {
+        dispatch(
+            &[
+                (
+                    "Host.scala",
+                    r#"
+                package app
+                class Client extends Base {
+                    class Hidden extends Secret { def run() = this.hidden() }
+                    class Visible extends Shared { def run() = this.ok() }
+                }
+                class LoopA extends LoopB { trait T { def go() = 0 } }
+                class LoopB extends LoopA { class Cyclic extends T { def run() = this.go() } }
+            "#,
+                ),
+                (
+                    "Base.scala",
+                    r#"
+                package app
+                class Base {
+                    private trait Secret { def hidden() = 0 }
+                    private[app] trait Shared { def ok() = 1 }
+                    private class Local extends Secret { def run() = this.hidden() }
+                }
+            "#,
+                ),
+                (
+                    "Other.scala",
+                    r#"
+                package outside
+                class Foreign extends app.Base {
+                    class Blocked extends Shared { def run() = this.ok() }
+                }
+            "#,
+                ),
+            ],
+            &[
+                ("Local.run", "Base.scala:method:Secret.hidden"),
+                ("Visible.run", "Base.scala:method:Shared.ok"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_inherited_type_qualifiers_bind_before_outer_paths() {
+        dispatch(
+            &[
+                (
+                    "User.scala",
+                    r#"
+                package app
+                import lib.Scope.{T => Alias}
+                class ViaAlias extends Alias { def run() = this.go() }
+                class Absolute extends _root_.lib.Scope.T { def run() = this.go() }
+                class Client extends lib.Base {
+                    class Selected extends Client.this.T { def run() = this.go() }
+                    class Inner {
+                        object Items
+                        class Blocked extends Items.T { def run() = this.go() }
+                    }
+                }
+                object Items { trait T { def go() = 0 } }
+            "#,
+                ),
+                (
+                    "Base.scala",
+                    r#"
+                package lib
+                object Scope extends Base
+                trait Base { trait T { def go() = 1 } }
+            "#,
+                ),
+            ],
+            &[
+                ("ViaAlias.run", "Base.scala:method:T.go"),
+                ("Absolute.run", "Base.scala:method:T.go"),
+                ("Selected.run", "Base.scala:method:T.go"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_inherited_types_distinguish_object_and_block_scopes() {
+        dispatch(
+            &[
+                (
+                    "Parent.scala",
+                    r#"
+                package app
+                trait Parent {
+                    trait T { def go() = 1 }
+                    object Items { trait Item { def task() = 2 } }
+                    def make() = { trait Temp { def hidden() = 0 }; 0 }
+                }
+            "#,
+                ),
+                (
+                    "Scope.scala",
+                    r#"
+                package app
+                class Scope { trait T { def go() = 3 } }
+                object Scope extends Parent
+                class User extends Scope.T { def run() = this.go() }
+                class Outer extends Parent {
+                    import Items.{Item => Alias}
+                    class Via extends Alias { def run() = this.task() }
+                    class Blocked extends Temp { def run() = this.hidden() }
+                }
+            "#,
+                ),
+            ],
+            &[
+                ("User.run", "Parent.scala:method:T.go"),
+                ("Via.run", "Parent.scala:method:Item.task"),
+            ],
         );
     }
 
