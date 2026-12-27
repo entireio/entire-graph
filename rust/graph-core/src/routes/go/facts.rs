@@ -979,7 +979,8 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
         let src = pf.src;
         // Collect both function/method declarations and top-level var initializer
         // closures so writes/escapes inside `var _ = func() { ... }()` are seen.
-        let mut bodies: Vec<(FnKey, Option<&str>, Option<Node>, Option<Node>, Node)> = Vec::new();
+        let mut bodies: Vec<(FnKey, Option<&str>, Option<Node>, Option<Node>, Node, bool)> =
+            Vec::new();
         for decl in pf.root.children() {
             if matches!(decl.ty(), b"function_declaration" | b"method_declaration") {
                 let Some((recv_ty, fname)) = fn_key(decl, src) else {
@@ -1002,6 +1003,7 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                     decl.field(b"parameters"),
                     decl.field(b"result"),
                     body,
+                    false,
                 ));
             } else if decl.ty() == b"var_declaration" {
                 let mut scan = vec![decl];
@@ -1013,21 +1015,38 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                             cur.field(b"parameters"),
                             cur.field(b"result"),
                             cur,
+                            false,
                         ));
-                    } else {
-                        if cur.ty() == b"unary_expression" {
-                            if let Some(id) = unwrap_addr_ident(cur, src) {
-                                if var_names.contains(id) {
-                                    var_written.insert(id.to_owned());
-                                }
+                    } else if cur.ty() == b"var_spec" {
+                        for val in spec_names_and_values(cur, src).1 {
+                            if val.ty() == b"func_literal" {
+                                bodies.push((
+                                    var_init_fn_key(pidx, val.start()),
+                                    None,
+                                    val.field(b"parameters"),
+                                    val.field(b"result"),
+                                    val,
+                                    false,
+                                ));
+                            } else {
+                                bodies.push((
+                                    var_init_fn_key(pidx, val.start()),
+                                    None,
+                                    None,
+                                    None,
+                                    val,
+                                    true,
+                                ));
+                                scan.push(val);
                             }
                         }
+                    } else {
                         scan.extend(cur.children());
                     }
                 }
             }
         }
-        for (fkey, rname, params_opt, result_opt, body) in bodies {
+        for (fkey, rname, params_opt, result_opt, body, skip_func_literals) in bodies {
             let mut fact_scopes: Vec<HashSet<&str>> = vec![HashSet::new()];
             let mut fact_consts: Vec<HashMap<&str, Option<String>>> = vec![HashMap::new()];
             let mut strip_mw_scopes: Vec<HashSet<&str>> = vec![HashSet::new()];
@@ -1136,6 +1155,9 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                         }
                     }
                     FactStep::Enter(n) => {
+                        if skip_func_literals && n.ty() == b"func_literal" {
+                            continue;
+                        }
                         if is_scope_node(n.ty()) {
                             fact_scopes.push(HashSet::new());
                             fact_consts.push(HashMap::new());

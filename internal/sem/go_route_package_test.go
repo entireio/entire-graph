@@ -2650,4 +2650,45 @@ func main() {
 			t.Fatalf("named result assignment tainted package prefix var (routes: %v)", routeRelationKeys(snapshot))
 		}
 	})
+
+	t.Run("pkg_var_initializer_strip_prefix_hides_pkg_router", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "router.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+const endpoint = "/x"
+
+var r = chi.NewRouter()
+var served = http.StripPrefix("/api", r)
+var okRouter = chi.NewRouter()
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import "net/http"
+
+func hidden(w http.ResponseWriter, req *http.Request) {}
+func okHandler(w http.ResponseWriter, req *http.Request) {}
+
+func register() {
+	r.Get(endpoint, hidden)
+	okRouter.Get("/ok", okHandler)
+	_ = served
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hasAnyRoute(snapshot, "/x") {
+			t.Fatalf("StripPrefix var initializer leaked bare /x (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findHandlesRoute(snapshot, "okHandler", "/ok"); !ok {
+			t.Fatalf("control okRouter missing /ok (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
 }
