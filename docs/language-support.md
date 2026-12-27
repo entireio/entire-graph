@@ -771,10 +771,39 @@ HDL syntax such as a module header with a port list or semicolon. The legacy
 Go engine inventories `.v` files as V.
 
 The structural parser recognizes modules, interfaces, packages, classes,
-functions and tasks. `CONSTRUCTS` links a module to its instantiated module
-or interface. `IMPORTS` links includes to repository files and package imports
-to packages. `CALLS` covers functions and tasks, including package-qualified
-calls. `EXTENDS` links a class to its base. Resolution skips ambiguous targets.
+functions and tasks. `symbols` lists ports and named instances under their
+enclosing module or interface. Port signatures include the declared direction,
+including when several names share one declaration or the direction appears
+in the module body. Verilog permits `ref` as a port name. SystemVerilog
+uses it as a direction. Named non-ANSI ports such as `.A(a)`, `.P(a[0])`
+and `.Low(a[3:0])` keep their external names and the direction declared
+for `a`. A concatenation has no single signal to supply that direction.
+
+In fast and full profiles, `CONSTRUCTS` links a module to the module or
+interface it instantiates. For `adder32 u_add (...);` inside `top`, the
+instance is `top.u_add` and `impact --symbol adder32` lists `top`.
+An instance uses the nearest visible module declaration. If `Outer` defines
+a nested `Leaf`, its `Leaf child()` resolves to `Outer.Leaf`. A module
+outside `Outer` can still instantiate a global `Leaf`.
+
+SystemVerilog properties and sequences retain calls in their expressions.
+For example, `not valid()` in a property calls the local function `valid`,
+while `not inv(y, x);` in the module declares a gate instance named `inv`.
+
+In the full profile, a SystemVerilog port declared as `data_bus source` or
+`data_bus.sink source` has a `USES_TYPE` edge to the `data_bus` interface.
+Port attributes do not change the binding. A direction keyword marks a
+data port. Type parameters, typedefs and visible classes, including those
+imported through a package wildcard, shadow a same-named interface. An
+explicit import also shadows that name. A non-ANSI port uses the types
+visible at its body declaration. A declaration can follow a completed
+block, task, function or nested module, including a closing label.
+Local declarations inside the block leave the outer port pending.
+Missing or ambiguous definitions leave the member visible without a binding.
+
+`IMPORTS` links includes to repository files and package imports to packages.
+`CALLS` covers functions and tasks, including package-qualified calls.
+`EXTENDS` links a class to its base.
 The parser checks declaration boundaries and delimiters without expanding
 macros, evaluating parameters or elaborating generate blocks.
 

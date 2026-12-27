@@ -80,6 +80,9 @@ pub struct Entity {
     pub name_line: usize,
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
+    /// Callables carry (parameter types, return type). SystemVerilog interface
+    /// ports carry (interface name, internal signal), with an empty signal
+    /// unless the header exposes the signal under an external name.
     pub signature_types: Option<Box<(String, String)>>,
     /// A test marker (annotation, attribute or decorator) makes this
     /// callable a test whatever its name.
@@ -305,6 +308,9 @@ pub struct Symbol {
     pub vue: Option<Box<VueDeclaration>>,
     pub name_line: usize,
     pub declaration_line: usize,
+    /// Preserves `Entity::signature_types` through overlays. For an interface
+    /// port the pair is (interface name, internal signal or empty), and the
+    /// callable signature pass skips it.
     pub signature_types: Option<Box<(String, String)>>,
     pub parameter_names: Option<Box<[String]>>,
     #[serde(skip)]
