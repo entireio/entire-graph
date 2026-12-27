@@ -89,22 +89,6 @@ fn tornado(f: &File, out: &mut Vec<Relation>) {
     }
 }
 
-fn handler<'a>(f: &'a File, h: &str) -> Option<&'a Symbol> {
-    let mut symbols = f
-        .symbols
-        .iter()
-        .filter(|s| !matches!(s.kind.as_str(), "type" | "interface" | "struct" | "class"));
-    if let Some(s) = symbols
-        .clone()
-        .find(|s| s.name == h || s.qualified_name == h)
-    {
-        return Some(s);
-    }
-    let (_, member) = h.split_once('.')?;
-    let mut found = symbols.by_ref().filter(|s| s.name == member);
-    found.next().filter(|_| found.next().is_none())
-}
-
 // ServeMux patterns may have a method and host before the path. Explicit
 // wildcards must occupy a whole segment, and catch-alls must be last.
 fn mux_path(pattern: &str) -> Option<&str> {

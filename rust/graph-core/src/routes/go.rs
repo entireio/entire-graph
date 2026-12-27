@@ -11,15 +11,15 @@ type FnKey<'a> = (&'a str, &'a str); // (receiver type name or "", function/meth
 const MAX_PREFIX_BYTES: usize = 2048;
 const MAX_MOUNT_DEPTH: usize = 16;
 const MAX_GROUP_CHAIN: usize = 128;
-/// Names bound by open scopes of a scoped walk, with a per-name count of
-/// the open scopes binding it, so a membership test is constant time.
+/// The innermost binding is available in constant time. Leaving a scope
+/// restores the previous value, including a shadowed declaration.
 #[derive(Default)]
-struct ScopedNames<'a> {
-    scopes: Vec<Vec<&'a str>>,
-    count: HashMap<&'a str, usize>,
+struct ScopedNames<'a, T = ()> {
+    scopes: Vec<Vec<(&'a str, Option<T>)>>,
+    current: HashMap<&'a str, T>,
 }
 
-impl<'a> ScopedNames<'a> {
+impl<'a, T: Default> ScopedNames<'a, T> {
     /// One open scope, as a walk that starts inside a function.
     fn with_scope() -> Self {
         let mut s = Self::default();
@@ -30,20 +30,24 @@ impl<'a> ScopedNames<'a> {
         self.scopes.push(Vec::new());
     }
     fn pop(&mut self) {
-        for name in self.scopes.pop().unwrap_or_default() {
-            if let Some(c) = self.count.get_mut(name) {
-                *c = c.saturating_sub(1);
+        for (name, previous) in self.scopes.pop().unwrap_or_default().into_iter().rev() {
+            if let Some(value) = previous {
+                self.current.insert(name, value);
+            } else {
+                self.current.remove(name);
             }
         }
     }
     fn bind(&mut self, name: &'a str) {
+        self.insert(name, T::default());
+    }
+    fn insert(&mut self, name: &'a str, value: T) {
         if let Some(top) = self.scopes.last_mut() {
-            top.push(name);
-            *self.count.entry(name).or_default() += 1;
+            top.push((name, self.current.insert(name, value)));
         }
     }
     fn contains(&self, name: &str) -> bool {
-        self.count.get(name).is_some_and(|&c| c > 0)
+        self.current.contains_key(name)
     }
 }
 
@@ -127,9 +131,20 @@ enum BindingKind {
     Unknown,
 }
 
+/// Capture the target at the registration site, while lexical bindings
+/// are in scope. An unknown parameter is not an inline handler.
+#[derive(Clone, Copy, Default)]
+enum Handler<'a> {
+    #[default]
+    Unknown,
+    Inline,
+    Named(&'a str, FnKey<'a>),
+}
+
 #[derive(Clone, Default)]
 struct Binding<'a> {
     kind: BindingKind,
+    handler: Handler<'a>,
     prefix: String,
     origin: Option<OriginId>,
     framework: &'static str,
@@ -306,6 +321,9 @@ struct Scope<'a> {
 
 #[derive(Default)]
 struct StripHelpers<'a> {
+    /// Function fields with a potentially stripping write. An empty owner
+    /// means the receiver of that write could not be identified.
+    strip_fields: HashMap<&'a str, HashSet<&'a str>>,
     declared_methods: HashSet<FnKey<'a>>,
     fn_params: HashMap<&'a str, Vec<bool>>,
     method_params: HashMap<FnKey<'a>, Vec<bool>>,
@@ -318,6 +336,14 @@ struct StripHelpers<'a> {
 }
 
 impl<'a> StripHelpers<'a> {
+    fn field_strips(&self, ty: &'a str, field: &'a str) -> bool {
+        !self.has_own_method(ty, field)
+            && self
+                .strip_fields
+                .get(field)
+                .is_some_and(|owners| ty.is_empty() || owners.contains("") || owners.contains(ty))
+    }
+
     fn has_own_method(&self, known_ty: &'a str, sel_name: &'a str) -> bool {
         !known_ty.is_empty() && self.declared_methods.contains(&(known_ty, sel_name))
     }
@@ -330,7 +356,10 @@ impl<'a> StripHelpers<'a> {
         }
     }
 
-    fn method_mask(&self, known_ty: &'a str, sel_name: &'a str) -> Option<Vec<bool>> {
+    fn selector_mask(&self, known_ty: &'a str, sel_name: &'a str) -> Option<Vec<bool>> {
+        if self.field_strips(known_ty, sel_name) {
+            return Some(vec![true]);
+        }
         if self.has_own_method(known_ty, sel_name) {
             return self.method_params.get(&(known_ty, sel_name)).cloned();
         }
@@ -376,7 +405,7 @@ struct Candidate<'a> {
     offset: usize,
     line: usize,
     path: String,
-    handler: &'a str,
+    handler: Handler<'a>,
     verb: Option<String>,
     is_chained: bool,
     is_pkg_http: bool,
@@ -498,12 +527,13 @@ fn param_names<'a>(param_decl: Node, src: &'a str) -> Vec<&'a str> {
         .collect()
 }
 
-fn func_param_slots<'a>(params: Node, src: &'a str) -> Vec<Option<&'a str>> {
+fn func_param_slots(params: Node, src: &str) -> Vec<Option<(&str, &str)>> {
     let mut slots = Vec::new();
     for p in params.children() {
         if is_param_decl(p.ty()) {
+            let ty = p.field(b"type").map_or("", |t| bare_type_name(t, src));
             for name in param_names(p, src) {
-                slots.push((name != "_").then_some(name));
+                slots.push((name != "_").then_some((name, ty)));
             }
         } else if p.ty() == b"variadic_parameter_declaration" {
             slots.push(None);
@@ -679,7 +709,12 @@ fn go_imports<'a>(root: Node, src: &'a str) -> HashMap<&'a str, &'static str> {
             if matches!(name, "" | "_" | ".") {
                 continue;
             }
-            imports.insert(name, framework_for_path(lookup_path).unwrap_or(""));
+            let package = if lookup_path == "time" {
+                "time"
+            } else {
+                framework_for_path(lookup_path).unwrap_or("")
+            };
+            imports.insert(name, package);
         }
     }
     imports
@@ -1212,6 +1247,27 @@ fn child_of_type(n: Node, ty: &[u8]) -> Option<Node> {
     n.children().into_iter().find(|c| c.ty() == ty)
 }
 
+/// The Go grammar wraps literal keys and values in literal_element nodes.
+/// A keyed element has two named operands, without key/value field labels.
+fn literal_operand(n: Node) -> Node {
+    if n.ty() == b"literal_element" {
+        n.children()
+            .into_iter()
+            .find(|c| c.ty() != b"comment")
+            .unwrap_or(n)
+    } else {
+        n
+    }
+}
+
+fn keyed_operands(n: Node) -> Option<(Node, Node)> {
+    let mut parts = n.children().into_iter().filter(|c| c.ty() != b"comment");
+    Some((
+        literal_operand(parts.next()?),
+        literal_operand(parts.next_back()?),
+    ))
+}
+
 /// An ordinary or variadic parameter declaration.
 fn is_param_decl(ty: &[u8]) -> bool {
     matches!(
@@ -1483,31 +1539,38 @@ fn collect_written_pkg_vars<'a>(
 // StripPrefix helpers pass (only runs when file contains "StripPrefix")
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, Copy, Default)]
+struct StripBinding<'a> {
+    slot: Option<usize>,
+    ty: &'a str,
+    strips: bool,
+    scope: usize,
+}
+
 struct MarkStripped<'a, 's> {
     src: &'a str,
-    scopes: Vec<HashMap<&'a str, (Option<usize>, &'a str)>>,
+    outer: &'s ScopedNames<'a, StripBinding<'a>>,
+    locals: ScopedNames<'a>,
     stripped: &'s mut [bool],
 }
 
 impl<'a> ScopeVisitor<'a> for MarkStripped<'a, '_> {
     fn push_scope(&mut self) {
-        self.scopes.push(HashMap::new());
+        self.locals.push();
     }
     fn pop_scope(&mut self) {
-        self.scopes.pop();
+        self.locals.pop();
     }
     fn bind(&mut self, name: &'a str, _: Option<Node>, _: &'a str) {
-        if let Some(top) = self.scopes.last_mut() {
-            top.insert(name, (None, ""));
-        }
+        self.locals.bind(name);
     }
     fn visit(&mut self, n: Node, _: &mut usize) -> bool {
         if n.ty() == b"identifier" {
             let name = &self.src[n.start()..n.end()];
-            if let Some((Some(slot), _)) =
-                self.scopes.iter().rev().find_map(|s| s.get(name).copied())
-            {
-                self.stripped[slot] = true;
+            if !self.locals.contains(name) {
+                if let Some(slot) = self.outer.current.get(name).and_then(|b| b.slot) {
+                    self.stripped[slot] = true;
+                }
             }
         }
         true
@@ -1517,13 +1580,14 @@ impl<'a> ScopeVisitor<'a> for MarkStripped<'a, '_> {
 fn mark_stripped_in<'a>(
     node: Node,
     src: &'a str,
-    base_scopes: &[HashMap<&'a str, (Option<usize>, &'a str)>],
+    outer: &ScopedNames<'a, StripBinding<'a>>,
     stripped: &mut [bool],
     budget: &mut usize,
 ) -> bool {
     let mut v = MarkStripped {
         src,
-        scopes: base_scopes.to_vec(),
+        outer,
+        locals: ScopedNames::default(),
         stripped,
     };
     walk_scoped(node, src, &mut v, budget)
@@ -1537,7 +1601,7 @@ struct StripParamWalk<'a, 'b> {
     src: &'a str,
     imports: &'b HashMap<&'a str, &'static str>,
     helpers: &'b StripHelpers<'a>,
-    scopes: Vec<HashMap<&'a str, (Option<usize>, &'a str)>>,
+    scopes: ScopedNames<'a, StripBinding<'a>>,
     stripped: Vec<bool>,
     /// Bindings the literal captures, looked up lazily in the enclosing
     /// scope chain: a local shadow wins over a same-file helper.
@@ -1545,72 +1609,122 @@ struct StripParamWalk<'a, 'b> {
 }
 
 impl<'a> StripParamWalk<'a, '_> {
-    fn lookup(&self, name: &str) -> Option<(Option<usize>, &'a str)> {
-        self.scopes
-            .iter()
-            .rev()
-            .find_map(|s| s.get(name).copied())
-            .or_else(|| (self.captured)(name).map(|(ty, _)| (None, ty)))
+    fn lookup(&self, name: &str) -> Option<StripBinding<'a>> {
+        self.scopes.current.get(name).copied().or_else(|| {
+            (self.captured)(name).map(|(ty, strips)| StripBinding {
+                slot: None,
+                ty,
+                strips,
+                scope: 0,
+            })
+        })
     }
 
-    /// Whether `name` is a captured binding whose value may strip a prefix.
-    fn captured_strips(&self, name: &str) -> bool {
-        !self.scopes.iter().any(|s| s.contains_key(name))
-            && (self.captured)(name).is_some_and(|(_, strips)| strips)
+    fn selector(&self, expr: Node) -> Option<(&'a str, &'a str)> {
+        let recv = unparen(expr.field(b"operand")?);
+        let field = expr.field(b"field")?;
+        let ty = if recv.ty() == b"identifier" {
+            let name = &self.src[recv.start()..recv.end()];
+            match self.lookup(name) {
+                Some(binding) => binding.ty,
+                None if self.imports.contains_key(name) => return None,
+                None => "",
+            }
+        } else {
+            expr_type_name(recv, self.src)
+        };
+        Some((ty, &self.src[field.start()..field.end()]))
+    }
+
+    fn value(&self, rhs: Node) -> StripBinding<'a> {
+        let rhs = unparen(rhs);
+        let strips = match rhs.ty() {
+            b"identifier" => {
+                let name = &self.src[rhs.start()..rhs.end()];
+                if let Some(binding) = self.lookup(name) {
+                    return binding;
+                }
+                self.helpers
+                    .fn_params
+                    .get(name)
+                    .is_some_and(|m| m.first() == Some(&true))
+            }
+            b"selector_expression" => self.selector(rhs).is_some_and(|(ty, name)| {
+                self.helpers
+                    .selector_mask(ty, name)
+                    .is_some_and(|m| m.first() == Some(&true))
+            }),
+            _ => false,
+        };
+        StripBinding {
+            strips,
+            ..Default::default()
+        }
     }
 }
 
 impl<'a> ScopeVisitor<'a> for StripParamWalk<'a, '_> {
     fn push_scope(&mut self) {
-        self.scopes.push(HashMap::new());
+        self.scopes.push();
     }
     fn pop_scope(&mut self) {
         self.scopes.pop();
     }
     fn bind(&mut self, name: &'a str, rhs_i: Option<Node>, ty: &'a str) {
-        let slot = rhs_i.filter(|r| r.ty() == b"identifier").and_then(|r| {
-            self.lookup(&self.src[r.start()..r.end()])
-                .and_then(|(s, _)| s)
-        });
-        if let Some(top) = self.scopes.last_mut() {
-            top.insert(name, (slot, ty));
+        let mut binding = rhs_i.map(|r| self.value(r)).unwrap_or_default();
+        if !ty.is_empty() {
+            binding.ty = ty;
         }
+        binding.scope = self.scopes.scopes.len();
+        self.scopes.insert(name, binding);
     }
     fn visit(&mut self, n: Node, budget: &mut usize) -> bool {
+        if n.ty() == b"assignment_statement" {
+            let lhs = n.field(b"left").map(list_items).unwrap_or_default();
+            let rhs = n.field(b"right").map(list_items).unwrap_or_default();
+            if lhs.len() == rhs.len() {
+                let values: Vec<_> = rhs.into_iter().map(|r| self.value(r)).collect();
+                for (target, value) in lhs.into_iter().zip(values) {
+                    let target = unparen(target);
+                    if target.ty() == b"identifier" {
+                        let name = &self.src[target.start()..target.end()];
+                        if let Some(b) = self.scopes.current.get_mut(name) {
+                            // A straight-line assignment replaces the old
+                            // value. A nested branch might not execute.
+                            if b.scope == self.scopes.scopes.len() {
+                                b.strips = value.strips;
+                                b.slot = value.slot;
+                            } else {
+                                b.strips |= value.strips;
+                                b.slot = b.slot.or(value.slot);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if n.ty() != b"call_expression" {
             return true;
         }
         let text = |x: Node| &self.src[x.start()..x.end()];
         if let Some(handler) = two_arg_strip_prefix_handler(n, self.src, self.imports, |name| {
-            self.lookup(name).is_some_and(|(s, _)| s.is_none())
+            self.lookup(name).is_some_and(|b| b.slot.is_none())
         }) {
             return mark_stripped_in(handler, self.src, &self.scopes, &mut self.stripped, budget);
         }
         if let Some(fun) = n.field(b"function").map(unparen) {
             let mask = match fun.ty() {
-                b"identifier" if self.captured_strips(text(fun)) => Some(vec![true]),
+                b"identifier" if self.lookup(text(fun)).is_some_and(|b| b.strips) => {
+                    Some(vec![true])
+                }
                 b"identifier" => self
                     .lookup(text(fun))
                     .is_none()
                     .then(|| self.helpers.fn_params.get(text(fun)).cloned())
                     .flatten(),
-                b"selector_expression" => {
-                    if let (Some(recv), Some(sel)) = (fun.field(b"operand"), fun.field(b"field")) {
-                        let recv = unparen(recv);
-                        if recv.ty() == b"identifier" && self.lookup(text(recv)).is_none() {
-                            None
-                        } else {
-                            let known_ty = if recv.ty() == b"identifier" {
-                                self.lookup(text(recv)).map_or("", |(_, ty)| ty)
-                            } else {
-                                expr_type_name(recv, self.src)
-                            };
-                            self.helpers.method_mask(known_ty, text(sel))
-                        }
-                    } else {
-                        None
-                    }
-                }
+                b"selector_expression" => self
+                    .selector(fun)
+                    .and_then(|(ty, name)| self.helpers.selector_mask(ty, name)),
                 _ => None,
             };
             if let Some(mask) = mask {
@@ -1636,7 +1750,7 @@ impl<'a> ScopeVisitor<'a> for StripParamWalk<'a, '_> {
 }
 
 fn stripped_params<'a>(
-    params: &[Option<&'a str>],
+    params: &[Option<(&'a str, &'a str)>],
     body: Node,
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
@@ -1647,17 +1761,24 @@ fn stripped_params<'a>(
     if !params.iter().any(Option::is_some) {
         return Some(vec![false; params.len()]);
     }
-    let mut top = HashMap::new();
+    let mut scopes = ScopedNames::with_scope();
     for (i, p) in params.iter().enumerate() {
-        if let Some(name) = p {
-            top.insert(*name, (Some(i), ""));
+        if let Some((name, ty)) = p {
+            scopes.insert(
+                *name,
+                StripBinding {
+                    slot: Some(i),
+                    ty,
+                    ..Default::default()
+                },
+            );
         }
     }
     let mut v = StripParamWalk {
         src,
         imports,
         helpers,
-        scopes: vec![top],
+        scopes,
         stripped: vec![false; params.len()],
         captured,
     };
@@ -1720,14 +1841,14 @@ fn compute_strip_helpers<'a>(
     root: Node,
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
+    mut helpers: StripHelpers<'a>,
     budget: &mut usize,
 ) -> Option<StripHelpers<'a>> {
     if !src.contains("StripPrefix") {
-        return Some(StripHelpers::default());
+        return Some(helpers);
     }
     let text = |n: Node| &src[n.start()..n.end()];
-    let mut funcs: Vec<(bool, &'a str, &'a str, Vec<Option<&'a str>>, Node)> = Vec::new();
-    let mut helpers = StripHelpers::default();
+    let mut funcs = Vec::new();
     for decl in root.children() {
         if !matches!(decl.ty(), b"function_declaration" | b"method_declaration") {
             continue;
@@ -1749,12 +1870,17 @@ fn compute_strip_helpers<'a>(
         if is_method && !recv_ty.is_empty() {
             helpers.declared_methods.insert((recv_ty, name));
         }
+        let receiver = decl
+            .field(b"receiver")
+            .and_then(|r| child_of_type(r, b"parameter_declaration"))
+            .and_then(|p| param_names(p, src).first().copied());
         funcs.push((
             is_method,
             recv_ty,
             name,
             func_param_slots(params, src),
             body,
+            receiver,
         ));
     }
     // A worklist over the call relation: a function is walked again only
@@ -1783,8 +1909,9 @@ fn compute_strip_helpers<'a>(
     let mut work: Vec<usize> = (0..funcs.len()).rev().collect();
     while let Some(i) = work.pop() {
         queued[i] = false;
-        let (is_method, recv_ty, name, ref slots, body) = funcs[i];
-        let next = stripped_params(slots, body, src, imports, &helpers, &|_| None, budget)?;
+        let (is_method, recv_ty, name, ref slots, body, receiver) = funcs[i];
+        let captured = |n: &str| (receiver == Some(n)).then_some((recv_ty, false));
+        let next = stripped_params(slots, body, src, imports, &helpers, &captured, budget)?;
         let mut changed = false;
         if next.iter().any(|&b| b) {
             let entry = if is_method {
@@ -1812,7 +1939,7 @@ fn compute_strip_helpers<'a>(
             }
         }
     }
-    for &(is_method, recv_ty, name, _, body) in &funcs {
+    for &(is_method, recv_ty, name, _, body, _) in &funcs {
         if returns_stripping_closure(body, src, imports, &helpers, budget)? {
             if is_method {
                 helpers.method_factories.insert((recv_ty, name));
@@ -1828,6 +1955,44 @@ fn compute_strip_helpers<'a>(
 // ---------------------------------------------------------------------------
 // Unified Resolver (single statement/expression walker + taint_params + emit)
 // ---------------------------------------------------------------------------
+
+/// Facts needed to distinguish data passed to an imported middleware
+/// factory from a function value. Named receivers also qualify field writes.
+#[derive(Clone, Copy, Default, Hash, PartialEq, Eq)]
+enum Argument<'a> {
+    #[default]
+    Unknown,
+    Data,
+    Named(&'a str),
+    Anonymous(usize),
+}
+
+impl<'a> Argument<'a> {
+    fn owner(self) -> &'a str {
+        match self {
+            Self::Named(name) => name,
+            _ => "",
+        }
+    }
+}
+
+#[derive(Default)]
+struct WriteFacts<'a> {
+    locals: ScopedNames<'a, Argument<'a>>,
+    package: HashMap<&'a str, Argument<'a>>,
+    data_fields: HashSet<(Argument<'a>, &'a str)>,
+}
+
+impl<'a> WriteFacts<'a> {
+    fn get(&self, name: &str) -> Argument<'a> {
+        self.locals
+            .current
+            .get(name)
+            .or_else(|| self.package.get(name))
+            .copied()
+            .unwrap_or_default()
+    }
+}
 
 struct Resolver<'a> {
     src: &'a str,
@@ -1846,9 +2011,6 @@ struct Resolver<'a> {
     declared_methods: HashSet<(&'a str, &'a str)>,
     /// Declared types of package variables, for closures that capture them.
     pkg_var_types: HashMap<&'a str, &'a str>,
-    /// Fields whose writes may give them a stripping middleware
-    /// (`collect_strip_fields`).
-    strip_fields: HashSet<&'a str>,
     /// Package-level variables whose initializer or any write may give them
     /// a stripping middleware, classified like field writes, file-wide.
     strip_pkg_vars: HashSet<&'a str>,
@@ -2027,8 +2189,11 @@ impl<'a> Resolver<'a> {
 
     fn recv_type_of(&self, recv: Node) -> &'a str {
         if recv.ty() == b"identifier" {
-            self.lookup_id(self.text(recv))
-                .map_or("", |bid| self.bindings[bid].type_name)
+            let name = self.text(recv);
+            self.lookup_id(name).map_or_else(
+                || self.pkg_var_types.get(name).copied().unwrap_or(""),
+                |bid| self.bindings[bid].type_name,
+            )
         } else {
             expr_type_name(recv, self.src)
         }
@@ -2085,34 +2250,26 @@ impl<'a> Resolver<'a> {
                 }
                 any
             }
-            // A field assigned a stripping value anywhere before (`s.strip`).
-            b"selector_expression"
-                if expr
-                    .field(b"field")
-                    .is_some_and(|f| self.strip_fields.contains(self.text(f))) =>
-            {
-                true
-            }
             b"selector_expression" => {
-                // A method value `w.Wrap` on a variable or package variable:
-                // a same-file method that strips the handler it is given.
+                // A method value or a function field on a bound receiver.
                 let (Some(recv), Some(sel)) = (expr.field(b"operand"), expr.field(b"field")) else {
                     return Some(false);
                 };
                 let recv = unparen(recv);
-                if recv.ty() != b"identifier" {
+                if recv.ty() == b"identifier"
+                    && self.imports.contains_key(self.text(recv))
+                    && !self.is_local_declared(self.text(recv))
+                {
                     return Some(false);
                 }
-                let name = self.text(recv);
-                let ty = match self.lookup_id(name) {
-                    Some(bid) => self.bindings[bid].type_name,
-                    None => self.pkg_var_types.get(name).copied().unwrap_or(""),
-                };
-                !ty.is_empty()
-                    && self
-                        .helpers
-                        .method_mask(ty, self.text(sel))
+                let ty = self.recv_type_of(recv);
+                if ty.is_empty() {
+                    self.helpers.field_strips(ty, self.text(sel))
+                } else {
+                    self.helpers
+                        .selector_mask(ty, self.text(sel))
                         .is_some_and(|m| m.first() == Some(&true))
+                }
             }
             b"func_literal" => {
                 let mut budget = self.budget;
@@ -2124,13 +2281,15 @@ impl<'a> Resolver<'a> {
                         lookups.set(lookups.get() + 1);
                         if let Some(bid) = this.lookup_id(name) {
                             let b = &this.bindings[bid];
-                            // As in the Go implementation, a function value
-                            // that does not strip leaves the name to a
-                            // same-file helper of that spelling.
+                            // Preserve the helper fallback for captured
+                            // untyped, non-stripping values.
                             if b.type_name.is_empty() && !b.strip_mw {
                                 return None;
                             }
                             return Some((b.type_name, b.strip_mw));
+                        }
+                        if this.strip_pkg_vars.contains(name) {
+                            return Some(("", true));
                         }
                         this.pkg_var_types.get(name).map(|&ty| (ty, false))
                     };
@@ -2219,6 +2378,70 @@ impl<'a> Resolver<'a> {
         })
     }
 
+    fn handler_value(&self, expr: Node) -> Handler<'a> {
+        let expr = unparen(expr);
+        match expr.ty() {
+            b"identifier" => {
+                let name = self.text(expr);
+                if let Some(id) = self.lookup_id(name) {
+                    if self.bindings[id].local {
+                        return self.bindings[id].handler;
+                    }
+                }
+                Handler::Named(name, ("", name))
+            }
+            b"selector_expression" => {
+                let (Some(recv), Some(field)) = (expr.field(b"operand"), expr.field(b"field"))
+                else {
+                    return Handler::Unknown;
+                };
+                let ty = self.recv_type_of(unparen(recv));
+                let key = (ty, self.text(field));
+                if !ty.is_empty() && self.declared_methods.contains(&key) {
+                    Handler::Named(self.text(expr), key)
+                } else {
+                    Handler::Unknown
+                }
+            }
+            b"func_literal" | b"call_expression" => Handler::Inline,
+            _ => Handler::Unknown,
+        }
+    }
+
+    fn registration_handler(&self, arg: Node, handle: bool) -> Handler<'a> {
+        if !handle {
+            return self.handler_value(arg);
+        }
+        // Handle accepts handler objects and factories. Only a HandlerFunc
+        // conversion exposes the function passed to it.
+        let call = unparen(arg);
+        if call.ty() == b"call_expression" {
+            if let Some(fun) = call.field(b"function").map(unparen) {
+                let conversion = match fun.ty() {
+                    b"identifier" => {
+                        self.text(fun) == "HandlerFunc" && !self.is_declared("HandlerFunc")
+                    }
+                    b"selector_expression" => {
+                        fun.field(b"field")
+                            .is_some_and(|f| self.text(f) == "HandlerFunc")
+                            && fun.field(b"operand").is_some_and(|p| {
+                                p.ty() == b"identifier"
+                                    && !self.is_local_declared(self.text(p))
+                                    && framework_of(self.text(p), &self.imports) == "http"
+                            })
+                    }
+                    _ => false,
+                };
+                if conversion {
+                    if let [inner] = call_args(call).as_slice() {
+                        return self.handler_value(*inner);
+                    }
+                }
+            }
+        }
+        Handler::Inline
+    }
+
     fn eval_value(&mut self, expr: Node) -> Option<(Binding<'a>, Option<BindingId>)> {
         let expr = unparen(expr);
         let depth = self.fn_depth;
@@ -2287,11 +2510,13 @@ impl<'a> Resolver<'a> {
             }
             // An unbound name may be a same-file stripping middleware function.
             let mut b = Binding::unknown(true, "", depth);
+            b.handler = self.handler_value(expr);
             b.strip_mw = self.eval_may_strip(expr)?;
             return Some((b, None));
         }
         let strip_mw = self.eval_may_strip(expr)?;
         let mut b = Binding::unknown(true, expr_type_name(expr, self.src), depth);
+        b.handler = self.handler_value(expr);
         b.strip_mw = strip_mw;
         if expr.ty() == b"func_literal" {
             b.captures = Some(std::rc::Rc::from(self.closure_captures(expr)?));
@@ -2458,93 +2683,234 @@ impl<'a> Resolver<'a> {
         oid
     }
 
-    /// Pre-pass over every write to a field (`s.f = v`, `S{f: v}`) and to a
-    /// package-level variable (its initializer or an unshadowed `v = …`),
-    /// reading only the expression written, with no value tracking. A write
-    /// is directly stripping (a stripping literal, an unshadowed top-level
-    /// stripping function, a `StripPrefix` call on an imported package),
-    /// directly non-stripping (a closed non-stripping literal, an unshadowed
-    /// top-level function that does not strip, a selector into or another
-    /// call into an imported package, `nil`), or unknown (anything else: a
-    /// local, a parameter, a method, a same-file call result, …). A field or
-    /// package variable may strip when a write is directly stripping, or
-    /// unknown in a file that contains stripping code (a `StripPrefix` call
-    /// on an imported package, read from the syntax tree). Order and
-    /// overwrites are not analysed, for fields and package variables alike.
+    fn argument_type(&self, ty: Node) -> Argument<'a> {
+        let base = unstar(ty);
+        match base.ty() {
+            b"struct_type" => Argument::Anonymous(base.start()),
+            b"qualified_type" => {
+                // Pointers to imported objects cannot be called as functions.
+                // An imported named type by itself could be a function type.
+                let package = base
+                    .field(b"package")
+                    .and_then(|p| self.imports.get(self.text(p)));
+                if (ty.ty() == b"pointer_type" && package.is_some())
+                    || (package == Some(&"time")
+                        && base
+                            .field(b"name")
+                            .is_some_and(|n| self.text(n) == "Duration"))
+                {
+                    Argument::Data
+                } else {
+                    Argument::Unknown
+                }
+            }
+            b"type_identifier" => {
+                let name = self.text(base);
+                if is_builtin_type(name) && !matches!(name, "any" | "error") {
+                    Argument::Data
+                } else {
+                    Argument::Named(name)
+                }
+            }
+            _ => Argument::Unknown,
+        }
+    }
+
+    fn record_data_fields(&self, facts: &mut WriteFacts<'a>, owner: Argument<'a>, ty: Node) {
+        if let Some(list) = child_of_type(ty, b"field_declaration_list") {
+            for field in list.children() {
+                if field
+                    .field(b"type")
+                    .is_some_and(|t| self.argument_type(t) == Argument::Data)
+                {
+                    for name in field
+                        .children()
+                        .into_iter()
+                        .filter(|c| c.ty() == b"field_identifier")
+                    {
+                        facts.data_fields.insert((owner, self.text(name)));
+                    }
+                }
+            }
+        }
+    }
+
+    fn argument_value(&self, value: Node, facts: &WriteFacts<'a>) -> Argument<'a> {
+        let value = unparen(value);
+        match value.ty() {
+            b"identifier" => facts.get(self.text(value)),
+            b"selector_expression" => {
+                let (Some(recv), Some(field)) =
+                    (value.field(b"operand").map(unparen), value.field(b"field"))
+                else {
+                    return Argument::Unknown;
+                };
+                let name = self.text(recv);
+                let member = self.text(field);
+                if recv.ty() == b"identifier"
+                    && (facts.data_fields.contains(&(facts.get(name), member))
+                        || (!facts.locals.contains(name)
+                            && self.imports.get(name) == Some(&"time")
+                            && matches!(
+                                member,
+                                "Nanosecond"
+                                    | "Microsecond"
+                                    | "Millisecond"
+                                    | "Second"
+                                    | "Minute"
+                                    | "Hour"
+                            )))
+                {
+                    Argument::Data
+                } else {
+                    Argument::Unknown
+                }
+            }
+            b"int_literal"
+            | b"float_literal"
+            | b"interpreted_string_literal"
+            | b"raw_string_literal"
+            | b"rune_literal"
+            | b"true"
+            | b"false"
+            | b"binary_expression" => Argument::Data,
+            _ => match expr_type_name(value, self.src) {
+                "" => Argument::Unknown,
+                name => Argument::Named(name),
+            },
+        }
+    }
+
+    /// Collect every write to a field or package variable. A write through
+    /// an imported factory is safe only if its arguments cannot pass on a
+    /// stripping middleware. Unknown writes remain conservative in a file
+    /// with stripping code, regardless of declaration or execution order.
     fn collect_strip_fields(&mut self, root: Node) -> bool {
-        enum Step {
-            Node(Node),
+        enum Step<'a> {
+            Node(Node, &'a str),
             /// Leaving a scope; `true` for a function or literal.
             Exit(bool),
         }
         let mut file_strips = false;
         let mut funcs: HashSet<&'a str> = HashSet::new();
-        let mut pkg_vars: HashSet<&'a str> = HashSet::new();
+        let mut facts = WriteFacts::default();
         for d in root.children() {
             if d.ty() == b"function_declaration" {
                 if let Some(name) = d.field(b"name") {
                     funcs.insert(self.text(name));
                 }
             }
+            if d.ty() == b"const_declaration" {
+                for spec in decl_specs(d, b"const_spec", b"const_spec_list") {
+                    for name in spec_names(spec, self.src) {
+                        facts.package.insert(name, Argument::Data);
+                    }
+                }
+            }
+            if d.ty() == b"type_declaration" {
+                for spec in decl_specs(d, b"type_spec", b"type_spec_list") {
+                    if let (Some(name), Some(ty)) = (spec.field(b"name"), spec.field(b"type")) {
+                        self.record_data_fields(&mut facts, Argument::Named(self.text(name)), ty);
+                    }
+                }
+            }
             if d.ty() == b"var_declaration" {
                 for spec in decl_specs(d, b"var_spec", b"var_spec_list") {
-                    pkg_vars.extend(spec_names(spec, self.src));
+                    if let Some(ty) = spec.field(b"type") {
+                        let arg = self.argument_type(ty);
+                        self.record_data_fields(&mut facts, arg, unstar(ty));
+                        for name in spec_names(spec, self.src) {
+                            facts.package.insert(name, arg);
+                        }
+                    }
                 }
             }
         }
-        // One shared scope chain of open functions and literals, with
-        // constant-time shadow checks, and the start of the outermost
-        // declaration being walked (None at package level).
-        let mut scopes = ScopedNames::default();
-        let mut outer: Vec<usize> = Vec::new();
-        let mut writes: Vec<(&'a str, Option<bool>)> = Vec::new();
-        // Writes to package-level variables, classified the same way, with
-        // the declaration that makes each (None for an initializer).
+        let mut fn_depth = 0;
+        let mut writes = Vec::new();
+        // Initializers and unshadowed assignments to package variables.
         let mut var_writes: Vec<(&'a str, Option<bool>)> = Vec::new();
-        let mut stack = vec![Step::Node(root)];
+        let mut stack = vec![Step::Node(root, "")];
         while let Some(step) = stack.pop() {
-            let n = match step {
+            let (n, owner) = match step {
                 Step::Exit(is_fn) => {
-                    scopes.pop();
+                    facts.locals.pop();
                     if is_fn {
-                        outer.pop();
+                        fn_depth -= 1;
                     }
                     continue;
                 }
-                Step::Node(n) => n,
+                Step::Node(n, owner) => (n, owner),
             };
             if !charge(&mut self.budget, 1) {
                 return false;
             }
             match n.ty() {
                 b"function_declaration" | b"method_declaration" | b"func_literal" => {
-                    if outer.len() >= MAX_FN_NESTING {
+                    if fn_depth >= MAX_FN_NESTING {
                         return false;
                     }
-                    scopes.push();
-                    outer.push(n.start());
+                    facts.locals.push();
+                    fn_depth += 1;
                     stack.push(Step::Exit(true));
                 }
                 // A block or statement scope: its declarations end with it.
-                ty if is_aux_scope(ty) => {
-                    scopes.push();
+                ty if is_aux_scope(ty) || ty == b"type_switch_statement" => {
+                    facts.locals.push();
                     stack.push(Step::Exit(false));
+                    if let Some(alias) = n.field(b"alias") {
+                        for item in list_items(alias) {
+                            facts.locals.bind(self.text(item));
+                        }
+                    }
                 }
                 b"parameter_declaration" | b"variadic_parameter_declaration" => {
+                    let arg = n
+                        .field(b"type")
+                        .map(|ty| self.argument_type(ty))
+                        .unwrap_or_default();
                     for (name, _) in param_name_nodes(n, self.src) {
-                        scopes.bind(name);
+                        facts.locals.insert(name, arg);
                     }
                 }
-                b"var_spec" => {
+                b"const_spec" => {
                     for name in spec_names(n, self.src) {
-                        scopes.bind(name);
+                        facts.locals.insert(name, Argument::Data);
                     }
                 }
-                b"short_var_declaration" | b"range_clause" => {
+                b"var_spec" | b"short_var_declaration" if fn_depth != 0 => {
+                    let short = n.ty() == b"short_var_declaration";
+                    let names = if short {
+                        n.field(b"left")
+                            .map(list_items)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|l| self.text(l))
+                            .collect()
+                    } else {
+                        spec_names(n, self.src)
+                    };
+                    let vals = n
+                        .field(if short { b"right" } else { b"value" })
+                        .map(list_items)
+                        .unwrap_or_default();
+                    let ty = n.field(b"type").map(|t| self.argument_type(t));
+                    let values: Vec<_> = vals
+                        .iter()
+                        .map(|&v| self.argument_value(v, &facts))
+                        .collect();
+                    for (i, name) in names.iter().enumerate() {
+                        let arg = ty
+                            .or_else(|| (names.len() == values.len()).then(|| values[i]))
+                            .unwrap_or_default();
+                        facts.locals.insert(name, arg);
+                    }
+                }
+                b"range_clause" | b"receive_statement" if has_short_define(n) => {
                     for l in n.field(b"left").map(list_items).unwrap_or_default() {
                         let l = unparen(l);
                         if l.ty() == b"identifier" {
-                            scopes.bind(self.text(l));
+                            facts.locals.bind(self.text(l));
                         }
                     }
                 }
@@ -2567,15 +2933,15 @@ impl<'a> Resolver<'a> {
                 }
                 _ => {}
             }
-            let mut field_writes: Vec<(bool, &'a str, Node)> = Vec::new();
+            let mut field_writes = Vec::new();
             match n.ty() {
                 // A package-level variable's initializer.
-                b"var_spec" if outer.is_empty() => {
+                b"var_spec" if fn_depth == 0 => {
                     let names = spec_names(n, self.src);
                     let vals = n.field(b"value").map(list_items).unwrap_or_default();
                     if names.len() == vals.len() {
                         for (name, v) in names.into_iter().zip(vals) {
-                            field_writes.push((true, name, v));
+                            field_writes.push((None, name, v));
                         }
                     }
                 }
@@ -2587,62 +2953,62 @@ impl<'a> Resolver<'a> {
                             let l = unparen(l);
                             if l.ty() == b"selector_expression" {
                                 if let Some(f) = l.field(b"field") {
-                                    field_writes.push((false, self.text(f), r));
+                                    let ty = l
+                                        .field(b"operand")
+                                        .map(|recv| self.argument_value(recv, &facts).owner())
+                                        .unwrap_or("");
+                                    field_writes.push((Some(ty), self.text(f), r));
                                 }
                             } else if l.ty() == b"identifier" {
                                 // An unshadowed write to a package variable.
                                 let name = self.text(l);
-                                if pkg_vars.contains(name) && !scopes.contains(name) {
-                                    field_writes.push((true, name, r));
+                                if self.pkg_vars.contains(name) && !facts.locals.contains(name) {
+                                    field_writes.push((None, name, r));
                                 }
                             }
                         }
                     }
                 }
                 b"keyed_element" => {
-                    let parts: Vec<Node> = n
-                        .children()
-                        .into_iter()
-                        .filter(|c| c.ty() != b"comment")
-                        .collect();
-                    if parts.len() >= 2 {
-                        let key = parts[0];
-                        let key = key
-                            .children()
-                            .into_iter()
-                            .find(|c| c.ty() != b"comment")
-                            .unwrap_or(key);
-                        let val = parts[parts.len() - 1];
-                        let val = val
-                            .children()
-                            .into_iter()
-                            .find(|c| c.ty() != b"comment")
-                            .filter(|_| val.ty() == b"literal_element")
-                            .unwrap_or(val);
+                    if let Some((key, val)) = keyed_operands(n) {
                         if matches!(key.ty(), b"identifier" | b"field_identifier") {
-                            field_writes.push((false, self.text(key), val));
+                            field_writes.push((Some(owner), self.text(key), val));
                         }
                     }
                 }
                 _ => {}
             }
-            for (is_var, field, val) in field_writes {
+            for (receiver, field, val) in field_writes {
                 let v = unparen(val);
-                let Some(direct) = self.classify_write(v, &funcs, &scopes, 0) else {
+                let Some(direct) = self.classify_write(v, &funcs, &facts, 0) else {
                     return false;
                 };
-                if is_var {
-                    var_writes.push((field, direct));
+                if let Some(ty) = receiver {
+                    writes.push((ty, field, direct));
                 } else {
-                    writes.push((field, direct));
+                    var_writes.push((field, direct));
                 }
             }
             // Children in source order, so declarations precede later uses.
-            stack.extend(n.children().into_iter().rev().map(Step::Node));
+            let literal_owner = match n.ty() {
+                b"composite_literal" => expr_type_name(n, self.src),
+                b"literal_value" => owner,
+                _ => "",
+            };
+            stack.extend(
+                n.children()
+                    .into_iter()
+                    .rev()
+                    .map(|c| Step::Node(c, literal_owner)),
+            );
         }
-        for (field, direct) in writes {
+        for (ty, field, direct) in writes {
             if direct == Some(true) || (direct.is_none() && file_strips) {
-                self.strip_fields.insert(field);
+                self.helpers
+                    .strip_fields
+                    .entry(field)
+                    .or_default()
+                    .insert(ty);
             }
         }
         for (var, direct) in var_writes {
@@ -2663,7 +3029,7 @@ impl<'a> Resolver<'a> {
         &mut self,
         v: Node,
         funcs: &HashSet<&'a str>,
-        scopes: &ScopedNames<'a>,
+        facts: &WriteFacts<'a>,
         depth: usize,
     ) -> Option<Option<bool>> {
         if !charge(&mut self.budget, 1) {
@@ -2676,7 +3042,7 @@ impl<'a> Resolver<'a> {
         let import_ident = |this: &Self, o: Node| {
             o.ty() == b"identifier"
                 && this.imports.contains_key(this.text(o))
-                && !scopes.contains(this.text(o))
+                && !facts.locals.contains(this.text(o))
         };
         Some(match v.ty() {
             b"func_literal" => {
@@ -2699,7 +3065,49 @@ impl<'a> Resolver<'a> {
             b"binary_expression" => {
                 let mut out = Some(false);
                 for side in [v.field(b"left"), v.field(b"right")].into_iter().flatten() {
-                    match self.classify_write(side, funcs, scopes, depth + 1)? {
+                    match self.classify_write(side, funcs, facts, depth + 1)? {
+                        Some(true) => return Some(Some(true)),
+                        None => out = None,
+                        Some(false) => {}
+                    }
+                }
+                out
+            }
+            // Data arguments, including imported options literals. Inspect
+            // the values, since an options field can itself be a callback.
+            b"identifier" | b"selector_expression"
+                if depth > 0 && self.argument_value(v, facts) == Argument::Data =>
+            {
+                Some(false)
+            }
+            b"composite_literal"
+                if depth > 0
+                    && v.field(b"type").is_some_and(|ty| {
+                        (ty.ty() == b"qualified_type"
+                            && ty.field(b"package").is_some_and(|p| {
+                                self.imports.contains_key(self.text(p))
+                                    && !facts.locals.contains(self.text(p))
+                            }))
+                            || (matches!(ty.ty(), b"slice_type" | b"array_type")
+                                && ty
+                                    .field(b"element")
+                                    .is_some_and(|t| self.argument_type(t) == Argument::Data))
+                    }) =>
+            {
+                let Some(body) = v.field(b"body") else {
+                    return Some(None);
+                };
+                let mut out = Some(false);
+                for elem in body.children().into_iter().filter(|e| e.ty() != b"comment") {
+                    let val = if elem.ty() == b"keyed_element" {
+                        let Some((_, value)) = keyed_operands(elem) else {
+                            return Some(None);
+                        };
+                        value
+                    } else {
+                        literal_operand(elem)
+                    };
+                    match self.classify_write(val, funcs, facts, depth + 1)? {
                         Some(true) => return Some(Some(true)),
                         None => out = None,
                         Some(false) => {}
@@ -2726,7 +3134,7 @@ impl<'a> Resolver<'a> {
                 } else {
                     let mut out = Some(false);
                     for a in call_args(v) {
-                        match self.classify_write(a, funcs, scopes, depth + 1)? {
+                        match self.classify_write(a, funcs, facts, depth + 1)? {
                             Some(true) => {
                                 out = Some(true);
                                 break;
@@ -2739,7 +3147,9 @@ impl<'a> Resolver<'a> {
                 }
             }
             // A top-level function, not shadowed where it is written.
-            b"identifier" if funcs.contains(self.text(v)) && !scopes.contains(self.text(v)) => {
+            b"identifier"
+                if funcs.contains(self.text(v)) && !facts.locals.contains(self.text(v)) =>
+            {
                 let name = self.text(v);
                 Some(
                     self.helpers
@@ -4086,17 +4496,25 @@ impl<'a> Resolver<'a> {
             }
         }
 
-        // Same-file stripping helper calls.
+        // Same-file stripping helper calls, including a field called as
+        // a function and a local copy of the middleware.
         let strip_mask = match fun.ty() {
+            b"identifier"
+                if self
+                    .lookup_id(name)
+                    .is_some_and(|id| self.bindings[id].strip_mw) =>
+            {
+                Some(vec![true])
+            }
             b"identifier" => (!self.is_local_declared(name))
                 .then(|| self.helpers.fn_params.get(name).cloned())
                 .flatten(),
             b"selector_expression" => recv_node.and_then(|rn| {
-                if rn.ty() == b"identifier" && !self.is_local_declared(self.text(rn)) {
-                    None
-                } else {
-                    self.helpers.method_mask(self.recv_type_of(rn), method)
+                if rn.ty() == b"identifier" && !self.is_declared(self.text(rn)) {
+                    return None;
                 }
+                self.helpers
+                    .selector_mask(self.recv_type_of(rn), self.text(fun.field(b"field")?))
             }),
             _ => None,
         };
@@ -4330,9 +4748,13 @@ impl<'a> Resolver<'a> {
         // Mask HTTP client / non-router calls.
         let recv_is_non_router = recv_node.is_some_and(|rn| {
             rn.ty() == b"identifier"
-                && self
-                    .lookup_id(self.text(rn))
-                    .is_some_and(|bid| self.bindings[bid].mask_non_router)
+                && self.lookup_id(self.text(rn)).is_some_and(|bid| {
+                    let b = &self.bindings[bid];
+                    b.mask_non_router
+                        || (b.kind == BindingKind::Untracked
+                            && self.declared_methods.contains(&(b.type_name, method))
+                            && !self.embedded_routers.contains_key(b.type_name))
+                })
         });
         if recv_is_non_router
             || recv_text == "fiber"
@@ -4398,9 +4820,9 @@ impl<'a> Resolver<'a> {
                             None
                         };
                         let h = if index == 0 && args.len() == 2 {
-                            self.text(args[1])
+                            self.registration_handler(args[1], order == 1)
                         } else {
-                            ""
+                            Handler::Inline
                         };
                         let line = unsafe { ts_node_start_point(node).row } as usize + 1;
                         let chain = binding_id.and_then(|id| self.bindings[id].chain);
@@ -4645,6 +5067,23 @@ impl<'a> Resolver<'a> {
                 || n.parent
                     .is_some_and(|p| rewritten.get(p).copied().unwrap_or(false));
         }
+        let mut targets = HashMap::new();
+        let mut method_counts = HashMap::new();
+        for symbol in &f.symbols {
+            if matches!(symbol.kind.as_str(), "method" | "function" | "variable") {
+                if symbol.kind == "method" {
+                    *method_counts.entry(symbol.name.as_str()).or_insert(0usize) += 1;
+                }
+                let key = symbol
+                    .qualified_name
+                    .rsplit_once('.')
+                    .unwrap_or(("", &symbol.name));
+                targets
+                    .entry(key)
+                    .and_modify(|found| *found = None)
+                    .or_insert(Some(symbol));
+            }
+        }
         let mut inline_candidates = Vec::new();
         for c in std::mem::take(&mut self.candidates) {
             if c.chain
@@ -4698,21 +5137,23 @@ impl<'a> Resolver<'a> {
             if !path.starts_with('/') {
                 continue;
             }
-            let mut h = c.handler;
-            if c.order == 1 {
-                h = h
-                    .strip_prefix("http.HandlerFunc(")
-                    .or_else(|| h.strip_prefix("HandlerFunc("))
-                    .and_then(|h| h.strip_suffix(')'))
-                    .unwrap_or("")
-                    .trim();
-            }
-            let is_name = re!(r"^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)?$").is_match(h);
             let detail = c
                 .verb
                 .as_deref()
                 .map_or_else(|| path.clone(), |v| format!("{v} {path}"));
-            if let Some(s) = handler(f, h) {
+            if let Handler::Named(h, key) = c.handler {
+                // A receiver inferred solely from a route-shaped call
+                // still requires a unique method name. A known router
+                // can use the handler's declared receiver to disambiguate.
+                if c.binding.kind == BindingKind::Untracked
+                    && !key.0.is_empty()
+                    && method_counts.get(key.1) != Some(&1)
+                {
+                    continue;
+                }
+                let Some(Some(s)) = targets.get(&key) else {
+                    continue;
+                };
                 let kind = match c.order {
                     0 => "go_http_handle_func",
                     1 => "go_http_handler_func",
@@ -4724,7 +5165,7 @@ impl<'a> Resolver<'a> {
                 named.push(r);
                 continue;
             }
-            if malformed {
+            if malformed || matches!(c.handler, Handler::Unknown) {
                 continue;
             }
             if let Some(s) = f
@@ -4739,11 +5180,11 @@ impl<'a> Resolver<'a> {
             {
                 let mut r = edge(s, &path, INLINE, unplaced);
                 r.evidence[0].detail = detail;
-                inline_candidates.push((is_name, c.order, c.offset, r));
+                inline_candidates.push((c.order, c.offset, r));
             }
         }
-        inline_candidates.sort_by_key(|x| (x.0, x.1, x.2));
-        inline.extend(inline_candidates.into_iter().map(|x| x.3));
+        inline_candidates.sort_by_key(|x| (x.0, x.1));
+        inline.extend(inline_candidates.into_iter().map(|x| x.2));
     }
 }
 
@@ -4795,7 +5236,9 @@ pub(super) fn go(
         emit_budget(reg, named);
         return;
     };
-    let Some(helpers) = compute_strip_helpers(root, src, &imports, &mut budget) else {
+    let Some(helpers) =
+        compute_strip_helpers(root, src, &imports, StripHelpers::default(), &mut budget)
+    else {
         emit_budget(reg, named);
         return;
     };
@@ -4822,7 +5265,6 @@ pub(super) fn go(
         param_value_use: HashSet::new(),
         declared_methods: HashSet::new(),
         pkg_var_types: HashMap::new(),
-        strip_fields: HashSet::new(),
         strip_pkg_vars: HashSet::new(),
         undeclared_origins: HashMap::new(),
         strip_depth: 0,
@@ -4896,6 +5338,16 @@ pub(super) fn go(
     if !r.collect_strip_fields(root) {
         emit_budget(reg, named);
         return;
+    }
+    // Field writes can name helpers, and a helper can in turn call a
+    // stripping field. Propagate those calls through the same worklist.
+    if !r.helpers.strip_fields.is_empty() {
+        let Some(helpers) = compute_strip_helpers(root, src, &r.imports, r.helpers, &mut r.budget)
+        else {
+            emit_budget(reg, named);
+            return;
+        };
+        r.helpers = helpers;
     }
     if !r.collect_param_value_use(root) {
         emit_budget(reg, named);
@@ -4998,6 +5450,137 @@ mod tests {
     fn route_ids(src: &str) -> Vec<String> {
         let (_, rows) = resolve_source(src.to_owned());
         rows.into_iter().map(|r| r.to_id).collect()
+    }
+
+    #[test]
+    fn imported_options_and_shadowed_arguments_keep_callable_values_opaque() {
+        let ids = route_ids(
+            r#"package example
+import (
+    "net/http"
+    "time"
+    "github.com/go-chi/chi/v5"
+    "example.test/filter"
+)
+func view(http.ResponseWriter, *http.Request) {}
+func crop(next http.Handler) http.Handler { return http.StripPrefix("/docs", next) }
+const delay = time.Minute
+type Limits struct { Delay time.Duration }
+type Hooks struct { Delay func(http.Handler) http.Handler }
+var limits Limits
+var safe = filter.New(filter.Options{Delay: /* units */ delay, Idle: limits.Delay, Methods: []string{"GET"}})
+var indirect = filter.New(filter.Options{Wrap: crop})
+var fromArgument, fromField, opaque func(http.Handler) http.Handler
+func configure(delay func(http.Handler) http.Handler, h Hooks, unknown any) {
+    fromArgument = filter.Wrap(delay)
+    fromField = filter.Wrap(h.Delay)
+    opaque = filter.Wrap(unknown)
+}
+func routes(a, b, c, d, e *chi.Mux) {
+    a.Use(safe)
+    a.Get("/ok", view)
+    b.Use(indirect)
+    b.Get("/literal", view)
+    c.Use(fromArgument)
+    c.Get("/shadow", view)
+    d.Use(fromField)
+    d.Get("/selector", view)
+    e.Use(opaque)
+    e.Get("/unknown", view)
+}
+"#,
+        );
+        assert_eq!(ids, ["external:route:/ok"]);
+    }
+
+    #[test]
+    fn middleware_field_calls_follow_the_bound_alias_and_handler() {
+        let ids = route_ids(
+            r#"package example
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+)
+func view(http.ResponseWriter, *http.Request) {}
+type Adapt func(http.Handler) http.Handler
+type Static struct { wrap Adapt }
+type Pages struct { wrap Adapt }
+func crop(next http.Handler) http.Handler { return http.StripPrefix("/docs", next) }
+func keep(next http.Handler) http.Handler { return next }
+func routes(a, b, c, d, e *chi.Mux) {
+    files := Static{wrap:crop}
+    pages := Pages{wrap:keep}
+    a.Use(func(next http.Handler) http.Handler {
+        var wrap Adapt
+        wrap = files.wrap
+        target := next
+        return wrap(target)
+    })
+    a.Get("/assigned", view)
+    relay := files.wrap
+    b.Use(func(next http.Handler) http.Handler { f := relay; return f(next) })
+    b.Get("/captured", view)
+    c.Use(func(next http.Handler) http.Handler {
+        relay := pages.wrap
+        return relay(next)
+    })
+    c.Get("/shadow", view)
+    d.Use(func(next http.Handler) http.Handler {
+        _ = files.wrap(http.NotFoundHandler())
+        return next
+    })
+    d.Get("/unrelated", view)
+    e.Use(func(next http.Handler) http.Handler {
+        apply := files.wrap
+        apply = pages.wrap
+        return apply(next)
+    })
+    e.Get("/replaced", view)
+}
+"#,
+        );
+        assert_eq!(
+            ids,
+            [
+                "external:route:/shadow",
+                "external:route:/unrelated",
+                "external:route:/replaced"
+            ]
+        );
+    }
+
+    #[test]
+    fn helper_and_mux_calls_through_function_fields_use_the_receiver_type() {
+        let ids = route_ids(
+            r#"package docs
+import (
+ "net/http"
+ "github.com/go-chi/chi/v5"
+)
+type Endpoint struct{ build func(http.Handler) http.Handler }
+type Public struct{ build func(http.Handler) http.Handler }
+func serve(http.ResponseWriter, *http.Request) {}
+func remove(h http.Handler) http.Handler {return http.StripPrefix("/v2", h)}
+func allow(h http.Handler) http.Handler {return h}
+func configure(a *Endpoint,p *Public) { a.build = remove; p.build = allow }
+func (e *Endpoint) layer(h http.Handler) http.Handler { f := e.build; return f(h) }
+func (p *Public) layer(h http.Handler) http.Handler { f := p.build; return f(h) }
+func register(a, b *chi.Mux, e *Endpoint, p *Public) {
+ a.Use(e.layer)
+ a.Get("/trap",serve)
+ b.Use(p.layer)
+ b.Get("/open",serve)
+ f := http.NewServeMux()
+ f.HandleFunc("/direct", serve)
+ http.ListenAndServe(":2", e.build(f))
+ g := http.NewServeMux()
+ g.HandleFunc("/via", serve)
+ wrap := e.build
+ http.ListenAndServe(":3", wrap(g))
+}
+"#,
+        );
+        assert_eq!(ids, ["external:route:/open"]);
     }
 
     #[test]

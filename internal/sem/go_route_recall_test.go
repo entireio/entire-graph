@@ -4646,7 +4646,6 @@ import (
 func xH(w http.ResponseWriter, r *http.Request) {}
 func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
 func pass(n http.Handler) http.Handler { return n }
-func wrap(f func(http.Handler) http.Handler) func(http.Handler) http.Handler { return f }
 var mw = chi.Chain(stripAPI)
 func reg(r *chi.Mux) {
 	r.Use(mw...)
@@ -4715,6 +4714,161 @@ func reg(r *chi.Mux) {
 `,
 		},
 	}, nil)
+}
+
+// Each middleware is exercised on a served router and a parameter. The
+// unrelated prefix helper must not change either registration's placement.
+func TestGoRouteMiddlewareArguments(t *testing.T) {
+	const clock = `clock "time"`
+	const source = `package site
+import (
+	"net/http"
+	%s
+	"github.com/go-chi/chi/v5"
+	"example.test/policy"
+)
+func metrics(http.ResponseWriter, *http.Request) {}
+func subtree(h http.Handler) http.Handler { return http.StripPrefix("/assets", h) }
+type Site struct { filter func(http.Handler) http.Handler }
+%s
+func install(app *Site, incoming *chi.Mux) {
+	local := chi.NewRouter()
+	local.Use(%s)
+	local.Get("/live", metrics)
+	http.ListenAndServe(":9000", local)
+	incoming.Use(%s)
+	incoming.Get("/stats", metrics)
+}
+`
+	var cases []goRouteAccuracyCase
+	for _, tc := range []struct{ name, imports, setup, use string }{
+		{"options", "", `var guard = policy.New(policy.Options{Audit:true, Attempts:3})`, "guard"},
+		{"constant", clock, `const wait = 2 * clock.Minute
+var guard = policy.Limit(wait)`, "guard"},
+		{"anonymous config", clock, `var limits struct{ Interval clock.Duration }
+var guard = policy.Limit(limits.Interval)`, "guard"},
+		{"named config", clock, `type Limits struct{ Count int }
+func (a *Site) setup(l Limits) { a.filter = policy.Cap(l.Count, clock.Second) }`, "app.filter"},
+		{"parameter", clock, `func (a *Site) setup(d clock.Duration) { a.filter = policy.Limit(d) }`, "app.filter"},
+		{"local", clock, `func (a *Site) setup() { delay := clock.Millisecond; a.filter = policy.Limit(delay) }`, "app.filter"},
+		{"token", "", `var key *policy.Key
+var guard = policy.Verify(key)`, "guard"},
+	} {
+		cases = append(cases, goRouteAccuracyCase{
+			name:    tc.name,
+			content: fmt.Sprintf(source, tc.imports, tc.setup, tc.use, tc.use),
+			want:    []string{"/live -> metrics", "/stats -> metrics [unplaced]"},
+		})
+	}
+	runGoRouteSnapshotCases(t, cases, nil)
+}
+
+// The same field name on another receiver is a pass-through. The Go
+// fallback also reports the two unstripped paths through the first field.
+func TestGoRouteMiddlewareFieldCalls(t *testing.T) {
+	const source = `package public
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+type Files struct { adapt func(http.Handler) http.Handler }
+type Index struct { adapt func(http.Handler) http.Handler }
+func render(http.ResponseWriter, *http.Request) {}
+func assets(h http.Handler) http.Handler { return http.StripPrefix("/static", h) }
+func keep(h http.Handler) http.Handler { return h }
+func config(f *Files, i *Index) { f.adapt = assets; i.adapt = keep }
+func bind(r *chi.Mux, f *Files, i *Index) {
+	r.Use(func(next http.Handler) http.Handler { return f.adapt(next) })
+	r.Get("/file", render)
+	local := chi.NewRouter()
+	local.Use(func(next http.Handler) http.Handler {
+		first := f.adapt
+		var apply = first
+		return apply(next)
+	})
+	local.Get("/download", render)
+	http.ListenAndServe(":8080", local)
+	open := chi.NewRouter()
+	open.Use(func(next http.Handler) http.Handler { apply := i.adapt; return apply(next) })
+	open.Get("/index", render)
+	http.ListenAndServe(":8081", open)
+}
+`
+	for _, tc := range []struct {
+		engine string
+		want   []string
+	}{
+		{"rust", []string{"/index -> render"}},
+		{"go", []string{"/download -> render", "/file -> render [unplaced]", "/index -> render"}},
+	} {
+		t.Run(tc.engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
+			if got := goRouteSnapshotDetailSet(t, source, ""); strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+				t.Fatalf("routes %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Check the actual symbol, not only the selector printed in the evidence.
+// A bare method name is ambiguous, and an imported selector or a parameter
+// cannot be resolved to a same-named function in this file.
+func TestGoRouteHandlerBindings(t *testing.T) {
+	const source = `package api
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+	"github.com/gofiber/fiber/v2"
+	"example.test/views"
+)
+type Public struct { Mux *chi.Mux }
+type Private struct{}
+func (*Public) Show(http.ResponseWriter, *http.Request) {}
+func (*Private) Show(http.ResponseWriter, *http.Request) {}
+func Detail(http.ResponseWriter, *http.Request) {}
+func list(http.ResponseWriter, *http.Request) {}
+func bind(p *Public, q *Private, r *chi.Mux, Detail http.HandlerFunc) {
+	p.Mux.Get("/private", q.Show)
+	r.Get("/unknown", Detail)
+	r.Get("/external", views.Detail)
+}
+func routes(r *chi.Mux) {
+	{ Detail := list; r.Get("/alias", Detail) }
+	r.Get("/detail", Detail)
+}
+func load(c *fiber.Ctx) error { return nil }
+func create(app *fiber.App, load fiber.Handler) { app.Post("/deferred", load) }
+type Index struct{}
+func (*Index) Get(string, http.HandlerFunc) {}
+func lookup(idx *Index) { idx.Get("/lookup", Detail) }
+`
+	for _, tc := range []struct {
+		engine string
+		want   []string
+	}{
+		{"rust", []string{"/alias list", "/detail Detail", "/private Private.Show"}},
+		{"go", []string{"/alias Detail", "/deferred load", "/detail Detail", "/external Detail", "/lookup Detail", "/private bind", "/unknown Detail"}},
+	} {
+		t.Run(tc.engine, func(t *testing.T) {
+			t.Setenv("ENTIRE_GRAPH_ENGINE", tc.engine)
+			repo := t.TempDir()
+			writeFile(t, repo, "site.go", source)
+			snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range snapshot.Relations {
+				if r.Type == "HANDLES_ROUTE" {
+					got = append(got, strings.TrimPrefix(r.ToID, "external:route:")+" "+lastSegment(r.FromID))
+				}
+			}
+			sort.Strings(got)
+			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+				t.Fatalf("route owners %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
 
 // The provider emits an unplaced route with a lowered confidence, a pattern

@@ -1,5 +1,5 @@
-Go HTTP route extraction in the default Rust engine now matches the Go
-fallback's scoping, rewriting, router-field, and parameter rules. Function
+Go HTTP route extraction in the default Rust engine now tracks lexical
+scope, router rewrites, router fields and router parameters. Function
 parameters, closure parameters, range variables, and reassigned package
 variables no longer resolve route paths or prefixes through a package constant
 of the same name; where a value is unknown, no route is emitted. Routes are
@@ -29,7 +29,19 @@ are supported, with same-file caller taint propagation (for example, passing
 `app.Group("/api")` omits the parameter's routes). A local `http.ServeMux` built and returned from a function keeps its
 unplaced routes, as before.
 
-Go identity revision rises from 4 to 5, so cached Go graphs are rebuilt once
+Calls through a middleware field or a local copy of it now account for the
+receiver type and the handler passed to the call. A call that wraps a
+different handler leaves the route intact. An imported middleware factory
+can take data such as a duration, a typed configuration field or an options
+literal without losing routes because another function strips a prefix.
+Callbacks and unknown arguments still require conservative handling.
+
+Named handlers follow local aliases and known method receivers. An unknown
+handler parameter or an imported selector no longer gives a route to an
+unrelated local function. Inline handler factories keep their registration
+site.
+
+Go identity revision rises from 4 to 6, so cached Go graphs are rebuilt once
 with the corrected routes.
 
 A variable copied from a constant (`p := initial`) is not followed as a
@@ -39,7 +51,7 @@ passed or stored) leaves its parameter routes out.
 
 A route registered in a closure is lost when its middleware variable is later
 assigned a stripping helper, even if the closure runs only before that
-assignment; `main` emits that route today.
+assignment.
 
 A struct field that is ever given a stripping helper in the file gives no
 route where it is used as middleware, even after it is overwritten with a
@@ -50,7 +62,7 @@ result, or a function literal that uses names it does not declare) in a file
 that contains stripping code gives no route where it is used as middleware.
 
 A package-level middleware variable is classified like a field, from its
-initializer and every write to it in the file: one ever assigned a stripping
+initializer and every write to it in the file. One ever assigned a stripping
 helper gives no route, even where it is used before that assignment, and one
 written from a same-file call result in a file that contains stripping code
 gives no route. A method
