@@ -81,6 +81,10 @@ pub struct Entity {
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
     pub signature_types: Option<Box<(String, String)>>,
+    /// A test marker (annotation, attribute or decorator) makes this
+    /// callable a test whatever its name.
+    #[serde(skip)]
+    pub test_marker: bool,
 }
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Diagnostic {
@@ -98,6 +102,7 @@ pub struct Diagnostic {
 #[derive(Default, Debug)]
 pub struct Parsed {
     pub legacy: Option<Box<crate::legacy::References>>,
+    pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
     pub call_exclusions: crate::syntax::call_sites::Exclusions,
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
@@ -110,6 +115,8 @@ pub struct Parsed {
 // a new declaration elsewhere may require a previously unused scan.
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imports: Option<Box<crate::syntax::import_context::Cached>>,
     #[serde(with = "lazy_facts")]
     pub values: std::sync::OnceLock<Vec<crate::syntax::go_values::Site>>,
     #[serde(with = "lazy_facts")]
@@ -184,6 +191,8 @@ pub struct File {
     pub bytes: usize,
     #[serde(skip)]
     pub content: Vec<u8>,
+    #[serde(skip)]
+    pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
     #[serde(skip)]
     pub legacy: Option<Box<crate::legacy::References>>,
     #[serde(skip)]
@@ -311,6 +320,9 @@ pub struct Symbol {
     pub source_end_byte: usize,
     pub js_block: std::ops::Range<u32>,
     pub js_object_owner: u32,
+    /// `Entity::test_marker`; private parse metadata, never on the wire.
+    #[serde(skip)]
+    pub test_marker: bool,
 }
 
 impl Entity {

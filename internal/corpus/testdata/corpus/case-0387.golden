@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=6 relations=19 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=6 relations=22 partial_failures=0 completeness=ok
 languages Python=semantic
 file "src/towmo/__init__.py" Python
 file "src/towmo/core/__init__.py" Python
@@ -28,6 +28,9 @@ IMPORTS file:src/towmo/core/inside.py -> file:src/towmo/core/__init__.py import_
 IMPORTS file:src/towmo/core/inside.py -> file:src/towmo/core/helper.py import_resolved 0.88 module/file
 IMPORTS file:tests/test_x.py -> file:src/towmo/core/__init__.py import_resolved 0.88 module/file
 IMPORTS file:tests/test_x.py -> file:src/towmo/core/helper.py import_resolved 0.88 module/file
+TESTS Python:tests/test_x.py:function:test_a -> Python:src/towmo/core/helper.py:function:do import_resolved 0.8 module/symbol
 TESTS Python:tests/test_x.py:function:test_a -> Python:src/towmo/core/inside.py:function:a name_only 0.8 module/symbol
+TESTS Python:tests/test_x.py:function:test_b -> Python:src/towmo/core/helper.py:function:do import_resolved 0.8 module/symbol
 TESTS Python:tests/test_x.py:function:test_b -> Python:src/towmo/core/inside.py:function:b name_only 0.8 module/symbol
-records sha256 27b57aba1b0b4b9dd24f2fc6c5a3f48cb2a08c1465439738eff242a9a9f579c7
+TESTS Python:tests/test_x.py:function:test_c -> Python:src/towmo/core/helper.py:function:do import_resolved 0.8 module/symbol
+records sha256 9357b7bd84910c7398fb75d56a6525e2d3fa8c9aafcb95c2c1b1e5e50387c09c

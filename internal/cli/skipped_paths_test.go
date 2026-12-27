@@ -723,3 +723,42 @@ func TestCheckoutAncestorRequiresSameSelection(t *testing.T) {
 	git(t, repo, "commit", "-qm", "new child pin")
 	check(sub, "pinned", "")
 }
+
+func TestCheckoutCyclesUseSelectedCommits(t *testing.T) {
+	repo, _, _ := checkoutFixture(t)
+	// Each child imports the parent, closing a cycle only when selected.
+	write(t, repo, "dep/lib.ts", "import { use } from '../app'\nexport function pinned() { return use() }\n")
+	git(t, filepath.Join(repo, "dep"), "commit", "-qm", "cycle at pin", "--", "lib.ts")
+	git(t, repo, "add", "dep")
+	git(t, repo, "commit", "-qm", "pin cycle")
+	write(t, repo, "dep/lib.ts", "export function unrelated() {}\n")
+	git(t, filepath.Join(repo, "dep"), "commit", "-qm", "move past pin", "--", "lib.ts")
+	write(t, repo, "parts/first/lib.ts", "import { use } from '../../app'\nexport function named() { return use() }\n")
+	git(t, filepath.Join(repo, "parts", "first"), "commit", "-qm", "named cycle", "--", "lib.ts")
+	write(t, repo, "parts/first/lib.ts", "export function dirty() {}\n")
+	cycles := func(args ...string) cyclesResponse {
+		t.Helper()
+		text := runGraph(t, repo, append([]string{"cycles", "--format=json"}, args...)...)
+		var report cyclesResponse
+		if err := json.Unmarshal([]byte(text), &report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	if len(cycles("--head").Cycles) != 0 {
+		t.Fatal("default lookup included child cycles")
+	}
+	for _, head := range []bool{false, true} {
+		flags := []string{"--submodules", "--nested-repo=parts/first"}
+		if head {
+			flags = append(flags, "--head")
+		}
+		got := cycles(flags...)
+		if len(got.Cycles) != 1 || !reflect.DeepEqual(got.Cycles[0].Files, []string{"app.ts", "dep/lib.ts", "parts/first/lib.ts"}) || len(got.Cycles[0].Edges) != 4 {
+			t.Fatalf("lost cross-checkout cycle: %+v", got.Cycles)
+		}
+		if len(got.NextSteps) != 1 || !strings.Contains(strings.Join(got.NextSteps[0].Args, " "), "--submodules --nested-repo parts/first") {
+			t.Fatalf("cycle next step lost selection: %+v", got.NextSteps)
+		}
+	}
+}

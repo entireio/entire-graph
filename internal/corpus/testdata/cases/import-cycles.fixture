@@ -1,0 +1,17 @@
+fixture-archive v1
+file "ash.py" 26
+import birch
+import cedar
+
+file "birch.py" 42
+def load():
+    import ash
+    return ash
+
+file "cedar.py" 12
+import dune
+
+file "dune.py" 67
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    import cedar

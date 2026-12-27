@@ -1,0 +1,42 @@
+A function that calls its own name in its body gets one CALLS edge to itself, marked recursive, also when the body is on the header's line; a declaration header, a parameter of the same name, a local rebinding of the name, a nested namesake, a qualified or arrow call of a same-named function, a callback reference, a call inside a nested function, an overload, any method or C++ member defined out of line, and any function of a language that overloads or redefines functions (another declaration may take the call) and a method whose bare call reaches a module function give none, JavaScript and TypeScript give none while a function declaration can be reassigned, and mutual recursion stays two ordinary edges
++ Python:a.py:function:fact -> Python:a.py:function:fact exact
+- JavaScript:a.js:function:walk -> JavaScript:a.js:function:walk
+- TypeScript:a.ts:function:count -> TypeScript:a.ts:function:count
+- Java:B.java:method:B.fact -> Java:B.java:method:B.fact
+- Java:A.java:method:A.fact -> Java:A.java:method:A.fact
++ C:a.c:function:fact -> C:a.c:function:fact exact
++ Python:c.py:function:one -> Python:c.py:function:one exact
++ Go:c.go:function:onego -> Go:c.go:function:onego exact
+- Go:c.go:function:rebind -> Go:c.go:function:rebind
++ C:b.c:function:fact -> C:b.c:function:fact exact
++ Go:a.go:function:fib -> Go:a.go:function:fib exact
++ Rust:a.rs:function:depth -> Rust:a.rs:function:depth exact
+- Ruby:a.rb:function:fact -> Ruby:a.rb:function:fact
+- Kotlin:b.kt:function:countdown -> Kotlin:b.kt:function:countdown
+- C++:m.cpp:function:run -> C++:m.cpp:function:run
++ Python:a.py:function:is_even -> Python:a.py:function:is_odd exact
++ Python:a.py:function:is_odd -> Python:a.py:function:is_even exact
++ Python:b.py:method:Tree.walk -> Python:b.py:function:walk exact
+- Python:b.py:method:Tree.walk -> Python:b.py:method:Tree.walk
+- Python:b.py:function:outer#sig:a01fc34648e2c00e -> Python:b.py:function:outer#sig:a01fc34648e2c00e
+- Python:a.py:function:plain -> Python:a.py:function:plain
+- Python:a.py:function:shadowed -> Python:a.py:function:shadowed
+- JavaScript:a.js:function:plain -> JavaScript:a.js:function:plain
+- TypeScript:a.ts:function:plain -> TypeScript:a.ts:function:plain
+- Java:B.java:method:B.plain -> Java:B.java:method:B.plain
+- C:b.c:function:plain -> C:b.c:function:plain
+- Go:a.go:function:plain -> Go:a.go:function:plain
+- Rust:a.rs:function:plain -> Rust:a.rs:function:plain
+- Ruby:a.rb:function:plain -> Ruby:a.rb:function:plain
+- Kotlin:b.kt:function:plain -> Kotlin:b.kt:function:plain
+- Java:A.java:method:A.over#sig:7617144ad15dc90e -> Java:A.java:method:A.over#sig:7617144ad15dc90e
+- Java:A.java:method:A.over#sig:c7dad5970c9d6680 -> Java:A.java:method:A.over#sig:c7dad5970c9d6680
+- Rust:q.rs:function:read -> Rust:q.rs:function:read
+- C++:q.cpp:function:sort -> C++:q.cpp:function:sort
+- C:q.c:function:write -> C:q.c:function:write
+- Ruby:q.rb:function:load -> Ruby:q.rb:function:load
+- PHP:q.php:function:save -> PHP:q.php:function:save
+- JavaScript:q.js:function:log -> JavaScript:q.js:function:log
+- JavaScript:q.js:function:tick -> JavaScript:q.js:function:tick
+- JavaScript:q.js:function:outer -> JavaScript:q.js:function:outer
++ Rust:t.rs:function:typed -> Rust:t.rs:function:typed exact

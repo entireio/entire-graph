@@ -1,0 +1,4 @@
+A parameter named require hides the loader. An unshadowed loader works in a function and at module scope.
+- IMPORTS file:f_shadow.js -> file:lib/config.js
++ IMPORTS file:h_inner.js -> file:lib/config.js import_resolved
++ IMPORTS file:server.js -> file:lib/config.js import_resolved

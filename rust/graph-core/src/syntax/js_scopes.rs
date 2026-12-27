@@ -996,7 +996,7 @@ fn jsx_imports<'a>(
     }
 }
 
-fn write_target(n: Node) -> Option<Node> {
+pub(super) fn write_target(n: Node) -> Option<Node> {
     let mut target = match n.ty() {
         b"assignment_expression" | b"augmented_assignment_expression" | b"for_in_statement" => {
             n.field(b"left")
@@ -2139,8 +2139,15 @@ impl Scan {
             failures.push(d);
             return None;
         };
-        let root = unsafe { ts_tree_root_node(tree.0) };
-        let src = &file.content;
+        Some(Self::module_facts_from_tree(
+            unsafe { ts_tree_root_node(tree.0) },
+            &file.content,
+        ))
+    }
+
+    // A loader site can check the same lexical bindings while the original
+    // tree is still available, without reparsing the file.
+    pub(super) fn module_facts_from_tree(root: Node, src: &[u8]) -> ModuleFacts {
         let mut facts = ModuleFacts {
             module: root
                 .children()
@@ -2352,11 +2359,16 @@ impl Scan {
                 }
                 _ => {}
             }
-            stack.extend(
-                node.children()
-                    .into_iter()
-                    .map(|c| (c, inner.clone(), own_function.clone(), own_block.clone())),
-            );
+            stack.extend(node.children().into_iter().map(|child| {
+                // Parameters cover the defaults and the body. Declarations
+                // hoisted from the body cannot shadow a default initializer.
+                let scope = if callable && child.ty() == b"statement_block" {
+                    child.start()..child.end()
+                } else {
+                    own_function.clone()
+                };
+                (child, inner.clone(), scope, own_block.clone())
+            }));
         }
         facts.module |= uses.iter().any(|(name, at)| {
             !bindings
@@ -2369,7 +2381,7 @@ impl Scan {
         facts.globals.sort_unstable_by_key(|r| r.start);
         facts.hidden.sort_unstable_by_key(|r| r.start);
         facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);
-        Some(facts)
+        facts
     }
 
     // The scope walk and lazily resolved spec exports must see the same

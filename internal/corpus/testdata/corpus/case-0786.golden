@@ -23,4 +23,4 @@ IMPORTS file:js/both.js -> external:import:./app.js?v=1 name_only 0.8 external/e
 IMPORTS file:js/ctl.js -> file:js/app.js import_resolved 0.95 module/file
 IMPORTS file:js/ctl2.js -> file:js/app.js import_resolved 0.95 module/file
 IMPORTS file:js/stat.js -> external:import:./app.js?v=1 name_only 0.8 external/external
-records sha256 8e95fcbbad86538253a5f03ffc1992bcaa37c27e82172dc3bd5a76a2e76d15f2
+records sha256 882e9c59a7614cb615af46feae5f3d99458ad81d43770c9b59b6fe71594e5e50

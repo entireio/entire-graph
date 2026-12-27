@@ -107,6 +107,11 @@ var commandArgSpecs = map[string]commandArgSpec{
 		repeatable: append([]string{"--kind"}, policyFlags...),
 		json:       jsonViaFormat,
 	},
+	"cycles": {
+		values:     []string{"--repo", "--format", "--profile", "--cache-dir", "--ignore-file", "--include-file"},
+		repeatable: policyFlags,
+		json:       jsonViaFormat,
+	},
 	"relation-diff": {
 		values:     append([]string{"--base", "--head", "--relation", "--file"}, graphLookupValueFlags...),
 		repeatable: append([]string{"--relation", "--file"}, policyFlags...),

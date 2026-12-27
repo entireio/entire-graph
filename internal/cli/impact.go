@@ -628,6 +628,9 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 		})
 	}
 	for _, relation := range snapshot.Relations {
+		if sem.RecursiveCall(relation) {
+			continue
+		}
 		switch {
 		case impactCallRelation(relation.Type):
 			callsIn[relation.ToID] = append(callsIn[relation.ToID], relation)

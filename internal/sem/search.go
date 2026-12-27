@@ -5338,7 +5338,7 @@ func searchGraphCallerBoosts(relations []RelationRecord, symbolsByID *searchSymb
 		if relation.Confidence < searchCallerBoostMinConfidence || !searchCallerRelation(relation.Type) {
 			continue
 		}
-		if relation.FromID == relation.ToID {
+		if RecursiveCall(relation) {
 			continue
 		}
 		from, ok := symbolsByID.lookup(relation.FromID)

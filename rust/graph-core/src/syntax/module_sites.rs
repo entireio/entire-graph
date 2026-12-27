@@ -29,6 +29,7 @@ pub(crate) struct Local {
 #[derive(Debug)]
 pub(crate) struct Import {
     pub spec: String,
+    pub deferred: Option<import_context::Site>,
     pub filters: Vec<(bool, Vec<String>)>,
     pub alias: String,
     pub scope: Range<usize>,
@@ -163,8 +164,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             Some((text(node).to_owned(), Base::OwnDir { path, site }))
         })
     };
-    let mut stack = vec![(root, root, root.end(), 0)];
-    while let Some((n, parent, end, depth)) = stack.pop() {
+    let mut stack = vec![(root, root, root.end(), 0, false)];
+    while let Some((n, parent, end, depth, deferred)) = stack.pop() {
         if depth >= LIMIT {
             continue;
         }
@@ -193,11 +194,20 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             {
                 branch_end = child.start();
             }
-            stack.push((child, n, branch_end, depth + 1));
+            let body = matches!((lang, child.ty()), (Lua, b"function_body"))
+                || lang == Bash
+                    && n.ty() == b"function_definition"
+                    && n.field(b"body")
+                        .is_some_and(|body| body.start() == child.start());
+            stack.push((child, n, branch_end, depth + 1, deferred || body));
         }
         let mut import = |spec: &str, alias: &str| {
             sites.imports.push(Import {
                 spec: spec.to_owned(),
+                deferred: deferred.then(|| import_context::Site {
+                    reason: import_context::Reason::Function,
+                    line: unsafe { ts_node_start_point(n).row as usize + 1 },
+                }),
                 filters: Vec::new(),
                 alias: alias.to_owned(),
                 scope: if lang == Lua && parent.ty() == b"variable_declaration" {
@@ -288,6 +298,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         .collect();
                     sites.exports.push(Import {
                         spec: spec.to_owned(),
+                        deferred: None,
                         filters,
                         alias: String::new(),
                         scope: 0..0,

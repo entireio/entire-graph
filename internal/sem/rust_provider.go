@@ -26,6 +26,7 @@ type rustProvider struct {
 	count            int
 	reused           int
 	full             bool
+	captureFacts     bool
 	flowBufferBudget int
 	scip             *scipSiteSink
 }
@@ -105,8 +106,13 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 		}
 		header["aliases"] = aliases
 	}
-	if p.extraction != nil && p.full {
+	// Both relation profiles cache parsed import sites, even for a file
+	// without declarations. Only full indexes carry resolution frames.
+	p.captureFacts = p.extraction != nil && spec.name != ProfileSyntaxOnly
+	if p.captureFacts {
 		header["capture_facts"] = true
+	}
+	if p.extraction != nil && p.full {
 		header["capture_resolution"] = true
 		header["compact_relations"] = true
 	}
@@ -161,7 +167,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			} else if r.reused {
 				for _, s := range r.symbols {
 					m := rustSymbol{
-						Symbol: s, Local: s.Local, Bodyless: s.bodyless, Linkage: s.cLinkage,
+						Symbol: s, Local: s.Local, Bodyless: s.bodyless, Linkage: s.cLinkage, Test: s.testMarker,
 						Start: s.sourceStartByte, End: s.sourceEndByte,
 						JSBlock:       [2]uint32{s.jsBlock.start, s.jsBlock.end},
 						JSObjectOwner: s.jsObjectOwner,
@@ -214,6 +220,7 @@ type rustSymbol struct {
 	Vue                           json.RawMessage `json:"Vue,omitempty"`
 	Symbol                        SymbolRecord
 	Local, Bodyless, Linkage      bool
+	Test                          bool `json:",omitempty"`
 	Start, End, Line, Declaration int
 	JSBlock                       [2]uint32 `json:"js_block"`
 	JSObjectOwner                 uint32    `json:"js_object_owner,omitempty"`
@@ -225,7 +232,7 @@ type rustSymbol struct {
 func (m rustSymbol) record() SymbolRecord {
 	s := m.Symbol
 	s.declarationLine = m.Declaration
-	s.Local, s.bodyless, s.cLinkage = m.Local, m.Bodyless, m.Linkage
+	s.Local, s.bodyless, s.cLinkage, s.testMarker = m.Local, m.Bodyless, m.Linkage, m.Test
 	s.sourceStartByte, s.sourceEndByte, s.nameLine = m.Start, m.End, m.Line
 	s.jsBlock = jsBlockScope{m.JSBlock[0], m.JSBlock[1]}
 	s.jsObjectOwner = m.JSObjectOwner
@@ -447,7 +454,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 			}
 			p.extraction.addResolution(row.Path, row.ResolutionData)
 		case "facts":
-			if p.extraction == nil || !p.full || finished != p.count {
+			if !p.captureFacts || (p.full && finished != p.count) {
 				return rustDiagnostics{}, fmt.Errorf("unexpected Rust file facts")
 			}
 			p.extraction.addFacts(row.Path, row.Facts)

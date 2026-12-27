@@ -677,6 +677,9 @@ impl Calls<'_> {
                 continue;
             }
             if self.skip_name(from, name, block) {
+                if let Some(r) = self.recursion(from, name, block, offset) {
+                    emit(r);
+                }
                 continue;
             }
             if let (Some(scope), Some(from)) = (&scope, from) {
@@ -968,8 +971,9 @@ mod tests {
             } else {
                 crate::parse(&f)
             };
-            // Keep syntax call exclusions, as populate does.
+            // Match the parsed inputs that populate passes to the resolver.
             f.call_exclusions = parsed.call_exclusions;
+            f.import_sites = parsed.import_sites;
             f.symbols = crate::symbols::records(&inv.key, &f, parsed.entities);
             inv.files.push(f)
         }

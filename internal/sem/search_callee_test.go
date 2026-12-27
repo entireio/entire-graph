@@ -158,6 +158,20 @@ func TestSelectSearchCalleeHopSitesRefusesWhatItCannotJustify(t *testing.T) {
 			query: "lpop null reply",
 		},
 		{
+			// A recursive self-call names no callee: a run of them ahead of the real call
+			// must not use up the anchor's candidate slots.
+			name: "recursive self-calls spend no candidate slot",
+			mutate: func(_ *[]SearchResult, _ map[string]SymbolRecord, _ map[string][]SymbolRecord, relations *[]RelationRecord) {
+				self := make([]RelationRecord, 0, searchCalleeHopCandidateLimit+len(*relations))
+				for range searchCalleeHopCandidateLimit {
+					self = append(self, RelationRecord{Type: "CALLS", FromID: "sym:lpopCommand", ToID: "sym:lpopCommand"})
+				}
+				*relations = append(self, *relations...)
+			},
+			query:   "lpop null reply",
+			wantAny: true,
+		},
+		{
 			// Returning a whole container spends the slot on the members that are not the fix.
 			name: "a container target is refused",
 			mutate: func(_ *[]SearchResult, byID map[string]SymbolRecord, _ map[string][]SymbolRecord, _ *[]RelationRecord) {
