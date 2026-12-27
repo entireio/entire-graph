@@ -433,6 +433,9 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		// its shape only, as the Rust engine judges a pair's key.
 		key, nameKey := readKey(text, i)
 		nameKey = nameKey || state.objectKey(text, i, after)
+		if nameKey && state.syntax.templates && state.syntax.inline && i >= state.js.until && strings.Contains(text[i:next], "\\") {
+			state.loadJSWindow(i)
+		}
 		labelled := state.labelNamesAttribute(before)
 		if key || nameKey {
 			before = ""
@@ -791,6 +794,8 @@ func (state *scanState) track(from, to int) {
 	*state.steps += max(0, to-from)
 	for k := from; k < to && k < len(state.text); k++ {
 		switch state.text[k] {
+		case 'g', '\\':
+			state.jsNameAt(k)
 		case '(', '[', '{':
 			if len(state.stack) >= maxBracketDepth {
 				state.overflow++
@@ -818,14 +823,14 @@ func (state *scanState) track(from, to int) {
 			// A fallback after a credential read, composite or not:
 			// process.env.DB_PASSWORD || ["…"], env["API_TOKEN"] ?? {…}.
 			if k > 0 && state.text[k-1] == state.text[k] {
-				if name, ok := readName(state.text[max(0, k-1-maxCarryName) : k-1]); ok && SecretName(name) {
+				if name, ok := readName(nameWindow(state.text[:k-1], maxCarryName)); ok && SecretName(name) {
 					state.startCarry(len(state.stack))
 				}
 			}
 		case 'r':
 			// Python `or` after a credential read: os.environ.get(…) or […].
 			if k >= 2 && state.text[k-1] == 'o' && isSpace(state.text[k-2]) && (k+1 == len(state.text) || isSpace(state.text[k+1])) {
-				if name, ok := readName(state.text[max(0, k-2-maxCarryName) : k-2]); ok && SecretName(name) {
+				if name, ok := readName(nameWindow(state.text[:k-2], maxCarryName)); ok && SecretName(name) {
 					state.startCarry(len(state.stack))
 				}
 			}
@@ -843,8 +848,25 @@ func (state *scanState) track(from, to int) {
 	}
 }
 
-// maxCarryName bounds how far before an operator the name is looked for.
+// maxCarryName bounds the syntax examined before an operator.
 const maxCarryName = 128
+
+// Bound the context, never the name. If a window starts inside an
+// identifier, include the entire token and its opening quote, if any.
+// In particular a byte boundary can split a multibyte letter.
+func nameWindow(text string, limit int) string {
+	start := len(text) - limit
+	if start <= 0 {
+		return text
+	}
+	if identifierByte(text[start]) {
+		start -= len(trailingIdentifier(text[:start]))
+		if start > 0 && (text[start-1] == '"' || text[start-1] == '\'') {
+			start--
+		}
+	}
+	return text[start:]
+}
 
 // bindsCredential reports whether the '=' or ':' at k binds a
 // credential-shaped name (secretKey's rules: annotations, quoted keys, the
@@ -867,7 +889,7 @@ func (state *scanState) bindsCredential(k int) bool {
 	if operator == ':' && (next == ':' || next == '=' || prev == ':') {
 		return false
 	}
-	prefix := text[max(0, end-maxCarryName):end]
+	prefix := nameWindow(text[:end], maxCarryName)
 	if line := strings.LastIndexByte(prefix, '\n'); line >= 0 {
 		prefix = prefix[line+1:]
 	}
@@ -1016,7 +1038,7 @@ func readerNames(text string, pos int) bool {
 // bindingNames reports whether the bracket at pos is itself the value of a
 // credential-named binding (password = make( …).
 func bindingNames(text string, pos int) bool {
-	prefix := strings.TrimRight(text[max(0, pos-maxBinding):pos], " \t\r\n")
+	prefix := strings.TrimRight(nameWindow(text[:pos], maxBinding), " \t\r\n")
 	if text[pos] == '(' {
 		callee := len(prefix)
 		for callee > 0 && (isAlnum(prefix[callee-1]) || strings.IndexByte("_$.", prefix[callee-1]) >= 0) {
@@ -1573,7 +1595,7 @@ const maxBinding = 512
 // separators and earlier elements (passwords = ["a", "b"]), and a Python
 // string prefix (password=r"…"), within maxBinding bytes.
 func bindingPrefix(text string, i int, closes bool) string {
-	p := text[max(0, i-maxBinding):i]
+	p := nameWindow(text[:i], maxBinding)
 	before := p
 	// Earlier elements are crossed only on the way to a list opener: in an
 	// object or argument list the literal before a comma belongs to another
@@ -2324,10 +2346,14 @@ func annotatedSplit(param string, colon int, found bool) (string, bool) {
 // ASCII included. SecretName normalizes the whole name before matching.
 func trailingIdentifier(text string) string {
 	i := len(text)
-	for i > 0 && (isAlnum(text[i-1]) || text[i-1] == '_' || text[i-1] == '-' || text[i-1] == '$' || text[i-1] >= utf8.RuneSelf) {
+	for i > 0 && identifierByte(text[i-1]) {
 		i--
 	}
 	return text[i:]
+}
+
+func identifierByte(c byte) bool {
+	return isAlnum(c) || c == '_' || c == '-' || c == '$' || c >= utf8.RuneSelf
 }
 
 func mask(content string) string {

@@ -2,8 +2,11 @@ package redact
 
 import (
 	"context"
+	"math"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	sitter "github.com/smacker/go-tree-sitter"
 	"github.com/smacker/go-tree-sitter/html"
@@ -13,7 +16,7 @@ import (
 )
 
 // The display path also handles partial source on the native engine. Lazily
-// parse a bounded window only at a possible destructuring assignment. A
+// parse a bounded window at a possible pattern, escape or getter. A
 // quarter-window of overlap keeps context around the next candidate without
 // repeatedly parsing a long file. This pass never emits graph records.
 const maxJSBytes = 256 << 10
@@ -27,6 +30,20 @@ type jsWindow struct {
 func (w *jsWindow) masked(pos int) bool {
 	i := pos - w.start
 	return i >= 0 && i < len(w.marks) && w.marks[i] > 0
+}
+
+// These tokens only trigger the bounded parse. The tree distinguishes
+// getters from other uses of get, and names from arbitrary escaped text.
+func (s *scanState) jsNameAt(at int) {
+	if at < s.js.until || !s.syntax.templates || !s.syntax.inline {
+		return
+	}
+	text := s.text[at:]
+	if strings.HasPrefix(text, "\\u") || strings.HasPrefix(text, "get") &&
+		len(text) > 3 && (isSpace(text[3]) || strings.IndexByte("[\"'/", text[3]) >= 0) &&
+		(at == 0 || !identifierByte(s.text[at-1])) {
+		s.loadJSWindow(at)
+	}
 }
 
 func (s *scanState) destructuredValues(at int) {
@@ -134,6 +151,12 @@ func (s *jsMatcher) parse(syntax commentSyntax) bool {
 			pattern, value = n.ChildByFieldName("pattern"), n.ChildByFieldName("value")
 		case "variable_declarator":
 			pattern, value = n.ChildByFieldName("name"), n.ChildByFieldName("value")
+		case "method_definition", "pair", "pair_pattern":
+			// The property itself can be sensitive without a local
+			// alias. In a getter only its own returns supply values.
+			if key, member := s.jsMember(n); member != nil && key.known && SecretName(key.name) {
+				s.eachMemberValue(member, s.markJS)
+			}
 		}
 		if pattern != nil && value != nil {
 			if s.complete != nil && !value.HasError() && !value.IsMissing() && (!s.clipped || int(value.EndByte()) < len(s.text)) {
@@ -141,6 +164,8 @@ func (s *jsMatcher) parse(syntax commentSyntax) bool {
 			}
 			if pattern.Type() == "object_pattern" || pattern.Type() == "array_pattern" {
 				s.matchJS(pattern, value, 0)
+			} else if strings.Contains(s.text[pattern.StartByte():pattern.EndByte()], "\\") && s.jsCredential(pattern) {
+				s.markJS(value)
 			}
 		}
 		stack = append(stack, jsChildren(n)...)
@@ -246,7 +271,11 @@ func (s *jsMatcher) jsCredential(n *sitter.Node) bool {
 			stack = append(stack, jsChildren(node)...)
 		case "comment":
 		default:
-			if SecretName(s.text[node.StartByte():node.EndByte()]) {
+			name := s.text[node.StartByte():node.EndByte()]
+			if decoded, ok := unescapeJSName(name); ok {
+				name = decoded
+			}
+			if SecretName(name) {
 				return true
 			}
 		}
@@ -361,8 +390,11 @@ func (s *jsMatcher) jsMember(n *sitter.Node) (jsKey, *sitter.Node) {
 		}
 	}
 	name := s.text[key.StartByte():key.EndByte()]
-	if strings.Contains(name, "\\") || key.Type() == "template_string" && strings.Contains(name, "${") {
+	if key.Type() == "template_string" && strings.Contains(name, "${") {
 		return jsKey{}, local
+	}
+	if key.Type() == "number" {
+		return numericJSKey(name), local
 	}
 	if key.Type() == "string" || key.Type() == "template_string" {
 		if len(name) < 2 {
@@ -370,7 +402,75 @@ func (s *jsMatcher) jsMember(n *sitter.Node) (jsKey, *sitter.Node) {
 		}
 		name = name[1 : len(name)-1]
 	}
-	return jsKey{name: name, known: true}, local
+	name, known := unescapeJSName(name)
+	return jsKey{name: name, known: known}, local
+}
+
+// Compare the represented name without changing source offsets. Identifiers
+// allow Unicode escapes and quoted keys can also use hex escapes.
+func unescapeJSName(text string) (string, bool) {
+	if !strings.Contains(text, "\\") {
+		return text, true
+	}
+	var out strings.Builder
+	for {
+		part, rest, found := strings.Cut(text, "\\")
+		out.WriteString(part)
+		if !found {
+			return out.String(), true
+		}
+		var digits string
+		switch {
+		case strings.HasPrefix(rest, "u{"):
+			digits, text, found = strings.Cut(rest[2:], "}")
+			if !found {
+				return "", false
+			}
+		case len(rest) >= 5 && rest[0] == 'u':
+			digits, text = rest[1:5], rest[5:]
+		case len(rest) >= 3 && rest[0] == 'x':
+			digits, text = rest[1:3], rest[3:]
+		default:
+			return "", false
+		}
+		n, err := strconv.ParseUint(digits, 16, 32)
+		if err != nil || !utf8.ValidRune(rune(n)) {
+			return "", false
+		}
+		out.WriteRune(rune(n))
+	}
+}
+
+// Only numeric tokens undergo Number-to-string conversion. A quoted
+// key such as "01" must remain distinct from the number 1.
+func numericJSKey(text string) jsKey {
+	raw, big := strings.CutSuffix(strings.ReplaceAll(text, "_", ""), "n")
+	integer, err := strconv.ParseUint(raw, 0, 64)
+	if big {
+		if err == nil {
+			return jsKey{strconv.FormatUint(integer, 10), true}
+		}
+		if strings.Trim(raw, "0123456789") == "" {
+			return jsKey{raw, true}
+		}
+		return jsKey{}
+	}
+	number := float64(integer)
+	if err != nil {
+		number, err = strconv.ParseFloat(raw, 64)
+		if math.IsInf(number, 1) {
+			return jsKey{"Infinity", true}
+		}
+		if err != nil {
+			return jsKey{}
+		}
+	}
+	format := byte('f')
+	if number >= 1e21 || number != 0 && number < 1e-6 {
+		format = 'e'
+	}
+	name := strconv.FormatFloat(number, format, -1, 64)
+	return jsKey{strings.Replace(name, "e-0", "e-", 1), true}
 }
 
 // Only the getter's own return expressions can supply the property.

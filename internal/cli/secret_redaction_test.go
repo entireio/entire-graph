@@ -496,6 +496,7 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 		"사용자비밀번호", "새토큰값", "datenbankPasswort", "token_endpoint_password",
 		"dbpassword", "clientsecret", "dbapikeys", "myauthTokens",
 		"암호화키", "암호화_비밀번호", "令牌桶密码", "トークン数パスワード", "secret_version_token",
+		"密码_" + strings.Repeat("林", 180), "contraseña_" + strings.Repeat("z", 525),
 	}
 	// Twenty readable controls per writing system, in every source language.
 	ordinary := strings.Fields(`
@@ -515,7 +516,8 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 		"password_file", "password_reset_url", "api_key_header", "数据库密码长度",
 		"新しいパスワード長", "사용자비밀번호길이", "암호화_방식", "암호문", "토큰화",
 		"密钥长度", "令牌桶容量", "最大トークン数", "secret_version", "secret_path",
-		"password_prompt", "token_header", "token_cache_dir")
+		"password_prompt", "token_header", "token_cache_dir",
+		"location_"+strings.Repeat("林", 180), "location_"+strings.Repeat("z", 525))
 	repo := t.TempDir()
 	git(t, repo, "init", "-q")
 	git(t, repo, "config", "user.name", "Redaction Test")
@@ -580,6 +582,9 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 		{"comment.py", "fixtureCommentPy", "visiblePy", "def NAME(пароль\n # note\n = VALUE, token_type = CONTROL):\n    return 0\n"},
 		{"after.py", "fixtureAfterPy", "visibleAfter", "def NAME(密码 = # note\n VALUE, password_length = CONTROL):\n    return 0\n"},
 		{"comment.js", "fixtureCommentJs", "visibleJs", "function NAME(contraseña /* note */ = VALUE, token_type /* note */ = CONTROL) {}\n"},
+		{"numeric.js", "fixtureNumericKey", "visibleNumeric", "function NAME({[0x1]: password} = {1: VALUE, '01': CONTROL}) {}\n"},
+		{"escaped.js", "fixtureEscaped", "visibleEscaped", "function NAME(contrase\\u00f1a = VALUE, \\u0074oken_type = CONTROL) {}\n"},
+		{"accessor.js", "fixtureAccessor", "visibleAccessor", "function NAME(opts = {get contraseña() {return VALUE;}}, region = CONTROL) {}\n"},
 		{"line.js", "fixtureLineJs", "visibleLine", "function NAME(パスワード // note\n = VALUE, mode = CONTROL) {}\n"},
 		{"alias.js", "fixtureAliasJs", "visibleAlias", "function NAME({contraseña: local = VALUE, token_type: kind = CONTROL}) {}\n"},
 		{"quoted.js", "fixtureQuotedJs", "visibleQuoted", "function NAME({\"пароль\" /* note */: local = VALUE, display: label = CONTROL}) {}\n"},

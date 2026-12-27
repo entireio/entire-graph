@@ -319,8 +319,7 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
             // Each key or position in a pattern binds a separate value.
             // In {password, region}, region's default stays readable.
             let pattern = matches!(name.ty(), b"object_pattern" | b"array_pattern").then_some(name);
-            let named = credential_property
-                || (pattern.is_none() && secret_name(&String::from_utf8_lossy(name.text(src))));
+            let named = credential_property || (pattern.is_none() && credential_token(name, src));
             // A readable default can still hold credentials inside its value:
             // a string run under a credential-named key, keyword or pair
             // (cfg={"secret": "…"}, dict(secret="…"), [("secret", "…")]),
@@ -399,9 +398,8 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
         let binding = match n.ty() {
             b"pair_pattern"
                 if credential_property
-                    || n.field(b"key").is_some_and(|key| {
-                        secret_name(&String::from_utf8_lossy(key.text(src)))
-                    }) =>
+                    || n.field(b"key")
+                        .is_some_and(|key| credential_token(key, src)) =>
             {
                 n.field(b"value")
             }
@@ -434,11 +432,75 @@ fn credential_binding(pattern: Node, src: &[u8]) -> bool {
             }
             b"array_pattern" | b"object_pattern" | b"rest_pattern" => stack.extend(n.children()),
             b"comment" => {}
-            _ if secret_name(&String::from_utf8_lossy(n.text(src))) => return true,
+            _ if credential_token(n, src) => return true,
             _ => {}
         }
     }
     false
+}
+
+// Compare the represented name, keeping the token and all offsets in the
+// original spelling. Only identifiers and literal property names get here.
+fn credential_token(node: Node, src: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(node.text(src));
+    if text.contains('\\') {
+        if let Some(name) = unescape_js_name(&text) {
+            return secret_name(&name);
+        }
+    }
+    secret_name(&text)
+}
+
+// Identifiers allow Unicode escapes. Quoted keys also allow hex escapes.
+// An unsupported escape cannot establish a particular property.
+fn unescape_js_name(mut text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    while let Some((part, rest)) = text.split_once('\\') {
+        out.push_str(part);
+        let (hex, tail) = if let Some(rest) = rest.strip_prefix("u{") {
+            rest.split_once('}')?
+        } else if let Some(rest) = rest.strip_prefix('u') {
+            rest.split_at_checked(4)?
+        } else {
+            rest.strip_prefix('x')?.split_at_checked(2)?
+        };
+        out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
+        text = tail;
+    }
+    out.push_str(text);
+    Some(out)
+}
+
+// Numeric property names undergo ToPropertyKey. A string such as "01"
+// already is a property key and must never be coerced to a number.
+fn numeric_js_key(text: &str) -> Option<String> {
+    let digits = text.replace('_', "");
+    let raw = digits.strip_suffix('n').unwrap_or(&digits);
+    let integer = match raw.as_bytes() {
+        [b'0', b'x' | b'X', ..] => Some(u64::from_str_radix(&raw[2..], 16).ok()?),
+        [b'0', b'o' | b'O', ..] => Some(u64::from_str_radix(&raw[2..], 8).ok()?),
+        [b'0', b'b' | b'B', ..] => Some(u64::from_str_radix(&raw[2..], 2).ok()?),
+        [b'0', _, ..] if raw.bytes().all(|b| matches!(b, b'0'..=b'7')) => {
+            Some(u64::from_str_radix(raw, 8).ok()?)
+        }
+        _ => None,
+    };
+    if digits.ends_with('n') {
+        return Some(integer.map_or_else(|| raw.to_owned(), |n| n.to_string()));
+    }
+    let number = match integer {
+        Some(n) => n as f64,
+        None => raw.parse::<f64>().ok()?,
+    };
+    Some(if number.is_infinite() {
+        "Infinity".to_owned()
+    } else if number >= 1e21 {
+        format!("{number:e}").replace('e', "e+")
+    } else if number != 0.0 && number < 1e-6 {
+        format!("{number:e}")
+    } else {
+        number.to_string()
+    })
 }
 
 // Named children omit array holes. Count only commas between children,
@@ -486,12 +548,21 @@ fn pattern_member(n: Node, src: &[u8]) -> Option<(Option<String>, Node)> {
     };
     let name = key.and_then(|k| {
         let text = k.text(src);
-        if text.contains(&b'\\') || k.child(b"template_substitution").is_some() {
-            None
-        } else if matches!(k.ty(), b"string" | b"template_string") {
-            Some(literal_content(text))
+        if k.child(b"template_substitution").is_some() {
+            return None;
+        }
+        if k.ty() == b"number" {
+            return numeric_js_key(std::str::from_utf8(text).ok()?);
+        }
+        let name = if matches!(k.ty(), b"string" | b"template_string") {
+            literal_content(text)
         } else {
-            Some(String::from_utf8_lossy(text).into_owned())
+            String::from_utf8_lossy(text).into_owned()
+        };
+        if name.contains('\\') {
+            unescape_js_name(&name)
+        } else {
+            Some(name)
         }
     });
     Some((name, local))
@@ -543,7 +614,7 @@ fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<(usize, usi
                 }
             }
             (b"identifier" | b"shorthand_property_identifier_pattern", _)
-                if secret_name(&String::from_utf8_lossy(binding.text(src))) =>
+                if credential_token(binding, src) =>
             {
                 sensitive.insert((init.start(), init.end()));
             }
@@ -716,13 +787,12 @@ fn value_spans(
     pattern: Option<Node>,
     spans: &mut Vec<std::ops::Range<usize>>,
 ) {
-    let bound = pattern.map(|p| pattern_values(p, node, src));
+    let mut bound = pattern
+        .map(|p| pattern_values(p, node, src))
+        .unwrap_or_default();
     let mut stack = vec![(node, named, 0)];
     while let Some((n, named, depth)) = stack.pop() {
-        let named = named
-            || bound
-                .as_ref()
-                .is_some_and(|set| set.contains(&(n.start(), n.end())));
+        let named = named || bound.contains(&(n.start(), n.end()));
         if depth >= LIMIT || (depth > 0 && default_parts(n, src).is_some()) {
             continue;
         }
@@ -807,6 +877,17 @@ fn value_spans(
             stack.push((object, named, depth + 1));
             continue;
         }
+        // The getter's own name binds its result even when no object
+        // pattern reads it. Conditions and nested functions stay separate.
+        if n.ty() == b"method_definition" {
+            if let Some((Some(key), body)) = pattern_member(n, src) {
+                if secret_name(&key) {
+                    each_member_value(body, |value| {
+                        bound.insert((value.start(), value.end()));
+                    });
+                }
+            }
+        }
         let children = n.children();
         let pair = match n.ty() {
             b"pair" => n.field(b"key").zip(n.field(b"value")),
@@ -843,7 +924,12 @@ fn value_spans(
             }
             // Under a credential name every string run is replaced, at any
             // depth; the key itself is a name, not a value.
-            stack.push((value, named || secret_name(&name), depth + 1));
+            let sensitive = if n.ty() == b"pair" && key.text(src).contains(&b'\\') {
+                credential_token(key, src)
+            } else {
+                secret_name(&name)
+            };
+            stack.push((value, named || sensitive, depth + 1));
             // The key is a name: judged by its shape only.
             stack.push((key, false, depth + 1));
             continue;

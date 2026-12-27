@@ -25,6 +25,36 @@ func TestParserIdentityRevisionsSnapshotAndCaches(t *testing.T) {
 	}
 }
 
+// A rollback host can have the same provider version and tree as the
+// previous build. Its old signatures can still contain unmasked defaults.
+func TestGoRollbackCredentialCacheUpgrade(t *testing.T) {
+	const previous = "72"
+	requireCoreRevisionPast(t, previous, "multilingual credential masking")
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	value := strings.Join([]string{"meadow", "45", "ridge"}, "")
+	repo := identityTestRepo(t, map[string]string{
+		"app.py": "def client(contraseña='" + value + "'):\n    pass\n",
+		"app.js": "function forest(пароль='" + value + "') {}\n",
+		"app.tf": "service_密码 = \"" + value + "\"\n",
+	})
+	cache := t.TempDir()
+	func() {
+		old := identity.Current()
+		old.Core = previous
+		defer identity.SetForTest(old)()
+		identityIndex(t, repo, cache)
+		if !identityIndex(t, repo, cache).hit {
+			t.Fatal("previous revision did not warm its own cache")
+		}
+	}()
+	if run := identityIndex(t, repo, cache); run.hit || run.reused != 0 {
+		t.Fatal("Go rollback reused pre-masking data")
+	}
+	if !identityIndex(t, repo, cache).hit {
+		t.Fatal("freshly masked index was not reusable")
+	}
+}
+
 // requireCoreRevisionPast checks that a cache written by a build before a
 // correction can never be served by this one. Those builds had one global
 // identity revision, previous, which named every cache directory. The core
