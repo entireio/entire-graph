@@ -42,6 +42,9 @@ struct Binding<'a> {
     framework: &'static str,
     mask_non_router: bool,
     strip_mw: bool,
+    /// Whether any value this variable held may strip a prefix; never
+    /// cleared, it feeds the observers keyed on the variable.
+    strip_ever: bool,
     local: bool,
     const_val: Option<String>,
     type_name: &'a str,
@@ -168,6 +171,8 @@ enum WalkTask {
     EndBranch(usize),
     /// Marks the names an `if`, `for`, `switch` or `select` writes unknown.
     MarkWritten(Node),
+    /// A function body walked in the scope that holds the parameters.
+    BodyInScope(Node),
 }
 
 struct Scope<'a> {
@@ -1010,6 +1015,22 @@ trait ScopeVisitor<'a> {
     }
 }
 
+/// Pushes every executable operand of an assignment, a range clause or a
+/// receive, in Go's evaluation order: the operands of each left side that is
+/// not a plain name (index expressions, calls, selectors), then the right
+/// side. A plain name on the left is a target, not an operand.
+fn push_operands(node: Node, stack: &mut Vec<WalkTask>) {
+    let lhs = node.field(b"left").map(list_items).unwrap_or_default();
+    let rhs = node.field(b"right").map(list_items).unwrap_or_default();
+    stack.extend(rhs.into_iter().rev().map(WalkTask::Expr));
+    stack.extend(
+        lhs.into_iter()
+            .rev()
+            .filter(|l| unparen(*l).ty() != b"identifier")
+            .map(WalkTask::Expr),
+    );
+}
+
 fn child_of_type(n: Node, ty: &[u8]) -> Option<Node> {
     n.children().into_iter().find(|c| c.ty() == ty)
 }
@@ -1598,8 +1619,8 @@ struct Resolver<'a> {
     mw_edges: Vec<(BindingId, BindingId)>,
     mw_use_observers: HashMap<BindingId, Vec<OriginId>>,
     next_region: usize,
-    /// Writes of `assign`: scope index, name and the binding it replaced.
-    write_log: Vec<(usize, &'a str, BindingId)>,
+    /// Writes of `write_state`: the variable and its state before the write.
+    write_log: Vec<(BindingId, Binding<'a>)>,
     candidates: Vec<Candidate<'a>>,
     spans: Vec<(usize, usize)>,
     fn_depth: usize,
@@ -1624,7 +1645,8 @@ impl<'a> Resolver<'a> {
         id
     }
 
-    fn new_binding(&mut self, b: Binding<'a>) -> BindingId {
+    fn new_binding(&mut self, mut b: Binding<'a>) -> BindingId {
+        b.strip_ever = b.strip_mw;
         let id = self.bindings.len();
         self.bindings.push(b);
         id
@@ -2243,6 +2265,9 @@ impl<'a> Resolver<'a> {
                     }
                 }
                 WalkTask::EndBranch(mark) => self.end_branch(mark),
+                WalkTask::BodyInScope(body) => {
+                    stack.extend(body.children().into_iter().rev().map(WalkTask::Stmt));
+                }
                 WalkTask::MarkWritten(node) => {
                     let roots: Vec<Node> = match node.ty() {
                         b"if_statement" => [b"consequence".as_slice(), b"alternative"]
@@ -2376,9 +2401,6 @@ impl<'a> Resolver<'a> {
                 continue;
             };
             self.mark_rewritten(existing);
-            if b.strip_mw {
-                self.bindings[existing].strip_mw = true;
-            }
             if let Some(sid) = src_id.filter(|&sid| self.later_writes_reach(sid)) {
                 self.mw_edges.push((sid, existing));
             }
@@ -2411,38 +2433,52 @@ impl<'a> Resolver<'a> {
     /// Assignment, as the Go implementation handles it:
     /// - every right side is evaluated before any left side is written;
     /// - a multi-value right side gives each name an unknown value;
-    /// - `=` writes the binding in the scope that declared the name, never a
-    ///   shadow; `:=` writes a name its own scope declares and declares the rest;
+    /// - a variable is one binding for its whole life: `=` changes the state
+    ///   of the declared binding in place, never a shadow or a new binding;
+    ///   `:=` does the same for a name its own scope declares and declares
+    ///   the rest; parameters, receiver and named results share the scope of
+    ///   the outermost body;
     /// - before an `if`, `for`, `switch` or `select`, every name written in any
     ///   of its branches (a loop's body and post statement included) becomes
     ///   unknown (`mark_written`);
     /// - inside a branch a write is known to the reads after it in that branch,
-    ///   and leaving the branch rolls its writes back (`end_branch`), so the
-    ///   name is unknown after the construct;
+    ///   and leaving the branch restores the state from before (`end_branch`),
+    ///   so the name is unknown after the construct;
     /// - a loop's condition, body and post statement form one branch, its init
     ///   statement stays in the enclosing region;
     /// - a write from a closure leaves the name unknown.
-    fn assign(&mut self, name: &'a str, mut b: Binding<'a>) -> BindingId {
-        let found = self
-            .scopes
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(i, s)| s.vars.get(name).map(|&old| (i, old)));
-        let Some((idx, old)) = found else {
+    fn assign(&mut self, name: &'a str, b: Binding<'a>) -> BindingId {
+        let Some(bid) = self.lookup_id(name) else {
             let bid = self.new_binding(b);
             self.declare(name, bid);
             return bid;
         };
-        b.decl_start = self.bindings[old].decl_start;
-        b.fn_depth = self.bindings[old].fn_depth;
-        if b.fn_depth < self.fn_depth {
-            b = self.unknown_like(old, b.strip_mw);
-        }
-        let bid = self.new_binding(b);
-        self.write_log.push((idx, name, old));
-        self.scopes[idx].vars.insert(name, bid);
+        self.write_state(bid, b);
         bid
+    }
+
+    /// Gives the variable `bid` the state `b`, in place: a variable is one
+    /// binding for its whole life, so everything keyed on it keeps working.
+    /// The old state goes to the write log for the enclosing branch.
+    fn write_state(&mut self, bid: BindingId, mut b: Binding<'a>) {
+        let cur = &self.bindings[bid];
+        if cur.fn_depth < self.fn_depth {
+            // A write from a closure: the value is unknown from here on.
+            b = self.unknown_like(bid, b.strip_mw);
+        }
+        let cur = &self.bindings[bid];
+        b.decl_start = cur.decl_start;
+        b.fn_depth = cur.fn_depth;
+        b.local = cur.local;
+        if b.type_name.is_empty() {
+            b.type_name = cur.type_name;
+        }
+        b.strip_ever = cur.strip_ever || b.strip_mw;
+        if b.source_binding == Some(bid) {
+            b.source_binding = cur.source_binding;
+        }
+        let old = std::mem::replace(&mut self.bindings[bid], b);
+        self.write_log.push((bid, old));
     }
 
     /// An unknown value in place of `old`, keeping what is known about it as
@@ -2484,14 +2520,17 @@ impl<'a> Resolver<'a> {
     }
 
     /// Rolls back the writes made since `mark`, in scopes still open.
+    /// Leaving a branch restores each variable's state from before its
+    /// writes; a value that may strip there still may after the branch.
     fn end_branch(&mut self, mark: usize) {
         while self.write_log.len() > mark {
-            let Some((idx, name, old)) = self.write_log.pop() else {
+            let Some((bid, mut old)) = self.write_log.pop() else {
                 break;
             };
-            if let Some(scope) = self.scopes.get_mut(idx) {
-                scope.vars.insert(name, old);
-            }
+            let cur = &self.bindings[bid];
+            old.strip_mw |= cur.strip_mw;
+            old.strip_ever |= cur.strip_ever;
+            self.bindings[bid] = old;
         }
     }
 
@@ -2609,16 +2648,13 @@ impl<'a> Resolver<'a> {
             }
             b"short_var_declaration" | b"assignment_statement" => {
                 let is_short = node.ty() == b"short_var_declaration";
-                let rhs = node.field(b"right").map(list_items).unwrap_or_default();
                 stack.push(WalkTask::FinishAssign { node, is_short });
-                stack.extend(rhs.into_iter().rev().map(WalkTask::Expr));
+                push_operands(node, stack);
                 return true;
             }
             b"range_clause" | b"receive_statement" => {
                 stack.push(WalkTask::FinishRangeOrRecv(node));
-                if let Some(r) = node.field(b"right") {
-                    stack.push(WalkTask::Expr(r));
-                }
+                push_operands(node, stack);
                 return true;
             }
             b"inc_dec_statement" => {
@@ -2628,6 +2664,8 @@ impl<'a> Resolver<'a> {
                         if let Some(existing) = self.lookup_id(self.text(op)) {
                             self.mark_rewritten(existing);
                         }
+                    } else {
+                        stack.push(WalkTask::Expr(op));
                     }
                 }
                 return true;
@@ -2729,7 +2767,7 @@ impl<'a> Resolver<'a> {
         }
         self.declare_named_results(func);
         let ok = match func.field(b"body") {
-            Some(body) => self.run_walk(WalkTask::Stmt(body)),
+            Some(body) => self.run_walk(WalkTask::BodyInScope(body)),
             None => true,
         };
         self.pop_scope(true);
@@ -2785,7 +2823,7 @@ impl<'a> Resolver<'a> {
                 self.declare_named_results(node);
                 stack.push(WalkTask::PopScope(true));
                 if let Some(b) = node.field(b"body") {
-                    stack.push(WalkTask::Stmt(b));
+                    stack.push(WalkTask::BodyInScope(b));
                 }
                 return true;
             }
@@ -3086,7 +3124,7 @@ impl<'a> Resolver<'a> {
                         }
                         stack.push(WalkTask::PopScope(true));
                         if let Some(b) = closure.field(b"body") {
-                            stack.push(WalkTask::Stmt(b));
+                            stack.push(WalkTask::BodyInScope(b));
                         }
                         return true;
                     }
@@ -3281,8 +3319,8 @@ impl<'a> Resolver<'a> {
                 if !charge(&mut self.budget, 1) {
                     return false;
                 }
-                if self.bindings[from].strip_mw && !self.bindings[to].strip_mw {
-                    self.bindings[to].strip_mw = true;
+                if self.bindings[from].strip_ever && !self.bindings[to].strip_ever {
+                    self.bindings[to].strip_ever = true;
                     changed = true;
                 }
             }
@@ -3291,7 +3329,7 @@ impl<'a> Resolver<'a> {
             }
         }
         for (&bid, oids) in &self.mw_use_observers {
-            if self.bindings[bid].strip_mw {
+            if self.bindings[bid].strip_ever {
                 for &oid in oids {
                     self.origins[oid].opaque = true;
                 }

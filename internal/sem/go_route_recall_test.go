@@ -1668,6 +1668,127 @@ func main() {
 `,
 			want: []string{"/admin/stats -> xH"},
 		},
+		{
+			name: "captured variable written in an if branch",
+			content: `package p
+import (
+	"net/http"
+	"os"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func passThrough(next http.Handler) http.Handler { return next }
+func stripAPI(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+func main() {
+	r := chi.NewRouter()
+	mw := passThrough
+	r.Use(func(next http.Handler) http.Handler { return mw(next) })
+	if len(os.Args) > 1 {
+		mw = stripAPI
+	}
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "captured variable written in a loop body",
+			content: `package p
+import (
+	"net/http"
+	"os"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func passThrough(next http.Handler) http.Handler { return next }
+func stripAPI(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+func main() {
+	r := chi.NewRouter()
+	mw := passThrough
+	r.Use(func(next http.Handler) http.Handler { return mw(next) })
+	for i := 0; i < len(os.Args); i++ {
+		mw = stripAPI
+	}
+	r.Get("/x", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+		},
+		{
+			name: "captured parameter updated by a body-level mixed short declaration",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func passThrough(next http.Handler) http.Handler { return next }
+func stripAPI(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+func reg(r *chi.Mux, mw func(http.Handler) http.Handler) {
+	r.Use(func(next http.Handler) http.Handler { return mw(next) })
+	mw, n := stripAPI, 1
+	_ = n
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "captured parameter updated by plain assignment",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func passThrough(next http.Handler) http.Handler { return next }
+func stripAPI(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+func reg(r *chi.Mux, mw func(http.Handler) http.Handler) {
+	r.Use(func(next http.Handler) http.Handler { return mw(next) })
+	mw = stripAPI
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "observer registered inside a branch stays with its router",
+			content: `package p
+import (
+	"net/http"
+	"os"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func passThrough(next http.Handler) http.Handler { return next }
+func stripAPI(next http.Handler) http.Handler { return http.StripPrefix("/api", next) }
+func main() {
+	r := chi.NewRouter()
+	other := chi.NewRouter()
+	mw := passThrough
+	if len(os.Args) > 1 {
+		other.Use(func(next http.Handler) http.Handler { return mw(next) })
+	}
+	mw = stripAPI
+	r.Get("/x", xH)
+	other.Get("/o", xH)
+	http.ListenAndServe(":1", r)
+}
+`,
+			want: []string{"/x -> xH"},
+		},
+		{
+			name: "call in an assignment target forwards its router argument",
+			content: `package p
+import "github.com/gofiber/fiber/v3"
+func xH(c fiber.Ctx) error { return nil }
+func register(app *fiber.App) int { app.Get("/x", xH); return 0 }
+func main() {
+	app := fiber.New()
+	slots := map[int]int{}
+	slots[register(app.Group("/api"))] = 1
+	app.Listen(":1")
+}
+`,
+		},
 	}, nil)
 }
 
