@@ -75,19 +75,25 @@ pub(crate) enum Strength {
     StrongMatlab,
 }
 
+// A pattern compiled once; one that does not compile matches nothing.
 macro_rules! rx {
     ($pattern:literal) => {{
-        static RE: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new($pattern).unwrap());
-        &*RE
+        static RE: std::sync::LazyLock<Option<regex::Regex>> =
+            std::sync::LazyLock::new(|| regex::Regex::new($pattern).ok());
+        RE.as_ref()
     }};
+}
+
+fn hit(re: Option<&regex::Regex>, text: &str) -> bool {
+    re.is_some_and(|r| r.is_match(text))
 }
 
 // A line without its MATLAB strings, so text inside them proves nothing.
 fn without_strings(line: &str) -> String {
-    rx!(r#"'[^'\n]*'|"[^"\n]*""#)
-        .replace_all(line, "''")
-        .into_owned()
+    rx!(r#"'[^'\n]*'|"[^"\n]*""#).map_or_else(
+        || line.to_owned(),
+        |r| r.replace_all(line, "''").into_owned(),
+    )
 }
 
 /// The one content classifier, over the source decoded as the parser
@@ -146,26 +152,26 @@ pub(crate) fn strength(data: &[u8]) -> Strength {
             .iter()
             .find(|l| !l.is_empty())
             .is_some_and(|l| l.starts_with('{'));
-        if directive.is_match(&code) || send.is_match(&code) {
+        if hit(directive, &code) || hit(send, &code) {
             objc = true;
-        } else if let Some(c) = c_decl.captures(&code) {
+        } else if let Some(c) = c_decl.and_then(|r| r.captures(&code)) {
             let signature_only = code.trim_end().ends_with(')') && c.get(1).is_none();
             if !signature_only || next_brace {
                 objc = true;
             }
         }
-        if matlab_line.is_match(&code) || code.trim_end().ends_with("...") {
+        if hit(matlab_line, &code) || code.trim_end().ends_with("...") {
             matlab = true;
         }
-        if block.is_match(&code) && !code.contains('{') {
+        if hit(block, &code) && !code.contains('{') {
             opened = true;
         }
-        if end.is_match(&code) {
+        if hit(end, &code) {
             closed = true;
         }
         if code == "{" || code == "}" || code == "};" {
             weak_o = true;
-        } else if assignment.is_match(&code) {
+        } else if hit(assignment, &code) {
             weak_m = true;
         }
     }
