@@ -57,13 +57,21 @@ class LocalBuilds(unittest.TestCase):
         (grammar / "Cargo.toml").write_text('[package]\nname = "grammar"\nversion = "0.1.0"\nedition = "2021"\n')
         (grammar / "src/lib.rs").write_text("pub fn parse() {}\n")
         revision = repo / "internal/identity/revisions/core"
-        revision.parent.mkdir(parents=True)
-        revision.write_text("")
+        worker = crate / "worker_memory.c"
+        cpu = repo / "internal/physicalcpu/physicalcpu.c"
+        for path in (revision, worker, cpu):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("")
+        # Expose the watched inputs in the executable without fetching the cc crate.
         (crate / "build.rs").write_text("""
 fn main() {
-    let path = "../../internal/identity/revisions/core";
-    println!("cargo:rerun-if-changed={path}");
-    println!("cargo:rustc-env=SUFFIX={}", std::fs::read_to_string(path).unwrap());
+    let mut suffix = String::new();
+    for path in ["../../internal/identity/revisions/core", "worker_memory.c",
+                 "../../internal/physicalcpu/physicalcpu.c"] {
+        println!("cargo:rerun-if-changed={path}");
+        suffix.push_str(&std::fs::read_to_string(path).unwrap());
+    }
+    println!("cargo:rustc-env=SUFFIX={suffix}");
 }
 """)
         source = crate / "src/main.rs"
@@ -112,7 +120,7 @@ done
         def commit_source(value):
             write(value)
             run("git", "add", "scripts", crate / "Cargo.toml", crate / "Cargo.lock",
-                crate / "build.rs", grammar, source, revision)
+                crate / "build.rs", grammar, source, revision, worker, cpu)
             run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                 "commit", "-qm", value)
 
@@ -156,9 +164,13 @@ exec "$@"
         warm = compiles.read_bytes()
         self.assertEqual(run(*command), ["base", "base"])
         self.assertEqual(compiles.read_bytes(), warm)
-        revision.write_text("-edited")
-        os.utime(revision, (946684800, 946684800))
-        self.assertEqual(run(*command), ["base", "base-edited"])
+        expected = "base"
+        for path, suffix in ((revision, "-edited"), (worker, "-worker"), (cpu, "-cpu")):
+            with self.subTest(input=path.name):
+                path.write_text(suffix)
+                os.utime(path, (946684800, 946684800))
+                expected += suffix
+                self.assertEqual(run(*command), ["base", expected])
         self.assertEqual((normal.read_bytes(), normal.stat().st_mtime_ns), before)
         self.assertFalse(overrides.exists())
         self.assertCountEqual([p.name for p in self.cache.iterdir()], [commit, "v2"])

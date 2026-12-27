@@ -54,7 +54,10 @@ def cargo_env(directory):
 def package_inputs(src):
     """Include local build.rs inputs as well as the Rust sources, regardless of mtime."""
     crate = src / "rust/graph-core"
-    files = [crate / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")]
+    files = [
+        crate / "Cargo.toml", crate / "Cargo.lock", crate / "build.rs",
+        crate / "worker_memory.c", src / "internal/physicalcpu/physicalcpu.c",
+    ]
     for tree in (crate / "src", src / "internal/identity/revisions",
                  src / "internal/sem/grammars", src / "internal/sem/zsh"):
         files.extend(tree.rglob("*"))
