@@ -420,6 +420,8 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		budgeted = runPath
 	case "entry-points":
 		budgeted = runEntryPoints
+	case "cycles":
+		budgeted = runCycles
 	case "relation-diff":
 		budgeted = runRelationDiff
 	case "risk":

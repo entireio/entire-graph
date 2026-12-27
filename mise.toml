@@ -19,6 +19,44 @@ depends = ["build:rust"]
 env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./..."
 
+# Keep all six selections on the same companion and Git settings. The
+# runner disables prompts before starting Go, including for direct runs.
+[tasks."test:tier"]
+hide = true
+depends = ["build:rust"]
+env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+run = "python3 -B scripts/go_test_tiers.py"
+
+[tasks."test:local"]
+description = "Run language, golden, engine, CLI, corpus and small-package Go tests"
+depends = ["test:tier local"]
+
+[tasks."test:search"]
+description = "Run Go search tests, including the exact-name sweeps"
+depends = ["test:tier search"]
+
+[tasks."test:repo"]
+description = "Run repository access and Git tests"
+depends = ["test:tier repo"]
+
+[tasks."test:cache"]
+description = "Run cache, record, store and index tests"
+depends = ["test:tier cache"]
+
+[tasks."test:diff-risk"]
+description = "Run diff, risk and merge-base comparison tool tests"
+alias = ["test:diff", "test:risk"]
+depends = ["test:tier diff-risk"]
+
+[tasks."test:robustness"]
+description = "Run robustness, resource limit and benchmark command tests"
+depends = ["test:tier robustness"]
+
+[tasks."test:tiers"]
+description = "Check Go test file assignments and tier selection"
+env = { GIT_TERMINAL_PROMPT = "0" }
+run = "python3 -B tools/ci-bench/windows-production/tests/test_go_test_tiers.py"
+
 # Builds the engine four times as a release from copies of the working tree,
 # each with one more identity revision raised, through scripts/release.sh and
 # stamped as the release workflow stamps, and checks on one cache directory
@@ -38,8 +76,8 @@ depends = ["build:rust"]
 env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "python3 -B tools/ci-bench/windows-production/run_focused.py"
 
-# The fixture corpus alone. check replays it once, inside the plain suite
-# (test); test:race skips it under -race.
+# The local and full gates each replay the corpus once, through test:local
+# and test respectively. The opt-in race suite skips it.
 [tasks."test:corpus"]
 description = "Replay the fixture corpus against its golden files"
 depends = ["build:rust"]
@@ -54,6 +92,11 @@ run = "go test -timeout 30m ./internal/corpus"
 [tasks."compare:merge-base"]
 description = "Compare the fixture corpus records of the working tree against its merge base"
 run = "python3 scripts/merge-base-compare.py"
+
+[tasks."test:merge-base-compare"]
+description = "Check that local comparisons isolate Cargo builds and publish complete baselines"
+env = { GIT_TERMINAL_PROMPT = "0" }
+run = "python3 -I scripts/merge-base-compare_test.py"
 
 # Rewrite the worker-order stream expectations: the files under
 # internal/sem/testdata/streams and the three representative streams
@@ -89,8 +132,8 @@ run = "go test -race -timeout 30m ./..."
 # concurrently in one process. Mise runs inline tasks through cmd on Windows,
 # where single quotes stay literal and ^ and | are special outside double
 # quotes, so the -run patterns here and below are double-quoted: both sh and cmd
-# pass them through unchanged. `check` runs it so the local gate matches CI.
-# wait_for keeps it from competing with the plain suite for cores under `check`
+# pass them through unchanged. Only the full gate includes this step.
+# wait_for keeps it from competing with the plain suite under check:full
 # without making a standalone run start the whole suite.
 [tasks."test:race:guard"]
 description = "Run the sidecar/full-load equivalence guard with race detection, as CI does"
@@ -157,11 +200,18 @@ description = "Test the changelog fragment tooling and validate the fragments"
 env = { GIT_TERMINAL_PROMPT = "0" }
 run = ["python3 -I scripts/changelog_test.py", "python3 -I scripts/changelog.py check"]
 
-# `check` runs the Go tests CI requires and no more: the plain suite, the one
-# race test and the nojsonv2 cache step. The full race run is `test:race`.
+# Share the non-Go-test steps without making check:full run local tests twice.
+[tasks."check:shared"]
+hide = true
+depends = ["fmt", "vet", "test:rust", "lint:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "test:merge-base-compare", "test:brain-seam", "test:tiers", "build"]
+
 [tasks.check]
-description = "Run formatting, vet, the Go tests CI runs, Rust tests and lints, and build"
-depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "lint:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "test:brain-seam", "build"]
+description = "Run formatting, vet, builds, Rust checks, script tests and the local Go tier"
+depends = ["check:shared", "test:local"]
+
+[tasks."check:full"]
+description = "Run the same checks with the full Go suite and both supplemental CI steps"
+depends = ["check:shared", "test", "test:race:guard", "test:nojsonv2"]
 
 [tasks."build:rust"]
 description = "Build the native graph companion"

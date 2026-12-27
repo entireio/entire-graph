@@ -31,7 +31,7 @@
 4 edges/full_go/receivers.rs
 1 edges/full_go/signatures.rs
 5 edges/haskell.rs
-19 edges/imports.rs
+17 edges/imports.rs
 2 edges/java_header.rs
 1 edges/jsx.rs
 18 edges/members.rs
@@ -61,7 +61,7 @@
 5 fallback/components.rs
 1 fallback/graphql.rs
 2 fallback/markdown.rs
-12 fallback/scripts/game.rs
+8 fallback/scripts/game.rs
 1 fallback/scripts/lisp.rs
 7 fallback/templates.rs
 4 fallback/templates/blade.rs

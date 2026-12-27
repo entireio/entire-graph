@@ -11,4 +11,4 @@ DEFINES file:fake.ts -> TypeScript:fake.ts:function:fake exact 1 file/symbol
 DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1 file/symbol
 DEFINES file:real.ts -> TypeScript:real.ts:function:real exact 1 file/symbol
 IMPORTS file:main.ts -> file:real.ts import_resolved 0.95 module/file
-records sha256 5449115bc6fcdc79a543f6f868ee630a16e1244bd44dde06572278cbd33c064e
+records sha256 404433f33ec190873fd733f22dd64c478a8b7ee5acb0538f842637d4fabfd209

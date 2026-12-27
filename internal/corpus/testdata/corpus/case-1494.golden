@@ -44,4 +44,4 @@ IMPORTS file:src/App.tsx -> file:src/Legacy.ts import_resolved 0.95 module/file
 IMPORTS file:src/App.tsx -> file:src/Page.tsx import_resolved 0.95 module/file
 IMPORTS file:src/App.tsx -> file:src/Side.ts import_resolved 0.95 module/file
 IMPORTS file:src/App.tsx -> file:src/Types.ts import_resolved 0.95 module/file
-records sha256 5ca3ea37e4628fc67c70b100ee5899c864e343a54c52dd7d20b3f410fbce4655
+records sha256 5066f3df49db3f57591d33e4ad076ea10df0edcf6d485d65dd02d1b3276fbbec

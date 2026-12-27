@@ -15,4 +15,4 @@ DEFINES file:top.js -> JavaScript:top.js:function:ctl exact 1 file/symbol
 DEFINES file:x.js -> JavaScript:x.js:function:go exact 1 file/symbol
 IMPORTS file:lazy.js -> file:x.js import_resolved 0.95 module/file
 IMPORTS file:top.js -> file:x.js import_resolved 0.95 module/file
-records sha256 abb5d5131ede50d024ea42da1d9f475195a233896417d025f5edac09c5d548ce
+records sha256 532e40e962cf374212d63f8b58e9e3de2ce8ff5307480dc7687a9c16087cc265

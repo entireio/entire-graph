@@ -3,9 +3,10 @@
 About 1,800 small fixtures, each a few files that exercise
 one behaviour of the graph: a call shape, an import form, a declaration kind,
 an ignore rule. `TestCorpus00` to `TestCorpus15` in `../shards_test.go` replay
-every one of them in `go test`, and so in `mise run check` (inside the plain
-suite, task `test`) and in CI, where `internal/corpus` is a heavy package
-sharded on Linux, Windows and macOS. They skip under `-race` and with
+every fixture once per gate. The local gate (`check`) runs them through
+`test:local` and the full gate (`check:full`) through the plain suite (`test`).
+CI shards `internal/corpus` on Linux, Windows and macOS.
+The shards skip under `-race` and with
 `ENTIRE_GRAPH_SKIP_CORPUS=1`. A skip cannot drop the corpus silently in CI:
 with `CI=true` it fails unless the job names who replays the corpus instead
 (`ENTIRE_GRAPH_CORPUS_REPLAYED_BY`); each shard fails unless it replayed every
@@ -92,7 +93,9 @@ line is the description, and each further line one expectation. One file per
 fixture, so changes that add expectations for different fixtures never edit
 the same file. A `+` requires the specified caller and callee, a `-`
 forbids that pair, and an optional final word requires a particular
-resolution. The replay checks the live relations
+resolution. A line names a `CALLS` relation unless its first word after the
+sign is another relation type, as in `+ LISTENS_ON <handler> -> <signal>`.
+The replay checks the live relations
 and their endpoints before recording or comparing a golden. Even a forbidden
 call needs its local caller and target. A missing symbol needs its own
 matching gap check. Both checks use the same snapshot as the golden.

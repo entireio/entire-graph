@@ -136,6 +136,52 @@ impl<'a, 's> Paths<'a, 's> {
         }
     }
 
+    /// Like `named`, except that a path naming a whole file, as
+    /// `@import("Lexer.zig")` or a file-level `@This()` does, is that `File`:
+    /// a file is a container, the type of a value.
+    pub(super) fn value_type(&self, file: &'s File, path: &Path) -> Named<'s> {
+        self.budget.set(USINGS);
+        self.followed.borrow_mut().clear();
+        let Some(facts) = self.types.zig(&file.path) else {
+            return Named::Unknown;
+        };
+        self.walk(file, facts, &path.root, path.at, &path.members, 0)
+    }
+
+    /// What the member `name` of the container `owner` of the file at
+    /// `path` names, or of that file's level without one, also through the
+    /// `usingnamespace` declarations there: Absent when it and they lack it.
+    pub(super) fn member(&self, path: &str, owner: Option<&'s Symbol>, name: &str) -> Named<'s> {
+        self.budget.set(USINGS);
+        self.followed.borrow_mut().clear();
+        match self.inside(path, owner, &[name.to_owned()], 0) {
+            // The file level itself: `name` named nothing in it.
+            Named::File(_) => Named::Absent,
+            named => named,
+        }
+    }
+
+    /// Whether the container `owner` of the file at `path`, or that file's
+    /// level without one, itself declares `name` as a constant or a
+    /// variable, whatever its value names.
+    pub(super) fn declares(&self, path: &str, owner: Option<&'s Symbol>, name: &str) -> bool {
+        let Some((file, facts)) = self.types.zig_file(path) else {
+            return false;
+        };
+        let within = |scope: &std::ops::Range<usize>| body_of(file, owner, scope);
+        facts
+            .aliases
+            .iter()
+            .any(|a| a.name == name && within(&a.scope))
+            || facts.values.get(name).into_iter().flatten().any(within)
+            || facts
+                .constants
+                .get(name)
+                .into_iter()
+                .flatten()
+                .any(|c| within(&c.scope))
+    }
+
     /// What a call through `path` in `file` names: like `named`, except
     /// that `T.m()` through a same-file container `T` that declares `m` is
     /// a `Member`. The receiver pass tells types apart only by the

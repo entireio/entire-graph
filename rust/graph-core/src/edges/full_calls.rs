@@ -19,7 +19,7 @@ mod self_class;
 mod sites_tests;
 pub(super) mod sql;
 pub(in crate::edges) use direct::{FromImports, PythonStars};
-pub(in crate::edges) use receivers::{php_mask, rank};
+pub(in crate::edges) use receivers::{php_mask, rank, ZigSites};
 pub(super) mod variables;
 
 #[derive(Default)]
@@ -500,6 +500,8 @@ impl Calls<'_> {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
             self.php_names(from, block, true, emit, tokens.as_mut())
+        } else if lang == "Scala" {
+            self.scala_names(block, offset, tokens.as_mut())
         } else {
             // These grammars have their own call syntax. Their dedicated
             // passes distinguish commands and forms from declarations.
@@ -518,7 +520,9 @@ impl Calls<'_> {
         };
         // A Zig call through a namespace path binds only to what the path
         // names, never to a bare name of its last segment. Its edge comes
-        // first: the first edge to a target is the one kept.
+        // first: the first edge to a target is the one kept. Nor is a method
+        // call on a value whose type the tree decides a bare name: the
+        // receiver pass binds it.
         let mut zig = vec![];
         call_forms::extend(
             lang,
@@ -529,6 +533,7 @@ impl Calls<'_> {
                 .then(|| self.zig_call(offset + at))
                 .flatten()
             {
+                Some(zig_paths::Named::Unknown) if self.zig_typed_site(from, offset + at) => false,
                 None | Some(zig_paths::Named::Unknown) => true,
                 Some(zig_paths::Named::To(to)) => {
                     zig.push((to, at));
@@ -963,8 +968,9 @@ mod tests {
             } else {
                 crate::parse(&f)
             };
-            // Keep syntax call exclusions, as populate does.
+            // Match the parsed inputs that populate passes to the resolver.
             f.call_exclusions = parsed.call_exclusions;
+            f.import_sites = parsed.import_sites;
             f.symbols = crate::symbols::records(&inv.key, &f, parsed.entities);
             inv.files.push(f)
         }

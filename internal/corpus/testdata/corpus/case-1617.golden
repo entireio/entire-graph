@@ -20,4 +20,4 @@ IMPORTS file:pkg/c.py -> external:import:typing name_only 0.8 external/external
 IMPORTS file:pkg/c.py -> external:import:typing.TYPE_CHECKING name_only 0.8 external/external
 IMPORTS file:pkg/c.py -> file:pkg/__init__.py import_resolved 0.88 module/file
 IMPORTS file:pkg/c.py -> file:pkg/a.py import_resolved 0.88 module/file
-records sha256 ad9a0778c414a4333ce37ca3e2fa852045d06c41e775c46480f33083dfafd3cb
+records sha256 690229c4742a2bf51f765db9da3658ad30dd61fa345d64fb284089d022885c29

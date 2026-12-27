@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=16 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=17 partial_failures=0 completeness=ok
 languages Java=semantic Kotlin=semantic
 file "W.java" Java
 file "a.kt" Kotlin
@@ -11,6 +11,7 @@ symbol Kotlin:a.kt:method:Writer.update#sig:524444b3e0540bc8 3-5 "fun update(a: 
 symbol Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd 6-8 "fun update(a: Int, b: Int, c: Boolean)" qualified "Writer.update" in Kotlin:a.kt:class:Writer
 symbol Kotlin:a.kt:method:Writer.notifyUser 9-9 "fun notifyUser()" qualified "Writer.notifyUser" in Kotlin:a.kt:class:Writer
 CALLS Java:W.java:method:W.update#sig:130268f520456fd9 -> Java:W.java:method:W.notifyUser exact 0.92 file/symbol
+CALLS Java:W.java:method:W.update#sig:aa649a6a7920a229 -> Java:W.java:method:W.update#sig:130268f520456fd9 type_inferred 0.8 file/symbol
 CALLS Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd -> Kotlin:a.kt:method:Writer.notifyUser exact 0.92 file/symbol
 CONTAINS Java:W.java:class:W -> Java:W.java:method:W.notifyUser exact 1 file/symbol
 CONTAINS Java:W.java:class:W -> Java:W.java:method:W.update#sig:130268f520456fd9 exact 1 file/symbol
@@ -26,4 +27,4 @@ DEFINES file:a.kt -> Kotlin:a.kt:class:Writer exact 1 file/symbol
 DEFINES file:a.kt -> Kotlin:a.kt:method:Writer.notifyUser exact 1 file/symbol
 DEFINES file:a.kt -> Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd exact 1 file/symbol
 DEFINES file:a.kt -> Kotlin:a.kt:method:Writer.update#sig:524444b3e0540bc8 exact 1 file/symbol
-records sha256 620c65ae716a0c8518df651052938cc39df031083e68938cbd98924b1e365e55
+records sha256 c617a691035b4f41244c06ee551a37bf3cc3e7347a04832e40994ddc30b2de96

@@ -447,6 +447,63 @@ Stated limits, which the analysis does not see:
 - a method that evaluates the calling block with another `self`;
 - a subclass that redefines the class method, which is not followed.
 
+## Java receiver calls
+
+In the full profile, the Rust engine uses the declared type of a Java
+enhanced `for` variable inside the loop and of a catch parameter inside its
+handler. A multi-catch resolves a call only when all alternatives lead to
+the same method. For `steps[i]` on a varargs parameter, lookup uses the
+element type. An enhanced `for` with `var` can infer its element type from
+an array, a varargs parameter or an explicitly imported or qualified
+`java.util.List`, `java.util.Set`, `java.util.Collection` or `java.lang.Iterable`
+parameter or local with one type argument.
+
+A type pattern such as `value instanceof Task task` gives `task` its
+matched type in the matching branch and in a right-hand operand that
+requires the match, such as `&& task.ready()`. A `switch` pattern applies
+to its guard and its own arm. After a negated `while`, `for` or `do`
+condition, the match holds only if a `break` cannot exit that loop.
+A same-named field remains available through `this.task` and outside
+the pattern's scope.
+
+A `super` call starts at the declared parent. A direct superinterface
+call such as `Handler.super.work()` selects its default method without
+dispatching to other implementations. Overload selection on a class
+includes inherited abstract interface methods and defaults. A nearer
+override hides the matching signature. The engine follows type arguments
+in `extends` and `implements` clauses when comparing inherited signatures.
+For example, in a class implementing `Handler<String>`, `handle(String)`
+overrides `Handler<T>.handle(T)`. A separate `handle(Integer)` remains
+an overload.
+Types nested in the same top-level declaration can access each other's
+private overloads. Outside the declaring package, a subclass can call a
+protected instance method through `super` or a receiver typed as that
+subclass or one of its subtypes. For example, if `Child` extends `Base`
+in another package, a loop variable of type `Base` in `Child` can call
+public `send(Object)` even when `Base` also declares protected `send(String)`.
+The engine resolves type names in the file that declares them. A string
+literal has type `java.lang.String` even if a local class is named `String`.
+
+For overloads, the engine tries fixed arity with widening first, then
+boxing or unboxing, then expanded varargs. A `null` literal can match any
+reference type, including an array. For example, `put(null)` selects
+`put(String)` over `put(Object)`. Unrelated reference types can still
+tie. The engine recognizes signed numeric
+arguments and common platform supertypes such as `Number` and
+`CharSequence`. Reference arrays follow the hierarchy of their component
+types. Primitive array components must match exactly. Dimensions on the
+type and after each name add up, so `String[] rows[][]` has three
+dimensions. A call with no varargs elements still compares the declared
+element types.
+
+When an external hierarchy or a type parameter leaves a conversion
+unknown, the engine can select a sole remaining overload by elimination.
+It leaves the call unresolved if another overload could win in the same
+phase or apply in an earlier one. These rules cover only part of Java's
+type system. An unresolved tie produces no inferred target. Receiver matches have
+`type_inferred` resolution. An unqualified inherited call that already
+has a unique same-file target keeps its `exact` resolution.
+
 ## Rust calls on a value built in the same expression
 
 In the full profile, a Rust method call whose receiver is a struct literal or
@@ -848,7 +905,69 @@ outside this parser's scope.
 
 GDScript (`.gd`) indexes script classes, functions and signals. It follows
 `extends` and literal script paths in `preload` and `load`, including
-repository-root `res://` paths. Godot scene files are outside this parser's scope.
+repository-root `res://` paths. A call on a receiver of known class binds to
+that class's method. A parameter, local, loop variable, constant or member of
+the calling class holds a class when it is declared with one (`e: Class`,
+also with `@onready` or any initializer): the annotation fixes the class for
+its whole scope, whatever is assigned. Anything else is inferred from an
+initializer, and holds only for a name written once, by its declaration: no
+other assignment, compound assignment, loop or pattern variable of that name
+anywhere in the scope where it is in effect, before or after the call, in a
+nested block or in a lambda. That covers the class of `var e = Class.new()`
+or `var e := Class.new()`, the script of `var S = preload("x.gd")` and the
+class built through it (`var e = S.new()`, which needs both `S` and `e`
+written once); a name written twice holds none of them. A built-in or unknown
+declared type gives no edge. The same rule holds for locals and members; a
+member is written once only when no method of its class writes it, bare or
+through `self`. A `const` is never written. A member of another script, such
+as a parent's, names no script through a `var`, since writes in other scripts
+are not read, while its `const` does. A constant that preloads a script names
+that script's class, also inside a function, and `Class.new().name()` binds
+as well. A receiver `e` is the innermost variable
+of that name, from its statement onward in its block, also after a `;` or in
+a one-line body; an untyped one, or an inferred one written twice, gives no
+edge rather than reaching an outer one. `self.e` is always the member; one
+that holds no class binds by its name as the bare member does, so a member
+that preloads a script names that script. A receiver in a node
+path (`$e`, `%e`, `$A/e`) or read from another value (`other.e`) binds to
+nothing by its name, while a division or remainder (`x / e.hurt()`) is no
+node path. `super.name()`
+starts at the parent script, and a method the class does not declare is
+looked up in its parents. Classes are found as inner classes of the same
+script, by `class_name` or by script path; a script without `class_name`
+cannot be named, and an untyped receiver gives no edge. A class written `A`
+or `A.B` names a class only where no parameter, local, loop, lambda or
+pattern variable, nor a member, named `A` is in effect where it is written;
+otherwise its constructor, static call or typed or inferred receiver gives no
+edge, since `A` may hold any value. Inline headers
+(`if a: if b: ...`) are read to any depth; past 64 lambdas nested on one
+line, the rest of that line gives no edge and the file reports an
+`E_PARSE_ERROR` partial failure, while its other lines keep their relations.
+A body written on the signature line is read like the same statements on the
+following lines, preloads into its variables included.
+
+The full profile records a connected signal as `LISTENS_ON` from the handler
+method to the signal declaration: `hit.connect(on_hit)`,
+`connect("hit", on_hit)`, the older `connect("hit", self, "on_hit")`, and
+`Callable(self, "on_hit")` as the handler, also in a one-line function body
+and with arguments spread over several lines. The signal is declared by the
+script or a parent, by the class of a typed receiver or member
+(`enemy.hit.connect`, `enemy.connect("hit", on_hit)`, with `self.enemy` always
+the member), or by an autoload singleton; the handler is a method of
+the connecting script or a parent. A local of the same name hides a bare
+signal or handler name but not `self.hit` or `self.on_hit`. A lambda, a bound
+or computed callable, or a signal or method name that is not a literal gives
+no edge.
+
+An autoload singleton resolves to its script: `GameState.save()` binds to
+`save` of the script that `[autoload]` in the nearest `project.godot` above the
+calling script declares as `GameState="*res://game_state.gd"`, with the path
+relative to that project file. Each project file applies to its own subtree.
+Only enabled entries (`*`) are global names. A scene entry, a missing
+script, a local, parameter or loop variable of the same name, a member the
+calling class declares or inherits from a parent script, or a class that code
+can name the same way gives no edge. Editing `project.godot` re-resolves the
+scripts. Godot scene files are outside this parser's scope.
 
 Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
 and Library settings create imports. Calls can match keywords in imported
