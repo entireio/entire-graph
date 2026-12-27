@@ -152,6 +152,7 @@ func goRouteSnapshotSet(t *testing.T, repo string, byOwner bool) []string {
 // goRouteEngineDifferences explains each deliberate difference in route
 // recovery or handler attribution between the two engines.
 var goRouteEngineDifferences = map[string]string{
+	"linked and separate router holders":                                                    "Stripping follows a shared router pointer. Replacing a field in a value copy leaves the original router alone.",
 	"parenthesized selector":                                                                "Rust recognizes the parsed method even without an adjacent opening parenthesis.",
 	"parenthesized selector with unrelated comment":                                         "A comment does not change the registration.",
 	"comment before arguments":                                                              "A comment between a method and its arguments preserves the registration.",
@@ -230,6 +231,7 @@ var goRouteEngineDifferences = map[string]string{
 // goRouteGoEngineWant pins the Go engine's expected routes for the detail
 // runner and for snapshot cases with explicit per-engine controls.
 var goRouteGoEngineWant = map[string][]string{
+	"linked and separate router holders":            {"/preview -> page [unplaced]"},
 	"parenthesized selector":                        nil,
 	"parenthesized selector with unrelated comment": nil,
 	"comment before arguments":                      nil,
@@ -5051,6 +5053,67 @@ func keep(h http.Handler) http.Handler { return h }
 		{name: "parenthesized selector with unrelated comment", content: parens + hint, want: info},
 		{name: "comment before arguments", content: comment, want: info},
 		{name: "comment before arguments with unrelated comment", content: comment + hint, want: info},
+		{
+			name: "linked and separate router holders",
+			content: `package host
+
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+
+type Book struct {
+	Index *chi.Mux
+	Preview *chi.Mux
+}
+
+func page(http.ResponseWriter, *http.Request) {}
+func cut(h http.Handler) http.Handler { return http.StripPrefix("/docs", h) }
+func pass(h http.Handler) http.Handler { return h }
+
+func (b Book) setup() {
+	b.Index.Use(cut)
+	b.Preview.Use(pass)
+}
+func (b Book) list() {
+	b.Index.Get("/value", page)
+	b.Preview.Get("/preview", page)
+}
+func (b *Book) detail() { b.Index.Get("/mixed", page) }
+func links(b *Book) { b.Index.Get("/linked", page) }
+func enable(b *Book) { b.Index.Use(cut) }
+func wrapped(b Book) http.Handler { return http.StripPrefix("/v1", b.Index) }
+func show(b *Book) { b.Index.Get("/wrapped", page) }
+
+func install(private, public *Book) {
+	private.setup()
+	private.list()
+	private.detail()
+	links(private)
+	public.Index.Get("/public", page)
+
+	local := Book{Index: chi.NewRouter()}
+	enable(&local)
+	local.Index.Get("/address", page)
+
+	files := &Book{Index: chi.NewRouter()}
+	show(files)
+	_ = wrapped(*files)
+
+	kept := Book{Index: chi.NewRouter()}
+	copy := kept
+	copy.Index = chi.NewRouter()
+	copy.Index.Use(cut)
+	kept.Index.Get("/kept", page)
+
+	shared := &Book{Index: chi.NewRouter()}
+	other := *shared
+	other.Index.Use(cut)
+	shared.Index.Get("/shared", page)
+}
+`,
+			want: []string{"/preview -> page [unplaced]", "/public -> page [unplaced]", "/kept -> page [unplaced]"},
+		},
 		{
 			name: "split middleware and registration selectors",
 			content: middleware + `

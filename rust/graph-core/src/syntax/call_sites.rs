@@ -16,6 +16,9 @@ pub(crate) enum Exclusions {
     // the enum the size of the native vector on every file.
     ScalaCalls(Box<[ScalaCall]>),
     Measured(Box<Validation>),
+    // Only a complete walk of the original Go tree can rule out a route
+    // pass. Restored byte ranges alone are deliberately inconclusive.
+    GoWithoutRoutes(Box<[Range<usize>]>),
 }
 
 impl Default for Exclusions {
@@ -28,6 +31,7 @@ impl Exclusions {
     pub(crate) fn native(&self) -> &[Range<usize>] {
         match self {
             Self::Native(ranges) => ranges,
+            Self::GoWithoutRoutes(ranges) => ranges,
             Self::ScalaCalls(_) => &[],
             Self::Measured(facts) => &facts.native,
         }
@@ -35,15 +39,21 @@ impl Exclusions {
 
     pub(crate) fn validation(&self) -> Option<&Validation> {
         match self {
-            Self::Native(_) | Self::ScalaCalls(_) => None,
+            Self::Native(_) | Self::ScalaCalls(_) | Self::GoWithoutRoutes(_) => None,
             Self::Measured(facts) => Some(facts),
         }
+    }
+
+    pub(super) fn excludes_go_routes(&self) -> bool {
+        matches!(self, Self::GoWithoutRoutes(_))
+            || self.validation().is_some_and(|facts| facts.no_go_routes)
     }
 }
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Validation {
     native: Vec<Range<usize>>,
+    no_go_routes: bool,
     pub excluded: Vec<Range<usize>>,
     // Only shadowed calls need an override. None means the binding is
     // a parameter, local value, or other unsupported target.
@@ -78,9 +88,11 @@ pub(crate) fn needs_validation(language: &str) -> bool {
     )
 }
 
-pub(super) fn scip_exclusions(root: Node, src: &[u8], lang: Language) -> Exclusions {
+pub(super) fn scip_exclusions(root: Node, src: &[u8], lang: Language, clean: bool) -> Exclusions {
+    let (native, no_go_routes) = collect(root, src, lang, clean);
     let mut facts = Validation {
-        native: collect(root, src, lang),
+        native,
+        no_go_routes,
         ..Default::default()
     };
     match lang {
@@ -421,10 +433,24 @@ fn syntax_quote(node: Node, ranges: &mut Vec<Range<usize>>, todo: &mut Vec<Node>
     ranges.push(start..node.end());
 }
 
-pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize>> {
-    if !needed(lang, src) {
-        return Vec::new();
+pub(super) fn native_exclusions(root: Node, src: &[u8], lang: Language, clean: bool) -> Exclusions {
+    let (ranges, no_go_routes) = collect(root, src, lang, clean);
+    if no_go_routes {
+        Exclusions::GoWithoutRoutes(ranges.into_boxed_slice())
+    } else {
+        Exclusions::Native(ranges)
     }
+}
+
+fn collect(root: Node, src: &[u8], lang: Language, clean: bool) -> (Vec<Range<usize>>, bool) {
+    if !needed(lang, src) {
+        return (Vec::new(), false);
+    }
+    let mut checked_go = if lang == Language::Go && clean {
+        std::str::from_utf8(src).ok()
+    } else {
+        None
+    };
     let mut ranges = Vec::new();
     let mut todo = vec![root];
     // Depth-first order keeps a parameter active through nested lambdas,
@@ -510,7 +536,11 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                 false
             }
             // A method signature inside an interface type is never a call.
-            (Language::Go, b"interface_type") => true,
+            (Language::Go, b"interface_type") => {
+                // This walk prunes the subtree. Defer to the route parser.
+                checked_go = None;
+                true
+            }
             (Language::Go, b"function_declaration" | b"method_declaration" | b"func_literal") => {
                 // Parameters, the receiver and named results shadow
                 // package-level and imported functions in the body.
@@ -571,6 +601,11 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                 false
             }
             (Language::Go, b"call_expression") => {
+                if checked_go.is_some_and(|source| {
+                    super::registrations::go_route_callee(n, source).is_some()
+                }) {
+                    checked_go = None;
+                }
                 if let Some(callee) = n.field(b"function").filter(|c| c.ty() == b"identifier") {
                     if params
                         .iter()
@@ -589,7 +624,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
             todo.extend(children.into_iter().rev())
         }
     }
-    ranges
+    (ranges, checked_go.is_some())
 }
 
 // The end of the block a Go local belongs to. A package-level var has

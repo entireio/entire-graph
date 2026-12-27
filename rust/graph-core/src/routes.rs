@@ -16,6 +16,7 @@ macro_rules! re {
 }
 #[path = "routes/go.rs"]
 mod go_routes;
+pub(super) use go_routes::go_route_callee;
 
 #[derive(Default)]
 pub(crate) struct Registered {
