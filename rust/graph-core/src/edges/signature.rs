@@ -467,14 +467,13 @@ pub(super) fn select<'a>(
     let mut candidates = choices.iter().copied().filter(|to| {
         if test {
             // A name links a test only to code of its own language family,
-            // to native C-family code, which a harness of any language can
-            // exercise through an extension or a binary, or to code its file
-            // imports under that name.
+            // to native C, C++ or CUDA code, which a harness of any language
+            // can exercise through an extension or a binary, or to code its
+            // file imports under that name.
             subject(&to.name).is_none()
                 && to.id != s.id
                 && (family(&to.language) == family(&s.language)
-                    || family(&to.language) == "C"
-                    || family(&s.language) == "C"
+                    || matches!(to.language.as_str(), "C" | "C++" | "CUDA")
                     || bindings
                         .get(name)
                         .is_some_and(|b| b.matches(&s.file_path, &to.file_path)))

@@ -45,3 +45,16 @@ void test_clamp()
 {
 }
 
+file "Sources/Fmt/fmt.swift" 49
+func fmt(_ s: String) -> String {
+    return s
+}
+
+file "tests/test_fmt.py" 32
+def test_fmt():
+    assert True
+
+file "tests/test_clamp.py" 34
+def test_clamp():
+    assert True
+

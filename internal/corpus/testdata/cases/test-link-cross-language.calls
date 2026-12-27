@@ -1,5 +1,7 @@
-A test is linked by name only to code of its own language family or to code its file imports under that name, never to a same-named function of another language; a Go test is linked to the code of its own package it calls
+A test is linked by name only to code of its own language family, to native C, C++ or CUDA code, or to code its file imports under that name, never to a same-named function of another language; a Go test is linked to the code of its own package it calls
 - TESTS Python:tests/test_parse.py:function:test_parse -> Go:text/parse.go:function:parse
 + TESTS Python:tests/test_clean.py:function:test_clean -> Python:clean.py:function:clean name_only
 + TESTS C++:tests/clamp_test.cpp:function:test_clamp -> C:clamp.c:function:clamp name_only
 + TESTS Go:text/calc_test.go:function:TestTotal -> Go:text/calc.go:function:Sum package
+- TESTS Python:tests/test_fmt.py:function:test_fmt -> Swift:Sources/Fmt/fmt.swift:function:fmt
++ TESTS Python:tests/test_clamp.py:function:test_clamp -> C:clamp.c:function:clamp name_only
