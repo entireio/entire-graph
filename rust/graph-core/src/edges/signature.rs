@@ -414,6 +414,18 @@ fn zig_types<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The languages that share a runtime and call each other's code by name
+/// alone; a test of one may test code of another.
+fn family(language: &str) -> &str {
+    match language {
+        "C" | "C++" | "Objective-C" | "Objective-C++" | "CUDA" => "C",
+        "Java" | "Kotlin" | "Scala" | "Groovy" | "Clojure" => "JVM",
+        "C#" | "F#" | "Visual Basic" | "VB.NET" => ".NET",
+        "JavaScript" | "TypeScript" | "TSX" | "JSX" | "Vue" | "Svelte" | "Astro" => "JavaScript",
+        other => other,
+    }
+}
+
 pub(super) fn select<'a>(
     s: &Symbol,
     file: &File,
@@ -454,7 +466,14 @@ pub(super) fn select<'a>(
     };
     let mut candidates = choices.iter().copied().filter(|to| {
         if test {
-            subject(&to.name).is_none() && to.id != s.id
+            // A name links a test only to code of its own language family,
+            // or to code its file imports under that name.
+            subject(&to.name).is_none()
+                && to.id != s.id
+                && (family(&to.language) == family(&s.language)
+                    || bindings
+                        .get(name)
+                        .is_some_and(|b| b.matches(&s.file_path, &to.file_path)))
         } else {
             accept(to) && compatible(s, to) && to.id != s.id
         }

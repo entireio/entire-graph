@@ -579,3 +579,28 @@ func TestRecursiveCallEveryCommand(t *testing.T) {
 		t.Run(name, check)
 	}
 }
+
+// A test that matches its unit by name and also calls it through an import
+// keeps the naming pass's relation byte for byte: the import link adds no
+// second row and changes no evidence.
+func TestNameMatchedTestKeepsItsEvidence(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	write(t, repo, "calc.py", "def add(a, b):\n    return a + b\n")
+	write(t, repo, "tests/test_calc.py", "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n")
+	contextAncestorCommit(t, repo, "base")
+	out, err := runCLIInRepo(t, repo, "edges", "--repo", repo, "--relation", "TESTS", "--format", "ndjson", "--profile", "full")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.Contains(line, `"type":"TESTS"`) {
+			rows = append(rows, line[strings.Index(line, `"to_id"`):])
+		}
+	}
+	want := `:Python:calc.py:function:add","type":"TESTS","confidence":0.8,"reason":"test name maps to the unit under test by convention","relation_scope":"module","resolution":"import_resolved","target_kind":"symbol","evidence":[{"kind":"test_name","file_path":"tests/test_calc.py","start_line":4,"end_line":5,"detail":"add"}],"warning_codes":[],"provenance":"INFERRED"}`
+	if len(rows) != 1 || !strings.HasSuffix(rows[0], want) {
+		t.Fatalf("TESTS rows:\n%s", strings.Join(rows, "\n"))
+	}
+}

@@ -288,7 +288,7 @@ pub(crate) fn resolve_masked_with_sites(
         let mut stores = vue.store_imports(f, bindings);
         let mut tests = (inv.full
             && matches!(f.language.as_str(), "JavaScript" | "TypeScript")
-            && specs::spec_path(&f.path))
+            && specs::test_path(&f.path))
         .then(|| {
             specs::Specs::new(bindings.iter().map(|(local, b)| {
                 (

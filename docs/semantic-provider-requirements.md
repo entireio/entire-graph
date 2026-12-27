@@ -524,12 +524,20 @@ Relation vocabulary:
   - With `test_import_call` evidence (full profile), `from_id` identifies a
     test-named function or method in a conventional test file, and `to_id` a
     symbol of a file that is not a test file. The test calls it through an
-    import the engine resolved (an `import_resolved` call), either itself
-    (detail `direct`) or through a helper of its own file that it calls
-    (detail `helper`). Names need not match. Only resolved calls count: a name
+    import the engine resolved (an `import_resolved` call), or a Go test
+    calls it in its own package (a `package` call), either itself (detail
+    `direct`) or through a helper of its own file that it calls (detail
+    `helper`); the relation takes the call's resolution. Names need not match. Only resolved calls count: a name
     in a string or a comment, or a call resolved by name only, links nothing.
     The call's own evidence follows. A pair the naming convention already
-    relates keeps its `test_name` relation.
+    relates keeps its `test_name` relation unchanged. A test file is one the
+    host's conventional test-path rule names; the engine keeps one copy of
+    that rule for these links and the spec passes.
+  - With `test_name` evidence, a name links a test only to code of its own
+    language family (C, C++ and Objective-C; the JVM languages; the .NET
+    languages; JavaScript, TypeScript and the component formats) or to code
+    its file imports under that name, never to a same-named symbol of
+    another language.
 - `SIMILAR_TO` — near-duplicate symbol bodies, found by MinHash+LSH over
   normalized function/method bodies. Tiny bodies are suppressed and only pairs
   above an estimated-Jaccard threshold are emitted, with the estimate as

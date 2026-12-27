@@ -7,43 +7,14 @@
 //! specs are left to the spec pass, which links their test callbacks.
 
 use crate::model::{Evidence, Inventory, Relation};
+use crate::syntax::js_scopes::specs::test_path;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Evidence kind of a TESTS relation derived from a test's imported call.
 pub(crate) const TEST_CALL: &str = "test_import_call";
 
 const REASON: &str = "test calls the unit under test through a resolved import";
-
-/// Whether `path` is a conventional test file, the rule
-/// `IsConventionalTestPath` applies in the host.
-pub(crate) fn test_path(path: &str) -> bool {
-    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    let Some((base, dirs)) = parts.split_last() else {
-        return false;
-    };
-    if dirs.iter().any(|d| {
-        matches!(
-            d.to_ascii_lowercase().as_str(),
-            "test" | "tests" | "__tests__" | "spec" | "specs" | "testdata"
-        )
-    }) {
-        return true;
-    }
-    let lower = base.to_ascii_lowercase();
-    if lower.contains(".test.") || lower.contains(".spec.") {
-        return true;
-    }
-    if ["_test.go", "_test.py", "_spec.rb", "_test.rs", "_tests.rs"]
-        .iter()
-        .any(|suffix| lower.ends_with(suffix))
-        || lower.starts_with("test_") && lower.ends_with(".py")
-        || matches!(lower.as_str(), "test.rs" | "tests.rs")
-    {
-        return true;
-    }
-    let stem = base.rsplit_once('.').map_or(*base, |(stem, _)| stem);
-    stem.ends_with("Test") || stem.ends_with("Tests") || stem.ends_with("TestCase")
-}
+const PACKAGE_REASON: &str = "test calls the unit under test in its own package";
 
 #[derive(Default)]
 pub(crate) struct Calls {
@@ -53,6 +24,8 @@ pub(crate) struct Calls {
     helpers: HashSet<String>,
     // Every symbol of a test file, never a unit under test here.
     in_tests: HashSet<String>,
+    // The symbols of Go test files.
+    go: HashSet<String>,
     // A test's calls of helpers in its own file.
     local: BTreeMap<String, BTreeSet<String>>,
     // The import-resolved calls of each test or helper, by target.
@@ -69,6 +42,9 @@ impl Calls {
         }) {
             for s in &f.symbols {
                 this.in_tests.insert(s.id.clone());
+                if f.language == "Go" {
+                    this.go.insert(s.id.clone());
+                }
                 if !matches!(s.kind.as_str(), "function" | "method") {
                     continue;
                 }
@@ -95,7 +71,12 @@ impl Calls {
             return;
         }
         match r.resolution.as_str() {
-            "import_resolved" if !self.in_tests.contains(&r.to_id) => {
+            // A Go test reaches its own package's code by a resolved
+            // `package` call; elsewhere `package` is a same-directory guess.
+            "import_resolved" | "package"
+                if !self.in_tests.contains(&r.to_id)
+                    && (r.resolution == "import_resolved" || self.go.contains(&r.from_id)) =>
+            {
                 self.imported
                     .entry(r.from_id.clone())
                     .or_default()
@@ -112,7 +93,8 @@ impl Calls {
         }
     }
 
-    /// Emits one TESTS relation per test and imported target, in id order.
+    /// Emits one TESTS relation per test and target, in id order, resolved as
+    /// the call that reached the target.
     /// Run after the naming-convention pass: a pair it already relates keeps
     /// its relation, because the first relation of a pair is the one kept.
     pub(crate) fn finish(self, emit: &mut dyn FnMut(Relation)) {
@@ -136,9 +118,14 @@ impl Calls {
                     to_id: to.clone(),
                     kind: "TESTS".into(),
                     confidence: 0.8,
-                    reason: REASON.into(),
+                    reason: if call.resolution == "package" {
+                        PACKAGE_REASON
+                    } else {
+                        REASON
+                    }
+                    .into(),
                     relation_scope: "module".into(),
-                    resolution: "import_resolved".into(),
+                    resolution: call.resolution.clone(),
                     target_kind: "symbol".into(),
                     evidence,
                     ..Default::default()
@@ -150,7 +137,67 @@ impl Calls {
 
 #[cfg(test)]
 mod tests {
-    use super::test_path;
+    use super::{test_path, Calls, Relation, TEST_CALL};
+
+    fn call(from: &str, to: &str, resolution: &str) -> Relation {
+        Relation {
+            from_id: from.into(),
+            to_id: to.into(),
+            kind: "CALLS".into(),
+            resolution: resolution.into(),
+            target_kind: "symbol".into(),
+            ..Default::default()
+        }
+    }
+
+    // A test links what it calls through a resolved import, directly or
+    // through a helper of its own file; a Go test also what it calls in its
+    // own package. A call resolved by name only, a same-directory guess of
+    // another language, a self-call and a call of test code link nothing.
+    #[test]
+    fn observer_links_only_resolved_calls() {
+        let mut calls = Calls::default();
+        for (test, path) in [("py_test", "tests/test_a.py"), ("go_test", "a_test.go")] {
+            calls.tests.insert(test.into(), (path.into(), 1, 3));
+            calls.in_tests.insert(test.into());
+        }
+        calls.go.insert("go_test".into());
+        calls.helpers.insert("helper".into());
+        calls.in_tests.insert("helper".into());
+        calls.in_tests.insert("fixture".into());
+        for r in [
+            call("py_test", "add", "import_resolved"),
+            call("py_test", "helper", "exact"),
+            call("helper", "mul", "import_resolved"),
+            call("py_test", "guess", "name_only"),
+            call("py_test", "near", "package"),
+            call("py_test", "fixture", "import_resolved"),
+            call("go_test", "sum", "package"),
+            call("other", "div", "import_resolved"),
+        ] {
+            calls.observe(&r);
+        }
+        let mut rows = vec![];
+        calls.finish(&mut |r| rows.push(r));
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                assert_eq!(
+                    (r.kind.as_str(), r.evidence[0].kind.as_str()),
+                    ("TESTS", TEST_CALL)
+                );
+                format!("{} {} {}", r.from_id, r.to_id, r.evidence[0].detail)
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "go_test sum direct",
+                "py_test add direct",
+                "py_test mul helper"
+            ]
+        );
+    }
 
     #[test]
     fn conventional_test_paths_match_the_host_rule() {
