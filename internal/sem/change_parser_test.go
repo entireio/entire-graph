@@ -251,8 +251,9 @@ func TestMLanguageIsOneDecisionForSnapshotsAndDiffs(t *testing.T) {
 		}
 		return got
 	}
-	// Headers make the repository Objective-C, a MATLAB-looking .m too.
-	repo := identityTestRepo(t, map[string]string{"A.h": "@interface A\n@end\n", "f.m": matlabLike})
+	// An interface file makes the repository Objective-C, a MATLAB-looking
+	// .m too.
+	repo := identityTestRepo(t, map[string]string{"App.xib": "<document/>\n", "f.m": matlabLike})
 	if _, _, files := snapshotBytesWithWorkers(t, repo, 1); language(files, "f.m") != "Objective-C" {
 		t.Fatalf("snapshot reads f.m as %q", language(files, "f.m"))
 	}
@@ -267,11 +268,11 @@ func TestMLanguageIsOneDecisionForSnapshotsAndDiffs(t *testing.T) {
 	if got := parsed(repo, "HEAD", "calls.m", "X(red)\n"); got != "MATLAB" {
 		t.Fatalf("diff reads calls.m as %q", got)
 	}
-	// The first header: the base reads f.m as MATLAB, the head as
+	// The first interface file: the base reads f.m as MATLAB, the head as
 	// Objective-C, each by its own tree; the head's Objective-C parse fails,
 	// so the diff reports that file instead of mixing languages.
 	repo = identityTestRepo(t, map[string]string{"f.m": matlabLike, "g.m": matlabLike})
-	commit(repo, map[string]string{"x.h": "@interface X\n@end\n", "f.m": matlabLike + "% more\n"})
+	commit(repo, map[string]string{"View.xib": "<document/>\n", "f.m": matlabLike + "% more\n"})
 	if got := parsed(repo, "HEAD~1", "f.m", matlabLike); got != "MATLAB" {
 		t.Fatalf("the base reads f.m as %q", got)
 	}

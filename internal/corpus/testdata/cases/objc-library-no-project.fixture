@@ -1,0 +1,36 @@
+fixture-archive v1
+file "Sources/Cache.h" 84
+#import <Foundation/Foundation.h>
+@interface Cache : NSObject
+- (void)refresh;
+@end
+
+file "Sources/Cache.m" 108
+#import "Cache.h"
+#import "Store.h"
+@implementation Cache
+- (void)refresh { [[Store shared] reload]; }
+@end
+
+file "Sources/Store.h" 107
+#import <Foundation/Foundation.h>
+@interface Store : NSObject
++ (instancetype)shared;
+- (void)reload;
+@end
+
+file "Sources/Store.m" 120
+#import "Store.h"
+@implementation Store
++ (instancetype)shared { return [Store new]; }
+- (void)reload { util(1); }
+@end
+
+file "Sources/empty.m" 0
+
+file "Sources/private/util.m" 61
+// shared helpers
+static int util(int x) {
+  return x + 1;
+}
+

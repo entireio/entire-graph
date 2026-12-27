@@ -52,7 +52,7 @@ func (p *rustProvider) close() {
 }
 
 func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int, scip *scipSiteSink) (*rustProvider, error) {
-	cmd := rustCommand(ctx, engine, false)
+	cmd := rustCommand(ctx, engine, rustProviderMode)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

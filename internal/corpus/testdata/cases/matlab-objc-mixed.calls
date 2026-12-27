@@ -1,5 +1,5 @@
-A .m file's language is decided for the repository first, for a folder only where the repository mixes both, and for a file only where its folder mixes both: a folder with MATLAB evidence reads its .m files as MATLAB, call-only and empty ones too; a folder with Objective-C evidence reads them as Objective-C, even one that looks like MATLAB; a folder with both decides each file by its content; a folder neither decides is Objective-C; MATLAB calls bind across folders
-+ MATLAB:app/calibrate.m:function:calibrate -> MATLAB:app/calibrate.m:function:offset
-+ MATLAB:analysis/fit.m:function:fit -> MATLAB:app/calibrate.m:function:calibrate
-+ Objective-C:app/Widget.m:method:Widget.draw -> Objective-C:app/Widget.m:method:Widget.layout
-+ Objective-C:ios/Bridge.m:method:Bridge.run -> Objective-C:ios/Bridge.m:method:Bridge.stop
+A .m file's language is decided for the repository first, then for a folder, then for the file: an interface file makes its folder Objective-C, a MATLAB-looking file there included; MATLAB data make their folder MATLAB, call-only and empty files included; a folder without strong evidence goes by its .m files' content together; a folder with strong evidence for both decides each file by its content; a folder nothing decides leaves each file to its content, Objective-C when it names no language; MATLAB calls bind across folders
++ MATLAB:scripts/prep.m:function:prep -> MATLAB:scripts/prep.m:function:offset
++ MATLAB:data/fit.m:function:fit -> MATLAB:scripts/prep.m:function:prep
++ Objective-C:ios/Widget.m:method:Widget.draw -> Objective-C:ios/Widget.m:method:Widget.layout
++ Objective-C:both/Bridge.m:method:Bridge.run -> Objective-C:both/Bridge.m:method:Bridge.stop

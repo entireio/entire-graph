@@ -1,0 +1,35 @@
+stats files=6 parsed=6 symbols=8 relations=17 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Sources/Cache.h" Objective-C
+file "Sources/Cache.m" Objective-C
+file "Sources/Store.h" Objective-C
+file "Sources/Store.m" Objective-C
+file "Sources/empty.m" Objective-C
+file "Sources/private/util.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Sources/Cache.h:class:Cache 2-4 "@interface Cache : NSObject - (void)refresh; @end"
+symbol Objective-C:Sources/Cache.m:class:Cache 3-5 "@implementation Cache - (void)refresh { [[Store shared] reload]; } @end"
+symbol Objective-C:Sources/Cache.m:method:Cache.refresh 4-4 "- (void)refresh" qualified "Cache.refresh" in Objective-C:Sources/Cache.m:class:Cache
+symbol Objective-C:Sources/Store.h:class:Store 2-5 "@interface Store : NSObject + (instancetype)shared; - (void)reload; @end"
+symbol Objective-C:Sources/Store.m:class:Store 2-5 "@implementation Store + (instancetype)shared { return [Store new]; } - (void)reload { util(1); } @end"
+symbol Objective-C:Sources/Store.m:method:Store.shared 3-3 "+ (instancetype)shared" qualified "Store.shared" in Objective-C:Sources/Store.m:class:Store
+symbol Objective-C:Sources/Store.m:method:Store.reload 4-4 "- (void)reload" qualified "Store.reload" in Objective-C:Sources/Store.m:class:Store
+symbol Objective-C:Sources/private/util.m:function:util 2-4 "static int util(int x)"
+CALLS Objective-C:Sources/Cache.m:method:Cache.refresh -> Objective-C:Sources/Store.m:method:Store.shared type_inferred 0.82 module/symbol
+CALLS Objective-C:Sources/Store.m:method:Store.reload -> Objective-C:Sources/private/util.m:function:util name_only 0.68 workspace/symbol
+CONTAINS Objective-C:Sources/Cache.m:class:Cache -> Objective-C:Sources/Cache.m:method:Cache.refresh exact 1 file/symbol
+CONTAINS Objective-C:Sources/Store.m:class:Store -> Objective-C:Sources/Store.m:method:Store.reload exact 1 file/symbol
+CONTAINS Objective-C:Sources/Store.m:class:Store -> Objective-C:Sources/Store.m:method:Store.shared exact 1 file/symbol
+DEFINES file:Sources/Cache.h -> Objective-C:Sources/Cache.h:class:Cache exact 1 file/symbol
+DEFINES file:Sources/Cache.m -> Objective-C:Sources/Cache.m:class:Cache exact 1 file/symbol
+DEFINES file:Sources/Cache.m -> Objective-C:Sources/Cache.m:method:Cache.refresh exact 1 file/symbol
+DEFINES file:Sources/Store.h -> Objective-C:Sources/Store.h:class:Store exact 1 file/symbol
+DEFINES file:Sources/Store.m -> Objective-C:Sources/Store.m:class:Store exact 1 file/symbol
+DEFINES file:Sources/Store.m -> Objective-C:Sources/Store.m:method:Store.reload exact 1 file/symbol
+DEFINES file:Sources/Store.m -> Objective-C:Sources/Store.m:method:Store.shared exact 1 file/symbol
+DEFINES file:Sources/private/util.m -> Objective-C:Sources/private/util.m:function:util exact 1 file/symbol
+EXTENDS Objective-C:Sources/Cache.h:class:Cache -> external:type:NSObject name_only 0.8 external/external
+EXTENDS Objective-C:Sources/Store.h:class:Store -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Sources/Cache.h:class:Cache -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Sources/Store.h:class:Store -> external:type:NSObject name_only 0.8 external/external
+records sha256 0e9feacbdd291259f34aa29ee22c44231ae3d3511fbb333e9b4ab49c167a673b

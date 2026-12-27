@@ -164,7 +164,7 @@ func (p *changeParser) setHeaderMacros(names []string) {
 }
 
 func startParsePipe(ctx context.Context, binary, headerMacros string) (*parsePipe, error) {
-	cmd := rustCommand(ctx, binary, true)
+	cmd := rustCommand(ctx, binary, rustParseMode)
 	if headerMacros != "" {
 		cmd.Env = append(cmd.Env, HeaderMacrosFileEnv+"="+headerMacros)
 	}

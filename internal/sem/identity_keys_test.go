@@ -576,8 +576,8 @@ func indexEntryPaths(entries []IndexEntry) []string {
 }
 
 // TestMVerdictKeysChangeOnlyWhereTheVerdictFlips covers the language of .m
-// files decided for the repository, then a folder, then the file. One header
-// added to a folder of a MATLAB-only repository changes the key of exactly
+// files decided for the repository, then a folder, then the file. One
+// interface file added to a folder of a MATLAB-only repository changes the key of exactly
 // the .m files whose verdict flips; every other key, and every key of a file
 // that is not .m, stays byte-identical to the key without any verdict.
 func TestMVerdictKeysChangeOnlyWhereTheVerdictFlips(t *testing.T) {
@@ -594,7 +594,7 @@ func TestMVerdictKeysChangeOnlyWhereTheVerdictFlips(t *testing.T) {
 		"README.md":  "notes\n",
 	}
 	after := maps.Clone(before)
-	after["a/x.h"] = "int y;\n"
+	after["a/View.xib"] = "<document/>\n"
 	decide := func(files map[string]string) map[string]mVerdict {
 		paths := slices.Sorted(maps.Keys(files))
 		read := func(p string) (string, bool) { s, ok := files[p]; return s, ok }
@@ -628,8 +628,8 @@ func TestMVerdictKeysChangeOnlyWhereTheVerdictFlips(t *testing.T) {
 	want := map[string]mVerdict{
 		"+pkg/f.m": {"MATLAB", "folder"},
 		"a/g.m":    {"Objective-C", "folder"},
-		// No evidence in `b` or above it: Objective-C.
-		"b/h.m": {"Objective-C", "folder"},
+		// No strong evidence in `b`: its content decides.
+		"b/h.m": {"MATLAB", "folder"},
 	}
 	if !maps.Equal(vAfter, want) {
 		t.Fatalf("after: %+v", vAfter)
@@ -648,5 +648,61 @@ func TestMVerdictKeysChangeOnlyWhereTheVerdictFlips(t *testing.T) {
 	// A companion that cannot answer is an error the provider reports.
 	if _, err := mFileVerdicts(t.Context(), filepath.Join(t.TempDir(), "missing"), slices.Sorted(maps.Keys(before)), func(string) (string, bool) { return "", false }); err == nil {
 		t.Fatal("a missing companion gave verdicts")
+	}
+}
+
+// TestOverlayReusesAMFileOnlyUnderTheSameVerdict: an unchanged .m file is
+// read in the same language under the same verdict, whatever the guard made
+// of it, and is read again when its verdict changed or is unknown.
+func TestOverlayReusesAMFileOnlyUnderTheSameVerdict(t *testing.T) {
+	cached := map[string]FileRecord{
+		"a/f.m":  {Path: "a/f.m", Blob: "b1", ID: "f", Language: "Objective-C"},
+		"a/g.go": {Path: "a/g.go", Blob: "b2", ID: "g", Language: "Go"},
+	}
+	matlab := mVerdict{"MATLAB", "repo"}
+	for _, c := range []struct {
+		name      string
+		now, head map[string]mVerdict
+		path      string
+		reuse     bool
+	}{
+		// Read as Objective-C by the guard under a MATLAB verdict: reused.
+		{"guarded file, same verdict", map[string]mVerdict{"a/f.m": matlab}, map[string]mVerdict{"a/f.m": matlab}, "a/f.m", true},
+		// The folder turned mixed: the file decides now.
+		{"folder turns mixed", map[string]mVerdict{"a/f.m": {"Objective-C", "file"}}, map[string]mVerdict{"a/f.m": {"MATLAB", "folder"}}, "a/f.m", false},
+		{"head verdicts unknown", map[string]mVerdict{"a/f.m": matlab}, nil, "a/f.m", false},
+		{"a file that is not .m", nil, nil, "a/g.go", true},
+	} {
+		o := &bodyOverlay{files: cached, mVerdicts: c.now, headMVerdicts: c.head}
+		r := providerFileResult{path: c.path}
+		file := FileRecord{Path: c.path, Blob: cached[c.path].Blob, ID: cached[c.path].ID}
+		if got := o.reuse(&r, file, ""); got != c.reuse {
+			t.Errorf("%s: reuse %v, want %v", c.name, got, c.reuse)
+		}
+	}
+}
+
+// TestSelectiveAndFullSnapshotsReadAMFileAlike: the verdict comes from the
+// whole listing, so a snapshot restricted to one file reads it as the full
+// one does.
+func TestSelectiveAndFullSnapshotsReadAMFileAlike(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := identityTestRepo(t, map[string]string{"data.mat": "x", "calls.m": "X(red)\n", "f.m": "function y = f(x)\ny = x;\nend\n"})
+	language := func(only []string) string {
+		got := ""
+		err := streamSnapshotWithWorkerCount(t.Context(), repo, "test-version", ProviderSnapshotOptions{Worktree: true, OnlyFiles: only}, 1, func(record any) error {
+			if f, ok := record.(FileRecord); ok && f.Path == "calls.m" {
+				got = f.Language
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	full, selective := language(nil), language([]string{"calls.m"})
+	if full != "MATLAB" || selective != full {
+		t.Fatalf("full %q, selective %q", full, selective)
 	}
 }

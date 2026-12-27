@@ -1,26 +1,31 @@
 //! The language of `.m` files, MATLAB or Objective-C, decided for the
 //! repository first, for a folder only where the repository mixes both, and
-//! for a file only where its folder mixes both.
+//! for a file only where nothing above it decides.
 //!
-//! Evidence that needs no file read comes from the listing: Objective-C
-//! headers, Objective-C++ sources, prefix headers, interface files, Xcode
-//! projects and workspaces, pod specifications and `Podfile`; MATLAB data,
-//! live scripts, figures, models, apps, projects and `.m` files inside
-//! `+package`, `@class` or `private` folders. A repository with evidence for
-//! one language only is that language. One with none is decided by the
-//! content of its `.m` files when every file that names a language agrees,
-//! and is Objective-C when none does. One with evidence for both decides
-//! each folder by the evidence in it, then by the nearest parent folder with
-//! one-sided evidence, and is Objective-C where neither decides; a folder
-//! with evidence for both decides each file by its content.
+//! Strong evidence comes from the listing alone. Objective-C: Objective-C++
+//! sources (`.mm`), interface files (`.xib`, `.storyboard`), Xcode projects,
+//! workspaces and asset catalogs (`.xcodeproj`, `.xcworkspace`, `.pbxproj`,
+//! `.xcassets`), pods (`.podspec`, `Podfile`) and prefix headers (`.pch`).
+//! MATLAB: data, live scripts, models and apps (`.mat`, `.mlx`, `.slx`,
+//! `.mlapp`) and `.m` files in `+package` or `@class` folders. A `.h` file,
+//! a `private` folder, `.fig` and `.prj` are neutral: other tools use them.
 //!
-//! Objective-C is the default: MATLAB needs positive evidence with none for
-//! Objective-C in the deciding scope, and a file read under a MATLAB verdict
-//! that carries a decisive Objective-C marker is still read as Objective-C.
+//! A repository with strong evidence for one language only is that
+//! language. Without any, the content of all its `.m` files decides once:
+//! if every file whose content names a language agrees, all of them are
+//! that language, and none naming one is Objective-C. Strong evidence for
+//! both, or content that disagrees, makes the repository mixed: each folder
+//! then goes the same two steps over its own files (strong evidence, then
+//! its `.m` files' content together), else takes its nearest decided
+//! parent; a folder nothing decides leaves each file to its own content,
+//! and content that names no language is Objective-C.
 //!
-//! The verdict depends only on the listing and, where content is consulted,
-//! on the bytes of the `.m` files: never on order or earlier state.
-use std::collections::{BTreeMap, BTreeSet};
+//! Objective-C is never lost: under a MATLAB verdict a file whose content
+//! the classifier names Objective-C is read as Objective-C. One classifier
+//! (`shared::m_content`) serves the collective steps, the file rule and
+//! this guard. The verdict depends only on the listing and the `.m` bytes,
+//! never on order or earlier state.
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 
@@ -31,14 +36,14 @@ pub(crate) const OBJECTIVE_C: &str = "Objective-C";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Tier {
-    /// The listing's evidence for the whole repository.
+    /// Strong listing evidence for the whole repository.
     Repo,
-    /// The content of the repository's `.m` files, without listing evidence.
+    /// The content of the repository's `.m` files together.
     RepoContent,
-    /// The listing's evidence for the folder or a parent; Objective-C where
-    /// neither decides.
+    /// Strong evidence or the content of `.m` files together, in the folder
+    /// or its nearest decided parent.
     Folder,
-    /// The file's own content: its folder holds evidence for both.
+    /// The file's own content: nothing above it decides.
     File,
 }
 
@@ -49,53 +54,29 @@ pub(crate) struct Verdict {
 }
 
 impl Verdict {
-    /// Whether the file's own content decides: only then is the content
-    /// rule applied when the file is read.
+    /// Whether the repository or a folder decided: only a file-tier verdict
+    /// leaves the language to the content rule when the file is read.
     pub(crate) fn decided(&self) -> bool {
         self.tier != Tier::File
     }
 }
 
-/// The language a `.m` file is read as under its verdict: the verdict's,
-/// unless the verdict is MATLAB and the file carries a decisive Objective-C
-/// marker. That override follows from the file's bytes alone, which the
-/// host's key for the file already holds beside the verdict.
+/// The language a `.m` file is read as under its verdict: Objective-C
+/// wherever its content is decisively Objective-C, else the verdict's.
 pub(crate) fn read_as(verdict: Verdict, data: &[u8]) -> &'static str {
     decided_language(verdict.language, data).unwrap_or(verdict.language)
 }
 
-/// Objective-C where a decided MATLAB file carries a decisive Objective-C
-/// marker or content the content rule names Objective-C (a C comment, a
-/// preprocessor line, an Objective-C directive, a C body); None keeps the
-/// decided language.
+/// Objective-C where a decided MATLAB file's content is decisively
+/// Objective-C by the one classifier (MATLAB block comments excluded);
+/// None keeps the decided language.
 pub(crate) fn decided_language(language: &str, data: &[u8]) -> Option<&'static str> {
-    (language == MATLAB
-        && (objc_marked(data)
-            || super::shared::m_content(&String::from_utf8_lossy(data)) == Some(false)))
-    .then_some(OBJECTIVE_C)
+    (language == MATLAB && classify(data) == Some(false)).then_some(OBJECTIVE_C)
 }
 
-/// Whether a line, after blanks, opens with `@interface`, `@implementation`,
-/// `@protocol`, `@import`, `#import` or `#include`, or is `@end`.
-pub(crate) fn objc_marked(data: &[u8]) -> bool {
-    const MARKS: [&[u8]; 6] = [
-        b"@interface",
-        b"@implementation",
-        b"@protocol",
-        b"@import",
-        b"#import",
-        b"#include",
-    ];
-    data.split(|&b| b == b'\n').any(|line| {
-        let line = line.trim_ascii();
-        line == b"@end"
-            || MARKS.iter().any(|m| {
-                line.starts_with(m)
-                    && line
-                        .get(m.len())
-                        .is_none_or(|&c| !(c.is_ascii_alphanumeric() || c == b'_'))
-            })
-    })
+// The one content classifier: Some(true) MATLAB, Some(false) Objective-C.
+fn classify(data: &[u8]) -> Option<bool> {
+    super::shared::m_content(&String::from_utf8_lossy(data))
 }
 
 pub(crate) fn is_m(path: &str) -> bool {
@@ -127,15 +108,14 @@ impl Evidence {
     }
 }
 
-// The folder a path gives evidence for, and for which language.
+// The folder a path gives strong evidence for, and whether for Objective-C.
 fn evidence(path: &str) -> Option<(&str, bool)> {
     let parts: Vec<&str> = path.split('/').collect();
-    // A file inside an Xcode project or workspace speaks for the folder
-    // holding the project.
-    if let Some(k) = parts[..parts.len().saturating_sub(1)]
-        .iter()
-        .position(|c| c.ends_with(".xcodeproj") || c.ends_with(".xcworkspace"))
-    {
+    // A file inside an Xcode project, workspace or asset catalog speaks for
+    // the folder holding it.
+    if let Some(k) = parts[..parts.len().saturating_sub(1)].iter().position(|c| {
+        c.ends_with(".xcodeproj") || c.ends_with(".xcworkspace") || c.ends_with(".xcassets")
+    }) {
         return Some((path.get(..parts[..k].join("/").len()).unwrap_or(""), true));
     }
     let name = parts.last().copied().unwrap_or("");
@@ -144,11 +124,11 @@ fn evidence(path: &str) -> Option<(&str, bool)> {
     }
     let ext = extension(path)?.to_ascii_lowercase();
     match ext.as_str() {
-        "h" | "mm" | "pch" | "xib" | "storyboard" | "podspec" => Some((dir(path), true)),
-        "mat" | "mlx" | "fig" | "slx" | "mlapp" | "prj" => Some((dir(path), false)),
+        "mm" | "xib" | "storyboard" | "pbxproj" | "podspec" | "pch" => Some((dir(path), true)),
+        "mat" | "mlx" | "slx" | "mlapp" => Some((dir(path), false)),
         "m" if parts[..parts.len() - 1]
             .iter()
-            .any(|c| c.starts_with('+') || c.starts_with('@') || *c == "private") =>
+            .any(|c| c.starts_with('+') || c.starts_with('@')) =>
         {
             Some((dir(path), false))
         }
@@ -156,26 +136,27 @@ fn evidence(path: &str) -> Option<(&str, bool)> {
     }
 }
 
-/// The verdicts the listing alone decides, and the `.m` files whose content
+/// The verdicts the listing alone decides, or the `.m` files whose content
 /// the rest needs.
 pub(crate) struct Plan {
     decided: BTreeMap<String, Verdict>,
-    /// A repository without listing evidence: every `.m` file's content
-    /// decides together.
-    bare: Vec<String>,
-    /// Files of folders with evidence for both: each by its own content.
-    by_file: Vec<String>,
+    /// Without one-sided strong evidence: every `.m` file, whose content
+    /// decides for the repository, its folders or itself.
+    ms: Vec<String>,
+    folders: BTreeMap<String, Evidence>,
+    /// Strong evidence for both languages somewhere.
+    both: bool,
 }
 
 pub(crate) fn plan<'a>(paths: impl IntoIterator<Item = &'a str>) -> Plan {
-    let mut folders: BTreeMap<&str, Evidence> = BTreeMap::new();
+    let mut folders: BTreeMap<String, Evidence> = BTreeMap::new();
     let mut ms: BTreeSet<&str> = BTreeSet::new();
     for path in paths {
         if is_m(path) {
             ms.insert(path);
         }
         if let Some((folder, objc)) = evidence(path) {
-            let e = folders.entry(folder).or_default();
+            let e = folders.entry(folder.to_owned()).or_default();
             if objc {
                 e.objc = true;
             } else {
@@ -189,13 +170,10 @@ pub(crate) fn plan<'a>(paths: impl IntoIterator<Item = &'a str>) -> Plan {
     });
     let mut out = Plan {
         decided: BTreeMap::new(),
-        bare: Vec::new(),
-        by_file: Vec::new(),
+        ms: Vec::new(),
+        folders,
+        both: repo.objc && repo.matlab,
     };
-    if !repo.objc && !repo.matlab {
-        out.bare = ms.iter().map(|p| p.to_string()).collect();
-        return out;
-    }
     if let Some(language) = repo.one_sided() {
         for p in ms {
             out.decided.insert(
@@ -206,42 +184,41 @@ pub(crate) fn plan<'a>(paths: impl IntoIterator<Item = &'a str>) -> Plan {
                 },
             );
         }
-        return out;
-    }
-    // A mixed repository: each folder by its own evidence, then the nearest
-    // parent's; a folder neither decides is in doubt, so Objective-C.
-    for p in ms {
-        let own = dir(p);
-        if folders.get(own).is_some_and(|e| e.objc && e.matlab) {
-            out.by_file.push(p.to_owned());
-            continue;
-        }
-        let mut folder = Some(own);
-        let mut language = None;
-        while let Some(f) = folder {
-            if let Some(l) = folders.get(f).and_then(|e| e.one_sided()) {
-                language = Some(l);
-                break;
-            }
-            folder = (!f.is_empty()).then(|| dir(f));
-        }
-        out.decided.insert(
-            p.to_owned(),
-            Verdict {
-                language: language.unwrap_or(OBJECTIVE_C),
-                tier: Tier::Folder,
-            },
-        );
+    } else {
+        out.ms = ms.iter().map(|p| p.to_string()).collect();
     }
     out
+}
+
+// What one folder decides by its own files.
+#[derive(Clone, Copy)]
+enum Outcome {
+    Decided(&'static str),
+    // Strong evidence for both, or content that disagrees: the files decide.
+    Mixed,
+    // Nothing: the parent decides.
+    Undecided,
+}
+
+// The language every file naming one agrees on, None when none names one,
+// Err when they disagree.
+fn agreed(named: impl Iterator<Item = Option<bool>>) -> Result<Option<&'static str>, ()> {
+    let sides: BTreeSet<bool> = named.flatten().collect();
+    match sides.len() {
+        0 => Ok(None),
+        1 => Ok(Some(if sides.contains(&true) {
+            MATLAB
+        } else {
+            OBJECTIVE_C
+        })),
+        _ => Err(()),
+    }
 }
 
 impl Plan {
     /// The `.m` files whose bytes the verdict needs, in path order.
     pub(crate) fn needs(&self) -> Vec<String> {
-        let mut need: Vec<String> = self.bare.iter().chain(&self.by_file).cloned().collect();
-        need.sort();
-        need
+        self.ms.clone()
     }
 
     /// Every `.m` file's verdict, given the bytes of the files `needs`
@@ -252,63 +229,78 @@ impl Plan {
     ) -> BTreeMap<String, Verdict> {
         let Plan {
             mut decided,
-            bare,
-            by_file,
+            ms,
+            folders,
+            both,
         } = self;
-        let named = |p: &str| {
-            content(p).and_then(|b| super::shared::m_content(&String::from_utf8_lossy(b)))
-        };
-        let by_content = |matlab: Option<bool>| {
-            if matlab == Some(true) {
-                MATLAB
-            } else {
-                OBJECTIVE_C
-            }
-        };
-        if !bare.is_empty() {
-            let named: Vec<Option<bool>> = bare.iter().map(|p| named(p)).collect();
-            let sides: BTreeSet<bool> = named.iter().flatten().copied().collect();
-            match sides.len() {
-                // All agree, or none names a language (Objective-C).
-                0 | 1 => {
-                    let language = if sides.contains(&true) {
-                        MATLAB
-                    } else {
-                        OBJECTIVE_C
-                    };
-                    for p in bare {
-                        decided.insert(
-                            p,
-                            Verdict {
-                                language,
-                                tier: Tier::RepoContent,
-                            },
-                        );
-                    }
+        if ms.is_empty() {
+            return decided;
+        }
+        let named: BTreeMap<&str, Option<bool>> = ms
+            .iter()
+            .map(|p| (p.as_str(), content(p).and_then(classify)))
+            .collect();
+        let by_file = |n: Option<bool>| if n == Some(true) { MATLAB } else { OBJECTIVE_C };
+        // No strong evidence: the repository's content together.
+        if !both {
+            if let Ok(agreed) = agreed(named.values().copied()) {
+                let language = agreed.unwrap_or(OBJECTIVE_C);
+                for p in &ms {
+                    decided.insert(
+                        p.clone(),
+                        Verdict {
+                            language,
+                            tier: Tier::RepoContent,
+                        },
+                    );
                 }
-                // They disagree: each file by its own content.
-                _ => {
-                    for (p, n) in bare.into_iter().zip(named) {
-                        decided.insert(
-                            p,
-                            Verdict {
-                                language: by_content(n),
-                                tier: Tier::File,
-                            },
-                        );
-                    }
-                }
+                return decided;
             }
         }
-        for p in by_file {
-            let language = by_content(named(&p));
-            decided.insert(
-                p,
-                Verdict {
-                    language,
-                    tier: Tier::File,
+        // Mixed: each folder by its own strong evidence, then its own `.m`
+        // files' content together, then its nearest decided parent.
+        let mut by_dir: BTreeMap<&str, Vec<Option<bool>>> = BTreeMap::new();
+        for (p, n) in &named {
+            by_dir.entry(dir(p)).or_default().push(*n);
+        }
+        let mut memo: HashMap<String, Outcome> = HashMap::new();
+        let mut outcome = |d: &str| -> Outcome {
+            if let Some(&o) = memo.get(d) {
+                return o;
+            }
+            let o = match folders.get(d) {
+                Some(e) if e.objc && e.matlab => Outcome::Mixed,
+                Some(e) => e.one_sided().map_or(Outcome::Undecided, Outcome::Decided),
+                None => match by_dir.get(d).map(|n| agreed(n.iter().copied())) {
+                    Some(Ok(Some(l))) => Outcome::Decided(l),
+                    Some(Err(())) => Outcome::Mixed,
+                    _ => Outcome::Undecided,
                 },
-            );
+            };
+            memo.insert(d.to_owned(), o);
+            o
+        };
+        for p in &ms {
+            let n = named.get(p.as_str()).copied().flatten();
+            let mut folder = Some(dir(&p).to_owned());
+            let mut verdict = Verdict {
+                language: by_file(n),
+                tier: Tier::File,
+            };
+            while let Some(f) = folder {
+                match outcome(&f) {
+                    Outcome::Decided(language) => {
+                        verdict = Verdict {
+                            language,
+                            tier: Tier::Folder,
+                        };
+                        break;
+                    }
+                    Outcome::Mixed => break,
+                    Outcome::Undecided => folder = (!f.is_empty()).then(|| dir(&f).to_owned()),
+                }
+            }
+            decided.insert(p.clone(), verdict);
         }
         decided
     }
@@ -362,6 +354,7 @@ mod tests {
     const FUNCTION: &[u8] = b"function y = f(x)\ny = x;\nend\n";
     const CALLS: &[u8] = b"X(red)\nX(green)\n";
     const OBJC: &[u8] = b"#import <Foundation/Foundation.h>\n@implementation A\n@end\n";
+    const C_BODY: &[u8] = b"// helpers\nstatic int util(int x) {\n  return x + 1;\n}\n";
 
     fn run(files: &[(&str, &[u8])]) -> Vec<(String, &'static str, Tier)> {
         let content = |p: &str| files.iter().find(|(f, _)| *f == p).map(|(_, b)| *b);
@@ -389,67 +382,75 @@ mod tests {
             [
                 row("+pkg/f.m", MATLAB, Repo),
                 row("a/calls.m", MATLAB, Repo),
-                row("a/empty.m", MATLAB, Repo),
+                row("a/empty.m", MATLAB, Repo)
             ]
         );
-        // Objective-C evidence alone: no content consulted, even content
-        // that reads as MATLAB.
-        let plan = plan(["a/A.h", "a/A.m", "b/f.m"]);
+        // Objective-C evidence alone: no content consulted.
+        let plan = plan(["App.xcodeproj/project.pbxproj", "a/A.m", "b/f.m"]);
         assert!(plan.needs().is_empty());
         assert_eq!(
-            run(&[("a/A.h", b""), ("a/A.m", OBJC), ("b/f.m", FUNCTION)]),
+            run(&[
+                ("App.xcodeproj/project.pbxproj", b""),
+                ("a/A.m", OBJC),
+                ("b/f.m", FUNCTION)
+            ]),
             [
                 row("a/A.m", OBJECTIVE_C, Repo),
                 row("b/f.m", OBJECTIVE_C, Repo)
             ]
         );
-        // Both: each folder by its own evidence; a folder without any takes
-        // its nearest decided parent; a folder with both goes by file.
+        // A MATLAB toolbox with C headers and extension sources: `.h` is
+        // neutral, the function files decide together.
         assert_eq!(
             run(&[
-                ("app/A.h", b""),
-                ("app/A.m", OBJC),
-                ("app/sub/B.m", FUNCTION),
-                ("tools/model.slx", b""),
-                ("tools/run.m", CALLS),
-                ("mixed/x.h", b""),
-                ("mixed/y.mat", b""),
-                ("mixed/f.m", FUNCTION),
-                ("mixed/g.m", OBJC),
+                ("mex/fast.c", b""),
+                ("mex/fast.h", b""),
+                ("f.m", FUNCTION),
+                ("calls.m", CALLS)
             ]),
-            [
-                row("app/A.m", OBJECTIVE_C, Folder),
-                row("app/sub/B.m", OBJECTIVE_C, Folder),
-                row("mixed/f.m", MATLAB, File),
-                row("mixed/g.m", OBJECTIVE_C, File),
-                row("tools/run.m", MATLAB, Folder),
-            ]
-        );
-        // A folder no evidence decides, up to the root, is Objective-C,
-        // whatever most decided folders are.
-        assert_eq!(
-            run(&[("a/x.h", b""), ("b/y.mat", b""), ("c/f.m", FUNCTION)]),
-            [row("c/f.m", OBJECTIVE_C, Folder)]
-        );
-        assert_eq!(
-            run(&[
-                ("a/x.h", b""),
-                ("b/y.mat", b""),
-                ("d/z.fig", b""),
-                ("c/f.m", OBJC)
-            ]),
-            [row("c/f.m", OBJECTIVE_C, Folder)]
-        );
-        // No listing evidence: the content of every `.m` decides together.
-        assert_eq!(
-            run(&[("f.m", FUNCTION), ("calls.m", CALLS), ("empty.m", b"")]),
             [
                 row("calls.m", MATLAB, RepoContent),
-                row("empty.m", MATLAB, RepoContent),
-                row("f.m", MATLAB, RepoContent),
+                row("f.m", MATLAB, RepoContent)
             ]
         );
-        // None names a language: Objective-C, as before.
+        // A library of headers and `.m` files without a project: Objective-C
+        // by its imports, together.
+        assert_eq!(
+            run(&[("A.h", b""), ("A.m", OBJC), ("empty.m", b"")]),
+            [
+                row("A.m", OBJECTIVE_C, RepoContent),
+                row("empty.m", OBJECTIVE_C, RepoContent)
+            ]
+        );
+        // Plain C in a `private` folder beside headers: `private` is neutral.
+        assert_eq!(
+            run(&[
+                ("Sources/A.h", b""),
+                ("Sources/A.m", OBJC),
+                ("Sources/private/util.m", C_BODY)
+            ]),
+            [
+                row("Sources/A.m", OBJECTIVE_C, RepoContent),
+                row("Sources/private/util.m", OBJECTIVE_C, RepoContent)
+            ]
+        );
+        // A `%{ ... %}` comment holding `#include` in a MATLAB repository.
+        let mex = b"%{\n#include \"mex.h\"\n%}\nfunction y = g(x)\ny = x;\nend\n";
+        assert_eq!(
+            run(&[("data.mat", b""), ("g.m", mex)]),
+            [row("g.m", MATLAB, Repo)]
+        );
+        assert_eq!(
+            read_as(
+                Verdict {
+                    language: MATLAB,
+                    tier: Repo
+                },
+                mex
+            ),
+            MATLAB
+        );
+        // No evidence and no content naming a language: Objective-C.
         assert_eq!(
             run(&[("calls.m", CALLS), ("empty.m", b"")]),
             [
@@ -457,13 +458,47 @@ mod tests {
                 row("empty.m", OBJECTIVE_C, RepoContent)
             ]
         );
-        // They disagree: each file by its content.
+        // Mixed by strong evidence: each folder by its own; a folder nothing
+        // decides goes by its files' content together, then by file.
         assert_eq!(
-            run(&[("f.m", FUNCTION), ("g.m", OBJC), ("calls.m", CALLS)]),
+            run(&[
+                ("ios/App.xib", b""),
+                ("ios/A.m", OBJC),
+                ("ios/sub/B.m", FUNCTION),
+                ("data/x.mat", b""),
+                ("data/run.m", CALLS),
+                ("scripts/run.m", b"% build\nfunction run()\nend\n"),
+                ("both/x.mm", b""),
+                ("both/y.slx", b""),
+                ("both/f.m", FUNCTION),
+                ("both/g.m", OBJC),
+                ("odd/calls.m", CALLS),
+            ]),
             [
-                row("calls.m", OBJECTIVE_C, File),
-                row("f.m", MATLAB, File),
-                row("g.m", OBJECTIVE_C, File),
+                row("both/f.m", MATLAB, File),
+                row("both/g.m", OBJECTIVE_C, File),
+                row("data/run.m", MATLAB, Folder),
+                row("ios/A.m", OBJECTIVE_C, Folder),
+                row("ios/sub/B.m", MATLAB, Folder),
+                row("odd/calls.m", OBJECTIVE_C, File),
+                row("scripts/run.m", MATLAB, Folder),
+            ]
+        );
+        // Mixed by content: each folder's content together, else each file.
+        assert_eq!(
+            run(&[
+                ("m/f.m", FUNCTION),
+                ("m/calls.m", CALLS),
+                ("o/A.m", OBJC),
+                ("x/f.m", FUNCTION),
+                ("x/A.m", OBJC)
+            ]),
+            [
+                row("m/calls.m", MATLAB, Folder),
+                row("m/f.m", MATLAB, Folder),
+                row("o/A.m", OBJECTIVE_C, Folder),
+                row("x/A.m", OBJECTIVE_C, File),
+                row("x/f.m", MATLAB, File),
             ]
         );
     }
@@ -471,8 +506,8 @@ mod tests {
     #[test]
     fn the_verdict_ignores_order_and_follows_the_listing() {
         let files: Vec<(&str, &[u8])> = vec![
-            ("app/A.h", b""),
-            ("app/A.m", OBJC),
+            ("ios/App.xib", b""),
+            ("ios/A.m", OBJC),
             ("tools/model.slx", b""),
             ("tools/run.m", CALLS),
             ("lib/f.m", FUNCTION),
@@ -480,9 +515,9 @@ mod tests {
         let mut reversed = files.clone();
         reversed.reverse();
         assert_eq!(run(&files), run(&reversed));
-        // One header added to a MATLAB-only repository's folder: that folder
-        // turns Objective-C, the others follow their own evidence or their
-        // parents', and one neither decides is Objective-C.
+        // One interface file added to a folder of a MATLAB-only repository:
+        // that folder turns Objective-C, the others keep MATLAB by evidence
+        // or content.
         let before = run(&[
             ("+pkg/f.m", FUNCTION),
             ("a/g.m", FUNCTION),
@@ -494,7 +529,7 @@ mod tests {
         let after = run(&[
             ("+pkg/f.m", FUNCTION),
             ("a/g.m", FUNCTION),
-            ("a/x.h", b""),
+            ("a/View.xib", b""),
             ("b/h.m", FUNCTION),
         ]);
         assert_eq!(
@@ -502,29 +537,28 @@ mod tests {
             [
                 row("+pkg/f.m", MATLAB, Tier::Folder),
                 row("a/g.m", OBJECTIVE_C, Tier::Folder),
-                // No evidence in `b` or above it: Objective-C.
-                row("b/h.m", OBJECTIVE_C, Tier::Folder),
+                row("b/h.m", MATLAB, Tier::Folder),
             ]
         );
     }
 
     #[test]
-    fn an_objective_c_file_under_a_matlab_verdict_is_read_as_objective_c() {
-        let objc = b"#import <Foundation/Foundation.h>\n@implementation A\n@end\n";
-        // An Objective-C file alone among MATLAB data files.
-        let v = run(&[("a.mat", b""), ("A.m", objc)]);
-        assert_eq!(v, [row("A.m", MATLAB, Tier::Repo)]);
+    fn decisively_objective_c_content_is_read_as_objective_c_under_matlab() {
         let verdict = Verdict {
             language: MATLAB,
             tier: Tier::Repo,
         };
-        assert_eq!(read_as(verdict, objc), OBJECTIVE_C);
-        // The same inside a package folder, which is MATLAB evidence itself.
-        let v = run(&[("+pkg/A.m", objc)]);
-        assert_eq!(v, [row("+pkg/A.m", MATLAB, Tier::Repo)]);
-        assert_eq!(read_as(verdict, objc), OBJECTIVE_C);
-        // Each marker, and `@end` only as a whole line.
-        for mark in [
+        // An Objective-C file alone among MATLAB data files, and in a package.
+        assert_eq!(
+            run(&[("a.mat", b""), ("A.m", OBJC)]),
+            [row("A.m", MATLAB, Tier::Repo)]
+        );
+        assert_eq!(
+            run(&[("+pkg/A.m", OBJC)]),
+            [row("+pkg/A.m", MATLAB, Tier::Repo)]
+        );
+        assert_eq!(read_as(verdict, OBJC), OBJECTIVE_C);
+        for text in [
             "@interface A",
             "@implementation A",
             "@protocol P",
@@ -532,47 +566,49 @@ mod tests {
             "#import \"a.h\"",
             "#include <a.h>",
             "  @end  ",
-        ] {
-            assert!(objc_marked(mark.as_bytes()), "{mark}");
-        }
-        for text in [
-            "% @interface in a comment",
-            "x = 1; @end",
-            "#imported = 1",
-            "function f()\nend\n",
-        ] {
-            assert!(!objc_marked(text.as_bytes()), "{text}");
-        }
-        assert_eq!(read_as(verdict, FUNCTION), MATLAB);
-        // Content the content rule names Objective-C, with no directive: a
-        // C body, a C comment, a preprocessor definition.
-        for text in [
             "static int helper(int x) {\n  return x + 1;\n}\n",
             "// helpers\nint x;\n",
             "#define N 3\n",
         ] {
             assert_eq!(read_as(verdict, text.as_bytes()), OBJECTIVE_C, "{text}");
         }
+        for text in [
+            "% @interface in a comment",
+            "function f()\nend\n",
+            "X(red)\n",
+            "",
+        ] {
+            assert_eq!(read_as(verdict, text.as_bytes()), MATLAB, "{text}");
+        }
         // An Objective-C verdict is never changed.
-        let objc_verdict = Verdict {
+        let objc = Verdict {
             language: OBJECTIVE_C,
             tier: Tier::Folder,
         };
-        assert_eq!(read_as(objc_verdict, FUNCTION), OBJECTIVE_C);
+        assert_eq!(read_as(objc, FUNCTION), OBJECTIVE_C);
     }
 
     #[test]
-    fn xcode_projects_and_podfiles_speak_for_their_folder() {
-        assert_eq!(
-            run(&[
-                ("ios/App.xcodeproj/project.pbxproj", b""),
-                ("ios/main.m", FUNCTION)
-            ]),
-            [row("ios/main.m", OBJECTIVE_C, Tier::Repo)]
-        );
-        assert_eq!(
-            run(&[("Podfile", b""), ("main.m", FUNCTION)]),
-            [row("main.m", OBJECTIVE_C, Tier::Repo)]
-        );
+    fn neutral_files_are_no_evidence() {
+        // Headers, `private` folders, figures and projects of other tools.
+        for neutral in ["A.h", "private/x.m", "plot.fig", "map.prj"] {
+            assert!(evidence(neutral).is_none(), "{neutral}");
+        }
+        for objc in [
+            "A.mm",
+            "V.xib",
+            "M.storyboard",
+            "App.xcodeproj/project.pbxproj",
+            "W.xcworkspace/contents.xcworkspacedata",
+            "Assets.xcassets/Contents.json",
+            "A.podspec",
+            "Podfile",
+            "Prefix.pch",
+        ] {
+            assert_eq!(evidence(objc).map(|e| e.1), Some(true), "{objc}");
+        }
+        for matlab in ["d.mat", "s.mlx", "m.slx", "a.mlapp", "+pkg/f.m", "@Cls/f.m"] {
+            assert_eq!(evidence(matlab).map(|e| e.1), Some(false), "{matlab}");
+        }
     }
 }

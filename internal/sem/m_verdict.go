@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"path"
 	"strings"
 
@@ -50,9 +49,7 @@ func mFileVerdicts(ctx context.Context, engine string, paths []string, read cont
 	if ms == 0 {
 		return nil, nil
 	}
-	cmd := exec.CommandContext(ctx, engine, "--m-verdict-v1")
-	gitutil.HideConsoleWindow(cmd)
-	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
+	cmd := rustCommand(ctx, engine, rustMVerdictMode)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

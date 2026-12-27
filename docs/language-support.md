@@ -991,10 +991,10 @@ are defined and does not expand include files or evaluate compiler expressions.
 
 ## Objective-C methods and messages
 
-A `.m` file is read as Objective-C when its repository holds Objective-C
-evidence only (headers, Xcode projects, pods), when its folder does in a
-repository that mixes both, or by its own content in a folder that mixes
-both; see the shared extensions below.
+A `.m` file is read as Objective-C when strong Objective-C evidence (Xcode
+projects, interface files, Objective-C++ sources, pods) or its content
+decides its repository or folder, or by its own content; a `.h` file is
+neutral. See the shared extensions below.
 
 The default Rust engine qualifies an Objective-C method by its class and full
 selector: `Cache.refresh` for a unary method and
@@ -1226,23 +1226,25 @@ Go engine keeps its own routing for these names and shebangs.
 
 The Rust engine reads the source of shared extensions before choosing the
 language. Markers count only outside the other language's comments and
-A `.m` file is MATLAB or Objective-C by its repository first. Listing
-evidence needs no file read: Objective-C headers (`.h`), `.mm`, `.pch`, `.xib`,
-`.storyboard`, Xcode projects and workspaces, `.podspec` and `Podfile` for
-Objective-C; `.mat`, `.mlx`, `.fig`, `.slx`, `.mlapp`, `.prj` and `.m` files
-in `+package`, `@class` or `private` folders for MATLAB. Evidence for one
-language makes every `.m` file of the repository that language. Without any,
-the `.m` files' content decides when every file that names a language
-agrees, and the repository is Objective-C when none does. With evidence for
-both, each folder goes by its own evidence, then the nearest parent folder
-with one-sided evidence, and is Objective-C where neither decides; only a
-folder with evidence for both decides each file by its content, as below.
-Objective-C is the default: a file read under a MATLAB verdict that has a
-line opening with `@interface`, `@implementation`, `@protocol`, `@import`,
-`#import` or `#include`, or a line `@end`, is read as Objective-C. The verdict and the tier that decided it are part of a
-`.m` file's cache key, so a file whose verdict changes is read again.
+A `.m` file is MATLAB or Objective-C by its repository first, then its
+folder, then its own content. Strong evidence comes from the listing alone:
+for Objective-C `.mm`, `.xib`, `.storyboard`, Xcode projects, workspaces
+and asset catalogs (`.xcodeproj`, `.xcworkspace`, `.pbxproj`, `.xcassets`),
+`.podspec`, `Podfile` and `.pch`; for MATLAB `.mat`, `.mlx`, `.slx`,
+`.mlapp` and `.m` files in `+package` or `@class` folders. A `.h` file, a
+`private` folder, `.fig` and `.prj` are neutral. Strong evidence for one
+language decides every `.m` file of the repository. Without any, the `.m`
+files' content decides together: if every file whose content names a
+language agrees, all of them are that language, and none naming one is
+Objective-C. Strong evidence for both, or content that disagrees, sends
+each folder through the same two steps over its own files, then to its
+nearest decided parent; a folder nothing decides leaves each file to its
+content, Objective-C when that names no language. Under a MATLAB verdict a
+file whose content is decisively Objective-C is read as Objective-C. The
+verdict comes from the whole listing, before any selection, and with the
+tier that decided it is part of a `.m` file's cache key.
 
-Within a folder with evidence for both, a `.m` file is MATLAB when it has MATLAB markers, such as a
+By its own content, a `.m` file is MATLAB when it has MATLAB markers, such as a
 `function` or `classdef` line or a `%` comment, and no C preprocessor line,
 Objective-C directive or C comment. Without either, its statements decide: a
 script with an assignment, a control line or `end` and no C code (a brace

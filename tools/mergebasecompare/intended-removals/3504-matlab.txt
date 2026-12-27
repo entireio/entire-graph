@@ -54,16 +54,20 @@ cases/matlab-overrides syntax-only,fast,full symbol MATLAB:Square.m:document:Squ
 cases/matlab-overrides syntax-only,fast,full relation DEFINES file:Square.m -> MATLAB:Square.m:document:Square # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
 cases/matlab-overrides syntax-only,fast,full symbol MATLAB:Tri.m:document:Tri # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
 cases/matlab-overrides syntax-only,fast,full relation DEFINES file:Tri.m -> MATLAB:Tri.m:document:Tri # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
-# cases/matlab-objc-mixed also changes three file records the comparison
-# counts under Objective-C, accepted by ruling: analysis/calls.m (calls alone),
-# analysis/empty.m (empty) and analysis/values.m (MATLAB statements) sit in a
-# folder with MATLAB evidence and none for Objective-C, so they are read as
-# MATLAB, and ios/Looks.m (MATLAB content) sits beside Objective-C headers, so
-# it is read as Objective-C. None of them holds Objective-C code: no
-# Objective-C symbol or relation changes.
-cases/matlab-objc-mixed * symbol MATLAB:analysis/fit.m:document:fit # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
-cases/matlab-objc-mixed * relation DEFINES file:analysis/fit.m -> MATLAB:analysis/fit.m:document:fit # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
-cases/matlab-objc-mixed * symbol MATLAB:app/calibrate.m:document:calibrate # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
-cases/matlab-objc-mixed * relation DEFINES file:app/calibrate.m -> MATLAB:app/calibrate.m:document:calibrate # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
-cases/matlab-objc-mixed * symbol MATLAB:ios/Looks.m:document:Looks # The folder decides a .m file's language: ios/ holds Objective-C headers, so ios/Looks.m is read as Objective-C, not as an inventory-only MATLAB document.
-cases/matlab-objc-mixed * relation DEFINES file:ios/Looks.m -> MATLAB:ios/Looks.m:document:Looks # The folder decides a .m file's language: ios/ holds Objective-C headers, so ios/Looks.m is read as Objective-C, not as an inventory-only MATLAB document.
+# cases/matlab-objc-mixed and cases/matlab-mex-headers also change file records the
+# comparison counts under Objective-C, accepted by ruling: call-only, empty and
+# statement-only .m files in folders or repositories the verdict decides as MATLAB,
+# and ios/Looks.m (MATLAB content beside an interface file) read as Objective-C. None
+# of them holds Objective-C code: no Objective-C symbol or relation changes.
+cases/matlab-objc-mixed * symbol MATLAB:data/fit.m:document:fit # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+cases/matlab-objc-mixed * relation DEFINES file:data/fit.m -> MATLAB:data/fit.m:document:fit # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+cases/matlab-objc-mixed * symbol MATLAB:scripts/prep.m:document:prep # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+cases/matlab-objc-mixed * relation DEFINES file:scripts/prep.m -> MATLAB:scripts/prep.m:document:prep # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+cases/matlab-objc-mixed * symbol MATLAB:both/f.m:document:f # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+cases/matlab-objc-mixed * relation DEFINES file:both/f.m -> MATLAB:both/f.m:document:f # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+cases/matlab-objc-mixed * symbol MATLAB:ios/Looks.m:document:Looks # The folder decides a .m file's language: ios/ holds an interface file, strong Objective-C evidence, so ios/Looks.m is read as Objective-C, not as an inventory-only MATLAB document.
+cases/matlab-objc-mixed * relation DEFINES file:ios/Looks.m -> MATLAB:ios/Looks.m:document:Looks # The folder decides a .m file's language: ios/ holds an interface file, strong Objective-C evidence, so ios/Looks.m is read as Objective-C, not as an inventory-only MATLAB document.
+cases/matlab-mex-headers * symbol MATLAB:compute.m:document:compute # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+cases/matlab-mex-headers * relation DEFINES file:compute.m -> MATLAB:compute.m:document:compute # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+cases/matlab-mex-headers * symbol MATLAB:scale.m:document:scale # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+cases/matlab-mex-headers * relation DEFINES file:scale.m -> MATLAB:scale.m:document:scale # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.

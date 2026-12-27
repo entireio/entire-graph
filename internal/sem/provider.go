@@ -1326,6 +1326,9 @@ type sourceContext struct {
 	// The companion's language for each .m file (m_verdict.go); nil when
 	// the listing holds none or the companion could not decide.
 	mVerdicts map[string]mVerdict
+	// listing is the full policy-filtered listing, before OnlyFiles narrows
+	// paths.
+	listing []string
 	// repoIgnored reports what the REPOSITORY's own ignore files removed from the
 	// listing Git produced, or nil when they removed nothing.
 	repoIgnored *RepoIgnoreReport
@@ -1842,7 +1845,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		}
 		// The language of .m files, decided once for the whole listing
 		// before any is keyed or read.
-		if verdicts, verr := mFileVerdicts(ctx, engine, sc.paths, sc.read); verr != nil {
+		listing := sc.listing
+		if listing == nil {
+			listing = sc.paths
+		}
+		if verdicts, verr := mFileVerdicts(ctx, engine, listing, sc.read); verr != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -1854,6 +1861,12 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 			if sc.overlay != nil {
 				sc.overlay.mVerdicts = verdicts
+				head := sc.overlay.head.listing
+				if head == nil {
+					head = sc.overlay.head.paths
+				}
+				// Without the head's verdicts no cached .m file is reused.
+				sc.overlay.headMVerdicts, _ = mFileVerdicts(ctx, engine, head, sc.overlay.head.read)
 			}
 		}
 		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
@@ -2503,7 +2516,11 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		return sourceContext{}, err
 	}
 	paths := opened.paths
+	// The full policy-filtered listing decides .m languages, before any
+	// selection narrows what is parsed.
+	listing := opened.paths
 	if len(options.OnlyFiles) > 0 {
+		listing = slices.Clone(opened.paths)
 		allowed := make(map[string]bool, len(options.OnlyFiles))
 		for _, filePath := range options.OnlyFiles {
 			allowed[filepath.ToSlash(filepath.Clean(filePath))] = true
@@ -2543,6 +2560,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		})
 	}
 	return sourceContext{
+		listing:     listing,
 		absRepo:     absRepo,
 		key:         key,
 		commit:      commit,
