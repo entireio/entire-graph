@@ -588,6 +588,7 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 		{"object.js", "fixtureObjectJs", "visibleRegion", "function NAME({password, region} = {region: CONTROL, password: VALUE}) {}\n"},
 		{"renamed.js", "fixtureRenamedJs", "visibleRenamed", "function NAME({source: contraseña, region} = {region: CONTROL, source: VALUE}) {}\n"},
 		{"dynamic-key.js", "fixtureDynamicKeyJs", "visibleDynamicKey", "function NAME({[field]: contraseña} = {raw: VALUE}, mode = CONTROL) {}\n"},
+		{"getter.ts", "fixtureGetterTs", "visibleGetter", "function NAME({source: contraseña} = {get source(): string {return VALUE}, get mode() {return CONTROL}}) {}\n"},
 		{"duplicate.ts", "fixtureDuplicateTs", "visibleDuplicate", "function NAME({v: token, v: local, mode} = {v: VALUE, mode: CONTROL}) {}\n"},
 		{"hole.js", "fixtureHoleJs", "visibleHole", "function NAME([, ...пароль] = [CONTROL, VALUE]) {}\n"},
 		{"rest.js", "fixtureRestJs", "visibleRest", "function NAME([mode, ...password] = [CONTROL, VALUE]) {}\n"},
@@ -670,6 +671,22 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 			check("snapshot file", string(snapshot))
 			require("snapshot", string(snapshot), definitions)
 			require("snapshot controls", string(snapshot), readable)
+			require("diff text", run("diff", "--base", "HEAD^", "--head", "HEAD"), definitions)
+			diff := run("diff", "--base", "HEAD^", "--head", "HEAD", "--json")
+			require("diff", diff, definitions)
+			if !strings.Contains(diff, `"signature_changed"`) {
+				t.Fatal("diff lost a change to a masked default")
+			}
+			// Getters in a default add their own symbols. Give risk room
+			// for the entire diff so those symbols cannot displace a target.
+			var changes sem.Result
+			if err := json.Unmarshal([]byte(diff), &changes); err != nil {
+				t.Fatal("invalid JSON diff")
+			}
+			entities := 0
+			for _, file := range changes.Files {
+				entities += len(file.Changes)
+			}
 			for _, format := range []string{"text", "json"} {
 				args := []string{"def", "--head", "--format", format, "--cache-dir", cache, "--max-context-bytes", "0"}
 				defs := run(append(args, targets...)...)
@@ -740,14 +757,8 @@ func TestMultilingualCredentialRedaction(t *testing.T) {
 					t.Fatalf("query %s showed only %d masks for %d definitions", format, got, len(definitions))
 				}
 				risk := run("risk", "--base", "HEAD^", "--head", "HEAD", "--format", format,
-					"--max-entities", fmt.Sprint(len(targets)))
+					"--max-entities", fmt.Sprint(entities))
 				require("risk "+format, risk, targets)
-			}
-			require("diff text", run("diff", "--base", "HEAD^", "--head", "HEAD"), definitions)
-			diff := run("diff", "--base", "HEAD^", "--head", "HEAD", "--json")
-			require("diff", diff, definitions)
-			if !strings.Contains(diff, `"signature_changed"`) {
-				t.Fatal("diff lost a change to a masked default")
 			}
 			var records, store bool
 			err = filepath.WalkDir(cache, func(path string, entry fs.DirEntry, err error) error {

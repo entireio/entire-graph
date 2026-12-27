@@ -332,6 +332,12 @@ func (s *jsMatcher) jsMember(n *sitter.Node) (jsKey, *sitter.Node) {
 	switch n.Type() {
 	case "pair", "pair_pattern":
 		key, local = n.ChildByFieldName("key"), n.ChildByFieldName("value")
+	case "method_definition":
+		// The get token is distinct from a method named get.
+		if first := n.Child(0); first == nil || first.Type() != "get" {
+			return jsKey{}, nil
+		}
+		key, local = n.ChildByFieldName("name"), n.ChildByFieldName("body")
 	case "object_assignment_pattern":
 		key = n.ChildByFieldName("left")
 	case "shorthand_property_identifier_pattern":
@@ -365,6 +371,35 @@ func (s *jsMatcher) jsMember(n *sitter.Node) (jsKey, *sitter.Node) {
 		name = name[1 : len(name)-1]
 	}
 	return jsKey{name: name, known: true}, local
+}
+
+// Only the getter's own return expressions can supply the property.
+// Keep conditions and returns in nested functions outside the binding.
+func (s *jsMatcher) eachMemberValue(member *sitter.Node, visit func(*sitter.Node)) {
+	if member.Type() != "statement_block" {
+		visit(member)
+		return
+	}
+	stack := []*sitter.Node{member}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		*s.steps++
+		switch n.Type() {
+		case "return_statement":
+			for _, value := range jsChildren(n) {
+				if value.Type() != "comment" {
+					visit(value)
+					break
+				}
+			}
+		case "function_declaration", "function_expression", "arrow_function",
+			"generator_function", "generator_function_declaration", "method_definition":
+			continue
+		default:
+			stack = append(stack, jsChildren(n)...)
+		}
+	}
 }
 
 func (s *jsMatcher) matchJSObject(pattern, value *sitter.Node, depth int) {
@@ -401,24 +436,30 @@ func (s *jsMatcher) matchJSObject(pattern, value *sitter.Node, depth int) {
 		if member == nil {
 			continue
 		}
-		if (rest && (!claimed[key] || !key.known)) ||
-			whole[jsKey{}] || whole[key] || (!key.known && len(whole) > 0) {
-			s.markJS(member)
+		mask := (rest && (!claimed[key] || !key.known)) ||
+			whole[jsKey{}] || whole[key] || (!key.known && len(whole) > 0)
+		if !mask && len(nested) == 0 {
 			continue
 		}
-		bind := func(nodes []*sitter.Node) {
-			for _, local := range nodes {
-				s.matchJS(local, member, depth+1)
+		s.eachMemberValue(member, func(value *sitter.Node) {
+			if mask {
+				s.markJS(value)
+				return
 			}
-		}
-		if key.known {
-			bind(nested[key])
-			bind(nested[jsKey{}])
-		} else {
-			for _, group := range nested {
-				bind(group)
+			bind := func(nodes []*sitter.Node) {
+				for _, local := range nodes {
+					s.matchJS(local, value, depth+1)
+				}
 			}
-		}
+			if key.known {
+				bind(nested[key])
+				bind(nested[jsKey{}])
+			} else {
+				for _, group := range nested {
+					bind(group)
+				}
+			}
+		})
 	}
 }
 

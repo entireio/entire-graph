@@ -465,6 +465,11 @@ fn array_slots(array: Node, src: &[u8]) -> Vec<Option<Node>> {
 fn pattern_member(n: Node, src: &[u8]) -> Option<(Option<String>, Node)> {
     let (key, local) = match n.ty() {
         b"pair" | b"pair_pattern" => (n.field(b"key")?, n.field(b"value")?),
+        // The anonymous get token distinguishes an accessor from a method
+        // named get. Reading the property executes only the accessor.
+        b"method_definition" if n.all_children().first()?.ty() == b"get" => {
+            (n.field(b"name")?, n.field(b"body")?)
+        }
         b"object_assignment_pattern" => (n.field(b"left")?, n),
         b"shorthand_property_identifier_pattern" => (n, n),
         _ => return None,
@@ -490,6 +495,32 @@ fn pattern_member(n: Node, src: &[u8]) -> Option<(Option<String>, Node)> {
         }
     });
     Some((name, local))
+}
+
+// A getter can return through several branches. Only its own return
+// expressions supply values, not its conditions or nested functions.
+fn each_member_value(member: Node, mut visit: impl FnMut(Node)) {
+    if member.ty() != b"statement_block" {
+        visit(member);
+        return;
+    }
+    let mut stack = vec![member];
+    while let Some(n) = stack.pop() {
+        match n.ty() {
+            b"return_statement" => {
+                if let Some(value) = n.children().into_iter().find(|c| c.ty() != b"comment") {
+                    visit(value);
+                }
+            }
+            b"function_declaration"
+            | b"function_expression"
+            | b"arrow_function"
+            | b"generator_function"
+            | b"generator_function_declaration"
+            | b"method_definition" => {}
+            _ => stack.extend(n.children()),
+        }
+    }
 }
 
 // In a destructured default a local name can also make its initializer
@@ -587,29 +618,34 @@ fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<(usize, usi
                         {
                             pending.push((binding, inner, depth + 1));
                         }
-                    } else if let Some((key, value)) = pattern_member(item, src) {
+                    } else if let Some((key, member)) = pattern_member(item, src) {
                         // An unknown key on either side may select any
                         // property. Match nested paths separately to avoid
                         // masking the other fields of a selected object.
-                        if (rest && (key.is_none() || !claimed.contains(&key)))
+                        let mask = (rest && (key.is_none() || !claimed.contains(&key)))
                             || whole.contains(&None)
                             || whole.contains(&key)
-                            || (key.is_none() && !whole.is_empty())
-                        {
-                            sensitive.insert((value.start(), value.end()));
+                            || (key.is_none() && !whole.is_empty());
+                        if !mask && nested.is_empty() {
                             continue;
                         }
-                        let bind = |&alias: &Node| pending.push((alias, value, depth + 1));
-                        if key.is_none() {
-                            nested.values().flatten().for_each(bind);
-                        } else {
-                            nested
-                                .get(&key)
-                                .into_iter()
-                                .chain(nested.get(&None))
-                                .flatten()
-                                .for_each(bind);
-                        }
+                        each_member_value(member, |value| {
+                            if mask {
+                                sensitive.insert((value.start(), value.end()));
+                                return;
+                            }
+                            let bind = |&alias: &Node| pending.push((alias, value, depth + 1));
+                            if key.is_none() {
+                                nested.values().flatten().for_each(bind);
+                            } else {
+                                nested
+                                    .get(&key)
+                                    .into_iter()
+                                    .chain(nested.get(&None))
+                                    .flatten()
+                                    .for_each(bind);
+                            }
+                        });
                     }
                 }
             }
