@@ -2,11 +2,13 @@
 //! The call and the route are read from the parse tree; the call's method
 //! must equal the route's, and a parameter segment of the route (`:id`,
 //! `{id}`, `<id>`) takes one literal or one interpolated segment of the
-//! call. A name in the URL is text only when it binds to a file-level
-//! `const` string declared once, in the same file or exported by a relative
-//! module the file imports it from. No edge when the URL names a host, when
-//! more than one segment is computed, or when more than one route could
-//! serve the call, including a route of unknown method another scan found.
+//! call. A name in the URL is text only when it binds to a `const` string
+//! declared once in the same file. The pass only adds edges: an edge only
+//! when exactly one route in the repository may serve the call, counting
+//! every route any scan found, of any form and with or without a method,
+//! and a literal route segment as one an interpolated segment may name. It
+//! never changes the shared-endpoint join. No edge when the URL names a host
+//! or computes more than one segment.
 use crate::model::{Inventory, Symbol};
 use crate::syntax::http_routes::{self, Facts, Part};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -18,12 +20,10 @@ enum Segment {
     Any,
 }
 
-/// Call-to-handler bindings, and the pairs the shared endpoint join must not
-/// emit because the tree shows another method or another possible route.
+/// Call-to-handler bindings the shared endpoint join does not make.
 #[derive(Default)]
 pub(super) struct Resolved {
     pub(super) edges: BTreeSet<(String, String, String)>,
-    pub(super) refused: HashSet<(String, String)>,
 }
 
 /// The segments of a route path; None for a form that is not one fixed
@@ -58,61 +58,25 @@ fn route_segments(path: &str) -> Option<Vec<Segment>> {
         .collect()
 }
 
-struct Scanned<'a> {
-    paths: HashSet<&'a str>,
-    facts: HashMap<&'a str, Facts>,
-}
-
-/// The one module file a relative import specifier names, if there is one.
-fn module<'a>(from: &str, spec: &str, files: &HashSet<&'a str>) -> Option<&'a str> {
-    if !spec.starts_with("./") && !spec.starts_with("../") {
-        return None;
-    }
-    let mut parts: Vec<&str> = from.split('/').collect();
-    parts.pop();
-    for p in spec.split('/') {
-        match p {
-            "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            p => parts.push(p),
-        }
-    }
-    let base = parts.join("/");
-    let mut found = ["", ".ts", ".js", ".tsx", ".jsx", "/index.ts", "/index.js"]
-        .iter()
-        .filter_map(|ext| files.get(format!("{base}{ext}").as_str()).copied());
-    let one = found.next()?;
-    found.next().is_none().then_some(one)
-}
-
-/// What a name in a URL binds to: the text of a constant, or None.
-fn constant(path: &str, facts: &Facts, name: &str, all: &Scanned) -> Option<String> {
+/// What a name in a URL binds to: the text of a constant declared once in
+/// the file, or None.
+fn constant(facts: &Facts, name: &str) -> Option<String> {
     if facts.declared.get(name) != Some(&1) {
         return None;
     }
-    if let Some((text, _)) = facts.constants.get(name) {
-        return Some(text.clone());
-    }
-    let (spec, imported) = facts.imports.get(name)?;
-    let target = all.facts.get(module(path, spec, &all.paths)?)?;
-    match target.constants.get(imported) {
-        Some((text, true)) if target.declared.get(imported) == Some(&1) => Some(text.clone()),
-        _ => None,
-    }
+    facts.constants.get(name).map(|(text, _)| text.clone())
 }
 
 /// The segments of a call's URL; None when it names a host, does not start
 /// with a path, or computes more than one segment.
-fn call_segments(path: &str, facts: &Facts, url: &[Part], all: &Scanned) -> Option<Vec<Segment>> {
+fn call_segments(facts: &Facts, url: &[Part]) -> Option<Vec<Segment>> {
     const HOLE: char = '\u{0}';
     let mut text = String::new();
     for part in url {
         match part {
             Part::Text(t) if t.contains(HOLE) => return None,
             Part::Text(t) => text.push_str(t),
-            Part::Name(n) => match constant(path, facts, n, all) {
+            Part::Name(n) => match constant(facts, n) {
                 Some(t) if !t.contains(HOLE) => text.push_str(&t),
                 Some(_) => return None,
                 None => text.push(HOLE),
@@ -144,6 +108,16 @@ fn call_segments(path: &str, facts: &Facts, url: &[Part], all: &Scanned) -> Opti
         })
         .collect::<Option<Vec<_>>>()?;
     (holes <= 1).then_some(segments)
+}
+
+/// Whether `route` may serve `call`: an interpolated segment of the call may
+/// name a literal segment of the route too.
+fn may_serve(route: &[Segment], call: &[Segment]) -> bool {
+    route.len() == call.len()
+        && route
+            .iter()
+            .zip(call)
+            .all(|pair| !matches!(pair, (Segment::Text(r), Segment::Text(c)) if r != c))
 }
 
 fn serves(route: &[Segment], call: &[Segment]) -> bool {
@@ -178,44 +152,16 @@ pub(super) fn resolve<'a>(
         .filter(|f| matches!(f.language.as_str(), "JavaScript" | "TypeScript"))
         .map(|f| (f.path.as_str(), f))
         .collect();
-    let mut all = Scanned {
-        paths: files.keys().copied().collect(),
-        facts: HashMap::new(),
-    };
-    // Only a file that may call or serve is read, and the modules it
-    // imports from, which may declare its base URL.
-    let mut pending: Vec<&str> = files
-        .values()
-        .filter(|f| {
+    // Only a file that may call or serve is read.
+    let facts: HashMap<&str, Facts> = files
+        .iter()
+        .filter(|(_, f)| {
             let has = |w: &[u8]| f.content.windows(w.len()).any(|x| x == w);
             has(b"fetch") || has(b"axios") || has(b"express")
         })
-        .map(|f| f.path.as_str())
+        .filter_map(|(path, f)| Some((*path, http_routes::scan(f)?)))
         .collect();
-    let mut first = true;
-    while !pending.is_empty() {
-        let mut next = Vec::new();
-        for path in pending {
-            if all.facts.contains_key(path) {
-                continue;
-            }
-            let Some(found) = http_routes::scan(files[path]) else {
-                continue;
-            };
-            if first {
-                next.extend(
-                    found
-                        .imports
-                        .values()
-                        .filter_map(|(spec, _)| module(path, spec, &all.paths)),
-                );
-            }
-            all.facts.insert(path, found);
-        }
-        first = false;
-        pending = next;
-    }
-    let facts = &all.facts;
+    let facts = &facts;
     // (method, segments, handler) of each tree-read route; a handler that is
     // not exactly one top-level function of the file is None.
     let mut routes = Vec::new();
@@ -253,24 +199,18 @@ pub(super) fn resolve<'a>(
             let Some(caller) = enclosing(&f.symbols, c.start) else {
                 continue;
             };
-            let Some(segments) = call_segments(&f.path, found, &c.url, &all) else {
+            let Some(segments) = call_segments(found, &c.url) else {
                 continue;
             };
-            let fits = |r: &Option<Vec<Segment>>| r.as_ref().is_none_or(|r| serves(r, &segments));
+            let fits =
+                |r: &Option<Vec<Segment>>| r.as_ref().is_none_or(|r| may_serve(r, &segments));
             let candidates: Vec<_> = routes
                 .iter()
                 .filter(|(method, r, _)| *method == c.method && fits(r))
                 .collect();
             let unknown = others.iter().any(fits);
-            for (_, r, handler) in &routes {
-                if let (Some(h), Some(r)) = (handler, r) {
-                    if serves(r, &segments) {
-                        out.refused.insert((caller.id.clone(), (*h).to_owned()));
-                    }
-                }
-            }
-            if let ([(_, Some(_), Some(h))], false) = (candidates.as_slice(), unknown) {
-                if *h != caller.id {
+            if let ([(_, Some(r), Some(h))], false) = (candidates.as_slice(), unknown) {
+                if *h != caller.id && serves(r, &segments) {
                     let path = format!(
                         "{} /{}",
                         c.method,
@@ -288,9 +228,6 @@ pub(super) fn resolve<'a>(
             }
         }
     }
-    for (caller, handler, _) in &out.edges {
-        out.refused.remove(&(caller.clone(), handler.clone()));
-    }
     out
 }
 
@@ -299,11 +236,7 @@ mod tests {
     use super::*;
 
     fn call(facts: &Facts, url: Vec<Part>) -> Option<Vec<Segment>> {
-        let all = Scanned {
-            paths: HashSet::new(),
-            facts: HashMap::new(),
-        };
-        call_segments("web/a.ts", facts, &url, &all)
+        call_segments(facts, &url)
     }
 
     #[test]
@@ -334,6 +267,12 @@ mod tests {
         assert_eq!(users, Some(vec![text("api"), text("users"), any.clone()]));
         let route = route_segments("/api/users/:id").unwrap();
         assert!(serves(&route, users.as_ref().unwrap()));
+        // An interpolated segment may name a literal route segment too, so
+        // `/api/users/me` is a second route that may serve the call.
+        assert!(may_serve(
+            &route_segments("/api/users/me").unwrap(),
+            users.as_ref().unwrap()
+        ));
         assert!(!serves(
             &route_segments("/api/users/me").unwrap(),
             users.as_ref().unwrap()

@@ -64,7 +64,12 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         matches!(f.language.as_str(), "JavaScript" | "TypeScript")
             && contains(&f.content, b"@tauri-apps/api")
     }) {
-        for (name, line) in invokes(f) {
+        for (name, at) in invokes(f) {
+            let line = f.content[..at.min(f.content.len())]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count()
+                + 1;
             let Some([target]) = commands.get(&name).map(Vec::as_slice) else {
                 continue;
             };
@@ -74,10 +79,18 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 id: f.id.clone(),
                 ..Default::default()
             };
-            let caller = symbol_at(f, line, |s| {
-                !matches!(s.kind.as_str(), "module" | "file" | "namespace")
-            })
-            .unwrap_or(&file);
+            // The innermost declaration whose source holds the call's bytes,
+            // so two functions on one line are told apart.
+            let caller = f
+                .symbols
+                .iter()
+                .filter(|s| {
+                    !matches!(s.kind.as_str(), "module" | "file" | "namespace")
+                        && s.source_start_byte <= at
+                        && at < s.source_end_byte
+                })
+                .min_by_key(|s| s.source_end_byte - s.source_start_byte)
+                .unwrap_or(&file);
             let mut r =
                 crate::edges::resolved_call(caller, target, 0.9, REASON, "workspace", "exact");
             r.evidence
@@ -212,6 +225,7 @@ fn command_name(a: Node, src: &[u8], bare: bool, own: &[u8]) -> Option<Option<St
 /// The command name and line of each `invoke("name", ...)` whose callee is
 /// the bridge package's `invoke`, imported by name in this file.
 fn invokes(f: &File) -> Vec<(String, usize)> {
+    // Each call with the byte it starts at.
     let src = &f.content;
     let Some(tree) = js_scopes::Scan::parse_tree(f, None) else {
         return vec![];
@@ -285,7 +299,7 @@ fn invokes(f: &File) -> Vec<(String, usize)> {
             .filter(|a| a.ty() == b"string")
             .and_then(|a| literal(a, src, b"string_fragment"))
         {
-            out.push((name, line(n)));
+            out.push((name, n.start()));
         }
     }
     out

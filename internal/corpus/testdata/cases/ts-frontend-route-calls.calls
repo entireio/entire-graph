@@ -1,14 +1,11 @@
-A frontend HTTP call binds to the one backend route of its method and path, through a parameter segment and an imported base constant, and never to a route of another method, to one of two routes that could serve it, or across a host
+A frontend HTTP call binds only to the one backend route in the repository that may serve its method and path, through a parameter segment; a base URL counts only as a constant of the same file (an imported one gives no edge), and no edge goes to a route of another method, to one of several routes that may serve it, across a host, through a client name the file binds itself, or to a route of an app mounted or passed elsewhere
 + TypeScript:web/client.ts:function:loadUsers -> TypeScript:server/app.ts:function:listUsers
-- TypeScript:web/client.ts:function:loadUsers -> TypeScript:server/app.ts:function:createUser
-+ TypeScript:web/client.ts:function:addUser -> TypeScript:server/app.ts:function:createUser
-- TypeScript:web/client.ts:function:addUser -> TypeScript:server/app.ts:function:listUsers
-+ TypeScript:web/client.ts:function:loadUser -> TypeScript:server/app.ts:function:getUser
+- TypeScript:web/client.ts:function:addUser -> TypeScript:server/app.ts:function:createUser
+- TypeScript:web/client.ts:function:loadUser -> TypeScript:server/app.ts:function:getUser
 + TypeScript:web/client.ts:function:loadUserByAxios -> TypeScript:server/app.ts:function:getUser
 - TypeScript:web/client.ts:function:removeUser -> TypeScript:server/app.ts:function:getUser
-- TypeScript:web/client.ts:function:latest -> TypeScript:server/app.ts:function:latestItem
 - TypeScript:web/client.ts:function:latest -> TypeScript:server/app.ts:function:getItem
 - TypeScript:web/client.ts:function:billingUsers -> TypeScript:server/app.ts:function:listUsers
 - TypeScript:web/client.ts:function:pairUser -> TypeScript:server/app.ts:function:getUser
 - TypeScript:web/shadow.ts:function:preview -> TypeScript:server/app.ts:function:getUser
-- TypeScript:web/shadow.ts:function:unprefixed -> TypeScript:server/mounted.ts:function:getOrder
+- TypeScript:web/unprefixed.ts:function:unprefixed -> TypeScript:server/mounted.ts:function:getOrder

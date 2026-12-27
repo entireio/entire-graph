@@ -1,10 +1,11 @@
-stats files=5 parsed=5 symbols=17 relations=40 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=17 relations=40 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "server/app.ts" TypeScript
 file "server/mounted.ts" TypeScript
 file "web/client.ts" TypeScript
 file "web/config.ts" TypeScript
 file "web/shadow.ts" TypeScript
+file "web/unprefixed.ts" TypeScript
 external external:import:axios import "axios"
 external external:import:express import "express"
 external external:route:/api/items/:id route "/api/items/:id"
@@ -30,11 +31,11 @@ symbol TypeScript:web/client.ts:function:billingUsers 10-10 "async function bill
 symbol TypeScript:web/client.ts:function:pairUser 11-11 "async function pairUser(a, b)"
 symbol TypeScript:web/config.ts:variable:API 1-1 "API = \"/api\""
 symbol TypeScript:web/shadow.ts:function:preview 1-3 "function preview(fetch, id)"
-symbol TypeScript:web/shadow.ts:function:unprefixed 5-7 "function unprefixed(id)"
-CALLS TypeScript:web/client.ts:function:addUser -> TypeScript:server/app.ts:function:createUser pattern 0.72 workspace/symbol
+symbol TypeScript:web/unprefixed.ts:function:unprefixed 1-3 "function unprefixed(id)"
+CALLS TypeScript:web/client.ts:function:latest -> TypeScript:server/app.ts:function:latestItem pattern 0.7 workspace/symbol
 CALLS TypeScript:web/client.ts:function:loadUserByAxios -> external:symbol:axios.get import_external 0.78 external/external
 CALLS TypeScript:web/client.ts:function:loadUserByAxios -> TypeScript:server/app.ts:function:getUser pattern 0.72 workspace/symbol
-CALLS TypeScript:web/client.ts:function:loadUser -> TypeScript:server/app.ts:function:getUser pattern 0.72 workspace/symbol
+CALLS TypeScript:web/client.ts:function:loadUsers -> TypeScript:server/app.ts:function:createUser pattern 0.7 workspace/symbol
 CALLS TypeScript:web/client.ts:function:loadUsers -> TypeScript:server/app.ts:function:listUsers pattern 0.7 workspace/symbol
 DEFINES file:server/app.ts -> TypeScript:server/app.ts:function:createUser exact 1 file/symbol
 DEFINES file:server/app.ts -> TypeScript:server/app.ts:function:getItem exact 1 file/symbol
@@ -52,7 +53,7 @@ DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:pairUser exact 1
 DEFINES file:web/client.ts -> TypeScript:web/client.ts:function:removeUser exact 1 file/symbol
 DEFINES file:web/config.ts -> TypeScript:web/config.ts:variable:API exact 1 file/symbol
 DEFINES file:web/shadow.ts -> TypeScript:web/shadow.ts:function:preview exact 1 file/symbol
-DEFINES file:web/shadow.ts -> TypeScript:web/shadow.ts:function:unprefixed exact 1 file/symbol
+DEFINES file:web/unprefixed.ts -> TypeScript:web/unprefixed.ts:function:unprefixed exact 1 file/symbol
 HANDLES_ROUTE TypeScript:server/app.ts:function:createUser -> external:route:/api/users exact 0.82 external/route
 HANDLES_ROUTE TypeScript:server/app.ts:function:getItem -> external:route:/api/items/:id exact 0.82 external/route
 HANDLES_ROUTE TypeScript:server/app.ts:function:getUser -> external:route:/api/users/:id exact 0.82 external/route
@@ -71,4 +72,4 @@ READS_FIELD TypeScript:web/client.ts:function:loadUser -> TypeScript:web/config.
 SIMILAR_TO TypeScript:server/app.ts:function:createUser -> TypeScript:server/app.ts:function:getItem pattern 0.83 workspace/symbol
 SIMILAR_TO TypeScript:server/app.ts:function:createUser -> TypeScript:server/app.ts:function:getUser pattern 0.83 workspace/symbol
 SIMILAR_TO TypeScript:server/app.ts:function:getUser -> TypeScript:server/app.ts:function:latestItem pattern 0.83 workspace/symbol
-records sha256 3ca393b78b1ff4a556e0a8cf1e873fc86c901441829fd2a53bbb1adcafa13dd5
+records sha256 7177ace1d513f563d1b52445f8ae10a97d19c5e26dfbb7fea82354e991d6282d

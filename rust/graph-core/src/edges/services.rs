@@ -439,7 +439,7 @@ impl Bridges {
             for (caller, confidence) in callers {
                 for id in handlers.keys() {
                     let file = paths[id.as_str()];
-                    if caller == *id || frontend.refused.contains(&(caller.clone(), id.clone())) {
+                    if caller == *id {
                         continue;
                     }
                     joined.insert((caller.clone(), id.clone()));

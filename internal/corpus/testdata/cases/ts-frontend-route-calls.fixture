@@ -42,11 +42,12 @@ function getOrder(req, res) {
 api.get("/orders/:id", getOrder);
 app.use("/v1", api);
 
-file "web/shadow.ts" 144
+file "web/shadow.ts" 75
 export function preview(fetch, id) {
   return fetch(`/api/users/${id}`);
 }
 
+file "web/unprefixed.ts" 68
 export function unprefixed(id) {
   return fetch(`/orders/${id}`);
 }

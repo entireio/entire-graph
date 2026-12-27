@@ -341,9 +341,12 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
     }
     // The calls of the bare `fetch` client, by start: the others name `axios`.
     let mut fetches = std::collections::HashSet::new();
-    // Apps another app mounts (`app.use("/v1", api)`): their routes are
-    // served under a prefix this table does not compose.
+    // Apps whose routes may be served elsewhere: an app named anywhere but
+    // as a declaration or the receiver of a member call (passed to `use` in
+    // any form, exported, handed to a function). A `use` with a path prefix
+    // anywhere in the file withholds every route of the file.
     let mut mounted = std::collections::HashSet::new();
+    let mut prefixed = false;
     // A client configured in the file (`baseURL`, `defaults`, `create`)
     // sends its calls somewhere this table does not read.
     let mut configured = false;
@@ -397,16 +400,35 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
                     _ => {}
                 }
             }
+            b"identifier" if apps.iter().any(|a| a.as_bytes() == n.text(src)) => {
+                let parent = n.parent();
+                let declared = parent.is_some_and(|p| {
+                    p.ty() == b"variable_declarator"
+                        && p.field(b"name").is_some_and(|m| m.start() == n.start())
+                });
+                let receiver = parent.is_some_and(|p| {
+                    p.ty() == b"member_expression"
+                        && p.field(b"object").is_some_and(|m| m.start() == n.start())
+                });
+                if !declared && !receiver {
+                    if let Some(name) = utf8(n, src) {
+                        mounted.insert(name);
+                    }
+                }
+            }
             b"call_expression"
                 if n.field(b"function")
                     .and_then(|f| f.field(b"property"))
                     .is_some_and(|p| p.text(src) == b"use") =>
             {
-                for a in arguments(n).into_iter().filter(|a| a.ty() == b"identifier") {
-                    if let Some(name) = utf8(a, src).filter(|n| apps.contains(n)) {
-                        mounted.insert(name);
-                    }
+                if arguments(n)
+                    .first()
+                    .is_some_and(|a| matches!(a.ty(), b"string" | b"template_string"))
+                {
+                    prefixed = true;
                 }
+                stack.extend(n.children());
+                continue;
             }
             b"call_expression" => match call(n, src, &apps) {
                 (Some(c), _) => {
@@ -437,7 +459,9 @@ pub(crate) fn scan(file: &File) -> Option<Facts> {
             axios
         }
     });
-    facts.routes.retain(|r| !mounted.contains(&r.receiver));
+    facts
+        .routes
+        .retain(|r| !prefixed && !mounted.contains(&r.receiver));
     facts.calls.sort_by_key(|c| c.start);
     Some(facts)
 }
