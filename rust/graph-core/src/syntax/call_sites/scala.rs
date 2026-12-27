@@ -7,6 +7,42 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) struct Facts {
     pub direct: Vec<ScalaCall>,
     pub this_calls: Vec<ThisCall>,
+    aliases: HashMap<String, Vec<LocalAlias>>,
+}
+
+#[derive(Debug, PartialEq)]
+struct LocalAlias {
+    scope: Range<usize>,
+    at: usize,
+    target: Option<TypeName>,
+}
+
+impl Facts {
+    // Keep block aliases with transient call sites. An alias's target
+    // uses the imports visible at its definition, even inside a later block.
+    pub(crate) fn type_argument<'a>(
+        &'a self,
+        mut ty: &'a TypeName,
+        mut at: usize,
+    ) -> Option<(&'a TypeName, usize)> {
+        let mut remaining = self.aliases.len();
+        while let [name] = ty.0.as_slice() {
+            let Some(aliases) = self.aliases.get(name) else {
+                break;
+            };
+            let visible = aliases.iter().filter(|alias| alias.scope.contains(&at));
+            let Some(alias) = visible.clone().min_by_key(|alias| alias.scope.len()) else {
+                break;
+            };
+            if visible.filter(|a| a.scope == alias.scope).count() != 1 {
+                return None;
+            }
+            remaining = remaining.checked_sub(1)?;
+            ty = alias.target.as_ref()?;
+            at = alias.at;
+        }
+        Some((ty, at))
+    }
 }
 
 // Persist file-local declarations independently of transient call sites.
@@ -82,6 +118,10 @@ pub(crate) struct Declaration {
     pub path: String,
     pub start: usize,
     pub enclosing: Option<usize>,
+    // A class declared in a block is visible only in that block. It
+    // is not an inherited member of the enclosing template.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_scope: Option<Range<usize>>,
     pub in_package: bool,
     pub singleton: bool,
     // Abstract type members bind a name even without a known definition.
@@ -208,14 +248,9 @@ fn type_name(n: Node, src: &[u8]) -> TypeName {
             _ => {
                 let written = path(part, src)
                     .unwrap_or_else(|| String::from_utf8_lossy(part.text(src)).into_owned());
-                let name = match written.strip_prefix("scala.") {
-                    Some(
-                        builtin @ ("Int" | "Long" | "Boolean" | "Char" | "Double" | "Float"
-                        | "Short" | "Byte" | "Any" | "Unit"),
-                    ) => builtin.to_owned(),
-                    _ => written,
-                };
-                parts.push(name);
+                // Keep qualifiers until lookup. A local Int can shadow
+                // the simple name without changing scala.Int.
+                parts.push(written);
             }
         }
     }
@@ -600,6 +635,8 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                             path,
                             start: n.start(),
                             enclosing: owner,
+                            local_scope: matches!(region.ty(), b"block" | b"indented_block")
+                                .then(|| region.start()..region.end()),
                             in_package: package != 0,
                             singleton: n.ty() == b"object_definition",
                             type_members: BTreeMap::new(),
@@ -613,7 +650,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                 region = n;
                 caller = None;
             }
-            b"type_definition" if region.ty() == b"template_body" => {
+            b"type_definition" => {
                 if let (Some(decl), Some(name)) = (
                     owner.and_then(|at| declarations.types.get_mut(&at)),
                     n.field(b"name").and_then(|id| path(id, src)),
@@ -622,10 +659,18 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
                         .field(b"type")
                         .filter(|ty| !ty.has_error() && n.field(b"type_parameters").is_none())
                         .map(|ty| type_name(ty, src));
-                    decl.type_members
-                        .entry(name)
-                        .and_modify(|ty| *ty = None)
-                        .or_insert(alias);
+                    if region.ty() == b"template_body" {
+                        decl.type_members
+                            .entry(name)
+                            .and_modify(|ty| *ty = None)
+                            .or_insert(alias);
+                    } else if matches!(region.ty(), b"block" | b"indented_block") {
+                        facts.aliases.entry(name).or_default().push(LocalAlias {
+                            scope: region.start()..region.end(),
+                            at: n.start(),
+                            target: alias,
+                        });
+                    }
                 }
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {

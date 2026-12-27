@@ -8,11 +8,12 @@ Root-qualified parents and parents following an early initializer retain
 their inheritance links. Nested classes can use types inherited by their
 enclosing class, including through a shared ancestor. An external base of
 the enclosing class no longer hides a visible package type. Literal calls
-skip incompatible class overloads and stay unresolved when the choice
-depends on an unknown type. Explicit type arguments rule out overloads
-with a different number of type parameters. Renaming a method type
-parameter preserves its override. A unique bounded method or inherited
-JVM method can still win. Lookup prefers methods that need no defaults,
-then favors fixed arity for equivalent matches. When only the repeated
-match is exact and the fixed method also applies without defaults, the
-call stays unresolved. Scala revision 16 refreshes cached relations.
+skip incompatible class overloads, including a class named `Int` that
+shadows `scala.Int`. Ambiguous imports leave the choice unresolved.
+Explicit type arguments rule out overloads with a different number of
+type parameters. Renaming a method type parameter preserves its override.
+A unique bounded method or inherited JVM method can still win. Lookup
+prefers methods that need no defaults, then favors fixed arity for
+equivalent matches. When only the repeated match is exact and the fixed
+method also applies without defaults, the call stays unresolved. Scala
+revision 17 refreshes cached relations.

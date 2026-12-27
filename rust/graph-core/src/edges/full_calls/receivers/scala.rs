@@ -56,6 +56,9 @@ impl Owner<'_> {
 enum TypeKind<'a> {
     Builtin,
     Declared(&'a str),
+    // A binding exists but has no unique target. This also prevents
+    // selecting a lone candidate on a potentially shadowed literal.
+    Ambiguous,
     // Byte offset in the remaining type and position in the method's
     // type parameter list, for each occurrence (including nested ones).
     MethodParameters(Vec<(usize, usize)>),
@@ -89,6 +92,7 @@ fn specialize<'a>(
     args: Option<&Arguments<'a>>,
     shadowed: &[String],
     source: &Symbol,
+    call_at: Option<usize>,
     types: &Parents<'a>,
 ) -> Option<ParameterType<'a>> {
     let mut name = String::new();
@@ -100,26 +104,31 @@ fn specialize<'a>(
             parameters.push((name.len(), index));
             continue;
         }
-        let bound = args.and_then(|map| map.get(part.as_str()));
-        if let Some(bound) = bound {
-            if ty.0.len() == 1 {
-                return Some(bound.clone());
-            }
-            name.push_str(&bound.name);
+        let (spelling, kind) = if let Some(bound) = args.and_then(|map| map.get(part.as_str())) {
+            (bound.name.as_str(), bound.kind.clone())
+        } else if matches!(part.as_str(), "[" | "]" | ",") {
+            (part.as_str(), TypeKind::Unknown)
         } else {
-            name.push_str(part);
+            types.parameter_type(source, part, call_at)
+        };
+        // Qualify nested built-ins only after binding each component.
+        // List[Int] and List[scala.Int] agree unless Int is shadowed.
+        if ty.0.len() != 1 && kind == TypeKind::Builtin {
+            name.push_str("scala.");
         }
+        name.push_str(spelling);
         // Repeated nesting such as Pair[A, A] can grow exponentially.
         if name.len() > 65536 {
             return None;
         }
+        if ty.0.len() == 1 {
+            return Some(ParameterType { name, kind });
+        }
     }
     let kind = if !parameters.is_empty() {
         TypeKind::MethodParameters(parameters)
-    } else if ty.0.len() != 1 {
-        TypeKind::Unknown
     } else {
-        types.parameter_kind(source, &name)
+        TypeKind::Unknown
     };
     Some(ParameterType { name, kind })
 }
@@ -153,7 +162,7 @@ fn substitutions<'a>(
             for (name, ty) in names.iter().zip(&parent.args) {
                 values.insert(
                     name,
-                    specialize(ty, result.get(id), &[], owner.symbol, types)?,
+                    specialize(ty, result.get(id), &[], owner.symbol, None, types)?,
                 );
             }
             if result.get(base).is_some_and(|existing| *existing != values) {
@@ -365,7 +374,9 @@ fn applicable<'a>(
             continue;
         };
         match ty.kind {
-            TypeKind::Unknown | TypeKind::MethodParameters(_) => uncertain.push((position, ty)),
+            TypeKind::Unknown | TypeKind::Ambiguous | TypeKind::MethodParameters(_) => {
+                uncertain.push((position, ty))
+            }
             TypeKind::Declared(_) => return None,
             TypeKind::Builtin if ty.name == literal => {}
             TypeKind::Builtin => match (literal, ty.name.as_str()) {
@@ -434,14 +445,14 @@ fn select<'a>(
             if !current.accepts_types(actual, bases)? {
                 continue;
             }
-            // A unique declaration cannot prove a literal conversion.
-            if score
-                .uncertain
-                .iter()
-                .any(|(position, _)| site.call.args[*position].literal.is_some())
-            {
-                return None;
-            }
+        }
+        // A unique declaration cannot prove a conversion involving an
+        // explicit type argument or an ambiguous type binding.
+        if score.uncertain.iter().any(|(position, ty)| {
+            site.call.args[*position].literal.is_some()
+                && (type_args.is_some() || ty.kind == TypeKind::Ambiguous)
+        }) {
+            return None;
         }
         let Some((symbol, prior)) = &mut best else {
             best = Some((current.symbol, score));
@@ -554,6 +565,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
                         bindings.get(ty),
                         &method.formals,
                         symbol,
+                        None,
                         self.types,
                     )
                 };
@@ -649,6 +661,7 @@ impl<'i, 'a> Lookup<'i, 'a> {
                 site.name,
                 local_only,
                 imported,
+                |symbol| symbol.id.as_str(),
             )
         };
         if has_member {
@@ -790,11 +803,13 @@ impl<'a> Dispatch<'a> {
                     let owner = &lookup.owners[id];
                     args.iter()
                         .map(|ty| {
+                            let (ty, at) = calls.type_argument(ty, call.method.start)?;
                             specialize(
                                 owner.expand_alias(ty, shadowed),
                                 None,
                                 shadowed,
                                 owner.symbol,
+                                Some(at),
                                 types,
                             )
                         })
@@ -2333,6 +2348,202 @@ mod tests {
             );
             check_overloads(&src, &[("C.run", "def go(x: Any) =")]);
         }
+    }
+
+    #[test]
+    fn scala_qualified_builtins_preserve_overrides_and_imports() {
+        dispatch(
+            &[(
+                "Nested.scala",
+                r#"
+            class Base {
+                def go(xs: List[scala.Int]) = 0
+                def pick(x: Any) = 1
+            }
+            class Child extends Base {
+                override def go(xs: List[Int]) = 2
+                def run(xs: List[Int]) = this.go(xs)
+            }
+            class Primitive extends Base {
+                import scala.{Int => Number}
+                def pick(x: Number) = 3
+                def run() = this.pick(1)
+            }
+            class Parameter extends Base {
+                def pick[Int](x: scala.Int) = 4
+                def run() = this.pick[String](1)
+            }
+        "#,
+            )],
+            &[
+                ("Child.run", "Child.go"),
+                ("Primitive.run", "Primitive.pick"),
+                ("Parameter.run", "Parameter.pick"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_builtin_names_respect_package_and_companion_scopes() {
+        dispatch(
+            &[
+                ("Int.scala", "package example\nclass Int"),
+                ("Other.scala", "package elsewhere\nclass Boolean"),
+                (
+                    "Main.scala",
+                    r#"
+                package example
+                class Base { def go(x: Any) = 0 }
+                class Sibling extends Base { def go(x: Int) = 1; def run() = this.go(1) }
+                class Unrelated extends Base { def go(x: Boolean) = 1; def run() = this.go(true) }
+                class Imported extends Base { import scala.Int; def go(x: Int) = 1; def run() = this.go(1) }
+                object Companion { class Boolean }
+                class Companion extends Base { def go(x: Boolean) = 1; def run() = this.go(true) }
+                class Nested extends Base { class Boolean; def go(x: Boolean) = 1; def run() = this.go(true) }
+            "#,
+                ),
+            ],
+            &[
+                ("Sibling.run", "Base.go"),
+                ("Unrelated.run", "Unrelated.go"),
+                ("Imported.run", "Imported.go"),
+                ("Companion.run", "Companion.go"),
+                ("Nested.run", "Base.go"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_declared_builtin_names_do_not_match_literals() {
+        check_overloads(
+            r#"
+            class Int
+            class Base { def go(x: Any) = 0 }
+            trait Extra extends Base { def go(x: Int) = 1 }
+            class C extends Base with Extra {
+                def run() = this.go(1)
+                def bare() = go(1)
+                def pick(x: Int) = 2
+                def pick(x: Any) = 3
+                def direct() = this.pick(1)
+                def select(x: Int) = 4
+                def select(x: _root_.scala.Int) = 5
+                def absolute() = this.select(1)
+            }
+        "#,
+            &[
+                ("C.run", "def go(x: Any) ="),
+                ("C.bare", "def go(x: Any) ="),
+                ("C.direct", "def pick(x: Any) ="),
+                ("C.absolute", "def select(x: _root_.scala.Int) ="),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_builtin_shadowing_is_scoped_to_the_declaring_template() {
+        dispatch(
+            &[(
+                "Scope.scala",
+                r#"
+            class Base { def go(x: Any) = 0 }
+            class Member extends Base { class Int; def go(x: Int) = 1; def run() = this.go(1) }
+            class Inherited extends Member { def run() = this.go(1) }
+            class Plain extends Base { def go(x: Int) = 1; def run() = this.go(1) }
+            object Outer {
+                class Int
+                class Inner extends Base { def go(x: Int) = 1; def run() = this.go(1) }
+            }
+            class Local extends Base {
+                def unrelated() = { class Int; 1 }
+                def go(x: Int) = 1
+                def run() = this.go(1)
+            }
+            class Qualified[Int] extends Base { def go(x: scala.Int) = 1; def run() = this.go(1) }
+        "#,
+            )],
+            &[
+                ("Member.run", "Base.go"),
+                ("Inherited.run", "Base.go"),
+                ("Plain.run", "Plain.go"),
+                ("Inner.run", "Base.go"),
+                ("Local.run", "Local.go"),
+                ("Qualified.run", "Qualified.go"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_visible_type_imports_precede_builtin_fallback() {
+        dispatch(
+            &[
+                ("Types.scala", "package domain\nobject One { class Int; class Text }\nobject Two { class Int }"),
+                (
+                    "Use.scala",
+                    r#"
+                package app
+                class Base { def go(x: Any) = 0 }
+                class Named extends Base { import domain.One.Int; def go(x: Int) = 1; def run() = this.go(1) }
+                class Alias extends Base { import domain.One.{Text => String}; def go(x: String) = 1; def run() = this.go("s") }
+                class Wild extends Base { import domain.One._; def go(x: Int) = 1; def run() = this.go(1) }
+                class Hidden extends Base { import domain.One.{Int => _, _}; def go(x: Int) = 1; def run() = this.go(1) }
+                class Later extends Base { def go(x: Int) = 1; import domain.One.Int; def run() = this.go(1) }
+                class Conflict extends Base { import domain.One._; import domain.Two._; def go(x: Int) = 1; def run() = this.go(1) }
+                class Ambiguous { import domain.One.Int; import domain.Two.Int; def go(x: Int) = 1; def run() = this.go(1) }
+                class Unresolved extends Base { import missing.Int; def go(x: Int) = 1; def run() = this.go(1) }
+            "#,
+                ),
+            ],
+            &[
+                ("Named.run", "Base.go"),
+                ("Alias.run", "Base.go"),
+                ("Wild.run", "Base.go"),
+                ("Hidden.run", "Hidden.go"),
+                ("Later.run", "Later.go"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_explicit_type_arguments_use_the_call_site_scope() {
+        check(
+            &[(
+                "Generic.scala",
+                r#"
+            object Domain { class Int }
+            class Generic {
+                def only[A](x: A) = 0
+                def direct() = this.only[Int](1)
+                def scoped() = { import Domain.Int; this.only[Int](1) }
+                def qualified() = { import Domain.Int; this.only[scala.Int](1) }
+                def local() = { class Int; this.only[Int](1) }
+                def aliased() = { type Int = String; this.only[Int](1) }
+                def restored() = { type Int = scala.Int; this.only[Int](1) }
+                def chain() = { type Alias = Int; type Value = Alias; import Domain.Int; this.only[Value](1) }
+                def cycle() = { type Int = Alias; type Alias = Int; this.only[Int](1) }
+                def other() = this.only[Int](1)
+            }
+            class Child extends Generic { class Int; def bad() = this.only[Int](1) }
+            class Base { def pick(x: Any) = 1 }
+            trait Parent[T] extends Base { def pick(x: T) = 0 }
+            import Domain.Int
+            class Instance extends Base with Parent[Int] { def run() = this.pick(1) }
+        "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |_| true),
+                    [
+                        ("Generic.chain", "Generic.only"),
+                        ("Generic.direct", "Generic.only"),
+                        ("Generic.other", "Generic.only"),
+                        ("Generic.qualified", "Generic.only"),
+                        ("Generic.restored", "Generic.only"),
+                        ("Instance.run", "Base.pick"),
+                    ]
+                );
+            },
+        );
     }
 
     #[test]

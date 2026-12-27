@@ -108,6 +108,11 @@ overloads. For example, `this.go[String](1)` selects `go[A](x: Any)` over
 `go(x: Int)`. Method type parameters match by position, so `go[B](x: B)`
 can override `go[A](x: A)`. This also applies to nested types and
 inherited defaults. The caller's scope determines explicit type arguments.
+Lookup checks visible declarations and imports before treating a simple
+name as a built-in. If a class named `Int` is in scope, `this.go(1)`
+selects `go(x: Any)` over `go(x: Int)`. Writing `go(x: scala.Int)` gives
+the literal an exact match. Conflicting imports leave the choice unresolved.
+A block-local alias uses the imports visible at its definition.
 For upper and lower bounds, lookup checks the parsed type hierarchy.
 Context bounds distinguish signatures. A unique applicable method can
 win even with a bound. If competing bounds or an unknown conversion
