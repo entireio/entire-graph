@@ -1639,11 +1639,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}()
 	var read contentReader
 	if useHead && options.searchText != nil {
+		view := checkouts(ctx)
 		read = func(path string) (string, bool) {
-			// A missing manifest or mirror test need not start Git. This
-			// listing precedes all policy, directory and file-count filters.
-			// Keep the normal bounded fallback for every possible member.
-			if paths := selection.inventory.paths; paths != nil && !paths[path] && gitutil.IsCanonicalGitTreePath(path) {
+			if selection.inventory.rulesOut(path, view) {
 				return "", false
 			}
 			raw := open()
@@ -2846,6 +2844,20 @@ func applySearchFileCoverage(files []searchFileCandidate, q searchQuery, matched
 type committedSearchInventory struct {
 	paths  map[string]bool
 	atRoot bool
+}
+
+// The unfiltered parent listing can rule out a missing manifest or mirror
+// test without starting Git. Only the checkout reader can answer for paths
+// routed to a selected child, whose files are absent from that listing.
+func (inv committedSearchInventory) rulesOut(path string, view *checkoutView) bool {
+	if inv.paths == nil || inv.paths[path] || !gitutil.IsCanonicalGitTreePath(path) {
+		return false
+	}
+	if view == nil {
+		return true
+	}
+	dir, _ := view.split(path)
+	return dir == ""
 }
 
 type searchFileSelection struct {

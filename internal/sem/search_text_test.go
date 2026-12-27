@@ -34,6 +34,10 @@ func TestCommittedSearchInventoryPrecedesFiltering(t *testing.T) {
 	if !root.atRoot || !root.paths["go.mod"] || slices.Contains(sc.paths, "go.mod") {
 		t.Fatalf("lost the distinction between listed and admitted paths: %+v, %v", root, sc.paths)
 	}
+	view := &checkoutView{byPath: map[string]Checkout{"sub/dep": {}}}
+	if root.rulesOut("sub/dep/leaf.go", view) || !root.rulesOut("sub/depot/leaf.go", view) || root.rulesOut("go.mod", view) {
+		t.Fatal("only a missing path outside the selected checkout can be ruled out")
+	}
 	var nested committedSearchInventory
 	sub, err := prepareSource(t.Context(), filepath.Join(repo, "sub"), ProviderSnapshotOptions{searchInventory: &nested})
 	if err != nil {
@@ -300,6 +304,58 @@ func TestCommittedSearchMasksBeforeMatching(t *testing.T) {
 			removeSearchText(t, opts.CacheDir)
 			check("missing", search(opts))
 		})
+	}
+}
+
+func TestWarmQueryFallsBackToSelectedCheckout(t *testing.T) {
+	repo := aliasGrepFixture(t, map[string]string{
+		"depot/host.go": "package host\nfunc HostMaple() {}\n",
+	})
+	child := filepath.Join(repo, "dep")
+	git(t, repo, "init", "-q", child)
+	write(t, child, "leaf.go", "package leaf\nfunc SelectedOrchid() string {\n password := \"inventedCanaryValue\"\n return password\n}\n")
+	git(t, child, "add", ".")
+	git(t, child, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "child")
+	pin := strings.TrimSpace(gitInput(t, child, "", "rev-parse", "HEAD"))
+	git(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+pin+",dep")
+	git(t, repo, "commit", "-qm", "pin child")
+	write(t, child, "leaf.go", "package leaf\nfunc DifferentOrchid() {}\n")
+
+	ctx, err := WithCheckouts(t.Context(), repo, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const version = "child-text"
+	opts := SearchOptions{CacheDir: t.TempDir(), Profile: ProfileFull}
+	if _, hit, err := PreindexProviderSnapshot(ctx, repo, version, ProviderSnapshotOptions{Profile: opts.Profile}, opts.CacheDir); err != nil || hit {
+		t.Fatalf("index hit=%v err=%v", hit, err)
+	}
+	search := func() SearchResponse {
+		t.Helper()
+		got, err := SearchRepository(ctx, repo, version, "SelectedOrchid", opts)
+		if err != nil || !got.Stats.IndexCacheHit {
+			t.Fatalf("search hit=%v err=%v", got.Stats.IndexCacheHit, err)
+		}
+		return got
+	}
+	want := search()
+	if len(want.Results) != 1 || want.Results[0].FilePath != "dep/leaf.go" ||
+		!strings.Contains(want.Results[0].Snippet, "SelectedOrchid") || strings.Contains(want.Results[0].Snippet, "CanaryValue") {
+		t.Fatalf("expected the masked, committed child result, got %+v", want.Results)
+	}
+	// Damage just the first member (dep/leaf.go). This exercises the same
+	// fallback as an omitted large body without a multi-megabyte fixture.
+	path := searchTextTestPath(t, opts.CacheDir)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw[0] ^= 1
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := search(); got.Stats.QueryFilesRead == 0 || !reflect.DeepEqual(got.Results, want.Results) {
+		t.Fatalf("expected the same results via child fallback, reads=%d results=%+v", got.Stats.QueryFilesRead, got.Results)
 	}
 }
 
