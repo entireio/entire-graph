@@ -30,20 +30,24 @@ candidates. Each result carries a `signals` array naming why it ranked (for
 example `path`, `body`, `symbol-name`, `graph:callers`, `complete-symbol`), so
 a surprising hit can be audited instead of trusted.
 
-Each parsed function or method is one lexical document. Query words can
-match in different parts of its name, attached comment and body. A long
-function still contributes one score when only a short region around the
-best matching line fits in the result. A partial name match earns a
-bonus proportional to the share of distinct query words the name covers.
-Repeated and absent words do not dilute that share. An exact symbol match
-keeps its full bonus.
+For a descriptive query, each parsed function or method is one lexical
+document. Words can match in its name, attached comment and body even
+when only a short region fits in the result. A partial name match earns
+a bonus proportional to the share of distinct query words the name
+covers. Repeated and absent words do not dilute that share.
+
+A direct lookup by name keeps the usual scoring window and exact-name
+bonus. Extra comment lines, inflected spellings and covering test names
+do not give one of several identically named declarations an advantage.
 
 When the indexed graph resolves a covering test to a function, matching
 words in the test's name contribute to the function's score. The
 `test-name` signal identifies this evidence. A word counts once per
-function even when several tests or edges supply it. A name-only guess
-does not qualify. A selective index can omit the target, in which case
-there is no credit to transfer.
+function even when several tests or edges supply it. An inline test can
+qualify through its resolved `TESTS` edge. A test-scope file marker,
+a helper in a test file or a name-only guess does not establish coverage.
+A selective index can omit the target, in which case there is no credit
+to transfer.
 
 Comment and body words use the same singular and plural forms as names.
 For example, `story` matches `stories` in either direction. A longer

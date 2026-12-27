@@ -3,7 +3,36 @@ package sem
 import (
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
+
+// CALLS alone identifies a caller, not a test. A Go test must be a
+// package function with the Test prefix followed by a non-lowercase
+// character. In particular, a helper ending in "Contest" is not a test.
+func searchDirectTestCaller(r SearchResult) bool {
+	if !IsConventionalTestPath(r.FilePath) {
+		return false
+	}
+	if strings.HasSuffix(r.FilePath, ".go") {
+		suffix, ok := strings.CutPrefix(r.SymbolName, "Test")
+		first, _ := utf8.DecodeRuneInString(suffix)
+		return ok && strings.HasSuffix(r.FilePath, "_test.go") && r.Kind == "function" &&
+			r.SymbolName != "TestMain" && !unicode.IsLower(first)
+	}
+	if !searchTestNameShaped(r.SymbolName) {
+		return false
+	}
+	// Require an identifier boundary for the marker in other test files
+	// too. Preserve both test_foam and foamTest, but not foam_contest.
+	for _, token := range searchTokenVariants(r.SymbolName) {
+		switch token {
+		case "test", "it", "spec", "should":
+			return true
+		}
+	}
+	return false
+}
 
 // A covering test describes a function through its own name, never through
 // its body, enclosing suite or file name. Multiple edges (including CALLS
@@ -17,7 +46,7 @@ func searchTestNameTerms(candidates []searchCandidate, q searchQuery, relations 
 		r := &candidates[i].result
 		if r.SymbolID != "" && searchEnclosableSymbolKind(r.Kind) &&
 			searchResultHasSignal(*r, "symbol-name") && !searchResultHasSignal(*r, "exact-symbol") {
-			sources[r.SymbolID] = IsConventionalTestPath(r.FilePath) && searchTestNameShaped(r.SymbolName)
+			sources[r.SymbolID] = searchDirectTestCaller(*r)
 		}
 	}
 	if len(sources) == 0 {
@@ -43,7 +72,9 @@ func searchTestNameTerms(candidates []searchCandidate, q searchQuery, relations 
 		}
 		switch r.Type {
 		case "TESTS":
-			if isTestScopeMarker(*r) {
+			// The file marker was excluded by TargetKind above. A resolved
+			// symbol edge can carry that same test scope plus its call site.
+			if IsTestSupportRelation(*r) {
 				continue
 			}
 		case "CALLS", "ASYNC_CALLS":

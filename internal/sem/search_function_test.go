@@ -295,7 +295,13 @@ func TestSearchCoveringNameUsesResolvedTargets(t *testing.T) {
 	edge := func(from, kind, resolution, to string) RelationRecord {
 		return RelationRecord{FromID: from, ToID: to, Type: kind, Resolution: resolution, TargetKind: "symbol"}
 	}
+	support := edge("helper", "TESTS", "exact", "decoy")
+	support.Evidence = []Evidence{{Kind: TestSupportEvidenceKind}}
+	marker := edge("test", "TESTS", "exact", "decoy")
+	marker.TargetKind = "file"
+	marker.Evidence = []Evidence{{Kind: TestScopeEvidenceKind}}
 	edges := []RelationRecord{
+		support, marker,
 		edge("test", "CALLS", "package", "known"),
 		edge("test", "TESTS", "package", "known"),
 		edge("test", "CALLS", "name_only", "decoy"),
@@ -317,6 +323,88 @@ func TestSearchCoveringNameUsesResolvedTargets(t *testing.T) {
 		if c.termCounts["foamy"] != want || c.termCounts["almond"] != want || c.termCounts["zest"] != 1 ||
 			containsString(c.result.Signals, "test-name") != (want > 0) {
 			t.Errorf("credit for %s = %v %v", c.result.SymbolID, c.termCounts, c.result.Signals)
+		}
+	}
+}
+
+func TestSearchInlineTestEvidence(t *testing.T) {
+	files := map[string]string{"units.rs": `pub fn polish() -> i32 { 1 }
+pub fn trim() -> i32 { 2 }
+#[cfg(test)]
+mod tests {
+    use super::{polish, trim};
+    #[test]
+    fn foamy_almond() { assert_eq!(polish(), 1); }
+    fn foamy_helper() -> i32 { trim() }
+}
+`}
+	checkScoringModes(t, files, "foamy", func(t *testing.T, hits []SearchResult) {
+		var found bool
+		for _, hit := range hits {
+			if containsString(hit.Signals, "test-name") {
+				if hit.SymbolName != "polish" || !containsString(hit.Signals, "all-query-terms") {
+					t.Errorf("unexpected evidence for %s: %v", hit.SymbolID, hit.Signals)
+				}
+				found = true
+			}
+		}
+		if !found {
+			t.Error("inline test did not describe polish")
+		}
+	})
+}
+
+func TestSearchHelperIsNotACoveringTest(t *testing.T) {
+	files := map[string]string{
+		"units.go": "package sampler\nfunc Polish() int { return 1 }\nfunc Trim() int { return 3 }\n",
+		"units_test.go": `package sampler
+import "testing"
+func FoamyAlmondContest() int { return Polish() }
+func TestRaisinPudding(t *testing.T) { if Trim() < 1 { t.Fail() } }
+`,
+	}
+	for _, query := range []string{"foamy almond", "raisin pudding"} {
+		t.Run(query, func(t *testing.T) {
+			checkScoringModes(t, files, query, func(t *testing.T, hits []SearchResult) {
+				var found bool
+				for _, hit := range hits {
+					if hit.SymbolName == "Polish" && containsString(hit.Signals, "all-query-terms") {
+						t.Errorf("helper supplied all terms to %s", hit.SymbolID)
+					}
+					if containsString(hit.Signals, "test-name") {
+						if hit.SymbolName != "Trim" {
+							t.Errorf("helper credited %s", hit.SymbolID)
+						}
+						found = true
+					}
+				}
+				if found != (query == "raisin pudding") {
+					t.Errorf("test evidence for %q = %t", query, found)
+				}
+			})
+		})
+	}
+}
+
+func TestSearchDirectTestCaller(t *testing.T) {
+	for _, tc := range []struct {
+		path, kind, name string
+		want             bool
+	}{
+		{"units_test.go", "function", "TestFoam", true},
+		{"units_test.go", "function", "Test_foam", true},
+		{"units_test.go", "function", "Testimony", false},
+		{"units_test.go", "function", "TestMain", false},
+		{"units_test.go", "method", "TestFoam", false},
+		{"units.go", "function", "TestFoam", false},
+		{"test_units.py", "function", "test_foam", true},
+		{"test_units.py", "function", "foam_contest", false},
+		{"units.spec.ts", "function", "foamTest", true},
+		{"units.spec.ts", "function", "FoamyAlmondContest", false},
+	} {
+		r := SearchResult{FilePath: tc.path, Kind: tc.kind, SymbolName: tc.name}
+		if got := searchDirectTestCaller(r); got != tc.want {
+			t.Errorf("%s %s %s: got %t, want %t", tc.path, tc.kind, tc.name, got, tc.want)
 		}
 	}
 }
