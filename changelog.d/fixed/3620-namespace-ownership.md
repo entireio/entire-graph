@@ -21,7 +21,9 @@ argument types. A method skips that lookup if an unresolved or dependent
 base could hide the function. In plain C++ files, same-file calls retain
 their original confidence and overload ambiguity evidence.
 PHP top-level calls keep the class assigned to a receiver across later
-imports. The PHP and C++ revisions advance for qualified IDs. The C++
+imports. Reassignments, destructuring and loop targets clear stale types.
+PHP and C++ receivers assigned from a factory use the return type in the
+factory's scope. The PHP and C++ revisions advance for qualified IDs. The C++
 revision also covers class lookup, receiver scopes, type bindings, namespace aliases,
 transitive directives, declaration order across includes, qualified
 aggregate definitions, same-file calls and cache recovery.

@@ -107,8 +107,15 @@ pub(crate) struct Variable {
     pub span: Range<usize>,
     // An unknown initializer still hides an outer declaration.
     pub path: Option<String>,
-    pub parameter: bool,
-    pub deduced: bool,
+    pub kind: VariableKind,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum VariableKind {
+    Parameter,
+    Local,
+    Construction,
+    Call,
 }
 
 #[derive(Debug, Default)]
@@ -122,7 +129,13 @@ pub(crate) struct Section {
 #[derive(Debug)]
 pub(crate) struct PhpBinding {
     pub at: usize,
-    pub class: Option<String>,
+    pub value: Option<PhpValue>,
+}
+
+#[derive(Debug)]
+pub(crate) enum PhpValue {
+    Constructor(String),
+    Factory(String),
 }
 
 #[derive(Debug)]
@@ -265,18 +278,86 @@ fn php_imports(n: Node, src: &[u8], imports: &mut Vec<PhpImport>) {
     }
 }
 
-// Only statements directly in the section can establish a top-level
-// receiver. Record other assignments too: they invalidate an earlier new.
-fn php_statement(stmt: Node, src: &[u8], section: &mut Section) {
+// A plain assignment also yields its right-hand value. Follow only
+// unconditional assignment chains, never arguments or conditional branches.
+fn php_value(mut n: Node, src: &[u8]) -> Option<PhpValue> {
+    for _ in 0..LIMIT {
+        let (target, factory) = match n.ty() {
+            b"parenthesized_expression" => {
+                n = n.children().into_iter().find(|c| c.ty() != b"comment")?;
+                continue;
+            }
+            b"assignment_expression" => {
+                n = n.field(b"right")?;
+                continue;
+            }
+            b"object_creation_expression" => (
+                n.children().into_iter().find(|c| c.ty() != b"comment")?,
+                false,
+            ),
+            b"function_call_expression" => (n.field(b"function")?, true),
+            _ => return None,
+        };
+        if !matches!(target.ty(), b"name" | b"qualified_name" | b"relative_name") {
+            return None;
+        }
+        let name = std::str::from_utf8(target.text(src)).ok()?.to_owned();
+        return Some(if factory {
+            PhpValue::Factory(name)
+        } else {
+            PhpValue::Constructor(name)
+        });
+    }
+    None
+}
+
+// A destructuring key is read. A foreach key and value are both written.
+// Do not descend into arbitrary expressions such as a property receiver.
+fn php_write(section: &mut Section, target: Node, src: &[u8], at: usize, value: Option<PhpValue>) {
+    let mut pending = vec![(target, value)];
+    while let Some((n, value)) = pending.pop() {
+        if let Some(name) = php_variable(n, src) {
+            let writes = section.bindings.entry(name.to_owned()).or_default();
+            writes.push(PhpBinding { at, value });
+        } else if matches!(n.ty(), b"by_ref" | b"pair" | b"array_creation_expression") {
+            pending.extend(n.children().into_iter().map(|child| (child, None)));
+        } else if matches!(n.ty(), b"list_literal" | b"array_element_initializer") {
+            let mut parts = n
+                .all_children()
+                .into_iter()
+                .filter(|c| c.ty() != b"comment")
+                .peekable();
+            while let Some(part) = parts.next() {
+                if !parts.peek().is_some_and(|c| c.ty() == b"=>") {
+                    pending.push((part, None));
+                }
+            }
+        }
+    }
+}
+
+fn php_statement(stmt: Node, src: &[u8], section: &mut Section, sites: &mut Sites) {
     if stmt.ty() == b"namespace_use_declaration" {
         php_imports(stmt, src, &mut section.imports);
         return;
     }
-    if stmt.ty() != b"expression_statement" && section.bindings.is_empty() {
+    if stmt.ty() == b"function_definition" {
+        if let Some(ty) = stmt
+            .field(b"return_type")
+            .filter(|n| n.ty() == b"named_type" && !n.has_error())
+        {
+            if let Ok(name) = std::str::from_utf8(ty.text(src)) {
+                sites
+                    .signatures
+                    .insert(stmt.start(), vec![(false, name.to_owned())]);
+            }
+        }
         return;
     }
-    let mut pending = vec![(stmt, false)];
+    let direct = stmt.ty() == b"expression_statement" && !stmt.has_error();
+    let mut pending = vec![(stmt, direct)];
     while let Some((node, direct)) = pending.pop() {
+        let mut rhs = None;
         match node.ty() {
             b"function_definition"
             | b"method_declaration"
@@ -284,56 +365,52 @@ fn php_statement(stmt: Node, src: &[u8], section: &mut Section) {
             | b"anonymous_function_creation_expression"
             | b"arrow_function" => continue,
             b"unset_statement" => {
-                for variable in node.children() {
-                    if let Some(writes) =
-                        php_variable(variable, src).and_then(|name| section.bindings.get_mut(name))
-                    {
-                        writes.push(PhpBinding {
-                            at: node.end(),
-                            class: None,
-                        });
+                for target in node.children() {
+                    php_write(section, target, src, node.end(), None);
+                }
+            }
+            b"foreach_statement" => {
+                let mut parts = node.all_children().into_iter();
+                if parts.any(|c| c.ty() == b"as") {
+                    if let Some(target) = parts.find(|c| c.ty() != b"comment") {
+                        php_write(section, target, src, target.end(), None);
                     }
                 }
-                continue;
+            }
+            b"catch_clause" | b"update_expression" => {
+                if let Some(target) = node.field(b"name").or_else(|| node.field(b"argument")) {
+                    php_write(section, target, src, target.end(), None);
+                }
             }
             b"assignment_expression"
             | b"augmented_assignment_expression"
             | b"reference_assignment_expression" => {
-                let Some(name) = node.field(b"left").and_then(|n| php_variable(n, src)) else {
-                    continue;
-                };
-                // A conditional or nested write can invalidate the previous
-                // type, but it cannot prove a new one for later statements.
-                let class = node
-                    .field(b"right")
-                    .filter(|n| {
-                        direct
-                            && !stmt.has_error()
-                            && node.ty() == b"assignment_expression"
-                            && n.ty() == b"object_creation_expression"
-                    })
-                    .and_then(|n| n.children().into_iter().find(|c| c.ty() != b"comment"))
-                    .filter(|n| matches!(n.ty(), b"name" | b"qualified_name" | b"relative_name"))
-                    .and_then(|n| std::str::from_utf8(n.text(src)).ok())
-                    .map(str::to_owned);
-                if class.is_some() || section.bindings.contains_key(name) {
-                    section
-                        .bindings
-                        .entry(name.to_owned())
-                        .or_default()
-                        .push(PhpBinding {
-                            at: node.end(),
-                            class,
-                        });
+                if direct && node.ty() == b"assignment_expression" {
+                    rhs = node.field(b"right");
                 }
-                continue;
+                if let Some(target) = node.field(b"left") {
+                    php_write(
+                        section,
+                        target,
+                        src,
+                        node.end(),
+                        rhs.and_then(|n| php_value(n, src)),
+                    );
+                }
             }
             _ => {}
         }
-        let top = node.ty() == b"expression_statement" && node.start() == stmt.start();
-        if top || !section.bindings.is_empty() {
-            pending.extend(node.children().into_iter().rev().map(|child| (child, top)));
-        }
+        let group = direct
+            && matches!(
+                node.ty(),
+                b"expression_statement" | b"parenthesized_expression"
+            );
+        pending.extend(node.children().into_iter().map(|child| {
+            (
+                child,
+                group || rhs.is_some_and(|n| n.start() == child.start()),
+            )
+        }));
     }
 }
 
@@ -347,6 +424,7 @@ fn php_variable(node: Node, src: &[u8]) -> Option<&str> {
 /// A braced namespace ends with its body. A file-scoped PHP namespace
 /// owns the following statements up to the next namespace declaration.
 pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) -> Sites {
+    let mut sites = Sites::default();
     let mut sections = vec![Section {
         span: 0..src.len() + 1,
         ..Default::default()
@@ -355,7 +433,7 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
     let mut current = 0;
     for n in root.children() {
         if n.ty() != b"namespace_definition" {
-            php_statement(n, src, &mut sections[current]);
+            php_statement(n, src, &mut sections[current], &mut sites);
             continue;
         }
         if current != 0 {
@@ -372,7 +450,7 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
         if let Some(body) = n.field(b"body") {
             section.span.end = body.end();
             for child in body.children() {
-                php_statement(child, src, &mut section);
+                php_statement(child, src, &mut section, &mut sites);
             }
             current = 0;
         } else {
@@ -382,21 +460,12 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
         sections.push(section);
     }
 
-    // The ordinary receiver scan handles variables contained in one
-    // interval. Keep only bindings that can cross a type import.
-    for section in &mut sections {
-        let last = section
-            .imports
-            .iter()
-            .rev()
-            .find(|i| i.kind == "type")
-            .map_or(0, |i| i.at);
-        section.bindings.retain(|_, writes| writes[0].at < last);
+    // A nested assignment finishes before its containing expression.
+    // Even within one import interval, a later write cannot type an earlier call.
+    for writes in sections.iter_mut().flat_map(|s| s.bindings.values_mut()) {
+        writes.sort_by_key(|w| w.at);
     }
-    let sites = Sites {
-        php: sections,
-        ..Default::default()
-    };
+    sites.php = sections;
     // Cache hits already have qualified declarations.
     let Some(entities) = entities else {
         return sites;
@@ -490,6 +559,12 @@ fn object_declarator(decl: Node) -> bool {
 }
 
 impl Sites {
+    pub(crate) fn return_path(&self, at: usize) -> Option<&str> {
+        let mut paths = self.signatures.get(&at)?.iter().filter(|(param, _)| !param);
+        let (_, path) = paths.next()?;
+        paths.next().is_none().then_some(path)
+    }
+
     pub(crate) fn calls_in(&self, span: Range<usize>) -> &[Call] {
         let lo = self.calls.partition_point(|c| c.at < span.start);
         let hi = self.calls.partition_point(|c| c.at < span.end);
@@ -550,8 +625,10 @@ impl Sites {
                 }
                 let id = std::str::from_utf8(arg.text(src)).ok()?;
                 let binding = self.variable(id, at)?;
-                (!binding.deduced && binding.path.is_some() && !blocked(id, binding.span.start))
-                    .then(|| arg.start()..arg.end())
+                (matches!(binding.kind, VariableKind::Parameter | VariableKind::Local)
+                    && binding.path.is_some()
+                    && !blocked(id, binding.span.start))
+                .then(|| arg.start()..arg.end())
             })
             .collect()
     }
@@ -602,36 +679,43 @@ impl Sites {
                 let Some(var) = cpp_binding(decl, src).filter(|_| !external) else {
                     continue;
                 };
-                // Leave ordinary untyped locals to receiver inference. A
-                // shadow needs a scope even when its type is unknown.
-                if declared.is_none()
+                let value = decl.field(b"value").filter(|v| deduced && !v.has_error());
+                let (kind, path) = match value {
+                    Some(v) if v.ty() == b"call_expression" => (
+                        VariableKind::Call,
+                        v.field(b"function").and_then(|f| cpp_path(f, src)),
+                    ),
+                    Some(v)
+                        if matches!(v.ty(), b"new_expression" | b"compound_literal_expression") =>
+                    {
+                        (
+                            VariableKind::Construction,
+                            v.field(b"type").and_then(|t| cpp_path(t, src)),
+                        )
+                    }
+                    _ => (VariableKind::Local, declared.clone()),
+                };
+                // An inferred outer local can itself be shadowed. Keep its
+                // initializer and scope, even when it is the first binding.
+                if path.is_none()
                     && !self.variables.get(&var).is_some_and(|outer| {
                         outer.iter().rev().any(|v| v.span.contains(&decl.start()))
                     })
                 {
                     continue;
                 }
-                let path = if deduced {
-                    // A call may construct a type or invoke a factory. Keep
-                    // the entire callee path for lookup at the declaration.
-                    decl.field(b"value").and_then(|value| {
-                        let ty = match value.ty() {
-                            b"call_expression" => value.field(b"function"),
-                            b"new_expression" | b"compound_literal_expression" => {
-                                value.field(b"type")
-                            }
-                            _ => None,
-                        }?;
-                        cpp_path(ty, src)
-                    })
-                } else {
-                    declared.clone()
-                };
+                let path = path.filter(|name| {
+                    !matches!(kind, VariableKind::Call)
+                        || name.contains('.')
+                        || self.variable(name, decl.start()).is_none()
+                            && !hidden.get(name).is_some_and(|ranges| {
+                                ranges.iter().any(|r| r.contains(&decl.start()))
+                            })
+                });
                 self.variables.entry(var).or_default().push(Variable {
                     span: decl.start()..block.end(),
                     path,
-                    parameter: false,
-                    deduced,
+                    kind,
                 });
             }
             return;
@@ -716,8 +800,7 @@ impl Sites {
             self.variables.entry(var).or_default().push(Variable {
                 span: decl.start()..owner.end(),
                 path: Some(name.clone()),
-                parameter: true,
-                deduced: false,
+                kind: VariableKind::Parameter,
             });
         }
     }

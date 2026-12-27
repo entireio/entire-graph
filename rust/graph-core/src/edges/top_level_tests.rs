@@ -1058,6 +1058,159 @@ $outside->send();",
 }
 
 #[test]
+fn php_factory_receivers_use_the_last_write_and_the_declared_return_scope() {
+    let (_, rows) = snapshot(&[
+        (
+            "types.php",
+            r"<?php
+namespace A; class Client { function send() {} }
+namespace B; class Other { function send() {} }
+namespace Factory; use B\Other as Client;
+function create(): Client { return new Client(); }",
+        ),
+        (
+            "same.php",
+            r"<?php
+use A\Client; $c = new Client(); use B\Other;
+$c = build(); $c->send();
+function build(): Client { return new Client(); }",
+        ),
+        (
+            "different.php",
+            r"<?php
+use A\Client; $c = new Client(); use B\Other;
+$c = change(); $c->send();
+function change(): Other { return new Other(); }",
+        ),
+        (
+            "import.php",
+            r"<?php
+namespace App;
+use A\Client; use function Factory\create as build;
+$c = build(); use B\Other; $c->send();",
+        ),
+        (
+            "prefix.php",
+            r"<?php
+namespace App;
+use Factory as Maker;
+$c = Maker\create(); $c->send();",
+        ),
+        (
+            "times.php",
+            r"<?php
+use A\Client;
+$c = new Client(); $c->send();
+$c = change(); $c->send();
+$c = unknown(); $c->send();",
+        ),
+    ]);
+    let sends = |path| {
+        file_targets(&rows, path)
+            .into_iter()
+            .filter(|name| name.ends_with(".send"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sends("same.php"), ["A.Client.send"]);
+    assert_eq!(sends("different.php"), ["B.Other.send"]);
+    assert_eq!(sends("import.php"), ["B.Other.send"]);
+    assert_eq!(sends("prefix.php"), ["B.Other.send"]);
+    assert_eq!(sends("times.php"), ["A.Client.send", "B.Other.send"]);
+}
+
+#[test]
+fn php_top_level_factory_cannot_supply_an_earlier_or_invalidated_owner() {
+    for prior in ["", "$c = new Client();"] {
+        for body in [
+            "$c = build(); $c = unknown(); $c->send();",
+            "$c = unknown(); $c->send(); $c = build();",
+            "$c = untyped(); $c->send();",
+            "$c = ambiguous(); $c->send();",
+            "$c = build(); unset($c); $c->send();",
+            "$c = build(); if ($flag) { $c = build(); } $c->send();",
+            "$c = build(); $c ??= unknown(); $c->send();",
+            "$c = build(); $c =& $other; $c->send();",
+            "$c = build(); $c++; $c->send();",
+            "$c = build(); try {} catch (Other $c) {} $c->send();",
+        ] {
+            let main = format!(
+                r"<?php
+use A\Client; {prior} use B\Other;
+{body}
+function build(): Client {{ return new Client(); }}
+function untyped() {{ return new Client(); }}
+function ambiguous(): Client {{ return new Client(); }}"
+            );
+            let (_, rows) = snapshot(&[
+                (
+                    "types.php",
+                    r"<?php
+namespace A; class Client { function send() {} }
+namespace B; class Other { function send() {} }",
+                ),
+                (
+                    "duplicate.php",
+                    r"<?php function ambiguous(): \B\Other { return new \B\Other(); }",
+                ),
+                ("main.php", &main),
+            ]);
+            assert!(
+                !file_targets(&rows, "main.php")
+                    .iter()
+                    .any(|n| n.ends_with(".send")),
+                "{main} {rows:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn php_write_targets_invalidate_only_the_written_receivers() {
+    for (write, expected) in [
+        ("foreach ([new Other()] as $c) {}", None),
+        ("foreach ($items as $c => &$value) {}", None),
+        ("foreach ($items as [$c]) {}", None),
+        ("[$c] = [new Other()];", None),
+        ("list($c) = [new Other()];", None),
+        ("[$key => [$c]] = $items;", None),
+        ("$a = $c = unknown();", None),
+        ("$a = maybe($c = unknown());", None),
+        ("$a = $c = build();", Some("B.Other.send")),
+        ("$a = $c = new Other();", Some("B.Other.send")),
+        ("$a = ($c = new Other());", Some("B.Other.send")),
+        ("$c = $a = new Other();", Some("B.Other.send")),
+        ("foreach ($c as $item) {}", Some("A.Client.send")),
+        ("[$c => $other] = $items;", Some("A.Client.send")),
+        (
+            "$f = function () { $c = unknown(); };",
+            Some("A.Client.send"),
+        ),
+    ] {
+        let main = format!(
+            r"<?php
+use A\Client; $c = new Client(); use B\Other;
+{write}
+$c->send();
+function build(): Other {{ return new Other(); }}"
+        );
+        let (_, rows) = snapshot(&[
+            (
+                "types.php",
+                r"<?php
+namespace A; class Client { function send() {} }
+namespace B; class Other { function send() {} }",
+            ),
+            ("main.php", &main),
+        ]);
+        let sends: Vec<_> = file_targets(&rows, "main.php")
+            .into_iter()
+            .filter(|name| name.ends_with(".send"))
+            .collect();
+        assert_eq!(sends, expected.as_slice(), "{write}");
+    }
+}
+
+#[test]
 fn php_namespace_sections_each_use_their_own_scope() {
     // Each class name exists in two namespaces; only the section's own
     // namespace and `use` decide the target.

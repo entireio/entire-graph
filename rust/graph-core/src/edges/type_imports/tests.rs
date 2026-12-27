@@ -6566,6 +6566,68 @@ void nested(first::Bill& b) {
 }
 
 #[test]
+fn cpp_factory_shadow_uses_the_return_scope_and_expires_with_the_block() {
+    let source = r#"
+namespace n {
+struct Client { void send() {} };
+Client make() { return {}; }
+void same(Client& c) { { auto c = make(); c.send(); } }
+}
+namespace outer {
+struct Client { void send() {} void after() {} };
+Client make() { return {}; }
+void run(Client& c) { { auto c = n::make(); c.send(); } c.after(); }
+void restored(Client& c) { { auto c = n::make(); } c.send(); }
+void locals() { auto c = make(); { auto c = n::make(); c.send(); } c.after(); }
+}
+"#;
+    let rows = fixture(true, &[("client.cpp", "C++", source)]);
+    let methods = |caller: &str| {
+        let mut names: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(caller))
+            .filter_map(|r| r.to_id.split_once(":method:").map(|(_, name)| name))
+            .collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(methods(":function:n.same"), ["n.Client.send"]);
+    assert_eq!(
+        methods(":function:outer.run"),
+        ["n.Client.send", "outer.Client.after"]
+    );
+    assert_eq!(methods(":function:outer.restored"), ["outer.Client.send"]);
+    assert_eq!(
+        methods(":function:outer.locals"),
+        ["n.Client.send", "outer.Client.after"]
+    );
+}
+
+#[test]
+fn cpp_factory_shadow_requires_a_unique_factory_and_return_type() {
+    let source = r#"
+namespace n {
+struct Client { void send() {} };
+Client make() { return {}; }
+Client make(int i = 0) { return {}; }
+auto opaque() { return Client{}; }
+Client create() { return {}; }
+void ambiguous(Client& c) { { auto c = make(); c.send(); } }
+void unknown(Client& c) { { auto c = opaque(); c.send(); } }
+void blocked(Client& c) { { auto c = missing::make(); c.send(); } }
+void hidden(Client& c, Client& create) { { auto c = create(); c.send(); } }
+}
+"#;
+    let rows = fixture(true, &[("client.cpp", "C++", source)]);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "CALLS" && r.to_id.ends_with(".send")),
+        "{rows:?}"
+    );
+}
+
+#[test]
 fn cpp_unknown_shadow_cannot_borrow_an_outer_receiver() {
     let source = r#"
 namespace shop { struct Bill { void pay() {} }; }
