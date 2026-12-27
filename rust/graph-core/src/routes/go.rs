@@ -48,6 +48,9 @@ struct Binding<'a> {
     /// The variable's address was taken: as in the Go resolver's `escaped`,
     /// every later value of it is unknown, whatever is assigned.
     addr_escaped: bool,
+    /// Bindings a function literal held in this variable captures: a
+    /// `Use` of the variable watches them, as for a literal argument.
+    captures: Vec<BindingId>,
     /// This state's node in `Resolver::chain_nodes`: its provenance, made
     /// once from its source's node when the state is created.
     chain: Option<usize>,
@@ -1387,17 +1390,34 @@ fn mark_stripped_in<'a>(
     walk_scoped(node, src, &mut v, budget)
 }
 
+/// A captured name's binding as the enclosing walk sees it: declared type
+/// (empty for a function value) and whether its value may strip a prefix.
+type CapturedLookup<'a, 'b> = &'b dyn Fn(&str) -> Option<(&'a str, bool)>;
+
 struct StripParamWalk<'a, 'b> {
     src: &'a str,
     imports: &'b HashMap<&'a str, &'static str>,
     helpers: &'b StripHelpers<'a>,
     scopes: Vec<HashMap<&'a str, (Option<usize>, &'a str)>>,
     stripped: Vec<bool>,
+    /// Bindings the literal captures, looked up lazily in the enclosing
+    /// scope chain: a local shadow wins over a same-file helper.
+    captured: CapturedLookup<'a, 'b>,
 }
 
 impl<'a> StripParamWalk<'a, '_> {
     fn lookup(&self, name: &str) -> Option<(Option<usize>, &'a str)> {
-        self.scopes.iter().rev().find_map(|s| s.get(name).copied())
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|s| s.get(name).copied())
+            .or_else(|| (self.captured)(name).map(|(ty, _)| (None, ty)))
+    }
+
+    /// Whether `name` is a captured binding whose value may strip a prefix.
+    fn captured_strips(&self, name: &str) -> bool {
+        !self.scopes.iter().any(|s| s.contains_key(name))
+            && (self.captured)(name).is_some_and(|(_, strips)| strips)
     }
 }
 
@@ -1429,6 +1449,7 @@ impl<'a> ScopeVisitor<'a> for StripParamWalk<'a, '_> {
         }
         if let Some(fun) = n.field(b"function").map(unparen) {
             let mask = match fun.ty() {
+                b"identifier" if self.captured_strips(text(fun)) => Some(vec![true]),
                 b"identifier" => self
                     .lookup(text(fun))
                     .is_none()
@@ -1481,16 +1502,12 @@ fn stripped_params<'a>(
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
     helpers: &StripHelpers<'a>,
-    outer: &HashMap<&'a str, &'a str>,
+    captured: CapturedLookup<'a, '_>,
     budget: &mut usize,
 ) -> Option<Vec<bool>> {
     if !params.iter().any(Option::is_some) {
         return Some(vec![false; params.len()]);
     }
-    // Names the function literal captures, with their declared types, so a
-    // captured value's stripping method (`w.Wrap(n)`) is recognised.
-    let captured: HashMap<&'a str, (Option<usize>, &'a str)> =
-        outer.iter().map(|(&n, &ty)| (n, (None, ty))).collect();
     let mut top = HashMap::new();
     for (i, p) in params.iter().enumerate() {
         if let Some(name) = p {
@@ -1501,8 +1518,9 @@ fn stripped_params<'a>(
         src,
         imports,
         helpers,
-        scopes: vec![captured, top],
+        scopes: vec![top],
         stripped: vec![false; params.len()],
+        captured,
     };
     walk_scoped(body, src, &mut v, budget).then_some(v.stripped)
 }
@@ -1512,7 +1530,7 @@ fn func_lit_strips<'a>(
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
     helpers: &StripHelpers<'a>,
-    outer: &HashMap<&'a str, &'a str>,
+    captured: CapturedLookup<'a, '_>,
     budget: &mut usize,
 ) -> Option<bool> {
     let (Some(params), Some(body)) = (lit.field(b"parameters"), lit.field(b"body")) else {
@@ -1520,7 +1538,7 @@ fn func_lit_strips<'a>(
     };
     let slots = func_param_slots(params, src);
     Some(
-        stripped_params(&slots, body, src, imports, helpers, outer, budget)?
+        stripped_params(&slots, body, src, imports, helpers, captured, budget)?
             .into_iter()
             .any(|b| b),
     )
@@ -1546,7 +1564,7 @@ fn returns_stripping_closure<'a>(
                 for item in list_items(child) {
                     let item = unparen(item);
                     if item.ty() == b"func_literal"
-                        && func_lit_strips(item, src, imports, helpers, &HashMap::new(), budget)?
+                        && func_lit_strips(item, src, imports, helpers, &|_| None, budget)?
                     {
                         return Some(true);
                     }
@@ -1603,8 +1621,7 @@ fn compute_strip_helpers<'a>(
     loop {
         let mut changed = false;
         for &(is_method, recv_ty, name, ref slots, body) in &funcs {
-            let next =
-                stripped_params(slots, body, src, imports, &helpers, &HashMap::new(), budget)?;
+            let next = stripped_params(slots, body, src, imports, &helpers, &|_| None, budget)?;
             if next.iter().any(|&b| b) {
                 let entry = if is_method {
                     helpers.method_params.entry((recv_ty, name)).or_default()
@@ -1839,30 +1856,33 @@ impl<'a> Resolver<'a> {
         let expr = unparen(expr);
         Some(match expr.ty() {
             b"func_literal" => {
-                // The enclosing bindings the literal may capture, innermost
-                // last so it wins, with their declared types.
-                let mut outer = self.pkg_var_types.clone();
-                for scope in &self.scopes {
-                    if !charge(&mut self.budget, scope.vars.len()) {
-                        return None;
-                    }
-                    for (&name, &bid) in &scope.vars {
-                        let ty = self.bindings[bid].type_name;
-                        if ty.is_empty() {
-                            outer.remove(name);
-                        } else {
-                            outer.insert(name, ty);
+                let mut budget = self.budget;
+                let strips = {
+                    let this = &*self;
+                    let captured = |name: &str| -> Option<(&'a str, bool)> {
+                        if let Some(bid) = this.lookup_id(name) {
+                            let b = &this.bindings[bid];
+                            // As in the Go implementation, a function value
+                            // that does not strip leaves the name to a
+                            // same-file helper of that spelling.
+                            if b.type_name.is_empty() && !b.strip_mw {
+                                return None;
+                            }
+                            return Some((b.type_name, b.strip_mw));
                         }
-                    }
-                }
-                func_lit_strips(
-                    expr,
-                    self.src,
-                    &self.imports,
-                    &self.helpers,
-                    &outer,
-                    &mut self.budget,
-                )?
+                        this.pkg_var_types.get(name).map(|&ty| (ty, false))
+                    };
+                    func_lit_strips(
+                        expr,
+                        this.src,
+                        &this.imports,
+                        &this.helpers,
+                        &captured,
+                        &mut budget,
+                    )
+                };
+                self.budget = budget;
+                strips?
             }
             b"call_expression" => {
                 if one_arg_strip_prefix(expr, self.src, |n| self.is_local_declared(n)) {
@@ -1985,6 +2005,9 @@ impl<'a> Resolver<'a> {
         let strip_mw = self.eval_may_strip(expr)?;
         let mut b = Binding::unknown(true, expr_type_name(expr, self.src), depth);
         b.strip_mw = strip_mw;
+        if expr.ty() == b"func_literal" {
+            b.captures = self.closure_captures(expr)?;
+        }
         b.mask_non_router = is_non_router_composite(expr, self.src, &self.imports);
         Some((b, None))
     }
@@ -2086,6 +2109,20 @@ impl<'a> Resolver<'a> {
     }
 
     fn observe_closure_mw(&mut self, lit: Node, target_oid: OriginId) -> bool {
+        let Some(ids) = self.closure_captures(lit) else {
+            return false;
+        };
+        for bid in ids {
+            self.mw_use_observers
+                .entry(bid)
+                .or_default()
+                .push(target_oid);
+        }
+        true
+    }
+
+    /// The enclosing bindings a function literal captures.
+    fn closure_captures(&mut self, lit: Node) -> Option<Vec<BindingId>> {
         struct CollectOuter<'a, 's> {
             src: &'a str,
             outer_scopes: &'s [Scope<'a>],
@@ -2128,13 +2165,7 @@ impl<'a> Resolver<'a> {
             outer_ids: Vec::new(),
         };
         let ok = walk_scoped(lit, self.src, &mut v, &mut self.budget);
-        for bid in v.outer_ids {
-            self.mw_use_observers
-                .entry(bid)
-                .or_default()
-                .push(target_oid);
-        }
-        ok
+        ok.then_some(v.outer_ids)
     }
 
     /// Port of the Go resolver's `paramValueUse`, decision for decision.
@@ -2748,7 +2779,14 @@ impl<'a> Resolver<'a> {
             let cur = &self.bindings[bid];
             old.strip_mw |= cur.strip_mw;
             old.strip_ever |= cur.strip_ever;
-            old.addr_escaped |= cur.addr_escaped;
+            if cur.addr_escaped {
+                // An escape is never rolled back: the variable stays unknown.
+                let (strip_mw, strip_ever, chain) = (old.strip_mw, old.strip_ever, old.chain);
+                old = self.unknown_like(bid, strip_mw);
+                old.strip_ever = strip_ever;
+                old.chain = chain;
+                old.addr_escaped = true;
+            }
             self.bindings[bid] = old;
         }
     }
@@ -3222,11 +3260,14 @@ impl<'a> Resolver<'a> {
                         if strips {
                             self.origins[oid].opaque = true;
                         } else if arg_u.ty() == b"identifier" {
-                            if let Some(bid) = self
-                                .lookup_id(self.text(arg_u))
-                                .filter(|&bid| self.later_writes_reach(bid))
-                            {
-                                self.mw_use_observers.entry(bid).or_default().push(oid);
+                            if let Some(bid) = self.lookup_id(self.text(arg_u)) {
+                                if self.later_writes_reach(bid) {
+                                    self.mw_use_observers.entry(bid).or_default().push(oid);
+                                }
+                                // A stored closure: watch what it captured.
+                                for c in self.bindings[bid].captures.clone() {
+                                    self.mw_use_observers.entry(c).or_default().push(oid);
+                                }
                             }
                         } else if arg_u.ty() == b"func_literal" {
                             if !self.observe_closure_mw(arg_u, oid) {
@@ -4020,6 +4061,31 @@ func multi() {
 }
 "#;
         assert_eq!(route_ids(src), vec!["external:route:/api/x"]);
+    }
+
+    #[test]
+    fn many_package_variables_and_function_literals_stay_linear() {
+        // 50,000 package variables and 50,000 function-literal assignments.
+        // Limit: 10 seconds in a release build.
+        let mut src = String::from(
+            "package p\nimport (\n\t\"net/http\"\n\t\"github.com/go-chi/chi/v5\"\n)\nfunc h(w http.ResponseWriter, r *http.Request) {}\n",
+        );
+        for i in 0..50_000 {
+            src.push_str(&format!("var v{i} int\n"));
+        }
+        src.push_str("func main() {\n\tr := chi.NewRouter()\n");
+        for i in 0..50_000 {
+            src.push_str(&format!(
+                "\tf{i} := func(n http.Handler) http.Handler {{ return n }}\n\t_ = f{i}\n"
+            ));
+        }
+        src.push_str("\tr.Get(\"/x\", h)\n\thttp.ListenAndServe(\":1\", r)\n}\n");
+        let start = std::time::Instant::now();
+        let (reg, rows) = resolve_source(src);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert!(reg.failures.is_empty(), "{:?}", reg.failures);
+        let ids: Vec<_> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, ["external:route:/x"]);
     }
 
     #[test]

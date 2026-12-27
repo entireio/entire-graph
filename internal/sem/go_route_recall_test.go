@@ -145,6 +145,7 @@ var goRouteEngineDifferences = map[string]string{
 	"observer registered inside a branch stays with its router":          "intent (b)",
 	"captured middleware written after registering still suppresses":     "intent (b)",
 	"c/closure capturing middleware reassigned after Use":                "intent (b)",
+	"stored closure capturing a stripping middleware":                    "intent (b)",
 }
 
 // runGoRouteSnapshotCases runs every case on the selected engine and on the
@@ -2407,6 +2408,134 @@ func reg(r *chi.Mux) {
 	r.Get("/x", xH)
 }
 `,
+		},
+		{
+			name: "local shadow of a stripping helper resolves as the helper",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func reg(r *chi.Mux) {
+	stripAPI := func(n http.Handler) http.Handler { return n }
+	r.Use(func(n http.Handler) http.Handler { return stripAPI(n) })
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "stored closure capturing a stripping middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func reg(r *chi.Mux) {
+	mw := stripAPI
+	wrapped := func(n http.Handler) http.Handler { return mw(n) }
+	r.Use(wrapped)
+	r.Get("/x", xH)
+}
+`,
+		},
+		{
+			name: "stored closure capturing a non-stripping middleware",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func reg(r *chi.Mux) {
+	mw := pass
+	wrapped := func(n http.Handler) http.Handler { return mw(n) }
+	r.Use(wrapped)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "stored closure reassigned to a non-stripping one",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+func stripAPI(n http.Handler) http.Handler { return http.StripPrefix("/api", n) }
+func pass(n http.Handler) http.Handler { return n }
+func reg(r *chi.Mux) {
+	wrapped := func(n http.Handler) http.Handler { return stripAPI(n) }
+	wrapped = func(n http.Handler) http.Handler { return n }
+	r.Use(wrapped)
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
+		},
+		{
+			name: "router address taken inside an if gives no later route",
+			content: `package p
+import (
+	"os"
+	"github.com/gin-gonic/gin"
+)
+func xH() {}
+func keep(r **gin.Engine) {}
+func main() {
+	r := gin.New()
+	if len(os.Args) > 1 {
+		keep(&r)
+	}
+	r.GET("/x", xH)
+	r.Run()
+}
+`,
+		},
+		{
+			name: "router address taken inside a loop body gives no later route",
+			content: `package p
+import (
+	"os"
+	"github.com/gin-gonic/gin"
+)
+func xH() {}
+func keep(r **gin.Engine) {}
+func main() {
+	r := gin.New()
+	for i := 0; i < len(os.Args); i++ {
+		keep(&r)
+	}
+	r.GET("/x", xH)
+	r.Run()
+}
+`,
+		},
+		{
+			name: "control captured value with a non-stripping method keeps the route",
+			content: `package p
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func xH(w http.ResponseWriter, r *http.Request) {}
+type W struct{}
+func (W) Wrap(n http.Handler) http.Handler { return n }
+func reg(r *chi.Mux, w W) {
+	r.Use(func(n http.Handler) http.Handler { return w.Wrap(n) })
+	r.Get("/x", xH)
+}
+`,
+			want: []string{"/x -> xH [unplaced]"},
 		},
 	}, nil)
 }
