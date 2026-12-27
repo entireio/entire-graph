@@ -1958,6 +1958,87 @@ func main() {
 		}
 	})
 
+	t.Run("factory_independent_secondary_router_keeps_routes", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func okHandler(w http.ResponseWriter, r *http.Request) {}
+func metricsHandler(w http.ResponseWriter, r *http.Request) {}
+
+func newSub() *chi.Mux {
+	admin := chi.NewRouter()
+	admin.Get("/metrics", metricsHandler)
+	go http.ListenAndServe(":9090", admin)
+	r := chi.NewRouter()
+	r.Get("/ok", okHandler)
+	return r
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func main() {
+	root := chi.NewRouter()
+	root.Mount("/api", newSub())
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "okHandler", "/api/ok"); !ok {
+			t.Fatalf("missing /api/ok (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if _, ok := findHandlesRoute(snapshot, "metricsHandler", "/metrics"); !ok {
+			t.Fatalf("missing /metrics from independent secondary router in factory (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
+	t.Run("pkg_string_var_mount_prefix_preserves_child_routes", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "consts.go", `package app
+
+var prefix = "/api"
+`)
+		writeFile(t, repo, "routes.go", `package app
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func ping(w http.ResponseWriter, r *http.Request) {}
+
+func main() {
+	root := chi.NewRouter()
+	child := chi.NewRouter()
+	child.Get("/ping", ping)
+	root.Mount(prefix, child)
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "ping", "/api/ping"); !ok {
+			t.Fatalf("missing /api/ping from unwritten package string var Mount prefix (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
+
 	t.Run("reassigned_factory_router_drops_stale_routes", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "sub.go", `package app

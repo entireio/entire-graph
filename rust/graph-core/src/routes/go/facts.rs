@@ -899,6 +899,16 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
     let mut parameters: HashMap<(FnKey, usize), String> = HashMap::new();
     let mut forwarded: HashMap<BindingKey, Vec<BindingKey>> = HashMap::new();
     let mut param_sources: HashMap<BindingKey, BindingKey> = HashMap::new();
+    struct PendingMountPrefix {
+        pidx: usize,
+        fkey: FnKey,
+        parent: String,
+        target_name: String,
+        arg_node: Node,
+        shadowed: HashSet<String>,
+        local_consts: HashMap<String, Option<String>>,
+    }
+    let mut pending_mounts: Vec<PendingMountPrefix> = Vec::new();
     let pkg_router_names: HashSet<String> = pkg_router_raw
         .iter()
         .map(|(_, n, _)| n.clone())
@@ -1383,7 +1393,46 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
                                                     facts.hidden.insert(key);
                                                 }
                                             } else {
-                                                facts.hidden.insert(key);
+                                                // Defer resolution until never-written package string vars
+                                                // are finalized in step 5, preserving lexical shadowing.
+                                                let mut shadowed = HashSet::new();
+                                                let mut local_consts = HashMap::new();
+                                                let mut id_stack = vec![args[0]];
+                                                while let Some(id_node) = id_stack.pop() {
+                                                    if id_node.ty() == b"identifier" {
+                                                        let id = node_text(src, id_node);
+                                                        let mut resolved_local = false;
+                                                        for sidx in (0..fact_scopes.len()).rev() {
+                                                            if let Some(val) =
+                                                                fact_consts[sidx].get(id)
+                                                            {
+                                                                local_consts.insert(
+                                                                    id.to_owned(),
+                                                                    val.clone(),
+                                                                );
+                                                                resolved_local = true;
+                                                                break;
+                                                            }
+                                                            if fact_scopes[sidx].contains(id) {
+                                                                shadowed.insert(id.to_owned());
+                                                                resolved_local = true;
+                                                                break;
+                                                            }
+                                                        }
+                                                        let _ = resolved_local;
+                                                    } else {
+                                                        id_stack.extend(id_node.children());
+                                                    }
+                                                }
+                                                pending_mounts.push(PendingMountPrefix {
+                                                    pidx,
+                                                    fkey: fkey.clone(),
+                                                    parent: parent.to_owned(),
+                                                    target_name: tname.to_owned(),
+                                                    arg_node: args[0],
+                                                    shadowed,
+                                                    local_consts,
+                                                });
                                             }
                                         } else if target.ty() == b"selector_expression" {
                                             if let Some(field) = target.field(b"field") {
@@ -1510,6 +1559,38 @@ pub(super) fn build_package_facts<'a>(parsed: &[ParsedFile<'a>]) -> PackageFacts
         }
         if !changed {
             break;
+        }
+    }
+
+    // Resolve deferred mounts now that never-written package string vars are finalized.
+    for pm in pending_mounts {
+        let key = (pm.fkey.clone(), pm.target_name);
+        let prefix = eval_go_string_node(
+            pm.arg_node,
+            parsed[pm.pidx].src,
+            &|id| {
+                if let Some(val) = pm.local_consts.get(id) {
+                    return val.clone();
+                }
+                if pm.shadowed.contains(id) {
+                    return None;
+                }
+                facts.pkg_consts.get(id).cloned()
+            },
+            0,
+        )
+        .filter(|p| p.starts_with('/'));
+        if let Some(prefix) = prefix {
+            let mount = ((pm.fkey, pm.parent), prefix);
+            if facts
+                .mounts
+                .insert(key.clone(), mount.clone())
+                .is_some_and(|prev| prev != mount)
+            {
+                facts.hidden.insert(key);
+            }
+        } else {
+            facts.hidden.insert(key);
         }
     }
 

@@ -436,6 +436,16 @@ pub(super) fn resolve_package_with_budget(
                         out.inline.clear();
                         out.calls.clear();
                         candidates.clear();
+                        for summary in facts.factories.values_mut() {
+                            if summary.file_idx == pidx {
+                                summary.tainted = true;
+                                summary.routes.clear();
+                                summary.child_mounts.clear();
+                            }
+                        }
+                        facts
+                            .factory_mounts
+                            .retain(|m| m.caller_file_idx != orig_idx);
                         failed = true;
                         break;
                     }
@@ -1191,6 +1201,7 @@ fn bind_local_rhs<'a>(
                     } else if in_factory
                         && !is_returned
                         && root_name == name
+                        && returned_names.contains(name)
                         && is_mountable_framework(fw)
                     {
                         LocalRouter::Unknown
