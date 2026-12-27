@@ -1,10 +1,9 @@
-stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
 languages MATLAB=semantic
 file "a.m.matlab/foo.m" MATLAB
 symbol MATLAB:a.m.matlab/foo.m:function:foo 1-3 "function y = foo(x)"
 symbol MATLAB:a.m.matlab/foo.m:function:bar 4-6 "function y = bar(x)"
 CALLS MATLAB:a.m.matlab/foo.m:function:foo -> MATLAB:a.m.matlab/foo.m:function:bar exact 0.95 file/symbol
-DATA_FLOWS MATLAB:a.m.matlab/foo.m:function:foo -> MATLAB:a.m.matlab/foo.m:function:bar exact 0.7 file/symbol
 DEFINES file:a.m.matlab/foo.m -> MATLAB:a.m.matlab/foo.m:function:bar exact 1 file/symbol
 DEFINES file:a.m.matlab/foo.m -> MATLAB:a.m.matlab/foo.m:function:foo exact 1 file/symbol
-records sha256 9803cb4ea25a98fa461e993a2eefaa1647eb5b51ca3ffc7a8aa4caa78938671c
+records sha256 f2493f3d4a92b80983d8df412c7754cc8fe0a795348eb31eb5d970fafb70cd07

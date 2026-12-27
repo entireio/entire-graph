@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=13 relations=31 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=13 relations=29 partial_failures=0 completeness=ok
 languages MATLAB=semantic
 file "Account.m" MATLAB
 file "Base.m" MATLAB
@@ -31,8 +31,6 @@ CONTAINS MATLAB:Account.m:class:Account -> MATLAB:Account.m:property:Account.Bal
 CONTAINS MATLAB:Account.m:class:Account -> MATLAB:Account.m:property:Account.Owner exact 1 file/symbol
 CONTAINS MATLAB:Base.m:class:Base -> MATLAB:Base.m:method:Base.log exact 1 file/symbol
 CONTAINS MATLAB:Ledger.m:class:Ledger -> MATLAB:Ledger.m:method:Ledger.post exact 1 file/symbol
-DATA_FLOWS MATLAB:Account.m:method:Account.deposit -> MATLAB:Account.m:function:record exact 0.7 file/symbol
-DATA_FLOWS MATLAB:Account.m:method:Account.deposit -> MATLAB:Account.m:method:Account.audit exact 0.7 file/symbol
 DEFINES file:Account.m -> MATLAB:Account.m:class:Account exact 1 file/symbol
 DEFINES file:Account.m -> MATLAB:Account.m:function:record exact 1 file/symbol
 DEFINES file:Account.m -> MATLAB:Account.m:method:Account.Account exact 1 file/symbol
@@ -48,4 +46,4 @@ DEFINES file:Ledger.m -> MATLAB:Ledger.m:method:Ledger.post exact 1 file/symbol
 DEFINES file:open_account.m -> MATLAB:open_account.m:function:open_account exact 1 file/symbol
 EXTENDS MATLAB:Account.m:class:Account -> MATLAB:Base.m:class:Base import_resolved 0.9 module/symbol
 INHERITS MATLAB:Account.m:class:Account -> MATLAB:Base.m:class:Base import_resolved 0.9 module/symbol
-records sha256 34a5bdc79b669763f4a3de327e1f6b1c9737737009e6e8b383e381e50af76ab0
+records sha256 e610d7af9a731052934bfff7521af009b3d00aff30a8035abe5cdea53d94a964

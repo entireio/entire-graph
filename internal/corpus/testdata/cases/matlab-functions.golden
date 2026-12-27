@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=9 relations=18 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=9 relations=15 partial_failures=0 completeness=ok
 languages MATLAB=semantic
 file "compute.m" MATLAB
 file "legacy.m" MATLAB
@@ -20,9 +20,6 @@ CALLS MATLAB:compute.m:function:compute -> MATLAB:compute.m:function:helper exac
 CALLS MATLAB:compute.m:function:compute -> MATLAB:lib/scale.m:function:scale import_resolved 0.9 module/symbol
 CALLS MATLAB:legacy.m:function:legacy -> MATLAB:legacy.m:function:step exact 0.95 file/symbol
 CONTAINS MATLAB:compute.m:function:compute -> MATLAB:compute.m:function:compute.adjust exact 1 file/symbol
-DATA_FLOWS MATLAB:compute.m:function:compute.adjust -> MATLAB:compute.m:function:offset exact 0.7 file/symbol
-DATA_FLOWS MATLAB:compute.m:function:compute -> MATLAB:compute.m:function:helper exact 0.7 file/symbol
-DATA_FLOWS MATLAB:legacy.m:function:legacy -> MATLAB:legacy.m:function:step exact 0.7 file/symbol
 DEFINES file:compute.m -> MATLAB:compute.m:function:compute exact 1 file/symbol
 DEFINES file:compute.m -> MATLAB:compute.m:function:compute.adjust exact 1 file/symbol
 DEFINES file:compute.m -> MATLAB:compute.m:function:helper exact 1 file/symbol
@@ -32,4 +29,4 @@ DEFINES file:legacy.m -> MATLAB:legacy.m:function:step exact 1 file/symbol
 DEFINES file:lib/on.m -> MATLAB:lib/on.m:function:on exact 1 file/symbol
 DEFINES file:lib/scale.m -> MATLAB:lib/scale.m:function:scale exact 1 file/symbol
 DEFINES file:lib/total.m -> MATLAB:lib/total.m:function:total exact 1 file/symbol
-records sha256 b6316a212d55bd16cc87763c68f8f089f35949e4022e0ba0fccc5545a00d1a7b
+records sha256 2684d20f5f21c3553f5962e9e3a88fbddba3d335dfb1ec40c1d397785eafa16e

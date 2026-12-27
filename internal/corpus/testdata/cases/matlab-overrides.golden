@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=13 relations=32 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=13 relations=31 partial_failures=0 completeness=ok
 languages MATLAB=semantic
 file "Circle.m" MATLAB
 file "Rect.m" MATLAB
@@ -27,7 +27,6 @@ CONTAINS MATLAB:Shape.m:class:Shape -> MATLAB:Shape.m:method:Shape.label exact 1
 CONTAINS MATLAB:Shape.m:class:Shape -> MATLAB:Shape.m:method:Shape.render exact 1 file/symbol
 CONTAINS MATLAB:Square.m:class:Square -> MATLAB:Square.m:method:Square.label exact 1 file/symbol
 CONTAINS MATLAB:Tri.m:class:Tri -> MATLAB:Tri.m:method:Tri.edges exact 1 file/symbol
-DATA_FLOWS MATLAB:Shape.m:method:Shape.describe -> MATLAB:Shape.m:method:Shape.render exact 0.7 file/symbol
 DEFINES file:Circle.m -> MATLAB:Circle.m:class:Circle exact 1 file/symbol
 DEFINES file:Circle.m -> MATLAB:Circle.m:method:Circle.area exact 1 file/symbol
 DEFINES file:Rect.m -> MATLAB:Rect.m:class:Rect exact 1 file/symbol
@@ -50,4 +49,4 @@ INHERITS MATLAB:Square.m:class:Square -> MATLAB:Rect.m:class:Rect import_resolve
 SIMILAR_TO MATLAB:Circle.m:method:Circle.area -> MATLAB:Shape.m:method:Shape.area pattern 1 workspace/symbol
 SIMILAR_TO MATLAB:Shape.m:method:Shape.edges -> MATLAB:Tri.m:method:Tri.edges pattern 1 workspace/symbol
 SIMILAR_TO MATLAB:Shape.m:method:Shape.label -> MATLAB:Square.m:method:Square.label pattern 1 workspace/symbol
-records sha256 f7ac2bb923051269b2173b17659c8c35982561505914adf4a8b5f29064a18854
+records sha256 20a7517bf7e5312952b9a2ad1c7bacd516a481d5cf129c19a7cf699812ae6c39
