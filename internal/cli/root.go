@@ -30,9 +30,8 @@ type Options struct {
 	Env     EntireEnv
 	Stdout  io.Writer
 	Stderr  io.Writer
-	// Stdin is where `explain` reads a failing build's output from. It is the only command that takes
-	// piped input, because it is the only one whose question ("what are these names the build is
-	// complaining about") is asked by composing with another command rather than by naming a symbol.
+	// Stdin supplies build output to explain by default. Query and context
+	// read it only when the caller explicitly selects "-" as the input file.
 	Stdin io.Reader
 	// Only Execute sets this hook. Library callers of Run must never change
 	// the process-wide GC limit or join the standalone command budget.

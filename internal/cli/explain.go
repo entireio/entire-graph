@@ -214,6 +214,7 @@ func explainWarnings(warnings []sem.ProviderWarning) []sem.ProviderWarning {
 
 type explainFlags struct {
 	Repo            string
+	InputFile       string
 	Profile         string
 	CacheDir        string
 	Format          string
@@ -221,7 +222,7 @@ type explainFlags struct {
 	DisableCache    bool
 	MaxSymbols      int
 	MaxContextBytes int
-	// Echo passes stdin through before the block, so the command is a FILTER and can be baked into
+	// Echo passes the input through before the block, so the command is a FILTER and can be baked into
 	// the VERIFY line without hiding the test output it was piped from. --no-echo restores the
 	// block-only form for callers that already have the output.
 	Echo        bool
@@ -234,13 +235,17 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	if opts.Stdin == nil {
-		// An embedder that wired no stdin gets a clear error rather than a nil dereference: this
-		// command is meaningless without piped input, so that is a usage mistake worth naming.
-		// Spelled with the status capture, not a bare pipe: a bare pipe hands the caller this
-		// command's exit status in place of the test's, so a failing test reads as a pass. Anyone who
-		// copies the example gets the form that keeps the status.
-		return errors.New("explain reads a failing build's output on stdin. Example for POSIX sh: " + explainExample)
+	input, err := openTextInput(flags.InputFile, opts.Stdin)
+	if err != nil {
+		if flags.InputFile == "-" {
+			return errors.New("explain reads a failing build's output on stdin or from --input-file. Example for POSIX sh: " + explainExample)
+		}
+		return fmt.Errorf("opening --input-file: %w", err)
+	}
+	defer input.Close()
+	inputName := "stdin"
+	if flags.InputFile != "-" {
+		inputName = "--input-file"
 	}
 	// PASS THE BUILD OUTPUT THROUGH, AS IT ARRIVES. This is what makes the command safe to bake into
 	// the VERIFY line as `<test command> 2>&1 | entire graph explain`: a filter adds to what the agent
@@ -257,9 +262,9 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	// below echoes each read as it happens and the scan keeps only one line plus a bounded name set,
 	// so peak memory no longer depends on how much the build printed.
 	echo := &explainEchoWriter{out: opts.Stdout}
-	var source io.Reader = opts.Stdin
+	var source io.Reader = input
 	if flags.Echo {
-		source = io.TeeReader(opts.Stdin, echo)
+		source = io.TeeReader(input, echo)
 	}
 	candidates, scanned, scanErr := explainCandidates(source, flags.MaxSymbols)
 	// Drain anything the scan did not reach before deciding anything. The scan now runs to end of
@@ -267,13 +272,13 @@ func runExplain(ctx context.Context, opts Options, args []string) error {
 	// this same reader, and truncating the agent's own output is the one failure this command must
 	// never cause. It is the belt to the scan's braces, not the mechanism.
 	if _, err := io.Copy(io.Discard, source); err != nil {
-		return fmt.Errorf("reading build output from stdin: %w", err)
+		return fmt.Errorf("reading build output from %s: %w", inputName, err)
 	}
 	if err := echo.finish(); err != nil {
 		return err
 	}
 	if scanErr != nil {
-		return fmt.Errorf("reading build output from stdin: %w", scanErr)
+		return fmt.Errorf("reading build output from %s: %w", inputName, scanErr)
 	}
 	if len(candidates) == 0 {
 		// Silence is the right answer: the build output named nothing this command can resolve, and a
@@ -739,7 +744,7 @@ const ExplainHeadHeader = "DECLARATIONS THE BUILD ERROR NAMED (from committed HE
 
 func parseExplainFlags(args []string) (explainFlags, error) {
 	flags := explainFlags{
-		Format: "text", Profile: "full", Worktree: true,
+		Format: "text", Profile: "full", Worktree: true, InputFile: "-",
 		MaxSymbols: explainMaxSymbols, MaxContextBytes: explainMaxBytes, Echo: true,
 	}
 	for index := 0; index < len(args); index++ {
@@ -755,6 +760,11 @@ func parseExplainFlags(args []string) (explainFlags, error) {
 		switch arg {
 		case "--repo":
 			flags.Repo, err = value()
+		case "--input-file":
+			flags.InputFile, err = value()
+			if err == nil && flags.InputFile == "" {
+				return flags, errors.New("--input-file requires a path or -")
+			}
 		case "--profile":
 			flags.Profile, err = value()
 		case "--cache-dir":

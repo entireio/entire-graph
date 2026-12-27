@@ -28,6 +28,27 @@ was built with the same policy.
 `--format json` selects JSON output on every command that has it, and
 `--json` is accepted as the same thing.
 
+## Read text from a file or stdin
+
+Use a file to keep quotes, backticks and `$()` out of the shell's argument
+parsing. Each of these flags also accepts `-` to read standard input. Paths
+are relative to the working directory where you run the command.
+
+```sh
+entire graph query --repo . --query-file task.txt
+entire graph context --repo . --task-file - < task.txt
+entire graph explain --repo . --input-file build.log --no-echo
+```
+
+For `query`, supply exactly one of `--query-file`, `--query` or a positional
+query. For `context`, use either `--task-file` or `--task`. Both commands
+read the entire file or pipe as one task, including embedded newlines.
+They reject blank input and tasks over 1 MiB from these sources.
+
+`explain` still reads stdin by default. It streams the log and echoes it
+before the declarations unless you specify `--no-echo`. The task size
+limit does not apply to logs.
+
 ## Exit status
 
 | Code | Meaning |
