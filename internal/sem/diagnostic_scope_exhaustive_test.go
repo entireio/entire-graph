@@ -78,15 +78,16 @@ func TestEveryDiagnosticCodeHasAnEffectScope(t *testing.T) {
 		}
 	}
 	for code, position := range found {
-		file, snapshot := fileScopedDiagnosticCodes[code], snapshotScopedDiagnosticCodes[code]
+		file := fileScopedDiagnosticCodes[code]
+		_, snapshot := snapshotDiagnosticPreservesInventory[code]
 		switch {
 		case !file && !snapshot:
-			t.Errorf("%s (%s) has no effect scope: add it to fileScopedDiagnosticCodes if its loss is confined to the file it names, otherwise to snapshotScopedDiagnosticCodes", code, position)
+			t.Errorf("%s (%s) has no effect scope: add it to fileScopedDiagnosticCodes if its loss is confined to the file it names, otherwise to snapshotDiagnosticPreservesInventory", code, position)
 		case file && snapshot:
 			t.Errorf("%s (%s) is classified as both file- and snapshot-scoped", code, position)
 		}
 	}
-	for _, table := range []map[string]bool{fileScopedDiagnosticCodes, snapshotScopedDiagnosticCodes} {
+	for _, table := range []map[string]bool{fileScopedDiagnosticCodes, snapshotDiagnosticPreservesInventory} {
 		for code := range table {
 			if _, ok := found[code]; !ok {
 				t.Errorf("%s is classified but no source file emits it; remove it from its scope table", code)

@@ -176,6 +176,22 @@ authoritative summary whether or not the header says so. The profile
 metadata is **header-only**: it is known up front and is therefore not
 repeated in the summary.
 
+**`checkouts` describes included and skipped checkouts.** When
+present, this header-only array is sorted by parent-relative `path` and
+advertised in `schema_features`. Each entry has a `kind` of `submodule` or
+`nested_repository`. Included entries carry the exact `commit` read.
+A `skipped` string explains an omission, such as `disabled`. A requested
+submodule whose pin is unavailable still names that pin. A worktree
+snapshot reports disabled gitlinks from stage zero of the Git index.
+Selected submodules always use the pins in the parent's committed tree.
+When you name clones in a plain workspace, the walk reports each unselected
+clone it skips as a `nested_repository` with `"skipped": "disabled"` and
+no `commit`.
+
+The top-level `commit` and `tree` identify the parent. Include `checkouts`
+when comparing inputs. Child paths and IDs use the parent root and namespace.
+See [Include local checkouts](commands.md#include-local-checkouts).
+
 **`repo_key` is the symbol-ID namespace, not a repository identity.** Remote
 URLs are checked in the provider's established compatibility order: the last
 configured `remote.origin.url` is checked first, then every non-origin remote
@@ -421,11 +437,13 @@ remains heuristic. The position locates the spelling in the source and
 does not increase confidence in the chosen target.
 
 Direct calls are covered in Go, Rust, Java, C#, Kotlin, Scala, Groovy, Swift,
-Zig, Lua, R, Perl, Ruby, Elixir, Objective-C, JavaScript, TypeScript, Vue,
-Svelte, Astro, C, C++, Python, F#, Dart, SQL, Bash, Zsh, Clojure,
+Zig, Lua, R, Perl, Ruby, Elixir, Objective-C, Objective-C++, JavaScript,
+TypeScript, Vue, Svelte, Astro, C, C++, Python, F#, Dart, SQL, Bash, Zsh, Clojure,
 ClojureScript and PHP. Coverage varies by syntax and resolver. Additional
 measured forms include the following.
 
+- Objective-C++ member calls and messages use the member name or the first
+  selector component at its original position in the `.mm` file.
 - Go receiver and interface calls, including qualified calls to local and
   external packages. An interface call can refer to more than one target at
   the same location. In `log.Print()` with `log` bound to `fmt`, the range

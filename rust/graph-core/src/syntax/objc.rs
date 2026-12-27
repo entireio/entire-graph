@@ -334,6 +334,24 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
+    /// A C++ method can send messages through pointer parameters. Only the
+    /// C++ grammar reliably recognizes the enclosing method definition.
+    pub(super) fn function_parameters(&mut self, n: Node, source: &str) {
+        let mut declarator = n.field(b"declarator");
+        for _ in 0..8 {
+            match declarator {
+                Some(d) if d.ty() == b"pointer_declarator" => declarator = d.field(b"declarator"),
+                _ => break,
+            }
+        }
+        if let Some(params) = declarator
+            .filter(|d| d.ty() == b"function_declarator")
+            .and_then(|d| d.field(b"parameters"))
+        {
+            parameters(params, n.start()..n.end(), source, &mut self.bindings);
+        }
+    }
+
     /// The innermost binding of `name` visible at `at`: the class its type
     /// points to, and whether it is a parameter. Any binding hides a class of
     /// the same name, even one whose type is not a class pointer.
@@ -548,6 +566,13 @@ pub(crate) fn facts(
 ) -> Result<Facts, Diagnostic> {
     let tree = receiver_tree(file, source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
+    Ok(facts_from_tree(root, source, true))
+}
+
+/// Read the same selectors and scopes when the declaration parser already
+/// owns the Objective-C tree. A C++ construct can look like a recovered
+/// message, so a mixed-language caller accepts only complete sends.
+pub(super) fn facts_from_tree(root: Node, source: &str, accept_recovered: bool) -> Facts {
     let mut out = Facts::default();
     // Each node carries the class whose implementation encloses it and the
     // end of the scope a declaration in it stays visible to: its parent, or
@@ -563,25 +588,7 @@ pub(crate) fn facts(
                 }
             }
             b"method_definition" => method(n, &children, &class, source, &mut out),
-            b"function_definition" => {
-                // The parameters of `f(...)`, or of `*f(...)` for a function
-                // returning a pointer, are visible in the whole definition.
-                let mut declarator = n.field(b"declarator");
-                for _ in 0..8 {
-                    match declarator {
-                        Some(d) if d.ty() == b"pointer_declarator" => {
-                            declarator = d.field(b"declarator")
-                        }
-                        _ => break,
-                    }
-                }
-                if let Some(params) = declarator
-                    .filter(|d| d.ty() == b"function_declarator")
-                    .and_then(|d| d.field(b"parameters"))
-                {
-                    parameters(params, n.start()..n.end(), source, &mut out.bindings);
-                }
-            }
+            b"function_definition" => out.function_parameters(n, source),
             b"block_literal" => {
                 if let Some(params) = children.iter().find(|c| c.ty() == b"parameter_list") {
                     parameters(*params, n.start()..n.end(), source, &mut out.bindings);
@@ -635,7 +642,7 @@ pub(crate) fn facts(
                     .map_or(n.end(), |c| c.end());
                 declare(&elements, source, body..n.end(), false, &mut out.bindings);
             }
-            b"message_expression" => {
+            b"message_expression" if accept_recovered || !n.has_error() => {
                 if let Some(send) = send(n, source) {
                     out.sends.push(send);
                 }
@@ -658,7 +665,7 @@ pub(crate) fn facts(
         pending.extend(children.into_iter().rev().map(|c| (c, inner.clone(), end)));
     }
     out.sends.sort_by_key(|s| s.first.start);
-    Ok(out)
+    out
 }
 
 #[cfg(test)]

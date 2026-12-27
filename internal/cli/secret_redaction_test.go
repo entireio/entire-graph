@@ -303,6 +303,13 @@ func TestRedactSearchWindowsUsesTheWholeFile(t *testing.T) {
 	if _, changed := redact.Source(got.Snippet); changed {
 		t.Error("the window rewrite is not stable under the per-text rewrite")
 	}
+	// An indexed window can already contain the file's redaction. It
+	// still cannot certify a transformed body as complete source.
+	response.Results[0].Snippet = "    **********\n    **********"
+	cached := redactSearchWindows(response, read).Results[0]
+	if cached.Snippet != got.Snippet || slices.Contains(cached.Signals, sem.CompleteSymbolSignal) {
+		t.Error("an already redacted window must stay masked and lose complete-symbol")
+	}
 }
 
 // TestRedactSearchWindowsMasksAClusterLiteral: a literal cluster prints the

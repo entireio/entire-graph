@@ -331,6 +331,7 @@ func TestEmbeddedLanguageBumpMovesHostFiles(t *testing.T) {
 	repo := identityTestRepo(t, map[string]string{
 		"App.vue":           "<template><p>{{ total() }}</p></template>\n<script lang=\"ts\">\nexport function total(): number { return 1 }\n</script>\n",
 		"Views/Home.cshtml": "@{ var title = Title(); }\n<h1>@title</h1>\n@functions { string Title() { return \"x\"; } }\n",
+		"Meter.mm":          "class Dial {};\n@implementation Meter\n- (int)read { return 1; }\n@end\n",
 		"app.go":            identityTestGo,
 	})
 	tree := ancestorTestRev(t, repo, "HEAD^{tree}")
@@ -338,7 +339,7 @@ func TestEmbeddedLanguageBumpMovesHostFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, language := range []string{"Vue", "TypeScript", "JavaScript", "Razor", "C#", "Go"} {
+	for _, language := range []string{"Vue", "TypeScript", "JavaScript", "Razor", "C#", "Objective-C++", "C++", "Objective-C", "Go"} {
 		if !covered[language] {
 			t.Fatalf("key set %v lacks %s", covered, language)
 		}
@@ -354,7 +355,10 @@ func TestEmbeddedLanguageBumpMovesHostFiles(t *testing.T) {
 	if run := identityIndex(t, repo, cacheDir); !run.hit {
 		t.Fatal("control: the repository did not hit its own snapshot")
 	}
-	for _, change := range []struct{ language, host string }{{"TypeScript", "App.vue"}, {"C#", "Views/Home.cshtml"}} {
+	for _, change := range []struct{ language, host string }{
+		{"TypeScript", "App.vue"}, {"C#", "Views/Home.cshtml"},
+		{"C++", "Meter.mm"}, {"Objective-C", "Meter.mm"}, {"Objective-C++", "Meter.mm"},
+	} {
 		goRevision := fileIdentityRevision("Go")
 		restore := identity.SetForTest(bumped(change.language))
 		if fileIdentityRevision("Go") != goRevision {

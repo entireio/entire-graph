@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -60,6 +61,9 @@ DRAFT_SUFFIX = "${{ github.event.pull_request.draft && ' (draft)' || '' }}"
 AGGREGATE_IF = "${{ always() && !github.event.pull_request.draft }}"
 LIVE_STEP = "success() && !cancelled()"
 REJECT_CANCELLED = {"name": "Reject a cancelled run", "if": "cancelled()", "run": "exit 1"}
+PUSH_ONLY = "${{ github.event_name == 'push' }}"
+WINDOWS_SAVE_IF = "${{ github.event_name == 'push' && steps.cache-budget.outputs.minutes != '' }}"
+WINDOWS_SAVE_TIMEOUT = "${{ fromJSON(steps.cache-budget.outputs.minutes) }}"
 
 # One row per sharded target: everything that differs between them.
 TARGETS = {
@@ -79,6 +83,26 @@ TARGETS = {
         },
         "bundleCompression": 0,
         "cachePlatform": "Windows-x64",
+        "cacheStart": [{
+            "name": "Set the cache save deadline",
+            "if": PUSH_ONLY,
+            "shell": "pwsh",
+            "run": "$ErrorActionPreference = 'Stop'\n"
+            '"CACHE_SAVE_DEADLINE_MS=$([Environment]::TickCount64 + 13 * 60000)" >> $env:GITHUB_ENV\n',
+        }],
+        "cacheBudget": [{
+            "name": "Calculate the remaining cache save time",
+            "id": "cache-budget",
+            "if": PUSH_ONLY,
+            "shell": "pwsh",
+            "run": "$ErrorActionPreference = 'Stop'\n"
+            "$remaining = [long]$env:CACHE_SAVE_DEADLINE_MS - [Environment]::TickCount64\n"
+            "$minutes = [Math]::Floor($remaining / 60000)\n"
+            "if ($minutes -gt 0) {\n"
+            '  "minutes=$([Math]::Min(8, [int]$minutes))" >> $env:GITHUB_OUTPUT\n'
+            "}\n",
+        }],
+        "cacheSaveOptions": {"if": WINDOWS_SAVE_IF, "timeout-minutes": WINDOWS_SAVE_TIMEOUT, "continue-on-error": True},
         "components": ["prepare", "core", "shards", "other", "vet"],
         "otherName": "non-heavy packages",
         # run_shard.py's watchdog stops a hung test (5m) or the whole shard
@@ -233,6 +257,7 @@ def prepare_job(prefix, target):
         "timeout-minutes": TIMEOUTS["prepare"],
         "outputs": {"shard-matrix": "${{ steps.shard-matrix.outputs.value }}"},
         "steps": [
+            *target.get("cacheStart", []),
             checkout(),
             {"uses": SETUP_GO, "id": "setup-go", "with": {"go-version-file": "go.mod", "cache": False}},
             {"name": "Locate the Go caches", "id": "go-caches", "shell": shell, "run": locate},
@@ -263,10 +288,11 @@ def prepare_job(prefix, target):
                 bundle,
                 **{"compression-level": target["bundleCompression"]},
             ),
+            *target.get("cacheBudget", []),
             {
                 "name": "Save the build cache for later runs",
                 # Pull requests restore only; a push (to main, the only push trigger) saves.
-                "if": "${{ github.event_name == 'push' }}",
+                **target.get("cacheSaveOptions", {"if": PUSH_ONLY}),
                 "uses": f"actions/cache/save@{CACHE}",
                 "with": {"path": cache_paths, "key": cache_key},
             },
@@ -884,6 +910,22 @@ def per_target_mutations(prefix):
 def workflow_mutations():
     mutations = all_targets(per_target_mutations)
     mutations += [
+        ("windows cache save loses its deadline", replace_in_job(
+            "windows-test-prepare", f"        timeout-minutes: {WINDOWS_SAVE_TIMEOUT}\n", ""
+        )),
+        ("windows cache save ignores slow preparation", replace_in_job(
+            "windows-test-prepare", WINDOWS_SAVE_TIMEOUT, "8"
+        )),
+        ("windows cache save runs without a whole minute left", replace_in_job(
+            "windows-test-prepare", WINDOWS_SAVE_IF, PUSH_ONLY
+        )),
+        ("windows cache save becomes required", replace_in_job(
+            "windows-test-prepare", "        continue-on-error: true\n", ""
+        )),
+        ("windows bundle upload becomes optional", replace_in_job(
+            "windows-test-prepare", "      - name: Upload immutable Windows test bundle\n",
+            "      - name: Upload immutable Windows test bundle\n        continue-on-error: true\n",
+        )),
         ("windows vet job continue-on-error", replace_in_job(
             "windows-test-vet", "    timeout-minutes: 10\n", "    timeout-minutes: 10\n    continue-on-error: true\n"
         )),
@@ -1073,7 +1115,7 @@ class WorkflowContractTests(unittest.TestCase):
     def test_no_test_path_job_or_step_can_pass_without_running(self):
         jobs = workflow_yaml.load(self.text)["jobs"]
         # Step conditions are independent of the job-level draft guard.
-        allowed_conditions = {"always()", "${{ !cancelled() }}", "${{ github.event_name == 'push' }}"}
+        allowed_conditions = {"always()", "${{ !cancelled() }}", PUSH_ONLY}
         for prefix in TARGETS:
             allowed = allowed_conditions | {
                 f"${{{{ !cancelled() && needs.{prefix}-test-prepare.result == 'success' }}}}"
@@ -1090,8 +1132,15 @@ class WorkflowContractTests(unittest.TestCase):
                     else:
                         self.assertEqual(job["if"], NOT_DRAFT)
                     for step in job["steps"]:
-                        self.assertNotIn("continue-on-error", step)
-                        if name == f"{prefix}-test" and step["if"] == "cancelled()":
+                        windows_save = name == "windows-test-prepare" and step is job["steps"][-1]
+                        if not windows_save:
+                            self.assertNotIn("continue-on-error", step)
+                        if windows_save:
+                            self.assertEqual(step["uses"].split("@")[0], "actions/cache/save")
+                            self.assertIs(step["continue-on-error"], True)
+                            self.assertEqual(step["if"], WINDOWS_SAVE_IF)
+                            self.assertEqual(step["timeout-minutes"], WINDOWS_SAVE_TIMEOUT)
+                        elif name == f"{prefix}-test" and step["if"] == "cancelled()":
                             self.assertEqual(step, REJECT_CANCELLED)
                         elif name == f"{prefix}-test" and step["if"] == LIVE_STEP:
                             self.assertIn(step["uses"].split("@")[0], {"actions/checkout", "actions/setup-python"})
@@ -1102,6 +1151,57 @@ class WorkflowContractTests(unittest.TestCase):
                             self.assertNotIn(escape, script)
                         if step.get("shell") == "pwsh":
                             self.assertTrue(script.startswith("$ErrorActionPreference = 'Stop'\n"))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell")
+    def test_windows_cache_save_fits_after_slow_preparation(self):
+        job = workflow_yaml.load(self.text)["jobs"]["windows-test-prepare"]
+        steps = job["steps"]
+        self.assertEqual(steps[-3]["name"], "Upload immutable Windows test bundle")
+        self.assertEqual(steps[-2]["id"], "cache-budget")
+        # Elapsed milliseconds to allowed whole minutes. Zero means no output.
+        cases = {
+            192_000: 8,  # Warm preparation leaves more than the cap.
+            300_000: 8,
+            300_001: 7,
+            420_000: 6,
+            600_000: 3,  # Cold preparation.
+            720_000: 1,
+            720_001: 0,
+            840_000: 0,
+        }
+        # Replace only the clock reads. Start beyond a 32-bit tick count.
+        script = f"""
+$start = $now = 5000000000L
+{steps[0]["run"]}
+$env:CACHE_SAVE_DEADLINE_MS = (Get-Content $env:GITHUB_ENV).Split('=')[1]
+foreach ($elapsed in {", ".join(map(str, cases))}) {{
+  $now = $start + $elapsed
+  "elapsed=$elapsed" >> $env:GITHUB_OUTPUT
+  {steps[-2]["run"]}
+}}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            subprocess.run(
+                ["pwsh", "-NoProfile", "-NonInteractive", "-Command", script.replace("[Environment]::TickCount64", "$now")],
+                env={
+                    "PATH": os.environ["PATH"],
+                    "HOME": directory,
+                    "GITHUB_ENV": str(Path(directory) / "env"),
+                    "GITHUB_OUTPUT": str(output),
+                    "POWERSHELL_TELEMETRY_OPTOUT": "1",
+                    "POWERSHELL_UPDATECHECK": "Off",
+                },
+                timeout=30,
+                check=True,
+            )
+            expected = []
+            for elapsed, minutes in cases.items():
+                expected.append(f"elapsed={elapsed}")
+                if minutes:
+                    self.assertLessEqual(elapsed + minutes * 60000, (job["timeout-minutes"] - 2) * 60000)
+                    expected.append(f"minutes={minutes}")
+            self.assertEqual(output.read_text(encoding="utf-8").splitlines(), expected)
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "needs a POSIX bash")
     def test_final_step_fails_for_any_result_other_than_success(self):

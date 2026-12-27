@@ -1205,12 +1205,12 @@ func TestCommittedPreselectionRequiresExactFullPreindexForUnboundedCandidates(t 
 	if warm.Stats.FilesIndexed != eligibleFiles {
 		t.Fatalf("warm committed preselection indexed %d files, want every one of %d eligible files", warm.Stats.FilesIndexed, eligibleFiles)
 	}
-	if warm.Stats.PreselectionBackend != "git-tree-grep" || warm.Stats.PreselectionPasses != 1 ||
+	if warm.Stats.PreselectionBackend != "index" || warm.Stats.PreselectionPasses != 1 ||
 		warm.Stats.PreselectionFilesExamined != warm.Stats.FilesScanned {
-		t.Fatalf("warm Git scan was not represented honestly: %#v", warm.Stats)
+		t.Fatalf("warm index scan was not represented honestly: %#v", warm.Stats)
 	}
-	if warm.Stats.FilesContentRead != 0 || warm.Stats.QueryFilesRead != eligibleFiles {
-		t.Fatalf("warm committed query did not use batched preselection and bounded hydration: %#v", warm.Stats)
+	if warm.Stats.FilesContentRead != 0 || warm.Stats.QueryFilesRead != 0 || warm.Stats.IndexTextReads < eligibleFiles {
+		t.Fatalf("warm committed query did not rank all eligible files from the index: %#v", warm.Stats)
 	}
 	if len(warm.Results) == 0 || !strings.HasPrefix(warm.Results[0].FilePath, "src/match_") {
 		t.Fatalf("expanded-term matches were lost: %#v", warm.Results)
@@ -2637,12 +2637,11 @@ func TestCommittedPreselectionFiltersInferredAliasSubstrings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Stats.PreselectionBackend != "git-tree-grep" {
-		t.Fatalf("expected committed Git path: %#v", response.Stats)
+	if response.Stats.PreselectionBackend != "index" {
+		t.Fatalf("expected indexed preselection: %#v", response.Stats)
 	}
-	// Git lists alias hits by path, so each one is validated on its content:
-	// value.go is read once, and the substring-only files never are.
-	if response.Stats.FilesContentRead != 1 {
+	// Alias validation must work without reading any of the source files.
+	if response.Stats.FilesContentRead != 0 || response.Stats.QueryFilesRead != 0 {
 		t.Fatalf("hydrated substring noise in cached selection: %#v", response.Stats)
 	}
 	if response.Stats.FilesIndexed != 1 {

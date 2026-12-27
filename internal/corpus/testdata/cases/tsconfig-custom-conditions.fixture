@@ -1,0 +1,131 @@
+fixture-archive v1
+file "base.json" 52
+{"compilerOptions":{"customConditions":["source"]}}
+
+file "common.cts" 82
+const { run } = require("@local/lib/common");
+export function common() { run(); }
+
+file "dual.ts" 174
+import { run as esm } from "@local/lib/dual";
+const { run: cjs } = require("@local/lib/dual");
+export function useImport() { esm(); }
+export function useRequire() { cjs(); }
+
+file "main.ts" 71
+import { run } from "@local/lib";
+export function outside() { run(); }
+
+file "node/esm/main.ts" 167
+import * as api from "@local/lib/dual";
+export function fromModule() { api.run(); }
+export function fromLocal() { const api = require("@local/lib/dual"); api.run(); }
+
+file "node/esm/package.json" 18
+{"type":"module"}
+
+file "node/main.ts" 81
+import { run } from "@local/lib/common";
+export function fromCommon() { run(); }
+
+file "node/package.json" 18
+{"name":"common"}
+
+file "node/tsconfig.json" 72
+{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext"}}
+
+file "package.json" 45
+{"private":true,"workspaces":["packages/*"]}
+
+file "packages/debug/main.ts" 69
+import { run } from "@local/lib";
+export function debug() { run(); }
+
+file "packages/debug/tsconfig.json" 79
+{"extends":"../../base.json","compilerOptions":{"customConditions":["debug"]}}
+
+file "packages/inherited/main.ts" 73
+import { run } from "@local/lib";
+export function inherited() { run(); }
+
+file "packages/inherited/tsconfig.json" 30
+{"extends":"../../base.json"}
+
+file "packages/lib/debug.ts" 25
+export function run() {}
+
+file "packages/lib/dist.ts" 25
+export function run() {}
+
+file "packages/lib/package.json" 259
+{"name":"@local/lib","exports":{".":{"source":"./src.ts","debug":"./debug.ts","import":"./dist.ts"},"./typed":{"types":"./src.ts"},"./common":{"require":"./run.cts"},"./dual":{"import":"./dist.ts","require":"./run.cts"},"./hidden":{"inactive":"./debug.ts"}}}
+
+file "packages/lib/run.cts" 25
+export function run() {}
+
+file "packages/lib/src.ts" 25
+export function run() {}
+
+file "packages/web/dist.ts" 27
+export function local() {}
+
+file "packages/web/package.json" 207
+{"name":"web","imports":{"#api":{"source":"./src.ts","import":"./dist.ts"},"#only":{"source":"./src.ts"},"#blocked":{"source":null,"import":"./dist.ts"},"#via":{"source":"@local/lib","import":"./dist.ts"}}}
+
+file "packages/web/paths/direct.ts" 84
+import { run } from "@local/lib/hidden";
+export function mappedPackage() { run(); }
+
+file "packages/web/paths/private.ts" 79
+import { local } from "#blocked";
+export function mappedPrivate() { local(); }
+
+file "packages/web/paths/tsconfig.json" 129
+{"extends":"../tsconfig.json","compilerOptions":{"paths":{"@local/lib/*":["missing/*","../../lib/dist.ts"],"#*":["../src.ts"]}}}
+
+file "packages/web/plain/blocked.ts" 73
+import { local } from "#blocked";
+export function allowed() { local(); }
+
+file "packages/web/plain/only.ts" 71
+import { local } from "#only";
+export function disabled() { local(); }
+
+file "packages/web/plain/private.ts" 69
+import { local } from "#api";
+export function cleared() { local(); }
+
+file "packages/web/plain/tsconfig.json" 73
+{"extends":"../tsconfig.json","compilerOptions":{"customConditions":[]}}
+
+file "packages/web/src.ts" 27
+export function local() {}
+
+file "packages/web/src/blocked.ts" 73
+import { local } from "#blocked";
+export function blocked() { local(); }
+
+file "packages/web/src/main.ts" 67
+import { run } from "@local/lib";
+export function web() { run(); }
+
+file "packages/web/src/only.ts" 70
+import { local } from "#only";
+export function enabled() { local(); }
+
+file "packages/web/src/private.ts" 68
+import { local } from "#api";
+export function active() { local(); }
+
+file "packages/web/src/via.ts" 61
+import { run } from "#via";
+export function via() { run(); }
+
+file "packages/web/tsconfig.json" 52
+{"compilerOptions":{"customConditions":["source"]}}
+
+file "tsconfig.json" 2
+{}
+file "typed.ts" 74
+import { run } from "@local/lib/typed";
+export function typed() { run(); }

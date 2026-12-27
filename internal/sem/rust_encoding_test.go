@@ -418,6 +418,11 @@ func TestWarmSearchReadsByteOrderMarksFromItsSnapshot(t *testing.T) {
 					t.Fatal(err)
 				}
 				scans = 0
+				indexed := search(cacheDir)
+				if scans != 0 || !indexed.Stats.IndexCacheHit || indexed.Stats.PreselectionBackend != "index" || indexed.Stats.QueryFilesRead != 0 {
+					t.Fatalf("indexed query scanned sources for marks: %d scans, stats %+v", scans, indexed.Stats)
+				}
+				removeSearchText(t, cacheDir)
 				warm := search(cacheDir)
 				if scans != wantScans || !warm.Stats.IndexCacheHit || warm.Stats.PreselectionBackend != "git-tree-grep" || warm.Stats.PreselectionPasses != 1 {
 					t.Fatalf("warm query: %d byte-order-mark scans (want %d), stats %+v", scans, wantScans, warm.Stats)

@@ -4,6 +4,7 @@ use super::*;
 mod linkage;
 pub(super) mod macros;
 mod mask;
+pub(crate) mod objcpp;
 mod order;
 use regex::Regex;
 use std::sync::LazyLock;

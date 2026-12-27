@@ -1,0 +1,83 @@
+stats files=1 parsed=1 symbols=17 relations=61 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Dispatch.scala" Scala
+external external:type:Missing type "Missing"
+symbol Scala:Dispatch.scala:class:Root 1-1 "class Root"
+symbol Scala:Dispatch.scala:method:Root.go 1-1 "def go(): Int =" qualified "Root.go" in Scala:Dispatch.scala:class:Root
+symbol Scala:Dispatch.scala:trait:Left 2-2 "trait Left extends Root"
+symbol Scala:Dispatch.scala:method:Left.go 2-2 "override def go(): Int =" qualified "Left.go" in Scala:Dispatch.scala:trait:Left
+symbol Scala:Dispatch.scala:trait:Right 3-3 "trait Right extends Root"
+symbol Scala:Dispatch.scala:method:Right.go 3-3 "override def go(): Int =" qualified "Right.go" in Scala:Dispatch.scala:trait:Right
+symbol Scala:Dispatch.scala:trait:Pass 4-4 "trait Pass extends Root"
+symbol Scala:Dispatch.scala:trait:Trap 5-5 "trait Trap extends Root"
+symbol Scala:Dispatch.scala:method:Trap.go 5-5 "override def go(): Int =" qualified "Trap.go" in Scala:Dispatch.scala:trait:Trap
+symbol Scala:Dispatch.scala:class:Both 6-8 "class Both extends Root with Left with Right"
+symbol Scala:Dispatch.scala:method:Both.run 7-7 "def run(): Int =" qualified "Both.run" in Scala:Dispatch.scala:class:Both
+symbol Scala:Dispatch.scala:class:Reverse 9-11 "class Reverse extends Root with Right with Left"
+symbol Scala:Dispatch.scala:method:Reverse.run 10-10 "def run(): Int =" qualified "Reverse.run" in Scala:Dispatch.scala:class:Reverse
+symbol Scala:Dispatch.scala:class:Diamond 12-14 "class Diamond extends Root with Left /* with Trap */ with Pass"
+symbol Scala:Dispatch.scala:method:Diamond.run 13-13 "def run(): Int =" qualified "Diamond.run" in Scala:Dispatch.scala:class:Diamond
+symbol Scala:Dispatch.scala:class:Unknown 15-17 "class Unknown extends Root with Left with Missing"
+symbol Scala:Dispatch.scala:method:Unknown.run 16-16 "def run(): Int =" qualified "Unknown.run" in Scala:Dispatch.scala:class:Unknown
+CALLS Scala:Dispatch.scala:method:Both.run -> Scala:Dispatch.scala:method:Right.go type_inferred 0.82 file/symbol
+CALLS Scala:Dispatch.scala:method:Diamond.run -> Scala:Dispatch.scala:method:Left.go type_inferred 0.82 file/symbol
+CALLS Scala:Dispatch.scala:method:Reverse.run -> Scala:Dispatch.scala:method:Left.go type_inferred 0.82 file/symbol
+CONTAINS Scala:Dispatch.scala:class:Both -> Scala:Dispatch.scala:method:Both.run exact 1 file/symbol
+CONTAINS Scala:Dispatch.scala:class:Diamond -> Scala:Dispatch.scala:method:Diamond.run exact 1 file/symbol
+CONTAINS Scala:Dispatch.scala:class:Reverse -> Scala:Dispatch.scala:method:Reverse.run exact 1 file/symbol
+CONTAINS Scala:Dispatch.scala:class:Root -> Scala:Dispatch.scala:method:Root.go exact 1 file/symbol
+CONTAINS Scala:Dispatch.scala:class:Unknown -> Scala:Dispatch.scala:method:Unknown.run exact 1 file/symbol
+CONTAINS Scala:Dispatch.scala:trait:Left -> Scala:Dispatch.scala:method:Left.go exact 1 file/symbol
+CONTAINS Scala:Dispatch.scala:trait:Right -> Scala:Dispatch.scala:method:Right.go exact 1 file/symbol
+CONTAINS Scala:Dispatch.scala:trait:Trap -> Scala:Dispatch.scala:method:Trap.go exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:class:Both exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:class:Diamond exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:class:Reverse exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:class:Root exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:class:Unknown exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:method:Both.run exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:method:Diamond.run exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:method:Left.go exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:method:Reverse.run exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:method:Right.go exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:method:Root.go exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:method:Trap.go exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:method:Unknown.run exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:trait:Left exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:trait:Pass exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:trait:Right exact 1 file/symbol
+DEFINES file:Dispatch.scala -> Scala:Dispatch.scala:trait:Trap exact 1 file/symbol
+EXTENDS Scala:Dispatch.scala:class:Both -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+EXTENDS Scala:Dispatch.scala:class:Diamond -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+EXTENDS Scala:Dispatch.scala:class:Reverse -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+EXTENDS Scala:Dispatch.scala:class:Unknown -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+EXTENDS Scala:Dispatch.scala:trait:Left -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+EXTENDS Scala:Dispatch.scala:trait:Pass -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+EXTENDS Scala:Dispatch.scala:trait:Right -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+EXTENDS Scala:Dispatch.scala:trait:Trap -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+IMPLEMENTS Scala:Dispatch.scala:class:Both -> Scala:Dispatch.scala:trait:Left exact 0.9 file/symbol
+IMPLEMENTS Scala:Dispatch.scala:class:Both -> Scala:Dispatch.scala:trait:Right exact 0.9 file/symbol
+IMPLEMENTS Scala:Dispatch.scala:class:Diamond -> Scala:Dispatch.scala:trait:Left exact 0.9 file/symbol
+IMPLEMENTS Scala:Dispatch.scala:class:Diamond -> Scala:Dispatch.scala:trait:Pass exact 0.9 file/symbol
+IMPLEMENTS Scala:Dispatch.scala:class:Reverse -> Scala:Dispatch.scala:trait:Left exact 0.9 file/symbol
+IMPLEMENTS Scala:Dispatch.scala:class:Reverse -> Scala:Dispatch.scala:trait:Right exact 0.9 file/symbol
+IMPLEMENTS Scala:Dispatch.scala:class:Unknown -> external:type:Missing name_only 0.8 external/external
+IMPLEMENTS Scala:Dispatch.scala:class:Unknown -> Scala:Dispatch.scala:trait:Left exact 0.9 file/symbol
+INHERITS Scala:Dispatch.scala:class:Both -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+INHERITS Scala:Dispatch.scala:class:Diamond -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+INHERITS Scala:Dispatch.scala:class:Reverse -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+INHERITS Scala:Dispatch.scala:class:Unknown -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+INHERITS Scala:Dispatch.scala:trait:Left -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+INHERITS Scala:Dispatch.scala:trait:Pass -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+INHERITS Scala:Dispatch.scala:trait:Right -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+INHERITS Scala:Dispatch.scala:trait:Trap -> Scala:Dispatch.scala:class:Root exact 0.9 file/symbol
+OVERRIDES Scala:Dispatch.scala:method:Left.go -> Scala:Dispatch.scala:method:Root.go exact 0.85 module/symbol
+OVERRIDES Scala:Dispatch.scala:method:Right.go -> Scala:Dispatch.scala:method:Root.go exact 0.85 module/symbol
+OVERRIDES Scala:Dispatch.scala:method:Trap.go -> Scala:Dispatch.scala:method:Root.go exact 0.85 module/symbol
+SIMILAR_TO Scala:Dispatch.scala:method:Both.run -> Scala:Dispatch.scala:method:Diamond.run pattern 1 workspace/symbol
+SIMILAR_TO Scala:Dispatch.scala:method:Both.run -> Scala:Dispatch.scala:method:Reverse.run pattern 1 workspace/symbol
+SIMILAR_TO Scala:Dispatch.scala:method:Both.run -> Scala:Dispatch.scala:method:Unknown.run pattern 1 workspace/symbol
+SIMILAR_TO Scala:Dispatch.scala:method:Diamond.run -> Scala:Dispatch.scala:method:Reverse.run pattern 1 workspace/symbol
+SIMILAR_TO Scala:Dispatch.scala:method:Diamond.run -> Scala:Dispatch.scala:method:Unknown.run pattern 1 workspace/symbol
+SIMILAR_TO Scala:Dispatch.scala:method:Reverse.run -> Scala:Dispatch.scala:method:Unknown.run pattern 1 workspace/symbol
+records sha256 cf74e88a8aa5d8a88d4e4d70f02ac68dbdc7cc3bde88bc56bdc4fd8b97df9cef

@@ -55,6 +55,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "C" | "C++" => syntax::c_family::fast(file),
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
         | "Ruby" | "Perl" => syntax::parse_keeping(p, l, s, keep),
+        "Objective-C++" => syntax::c_family::objcpp::parse(file),
         "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
         "PowerShell" => syntax::powershell::parse(p, s),
         "Protocol Buffers" => syntax::parse_proto(p, s),
@@ -192,15 +193,24 @@ fn apply_declarations(
     f: &mut File,
     (parsed, view): (Parsed, Option<fallback::components::View>),
 ) -> Vec<Diagnostic> {
+    // Cached Scala sites are transient. Refresh declaration facts only
+    // after a successful parse, retaining the cached ones on timeout.
+    if let Some(scala) = parsed.scala.filter(|_| !syntax_only) {
+        f.facts.get_or_insert_with(Default::default).scala = Some(scala);
+    }
     if f.cached {
-        // Only Scala's positive call list needed parsing. The host owns
-        // the cached declarations and any syntax diagnostics.
+        // The host owns the cached symbols and any syntax diagnostics.
         debug_assert_eq!(f.language, "Scala");
         f.call_exclusions = parsed.call_exclusions;
         for mut failure in parsed.failures {
-            failure.effect_on_semantic_completeness =
+            let has_declarations = f.facts.as_ref().is_some_and(|facts| facts.scala.is_some());
+            let effect = if has_declarations {
                 "cached Scala symbols retained; direct calls and constructions may be missing"
-                    .into();
+            } else {
+                "cached Scala symbols retained; direct calls, constructions, inheritance \
+                 and dependent calls in other files may be missing"
+            };
+            failure.effect_on_semantic_completeness = effect.into();
             f.failures.push(failure);
         }
         return parsed.warnings;
@@ -214,6 +224,7 @@ fn apply_declarations(
         apply_vue_view(f, syntax_only);
     }
     f.call_exclusions = parsed.call_exclusions;
+    f.objcpp = parsed.objcpp;
     f.powershell = parsed.powershell;
     f.solidity = parsed.solidity;
     f.failures.extend(parsed.failures);
@@ -295,7 +306,19 @@ fn populate_stream<R>(
                 // Import sites are file-local facts. They survive even
                 // when a changed neighbor invalidates resolution replay.
                 if !syntax_only {
-                    if scip_sites && syntax::call_sites::needs_validation(&f.language) {
+                    if f.language == "Objective-C++" {
+                        // Cached declarations omit the two trees' call sites.
+                        let parsed = syntax::c_family::objcpp::parse(f);
+                        f.objcpp = parsed.objcpp;
+                        // Syntax errors accompany the cached declarations.
+                        // A new timeout during call-site recovery does not.
+                        f.failures.extend(
+                            parsed
+                                .failures
+                                .into_iter()
+                                .filter(|d| d.code == "E_PARSE_TIMEOUT"),
+                        );
+                    } else if scip_sites && syntax::call_sites::needs_validation(&f.language) {
                         let parsed = syntax::parse_for_sites(f);
                         f.call_exclusions = parsed.call_exclusions;
                         f.import_sites = parsed.import_sites;

@@ -37,6 +37,7 @@ func coldAndWarmIDF(t *testing.T, repo, query string) (cold, warm idfObservation
 		t.Fatal(err)
 	}
 	warmOptions.idfObserver = observe
+	removeSearchText(t, warmOptions.CacheDir)
 	warmResponse, err := SearchRepository(t.Context(), repo, "test-version", query, warmOptions)
 	if err != nil {
 		t.Fatal(err)

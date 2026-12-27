@@ -147,6 +147,7 @@ fn scans(language: &str) -> bool {
             | "Kotlin"
             | "Lua"
             | "Objective-C"
+            | "Objective-C++"
             | "OCaml"
             | "Perl"
             | "PHP"
@@ -759,6 +760,13 @@ pub(crate) fn resolve_masked_with_sites(
                 })
             }),
         };
+        if f.language == "Objective-C++" {
+            calls.objcpp_calls(extra.as_ref(), emit);
+            if let Some((sites, sink)) = positions.zip(sink) {
+                sites.flush(sink);
+            }
+            continue;
+        }
         let mut renders = js_scans
             .get(f.path.as_str())
             .map(|scan| jsx::Renders::new(f, &scan.renders, &global, &modules, sites))
@@ -1650,18 +1658,23 @@ impl Calls<'_> {
         &self,
         block: &'a str,
         offset: usize,
+        consumed: Option<&HashSet<usize>>,
         mut tokens: Option<&mut scip::Tokens>,
     ) -> std::collections::BTreeMap<&'a str, bool> {
         let mut names = std::collections::BTreeMap::new();
-        let crate::syntax::call_sites::Exclusions::ScalaCalls(calls) = &self.source.call_exclusions
+        let crate::syntax::call_sites::Exclusions::ScalaCalls(facts) = &self.source.call_exclusions
         else {
             return names;
         };
+        let calls = &facts.direct;
         let first = calls.partition_point(|call| call.name.start < offset);
         for call in &calls[first..] {
             let site = &call.name;
             if site.end > offset + block.len() {
                 break;
+            }
+            if consumed.is_some_and(|sites| sites.contains(&site.start)) {
+                continue;
             }
             let start = site.start - offset;
             // The file-level block has its declarations blanked in place.
@@ -1738,7 +1751,7 @@ impl Calls<'_> {
         } else if lang == "PHP" {
             self.php_names(from, block, false, emit, None)
         } else if lang == "Scala" {
-            self.scala_names(block, offset, None)
+            self.scala_names(block, offset, None, None)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };

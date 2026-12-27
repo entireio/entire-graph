@@ -113,6 +113,20 @@ func TestColdCachedQueryAnswersLikeWarm(t *testing.T) {
 				t.Fatalf("fixture drift: the content scan answers like the warm grep, so cold parity proves nothing: %#v", warm.Results)
 			}
 
+			if cold.Stats.PreselectionBackend != "git-tree-grep" || warm.Stats.PreselectionBackend != "index" ||
+				warm.Stats.FilesContentRead+warm.Stats.QueryFilesRead+warm.Stats.UsageFilesRead+warm.Stats.ContextBlockFilesRead != 0 {
+				t.Fatalf("unexpected scan paths: cold=%+v warm=%+v", cold.Stats, warm.Stats)
+			}
+			// The same candidate set now comes from different readers. Compare
+			// every other statistic and every field of the actual answer.
+			cold.Stats.PreselectionBackend = warm.Stats.PreselectionBackend
+			cold.Stats.UsagePreselectionBackend = warm.Stats.UsagePreselectionBackend
+			cold.Stats.UsagePreselectionFilesExamined = warm.Stats.UsagePreselectionFilesExamined
+			cold.Stats.FilesContentRead = warm.Stats.FilesContentRead
+			cold.Stats.QueryFilesRead, cold.Stats.QueryBytesRead = warm.Stats.QueryFilesRead, warm.Stats.QueryBytesRead
+			cold.Stats.UsageFilesRead, cold.Stats.UsageBytesRead = warm.Stats.UsageFilesRead, warm.Stats.UsageBytesRead
+			cold.Stats.ContextBlockFilesRead, cold.Stats.ContextBlockBytesRead = warm.Stats.ContextBlockFilesRead, warm.Stats.ContextBlockBytesRead
+			cold.Stats.IndexTextReads = warm.Stats.IndexTextReads
 			if got, want := strippedSearchJSON(t, cold), strippedSearchJSON(t, warm); got != want {
 				t.Fatalf("cold answer differs from warm for %q:\ncold=%s\nwarm=%s", query, got, want)
 			}

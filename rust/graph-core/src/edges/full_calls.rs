@@ -33,6 +33,7 @@ pub(super) struct Index<'a> {
     parent: HashMap<&'a str, &'a str>,
     python_multiple_bases: HashSet<&'a str>,
     ruby: self_class::Classes<'a>,
+    scala: receivers::scala::Dispatch<'a>,
     children: HashMap<&'a str, Vec<&'a str>>,
     // Every resolved supertype, interfaces included, in declaration order.
     pub(super) supers: HashMap<&'a str, Vec<&'a str>>,
@@ -501,7 +502,12 @@ impl Calls<'_> {
         } else if lang == "PHP" {
             self.php_names(from, block, true, emit, tokens.as_mut())
         } else if lang == "Scala" {
-            self.scala_names(block, offset, tokens.as_mut())
+            self.scala_names(
+                block,
+                offset,
+                index.scala.consumed.get(self.source.path.as_str()),
+                tokens.as_mut(),
+            )
         } else {
             // These grammars have their own call syntax. Their dedicated
             // passes distinguish commands and forms from declarations.
@@ -715,7 +721,7 @@ impl Calls<'_> {
                 }
             }
             let shadowed = self.stores.pinia(name);
-            let targets = if shadowed && self.scoped_use(from, name).is_none() {
+            let mut targets = if shadowed && self.scoped_use(from, name).is_none() {
                 // Resolve the local spelling even for a renamed import.
                 self.bound_targets(from, name, false, None, Some(name))
             } else {
@@ -746,6 +752,9 @@ impl Calls<'_> {
                         })
                     }
                 }
+            }
+            if lang == "Scala" {
+                index.scala.filter_direct(self, from, name, &mut targets);
             }
             if let (Some(output), Some(tokens)) = (self.sites, &tokens) {
                 if let Some(scope) = self.scoped_use(from, name) {

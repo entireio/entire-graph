@@ -411,6 +411,18 @@ var commandDocs = []commandDoc{
 		examples: []string{"entire graph cycles --repo .", "entire graph cycles --head --condensed --format json"},
 	},
 	{
+		name:    "check-imports",
+		group:   groupInspect,
+		summary: "Reject direct imports across a file or directory boundary",
+		usage:   []string{"entire graph check-imports --from PATH --forbid-import PATH [--repo .] [--head] [--format text|json]"},
+		long:    "Check one rule against recorded direct imports. Paths are repository-relative and case-sensitive. Use / between components or . for the whole repository. The full profile is required. Each violating file pair is reported once. Exit 5 for violations, 4 for incomplete coverage, 2 for an unmatched path in a complete inventory, 1 for errors and 0 for a clean check.",
+		flags: append([]flagDoc{
+			{name: "--from", arg: "PATH", desc: "Importing file or directory (required)"},
+			{name: "--forbid-import", arg: "PATH", desc: "Forbidden target file or directory (required)"},
+		}, graphLookupDocs("full")...),
+		examples: []string{"entire graph check-imports --repo . --from ui --forbid-import storage", "entire graph check-imports --head --from ui --forbid-import storage --json"},
+	},
+	{
 		name:    "def",
 		group:   groupInspect,
 		summary: "What a name IS: declaration, fields, and method surface",
@@ -734,7 +746,9 @@ var providerFlagDocs = []flagDoc{
 	{name: "--format", arg: "ndjson", def: "ndjson", desc: "Required output format"},
 	workersFlagDoc,
 	{name: "--worktree", desc: "Stream working-tree bytes directly, bypassing the stream cache"},
-	{name: "--progress", desc: "Emit progress events to stderr (not available with scip)"},
+	{name: "--progress", desc: "Report cache hits and build progress on stderr"},
+	{name: "--cache-dir", arg: "path", desc: "Use this directory for the shared index and record streams"},
+	{name: "--no-cache", desc: "Bypass the shared index and record streams"},
 	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
 	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
 	{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
@@ -747,7 +761,9 @@ var snapshotFlagDocs = []flagDoc{
 	{name: "--format", arg: "ndjson|compact-ndjson|scip", def: "ndjson", desc: "Output format; compact and scip require a complete snapshot"},
 	workersFlagDoc,
 	{name: "--worktree", desc: "Stream working-tree bytes directly, bypassing the stream cache"},
-	{name: "--progress", desc: "Emit progress events to stderr"},
+	{name: "--progress", desc: "Report cache hits and build progress on stderr (unavailable with scip)"},
+	{name: "--cache-dir", arg: "path", desc: "Use this directory for the shared index and record streams"},
+	{name: "--no-cache", desc: "Bypass the shared index and record streams"},
 	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
 	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
 	{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
@@ -807,6 +823,9 @@ func findCommandDoc(name string) (commandDoc, bool) {
 		if d.name == name {
 			if d.aliasOf != "" {
 				return findCommandDoc(d.aliasOf)
+			}
+			if supportsCheckouts(d.name) {
+				d.flags = checkoutFlagDocs(d.flags)
 			}
 			return d, true
 		}
@@ -885,11 +904,12 @@ func renderRootHelp(w io.Writer) {
 }
 
 // renderCommandHelp prints the detail view for one command.
-func renderCommandHelp(w io.Writer, name string) {
+func renderCommandHelp(out io.Writer, name string) error {
+	w := &errCapturingWriter{w: out}
 	doc, ok := findCommandDoc(name)
 	if !ok {
 		renderRootHelp(w)
-		return
+		return w.err
 	}
 
 	fmt.Fprintf(w, "%s\n", doc.summary)
@@ -932,6 +952,7 @@ func renderCommandHelp(w io.Writer, name string) {
 			fmt.Fprintf(w, "  %s\n", e)
 		}
 	}
+	return w.err
 }
 
 // maxLabelWidth caps the flag/argument column so one long placeholder does not

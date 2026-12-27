@@ -89,7 +89,7 @@ func TestLongNameScanWork(t *testing.T) {
 	cost := func(gap, tail string) int {
 		text := block + gap + suffix + tail
 		var steps int
-		scan(text, commentSyntaxFor("case.js"), &steps)
+		scan(text, commentSyntaxFor("case.js"), &steps, mask)
 		return steps
 	}
 	one := cost("_", " = 0")

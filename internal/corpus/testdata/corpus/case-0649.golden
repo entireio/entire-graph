@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=12 relations=22 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=12 relations=23 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "src/cls.ts" TypeScript
 file "src/deco.ts" TypeScript
@@ -23,6 +23,7 @@ CALLS TypeScript:src/cls.ts:class:Widget -> TypeScript:src/deco.ts:function:Comp
 CALLS TypeScript:src/cls.ts:class:Widget -> TypeScript:src/deco.ts:function:Injectable import_resolved 0.85 module/symbol
 CALLS TypeScript:src/cls.ts:field:Widget.name -> TypeScript:src/deco.ts:function:Input import_resolved 0.86 module/symbol
 CALLS TypeScript:src/esm.ts:function:r2 -> TypeScript:src/m.ts:function:mfn import_resolved 0.84 module/symbol
+CALLS TypeScript:src/req.ts:function:r -> TypeScript:src/m.ts:function:mfn import_resolved 0.84 module/symbol
 CALLS file:src/cls.ts -> TypeScript:src/deco.ts:function:Component import_resolved 0.8 module/symbol
 CALLS file:src/cls.ts -> TypeScript:src/deco.ts:function:Injectable import_resolved 0.8 module/symbol
 CONTAINS TypeScript:src/cls.ts:class:Widget -> TypeScript:src/cls.ts:field:Widget.name exact 1 file/symbol
@@ -41,4 +42,4 @@ DEFINES file:src/req.ts -> TypeScript:src/req.ts:function:r exact 1 file/symbol
 IMPORTS file:src/cls.ts -> file:src/deco.ts import_resolved 0.95 module/file
 IMPORTS file:src/esm.ts -> file:src/m.ts import_resolved 0.95 module/file
 IMPORTS file:src/req.ts -> file:src/m.ts import_resolved 0.95 module/file
-records sha256 a16abded841aa1521433188f61ae7ca1f0dc66252e366cc4859dfbcaa8332d8b
+records sha256 b6f43e123dc9161561b8cc78be3924a073ed3b566cb052da9557e2b1a7d1e5e2

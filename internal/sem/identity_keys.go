@@ -43,19 +43,18 @@ var keyContentLanguages = map[string][]string{
 	"Kustomize":   {"YAML"},
 }
 
-// keyEmbeddedLanguages lists, for a language a file is read as, the
-// languages whose extractors read part of that file: the script blocks of a
-// component are read by the JavaScript and TypeScript extractors, the code of
-// a Razor view by the C# one, and the PHP of a Blade view as PHP. A bump of
-// one of those languages changes what such a file yields although no file of
-// that language exists, so the file's own key (fileIdentityRevision) and its
-// tree's key both carry their revisions.
+// keyEmbeddedLanguages lists the other extractors that read each file.
+// For example, .mm files use both the C++ and Objective-C extractors.
+// A bump of either language can change the result even in a tree with
+// only .mm files, so the file's key (fileIdentityRevision) and the tree's
+// key both carry their revisions.
 var keyEmbeddedLanguages = map[string][]string{
-	"Vue":    {"JavaScript", "TypeScript"},
-	"Svelte": {"JavaScript", "TypeScript"},
-	"Astro":  {"JavaScript", "TypeScript"},
-	"Razor":  {"C#"},
-	"Blade":  {"PHP"},
+	"Vue":           {"JavaScript", "TypeScript"},
+	"Svelte":        {"JavaScript", "TypeScript"},
+	"Astro":         {"JavaScript", "TypeScript"},
+	"Razor":         {"C#"},
+	"Blade":         {"PHP"},
+	"Objective-C++": {"C++", "Objective-C"},
 }
 
 // fileIdentityRevision is the identity revision term of one file read as

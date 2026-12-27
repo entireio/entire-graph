@@ -135,6 +135,16 @@ func (e *SignalError) Unwrap() error { return e.Err }
 func Execute(version string, args []string) error {
 	// The stamped version decides whether the caches are keyed as a release's.
 	sem.SetBuildVersion(version)
+	// Use the same output policy for both spellings of command help.
+	if len(args) > 0 {
+		command := args[0]
+		if command == "help" && len(args) == 2 {
+			command = args[1]
+		}
+		if spec, _ := commandArgSpecFor(command); spec.reportBrokenPipe {
+			signal.Ignore(syscall.SIGPIPE)
+		}
+	}
 	return runUnderSignals(func(ctx context.Context) error {
 		return Run(ctx, Options{
 			Version:           version,
@@ -356,8 +366,7 @@ func Run(ctx context.Context, opts Options, args []string) error {
 	// help's own detail view rather than the root listing. A bare `--help` has
 	// no command word and is handled above.
 	if doc, ok := findCommandDoc(args[0]); ok && wantsHelp(doc, args[1:]) {
-		renderCommandHelp(opts.Stdout, args[0])
-		return nil
+		return renderCommandHelp(opts.Stdout, args[0])
 	}
 
 	normalized, err := normalizeCommandArgs(args[0], args[1:])
@@ -424,6 +433,8 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		budgeted = runEntryPoints
 	case "cycles":
 		budgeted = runCycles
+	case "check-imports":
+		budgeted = runCheckImports
 	case "relation-diff":
 		budgeted = runRelationDiff
 	case "risk":
@@ -450,8 +461,7 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		return nil
 	case "help", "--help", "-h":
 		if args[0] == "help" && len(args) == 2 {
-			renderCommandHelp(opts.Stdout, args[1])
-			return nil
+			return renderCommandHelp(opts.Stdout, args[1])
 		}
 		printHelp(opts.Stdout)
 		return nil
@@ -690,6 +700,9 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		return fmt.Errorf("--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance filter relations; use `edges` (not `symbols`)")
 	}
 	repo, err := resolveRepo(ctx, opts.Env, flags.Repo)
+	if err == nil {
+		ctx, err = sem.WithCheckouts(ctx, repo, flags.submodules, flags.nested)
+	}
 	if err != nil {
 		return err
 	}
@@ -825,10 +838,12 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 	// exactly that stream's header, matching relations and summary. It used to
 	// take no cache at all, so `--cache-dir` was accepted and silently ignored and
 	// every "callers of X" rebuilt the whole graph.
-	cacheMode := mode
+	outputMode := mode
 	if filterActive {
-		cacheMode = "edges"
-	} else if compact {
+		outputMode = "edges"
+	}
+	cacheMode := outputMode
+	if compact && !filterActive {
 		cacheMode = "snapshot:compact-ndjson-v1"
 	}
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
@@ -873,6 +888,36 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 	var spool *sem.ProviderRecordsSpool
 	defer func() { spool.Abandon() }()
 
+	reportHit := func(source string) {
+		if flags.Progress {
+			fmt.Fprintf(opts.Stderr, "graph progress phase=cache-hit source=%s\n", source)
+		}
+	}
+	// A complete index can serve every stream shape except SCIP, which
+	// needs private reference data. Use the live encoder and filter so a
+	// replay needs neither a second parse nor a cache file per output mode.
+	matched := 0
+	emit := func(record any) error {
+		capture(record)
+		if !includeRecord(outputMode, record) {
+			return nil
+		}
+		if r, ok := record.(sem.RelationRecord); ok && filterActive {
+			if !relationMatches(r, flags) {
+				return nil
+			}
+			matched++
+		}
+		return encodeRecord(record)
+	}
+	tryIndex := func() (bool, error) {
+		hit, err := recordsCache.ReplayIndex(emit)
+		if hit && err == nil {
+			reportHit("index")
+			warnIfPartial(opts.Stderr, flags.Worktree, summary)
+		}
+		return hit, err
+	}
 	if filterActive {
 		reportMatched := func(matched int) {
 			fmt.Fprintf(opts.Stderr, "graph: %d edge(s) matched (--to=%q --from=%q --relation=%s)\n",
@@ -887,11 +932,18 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 					if err := writeBytesWithContext(ctx, termsafe.NewJSONWriter(recordsOut), filtered); err != nil {
 						return err
 					}
+					reportHit("records")
 					warnIfPartial(opts.Stderr, flags.Worktree, cachedSummary)
 					reportMatched(matched)
 					return nil
 				}
 			}
+		}
+		if hit, err := tryIndex(); hit || err != nil {
+			if err == nil {
+				reportMatched(matched)
+			}
+			return err
 		}
 		// On a miss, the unfiltered edges stream is teed into the cache entry while
 		// only the matching relations reach stdout, so the next targeted query on
@@ -900,26 +952,13 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 		if spool = beginRecordsSpool(recordsCache, opts.Stderr); spool != nil {
 			cacheRecord = newRecordEncoder(spool)
 		}
-		var matched int
 		if err := streamSnapshot(ctx, repo, opts.Version, options, func(record any) error {
-			capture(record)
 			if cacheRecord != nil && includeRecord("edges", record) {
 				if err := cacheRecord(record); err != nil {
 					return err
 				}
 			}
-			switch r := record.(type) {
-			case sem.RelationRecord:
-				if !relationMatches(r, flags) {
-					return nil
-				}
-				matched++
-				return encodeRecord(r)
-			case sem.FileRecord, sem.ExternalRecord, sem.SymbolRecord:
-				return nil // suppressed for a targeted edge query
-			default: // header, summary
-				return encodeRecord(record)
-			}
+			return emit(record)
 		}); err != nil {
 			return err
 		}
@@ -954,11 +993,15 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 			if err := writeBytesWithContext(ctx, termsafe.NewJSONWriter(recordsOut), records); err != nil {
 				return err
 			}
+			reportHit("records")
 			warnIfPartial(opts.Stderr, flags.Worktree, cachedSummary)
 			return nil
 		}
 	}
 
+	if hit, err := tryIndex(); hit || err != nil {
+		return err
+	}
 	// On a miss, tee the serialized record stream into the disk spool so we can
 	// persist it after a successful run without a second pass over the graph.
 	// The spool gzips to a temporary file in the cache directory, so the tee's
@@ -975,13 +1018,7 @@ func writeProviderRecords(ctx context.Context, opts Options, repo, mode string, 
 	if spool = beginRecordsSpool(recordsCache, opts.Stderr); spool != nil {
 		encodeRecord = newRecordEncoder(io.MultiWriter(contextChunkWriterFor(ctx, recordsOut), spool))
 	}
-	if err := streamSnapshot(ctx, repo, opts.Version, options, func(record any) error {
-		capture(record)
-		if !includeRecord(mode, record) {
-			return nil
-		}
-		return encodeRecord(record)
-	}); err != nil {
+	if err := streamSnapshot(ctx, repo, opts.Version, options, emit); err != nil {
 		return err
 	}
 	if scipEncoder != nil {
@@ -1165,6 +1202,7 @@ type commonFlags struct {
 }
 
 type providerFlags struct {
+	checkoutFlags
 	Workers      int
 	Repo         string
 	Format       string
@@ -1341,6 +1379,12 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 				return flags, nil, errors.New("--ignore-file requires a value")
 			}
 			flags.IgnoreFiles = append(flags.IgnoreFiles, args[i])
+		case "--submodules", "--nested-repo":
+			next, err := flags.parseCheckout(args, i)
+			if err != nil {
+				return flags, nil, err
+			}
+			i = next
 		case "--include-file":
 			i++
 			if i >= len(args) {

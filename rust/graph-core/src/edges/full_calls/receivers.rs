@@ -6,6 +6,7 @@ mod declared;
 #[cfg(test)]
 mod js_property_tests;
 mod positions;
+pub(super) mod scala;
 pub(super) use declared::Declarations;
 mod dynamic;
 mod extensions;
@@ -737,6 +738,10 @@ impl<'a> Calls<'a> {
         offset: usize,
         emit: &mut dyn FnMut(Relation),
     ) {
+        if from.language == "Scala" && !is_type(from) {
+            // Infix and bare applications do not require a dot.
+            idx.scala.emit(self, from, block, offset, emit);
+        }
         if is_type(from)
             || (!matches!(from.language.as_str(), "Ruby" | "Kotlin")
                 && !block.contains('.')
@@ -943,6 +948,20 @@ impl<'a> Calls<'a> {
         let kotlin_dotted =
             |start: usize| from.language == "Kotlin" && stripped[..start].trim_end().ends_with('.');
         let commonjs = |name: &str| js(&from.language) && self.commonjs_object(idx, name).is_some();
+        let local_receiver = |open: usize| {
+            self.source
+                .import_sites
+                .as_ref()?
+                .ts_receivers
+                .get(&(offset + open))
+        };
+        let local_constructor = |open: usize| {
+            self.source
+                .import_sites
+                .as_ref()?
+                .ts_constructors
+                .get(&(offset + open))
+        };
         let javascript = from.language == "JavaScript";
         let python = from.language == "Python";
         // A top-level PHP scan sees only one interval between imports.
@@ -996,6 +1015,11 @@ impl<'a> Calls<'a> {
         };
         for c in pattern.captures_iter(&stripped) {
             let raw = c.get(1).unwrap();
+            // Only parsed Scala selections may bind this, including when
+            // the parent order was undecidable and emitted no relation.
+            if from.language == "Scala" && raw.as_str() == "this" {
+                continue;
+            }
             if javascript || from.language == "TypeScript" {
                 let scan = self.js.get(from.file_path.as_str());
                 if let Some(ty) = scan.and_then(|s| {
@@ -1180,6 +1204,23 @@ impl<'a> Calls<'a> {
                     continue;
                 }
             }
+            let local = local_receiver(open);
+            if let Some(Some(pos)) = local {
+                if self
+                    .destructured(receiver, *pos)
+                    .is_some_and(|b| b.js_whole_require || b.js_namespace)
+                {
+                    // Two calls spelling api.run() can select different
+                    // declarations even inside the same function.
+                    object_calls.push(Site {
+                        receiver,
+                        method,
+                        arg_open: Some(open),
+                        resolved: false,
+                    });
+                    continue;
+                }
+            }
             // A require of an object literal cannot refer to a private class
             // just because the importing alias has that class's name.
             let required = commonjs(receiver);
@@ -1209,7 +1250,9 @@ impl<'a> Calls<'a> {
                 }
             }
             if !receiver.is_empty()
-                && (required
+                && (local.is_some()
+                    || local_constructor(open).is_some()
+                    || required
                     || vars.shadows.contains_key(receiver)
                     || php_bindings(receiver).is_some()
                     || cpp_sites.is_some_and(|sites| {
@@ -1528,7 +1571,26 @@ impl<'a> Calls<'a> {
                 } else {
                     from
                 };
-                let owner = self.receiver_owner(idx, origin, ty, Some(call.method));
+                let owner = if let Some((class, pos)) = call.arg_open.and_then(local_constructor) {
+                    // Resolve the type where the instance was constructed. A
+                    // file import of the same name may refer to another class.
+                    let Some(binding) = pos.and_then(|at| self.destructured(class, at)) else {
+                        continue;
+                    };
+                    let export = binding.member.as_deref().unwrap_or(class);
+                    match self.type_imports.choose(
+                        self.source,
+                        Some(from),
+                        class,
+                        Some(binding),
+                        self.named(export).filter(|s| is_type(s)),
+                    ) {
+                        type_imports::Choice::Bound(owner) => Some(owner),
+                        type_imports::Choice::Blocked | type_imports::Choice::Unconstrained => None,
+                    }
+                } else {
+                    self.receiver_owner(idx, origin, ty, Some(call.method))
+                };
                 let Some(owner) = owner else { continue };
                 protocol = owner.kind == "protocol";
                 let (score, why) = source.receiver_call();
@@ -1812,7 +1874,14 @@ impl<'a> Calls<'a> {
             if self.shadows_module(from, call.receiver, call.method) {
                 continue;
             }
-            let Some(binding) = self.bindings.get(call.receiver) else {
+            let binding = match call.arg_open.and_then(local_receiver) {
+                Some(Some(pos)) => self
+                    .destructured(call.receiver, *pos)
+                    .filter(|b| b.js_whole_require || b.js_namespace),
+                Some(None) => None,
+                None => self.bindings.get(call.receiver),
+            };
+            let Some(binding) = binding else {
                 continue;
             };
             // An imported object is not a namespace. Only methods on its
@@ -1822,9 +1891,8 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            if let Some(to) = self
-                .commonjs_object(idx, call.receiver)
-                .and_then(|m| m.get(call.method))
+            if let Some(to) =
+                Self::bound_commonjs_object(idx, binding).and_then(|m| m.get(call.method))
             {
                 if to.id != from.id {
                     send(

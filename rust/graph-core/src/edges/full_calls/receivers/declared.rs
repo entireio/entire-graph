@@ -444,13 +444,19 @@ impl<'a> Calls<'a> {
         idx: &'s Index<'a>,
         receiver: &str,
     ) -> Option<&'s HashMap<&'a str, &'a Symbol>> {
-        let binding = self.bindings.get(receiver)?;
+        Self::bound_commonjs_object(idx, self.bindings.get(receiver)?)
+    }
+
+    pub(super) fn bound_commonjs_object<'s, 'i>(
+        idx: &'s Index<'i>,
+        binding: &imports::Binding<'_>,
+    ) -> Option<&'s HashMap<&'i str, &'i Symbol>> {
         if !binding.js_whole_require || binding.resolved.len() != 1 {
             return None;
         }
         idx.declared
             .commonjs_objects
-            .get(binding.resolved.iter().next()?)
+            .get(*binding.resolved.iter().next()?)
     }
 
     // The declaration must be unique within the imported module. An alias

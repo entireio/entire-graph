@@ -116,6 +116,12 @@ The default format is JSON, one object per query:
   infer SWIG-generated sources. The `targets` description distinguishes a whole
   suite from an identified narrow command.
 - `stats`: counts, byte accounting, latency, and `index_cache_hit`.
+  A `preselection_backend` or `identifier_usage_preselection_backend`
+  of `index` identifies matches found through the committed text index.
+  `index_text_reads` counts decoded members, including repeated accesses
+  across phases. The source-read counters count blobs loaded by the
+  search engine separately. A fallback `git-tree-grep` scan runs in Git
+  and reports its scope through the backend, pass and file counts.
 - `warnings`, `partial_failures`, `completeness`: machine-readable coverage:
   which languages and how many files/symbols/relations backed this answer, and
   what was skipped or failed.

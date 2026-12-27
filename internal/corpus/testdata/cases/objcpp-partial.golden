@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=1 completeness=unsafe
+languages Objective-C++=semantic
+failure E_PARSE_ERROR "Broken.mm"  "tree-sitter syntax error nodes present: error ERROR at line 5 column 1 near \"int broken( {\""
+file "Broken.mm" Objective-C++
+symbol Objective-C++:Broken.mm:function:seed 1-1 "int seed()"
+symbol Objective-C++:Broken.mm:class:Counter 2-4 "@implementation Counter - (int)start { return seed(); } @end"
+symbol Objective-C++:Broken.mm:method:Counter.start 3-3 "- (int)start" qualified "Counter.start" in Objective-C++:Broken.mm:class:Counter
+CALLS Objective-C++:Broken.mm:method:Counter.start -> Objective-C++:Broken.mm:function:seed exact 0.92 file/symbol
+CONTAINS Objective-C++:Broken.mm:class:Counter -> Objective-C++:Broken.mm:method:Counter.start exact 1 file/symbol
+DEFINES file:Broken.mm -> Objective-C++:Broken.mm:class:Counter exact 1 file/symbol
+DEFINES file:Broken.mm -> Objective-C++:Broken.mm:function:seed exact 1 file/symbol
+DEFINES file:Broken.mm -> Objective-C++:Broken.mm:method:Counter.start exact 1 file/symbol
+records sha256 e0729fcd914407d92da4ce3bda5a95ad2158092e60be2b983ee46661a7d88e3c

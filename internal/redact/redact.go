@@ -178,6 +178,17 @@ func SourceIn(path, text string) (string, bool) {
 	return out, changed
 }
 
+// SearchSourceIn masks the same values as SourceIn, without introducing
+// the searchable word "redacted". The spans still refer to the input, so
+// a renderer can apply the usual display marker to a returned window.
+func SearchSourceIn(path, text string) (string, [][2]int) {
+	var steps int
+	out, _, spans := scan(text, commentSyntaxFor(path), &steps, func(value string) string {
+		return strings.Repeat("*", min(len(value), len(Marker)))
+	})
+	return out, spans
+}
+
 // SourceSpansIn returns the byte ranges of text, from the file at path,
 // that SourceIn rewrites, in order, so a caller holding only a slice of a
 // line (a window cut to a byte budget) can mask exactly the part of it that
@@ -249,7 +260,7 @@ func commentSyntaxFor(path string) commentSyntax {
 // scan is run with none, so it stays linear.
 func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 	var steps int
-	return scan(text, comments, &steps)
+	return scan(text, comments, &steps, mask)
 }
 
 // scan is source counting its steps in *steps: every byte a part of the scan
@@ -259,7 +270,7 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 // caller. A token or literal counts its length. Comment and regular-expression
 // bodies are scanned, and counted, by scan itself. TestSourceRunScanIsLinear
 // bounds the count, so the bound holds without timing anything.
-func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]int) {
+func scan(text string, comments commentSyntax, steps *int, mask func(string) string) (string, bool, [][2]int) {
 	if !strings.ContainsAny(text, "\"'`<@:=") && !providerToken(text) {
 		return text, false, nil
 	}
@@ -295,7 +306,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 				} else {
 					lineEnd += body
 				}
-				if masked, commentChanged, _ := scan(text[body:lineEnd], commentSyntax{}, steps); commentChanged {
+				if masked, commentChanged, _ := scan(text[body:lineEnd], commentSyntax{}, steps, mask); commentChanged {
 					out.WriteString(text[start:body])
 					out.WriteString(masked)
 					spans = append(spans, [2]int{body, lineEnd})
@@ -317,7 +328,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 				state.unclosed["/*"] = true
 			} else {
 				body, close := i+2, i+2+end
-				if masked, commentChanged, _ := scan(text[body:close], commentSyntax{}, steps); commentChanged {
+				if masked, commentChanged, _ := scan(text[body:close], commentSyntax{}, steps, mask); commentChanged {
 					out.WriteString(text[start:body])
 					out.WriteString(masked)
 					spans = append(spans, [2]int{body, close})
@@ -340,7 +351,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		closing, end := regexLiteralEnd(text, i, state.beforeTrivia(i))
 		*steps += min(i, 64) + min(len(text)-i, 256) // regexLiteralEnd's window
 		if end > i {
-			if masked, bodyChanged, _ := scan(text[i+1:closing], commentSyntaxFor(""), steps); bodyChanged {
+			if masked, bodyChanged, _ := scan(text[i+1:closing], commentSyntaxFor(""), steps, mask); bodyChanged {
 				out.WriteString(text[start : i+1])
 				out.WriteString(masked)
 				spans = append(spans, [2]int{i + 1, closing})
@@ -456,10 +467,10 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		for _, piece := range pieces {
 			*steps += 4 * (piece[1] - piece[0]) // maskRun joins, judges and masks each piece
 		}
-		masked := maskRun(text, before, enclosed || overflow, pieces)
+		masked := maskRun(text, before, enclosed || overflow, pieces, mask)
 		// A comment the run was joined across is masked on its own terms.
 		for _, c := range comments {
-			if body, commentChanged, _ := scan(text[c[0]:c[1]], commentSyntax{}, steps); commentChanged {
+			if body, commentChanged, _ := scan(text[c[0]:c[1]], commentSyntax{}, steps, mask); commentChanged {
 				masked = append(masked, maskedPiece{from: c[0], to: c[1], masked: body})
 			}
 		}
@@ -1847,7 +1858,7 @@ type maskedPiece struct {
 // value of one (enclosed: credentials={"primary": …}), or when the joined
 // text has a credential's shape, every piece is masked; otherwise each piece is masked
 // line by line (maskLiteral).
-func maskRun(text, before string, enclosed bool, pieces [][2]int) []maskedPiece {
+func maskRun(text, before string, enclosed bool, pieces [][2]int, mask func(string) string) []maskedPiece {
 	var joined strings.Builder
 	for _, piece := range pieces {
 		joined.WriteString(text[piece[0]:piece[1]])
@@ -1859,9 +1870,9 @@ func maskRun(text, before string, enclosed bool, pieces [][2]int) []maskedPiece 
 		var masked string
 		var changed bool
 		if whole {
-			masked, changed = maskLines(content)
+			masked, changed = maskLines(content, mask)
 		} else {
-			masked, changed = maskLiteral(before, content)
+			masked, changed = maskLiteral(before, content, mask)
 		}
 		if changed {
 			out = append(out, maskedPiece{piece[0], piece[1], masked})
@@ -1872,7 +1883,7 @@ func maskRun(text, before string, enclosed bool, pieces [][2]int) []maskedPiece 
 
 // maskLines masks every non-blank line of a literal's content, keeping its
 // indentation and line breaks.
-func maskLines(content string) (string, bool) {
+func maskLines(content string, mask func(string) string) (string, bool) {
 	lines := strings.Split(content, "\n")
 	changed := false
 	for index, line := range lines {
@@ -1939,7 +1950,7 @@ func secretLineValue(line string) (int, int, bool) {
 
 // maskLiteral masks a literal's content as Source describes, given the text
 // before it on its opening line.
-func maskLiteral(before, content string) (string, bool) {
+func maskLiteral(before, content string, mask func(string) string) (string, bool) {
 	if content == "" {
 		return content, false
 	}
