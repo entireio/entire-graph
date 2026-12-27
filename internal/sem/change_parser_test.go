@@ -236,7 +236,7 @@ func TestMLanguageIsOneDecisionForSnapshotsAndDiffs(t *testing.T) {
 		t.Fatal(err)
 	}
 	parsed := func(repo, rev, path, content string) string {
-		verdicts, err := treeMVerdicts(t.Context(), engine, repo, rev)
+		verdicts, err := treeMVerdicts(t.Context(), engine, repo, rev, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -292,5 +292,31 @@ func TestMLanguageIsOneDecisionForSnapshotsAndDiffs(t *testing.T) {
 	}
 	if !failed {
 		t.Fatalf("the head's f.m was not read as Objective-C: %+v", res)
+	}
+}
+
+// TestDiffVerdictAppliesTheIndexPolicy: a path the index policy drops gives
+// no evidence to the diff, as to a snapshot.
+func TestDiffVerdictAppliesTheIndexPolicy(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	engine, err := rustEnginePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := identityTestRepo(t, map[string]string{"ignored/App.xib": "<document/>\n", "f.m": "function y = f(x)\ny = x;\nend\n"})
+	admit := func(p string) bool { return !strings.HasPrefix(p, "ignored/") }
+	verdicts, err := treeMVerdicts(t.Context(), engine, repo, "HEAD", admit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := verdicts["f.m"]; v.Language != "MATLAB" {
+		t.Fatalf("f.m: %+v", v)
+	}
+	all, err := treeMVerdicts(t.Context(), engine, repo, "HEAD", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := all["f.m"]; v.Language != "Objective-C" {
+		t.Fatalf("without the policy f.m: %+v", v)
 	}
 }

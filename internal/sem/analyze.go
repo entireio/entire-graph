@@ -198,9 +198,20 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 	// listing exactly as a snapshot of it decides.
 	var baseM, headM map[string]mVerdict
 	if parser.binary != "" && slices.ContainsFunc(changed, func(f gitutil.ChangedFile) bool { return isMPath(f.Path) || isMPath(f.OldPath) }) {
+		// Each side's index policy, as its snapshot applies it.
+		admit := func(p diffIndexPolicy, tree string) (func(string) bool, error) {
+			resolved, err := p.resolvedForTree(ctx, objectRepo, tree)
+			return resolved.admitFunc(), err
+		}
 		var errBase, errHead error
-		baseM, errBase = treeMVerdicts(ctx, parser.binary, objectRepo, pinnedBase)
-		headM, errHead = treeMVerdicts(ctx, parser.binary, objectRepo, pinnedHead)
+		baseAdmit, errBase := admit(basePolicy, pinnedBase)
+		headAdmit, errHead := admit(headPolicy, pinnedHead)
+		if errBase == nil {
+			baseM, errBase = treeMVerdicts(ctx, parser.binary, objectRepo, pinnedBase, baseAdmit)
+		}
+		if errHead == nil {
+			headM, errHead = treeMVerdicts(ctx, parser.binary, objectRepo, pinnedHead, headAdmit)
+		}
 		if err := errors.Join(errBase, errHead); err != nil {
 			if ctx.Err() != nil {
 				return Result{}, ctx.Err()

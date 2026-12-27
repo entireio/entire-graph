@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
@@ -119,11 +120,15 @@ func exchangeMVerdicts(in interface{ Write([]byte) (int, error) }, dec *json.Dec
 }
 
 // treeMVerdicts decides the .m languages of one committed tree from its own
-// listing, reading only the contents the companion asks for.
-func treeMVerdicts(ctx context.Context, engine, repo, rev string) (map[string]mVerdict, error) {
+// listing, as its snapshot would see it: admit, when set, is that tree's
+// index policy. Only the contents the companion asks for are read.
+func treeMVerdicts(ctx context.Context, engine, repo, rev string, admit func(string) bool) (map[string]mVerdict, error) {
 	paths, _, err := gitutil.ListTreeFiles(ctx, repo, rev, nil)
 	if err != nil {
 		return nil, err
+	}
+	if admit != nil {
+		paths = slices.DeleteFunc(paths, func(p string) bool { return !admit(p) })
 	}
 	reader := gitutil.NewLimitedFileReader(ctx, repo, rev, maxDiffFileBytes)
 	defer reader.Close()

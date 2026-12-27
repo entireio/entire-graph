@@ -383,7 +383,7 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 	// A .m candidate is read in the language a snapshot of head reads it.
 	var mVerdicts map[string]mVerdict
 	if parser.binary != "" && slices.ContainsFunc(files, isMPath) {
-		if v, err := treeMVerdicts(ctx, parser.binary, repo, head); err == nil {
+		if v, err := treeMVerdicts(ctx, parser.binary, repo, head, options.admit); err == nil {
 			mVerdicts = v
 		} else if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
