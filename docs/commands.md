@@ -246,47 +246,6 @@ an extreme cap. `query --format text` and `explain` report no cache state.
 `explain` alone skips the per-user fallback cache directory. See the
 [operations cache guide](operations.md#cache).
 
-### Check an import boundary
-
-The standalone `graph-check` command enforces one rule per invocation. For
-example, UI files may use the public storage interface but must never import
-the storage implementation directly. Build the command alongside the Rust
-companion from the repository root and try the included fixture.
-
-```sh
-mise run build:rust
-go build -o graph-check ./cmd/graph-check
-./graph-check --repo cmd/graph-check/testdata/layers --from ui --forbid-import storage
-```
-
-This prints `"ui/panel.ts" -> "storage/db.ts"` and exits 5. Change
-`--from ui` to `--from ui/safe.ts` and it exits 0 with no output. That file
-imports `storage_public/label.ts`, which imports `storage/db.ts` in turn.
-
-`--repo` defaults to the current directory. Both rule paths are required.
-Use a repository-relative file or directory with forward slashes, or `.`
-for the whole repository. Matching is case-sensitive and respects directory
-boundaries. Colons within names such as `ui/panel:v2.ts` are valid. Drive
-prefixes such as `C:` and backslashes are rejected on every platform.
-The check reads the working tree locally with the full profile.
-It follows direct `IMPORTS` records between indexed files, including imports
-attached to symbols. External or unresolved targets and indirect paths do
-not count. A pass covers only imports the graph records.
-
-Each violating file pair appears once on stdout in sorted order, with both
-paths quoted. Help and diagnostics go to stderr. The first applicable
-condition determines the exit status.
-
-1. Invalid arguments, analysis errors, or failed writes to stdout or stderr
-   (including closed pipes) exit 1.
-2. A recorded violation exits 5 even if coverage is incomplete.
-3. A file limit that truncated the inventory exits 4. A path missing from
-   this inventory could still exist, so the check cannot report it absent.
-4. With a complete inventory, a path matching no indexed file exits 1. The
-   check identifies missing paths alongside any relevant parse failures.
-5. A remaining partial failure affecting either side of the rule exits 4.
-6. Otherwise the check exits 0.
-
 ### Package dependencies
 
 Each dependency declared in `package.json`, `Cargo.toml`, `pyproject.toml`,

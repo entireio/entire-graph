@@ -16,11 +16,16 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/entireio/entire-graph/internal/cli"
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
+// Set with -ldflags "-X main.version=..." like the graph CLI.
+var version = "dev"
+
 func main() {
+	sem.SetBuildVersion(version)
 	// A closed stdout or stderr pipe must reach the write error path.
 	signal.Ignore(syscall.SIGPIPE)
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
@@ -96,7 +101,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) (code int) {
 	errOut := bufio.NewWriter(stderr)
 	defer func() {
 		if errOut.Flush() != nil {
-			code = 1
+			code = cli.ExitError
 		}
 	}()
 	flags := flag.NewFlagSet("graph-check", flag.ContinueOnError)
@@ -104,7 +109,8 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) (code int) {
 	flags.Usage = func() {
 		fmt.Fprintln(errOut, "Usage: graph-check [--repo DIR] --from PATH --forbid-import PATH")
 		fmt.Fprintln(errOut, "List direct imports across this working-tree boundary, one file pair per line.")
-		fmt.Fprintln(errOut, "Exit 0 for no violations, 5 for violations, 4 for incomplete coverage, 1 for errors.")
+		fmt.Fprintf(errOut, "Exit 0 for no violations, %d for violations, %d for incomplete coverage (always strict), %d for no match, %d for errors.\n",
+			cli.ExitThreshold, cli.ExitIncomplete, cli.ExitNoMatch, cli.ExitError)
 		flags.PrintDefaults()
 	}
 	var repo string
@@ -122,21 +128,33 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) (code int) {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
-		return 1
+		return cli.ExitError
 	}
 	if flags.NArg() != 0 || r.from.path == "" || r.forbidden.path == "" {
 		flags.Usage()
-		return 1
+		return cli.ExitError
 	}
 	if repo == "" {
 		repo = "."
 	}
 	opts := sem.ProviderSnapshotOptions{Profile: sem.ProfileFull, Worktree: true, NoNetwork: true}
-	if err := sem.StreamSnapshot(ctx, repo, "dev", opts, r.observe); err != nil {
+	if err := sem.StreamSnapshot(ctx, repo, version, opts, r.observe); err != nil {
 		fmt.Fprintln(errOut, termsafe.Line(err.Error()))
-		return 1
+		return cli.ExitError
 	}
 	return r.report(out, errOut)
+}
+
+// These snapshot-wide warnings can hide files in either scope. Their detail
+// is for display, not a structured list of the paths that might be missing.
+func incompleteInventory(code string) bool {
+	switch code {
+	case "W_FILE_LIMIT", "W_WALK_UNREADABLE_DIRECTORY", "W_WALK_UNREADABLE_IGNORE_POLICY", "W_WALK_MOUNT_SKIPPED",
+		"W_GITDIR_POINTER_READ_BUDGET", "W_GITDIR_POINTER_UNREADABLE", "W_GITDIR_SWEEP_BUDGET",
+		"W_GITDIR_SWEEP_CANCELLED", "W_GITDIR_SWEEP_UNREADABLE_DIRECTORY":
+		return true
+	}
+	return false
 }
 
 func (r *rule) report(out, errOut io.Writer) int {
@@ -147,26 +165,34 @@ func (r *rule) report(out, errOut io.Writer) int {
 			incomplete = true
 		}
 	}
-	truncated := false
+	inventoryIncomplete := false
 	for _, w := range r.summary.Warnings {
-		if w.Code == "W_FILE_LIMIT" {
-			fmt.Fprintln(errOut, "Incomplete: W_FILE_LIMIT")
-			truncated = true
-			break
+		label := "Warning"
+		if incompleteInventory(w.Code) {
+			label = "Incomplete"
+			inventoryIncomplete = true
 		}
+		fmt.Fprintf(errOut, "%s: %s", label, termsafe.Line(w.Code))
+		if w.FilePath != "" {
+			fmt.Fprintf(errOut, " %q", w.FilePath)
+		}
+		if w.Detail != "" {
+			fmt.Fprintf(errOut, " (%s)", termsafe.Line(w.Detail))
+		}
+		fmt.Fprintln(errOut)
 	}
 	for _, pair := range slices.Sorted(maps.Keys(r.violations)) {
 		if _, err := fmt.Fprintln(out, pair); err != nil {
 			fmt.Fprintln(errOut, err)
-			return 1
+			return cli.ExitError
 		}
 	}
 	if len(r.violations) > 0 {
-		return 5
+		return cli.ExitThreshold
 	}
-	// A truncated inventory cannot establish that a scope is absent.
-	if truncated {
-		return 4
+	// An incomplete inventory cannot establish that a scope is absent.
+	if inventoryIncomplete {
+		return cli.ExitIncomplete
 	}
 	missing := false
 	for _, s := range []scope{r.from, r.forbidden} {
@@ -176,10 +202,10 @@ func (r *rule) report(out, errOut io.Writer) int {
 		}
 	}
 	if missing {
-		return 1
+		return cli.ExitNoMatch
 	}
 	if incomplete {
-		return 4
+		return cli.ExitIncomplete
 	}
 	return 0
 }

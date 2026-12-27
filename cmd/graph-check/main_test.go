@@ -29,13 +29,17 @@ func TestCheckImports(t *testing.T) {
 		{"reverse", "storage", "ui", 0, "", ""},
 		{"exact file", "ui", "storage_public/label.ts", 5,
 			"\"ui/panel.ts\" -> \"storage_public/label.ts\"\n\"ui/safe.ts\" -> \"storage_public/label.ts\"\n", ""},
-		{"missing source", "u", "storage", 1, "", "No indexed files at \"u\""},
-		{"missing target", "ui", "stor", 1, "", "No indexed files at \"stor\""},
+		{"missing source", "u", "storage", 2, "", "No indexed files at \"u\""},
+		{"missing target", "ui", "stor", 2, "", "No indexed files at \"stor\""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, stderr bytes.Buffer
 			code := run(t.Context(), []string{"--repo", repo, "--from", tc.from, "--forbid-import=" + tc.to}, &out, &stderr)
-			if code != tc.code || out.String() != tc.out || strings.TrimSpace(stderr.String()) != tc.diagnostic {
+			wantStderr := "Warning: W_WORKTREE_SNAPSHOT\n"
+			if tc.diagnostic != "" {
+				wantStderr += tc.diagnostic + "\n"
+			}
+			if code != tc.code || out.String() != tc.out || stderr.String() != wantStderr {
 				t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), stderr.String())
 			}
 		})
@@ -161,6 +165,57 @@ func TestCheckCoverage(t *testing.T) {
 	}
 }
 
+func TestCheckInventoryWarnings(t *testing.T) {
+	for _, warning := range []string{
+		"W_FILE_LIMIT", "W_WALK_UNREADABLE_DIRECTORY", "W_WALK_UNREADABLE_IGNORE_POLICY", "W_WALK_MOUNT_SKIPPED",
+		"W_GITDIR_POINTER_READ_BUDGET", "W_GITDIR_POINTER_UNREADABLE", "W_GITDIR_SWEEP_BUDGET",
+		"W_GITDIR_SWEEP_CANCELLED", "W_GITDIR_SWEEP_UNREADABLE_DIRECTORY",
+	} {
+		t.Run(warning, func(t *testing.T) {
+			r := rule{
+				from:      scope{path: "ui", files: map[string]bool{"ui/a.ts": true}},
+				forbidden: scope{path: "storage", files: map[string]bool{"storage/b.ts": true}},
+			}
+			r.summary.Warnings = []sem.ProviderWarning{
+				{Code: warning, Detail: "omitted ui/private"},
+				{Code: "W_WORKTREE_SNAPSHOT"},
+			}
+			var stderr bytes.Buffer
+			want := "Incomplete: " + warning + " (omitted ui/private)\nWarning: W_WORKTREE_SNAPSHOT\n"
+			if code := r.report(io.Discard, &stderr); code != 4 || stderr.String() != want {
+				t.Fatalf("unseen imports possible: exit %d, stderr %q", code, stderr.String())
+			}
+			r.violations = map[string]bool{"pair": true}
+			var out bytes.Buffer
+			stderr.Reset()
+			if code := r.report(&out, &stderr); code != 5 || out.String() != "pair\n" || stderr.String() != want {
+				t.Fatalf("known violation: exit %d, stdout %q, stderr %q", code, out.String(), stderr.String())
+			}
+			r.violations, r.from.files = nil, nil
+			stderr.Reset()
+			if code := r.report(io.Discard, &stderr); code != 4 || stderr.String() != want {
+				t.Fatalf("missing scope under incomplete inventory: exit %d, stderr %q", code, stderr.String())
+			}
+		})
+	}
+}
+
+func TestCheckWarningOutput(t *testing.T) {
+	r := rule{
+		from:      scope{path: "ui", files: map[string]bool{"ui/a.ts": true}},
+		forbidden: scope{path: "storage", files: map[string]bool{"storage/b.ts": true}},
+	}
+	r.summary.Warnings = []sem.ProviderWarning{
+		{Code: "W_WORKTREE_SNAPSHOT"},
+		{Code: "W_REPO_IGNORED_SOURCE", FilePath: "hidden\nfile.ts", Detail: "ignored\nby policy"},
+	}
+	var stderr bytes.Buffer
+	want := "Warning: W_WORKTREE_SNAPSHOT\nWarning: W_REPO_IGNORED_SOURCE \"hidden\\nfile.ts\" (ignored\\x0aby policy)\n"
+	if code := r.report(io.Discard, &stderr); code != 0 || stderr.String() != want {
+		t.Fatalf("informational warnings: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
 func TestCheckMissingScope(t *testing.T) {
 	for _, tc := range []struct{ present, missing string }{{"ui", "storage"}, {"storage", "ui"}} {
 		t.Run(tc.missing, func(t *testing.T) {
@@ -178,7 +233,7 @@ func TestCheckMissingScope(t *testing.T) {
 			r.summary.PartialFailures = []sem.PartialFailure{{Code: "E_PARSE_ERROR", FilePath: path, EffectScope: sem.EffectScopeFile}}
 			var stderr bytes.Buffer
 			want := "Incomplete: E_PARSE_ERROR \"" + path + "\"\nNo indexed files at \"" + tc.missing + "\"\n"
-			if code := r.report(io.Discard, &stderr); code != 1 || stderr.String() != want {
+			if code := r.report(io.Discard, &stderr); code != 2 || stderr.String() != want {
 				t.Fatalf("complete inventory: exit %d, stderr %q", code, stderr.String())
 			}
 			stderr.Reset()
@@ -199,8 +254,9 @@ func TestCheckWriteErrors(t *testing.T) {
 		t.Fatalf("unwritable help: exit %d", code)
 	}
 	args := []string{"--repo", "testdata/layers", "--from", "ui", "--forbid-import", "storage"}
-	if code := run(t.Context(), args, failedWriter{}, io.Discard); code != 1 {
-		t.Fatalf("unwritable report: exit %d", code)
+	var stderr bytes.Buffer
+	if code := run(t.Context(), args, failedWriter{}, &stderr); code != 1 || !strings.Contains(stderr.String(), io.ErrClosedPipe.Error()) {
+		t.Fatalf("unwritable report: exit %d, stderr %q", code, stderr.String())
 	}
 	t.Setenv("ENTIRE_GRAPH_MAX_FILES", "1")
 	if code := run(t.Context(), args, io.Discard, failedWriter{}); code != 1 {
