@@ -38,6 +38,13 @@ bonus proportional to the share of distinct query words the name covers.
 Repeated and absent words do not dilute that share. An exact symbol match
 keeps its full bonus.
 
+When the indexed graph resolves a covering test to a function, matching
+words in the test's name contribute to the function's score. The
+`test-name` signal identifies this evidence. A word counts once per
+function even when several tests or edges supply it. A name-only guess
+does not qualify. A selective index can omit the target, in which case
+there is no credit to transfer.
+
 Generated files carry the `generated-prior` signal and are placed in the
 `docs-and-fixtures` section rather than the primary ranking, unless the query
 asks for generated code (for example `generated`, `codegen` or `bundle`).

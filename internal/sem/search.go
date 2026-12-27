@@ -1681,7 +1681,10 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		return SearchResponse{}, err
 	}
 	q = q.withCorpusPresence(scan.fileDF)
-	candidates := scan.candidates
+	candidates := addSearchTestNames(scan.candidates, q, snapshot.Relations, symbolsByID, read, fileLanguages, options)
+	if graph != nil && graph.err != nil {
+		return SearchResponse{}, errLazySearchGraph
+	}
 	route := newLanguageRouter()
 	sparseFilesRead := selection.sparseFilesContentRead
 	if options.Deep && len(sparseQuery.terms) > 0 {
@@ -4161,9 +4164,7 @@ func candidatesForFile(q searchQuery, filePath, language string, lines []string,
 		if callable {
 			// A blank line separates a detached comment from the declaration.
 			// ContextLines limits displayed context, not the words we score.
-			for searchStart > 1 && searchLineIsComment(lines[searchStart-2]) {
-				searchStart--
-			}
+			searchStart = searchFunctionStart(lines, start)
 		} else {
 			searchStart = precedingDocumentationStart(lines, start, options.ContextLines)
 		}
@@ -4173,10 +4174,7 @@ func candidatesForFile(q searchQuery, filePath, language string, lines []string,
 		if callable || end-searchStart+1 <= options.MaxRegionLines {
 			// Count a callable once, then bound its display around the best
 			// line. Splitting first loses terms and pays the name per window.
-			snippetLines := minInt(options.MaxSnippetLines, options.MaxRegionLines)
-			if candidate, ok := makeSearchCandidate(q, filePath, language, lines, searchStart, end, symbol, snippetLines); ok {
-				r := &candidate.result
-				r.StartLine, r.EndLine = focusedSnippetRegion(searchStart, end, r.FocusLine, options.MaxRegionLines)
+			if candidate, ok := makeSearchDocument(q, filePath, language, lines, searchStart, end, symbol, options, nil); ok {
 				out = append(out, candidate)
 			}
 			continue
@@ -4568,7 +4566,18 @@ func precedingDocumentationStart(lines []string, symbolStart, limit int) int {
 	return start
 }
 
+func searchFunctionStart(lines []string, start int) int {
+	for start > 1 && searchLineIsComment(lines[start-2]) {
+		start--
+	}
+	return start
+}
+
 func makeSearchCandidate(q searchQuery, filePath, language string, lines []string, start, end int, symbol SymbolRecord, maxSnippetLines int) (searchCandidate, bool) {
+	return makeSearchDocument(q, filePath, language, lines, start, end, symbol, SearchOptions{MaxSnippetLines: maxSnippetLines}, nil)
+}
+
+func makeSearchDocument(q searchQuery, filePath, language string, lines []string, start, end int, symbol SymbolRecord, options SearchOptions, testTerms map[string]bool) (searchCandidate, bool) {
 	start, end = clampRegion(start, end, len(lines))
 	if start == 0 {
 		return searchCandidate{}, false
@@ -4580,7 +4589,7 @@ func makeSearchCandidate(q searchQuery, filePath, language string, lines []strin
 	if symbol.ID != "" {
 		nameScore, nameSignals = symbolSearchScore(q, symbol)
 	}
-	bodyRequired := pathScore == 0 && len(nameSignals) == 0 && !possibleExactName(q.pendingWords, symbol)
+	bodyRequired := len(testTerms) == 0 && pathScore == 0 && len(nameSignals) == 0 && !possibleExactName(q.pendingWords, symbol)
 	// Every ordinary source-token variant is a case-folded substring. Skip
 	// tokenizing a region that cannot qualify. Alias forms have their own
 	// boundary rules and always go through the ordinary counting path.
@@ -4601,14 +4610,15 @@ func makeSearchCandidate(q searchQuery, filePath, language string, lines []strin
 	// (StartLine <= FocusLine <= EndLine); otherwise the whole response is rejected with
 	// "invalid search result at rank N" (reproducible with --max-snippet-lines 1).
 	focus = minInt(maxInt(focus, start), end)
-	snippetStart, snippetEnd := focusedSnippetRegion(start, end, focus, maxSnippetLines)
+	start, end = focusedSnippetRegion(start, end, focus, options.MaxRegionLines)
+	snippetStart, snippetEnd := focusedSnippetRegion(start, end, focus, options.MaxSnippetLines)
 	snippet := strings.Join(lines[snippetStart-1:snippetEnd], "\n")
 	if snippetStart == snippetEnd {
 		// Join returns the sole input string unchanged. A substring of a
 		// split blob would otherwise keep the entire source file alive.
 		snippet = strings.Clone(snippet)
 	}
-	return searchCandidate{
+	candidate := searchCandidate{
 		result: SearchResult{
 			FilePath:         filePath,
 			StartLine:        start,
@@ -4632,7 +4642,11 @@ func makeSearchCandidate(q searchQuery, filePath, language string, lines []strin
 		docLength:  length,
 		baseScore:  pathScore + nameScore + searchPathPrior(q, filePath),
 		aliases:    append([]string(nil), symbol.Aliases...),
-	}, true
+	}
+	if len(testTerms) > 0 {
+		candidate.addTestNameTerms(testTerms)
+	}
+	return candidate, true
 }
 
 // searchIDFInputs is everything the idf choice depends on, gathered at one call site so the

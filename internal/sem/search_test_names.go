@@ -1,0 +1,134 @@
+package sem
+
+import (
+	"slices"
+	"strings"
+)
+
+// A covering test describes a function through its own name, never through
+// its body, enclosing suite or file name. Multiple edges (including CALLS
+// and TESTS for the same pair) give each word one vote per target.
+func searchTestNameTerms(candidates []searchCandidate, q searchQuery, relations []RelationRecord, index *searchSymbolIndex) map[string]map[string]bool {
+	if searchQuerySupplied(q, searchTestIntentWords...) {
+		return nil
+	}
+	sources := make(map[string]bool)
+	for i := range candidates {
+		r := &candidates[i].result
+		if r.SymbolID != "" && searchEnclosableSymbolKind(r.Kind) &&
+			searchResultHasSignal(*r, "symbol-name") && !searchResultHasSignal(*r, "exact-symbol") {
+			sources[r.SymbolID] = IsConventionalTestPath(r.FilePath) && searchTestNameShaped(r.SymbolName)
+		}
+	}
+	if len(sources) == 0 {
+		return nil
+	}
+	if index.lazy != nil {
+		relations = index.lazy.testNameRelations(sources)
+	}
+	names := make(map[string]map[string]int)
+	terms := make(map[string]map[string]bool)
+	for i := range relations {
+		r := &relations[i]
+		direct, selected := sources[r.FromID]
+		if !selected || r.TargetKind != "symbol" || r.FromID == r.ToID {
+			continue
+		}
+		// TESTS is inferred even for an uncertain endpoint. Require a
+		// concrete resolution independently of the relation's provenance.
+		switch knownResolutions[r.Resolution] {
+		case ProvenanceExtracted, ProvenanceInferred:
+		default:
+			continue
+		}
+		switch r.Type {
+		case "TESTS":
+			if isTestScopeMarker(*r) {
+				continue
+			}
+		case "CALLS", "ASYNC_CALLS":
+			if !direct {
+				continue
+			}
+		default:
+			continue
+		}
+		words, seen := names[r.FromID]
+		if !seen {
+			source, ok := index.lookup(r.FromID)
+			if !ok {
+				continue
+			}
+			words, _ = searchTermCounts(source.Name, q)
+			names[source.ID] = words
+		}
+		if len(words) == 0 {
+			continue
+		}
+		target, ok := index.lookup(r.ToID)
+		if !ok || !searchEnclosableSymbolKind(target.Kind) || IsConventionalTestPath(target.FilePath) {
+			continue
+		}
+		if terms[target.ID] == nil {
+			terms[target.ID] = make(map[string]bool)
+		}
+		for term := range words {
+			terms[target.ID][term] = true
+		}
+	}
+	return terms
+}
+
+func (c *searchCandidate) addTestNameTerms(terms map[string]bool) {
+	for term := range terms {
+		c.termCounts[term]++
+		c.docLength++
+	}
+	c.result.Signals = appendUnique(c.result.Signals, "test-name")
+}
+
+func addSearchTestNames(candidates []searchCandidate, q searchQuery, relations []RelationRecord, index *searchSymbolIndex, read contentReader, languages map[string]string, options SearchOptions) []searchCandidate {
+	terms := searchTestNameTerms(candidates, q, relations, index)
+	if len(terms) == 0 {
+		return candidates
+	}
+	for i := range candidates {
+		id := candidates[i].result.SymbolID
+		if words := terms[id]; len(words) > 0 {
+			candidates[i].addTestNameTerms(words)
+			delete(terms, id)
+		}
+	}
+	// A test can be the only lexical hit. Materialize its target using
+	// the same scoped graph, source reader and display limits as a direct
+	// match. Keep the pre-scoring order independent of map iteration.
+	ids := make([]string, 0, len(terms))
+	for id := range terms {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		symbol, ok := index.lookup(id)
+		if !ok {
+			continue
+		}
+		language, inScope := languages[symbol.FilePath]
+		if !inScope {
+			continue
+		}
+		text, ok := read(symbol.FilePath)
+		if !ok {
+			continue
+		}
+		lines := strings.Split(text, "\n")
+		start, end := clampRegion(symbol.StartLine, symbol.EndLine, len(lines))
+		if start == 0 {
+			continue
+		}
+		start = searchFunctionStart(lines, start)
+		if c, ok := makeSearchDocument(q, symbol.FilePath, language, lines, start, end, symbol, options, terms[id]); ok {
+			candidates = append(candidates, c)
+		}
+	}
+	return candidates
+}

@@ -120,3 +120,104 @@ func TestSearchNameBonusCountsDistinctPresentWords(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchCoveringName(t *testing.T) {
+	// A real two-file commit exercises the same target through both the
+	// in-memory graph and the committed store, including a target with
+	// no lexical match of its own.
+	repo, cache := t.TempDir(), t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Fixture")
+	git(t, repo, "config", "user.email", "fixture@local.invalid")
+	write(t, repo, "units.go", `package sampler
+// Add zest.
+func Blend() int {return 2}
+// Peel a foamy almond.
+func Peel() int {return 1}
+`)
+	write(t, repo, "units_test.go", `package sampler
+import "testing"
+func TestFoamyAlmondSmoothie(t *testing.T) {
+    if Blend() < 1 {t.Fail()}
+}
+func TestRaisinCake(t *testing.T) {
+    if Peel() < 1 {t.Fail()}
+}
+`)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "test descriptions")
+	checkFunctionLookup(t, repo, "Blend", "Peel")
+	t.Setenv(searchStoreEnv, "1")
+	for _, worktree := range []bool{true, false} {
+		for _, query := range []string{"foamy almond smoothie", "foamy almond smoothie zest"} {
+			response, err := SearchRepository(t.Context(), repo, "test", query, SearchOptions{
+				Worktree: worktree, Profile: ProfileFull, IndexAllFiles: true, TopK: 10, CacheDir: cache,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(response.Results) == 0 {
+				t.Fatalf("no results for %q", query)
+			}
+			first := response.Results[0]
+			if first.SymbolName != "Blend" || !containsString(first.Signals, "test-name") || !containsString(first.Signals, "all-query-terms") {
+				t.Errorf("worktree=%t %q first = %s %v, want all terms on Blend", worktree, query, first.SymbolName, first.Signals)
+			}
+			for _, r := range response.Results {
+				if r.SymbolName == "Peel" && containsString(r.Signals, "test-name") {
+					t.Errorf("borrowed a different test's name: %v", r.Signals)
+				}
+			}
+		}
+	}
+}
+
+func TestSearchCoveringNameUsesResolvedTargets(t *testing.T) {
+	q := buildSearchQuery("foamy almond zest")
+	symbols := []SymbolRecord{
+		{ID: "test", Name: "TestFoamyAlmond", FilePath: "units_test.go", Kind: "function"},
+		{ID: "helper", Name: "FoamyHelper", FilePath: "units_test.go", Kind: "function"},
+		{ID: "other", Name: "Almond", FilePath: "units.go", Kind: "function"},
+		{ID: "known", Name: "Blend", FilePath: "units.go", Kind: "function"},
+		{ID: "decoy", Name: "Peel", FilePath: "units.go", Kind: "function"},
+	}
+	index, err := indexSearchSymbols(t.Context(), symbols, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates := make([]searchCandidate, len(symbols))
+	for i, s := range symbols {
+		candidates[i].result = SearchResult{SymbolID: s.ID, SymbolName: s.Name, Kind: s.Kind, FilePath: s.FilePath}
+		candidates[i].termCounts = map[string]int{"zest": 1}
+		if i < 3 {
+			candidates[i].result.Signals = []string{"symbol-name"}
+		}
+	}
+	edge := func(from, kind, resolution, to string) RelationRecord {
+		return RelationRecord{FromID: from, ToID: to, Type: kind, Resolution: resolution, TargetKind: "symbol"}
+	}
+	edges := []RelationRecord{
+		edge("test", "CALLS", "package", "known"),
+		edge("test", "TESTS", "package", "known"),
+		edge("test", "CALLS", "name_only", "decoy"),
+		edge("test", "TESTS", "name_only", "decoy"),
+		edge("test", "TESTS", "", "decoy"),
+		edge("test", "ASYNC_CALLS", "unknown", "decoy"),
+		edge("test", "CALLS", "exact", "missing"),
+		edge("test", "IMPORTS", "exact", "decoy"),
+		edge("test", "CALLS", "exact", "helper"),
+		edge("helper", "CALLS", "exact", "decoy"),
+		edge("other", "CALLS", "exact", "decoy"),
+	}
+	got := addSearchTestNames(candidates, q, edges, index, nil, nil, SearchOptions{})
+	for _, c := range got {
+		want := 0
+		if c.result.SymbolID == "known" {
+			want = 1
+		}
+		if c.termCounts["foamy"] != want || c.termCounts["almond"] != want || c.termCounts["zest"] != 1 ||
+			containsString(c.result.Signals, "test-name") != (want > 0) {
+			t.Errorf("credit for %s = %v %v", c.result.SymbolID, c.termCounts, c.result.Signals)
+		}
+	}
+}
