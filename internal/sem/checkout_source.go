@@ -49,7 +49,9 @@ func addCheckouts(ctx context.Context, parent openedSource, view *checkoutView, 
 		return dir != "" || view.selected(p)
 	})
 	for _, c := range view.roots {
-		if parent.ignores.Ignored(c.Path, true) {
+		// An explicit include can reopen a file below an excluded
+		// directory. Let the parent's per-path verdict decide below.
+		if parent.ignores.Ignored(c.Path, true) && !parent.ignores.MayIncludeDescendant(c.Path) {
 			continue
 		}
 		combined.checkouts = append(combined.checkouts, c)

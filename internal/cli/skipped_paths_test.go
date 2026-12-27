@@ -345,59 +345,7 @@ func TestCheckoutSelectionAndPinnedImports(t *testing.T) {
 	}
 	check := func(text string, sub, nest bool) {
 		t.Helper()
-		var header sem.SnapshotHeader
-		first, body, _ := strings.Cut(text, "\n")
-		if err := json.Unmarshal([]byte(first), &header); err != nil {
-			t.Fatal(err)
-		}
-		checkouts := map[string]sem.Checkout{}
-		for _, c := range header.Checkouts {
-			checkouts[c.Path] = c
-		}
-		dep := checkouts["dep"]
-		if dep.Kind != "submodule" || (dep.Skipped == "") != sub || (sub && dep.Commit != pin) {
-			t.Fatalf("wrong pin or disposition: %+v", header.Checkouts)
-		}
-		if n, ok := checkouts["parts/first"]; ok != nest || (nest && (n.Kind != "nested_repository" || n.Commit != named)) {
-			t.Fatalf("wrong nested selection: %+v", header.Checkouts)
-		}
-		imports := map[string]bool{}
-		calls := map[string]bool{}
-		for line := range strings.SplitSeq(strings.TrimSpace(body), "\n") {
-			var r struct {
-				Type       string `json:"type"`
-				To         string `json:"to_id"`
-				From       string `json:"from_id"`
-				Resolution string `json:"resolution"`
-			}
-			if err := json.Unmarshal([]byte(line), &r); err != nil {
-				t.Fatal(err)
-			}
-			if r.Resolution != "import_resolved" {
-				continue
-			}
-			if r.Type == "IMPORTS" && strings.HasSuffix(r.From, ":file:app.ts") {
-				imports[strings.TrimPrefix(r.To, header.RepoKey+":file:")] = true
-			}
-			if r.Type == "CALLS" && strings.HasSuffix(r.From, ":function:use") {
-				calls[strings.TrimPrefix(r.To, header.RepoKey+":TypeScript:")] = true
-			}
-		}
-		for _, tc := range []struct {
-			path, name string
-			want       bool
-		}{
-			{"control.ts", "control", true}, {"dep/lib.ts", "pinned", sub}, {"parts/first/lib.ts", "named", nest},
-		} {
-			if imports[tc.path] != tc.want || calls[tc.path+":function:"+tc.name] != tc.want {
-				t.Fatalf("import/call for %s want %t, got imports %v calls %v", tc.path, tc.want, imports, calls)
-			}
-		}
-		for _, bad := range []string{"drifted", "dirty", "untracked.ts", "private.ts", "other/lib.ts"} {
-			if strings.Contains(body, bad) {
-				t.Fatalf("snapshot leaked %q", bad)
-			}
-		}
+		checkCheckoutSnapshot(t, text, pin, named, sub, nest)
 	}
 	plain := snapshot()
 	check(plain, false, false)
@@ -427,6 +375,63 @@ func TestCheckoutSelectionAndPinnedImports(t *testing.T) {
 	}
 	if strings.TrimSpace(gitOutput(t, child, "rev-parse", "HEAD")) != before || gitOutput(t, child, "status", "--porcelain") == "" {
 		t.Fatal("child checkout changed")
+	}
+}
+
+func checkCheckoutSnapshot(t *testing.T, text, pin, named string, sub, nest bool) {
+	t.Helper()
+	var header sem.SnapshotHeader
+	first, body, _ := strings.Cut(text, "\n")
+	if err := json.Unmarshal([]byte(first), &header); err != nil {
+		t.Fatal(err)
+	}
+	checkouts := map[string]sem.Checkout{}
+	for _, c := range header.Checkouts {
+		checkouts[c.Path] = c
+	}
+	dep := checkouts["dep"]
+	if dep.Kind != "submodule" || (!sub && dep.Skipped != "disabled") || (sub && (dep.Skipped != "" || dep.Commit != pin)) {
+		t.Fatalf("wrong pin or disposition: %+v", header.Checkouts)
+	}
+	if n, ok := checkouts["parts/first"]; ok != nest || (nest && (n.Kind != "nested_repository" || n.Commit != named)) {
+		t.Fatalf("wrong nested selection: %+v", header.Checkouts)
+	}
+	imports := map[string]bool{}
+	calls := map[string]bool{}
+	for line := range strings.SplitSeq(strings.TrimSpace(body), "\n") {
+		var r struct {
+			Type       string `json:"type"`
+			To         string `json:"to_id"`
+			From       string `json:"from_id"`
+			Resolution string `json:"resolution"`
+		}
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Resolution != "import_resolved" {
+			continue
+		}
+		if r.Type == "IMPORTS" && strings.HasSuffix(r.From, ":file:app.ts") {
+			imports[strings.TrimPrefix(r.To, header.RepoKey+":file:")] = true
+		}
+		if r.Type == "CALLS" && strings.HasSuffix(r.From, ":function:use") {
+			calls[strings.TrimPrefix(r.To, header.RepoKey+":TypeScript:")] = true
+		}
+	}
+	for _, tc := range []struct {
+		path, name string
+		want       bool
+	}{
+		{"control.ts", "control", true}, {"dep/lib.ts", "pinned", sub}, {"parts/first/lib.ts", "named", nest},
+	} {
+		if imports[tc.path] != tc.want || calls[tc.path+":function:"+tc.name] != tc.want {
+			t.Fatalf("import/call for %s want %t, got imports %v calls %v", tc.path, tc.want, imports, calls)
+		}
+	}
+	for _, bad := range []string{"drifted", "dirty", "untracked.ts", "private.ts", "other/lib.ts"} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("snapshot leaked %q", bad)
+		}
 	}
 }
 
@@ -603,4 +608,118 @@ func TestCheckoutInventoryPolicy(t *testing.T) {
 	if !strings.Contains(text, "W_FILE_LIMIT") || !strings.Contains(text, `"path":"control.ts"`) || strings.Contains(text, `"path":"dep/lib.ts"`) {
 		t.Fatalf("combined listing was not capped once in path order: %s", text)
 	}
+}
+
+func TestCheckoutWorktreeDisposition(t *testing.T) {
+	repo, pin, named := checkoutFixture(t)
+	for _, selectNamed := range []bool{false, true} {
+		args := []string{"snapshot", "--worktree"}
+		if selectNamed {
+			args = append(args, "--nested-repo", "parts/first")
+		}
+		checkCheckoutSnapshot(t, runGraph(t, repo, args...), pin, named, false, selectNamed)
+	}
+}
+
+func TestCheckoutExplicitIncludes(t *testing.T) {
+	repo, pin, named := checkoutFixture(t)
+	write(t, repo, ".graphignore", "dep/\n!dep/lib.ts\nparts/\n!parts/first/lib.ts\ncontrol.ts\n")
+	write(t, repo, "include", "dep/lib.ts\nparts/first/lib.ts\ncontrol.ts\n")
+	for _, worktree := range []bool{false, true} {
+		args := []string{"snapshot", "--submodules", "--nested-repo", "parts/first"}
+		if worktree {
+			args = append(args, "--worktree")
+		}
+		// Ordinary negation cannot reopen an excluded directory.
+		text := runGraph(t, repo, args...)
+		for _, path := range []string{"dep/lib.ts", "parts/first/lib.ts", "control.ts"} {
+			if strings.Contains(text, "\"path\":\""+path+"\"") {
+				t.Fatalf("ordinary negation reopened %s", path)
+			}
+		}
+		checkCheckoutSnapshot(t, runGraph(t, repo, append(args, "--include-file", "include")...), pin, named, true, true)
+	}
+}
+
+func TestCheckoutRelationDiffIgnoresLocalSettings(t *testing.T) {
+	repo, _, _ := checkoutFixture(t)
+	git(t, repo, "commit", "-qm", "same tree", "--allow-empty")
+	check := func(base, head string) {
+		t.Helper()
+		args := []string{"relation-diff", "--base", base, "--format", "json"}
+		if head != "" {
+			args = append(args, "--head", head)
+		}
+		var r relationDiffResponse
+		if err := json.Unmarshal([]byte(runGraph(t, repo, args...)), &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.AddedTotal+r.RemovedTotal+r.ChangedTotal != 0 || len(r.PartialFailures) > 0 || r.Truncated {
+			t.Errorf("%s to %s changed identical inputs: +%d -%d ~%d", base, head, r.AddedTotal, r.RemovedTotal, r.ChangedTotal)
+		}
+	}
+	check("HEAD~1", "HEAD")
+	git(t, repo, "config", "--local", "graph.submodules", "true")
+	check("HEAD~1", "HEAD")
+	git(t, repo, "config", "--local", "graph.nestedRepo", "parts/first")
+	check("HEAD~1", "HEAD")
+	check("HEAD", "HEAD~1")
+	git(t, repo, "config", "--local", "graph.nestedRepo", "nowhere")
+	check("HEAD", "")
+}
+
+func TestCheckoutAncestorRequiresSameSelection(t *testing.T) {
+	repo, _, _ := checkoutFixture(t)
+	cache := t.TempDir()
+	// One changed parent file must stay below the store's 5% cutoff.
+	for i := 0; i < 23; i++ {
+		write(t, repo, fmt.Sprintf("ctrl/%d.ts", i), fmt.Sprintf("export function local%d() {}\n", i))
+	}
+	git(t, repo, "add", "ctrl")
+	git(t, repo, "commit", "-qm", "parent controls")
+	sub := []string{"--submodules"}
+	nested := []string{"--nested-repo", "parts/first"}
+	both := []string{"--submodules", "--nested-repo", "parts/first"}
+	index := func(flags []string) {
+		t.Helper()
+		runGraph(t, repo, append([]string{"index", "--json", "--cache-dir", cache}, flags...)...)
+	}
+	for _, flags := range [][]string{nil, sub, nested, both} {
+		index(flags)
+	}
+	write(t, repo, "ctrl/0.ts", "export function edited() {}\n")
+	git(t, repo, "add", "ctrl/0.ts")
+	git(t, repo, "commit", "-qm", "one parent edit")
+	check := func(flags []string, task, wantPath string) {
+		t.Helper()
+		args := append([]string{"context", "--cache-dir", cache, "--allow-ancestor", "1", "--task", task}, flags...)
+		text := runGraph(t, repo, args...)
+		var r struct {
+			Stale       *sem.StoreContextStale `json:"stale"`
+			Unavailable bool                   `json:"store_unavailable"`
+		}
+		if err := json.Unmarshal([]byte(text), &r); err != nil {
+			t.Fatal(err)
+		}
+		if wantPath == "" {
+			if !r.Unavailable || r.Stale != nil {
+				t.Errorf("changed child reused an old store: %s", text)
+			}
+			return
+		}
+		if r.Unavailable || r.Stale == nil || r.Stale.CommitsBehind != 1 || !reflect.DeepEqual(r.Stale.ChangedFiles, []string{"ctrl/0.ts"}) || !strings.Contains(text, wantPath) {
+			t.Errorf("%v lost unchanged context for %s: %s", flags, task, text)
+		}
+	}
+	check(nil, "local1", "ctrl/1.ts")
+	check(sub, "pinned", "dep/lib.ts")
+	check(nested, "named", "parts/first/lib.ts")
+	check(both, "pinned", "dep/lib.ts")
+	git(t, filepath.Join(repo, "parts", "first"), "commit", "-qam", "new named HEAD")
+	check(nested, "named", "")
+	check(both, "named", "")
+	index(sub)
+	git(t, repo, "add", "dep")
+	git(t, repo, "commit", "-qm", "new child pin")
+	check(sub, "pinned", "")
 }

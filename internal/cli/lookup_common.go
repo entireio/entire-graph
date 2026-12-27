@@ -99,6 +99,13 @@ func loadGraphLookupSnapshot(ctx context.Context, opts Options, flags graphLooku
 	if err != nil {
 		return sem.ProviderSnapshot{}, "", err
 	}
+	return loadRepoLookupSnapshot(ctx, opts, repo, flags)
+}
+
+// Callers comparing revisions already have a resolved repository. They
+// must use the same parent-only inputs on both sides, including HEAD and
+// the worktree, without consulting the current checkout configuration.
+func loadRepoLookupSnapshot(ctx context.Context, opts Options, repo string, flags graphLookupFlags) (sem.ProviderSnapshot, string, error) {
 	profile, err := parseProfile(flags.Profile)
 	if err != nil {
 		return sem.ProviderSnapshot{}, "", err

@@ -482,8 +482,8 @@ Stream and record formats are specified in
 ### Include local checkouts
 
 By default Graph skips submodules and nested repositories. Run
-`entire graph health --repo . --json` to see the paths and reasons. The
-committed snapshot header also lists skipped submodules.
+`entire graph health --repo . --json` to see the paths and reasons. Both
+committed and worktree snapshots list disabled submodules in the header.
 
 Use either selection independently, or combine them. Repeat `--nested-repo`
 for each nested clone you want to include.
@@ -507,6 +507,8 @@ Child reads always use those commits, including when the parent uses
 `--worktree`. The selection is one level deep. Child paths are prefixed with
 the checkout path, so references can resolve across the combined file list.
 The parent's ignore policy and the child's committed `.graphignore` apply.
+An explicit `--include-file` can reopen a child file beneath a directory
+excluded by the parent.
 
 To make the selection local to this repository, run either or both commands
 at its root.
@@ -524,7 +526,8 @@ included config files and checked-in manifests cannot opt you in.
 Use the same selection for `index`, `health`, `snapshot`, `symbols`, `edges`,
 `query`, `def`, `neighbors`, `impact`, `explain`, `file`, `path`, `entry-points`,
 `store` and `context`. Cache entries distinguish the paths and commits used.
-Revision comparisons keep their own inputs.
+Ancestor context requires matching child selections and commits. Revision
+comparisons ignore local checkout settings on both sides.
 
 ## Diagnostics
 

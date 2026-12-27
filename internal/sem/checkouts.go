@@ -29,6 +29,7 @@ type checkoutView struct {
 	repo, tree string
 	roots      []Checkout
 	byPath     map[string]Checkout
+	links      []gitutil.TreeLink
 }
 
 type checkoutViewKey struct{}
@@ -127,7 +128,7 @@ func WithCheckouts(ctx context.Context, repo string, submodules bool, nested []s
 	if err := ctx.Err(); err != nil {
 		return ctx, err
 	}
-	view := &checkoutView{repo: abs, tree: tree, roots: roots, byPath: make(map[string]Checkout, len(roots))}
+	view := &checkoutView{repo: abs, tree: tree, roots: roots, links: links, byPath: make(map[string]Checkout, len(roots))}
 	for _, c := range roots {
 		view.byPath[c.Path] = c
 	}

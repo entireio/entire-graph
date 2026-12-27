@@ -2488,6 +2488,19 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		}
 		maxFiles = -1 // cap the combined, sorted listing once
 	}
+	// Worktree file lists omit gitlinks. Use the same committed parent
+	// that supplies pins for opt-in reads to report disabled ones too.
+	var worktreeLinks []gitutil.TreeLink
+	if options.Worktree && commit != "" {
+		if view != nil {
+			worktreeLinks = view.links
+		} else {
+			_, worktreeLinks, err = gitutil.ListTreeFiles(ctx, absRepo, commit, nil)
+			if err != nil {
+				return sourceContext{}, err
+			}
+		}
+	}
 	opened, err := openSource(ctx, absRepo, committedRevision, sourceOptions{
 		indexReaders:     indexReaders,
 		ignoreFiles:      options.IgnoreFiles,
@@ -2504,6 +2517,11 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		opened, err = addCheckouts(ctx, opened, view, resolveMaxParseBytes(options.MaxParseBytes), options.MaxFiles)
 		if err != nil {
 			return sourceContext{}, err
+		}
+	}
+	for _, link := range worktreeLinks {
+		if link.Submodule && (view == nil || !view.selected(link.Path)) && !opened.ignores.Ignored(link.Path, true) {
+			opened.checkouts = append(opened.checkouts, Checkout{Path: link.Path, Kind: SkipSubmodule, Skipped: "disabled"})
 		}
 	}
 	for _, skip := range opened.skipped {
