@@ -281,39 +281,82 @@ def edited_path(event, repo):
     return os.path.relpath(path, root)
 
 
-def empty_edit_offsets(event, edits, text, deadline):
-    """Replay unique edits on the reported preimage to locate empty replacements."""
+def unique_offset(text, part):
+    start = text.find(part)
+    if start >= 0 and text.find(part, start + 1) < 0:
+        return start
+
+
+def edit_offsets(event, edits, text, deadline):
+    """Map surviving edits to final offsets. Only a missing preimage permits inference."""
     response = event.get("tool_response")
     before = response.get("originalFile") if isinstance(response, dict) else None
+    if before is None:
+        return None
     if not isinstance(before, str) or len(before) > MAX_EDIT_CHARS:
-        return []
+        return {}
     before = before.replace("\r\n", "\n")
-    offsets = []
-    for edit in edits:
+    if before == text:
+        return {}
+    offsets = {}
+    for index, edit in enumerate(edits):
         if time.monotonic() >= deadline:
             raise TimeoutError
         if not isinstance(edit, dict):
-            return []
+            return {}
         old, new = edit.get("old_string"), edit.get("new_string")
         if not isinstance(old, str) or not old or not isinstance(new, str):
-            return []
+            return {}
         if max(len(old), len(new)) > MAX_EDIT_CHARS:
-            return []
+            return {}
         old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
-        start = before.find(old)
-        if start < 0 or before.find(old, start + 1) >= 0:
-            return []
+        start = unique_offset(before, old)
+        if start is None:
+            return {}
         end = start + len(old)
-        # Later edits can move a gap or overwrite it entirely.
+        # A later replacement shifts the spans after it and invalidates the
+        # ones it overlaps. Never relocate those by searching for a lookalike.
         delta = len(new) - len(old)
-        offsets = [(p if p < start else p + delta, multiline)
-                   for p, multiline in offsets if p < start or p >= end]
-        if not new:
-            offsets.append((start, "\n" in old))
+        offsets = {i: (p if p < start else p + delta, size)
+                   for i, (p, size) in offsets.items() if (p < start and p + size <= start) or p >= end}
+        offsets[index] = (start, len(new))
         before = before[:start] + new + before[end:]
         if len(before) > MAX_EDIT_CHARS:
-            return []
-    return offsets if before == text else []
+            return {}
+    return {i: p for i, (p, _) in offsets.items()} if before == text else {}
+
+
+def changed_lines(original, replacement):
+    """Yield half-open line ranges in the replacement, including zero-width deletions."""
+    old, new = original.splitlines(), replacement.splitlines()
+    first = 0
+    while first < min(len(old), len(new)) and old[first] == new[first]:
+        first += 1
+    while min(len(old), len(new)) > first and old[-1] == new[-1]:
+        old.pop()
+        new.pop()
+    if first == min(len(old), len(new)):
+        if len(old) != len(new):
+            yield first, len(new)
+        return
+    # Bound quadratic work on repeated lines. For a large block, only
+    # attribute runs of lines that were absent from the original block.
+    if (len(old) - first) * (len(new) - first) > 1_000_000:
+        known = set(old)
+        start = first
+        for i in range(first, len(new)):
+            if new[i] in known:
+                if i > start:
+                    yield start, i
+                start = i + 1
+        if start < len(new):
+            yield start, len(new)
+        return
+    from difflib import SequenceMatcher
+    matcher = SequenceMatcher(None, old[first:], new[first:], autojunk=False)
+    for tag, _, _, start, end in matcher.get_opcodes():
+        if tag != "equal":
+            yield first + start, first + end
 
 
 def edited_symbols(event, path, symbols, deadline):
@@ -338,51 +381,59 @@ def edited_symbols(event, path, symbols, deadline):
         matched.update(s["id"] for s in symbols if
                        s["start_line"] <= left and s.get("end_line", s["start_line"]) >= right)
 
-    has_empty = False
-    for edit in edits:
+    offsets = edit_offsets(event, edits, text, deadline)
+    intermediate = text
+    for index in reversed(range(len(edits))):
         if time.monotonic() >= deadline:
             raise TimeoutError
-        if not isinstance(edit, dict):
+        edit = edits[index]
+        if not isinstance(edit, dict) or (offsets is not None and index not in offsets):
             continue
+        original = edit.get("old_string", "")
+        if not isinstance(original, str) or len(original) > MAX_EDIT_CHARS:
+            continue
+        original = original.replace("\r\n", "\n")
         if edit.get("new_string") == "":
-            has_empty = True
-            continue
-        replacement = text_field(edit, "new_string").replace("\r\n", "\n")
-        start = text.find(replacement)
-        if not replacement or start < 0 or text.find(replacement, start + 1) >= 0:
-            continue
-        # Context lines can make the replacement unique without themselves
-        # changing. A trailing newline does not extend into the next definition.
-        original = text_field(edit, "old_string")
-        if len(original) > MAX_EDIT_CHARS:
-            continue
-        old = original.splitlines()
-        new = replacement.splitlines()
-        first = 0
-        while first < min(len(old), len(new)) and old[first] == new[first]:
-            first += 1
-        while min(len(old), len(new)) > first and old[-1] == new[-1]:
-            old.pop()
-            new.pop()
-        line = 1 + text.count("\n", 0, start)
-        if first < len(new):
-            start_line, end_line = line + first, line + len(new) - 1
-            matched.update(s["id"] for s in symbols if
-                           s["start_line"] <= end_line and s.get("end_line", s["start_line"]) >= start_line)
-        elif first < len(old):
-            # Only context survived. The gap follows the unchanged prefix.
-            match_deletion(line + first - 1, line + first)
-    if has_empty:
-        for offset, multiline in empty_edit_offsets(event, edits, text, deadline):
-            if time.monotonic() >= deadline:
-                raise TimeoutError
+            if offsets is None:
+                break  # No position at which to undo the deletion.
+            offset = offsets[index]
             left = right = 1 + text.count("\n", 0, offset)
-            if multiline and (not offset or text[offset - 1] == "\n"):
+            if "\n" in original and (not offset or text[offset - 1] == "\n"):
                 left -= 1
-            elif multiline and (offset == len(text) or text[offset] == "\n"):
+            elif "\n" in original and (offset == len(text) or text[offset] == "\n"):
                 # The edit took the preceding newline instead of the next.
                 right += 1
             match_deletion(left, right)
+            continue
+        replacement = text_field(edit, "new_string").replace("\r\n", "\n")
+        if not replacement:
+            continue
+        start = unique_offset(text, replacement)
+        if offsets is not None:
+            if start != offsets[index]:
+                continue
+        else:
+            # Without the original file, undo later edits before checking
+            # uniqueness. The only remaining copy of an overwritten value
+            # in the final file might belong to an untouched definition.
+            pos = start if intermediate is text else unique_offset(intermediate, replacement)
+            if pos is None:
+                continue
+            if index and original:
+                intermediate = intermediate[:pos] + original + intermediate[pos + len(replacement):]
+                if len(intermediate) > MAX_EDIT_CHARS:
+                    return []
+        if start is None:
+            continue
+        line = 1 + text.count("\n", 0, start)
+        for first, end in changed_lines(original, replacement):
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            if first == end:
+                match_deletion(line + first - 1, line + first)
+            else:
+                matched.update(s["id"] for s in symbols if s["start_line"] < line + end
+                               and s.get("end_line", s["start_line"]) >= line + first)
     return [s for s in symbols if s["id"] in matched]
 
 
@@ -502,12 +553,19 @@ def source_target(path):
     return name == "." or not SOURCE_DIRS.isdisjoint(parts)
 
 
+def source_or_directory(path):
+    # A source selector can narrow a directory, but not an explicit README.md.
+    return source_target(path) or not os.path.splitext(path)[1]
+
+
 # Recognize operators before unquoting. A word can join unquoted and quoted
 # parts (--regexp='a b'), and a quoted '&&' is data, never a command boundary.
+# Decline command substitutions inside double quotes. Their inner quotes
+# belong to a different shell command and could expose a quoted separator.
 SHELL_TOKEN = re.compile(
     r"""(?P<skip>[ \t\r]+|#[^\n]*|[0-9]+>&[0-9]+(?=\s|[|;&]|$))"""
-    r"""|(?P<redirect>[0-9]*>>?|&>)|(?P<operator>\|\||&&|[|&;\n])"""
-    r"""|(?P<word>(?:[^\s'"\\|&;()<>`]|'[^']*'|"(?:[^"\\`]|\\.)*"|\\.)+)""")
+    r"""|(?P<redirect>[0-9]*>>?|&>)|(?P<operator>\|[|&]|&&|[|&;\n])"""
+    r"""|(?P<word>(?:[^\s'"\\|&;()<>`]|'[^']*'|"(?:[^"\\`$]|\$(?!\()|\\.)*"|\\.)+)""")
 
 
 def shell_commands(command):
@@ -530,10 +588,12 @@ def shell_commands(command):
             return []
         elif token["redirect"]:
             redirect = True
+        elif token["operator"] == "\n" and not words:
+            continue  # A continuation newline does not consume a pending pipe.
         else:
             if words:
                 commands.append((words, piped))
-            words, piped = [], token["operator"] == "|"
+            words, piped = [], token["operator"] in ("|", "|&")
     if redirect:
         return []
     if words:
@@ -547,7 +607,7 @@ SOURCE_FLAGS = frozenset(("-g", "--glob", "--iglob", "--include", "-t", "--type"
 # In particular, -r is a replacement in rg and a recursive switch in grep.
 GREP_VALUES = PATTERN_FLAGS | SOURCE_FLAGS | frozenset("""
     -A -B -C -m --context --after-context --before-context --max-count --exclude --exclude-dir
-    --max-depth --threads
+    --label --max-depth --threads
 """.split())
 RG_VALUES = GREP_VALUES | frozenset("""
     -d -E -j -M -r -T --color --colors --context-separator --dfa-size-limit --encoding --engine
@@ -586,6 +646,8 @@ def grep_source(words, piped):
                 # or the next word, as in -nC2 and -nC 2.
                 for i, option in enumerate(arg[1:], 1):
                     flag = "-" + option
+                    if program == "rg" and option in "hV":
+                        return False
                     if flag in takes_value:
                         attached = arg[i + 1:]
                         equals = bool(attached)
@@ -614,8 +676,7 @@ def grep_source(words, piped):
     if not pattern or paths == ["-"] or (piped and not paths and program != "git"):
         return False
     if filters:
-        # A source glob can qualify a directory, but not an explicit README.md.
-        return any(filters) and (not paths or any(source_target(p) or not os.path.splitext(p)[1] for p in paths))
+        return any(filters) and (not paths or any(source_or_directory(p) for p in paths))
     if paths:
         return any(source_target(path) for path in paths)
     return program in ("git", "rg") or recursive
@@ -628,9 +689,12 @@ def source_search(event):
     if event.get("tool_name") == "Grep" and text_field(inputs, "pattern"):
         if any(k in inputs and not isinstance(inputs[k], str) for k in ("type", "glob", "path")):
             return False
+        path = text_field(inputs, "path") or "."
+        if not source_or_directory(path):
+            return False
         if inputs.get("type"):
             return text_field(inputs, "type").lower() in SOURCE_TYPES
-        return source_target(text_field(inputs, "glob", "path") or ".")
+        return source_target(text_field(inputs, "glob") or path)
     if event.get("tool_name") != "Bash":
         return False
     try:

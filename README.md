@@ -156,12 +156,13 @@ tree within that budget only if an older binary rejects `--head`. A cold index
 can take longer, in which case this session gets no prompt context.
 
 **After an edit.** `PostToolUse` reads the working tree, including uncommitted
-changes. For Edit and MultiEdit, the hook locates unique replacement text
-and excludes unchanged context lines. For deleted lines it looks for a
-definition that spans the gap. For an empty replacement, the hook replays
-the edits on the original file from the tool response. Each edit must
-match uniquely and the result must equal the current file. A Write covers
-the file.
+changes. For Edit and MultiEdit, the hook matches separate changed ranges
+and excludes unchanged lines between them. When the tool supplies the
+original file, the hook replays unique edits in order, discards overwritten
+replacements and checks the result against the current file. Without the
+original file, it checks unique replacements back to front. A deleted line
+must fall inside a definition, and an empty replacement requires the
+original file. A Write covers the file.
 
 The hook matches edits to definition spans from `entire graph file` and asks
 `entire graph impact` about up to eight definitions in one batch. The batch
@@ -177,8 +178,10 @@ project are ignored.
 **Source searches.** `PreToolUse` adds one line naming `entire graph query` for
 source searches with Grep or simple Bash invocations of `rg`, `grep`, `egrep`,
 `fgrep` and `git grep`. It checks parsed commands, file selectors and source
-directories. Quoted command text in arguments, here-documents and filters on
-piped output produce no hint. The guard runs neither the search nor the graph.
+directories. A source type or glob can narrow a directory search. An explicit
+Markdown file stays outside that scope. Quoted command text in arguments,
+unsupported command substitutions, here-documents and filters on piped output
+produce no hint. The guard runs neither the search nor the graph.
 
 The graph payload budget for prompt and edit hooks defaults to 2048 bytes.
 `ENTIRE_GRAPH_PROMPT_CONTEXT_BYTES` sets it up to 16384 bytes. Nonpositive

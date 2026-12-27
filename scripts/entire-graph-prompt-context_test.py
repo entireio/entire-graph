@@ -598,6 +598,67 @@ class T(unittest.TestCase):
         self.assertNotIn("First", answer)
         self.assertNotIn("Third", answer)
 
+    def test_multiedit_does_not_relocate_overwritten_text(self):
+        path = Path(self.d, "target.go")
+        before = "one = 2\ntwo = 1\nthree = 4\n"
+        path.write_text("one = 2\ntwo = 3\nthree = 5\n")
+        symbols = [dict(id=i, start_line=i) for i in range(1, 4)]
+        edits = [dict(old_string="three = 4", new_string="three = 5"),
+                 dict(old_string="= 1", new_string="= 2"),
+                 dict(old_string="two = 2", new_string="two = 3")]
+        event = dict(tool_name="MultiEdit", tool_input=dict(edits=edits))
+        for response in ({"originalFile": before}, {}):
+            with self.subTest(response=response):
+                event["tool_response"] = response
+                self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), symbols[1:])
+        event["tool_response"] = {"originalFile": before + "stale"}
+        self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), [])
+        edits.append(dict(old_string="two = 3", new_string="two = 1"))
+        edits.append(dict(old_string="three = 5", new_string="three = 4"))
+        event["tool_response"] = {"originalFile": before}
+        path.write_text(before)
+        self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), [])
+
+    def test_multiedit_later_edit_replaces_part_of_an_earlier_value(self):
+        path = Path(self.d, "target.go")
+        before = "one = 20\ntwo = 10\n"
+        path.write_text("one = 20\ntwo = 30\n")
+        symbols = [dict(id="one", start_line=1), dict(id="two", start_line=2)]
+        edits = [dict(old_string="10", new_string="20"), dict(old_string="two = 2", new_string="two = 3")]
+        for response in ({"originalFile": before}, {}):
+            with self.subTest(response=response):
+                event = dict(tool_name="MultiEdit", tool_input=dict(edits=edits), tool_response=response)
+                self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), symbols[1:])
+
+    def test_edit_excludes_unchanged_middle_after_line_shifts(self):
+        path = Path(self.d, "target.go")
+        old = "func A() {\n}\nfunc Same() {}\nfunc B() {\n\ty()\n}\n"
+        new = "func A() {\n\tx()\n}\nfunc Same() {}\nfunc B() {\n}\n"
+        path.write_text(new)
+        symbols = [dict(id="A", start_line=1, end_line=3), dict(id="Same", start_line=4),
+                   dict(id="B", start_line=5, end_line=6)]
+        event = dict(tool_name="Edit", tool_input=dict(old_string=old, new_string=new))
+        self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), symbols[::2])
+
+    def test_edit_keeps_distinct_changes_across_large_repeated_context(self):
+        path = Path(self.d, "target.go")
+        middle = "func Same() {\n" + "\twork()\n" * 2000 + "}\n"
+        old = "func A() { x() }\n" + middle + "func B() { y() }\n"
+        new = "func A() { p() }\n" + middle + "func B() { q() }\n"
+        path.write_text(new)
+        symbols = [dict(id="A", start_line=1), dict(id="Same", start_line=2, end_line=2003),
+                   dict(id="B", start_line=2004)]
+        event = dict(tool_name="Edit", tool_input=dict(old_string=old, new_string=new))
+        self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), symbols[::2])
+
+    def test_deleting_blank_line_between_functions_selects_neither(self):
+        path = Path(self.d, "target.go")
+        path.write_text("func A() {}\nfunc B() {}\n")
+        symbols = [dict(id="A", start_line=1), dict(id="B", start_line=2)]
+        event = dict(tool_name="Edit", tool_input=dict(old_string=" \n", new_string=""),
+                     tool_response=dict(originalFile="func A() {}\n \nfunc B() {}\n"))
+        self.assertEqual(pc.edited_symbols(event, path, symbols, float("inf")), [])
+
     def test_multiedit_limits_definitions_after_matching_replacements(self):
         path = Path(self.d, "target.go")
         edits = [{"new_string": f"line {i}\n"} for i in range(1, 11)]
@@ -650,6 +711,19 @@ class T(unittest.TestCase):
             self.assertEqual(guard(cmd), "", cmd)
         self.assertFalse(Path(self.args + ".calls").exists())
         self.assertFalse(Path(self.env["XDG_CACHE_HOME"]).exists())
+
+    def test_guard_preserves_pipe_and_quoted_word_boundaries(self):
+        def match(command):
+            return pc.source_search(dict(tool_name="Bash", tool_input=dict(command=command)))
+
+        for prefix in ("printf foo |\n\n", "printf foo | # comment\n", "printf foo |& "):
+            with self.subTest(prefix=prefix):
+                self.assertFalse(match(prefix + "rg needle"))
+                self.assertTrue(match(prefix + "rg needle src"))
+        self.assertFalse(match('printf "%s" "$(echo "a && rg needle src && b")"'))
+        self.assertTrue(match('rg "$pattern" src'))
+        self.assertTrue(match("grep -h --label=demo needle src/main.go"))
+        self.assertFalse(match("rg -h needle src"))
 
     def test_native_grep_uses_selectors_and_never_parses_the_pattern(self):
         env = dict(self.env, ENTIRE_GRAPH_GREP_GUARD="1")

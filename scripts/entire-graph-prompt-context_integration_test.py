@@ -60,6 +60,9 @@ class RealRenderer(unittest.TestCase):
         (self.repo / "late.go").write_text(
             "package fixture\n" + "".join(f"func Early{i}() {{}}\n" for i in range(1, 10)) +
             "func LateBudget() int {\n\treturn 42\n}\nfunc CheckLate() int { return LateBudget() }\n")
+        (self.repo / "ordered.go").write_text(
+            "package fixture\nfunc Untouched() int { return 2 }\nfunc Target() int { return 3 }\n"
+            "func Consumer() int { return Target() }\nfunc OtherClient() int { return Untouched() }\n")
         (self.repo / "packed.js").write_text("x" * 8000 + "\n")
 
     def warm_prompt_index(self):
@@ -138,6 +141,16 @@ class RealRenderer(unittest.TestCase):
                     self.assertIn("late.go:11 LateBudget", context)
                     self.assertIn("CheckLate (late.go:14)", context)
                     self.assertNotIn("Early", context)
+                elif expected == "separate":
+                    self.assertIn("late.go:2 Early1", context)
+                    self.assertIn("late.go:11 LateBudget", context)
+                    self.assertIn("CheckLate (late.go:14)", context)
+                    self.assertNotRegex(context, r"Early[2-9]|first 8")
+                elif expected == "target":
+                    self.assertIn("ordered.go:3 Target", context)
+                    self.assertIn("Consumer (ordered.go:4)", context)
+                    self.assertNotIn("Untouched", context)
+                    self.assertNotIn("OtherClient", context)
                 elif expected == "sample":
                     self.assertIn("first 8", context)
                     self.assertIn("late.go:9 Early8", context)
