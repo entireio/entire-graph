@@ -14,13 +14,14 @@ pub(crate) struct Facts {
 #[derive(Debug, PartialEq)]
 pub(crate) struct Parameter {
     pub name: String,
-    pub ty: String,
+    pub ty: TypeName,
     pub default: bool,
     pub repeated: bool,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Method {
+    pub formals: Vec<String>,
     pub params: Vec<Parameter>,
     pub private_to: Option<String>,
     pub abstract_decl: bool,
@@ -32,11 +33,12 @@ pub(crate) struct Argument {
     pub literal: Option<&'static str>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Form {
     Selected,
     Infix,
     Bare,
+    Local(usize),
     Shadowed,
 }
 
@@ -56,7 +58,8 @@ pub(crate) struct Declaration {
     pub in_package: bool,
     pub singleton: bool,
     // Unknown is different from a type with no explicit parents.
-    pub parents: Option<Vec<String>>,
+    pub parents: Option<Vec<Parent>>,
+    pub formals: Vec<String>,
 }
 
 fn path(n: Node, src: &[u8]) -> Option<String> {
@@ -77,29 +80,60 @@ fn path(n: Node, src: &[u8]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("."))
 }
 
-// Only named imports have a definite target. Keep the lexical scope and
-// source position until all nested type declarations have been indexed.
-pub(crate) type Imports = HashMap<String, Vec<(usize, String)>>;
+// Resolve explicit and wildcard imports at their lexical scope and source
+// position once all candidate types in the workspace are known.
+pub(crate) type Imports = HashMap<String, Vec<Import>>;
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Import {
+    pub start: usize,
+    pub target: String,
+    pub excluded: Vec<String>,
+}
 
 fn import(n: Node, scope: &str, src: &[u8], imports: &mut Imports) {
     let mut prefix = String::new();
-    let mut bind = |name: String, target: String| {
+    let mut bind = |name: String, target: String, excluded: Vec<String>| {
         imports
             .entry(qualified(scope, name))
             .or_default()
-            .push((n.start(), target));
+            .push(Import {
+                start: n.start(),
+                target,
+                excluded,
+            });
     };
     for child in expressions(n) {
+        if child.ty() == b"namespace_wildcard" {
+            bind("*".into(), prefix, vec![]);
+            return;
+        }
         if child.ty() == b"namespace_selectors" {
+            let mut excluded = Vec::new();
+            let mut wildcard = false;
             for item in expressions(child) {
+                if item.ty() == b"namespace_wildcard" {
+                    wildcard = true;
+                    continue;
+                }
                 let Some(name) = path(item.field(b"name").unwrap_or(item), src) else {
                     continue;
                 };
-                let alias = item
-                    .field(b"alias")
-                    .and_then(|v| path(v, src))
-                    .unwrap_or_else(|| name.clone());
-                bind(alias, qualified(&prefix, name));
+                // A renamed or hidden selector is excluded from this
+                // import's wildcard, including when the alias is _.
+                let alias = if let Some(node) = item.field(b"alias") {
+                    excluded.push(name.clone());
+                    let Some(alias) = path(node, src) else {
+                        continue;
+                    };
+                    alias
+                } else {
+                    name.clone()
+                };
+                bind(alias, qualified(&prefix, name), vec![]);
+            }
+            if wildcard {
+                bind("*".into(), prefix, excluded);
             }
             return;
         }
@@ -107,11 +141,57 @@ fn import(n: Node, scope: &str, src: &[u8], imports: &mut Imports) {
         prefix = qualified(&prefix, part);
     }
     if let Some((_, name)) = prefix.rsplit_once('.') {
-        bind(name.to_owned(), prefix);
+        bind(name.to_owned(), prefix, vec![]);
     }
 }
 
-fn parents(n: Node, src: &[u8]) -> Option<Vec<String>> {
+// Keep each parsed type name separate so a formal can be substituted in
+// both A and List[A] without rewriting unrelated identifiers or comments.
+#[derive(Debug, PartialEq)]
+pub(crate) struct TypeName(pub Vec<String>);
+
+fn type_name(n: Node, src: &[u8]) -> TypeName {
+    let mut parts = Vec::new();
+    let mut todo = vec![n];
+    while let Some(part) = todo.pop() {
+        match part.ty() {
+            b"generic_type" | b"type_arguments" => {
+                todo.extend(part.all_children().into_iter().rev());
+            }
+            b"comment" | b"block_comment" => {}
+            _ => {
+                let written = path(part, src)
+                    .unwrap_or_else(|| String::from_utf8_lossy(part.text(src)).into_owned());
+                let name = match written.strip_prefix("scala.") {
+                    Some(
+                        builtin @ ("Int" | "Long" | "Boolean" | "Char" | "Double" | "Float"
+                        | "Short" | "Byte" | "Any" | "Unit"),
+                    ) => builtin.to_owned(),
+                    _ => written,
+                };
+                parts.push(name);
+            }
+        }
+    }
+    TypeName(parts)
+}
+
+fn formals(n: Node, src: &[u8]) -> Vec<String> {
+    n.field(b"type_parameters")
+        .into_iter()
+        .flat_map(expressions)
+        .filter(|n| n.ty() == b"identifier")
+        .filter_map(|n| path(n, src))
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Parent {
+    pub name: String,
+    pub args: Vec<TypeName>,
+}
+
+fn parents(n: Node, src: &[u8]) -> Option<Vec<Parent>> {
     let Some(clause) = n.field(b"extend") else {
         return Some(Vec::new());
     };
@@ -127,7 +207,16 @@ fn parents(n: Node, src: &[u8]) -> Option<Vec<String>> {
             b"generic_type" => child.field(b"type")?,
             _ => child,
         };
-        names.push(path(ty, src)?);
+        let args = child
+            .field(b"type_arguments")
+            .into_iter()
+            .flat_map(expressions)
+            .map(|arg| type_name(arg, src))
+            .collect();
+        names.push(Parent {
+            name: path(ty, src)?,
+            args,
+        });
     }
     (!names.is_empty()).then_some(names)
 }
@@ -166,19 +255,9 @@ fn parameters(n: Node, src: &[u8]) -> Option<Vec<Parameter>> {
                 ty = ty.field(b"type")?;
             }
             let name = path(p.field(b"name")?, src)?;
-            let written =
-                path(ty, src).unwrap_or_else(|| String::from_utf8_lossy(ty.text(src)).into_owned());
-            // A qualified built-in can override the same unqualified type.
-            let ty = match written.strip_prefix("scala.") {
-                Some(
-                    builtin @ ("Int" | "Long" | "Boolean" | "Char" | "Double" | "Float" | "Short"
-                    | "Byte" | "Any" | "Unit"),
-                ) => builtin.to_owned(),
-                _ => written,
-            };
             Some(Parameter {
                 name,
-                ty,
+                ty: type_name(ty, src),
                 default: p.field(b"default_value").is_some(),
                 repeated,
             })
@@ -296,12 +375,74 @@ fn qualified(prefix: &str, name: String) -> String {
     }
 }
 
+// A binding is visible only in its own lexical region. Keep the regions
+// independently of the current caller: a nested def can close over a value.
+#[derive(Default)]
+struct Bindings(HashMap<String, Vec<(Range<usize>, Form)>>);
+
+impl Bindings {
+    fn collect(&mut self, n: Node, scope: Node, local: bool, src: &[u8]) {
+        let mut visible = scope.start()..scope.end();
+        let pattern = match n.ty() {
+            b"function_definition" if local => n.field(b"name"),
+            b"parameter" | b"class_parameter" | b"val_declaration" | b"var_declaration" => {
+                n.field(b"name")
+            }
+            b"val_definition" | b"var_definition" | b"case_clause" => n.field(b"pattern"),
+            b"lambda_expression" => n.field(b"parameters"),
+            b"enumerator" => {
+                // A generator does not bind its own right-hand side.
+                visible.start = n.end();
+                expressions(n).next().filter(|p| p.ty() != b"guard")
+            }
+            _ => None,
+        };
+        let Some(pattern) = pattern else { return };
+        let mut todo = vec![pattern];
+        while let Some(p) = todo.pop() {
+            match p.ty() {
+                b"identifier" => {
+                    if let Some(name) = path(p, src) {
+                        let form = if n.ty() == b"function_definition" {
+                            Form::Local(n.start())
+                        } else {
+                            Form::Shadowed
+                        };
+                        self.0
+                            .entry(name)
+                            .or_default()
+                            .push((visible.clone(), form));
+                    }
+                }
+                b"binding" => todo.extend(p.field(b"name")),
+                b"bindings"
+                | b"tuple_pattern"
+                | b"case_class_pattern"
+                | b"typed_pattern"
+                | b"capture_pattern"
+                | b"infix_pattern"
+                | b"alternative_pattern" => todo.extend(expressions(p)),
+                _ => {}
+            }
+        }
+    }
+
+    fn binding(&self, name: &str, at: usize) -> Option<Form> {
+        self.0
+            .get(name)?
+            .iter()
+            .filter(|(range, _)| range.contains(&at))
+            .min_by_key(|(range, _)| range.len())
+            .map(|(_, form)| *form)
+    }
+}
+
 pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
     let mut facts = Facts::default();
     let mut packages = vec![String::new()];
-    let mut shadows = HashMap::<usize, HashMap<String, bool>>::new();
-    let mut todo = vec![(root, None, 0, None)];
-    while let Some((n, mut owner, mut package, mut caller)) = todo.pop() {
+    let mut bindings = Bindings::default();
+    let mut todo = vec![(root, None, 0, None, root)];
+    while let Some((n, mut owner, mut package, mut caller, mut region)) = todo.pop() {
         let children = n.children();
         if let Some(name) = scala_callee(n, &children) {
             facts.direct.push(ScalaCall {
@@ -312,27 +453,17 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
         let scope = owner
             .and_then(|at| facts.types.get(&at))
             .map_or(&packages[package], |ty| &ty.path);
-        // An unqualified application can be a local function or parameter.
-        // Keep direct calls to local functions, but do not resolve a call
-        // through a parameter as a same-named method.
-        if let Some(at) = caller {
-            if matches!(
-                n.ty(),
-                b"function_definition" | b"parameter" | b"val_definition" | b"var_definition"
-            ) {
-                if let Some(name) = n
-                    .field(b"name")
-                    .or_else(|| n.field(b"pattern"))
-                    .and_then(|v| path(v, src))
-                {
-                    shadows
-                        .entry(at)
-                        .or_default()
-                        .insert(name, n.ty() == b"function_definition");
-                }
-            }
+        if matches!(
+            n.ty(),
+            b"case_clause" | b"lambda_expression" | b"for_expression"
+        ) {
+            region = n;
+        }
+        if owner.is_some() {
+            bindings.collect(n, region, caller.is_some(), src);
         }
         match n.ty() {
+            b"block" | b"indented_block" | b"template_body" => region = n,
             b"import_declaration" if caller.is_none() => import(n, scope, src, &mut facts.imports),
             b"class_definition" | b"trait_definition" | b"object_definition" => {
                 let name = n.field(b"name").and_then(|name| path(name, src));
@@ -345,10 +476,12 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
                             in_package: package != 0,
                             singleton: n.ty() == b"object_definition",
                             parents: parents(n, src),
+                            formals: formals(n, src),
                         },
                     );
                     n.start()
                 });
+                region = n;
                 caller = None;
             }
             b"function_definition" | b"function_declaration" if owner.is_some() => {
@@ -358,12 +491,14 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
                             n.start(),
                             Method {
                                 params,
+                                formals: formals(n, src),
                                 private_to: private_to(&children, src),
                                 abstract_decl: n.ty() == b"function_declaration",
                             },
                         );
                     }
                 }
+                region = n;
                 caller = Some(n.start());
             }
             b"call_expression" | b"infix_expression" => {
@@ -379,7 +514,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
                 if let Some(name) = child.field(b"name").and_then(|n| path(n, src)) {
                     packages.push(qualified(&packages[package], name));
                     if let Some(body) = child.field(b"body") {
-                        todo.push((body, None, packages.len() - 1, None));
+                        todo.push((body, None, packages.len() - 1, None, body));
                     } else {
                         package = packages.len() - 1;
                     }
@@ -388,25 +523,24 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> Exclusions {
             }
             // A new anonymous template introduces a different this.
             let nested = n.ty() == b"instance_expression" && child.ty() == b"template_body";
-            todo.push((child, if nested { None } else { owner }, package, caller));
+            todo.push((
+                child,
+                if nested { None } else { owner },
+                package,
+                caller,
+                region,
+            ));
         }
     }
-    facts.this_calls.retain_mut(|call| {
-        if call.form != Form::Bare {
-            return true;
+    for call in &mut facts.this_calls {
+        if call.form == Form::Bare {
+            if let Ok(name) = std::str::from_utf8(&src[call.method.clone()]) {
+                call.form = bindings
+                    .binding(name, call.method.start)
+                    .unwrap_or(Form::Bare);
+            }
         }
-        let Some(locals) = call.caller.and_then(|at| shadows.get(&at)) else {
-            return true;
-        };
-        let Some(local_function) = std::str::from_utf8(&src[call.method.clone()])
-            .ok()
-            .and_then(|name| locals.get(name))
-        else {
-            return true;
-        };
-        call.form = Form::Shadowed;
-        !local_function
-    });
+    }
     // Infix operators follow their left operand, which can itself be a
     // call. Both resolvers search by the callee's byte offset.
     facts.direct.sort_unstable_by_key(|site| site.name.start);

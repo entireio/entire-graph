@@ -1,66 +1,98 @@
-//! Scala method selection on an explicit `this` receiver.
+//! Scala method selection on explicit and implicit `this` receivers.
+mod parents;
 use super::*;
 use crate::syntax::call_sites::{
-    scala::{Argument, Declaration, Form, Imports, Method},
+    scala::{Argument, Declaration, Form, Imports, Method, ThisCall, TypeName},
     Exclusions,
 };
+pub(in crate::edges::full_calls) use parents::Parents;
 
 #[derive(Default)]
 pub(in crate::edges::full_calls) struct Dispatch<'a> {
     // Only the selected occurrences survive the hierarchy pass.
-    calls: HashMap<&'a str, Vec<(usize, Option<usize>, &'a Symbol)>>,
+    calls: HashMap<&'a str, Vec<Selected<'a>>>,
     pub(in crate::edges::full_calls) consumed: HashMap<&'a str, HashSet<usize>>,
+}
+
+struct Selected<'a> {
+    at: usize,
+    caller: Option<usize>,
+    method: &'a Symbol,
+    local: bool,
 }
 
 struct Owner<'a> {
     decl: &'a Declaration,
-    imports: &'a Imports,
     methods: HashMap<&'a str, Vec<(&'a Symbol, &'a Method)>>,
 }
 
-type Names<'a> = HashMap<&'a str, Option<&'a str>>;
+type Bases<'a> = HashMap<&'a str, Vec<Option<&'a str>>>;
+type Arguments<'a> = HashMap<&'a str, String>;
 
-fn lookup<'a>(names: &Names<'a>, scope: &str, name: &str) -> Option<&'a str> {
-    let mut scope = scope;
-    while !scope.is_empty() {
-        if let Some(target) = names.get(format!("{scope}.{name}").as_str()) {
-            return *target;
+fn specialize(ty: &TypeName, args: Option<&Arguments>, shadowed: &[String]) -> Option<String> {
+    let mut text = String::new();
+    for part in &ty.0 {
+        let bound = args
+            .and_then(|map| map.get(part.as_str()))
+            .filter(|_| !shadowed.contains(part));
+        text.push_str(bound.unwrap_or(part));
+        // Repeated nesting such as Pair[A, A] can grow exponentially.
+        if text.len() > 65536 {
+            return None;
         }
-        scope = scope.rsplit_once('.').map_or("", |(outer, _)| outer);
     }
-    names.get(name).copied().flatten()
+    Some(text)
 }
 
-fn parent<'a>(names: &Names<'a>, owner: &Owner, name: &str) -> Option<&'a str> {
-    let decl = owner.decl;
-    let mut scope = decl.path.as_str();
-    loop {
-        scope = scope.rsplit_once('.').map_or("", |(outer, _)| outer);
-        if scope.is_empty() && decl.in_package && !name.contains('.') {
-            return None;
-        }
-        let key = if scope.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{scope}.{name}")
+// Reverse postorder visits a child before each of its parents. Compose
+// type arguments along these same edges, including through a diamond.
+fn substitutions<'a>(
+    order: &[&'a str],
+    owners: &HashMap<&'a str, Owner<'a>>,
+    bases: &Bases<'a>,
+) -> Option<HashMap<&'a str, Arguments<'a>>> {
+    let mut result = HashMap::new();
+    for &id in order {
+        let Some(owner) = owners.get(id) else {
+            continue;
         };
-        // Only consider imports at the current scope. A nearer declaration
-        // has already won before an enclosing import is reached.
-        if let Some(bindings) = owner.imports.get(&key) {
-            let mut visible = bindings.iter().filter(|(at, _)| *at < decl.start);
-            if let Some((_, target)) = visible.next() {
-                if visible.any(|(_, other)| other != target) {
-                    return None;
-                }
-                return lookup(names, scope, target);
+        let direct = bases.get(id).into_iter().flatten();
+        for (base, parent) in direct.zip(owner.decl.parents.iter().flatten()) {
+            let Some(base) = base else { continue };
+            let Some(target) = owners.get(base) else {
+                continue;
+            };
+            let names = &target.decl.formals;
+            if names.is_empty() || names.len() != parent.args.len() {
+                continue;
             }
+            let mut values = Arguments::new();
+            for (name, ty) in names.iter().zip(&parent.args) {
+                values.insert(name, specialize(ty, result.get(id), &[])?);
+            }
+            if result.get(base).is_some_and(|existing| *existing != values) {
+                return None;
+            }
+            result.insert(*base, values);
         }
-        if let Some(target) = names.get(key.as_str()) {
-            return *target;
-        }
-        if scope.is_empty() {
-            return None;
-        }
+    }
+    Some(result)
+}
+
+struct Candidate<'a> {
+    symbol: &'a Symbol,
+    method: &'a Method,
+    types: Vec<String>,
+}
+
+impl Candidate<'_> {
+    fn same_signature(&self, other: &Self) -> bool {
+        self.types == other.types
+            && self.method.params.iter().map(|p| p.repeated).eq(other
+                .method
+                .params
+                .iter()
+                .map(|p| p.repeated))
     }
 }
 
@@ -68,11 +100,7 @@ fn parent<'a>(names: &Names<'a>, owner: &Owner, name: &str) -> Option<&'a str> {
 // parents once each, from left to right, then search reverse postorder.
 // A missing parent blocks only the portion behind it. Keep those names
 // for rejecting speculative bare calls, but never select a body there.
-fn linearize<'a>(
-    start: &'a str,
-    owners: &HashMap<&'a str, Owner<'a>>,
-    names: &Names<'a>,
-) -> (Vec<&'a str>, usize) {
+fn linearize<'a>(start: &'a str, bases: &Bases<'a>) -> (Vec<&'a str>, usize) {
     enum Step<'a> {
         Visit(Option<&'a str>),
         Finish(&'a str, bool),
@@ -92,31 +120,15 @@ fn linearize<'a>(
                 if !active.insert(id) {
                     return (vec![start], 1);
                 }
-                let owner = &owners[id];
-                let Some(parents) = &owner.decl.parents else {
-                    blocked = order.len();
-                    stack.push(Step::Finish(id, false));
-                    continue;
-                };
-                let direct: Vec<_> = parents
-                    .iter()
-                    .map(|name| parent(names, owner, name))
-                    .collect();
+                let direct = bases.get(id).map_or(&[][..], Vec::as_slice);
                 stack.push(Step::Finish(id, direct.contains(&None)));
-                stack.extend(direct.into_iter().rev().map(Step::Visit));
+                stack.extend(direct.iter().copied().rev().map(Step::Visit));
             }
             Step::Finish(id, missing) => {
                 if missing && blocked < order.len() {
                     // A missing sibling could itself extend a later trait's
                     // base. Only the later traits' own bodies are certain.
-                    let owner = &owners[id];
-                    let direct: HashSet<_> = owner
-                        .decl
-                        .parents
-                        .iter()
-                        .flatten()
-                        .filter_map(|name| parent(names, owner, name))
-                        .collect();
+                    let direct: HashSet<_> = bases[id].iter().flatten().copied().collect();
                     if let Some(i) = order[blocked..].iter().rposition(|ty| !direct.contains(ty)) {
                         blocked += i + 1;
                     }
@@ -149,17 +161,8 @@ fn accessible(method: &Method, owner: &str, caller: &str) -> bool {
             .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.'))
 }
 
-// A default belongs to a parameter position in an override chain. Names
-// belong to the selected declaration and need not agree with its bases.
-fn same_signature(a: &Method, b: &Method) -> bool {
-    a.params
-        .iter()
-        .map(|p| (&p.ty, p.repeated))
-        .eq(b.params.iter().map(|p| (&p.ty, p.repeated)))
-}
-
-fn applicable(method: &Method, defaults: &[bool], args: &[Argument]) -> Option<(bool, bool)> {
-    let params = &method.params;
+fn applicable(candidate: &Candidate, defaults: &[bool], args: &[Argument]) -> Option<(bool, bool)> {
+    let params = &candidate.method.params;
     let mut used = vec![false; params.len()];
     let mut widened = false;
     for (position, arg) in args.iter().enumerate() {
@@ -178,7 +181,7 @@ fn applicable(method: &Method, defaults: &[bool], args: &[Argument]) -> Option<(
         if let Some(literal) = arg.literal {
             // Only exclude incompatible built-in literal types. An arbitrary
             // expression or user type cannot decide between two overloads.
-            let ty = param.ty.as_str();
+            let ty = candidate.types[i].as_str();
             if ty != literal {
                 match (literal, ty) {
                     ("Int", "Long" | "Float" | "Double" | "Byte" | "Short" | "Char")
@@ -208,42 +211,137 @@ fn applicable(method: &Method, defaults: &[bool], args: &[Argument]) -> Option<(
     Some((omitted, widened))
 }
 
-fn select<'a>(methods: &[(&'a Symbol, &'a Method)], args: &[Argument]) -> Option<&'a Symbol> {
+// Concrete methods take priority over abstract declarations of the same
+// signature. A unique abstract declaration is itself a valid call target.
+fn select<'a>(methods: &[Candidate<'a>], args: &[Argument]) -> Option<&'a Symbol> {
     let mut best = None;
     let mut winner = None;
-    for (i, &(symbol, method)) in methods.iter().enumerate() {
-        if method.abstract_decl
-            || methods[..i].iter().any(|(upper, m)| {
-                !m.abstract_decl
-                    && upper.container_id != symbol.container_id
-                    && same_signature(m, method)
-            })
-        {
+    for (i, current) in methods.iter().enumerate() {
+        let method = current.method;
+        if methods.iter().enumerate().any(|(j, other)| {
+            other.symbol.container_id != current.symbol.container_id
+                && (other.method.abstract_decl, j) < (method.abstract_decl, i)
+                && other.same_signature(current)
+        }) {
             continue;
         }
+        // Defaults follow the override chain by position, not by name.
         let mut defaults: Vec<_> = method.params.iter().map(|p| p.default).collect();
-        for (_, base) in &methods[i + 1..] {
-            if same_signature(base, method) {
-                for (default, param) in defaults.iter_mut().zip(&base.params) {
+        for base in &methods[i + 1..] {
+            if base.same_signature(current) {
+                for (default, param) in defaults.iter_mut().zip(&base.method.params) {
                     *default |= param.default;
                 }
             }
         }
-        let Some(score) = applicable(method, &defaults, args) else {
+        let Some(score) = applicable(current, &defaults, args) else {
             continue;
         };
         if best == Some(score) {
             winner = None;
         } else if best.is_none_or(|prior| score < prior) {
             best = Some(score);
-            winner = Some(symbol);
+            winner = Some(current.symbol);
         }
     }
     winner
 }
 
+struct Application<'a> {
+    call: &'a ThisCall,
+    name: &'a str,
+    file: &'a str,
+    direct: bool,
+    unique: bool,
+    local: Option<&'a Symbol>,
+}
+
+struct Lookup<'i, 'a> {
+    index: &'i Index<'a>,
+    owners: HashMap<&'a str, Owner<'a>>,
+    overloaded: HashSet<(&'a str, &'a str)>,
+}
+
+impl<'i, 'a> Lookup<'i, 'a> {
+    fn new(inv: &'a Inventory, index: &'i Index<'a>) -> Self {
+        // The shared method index keeps one member per name. Never use
+        // that representative to decide between distinct JVM overloads.
+        let mut overloaded = HashSet::new();
+        for file in inv
+            .files
+            .iter()
+            .filter(|f| f.language != "Scala" && jvm(&f.language))
+        {
+            for s in file.symbols.iter().filter(|s| s.kind == "method") {
+                let owner = s.container_id.as_str();
+                let name = s.name.as_str();
+                if index
+                    .methods
+                    .get(owner)
+                    .and_then(|m| m.get(name))
+                    .is_some_and(|m| m.id != s.id)
+                {
+                    overloaded.insert((owner, name));
+                }
+            }
+        }
+        Self {
+            index,
+            owners: HashMap::new(),
+            overloaded,
+        }
+    }
+
+    // The flag identifies a single declaration, for which the ordinary
+    // direct-call pass can retain its existing file-level evidence.
+    fn method(
+        &self,
+        order: &[&'a str],
+        site: &Application,
+        bindings: &HashMap<&str, Arguments>,
+    ) -> Option<(&'a Symbol, bool)> {
+        let id = *order.first()?;
+        let name = site.name;
+        let mut methods = Vec::new();
+        for &ty in order {
+            let Some(owner) = self.owners.get(ty) else {
+                // A known JVM parent participates at its actual position,
+                // never as a fallback past an unresolved mixin.
+                if let Some(method) = self.index.methods.get(ty).and_then(|m| m.get(name)) {
+                    if methods.is_empty() {
+                        return (!self.overloaded.contains(&(ty, name)))
+                            .then_some((*method, false));
+                    }
+                    break;
+                }
+                continue;
+            };
+            for &(symbol, method) in owner.methods.get(name).into_iter().flatten() {
+                if ty != id && !accessible(method, &owner.decl.path, &self.owners[id].decl.path) {
+                    continue;
+                }
+                let types = method
+                    .params
+                    .iter()
+                    .map(|p| specialize(&p.ty, bindings.get(ty), &method.formals))
+                    .collect::<Option<_>>()?;
+                methods.push(Candidate {
+                    symbol,
+                    method,
+                    types,
+                });
+            }
+        }
+        select(&methods, &site.call.args).map(|s| (s, methods.len() == 1))
+    }
+}
+
 impl<'a> Dispatch<'a> {
-    pub(in crate::edges::full_calls) fn new(inv: &'a Inventory) -> Self {
+    pub(in crate::edges::full_calls) fn new(
+        inv: &'a Inventory,
+        index: &Index<'a>,
+        parents: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    ) -> Self {
         let files = inv.files.iter().filter_map(|file| {
             let Exclusions::ScalaCalls(facts) = &file.call_exclusions else {
                 return None;
@@ -253,28 +351,44 @@ impl<'a> Dispatch<'a> {
         if !files.clone().any(|(_, facts)| !facts.this_calls.is_empty()) {
             return Self::default();
         }
-        let mut names = Names::new();
-        let mut owners = HashMap::new();
+        let mut bases = Bases::new();
+        for (from, to) in parents {
+            bases.entry(from).or_default().push(to);
+        }
+        let mut lookup = Lookup::new(inv, index);
+        let mut method_only = HashMap::new();
         let mut sites = HashMap::new();
         for (file, facts) in files {
             let mut by_start = HashMap::new();
+            let mut unique = HashMap::new();
+            let mut functions = HashMap::new();
             for s in &file.symbols {
+                if matches!(s.kind.as_str(), "method" | "function") {
+                    functions.insert(s.source_start_byte, s);
+                }
+                if matches!(s.kind.as_str(), "method" | "function") || is_type(s) {
+                    let member = s.kind == "method";
+                    method_only
+                        .entry(s.name.as_str())
+                        .and_modify(|only| *only &= member)
+                        .or_insert(member);
+                    unique
+                        .entry(s.name.as_str())
+                        .and_modify(|one| *one = false)
+                        .or_insert(true);
+                }
                 let Some(decl) = facts.types.get(&s.source_start_byte) else {
                     continue;
                 };
                 let id = s.id.as_str();
-                if !decl.singleton {
-                    names
-                        .entry(&decl.path)
-                        .and_modify(|name| *name = None)
-                        .or_insert(Some(id));
+                if decl.parents.is_none() {
+                    bases.insert(id, vec![None]);
                 }
                 by_start.insert(s.source_start_byte, id);
-                owners.insert(
+                lookup.owners.insert(
                     id,
                     Owner {
                         decl,
-                        imports: &facts.imports,
                         methods: HashMap::new(),
                     },
                 );
@@ -286,62 +400,78 @@ impl<'a> Dispatch<'a> {
                 if s.kind != "method" || s.local {
                     continue;
                 }
-                if let Some(owner) = owners.get_mut(s.container_id.as_str()) {
+                if let Some(owner) = lookup.owners.get_mut(s.container_id.as_str()) {
                     owner.methods.entry(&s.name).or_default().push((s, method));
                 }
             }
             for call in &facts.this_calls {
-                if let Some(&id) = by_start.get(&call.owner) {
-                    if let Ok(name) = std::str::from_utf8(&file.content[call.method.clone()]) {
-                        let direct = call.form != Form::Selected
-                            && facts
-                                .direct
-                                .binary_search_by_key(&call.method.start, |d| d.name.start)
-                                .is_ok();
-                        sites.entry(id).or_insert_with(Vec::new).push((
-                            call,
-                            name,
-                            file.path.as_str(),
-                            direct,
-                        ));
-                    }
-                }
+                let Some(&id) = by_start.get(&call.owner) else {
+                    continue;
+                };
+                let Ok(name) = std::str::from_utf8(&file.content[call.method.clone()]) else {
+                    continue;
+                };
+                let direct = call.form != Form::Selected
+                    && facts
+                        .direct
+                        .binary_search_by_key(&call.method.start, |d| d.name.start)
+                        .is_ok();
+                let local = match call.form {
+                    Form::Local(at) => functions.get(&at).copied().filter(|s| s.name == name),
+                    _ => None,
+                };
+                sites.entry(id).or_insert_with(Vec::new).push(Application {
+                    call,
+                    name,
+                    file: &file.path,
+                    direct,
+                    unique: unique.get(name) == Some(&true),
+                    local,
+                });
             }
         }
         let mut result = Self::default();
         for (id, calls) in sites {
-            let (order, visible) = linearize(id, &owners, &names);
-            for (call, name, file, direct) in calls {
-                if matches!(call.form, Form::Bare | Form::Shadowed)
-                    && !order.iter().any(|ty| owners[ty].methods.contains_key(name))
+            let (order, visible) = linearize(id, &bases);
+            let bindings = substitutions(&order, &lookup.owners, &bases);
+            let incomplete = order
+                .iter()
+                .any(|ty| bases.get(ty).is_some_and(|b| b.contains(&None)));
+            for site in calls {
+                let Application {
+                    call,
+                    name,
+                    file,
+                    direct,
+                    unique,
+                    local,
+                } = site;
+                // An unrelated workspace method is not evidence for a
+                // missing parent. Leave free functions and constructors
+                // to the ordinary pass.
+                if call.form == Form::Bare
+                    && !order
+                        .iter()
+                        .any(|ty| index.methods.get(ty).is_some_and(|m| m.contains_key(name)))
+                    && (!incomplete || method_only.get(name) != Some(&true))
                 {
                     continue;
                 }
-                let methods: Vec<_> = order[..visible]
-                    .iter()
-                    .flat_map(|ty| {
-                        owners[ty]
-                            .methods
-                            .get(name)
-                            .into_iter()
-                            .flatten()
-                            .filter(|(_, m)| {
-                                *ty == id
-                                    || accessible(m, &owners[ty].decl.path, &owners[id].decl.path)
-                            })
-                            .copied()
-                    })
-                    .collect();
-                let winner = if call.form == Form::Shadowed {
-                    None
-                } else {
-                    select(&methods, &call.args)
+                let target = match call.form {
+                    Form::Local(_) => local.map(|s| (s, false)),
+                    Form::Shadowed => None,
+                    _ => bindings
+                        .as_ref()
+                        .and_then(|b| lookup.method(&order[..visible], &site, b)),
                 };
                 if direct {
-                    // The ordinary pass retains exact same-owner calls. Once
-                    // inheritance participates, never let its name-only
-                    // fallback revive a known loser or an undecidable call.
-                    if methods.len() == 1 && winner.is_some_and(|s| s.container_id == id) {
+                    // Consume undecidable calls and known losers before
+                    // the name-only fallback sees them.
+                    if target.is_some_and(|(s, single)| {
+                        single
+                            && ((s.container_id == id && call.form != Form::Bare)
+                                || (unique && call.form == Form::Bare && s.file_path == file))
+                    }) {
                         continue;
                     }
                     result
@@ -350,12 +480,14 @@ impl<'a> Dispatch<'a> {
                         .or_default()
                         .insert(call.method.start);
                 }
-                if let Some(method) = winner {
-                    result.calls.entry(id).or_default().push((
-                        call.method.start,
-                        call.caller,
+                if let Some((method, single)) = target {
+                    result.calls.entry(id).or_default().push(Selected {
+                        at: call.method.start,
+                        caller: call.caller,
                         method,
-                    ));
+                        local: local.is_some()
+                            || (single && call.form == Form::Bare && method.container_id == id),
+                    });
                 }
             }
         }
@@ -373,9 +505,15 @@ impl<'a> Dispatch<'a> {
         let Some(sites) = self.calls.get(from.container_id.as_str()) else {
             return;
         };
-        let first = sites.partition_point(|(at, ..)| *at < offset);
+        let first = sites.partition_point(|s| s.at < offset);
         let mut seen = HashSet::new();
-        for &(at, caller, method) in &sites[first..] {
+        for &Selected {
+            at,
+            caller,
+            method,
+            local,
+        } in &sites[first..]
+        {
             if at >= offset + block.len() {
                 break;
             }
@@ -386,21 +524,42 @@ impl<'a> Dispatch<'a> {
             {
                 continue;
             }
-            let call = Site {
-                receiver: "this",
-                method: &method.name,
-                arg_open: None,
-                resolved: true,
-            };
-            let (confidence, reason) = if from.container_id == method.container_id {
-                (
-                    0.9,
-                    "method call on this/self resolved to the enclosing type",
-                )
+            let edge = if local {
+                // Keep existing evidence for correct direct calls. A nearer
+                // namesake cannot replace a parsed lexical declaration.
+                let mut edge = calls
+                    .targets(Some(from), &method.name, false)
+                    .into_iter()
+                    .find(|r| r.to_id == method.id)
+                    .unwrap_or_else(|| {
+                        resolved_call(
+                            from,
+                            method,
+                            0.92,
+                            call_forms::local_reason("Scala", method),
+                            "file",
+                            "exact",
+                        )
+                    });
+                calls.call_site(&mut edge, Some(from), &method.name);
+                edge
             } else {
-                (0.82, "method call on this/self resolved to the enclosing type (inherited from a base type)")
+                let call = Site {
+                    receiver: "this",
+                    method: &method.name,
+                    arg_open: None,
+                    resolved: true,
+                };
+                let (confidence, reason) = if from.container_id == method.container_id {
+                    (
+                        0.9,
+                        "method call on this/self resolved to the enclosing type",
+                    )
+                } else {
+                    (0.82, "method call on this/self resolved to the enclosing type (inherited from a base type)")
+                };
+                call.call(from, method, confidence, reason, "type_inferred")
             };
-            let edge = call.call(from, method, confidence, reason, "type_inferred");
             if let Some(output) = calls.sites {
                 output.token(&edge, &method.name, at);
             }
@@ -413,7 +572,7 @@ impl<'a> Dispatch<'a> {
 
 #[cfg(test)]
 mod tests {
-    fn dispatch(files: &[(&str, &str)], want: &[(&str, &str)]) {
+    fn check(files: &[(&str, &str)], verify: impl Fn(&[super::Relation])) {
         let files: Vec<_> = files
             .iter()
             .map(|&(path, src)| (path.into(), src.into()))
@@ -427,23 +586,334 @@ mod tests {
             }
             crate::populate_with_options(&mut inv, 1, false);
             assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            let mut rows = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| rows.push(r));
+            verify(&rows);
+        }
+    }
+
+    fn call_pairs(
+        rows: &[super::Relation],
+        keep: impl Fn(&super::Relation) -> bool,
+    ) -> Vec<(&str, &str)> {
+        let mut pairs: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && keep(r))
+            .map(|r| {
+                (
+                    r.from_id.rsplit(':').next().unwrap(),
+                    r.to_id.rsplit(':').next().unwrap(),
+                )
+            })
+            .collect();
+        pairs.sort_unstable();
+        pairs
+    }
+
+    fn dispatch(files: &[(&str, &str)], want: &[(&str, &str)]) {
+        check(files, |rows| {
             let mut got = Vec::new();
-            crate::edges::resolve(&inv, &mut |r| {
+            for r in rows {
                 if r.kind == "CALLS" && r.from_id.ends_with(".run") {
                     assert_eq!(r.resolution, "type_inferred");
-                    got.push((r.from_id, r.to_id));
+                    got.push((&r.from_id, &r.to_id));
                 }
-            });
+            }
             got.sort();
-            assert_eq!(got.len(), want.len(), "cached={cached}: {got:?}");
+            assert_eq!(got.len(), want.len(), "{got:?}");
             for &(from, to) in want {
                 assert!(
                     got.iter()
                         .any(|(a, b)| a.ends_with(from) && b.ends_with(to)),
-                    "cached={cached}, missing {from} -> {to}: {got:?}"
+                    "missing {from} -> {to}: {got:?}"
                 );
             }
-        }
+        });
+    }
+
+    #[test]
+    fn scala_abstract_methods_are_targets_until_a_concrete_override_wins() {
+        dispatch(
+            &[(
+                "Abstract.scala",
+                r#"
+                trait Contract { def go(): Int; def run() = this.go() }
+                abstract class Derived extends Contract { override def go(): Int; override def run() = this.go() }
+                trait First extends Contract { def go(): Int = 1 }
+                trait Last extends Contract { def go(): Int }
+                class Both extends First with Last { override def run() = this.go() }
+                trait Overloaded { def go(n: Int): Int; def go(s: String): Int; def run() = this.go(unknown) }
+            "#,
+            )],
+            &[
+                ("Contract.run", "Contract.go"),
+                ("Derived.run", "Derived.go"),
+                ("Both.run", "First.go"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_specializes_inherited_parameters_before_comparing_overrides() {
+        dispatch(
+            &[(
+                "Applied.scala",
+                r#"
+                class Root[A] { def go(x: A): Int = 0 }
+                class Direct extends Root[Int] { override def go(x: Int) = x; def run() = this.go(1) }
+                class Mid[B] extends Root[B]
+                class Via extends Mid[scala.Int] { override def go(x: Int) = x; def run() = this.go(1) }
+                class SeqBase[A] extends Root[List[A]]
+                class SeqChild extends SeqBase[String] {
+                    override def go(x: List[String]) = 1
+                    def run(xs: List[String]) = this.go(xs)
+                }
+                class Extra extends Root[String] { def go(x: Int) = x; def run() = this.go("s") }
+                class Other extends Root[String] { def go(x: Int) = x; def run() = this.go(1) }
+                class Unsure extends Root[String] { def go(x: Int) = x; def run() = this.go(value) }
+                trait Default[A] { def foo(x: A = ???): Int = 0 }
+                class Chosen extends Default[Int] { override def foo(value: Int) = value; def run() = this.foo() }
+            "#,
+            )],
+            &[
+                ("Direct.run", "Direct.go"),
+                ("Via.run", "Via.go"),
+                ("SeqChild.run", "SeqChild.go"),
+                ("Extra.run", "Root.go"),
+                ("Other.run", "Other.go"),
+                ("Chosen.run", "Chosen.foo"),
+            ],
+        );
+    }
+
+    #[test]
+    fn scala_unresolved_parents_never_borrow_an_unrelated_method() {
+        check(
+            &[(
+                "Unknown.scala",
+                r#"
+                class Trap { def go(x: Int): Int = x }
+                class Opaque extends Missing { def run() = go(1) }
+                class Selected extends Missing { def run() = this.go(1) }
+                class Local extends Missing { def run() = { def go(x: Int) = x; go(1) } }
+                class Known extends Missing { def go(x: Int): Int = x; def run() = go(1) }
+                def helper(x: Int): Int = x
+                class Free extends Missing { def run() = helper(1) }
+            "#,
+            )],
+            |rows| {
+                let calls = call_pairs(rows, |r| r.from_id.ends_with(".run"));
+                assert_eq!(
+                    calls,
+                    [
+                        ("Free.run", "helper"),
+                        ("Known.run", "Known.go"),
+                        ("Local.run", "Local.go")
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_local_function_uses_its_declaration_and_actual_caller() {
+        check(
+            &[(
+                "Local.scala",
+                r#"
+                trait Base { def go(x: Int): Int = x }
+                class Early extends Base {
+                    def run() = {
+                        val a = go(1)
+                        val b = a + 2
+                        def go(x: Int) = x + 1
+                        b
+                    }
+                }
+                class Later extends Base {
+                    def run() = {
+                        def go(x: Int) = x
+                        def use() = go(1)
+                        use()
+                    }
+                }
+                class Both extends Base { def run() = { { def go(x: Int) = x; go(1) }; go(2) } }
+            "#,
+            )],
+            |rows| {
+                let calls = call_pairs(rows, |r| r.to_id.ends_with(".go"));
+                assert_eq!(
+                    calls,
+                    [
+                        ("Both.run", "Base.go"),
+                        ("Both.run", "Both.go"),
+                        ("Early.run", "Early.go"),
+                        ("Later.use", "Later.go")
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_local_bindings_shadow_only_within_their_lexical_ranges() {
+        check(
+            &[(
+                "Scopes.scala",
+                r#"
+                trait Base { def go(x: Int): Int = x }
+                class Member extends Base { val go = (x: Int) => x; def run() = go(1) }
+                class Param(go: Int => Int) extends Base { def run() = go(1) }
+                class Local extends Base { def run() = { def go(x: Int) = x; go(1) } }
+                class Outer extends Base { def run(go: Int => Int) = { def inner() = go(1); inner() } }
+                class Lambda extends Base { def run(xs: List[Int => Int]) = xs.map(go => go(1)) }
+                class Typed extends Base { def run(xs: List[Int => Int]) = xs.map((go: Int => Int) => go(1)) }
+                class Match extends Base { def run(x: Option[Int => Int]) = x match {
+                    case Some(go) if go(1) > 0 => go(2)
+                    case _ => 0
+                } }
+                class Yield extends Base { def run(xs: List[Int => Int]) = for (go <- xs; if go(1)>0) yield go(2) }
+                class Block extends Base { def run() = { { val go = (x: Int) => x; go(1) }; go(2) } }
+                class Sibling extends Base { def run(xs: List[Int => Int]) = { xs.map(go => go(1)); go(2) } }
+                class Explicit extends Base { def run(go: Int => Int) = this.go(1) }
+                class Caller { def go(x: Int) = x; def run() = { { val go = (x: Int) => x; go(1) }; go(2) } }
+            "#,
+            )],
+            |rows| {
+                let calls = call_pairs(rows, |r| r.to_id.ends_with(".go"));
+                assert_eq!(
+                    calls,
+                    [
+                        ("Block.run", "Base.go"),
+                        ("Caller.run", "Caller.go"),
+                        ("Explicit.run", "Base.go"),
+                        ("Local.run", "Local.go"),
+                        ("Sibling.run", "Base.go")
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_parents_and_calls_share_package_import_and_template_visibility() {
+        check(
+            &[
+                ("Empty.scala", "object Scope { trait Right { def go() = 0 } }"),
+                ("Lib.scala", "package lib\nobject Scope { trait Right { def go() = 1 } }\ntrait Service { def go() = 2 }"),
+                ("Trap.scala", "package trap\ntrait Service { def go() = 3 }"),
+                ("Client.scala", r#"
+                    package app
+                    class Hidden extends Scope.Right { def run() = this.go() }
+                    object Inside {
+                        import lib.Service
+                        trait Service { def go() = 4 }
+                        class Local extends Service { def run() = this.go() }
+                    }
+                    object Via {
+                        import lib.Scope
+                        class Qualified extends Scope.Right { def run() = this.go() }
+                    }
+                    object Miss {
+                        import missing.Scope
+                        class Unknown extends Scope.Right { def run() = this.go() }
+                    }
+                    object Star {
+                        import lib._
+                        class Wild extends Service { def run() = this.go() }
+                    }
+                    object Excluded {
+                        import lib.{Service => _, _}
+                        class Exclude extends Service { def run() = this.go() }
+                    }
+                    object Renamed {
+                        import lib.{Service => Alias, _}
+                        class Original extends Service { def run() = this.go() }
+                        class Chosen extends Alias { def run() = this.go() }
+                    }
+                    object Clash {
+                        import lib._
+                        import trap._
+                        class Ambiguous extends Service { def run() = this.go() }
+                    }
+                "#),
+            ],
+            |rows| {
+                let targets = |kind: &str, from: &str| {
+                    let suffix = format!(":{from}");
+                    rows.iter()
+                        .filter(|r| r.kind == kind && r.from_id.ends_with(&suffix))
+                        .map(|r| r.to_id.as_str())
+                        .collect::<Vec<_>>()
+                };
+                for (owner, file, base) in [
+                    ("Local", "Client", "Service"),
+                    ("Qualified", "Lib", "Right"),
+                    ("Wild", "Lib", "Service"),
+                    ("Chosen", "Lib", "Service"),
+                ] {
+                    assert_eq!(targets("IMPLEMENTS", owner),
+                        [format!("fixture:Scala:{file}.scala:trait:{base}")]);
+                    assert_eq!(targets("CALLS", &format!("{owner}.run")),
+                        [format!("fixture:Scala:{file}.scala:method:{base}.go")]);
+                }
+                for blocked in ["Hidden", "Unknown", "Ambiguous", "Exclude", "Original"] {
+                    assert!(targets("CALLS", &format!("{blocked}.run")).is_empty());
+                    for kind in ["IMPLEMENTS", "EXTENDS", "INHERITS"] {
+                        assert!(targets(kind, blocked).iter().all(|id| id.starts_with("external:")));
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn scala_jvm_parents_preserve_known_methods_and_block_unknown_mixins() {
+        dispatch(
+            &[
+                ("Over.java", "package app;\nclass Over { int pick(int x) {return 1;} int pick(String x) {return 2;} }"),
+                (
+                    "J.java",
+                    "package app;\npublic class J { public int help() { return 1; } }",
+                ),
+                (
+                    "Decoys.java",
+                    "package app;\nclass Home { int go() { return 0; } }\nclass Twin { int go() { return 0; } }",
+                ),
+                ("K.kt", "package app\nopen class K { fun kHelp(): Int = 1 }\nopen class Twin { fun go(): Int = 2 }"),
+                (
+                    "G.groovy",
+                    "package app\nclass G { int gHelp() { return 1 } }",
+                ),
+                (
+                    "Trap.java",
+                    "package trap;\nclass J { public int help() { return 0; } }",
+                ),
+                (
+                    "Child.scala",
+                    r#"
+                    package app
+                    class Home { def go(): Int = 1 }
+                    class Local extends Home { def run() = this.go() }
+                    class UnknownParent extends Twin { def run() = this.go() }
+                    class Ambiguous extends Over { def run() = this.pick(value) }
+                    class Direct extends J { def run() = this.help() }
+                    class Mid extends J
+                    class Via extends Mid { def run() = this.help() }
+                    class Mixed extends J with Unknown { def run() = this.help() }
+                    class KChild extends K { def run() = this.kHelp() }
+                    class GChild extends G { def run() = this.gHelp() }
+                "#,
+                ),
+            ],
+            &[
+                ("Local.run", "Child.scala:method:Home.go"),
+                ("Direct.run", "J.java:method:J.help"),
+                ("Via.run", "J.java:method:J.help"),
+                ("KChild.run", "K.kHelp"),
+                ("GChild.run", "G.gHelp"),
+            ],
+        );
     }
 
     #[test]

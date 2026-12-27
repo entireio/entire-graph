@@ -322,10 +322,8 @@ impl<'a> Index<'a> {
         bindings: impl Fn(&str) -> Option<&'b imports::Bindings<'b>>,
     ) -> Self {
         let type_imports = &modules.type_imports;
-        let mut index = Self {
-            scala: receivers::scala::Dispatch::new(inv),
-            ..Self::default()
-        };
+        let mut index = Self::default();
+        let scala = receivers::scala::Parents::new(inv, type_imports);
         index.cpp_externs(inv);
         let mut ambiguous = HashSet::new();
         let without_const = std::cell::RefCell::new(HashSet::new());
@@ -471,8 +469,13 @@ impl<'a> Index<'a> {
                     index.interfaces.insert(&from.id);
                 }
                 let confidence = if from.language == "C#" { 0.7 } else { 0.9 };
-                edges.extend(
+                let direct = if from.language == "Scala" {
+                    scala.bases(from)
+                } else {
                     bases(from, &file.content)
+                };
+                edges.extend(
+                    direct
                         .into_iter()
                         .map(|(name, extends)| (from, name, extends, confidence)),
                 );
@@ -556,7 +559,11 @@ impl<'a> Index<'a> {
                 // class it decides wins over the type-import choice below,
                 // even a blocked one.
                 let aliased = aliases.base(file, from, &spelling, extends == Some(true), binding);
-                let choice = if let Some((module, member)) = &imported {
+                let choice = if from.language == "Scala" {
+                    scala
+                        .resolve(from, &spelling)
+                        .map_or(type_imports::Choice::Blocked, type_imports::Choice::Bound)
+                } else if let Some((module, member)) = &imported {
                     type_imports.python_type(
                         modules,
                         file,
@@ -568,7 +575,10 @@ impl<'a> Index<'a> {
                 } else {
                     type_imports.choose(file, Some(from), &spelling, binding, candidates.clone())
                 };
-                if matches!(choice, type_imports::Choice::Blocked)
+                // Keep an unresolved Scala base in its written position. It
+                // can mask earlier methods, even with a workspace namesake.
+                if from.language != "Scala"
+                    && matches!(choice, type_imports::Choice::Blocked)
                     && candidates.clone().next().is_some()
                     && aliased.is_none()
                 {
@@ -633,6 +643,16 @@ impl<'a> Index<'a> {
                 });
             }
         }
+        index.scala = receivers::scala::Dispatch::new(
+            inv,
+            &index,
+            index
+                .bases
+                .values()
+                .flatten()
+                .filter(|base| jvm(&base.from.language))
+                .map(|base| (base.from.id.as_str(), base.to.map(|s| s.id.as_str()))),
+        );
         index.objc = super::objc::Methods::new(inv, &index.parent);
         index
     }

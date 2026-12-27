@@ -322,7 +322,7 @@ pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
     match lang {
         Language::Clojure | Language::Go | Language::OCaml => true,
         Language::Ruby => src.windows(3).any(|s| s == b"def"),
-        // A parent-only file such as `trait Via extends Right` has no calls.
+        // Parse parent-only files too. Linearization needs their declarations.
         Language::Scala => true,
         Language::TypeScript => IMPORT.is_match(src),
         Language::Kotlin => src.windows(2).any(|s| s == b"->"),

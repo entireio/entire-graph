@@ -64,9 +64,18 @@ wins over one in `Left`. If both traits extend `Root` and only `Left`
 overrides `go`, the shared `Root` comes after `Left`. The same order
 applies to `this.go()`, `(this).go()`, `this go ()` and an unshadowed
 call to an inherited `go()`. Only parsed parent types participate.
-A nearer nested type takes precedence over an outer import.
+The inheritance edges and method lookup use the same parent declarations.
+A type declared in the current template takes precedence over an import.
+An explicit import can name a qualifier, and a wildcard respects renamed
+or excluded types. A known JVM base can supply an inherited method.
+Parameters, local functions, member values and pattern bindings shadow
+bare calls only where the binding is visible.
 
-An override can inherit default arguments from its base signature.
+An override can inherit default arguments from its base signature. For
+example, `Root[A].go(x: A)` and an override of `go(x: Int)` in a child
+of `Root[Int]` have the same parameter type. A concrete implementation
+wins over an abstract declaration of the same signature. With no such
+implementation, a unique abstract declaration remains a call target.
 Named arguments and literal types can rule out overloads. If several
 targets remain equally applicable, the resolver emits no call. A missing
 final mixin blocks lookup through it, but an external ancestor above a
