@@ -294,6 +294,7 @@ pub(super) fn resolve_package_with_budget(
         let mut in_factory = false;
         let mut closure_depth = 0usize;
         let mut fn_body_depth = 0usize;
+        let mut skip_body_scopes: HashSet<usize> = HashSet::new();
         let mut stack = vec![WalkStep::Enter(pf.root, 0usize)];
 
         while let Some(step) = stack.pop() {
@@ -488,7 +489,8 @@ pub(super) fn resolve_package_with_budget(
                         }
                     }
 
-                    let enters_scope = is_scope_node(n.ty());
+                    let enters_scope = is_scope_node(n.ty())
+                        && !(n.ty() == b"block" && skip_body_scopes.remove(&n.start()));
                     let next_depth = if enters_scope { depth + 1 } else { depth };
                     if enters_scope {
                         scopes.push();
@@ -511,6 +513,9 @@ pub(super) fn resolve_package_with_budget(
 
                     if matches!(n.ty(), b"function_declaration" | b"method_declaration") {
                         current_decl = Some(n);
+                        if let Some(body) = n.field(b"body") {
+                            skip_body_scopes.insert(body.start());
+                        }
                         if let Some((recv_ty, fname)) = fn_key(n, src) {
                             current_fn = if recv_ty.is_empty() && fname == "init" {
                                 init_decl_fn_key(pidx, n.start())
@@ -533,7 +538,7 @@ pub(super) fn resolve_package_with_budget(
                                 .map(|s| s.id.clone())
                                 .unwrap_or_default();
                             in_factory = facts.factories.contains_key(&current_fn);
-                            fn_body_depth = scopes.scopes.len() + 1;
+                            fn_body_depth = scopes.scopes.len();
                             let (direct, wrapped) = n
                                 .field(b"body")
                                 .map(|b| returned_router_names(b, src))
@@ -557,6 +562,9 @@ pub(super) fn resolve_package_with_budget(
                     } else if n.ty() == b"func_literal" {
                         closure_depth += 1;
                         stack.push(WalkStep::ExitClosure);
+                        if let Some(body) = n.field(b"body") {
+                            skip_body_scopes.insert(body.start());
+                        }
                         if let Some(bound) = pending_closures.remove(&n.start()) {
                             if let Some(param) = n.field(b"parameters").and_then(|p| {
                                 p.children()

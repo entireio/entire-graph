@@ -2735,4 +2735,41 @@ func shadowed(r *gin.Engine, endpoint string) {
 			t.Fatalf("callback func type param hid write to package var prefix (routes: %v)", routeRelationKeys(snapshot))
 		}
 	})
+
+	t.Run("named_result_constructor_emits_routes", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "router.go", `package app
+
+import "github.com/gin-gonic/gin"
+
+func h(c *gin.Context) {}
+func condH(c *gin.Context) {}
+func otherEngine() *gin.Engine { return nil }
+
+func newRouter() (r *gin.Engine) {
+	r = gin.New()
+	r.GET("/x", h)
+	return
+}
+
+func condReassign(cond bool) (r *gin.Engine) {
+	r = gin.New()
+	if cond {
+		r = otherEngine()
+	}
+	r.GET("/stale", condH)
+	return
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "h", "/x"); !ok {
+			t.Fatalf("named-result constructor lost /x (routes: %v)", routeRelationKeys(snapshot))
+		}
+		if hasAnyRoute(snapshot, "/stale") {
+			t.Fatalf("conditional reassignment in if block leaked /stale (routes: %v)", routeRelationKeys(snapshot))
+		}
+	})
 }
