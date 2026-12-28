@@ -11,6 +11,7 @@ macro_rules! re {
     }};
 }
 mod markup;
+pub(crate) use markup::csharp_inputs;
 mod vb;
 
 const VB: &str = "Visual Basic .NET";

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -102,6 +103,33 @@ func TestRealBuildAgainstItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := build{Label: "head", Graph: graph, Core: core, Data: filepath.Join(work, "data")}
+	// Exercise real streams, including diagnostics, before record normalization.
+	cache, err := newBaselineCache(t.TempDir(), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	key, err := fixtureKey(ctx, fixture{Name: "committed", Files: committed}, dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached := cachedBaseline{b, cache, key}
+	for _, profile := range profiles {
+		raw, refusal, err := b.snapshot(ctx, dir, profile, false, 0)
+		if err != nil || refusal != "" {
+			t.Fatalf("%s: %v %s", profile, err, refusal)
+		}
+		for _, state := range []string{"cold", "warm"} {
+			data, refusal, err := cached.snapshot(ctx, dir, profile, false, 0)
+			if err != nil || refusal != "" || !bytes.Equal(data, raw) {
+				t.Fatalf("%s %s differs from uncached output: %v %s", profile, state, err, refusal)
+			}
+		}
+		t.Logf("%s: %d identical bytes uncached, cold and warm", profile, len(raw))
+	}
+	if cache.hits.Load() != 3 || cache.misses.Load() != 3 {
+		t.Fatalf("hits=%d misses=%d", cache.hits.Load(), cache.misses.Load())
+	}
 	recs, err := snapshotRecords(context.Background(), b, dir, "full", false, 0)
 	if err != nil {
 		t.Fatal(err)

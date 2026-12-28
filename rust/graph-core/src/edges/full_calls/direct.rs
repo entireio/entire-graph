@@ -491,15 +491,45 @@ impl Calls<'_> {
             .flatten()
             .copied()
             .filter(eligible);
-        if let Some(mut best) = local.next() {
+        // Flow sites can spell qualified calls bare. Imports already name
+        // their targets. Only filter the unbound direct-call candidates.
+        let reaches = |s: &Symbol| {
+            allow_methods || binding.is_some() || self.bare_reaches(from, name, s) != Some(false)
+        };
+        if let Some(first) = local.next() {
             let at = from.map_or(0, |s| s.start_line);
-            let mut count = 1;
-            for other in local {
-                count += 1;
-                if other.start_line.abs_diff(at) < best.start_line.abs_diff(at) {
-                    best = other
-                }
-            }
+            let mut count = 0;
+            // Count all namesakes for confidence, even when an unreachable
+            // one is nearer than the caller's own or inherited declaration.
+            let Some(best) = std::iter::once(first)
+                .chain(local)
+                .inspect(|_| count += 1)
+                .filter(|s| reaches(s))
+                .min_by_key(|s| s.start_line.abs_diff(at))
+            else {
+                // All the local methods were provably unrelated. A member
+                // on a base or another partial declaration may now be the
+                // unique reachable target. Do not change workspace ambiguity
+                // when there was no local match to replace.
+                let remote = self
+                    .global
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|s| s.language == "C#" && s.file_path != self.source.path)
+                    .filter(eligible);
+                let Some(to) = self.bare_replacement(from, name, remote) else {
+                    return vec![];
+                };
+                return vec![build(
+                    to,
+                    if count == 1 { 0.68 } else { 0.62 },
+                    "C# call matched one reachable method outside the caller's file",
+                    "workspace",
+                    "name_only",
+                )];
+            };
             if count == 1 {
                 let mut targets = vec![build(
                     best,
@@ -776,6 +806,9 @@ impl Calls<'_> {
             return vec![];
         };
         let Some(second) = it.next() else {
+            if !reaches(first) {
+                return vec![];
+            }
             // Another file's name reaches this one through scope: a Python
             // import or a JavaScript or TypeScript global declaration.
             let (reason, scope) = match lang {
