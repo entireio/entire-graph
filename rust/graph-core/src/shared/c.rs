@@ -38,22 +38,39 @@ impl Stop {
 // stripCodeLiteralsAndComments deliberately preserves newlines and skips
 // the byte immediately following a block comment, even for adjacent comments.
 pub(crate) fn strip(content: &[u8]) -> Vec<u8> {
-    strip_code(content, true)
+    strip_code(content, false)
 }
 
 // Header classification must also hide a comment or literal immediately
 // following a block comment. Keep the existing scanner's offsets elsewhere.
 pub(crate) fn header_code(content: &[u8]) -> Vec<u8> {
-    strip_code(content, false)
+    strip_code(content, true)
 }
 
-fn strip_code(content: &[u8], skip_after_comment: bool) -> Vec<u8> {
+fn strip_code(content: &[u8], header: bool) -> Vec<u8> {
     let mut b = content.to_vec();
     let mut i = 0;
     while i < b.len() {
         let start = i;
         let mut end = i;
         match b[i] {
+            // In headers a digit separator is part of the numeric token.
+            // Do not scan across live code to the next apostrophe.
+            b'0'..=b'9'
+                if header
+                    && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) =>
+            {
+                while let Some(&next) = b.get(i + 1) {
+                    if next.is_ascii_alphanumeric()
+                        || next == b'_'
+                        || (next == b'\'' && b.get(i + 2).is_some_and(u8::is_ascii_hexdigit))
+                    {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
             quote @ (b'"' | b'\'' | b'`') => {
                 let mut j = i + 1;
                 while j < b.len() {
@@ -75,7 +92,17 @@ fn strip_code(content: &[u8], skip_after_comment: bool) -> Vec<u8> {
             }
             b'/' if b.get(i + 1) == Some(&b'/') => {
                 i += 2;
-                while i < b.len() && !matches!(b[i], b'\r' | b'\n') {
+                while i < b.len() {
+                    if matches!(b[i], b'\r' | b'\n') {
+                        // Translation phase 2 splices a continued line before
+                        // the preprocessor recognizes the line comment.
+                        if !header || b[i - 1] != b'\\' {
+                            break;
+                        }
+                        if b[i] == b'\r' && b.get(i + 1) == Some(&b'\n') {
+                            i += 1;
+                        }
+                    }
                     i += 1;
                 }
                 end = i;
@@ -89,7 +116,7 @@ fn strip_code(content: &[u8], skip_after_comment: bool) -> Vec<u8> {
                     i += 2;
                 }
                 end = i;
-                if !skip_after_comment {
+                if header {
                     i -= 1;
                 }
             }
