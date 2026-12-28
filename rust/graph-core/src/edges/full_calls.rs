@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 mod direct;
 mod hierarchy;
 mod scope_chain;
-pub(super) use hierarchy::{declared_bases, has_bases, scala_parents, strip_generics};
+pub(super) use hierarchy::{declared_bases, has_bases, strip_generics};
 #[cfg(test)]
 pub(in crate::edges) use scope_chain::parse_counter;
 pub(in crate::edges) use scope_chain::CsharpTrees;

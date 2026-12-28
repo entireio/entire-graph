@@ -47,8 +47,7 @@ pub(crate) struct Index<'a> {
 pub(super) struct Resolver<'a> {
     index: &'a Index<'a>,
     supers: &'a HashMap<&'a str, Vec<&'a str>>,
-    // The types of the file being resolved.
-    types: &'a [&'a Symbol],
+    outlines: &'a super::reach::Types<'a>,
 }
 
 // Whether `name` is a parameter of the template whose declaration starts at
@@ -214,15 +213,12 @@ impl<'a> Index<'a> {
     pub(super) fn resolver<'s>(
         &'s self,
         calls: &'s super::full_calls::Index<'_>,
-        symbols: &'s [Symbol],
+        outlines: &'s super::reach::Types<'s>,
     ) -> Resolver<'s> {
         Resolver {
             index: self,
             supers: &calls.supers,
-            types: symbols
-                .first()
-                .and_then(|s| self.file_types.get(s.file_path.as_str()))
-                .map_or(&[][..], Vec::as_slice),
+            outlines,
         }
     }
 
@@ -530,35 +526,44 @@ impl<'a> Resolver<'a> {
             {
                 return true;
             }
+            // A friend defined in a class is no member of it: only its
+            // arguments bring it into a bare call's reach.
+            let before = self.index.contents.get(s.file_path.as_str());
+            let before = before.and_then(|c| c.get(..s.source_start_byte));
+            if before.is_some_and(|b| b.trim_ascii_end().ends_with(b"friend")) {
+                return true;
+            }
             let reach = reach.get_or_init(|| {
+                let Some(place) = self.outlines.place(from) else {
+                    return Reach::unjudged();
+                };
+                // The class of a member defined out of line, where the
+                // repository declares it.
+                let owner = self.index.class_owner(from);
+                let qualifier = from
+                    .cpp
+                    .as_ref()
+                    .and_then(|m| m.definition_name.rsplit_once("::"));
+                if owner.is_none() && qualifier.is_some_and(|(q, _)| !self.index.namespace(q)) {
+                    return Reach::unjudged();
+                }
                 Reach::new(
                     &from.language,
                     Some(from),
-                    self.index.class_owner(from).unwrap_or(""),
+                    owner.unwrap_or(""),
                     vec![],
                     Some(self.supers),
                     &Lookup {
                         find: &|id| self.index.class(id),
-                        enclosing: &self
-                            .types
-                            .iter()
-                            .copied()
-                            .filter(|t| {
-                                t.source_start_byte < t.source_end_byte
-                                    && t.source_start_byte <= from.source_start_byte
-                                    && from.source_end_byte <= t.source_end_byte
-                            })
-                            .collect::<Vec<_>>(),
-                        children: &|_| vec![],
+                        enclosing: &place.types,
+                        extended: &[],
+                        companions: &|_| vec![],
                         types: &|_| vec![],
                         path: &|_| None,
                         parts: &|_| &[],
                         expanded: &Default::default(),
                         conformances: &|_| &[],
-                        declared: &|s| {
-                            let content = self.index.contents.get(s.file_path.as_str())?;
-                            Some(super::full_calls::declared_bases(s, content))
-                        },
+                        declared: &|s| self.outlines.bases(s, &|_, _| false),
                         named: &|_, name| {
                             let all = self.index.by_name.get(name).map(Bucket::all);
                             let types = all.into_iter().flatten().copied();

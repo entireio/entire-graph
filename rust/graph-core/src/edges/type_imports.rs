@@ -36,8 +36,12 @@ pub(super) struct Index<'a> {
     pub(super) swift_conformances: HashMap<String, Vec<String>>,
     pub(super) scala_package_objects: HashSet<String>,
     pub(super) stand_ins: StandIns<'a>,
-    // The types C# `global using static` directives name, for every file.
+    // The types C# `global using static` directives and the `<Using Static>`
+    // items of project files name, for every file; whether one of them has
+    // a form that is not read; and the aliases project files declare.
     pub(super) csharp_global_statics: HashSet<String>,
+    pub(super) csharp_global_unread: bool,
+    pub(super) csharp_project_aliases: HashSet<String>,
 }
 
 /// The names a repository declares for another type (an alias, a renaming
@@ -72,6 +76,11 @@ impl<'a> StandIns<'a> {
             ),
             "C#" => ("C#", re!(r"\busing\s+@?(\w+)\s*=")),
             "Swift" => ("Swift", re!(r"\b(?:typealias|associatedtype)\s+`?(\w+)")),
+            "Dart augment" => (
+                "Dart augment",
+                re!(r"\baugment\s+(?:\w+\s+)*?(?:class|mixin|enum)\s+([\w$]+)"),
+            ),
+            "Swift macro" => ("Swift macro", re!(r"\bmacro\s+(\w+)")),
             "Groovy" => ("Groovy", re!(r"\bimport\s+[\w.]+\s+as\s+(\w+)")),
             "Dart" => (
                 "Dart",
@@ -88,7 +97,7 @@ impl<'a> StandIns<'a> {
         };
         let family = |file: &File| match file.language.as_str() {
             "C" | "Objective-C" => language == "C++",
-            other => other == language,
+            other => other == language.split(' ').next().unwrap_or(language),
         };
         let mut all = self.names.lock().unwrap_or_else(|e| e.into_inner());
         let names = all.entry(language).or_insert_with(|| {
@@ -506,6 +515,23 @@ impl<'a> Index<'a> {
         }
     }
 
+    /// Whether a Java or Kotlin file imports `name` by a path none of the
+    /// types `ids` has.
+    pub(super) fn imported_elsewhere<'i>(
+        &self,
+        file: &File,
+        name: &str,
+        mut ids: impl Iterator<Item = &'i str>,
+    ) -> bool {
+        let scopes = self.scopes.get(file.path.as_str());
+        let paths = scopes
+            .and_then(|s| s.first())
+            .and_then(|s| s.imports.get(name));
+        paths.is_some_and(|paths| {
+            !ids.any(|id| self.names.get(id).is_some_and(|path| paths.contains(path)))
+        })
+    }
+
     /// The declaration name a Kotlin import gives `name`, as for
     /// `import a.Marker as M`, when the file imports it explicitly.
     pub(super) fn kotlin_imported_name(&self, file: &File, name: &str) -> Option<&str> {
@@ -870,6 +896,33 @@ impl<'a> Index<'a> {
             .flat_map(|s| &s.specs)
     }
 
+    // The `<Using>` items of an MSBuild project, which act as global usings.
+    fn project_usings(&mut self, file: &File) {
+        let source = String::from_utf8_lossy(&file.content);
+        if !source.contains("<Using") {
+            return;
+        }
+        for item in re!(r"<Using\b([^>]*)>").captures_iter(&source) {
+            let attribute = |name: &str| {
+                re!(r#"\b(\w+)\s*=\s*["']([^"']*)["']"#)
+                    .captures_iter(&item[1])
+                    .find(|c| c[1].eq_ignore_ascii_case(name))
+                    .map(|c| c[2].trim().to_owned())
+            };
+            if let Some(alias) = attribute("Alias") {
+                self.csharp_project_aliases.insert(alias);
+            }
+            if attribute("Static").is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+                match attribute("Include") {
+                    Some(path) if re!(r"^[\w.]+$").is_match(&path) => {
+                        self.csharp_global_statics.insert(path);
+                    }
+                    _ => self.csharp_global_unread = true,
+                }
+            }
+        }
+    }
+
     // Record the declarations of a file that are not symbols.
     fn unrecorded(&mut self, file: &File) {
         if file.language == "Swift" {
@@ -909,6 +962,10 @@ impl<'a> Index<'a> {
             }
             return;
         }
+        if file.language == "C#" {
+            self.csharp_global_unread |= re!(r"\bglobal\s+using\s+static\s+[^;]*<")
+                .is_match(&String::from_utf8_lossy(&file.content));
+        }
         if file.language != "Scala" {
             return;
         }
@@ -937,6 +994,10 @@ impl<'a> Index<'a> {
         };
         let csharp = inv.files.iter().any(|f| f.language == "C#");
         for file in &inv.files {
+            if csharp && matches!(extension(&file.path), "csproj" | "props" | "targets") {
+                this.project_usings(file);
+                continue;
+            }
             if file.language == "C++" {
                 this.cpp.insert(file);
                 continue;

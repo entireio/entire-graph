@@ -667,7 +667,7 @@ pub(crate) fn resolve_masked_with_sites(
             .as_ref()
             .filter(|_| matches!(f.language.as_str(), "C" | "C++"))
             .zip(extra.as_ref())
-            .map(|(index, calls)| index.resolver(calls, &f.symbols));
+            .map(|(index, calls)| index.resolver(calls, &reach_types));
         let go = go.as_ref().filter(|_| f.language == "Go");
         let mut literals = go.map_or_else(Default::default, |go| go.composites(f, sites, inv.full));
         let go = go.filter(|_| inv.full);
@@ -1351,81 +1351,21 @@ pub(crate) fn mark_recursive(r: &mut Relation, from: &Symbol) {
     );
 }
 
-/// A file's symbols by id, and its types: sorted by start, each with the
-/// innermost type whose span holds it, and by container.
+/// A file's symbols by id, and its types by name.
 #[derive(Default)]
 struct FileTypes {
     by_id: HashMap<String, usize>,
-    types: Vec<usize>,
-    parent: Vec<Option<usize>>,
-    children: HashMap<String, Vec<usize>>,
     by_name: HashMap<String, Vec<usize>>,
 }
 
 impl FileTypes {
     fn new(symbols: &[Symbol]) -> Self {
-        let by_id = symbols
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.id.clone(), i))
-            .collect();
-        let mut types: Vec<usize> = (0..symbols.len())
-            .filter(|&i| {
-                is_type(&symbols[i]) && symbols[i].source_start_byte < symbols[i].source_end_byte
-            })
-            .collect();
-        types.sort_by_key(|&i| {
-            (
-                symbols[i].source_start_byte,
-                std::cmp::Reverse(symbols[i].source_end_byte),
-            )
-        });
-        // The open spans, innermost last: each type's parent is the nearest
-        // open one that still holds it.
-        let mut parent = Vec::with_capacity(types.len());
-        let mut open: Vec<usize> = vec![];
-        for (k, &i) in types.iter().enumerate() {
-            while open
-                .last()
-                .is_some_and(|&o| symbols[types[o]].source_end_byte < symbols[i].source_end_byte)
-            {
-                open.pop();
+        let mut out = Self::default();
+        for (i, s) in symbols.iter().enumerate() {
+            out.by_id.insert(s.id.clone(), i);
+            if is_type(s) {
+                out.by_name.entry(s.name.clone()).or_default().push(i);
             }
-            parent.push(open.last().copied());
-            open.push(k);
-        }
-        let mut children: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
-        for &i in &types {
-            by_name.entry(symbols[i].name.clone()).or_default().push(i);
-            children
-                .entry(symbols[i].container_id.to_string())
-                .or_default()
-                .push(i);
-        }
-        FileTypes {
-            by_id,
-            types,
-            parent,
-            children,
-            by_name,
-        }
-    }
-
-    // The types whose span holds `from`, innermost first.
-    fn enclosing<'s>(&self, symbols: &'s [Symbol], from: &Symbol) -> Vec<&'s Symbol> {
-        let start = from.source_start_byte;
-        let mut at = self
-            .types
-            .partition_point(|&i| symbols[i].source_start_byte <= start)
-            .checked_sub(1);
-        let mut out = vec![];
-        while let Some(k) = at {
-            let t = &symbols[self.types[k]];
-            if from.source_end_byte <= t.source_end_byte {
-                out.push(t);
-            }
-            at = self.parent[k];
         }
         out
     }
@@ -1861,6 +1801,7 @@ impl Calls<'_> {
             || caller
                 .reach
                 .reaches(to, self.type_imports.type_path(&to.container_id))
+            || self.extension_reaches(&caller.reach, to)
     }
 
     /// The reach rule's facts of `from`, built once per caller.
@@ -1891,28 +1832,6 @@ impl Calls<'_> {
         });
         let facts = self.bare_facts();
         caller.judged = match lang {
-            // A Kotlin lambda can carry a receiver that rebinds a bare name.
-            "Kotlin" => facts.is_some_and(|f| {
-                !f.lambdas
-                    .iter()
-                    .any(|l| span.start <= l.start && l.end <= span.end)
-            }),
-            // A closure can carry a delegate. Without a Groovy tree a closure
-            // cannot be told from a nested block: either one leaves the
-            // caller as it was.
-            "Groovy" => {
-                // Groovy symbols carry lines, no byte offsets.
-                let lines = from.map_or(span.clone(), |s| {
-                    let at = |line: usize| self.line_starts.get(line).copied();
-                    let end = at(s.end_line).unwrap_or(self.source.content.len());
-                    at(s.relation_start().saturating_sub(1)).unwrap_or(end)..end
-                });
-                let body = self.source.content.get(lines).unwrap_or_default();
-                resolver::masked(&String::from_utf8_lossy(body))
-                    .matches('{')
-                    .count()
-                    <= 1
-            }
             "Elixir" => facts.is_some_and(|f| {
                 // The outermost module holding the caller, or the file.
                 let outer = f
@@ -1925,28 +1844,26 @@ impl Calls<'_> {
                         && f.modules.iter().any(|m| m.contains(&at))
                 })
             }),
-            // The bases of an anonymous class (`new A with B { ... }`) are
-            // not read.
-            "Scala" => facts.is_some_and(|f| {
-                !f.anonymous
-                    .iter()
-                    .any(|(body, _)| body.start <= span.start && span.end <= body.end)
-            }),
-            "Rust" | "Java" => facts.is_some(),
+            "Rust" | "Scala" | "Java" | "Kotlin" => facts.is_some(),
             _ => true,
-        } && !facts.is_some_and(|f| f.unmodelled)
-            && match lang {
-                // A static import names its target.
-                "C#" => self
+        } && !facts.is_some_and(|f| {
+            // A source the grammar could not read there may hold anything.
+            f.unmodelled || crate::syntax::shape::overlaps(&f.errors, &span)
+        }) && match lang {
+            // A static import names its target.
+            "C#" => {
+                let mut named = self
                     .type_imports
-                    .csharp_static_types(&self.source.path, span.start)
-                    .next()
-                    .is_none(),
-                "Groovy" | "Kotlin" | "Scala" => {
-                    !*self.unmodelled_text.get_or_init(|| self.unmodelled_text())
-                }
-                _ => true,
-            };
+                    .csharp_static_types(&self.source.path, span.start);
+                named.next().is_none()
+                    && !self.type_imports.csharp_global_unread
+                    && !*self.unmodelled_text.get_or_init(|| self.unmodelled_text())
+            }
+            "Groovy" | "Kotlin" | "Scala" => {
+                !*self.unmodelled_text.get_or_init(|| self.unmodelled_text())
+            }
+            _ => true,
+        };
         if lang == "Rust" {
             if let Some(f) = facts {
                 let within = |sites: &[(String, usize)]| -> HashSet<String> {
@@ -1980,12 +1897,22 @@ impl Calls<'_> {
             }
             found
         };
+        // The types around the caller, from the outline of its file.
+        let place = if crate::syntax::shape::known(lang) {
+            let Some(place) = self.reach_types.place(from) else {
+                caller.judged = false;
+                return caller;
+            };
+            place
+        } else {
+            Default::default()
+        };
         let mut roots = vec![];
         // A Kotlin extension's receiver: the type its name resolves to in
         // this file, else none.
         match kotlin_receiver_spelling(from) {
-            Receiver::None => {}
-            Receiver::Unknown => {
+            Receiver::None if !place.receiver => {}
+            Receiver::None | Receiver::Unknown => {
                 caller.judged = false;
                 return caller;
             }
@@ -1998,65 +1925,17 @@ impl Calls<'_> {
                 }
             },
         }
-        let enclosing = files.enclosing(symbols, from);
-        let chain = std::iter::successors(files.by_id.get(from.container_id.as_str()), |&&i| {
-            files.by_id.get(symbols[i].container_id.as_str())
-        })
-        .map(|&i| &symbols[i]);
-        // The type a Dart extension or mixin is on, resolved as a type name
-        // in this file; a name that does not resolve leaves the caller as it
-        // was.
-        for declaration in enclosing.iter().copied().chain(chain) {
-            if let Some(on) = dart_on(declaration) {
-                let candidates = named(on).filter(|s| is_type(s) && s.language == "Dart");
-                match self.type_imports.choose(
-                    self.source,
-                    Some(from),
-                    on,
-                    self.bindings.get(on),
-                    candidates,
-                ) {
-                    type_imports::Choice::Bound(t) => roots.push(t.id.as_str()),
-                    _ => {
-                        caller.judged = false;
-                        return caller;
-                    }
-                }
-            }
-        }
-        // An anonymous class's supertype (Java `new G() { }`, Kotlin
-        // `object : G() { }`), resolved as the hierarchy resolves a type name
-        // in this file. One that does not resolve leaves the caller as it
-        // was; one imported from outside the repository adds nothing.
-        if let Some(f) = facts.filter(|_| matches!(lang, "Java" | "Kotlin")) {
-            for (body, ty) in &f.anonymous {
-                if !(body.start <= from.source_start_byte && from.source_end_byte <= body.end) {
-                    continue;
-                }
-                let resolved = if lang == "Kotlin" {
-                    self.kotlin_visible(from, ty)
-                } else {
-                    let candidates = named(ty)
-                        .filter(|s| is_type(s) && full_calls::compatible(lang, &s.language));
-                    match self.type_imports.choose(
-                        self.source,
-                        Some(from),
-                        ty,
-                        self.bindings.get(ty.as_str()),
-                        candidates,
-                    ) {
-                        type_imports::Choice::Bound(t) => Some(Some(t)),
-                        type_imports::Choice::Blocked => Some(None),
-                        type_imports::Choice::Unconstrained => None,
-                    }
-                };
-                match resolved {
-                    Some(Some(t)) => roots.push(t.id.as_str()),
-                    Some(None) => {}
-                    None => {
-                        caller.judged = false;
-                        return caller;
-                    }
+        // The supertypes of anonymous classes and objects (`new G() { }`,
+        // `object : G() { }`) around the caller or in it, whose calls are its
+        // own too. Resolved as the hierarchy resolves a type name in this
+        // file; one from outside the repository adds nothing.
+        for name in &place.objects {
+            match self.object_base(from, name) {
+                Some(Some(t)) => roots.push(t.id.as_str()),
+                Some(None) => {}
+                None => {
+                    caller.judged = false;
+                    return caller;
                 }
             }
         }
@@ -2089,28 +1968,40 @@ impl Calls<'_> {
             self.supers,
             &Lookup {
                 find: &find,
-                enclosing: &enclosing,
-                children: &|id| {
-                    files
-                        .children
-                        .get(id)
-                        .into_iter()
-                        .flatten()
-                        .map(|&i| &symbols[i])
-                        .collect()
-                },
+                enclosing: &place.types,
+                extended: &place.extended,
+                companions: &|id| self.reach_types.companions(id).to_vec(),
                 types: &types,
                 path: &|id| self.type_imports.type_path(id),
                 parts: &|path| self.reach_types.parts(path),
                 expanded: &self.reach_types.expanded,
                 declared: &|s| {
-                    // Scala bases are read by its own resolver: name those
-                    // its declared header names.
-                    if s.language == "Scala" {
-                        return Some(full_calls::scala_parents(&s.signature));
+                    if !crate::syntax::shape::known(&s.language) {
+                        let file = self.modules.file(&s.file_path)?;
+                        return Some(full_calls::declared_bases(s, &file.content));
                     }
-                    let file = self.modules.file(&s.file_path)?;
-                    let mut names = full_calls::declared_bases(s, &file.content);
+                    let mut names = self.reach_types.bases(s, &|s, mark| {
+                        // An annotation that may add bases or members: a
+                        // macro of the repository, or for Groovy any
+                        // transformation not known to add none.
+                        match s.language.as_str() {
+                            "Scala" => self.global.get(mark).is_some_and(|all| {
+                                all.iter().any(|t| is_type(t) && t.language == "Scala")
+                            }),
+                            "Swift" => self.type_imports.stand_ins.contains("Swift macro", mark),
+                            "Groovy" => !reach::groovy_annotation(mark),
+                            _ => false,
+                        }
+                    })?;
+                    // The pinned Dart grammar has no augmentations.
+                    if s.language == "Dart"
+                        && self
+                            .type_imports
+                            .stand_ins
+                            .contains("Dart augment", &s.name)
+                    {
+                        return None;
+                    }
                     // A Swift extension can declare more of them.
                     if s.language == "Swift" {
                         let more = self.type_imports.swift_conformances.get(&s.name);
@@ -2127,7 +2018,9 @@ impl Calls<'_> {
                     // The fast profile takes a type of the declaring file
                     // first: do not read every namesake of the repository.
                     if self.supers.is_none() && s.file_path == self.source.path {
-                        let local = files.by_name.get(&name).into_iter().flatten();
+                        let quoted = format!("`{name}`");
+                        let local = [&name, &quoted].into_iter();
+                        let local = local.filter_map(|n| files.by_name.get(n)).flatten();
                         let local = local.map(|&i| &symbols[i]).filter(|t| t.id != s.id);
                         let local: Vec<_> = local
                             .filter(|t| full_calls::compatible(&s.language, &t.language))
@@ -2136,13 +2029,17 @@ impl Calls<'_> {
                             return local;
                         }
                     }
+                    let quoted = format!("`{name}`");
                     named(&name)
+                        .chain(named(&quoted))
                         .filter(|t| is_type(t) && full_calls::compatible(&s.language, &t.language))
                         .collect()
                 },
                 alias: &|s, name| {
                     let name = base_name(s, name);
                     self.type_imports.stand_ins.contains(&s.language, &name)
+                        || s.language == "C#"
+                            && self.type_imports.csharp_project_aliases.contains(&name)
                 },
             },
         );
@@ -2151,6 +2048,89 @@ impl Calls<'_> {
             caller.reach.open(&self.type_imports.csharp_global_statics);
         }
         caller
+    }
+
+    // The supertype of an anonymous class or object by its last name:
+    // `Some(None)` for one outside the repository, None where unknown.
+    fn object_base(&self, from: &Symbol, name: &str) -> Option<Option<&Symbol>> {
+        let lang = self.source.language.as_str();
+        if lang == "Kotlin" {
+            if let Some(Some(t)) = self.kotlin_visible(from, name) {
+                return Some(Some(t));
+            }
+        }
+        let named = self.global.get(name).into_iter().flatten().copied();
+        let candidates = named.filter(|s| is_type(s) && full_calls::compatible(lang, &s.language));
+        if lang == "Java" {
+            let binding = self.bindings.get(name);
+            let source = self.source;
+            let choice =
+                self.type_imports
+                    .choose(source, Some(from), name, binding, candidates.clone());
+            if let type_imports::Choice::Bound(t) = choice {
+                return Some(Some(t));
+            }
+        }
+        let elsewhere = self.type_imports.imported_elsewhere(
+            self.source,
+            name,
+            candidates.clone().map(|s| s.id.as_str()),
+        );
+        let external = !self.type_imports.stand_ins.contains(lang, name)
+            && (elsewhere || candidates.clone().next().is_none());
+        external.then_some(None)
+    }
+
+    // Whether a bare call can reach a method the reach of the caller does
+    // not hold: one a declaration elsewhere gives the caller's type.
+    fn extension_reaches(&self, reach: &Reach, to: &Symbol) -> bool {
+        let named = |name: &str| self.global.get(name).into_iter().flatten().copied();
+        // An extension of a type in the reach, or of one no file declares
+        // where the reach holds such a type.
+        let on = |name: &str, language: &str| {
+            let mut types = named(name)
+                .filter(|t| is_type(t) && t.language == language)
+                .peekable();
+            if types.peek().is_none() {
+                return reach.has_external()
+                    || self.type_imports.stand_ins.contains(language, name);
+            }
+            types.any(|t| reach.holds(&t.id))
+        };
+        match to.language.as_str() {
+            "Dart" => {
+                let Some(extension) = self.reach_types.by_id.get(to.container_id.as_str()) else {
+                    return false;
+                };
+                if !extension.signature.starts_with("extension") {
+                    return false;
+                }
+                dart_on(extension).is_none_or(|name| {
+                    matches!(name, "Object" | "dynamic")
+                        || on(name.rsplit('.').next().unwrap_or(name), "Dart")
+                })
+            }
+            "Swift" => {
+                to.container_id.is_empty()
+                    && to
+                        .qualified_name
+                        .strip_suffix(to.name.as_str())
+                        .and_then(|owner| owner.strip_suffix('.'))
+                        .is_some_and(|owner| {
+                            let short = owner.rsplit('.').next().unwrap_or(owner);
+                            named(short).all(|t| !is_type(t)) && on(short, "Swift")
+                        })
+            }
+            // A category or extension module: a static method whose first
+            // parameter is the type it extends.
+            "Groovy" => re!(r"\bstatic\b[^(]*\(\s*([\w.]+)(?:<[^()]*>)?\s+\w+")
+                .captures(&to.signature)
+                .is_some_and(|c| {
+                    let name = c[1].rsplit('.').next().unwrap_or_default().to_owned();
+                    matches!(name.as_str(), "Object" | "def") || on(&name, "Groovy")
+                }),
+            _ => false,
+        }
     }
 
     // The type a Kotlin receiver names: `Some(None)` for one outside the
@@ -2232,7 +2212,9 @@ impl Calls<'_> {
     fn unmodelled_text(&self) -> bool {
         let text = resolver::masked(&String::from_utf8_lossy(&self.source.content));
         match self.source.language.as_str() {
-            "Groovy" => return re!(r"\bimport\s+static\b|@(?:\w+\.)*Delegate\b").is_match(&text),
+            // A generic type (`using static Util<int>;`) is not read.
+            "C#" => return re!(r"\busing\s+static\s+[^;]*<").is_match(&text),
+            "Groovy" => return re!(r"\bimport\s+static\b|@(?:\w+\.)*(?:Delegate|BaseScript)\b|\buse\s*\(|\bmetaClass\b|\.mixin\b").is_match(&text),
             "Kotlin" => return reach::kotlin_context(&text),
             _ => {}
         }

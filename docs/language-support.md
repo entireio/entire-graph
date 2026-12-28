@@ -687,38 +687,59 @@ names it. The rule only removes edges: a method the caller cannot reach still
 counts as a namesake, so no other candidate becomes unique and no confidence
 rises.
 
-A caller is judged only when its reach is completely known. It keeps its
-eligibility by name, exactly as before, when a construct the rule does not
-model shows in its declaration or file: a name an import names (a Java
-`import static`, a C# `using static`, a Scala wildcard import or one ending in
-the name, any import binding), a Kotlin lambda, star import, or `context(...)`
-list before a declaration, a Groovy closure or nested block, `import static` or
-`@Delegate`, a Scala anonymous class (for the methods in it), self-type,
-extension, export or package object (in the files of its package), a Lombok
-`@Delegate`, an Elixir `import` or `use`, a Rust call with a path, or Ruby. A
-C# `global using static` makes the methods of its type reachable from every
-file. The data-flow pass is not judged.
+A caller is judged only when everything the rule depends on was recognised.
+Any other caller keeps its eligibility by name, exactly as before, so a wrong
+edge can remain there. Judging a caller takes all of the following:
 
-Bases decide the ancestors. A base that no indexed file declares, such as
-`android.app.Activity`, is outside the repository and brings no method of it:
-the caller is judged, and `getString(1)` gets no edge to an unrelated
-`Prefs.getString`. The full profile uses the type hierarchy. The fast profile
-has none and takes the one type of the base's name, in the type's own file
-before any other. The ancestry stays unknown when:
+- Its file has no syntax error that touches it. Each declaration around it in
+  the syntax tree is a type the graph recorded, an extension, or an anonymous
+  class whose supertypes were read.
+- The header of each type in its reach, in whatever file, consists of known
+  parts, and each base is settled: one type of the repository, or one outside
+  it.
+- No Kotlin lambda or anonymous function stands around it or in it, and no
+  Groovy closure or nested block. Lambdas of the other languages do not change
+  what a bare name means and do not matter.
+- Nothing shows that adds members out of sight: a Lombok or Groovy `@Delegate`
+  or a Scala `export` in the caller's file or in an ancestor's; a Swift or
+  Scala macro annotation the repository declares; a Groovy annotation not known
+  to be harmless, `@BaseScript`, `metaClass` or `methodMissing`; a Dart
+  augmentation; in an Elixir module `import`, `use`, `defdelegate` or a call
+  that is no known definition form; a Scala self-type, extension or package
+  object (for the files of its package); a Kotlin star import or `context(...)`
+  list; a Rust call with a path.
+- No import names the method: a Java `import static`, a C# `using static`, a
+  Scala wildcard import or one ending in the name, or any import binding.
 
-- a base names several types in the fast profile;
-- a base cannot be read, such as a Swift `A & B`, or is a C++ template
-  parameter;
-- the repository declares the base's name as a type alias, a renaming import, a
-  macro or a `typedef`, and the hierarchy did not resolve it. This compares
-  names only, wherever the alias is declared;
-- a base exists in the repository but the full profile's hierarchy left it
-  unresolved: a C++ template base, or what a Swift extension or a `where Self:`
-  clause adds.
+Ruby callers and the data-flow pass are never judged. The calls in an anonymous
+class or a local type also count for the method that holds it, so that method
+reaches what they reach.
 
-Such a caller is not judged and keeps its eligibility by name, so a wrong edge
-can remain there. The same holds for a Kotlin extension whose receiver is an
-alias or a type parameter bound by its class or a `where` clause.
+The type hierarchy does not hold everything that a bare name can mean. The rule
+also reaches the companion objects of Kotlin superclasses, Dart and Swift
+extensions of the caller's type, a C++ friend function defined in a class (which
+its arguments bring in), a Groovy static method whose first parameter is the
+caller's type, and the type a C# `global using static` or a project's
+`<Using Static="true">` names. An extension of a type outside the repository
+counts when the caller has a base outside it.
+
+A base that no indexed file declares, such as `android.app.Activity`, is
+outside the repository and brings no method of it: the caller is judged, and
+`getString(1)` gets no edge to an unrelated `Prefs.getString`. The full profile
+uses the type hierarchy. The fast profile has none and takes the one type of
+the base's name, in the type's own file before any other. A base is not
+settled when:
+
+- several types have its name in the fast profile, or in the full profile for
+  C++, Dart, Groovy and Swift, unless one stands in the same file;
+- the repository declares its name as a type alias, a renaming import, a macro
+  or a `typedef`, and the hierarchy did not resolve it. This compares names
+  only, wherever the alias is declared;
+- it is a C++ template parameter, or has the form of a generated class, such as
+  `Hilt_Main` for `Main` or a name with `$`;
+- it exists in the repository but the full profile's hierarchy left it
+  unresolved: a C++ template base, a base after a `//` comment in the header, or
+  what a Swift extension or a `where Self:` clause adds.
 
 ## Astro and Svelte
 

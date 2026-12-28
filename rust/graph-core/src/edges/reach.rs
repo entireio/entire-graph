@@ -3,6 +3,8 @@
 //! ask `Reach` before they accept a candidate of kind `method`; import
 //! paths and the flow pass name or spell their targets otherwise.
 use super::*;
+use crate::syntax::shape::{self, Kind, Shape};
+use std::rc::Rc;
 
 /// The languages where a bare call may name a method of an enclosing class.
 pub(super) fn bare_methods(language: &str) -> bool {
@@ -141,6 +143,39 @@ pub(super) fn kotlin_receiver_spelling(s: &Symbol) -> Receiver {
     Receiver::Type(receiver)
 }
 
+/// Whether a Groovy annotation is known to add no supertype or method a bare
+/// call can name. Any other can be an AST transformation that does.
+pub(super) fn groovy_annotation(name: &str) -> bool {
+    matches!(
+        name,
+        "CompileStatic"
+            | "CompileDynamic"
+            | "TypeChecked"
+            | "Canonical"
+            | "Immutable"
+            | "ImmutableBase"
+            | "ToString"
+            | "EqualsAndHashCode"
+            | "TupleConstructor"
+            | "MapConstructor"
+            | "InheritConstructors"
+            | "PackageScope"
+            | "Sortable"
+            | "AutoClone"
+            | "AutoExternalize"
+            | "Log"
+            | "Log4j"
+            | "Log4j2"
+            | "Slf4j"
+            | "Commons"
+            | "CommonsLog"
+            | "Override"
+            | "Deprecated"
+            | "SuppressWarnings"
+            | "FunctionalInterface"
+    )
+}
+
 /// Whether masked Kotlin text shows a context receiver or parameter list
 /// (`context(Svc)`) before a declaration, whatever annotations and modifiers
 /// stand between; a call of a function named `context` is none.
@@ -192,8 +227,7 @@ fn judged(language: &str) -> bool {
     )
 }
 
-/// The type a Dart extension or mixin is on: `Dog` of `extension DogExt on
-/// Dog` or `mixin M on Dog`.
+/// The type a Dart extension is on: `Dog` of `extension DogExt on Dog`.
 pub(super) fn dart_on(s: &Symbol) -> Option<&str> {
     if s.language != "Dart" {
         return None;
@@ -201,7 +235,7 @@ pub(super) fn dart_on(s: &Symbol) -> Option<&str> {
     let mut words = s.signature.split_whitespace();
     words
         .next()
-        .filter(|w| matches!(*w, "extension" | "mixin" | "base"))?;
+        .filter(|w| w.split('<').next() == Some("extension"))?;
     let on = words.skip_while(|w| *w != "on").nth(1)?;
     on.split(['<', '{']).next().filter(|t| !t.is_empty())
 }
@@ -218,60 +252,64 @@ fn owner_name(s: &Symbol) -> Option<&str> {
 
 /// The classes a caller can reach a method of with a bare call: its own
 /// class, every declaration enclosing it, their parts, the types the caller
-/// resolves for it, and the ancestors of all of them. A caller is judged only
-/// when that reach is completely known; otherwise it is unjudged and keeps
-/// the eligibility by name it had before this rule.
+/// resolves for it, and the ancestors of all of them.
 ///
-/// A base that no indexed file declares is outside the repository and brings
-/// no method of it: the caller is judged without it. That needs a name no
-/// file declares in any way, also not as an alias, a macro or a renaming
-/// import (`type_imports::StandIns`). The fast profile, which has no
-/// hierarchy, resolves a base to the one type of its name, in the type's own
-/// file before any other. A base that cannot be read, that names several
-/// types there, one that may stand for another type, or one that exists in
-/// the repository but that the full profile's hierarchy left unresolved (a
-/// template base) leaves the caller unjudged, a deviation from "no edge where
-/// the ancestry is unknown".
+/// A caller is judged only when everything this depends on was recognised.
+/// `Types::place` and `Types::bases` read the syntax tree of each file into an
+/// outline (`syntax::shape`) and answer None at the first node that outline
+/// does not know, a syntax error or a type no symbol was recorded for; a base
+/// must be settled as one type of the repository or as external. Any None
+/// leaves the caller unjudged, with the eligibility by name it had before this
+/// rule. So a construct missing from the table costs precision, never an edge,
+/// unless it adds members from code that reads cleanly: those must be
+/// modelled. `reach_matrix.txt` holds an input for every form.
 ///
-/// Every construct by which a bare call reaches a member of another class:
+/// A base is external when no file declares its name in any way, also not as
+/// an alias, a macro or a renaming import (`type_imports::StandIns`), and it
+/// has no form of a generated class. The languages that import modules,
+/// headers or namespaces give no better evidence. Without a hierarchy (the
+/// fast profile) a base is the one type of its name, in the type's own file
+/// before any other.
 ///
 /// | Language | Construct | Handling |
 /// |---|---|---|
 /// | all | enclosing and inherited classes, interface defaults | modelled |
+/// | all | a local type or anonymous class in the caller | its reach counts for the caller |
 /// | all | a name an import binding names | unjudged (the name) |
-/// | Java | `import static`, single or `.*` | unjudged (the name) |
 /// | all | base outside the repository | judged; adds nothing |
-/// | all | ambiguous, aliased, unreadable or template base, a macro, a template parameter | unjudged (caller) |
-/// | Java | anonymous class supertype | modelled; unresolved: unjudged |
-/// | Java | Lombok `@Delegate`, `@ExtensionMethod` | unjudged (file) |
+/// | all | syntax error at the caller, a header with an unknown part, a type without a symbol | unjudged (caller) |
+/// | all | ambiguous, aliased, generated or template base, a macro, a template parameter | unjudged (caller) |
+/// | Java | `import static`, single or `.*` | unjudged (the name) |
+/// | Java | anonymous class, enum constant with a body | modelled; unresolved: unjudged |
+/// | Java | Lombok `@Delegate`, `@ExtensionMethod` | unjudged (file; `@Delegate` of an ancestor too) |
 /// | C# | partial class parts, of ancestors too | modelled (same namespace path) |
 /// | C# | `using static` | unjudged (scope) |
-/// | C# | `global using static` of another file | modelled (its type) |
-/// | C# | primary constructor, `Base(x)` | modelled |
-/// | C++ | out-of-line member's class | modelled; undeclared: unreachable target |
+/// | C# | `global using static`, project `<Using Static>` | modelled (its type); a generic one: unjudged |
+/// | C++ | out-of-line member's class | modelled; undeclared: unreachable target, unjudged caller |
 /// | C++ | call with a path at any site | unjudged (the name) |
-/// | Kotlin | companion object and its supertypes | modelled |
-/// | Kotlin | extension and member extension receiver, a type parameter by its bound | modelled; external: none; aliased or bound by `where`: unjudged |
+/// | C++ | friend function defined in a class | reachable (by its arguments) |
+/// | Kotlin | companion objects, of superclasses too, and their supertypes | modelled |
+/// | Kotlin | extension and member extension receiver, a type parameter by its bound | modelled; external: none; aliased, unreadable or bound by `where`: unjudged |
 /// | Kotlin | anonymous object supertypes | modelled; any unresolved: unjudged |
-/// | Kotlin | `by` delegation | modelled (a supertype in the hierarchy) |
-/// | Kotlin | lambdas, scope functions (`with`, `apply`) | unjudged (caller) |
+/// | Kotlin | lambdas and anonymous functions around or in the caller | unjudged (caller) |
 /// | Kotlin | context receivers and parameters (read from the text), star imports | unjudged (file) |
 /// | Scala | companion object in the class's file | modelled |
-/// | Scala | traits and mixins | modelled (hierarchy; header bases counted) |
-/// | Scala | anonymous class (`new A { }`) | unjudged (callers in it) |
+/// | Scala | anonymous class (`new A { }`) | modelled when external, else unjudged |
 /// | Scala | wildcard import or one ending in the name | unjudged (the name) |
-/// | Scala | self-type, extension, export | unjudged (file) |
+/// | Scala | self-type, extension, export | unjudged (file; `export` of an ancestor too) |
 /// | Scala | package object | unjudged (files of its package) |
-/// | Swift | extensions, protocol extensions | modelled (name declared once) |
+/// | Scala | annotation the repository declares | unjudged |
+/// | Swift | extensions, protocol extensions, `extension Outer.In` | modelled (name declared once) |
 /// | Swift | conformance declared on an extension, `where Self: Base` | a declared base of the type, also of one from outside |
-/// | Swift | `extension Outer.In` | modelled (the nested type) |
-/// | Dart | extension `on`, mixin `on` | modelled (resolved type); unresolved: unjudged |
-/// | Dart | `with` mixins, `class C = A with M` | modelled (hierarchy) |
-/// | Dart | extension type | modelled (the types it `implements`) |
-/// | Groovy | closures, nested blocks | unjudged (caller) |
-/// | Groovy | `import static`, `@Delegate` | unjudged (file) |
+/// | Swift | `where Self:` on a function, a macro of the repository on a type | unjudged |
+/// | Dart | extension `on`, mixin `on`, mixin application | modelled as bases |
+/// | Dart | extension on a type in the reach, as a target | reachable |
+/// | Dart | augmentation | unjudged |
+/// | Groovy | closures and nested blocks around or in the caller | unjudged (caller) |
+/// | Groovy | `import static`, `@Delegate`, `@BaseScript`, `metaClass`, unknown annotations | unjudged |
+/// | Groovy | static method whose first parameter is in the reach | reachable |
 /// | Rust | call with a path (`Type::f()`) | unjudged (the name); a call without one reaches no method unless an import names it |
-/// | Elixir | `import`, `use` | unjudged (module) |
+/// | Elixir | `import`, `use`, `defdelegate`, an unknown call in the module body | unjudged (module) |
 /// | Ruby | mixins, reopened classes | unjudged (language) |
 pub(super) struct Reach {
     // False where the language is not judged: every method is reachable.
@@ -288,11 +326,18 @@ pub(super) struct Reach {
     // `partial` part has the same one.
     paths: HashSet<String>,
     file: String,
+    // Whether a type in the reach has a base outside the repository.
+    external: bool,
 }
 
 /// The types of every file that a judged caller can reach. C++ has its own
 /// index.
 pub(super) struct Types<'a> {
+    files: HashMap<&'a str, &'a File>,
+    // The outline of each file asked for so far, None where it has none.
+    outlines: std::cell::RefCell<HashMap<String, Option<Rc<Outline>>>>,
+    // The companion objects of each Kotlin class.
+    companions: HashMap<&'a str, Vec<&'a Symbol>>,
     pub(super) by_id: HashMap<&'a str, &'a Symbol>,
     // The C# types of each path: the parts of one class.
     parts: HashMap<&'a str, Vec<&'a Symbol>>,
@@ -302,11 +347,17 @@ pub(super) struct Types<'a> {
 impl<'a> Types<'a> {
     pub(super) fn new(inv: &'a Inventory, imports: &'a type_imports::Index<'_>) -> Self {
         let mut types = Types {
+            files: HashMap::new(),
+            outlines: Default::default(),
+            companions: HashMap::new(),
             by_id: HashMap::new(),
             parts: HashMap::new(),
             expanded: Default::default(),
         };
         for file in &inv.files {
+            if shape::known(&file.language) {
+                types.files.insert(&file.path, file);
+            }
             // Objective-C, F# and Clojure types can be bases of judged ones.
             if !(judged(&file.language) && file.language != "C++"
                 || matches!(file.language.as_str(), "Objective-C" | "F#" | "Clojure"))
@@ -315,6 +366,12 @@ impl<'a> Types<'a> {
             }
             for s in file.symbols.iter().filter(|s| is_type(s)) {
                 types.by_id.entry(&s.id).or_insert(s);
+                if s.language == "Kotlin"
+                    && s.signature.split_whitespace().any(|w| w == "companion")
+                {
+                    let owner = types.companions.entry(&s.container_id);
+                    owner.or_default().push(s);
+                }
                 if s.language == "C#" {
                     if let Some(path) = imports.type_path(&s.id) {
                         types.parts.entry(path).or_default().push(s);
@@ -325,9 +382,266 @@ impl<'a> Types<'a> {
         types
     }
 
+    /// The companion objects of a Kotlin class.
+    pub(super) fn companions(&self, id: &str) -> &[&'a Symbol] {
+        self.companions.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    fn outline(&self, path: &str) -> Option<Rc<Outline>> {
+        if let Some(known) = self.outlines.borrow().get(path) {
+            return known.clone();
+        }
+        let file = self.files.get(path)?;
+        let read = Outline::new(file).map(Rc::new);
+        let mut all = self.outlines.borrow_mut();
+        all.insert(path.to_owned(), read.clone());
+        read
+    }
+
+    /// What stands around and in the declaration of `from`; None where the
+    /// outline of its file does not show that whole.
+    pub(super) fn place(&self, from: &Symbol) -> Option<Place<'a>> {
+        let file = *self.files.get(from.file_path.as_str())?;
+        let outline = self.outline(&file.path)?;
+        let scopes = &outline.shape.scopes;
+        let span = outline.span(from);
+        if shape::overlaps(&outline.shape.errors, &span) {
+            return None;
+        }
+        let groovy = file.language == "Groovy";
+        let mut place = Place::default();
+        let mut own = None;
+        let mut around = if groovy {
+            // Groovy symbols carry lines: find the scope by its name there.
+            let name = from.name.as_str();
+            let mut found = (0..scopes.len()).filter(|&i| {
+                let head = scopes[i].span.start..scopes[i].span.end.min(span.end);
+                scopes[i].name == name
+                    && matches!(scopes[i].kind, Kind::Function | Kind::Type)
+                    && head.start >= span.start.saturating_sub(1)
+                    && head.start < span.end
+            });
+            own = Some(found.next()?);
+            if found.any(|i| scopes[i].parent != own.and_then(|o| scopes[o].parent)) {
+                return None;
+            }
+            if scopes[own?].kind == Kind::Type {
+                own
+            } else {
+                scopes[own?].parent
+            }
+        } else {
+            outline.around(&span)
+        };
+        // Inside: an anonymous class or local type brings what the calls in
+        // its body reach, a closure may bring anything.
+        let first = match own {
+            Some(own) => own + 1,
+            None => scopes.partition_point(|s| s.span.start < span.start),
+        };
+        let end = own.map_or(span.end, |own| scopes[own].span.end);
+        let inside = scopes[first..]
+            .iter()
+            .enumerate()
+            .take_while(|(_, s)| s.span.start < end)
+            .map(|(i, s)| (first + i, s));
+        for (i, scope) in inside {
+            if scope.span == span && Some(i) == around || scope.span.end > end {
+                continue;
+            }
+            // The scope of a function with a receiver is the function.
+            if scope.kind == Kind::Closure && scope.span == span {
+                continue;
+            }
+            // The members of a type are callers of their own.
+            if is_type(from) && scope.kind != Kind::Closure {
+                continue;
+            }
+            place.add(file, &outline, i)?;
+        }
+        while let Some(at) = around {
+            if !(scopes[at].kind == Kind::Closure && scopes[at].span == span) {
+                place.add(file, &outline, at)?;
+            }
+            around = scopes[at].parent;
+        }
+        // The recorded container agrees with the tree.
+        let container = &from.container_id;
+        if outline.types.contains_key(container.as_str()) && !place.types.iter().any(|t| t.id == *container)
+            // A Swift extension's members are recorded under the type.
+            && !place.extended.iter().any(|name| {
+                let owner = outline.types.get(container.as_str());
+                owner.is_some_and(|&o| Some(plain(&file.symbols[o].name)) == name.rsplit('.').next())
+            })
+        {
+            return None;
+        }
+        place.receiver = outline
+            .shape
+            .receivers
+            .binary_search_by_key(&span.start, |r| r.start)
+            .is_ok();
+        Some(place)
+    }
+
+    /// The bases the header of `s` declares by their last names; None where
+    /// it was not read whole, or where its body or an annotation the
+    /// repository declares may add members.
+    pub(super) fn bases(
+        &self,
+        s: &Symbol,
+        annotation: &dyn Fn(&Symbol, &str) -> bool,
+    ) -> Option<Vec<String>> {
+        let outline = self.outline(&s.file_path)?;
+        let mut out = vec![];
+        for &at in outline.of.get(&s.id)? {
+            let scope = &outline.shape.scopes[at];
+            if scope.adds || scope.marks.iter().any(|m| annotation(s, m)) {
+                return None;
+            }
+            out.extend(scope.bases.iter().flatten().cloned());
+            scope.bases.as_ref()?;
+        }
+        Some(out)
+    }
+
     /// The parts of the C# class `path` names.
     pub(super) fn parts(&self, path: &str) -> &[&'a Symbol] {
         self.parts.get(path).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// A file's outline and the symbols its types were recorded as.
+struct Outline {
+    shape: Shape,
+    // The scopes of each type by the id of its symbol, and the other way.
+    of: HashMap<String, Vec<usize>>,
+    symbols: HashMap<usize, usize>,
+    // All types of the file by id, also those without a scope.
+    types: HashMap<String, usize>,
+    // Where each line starts, for a file whose symbols have only lines.
+    lines: Vec<usize>,
+}
+
+impl Outline {
+    fn new(file: &File) -> Option<Self> {
+        let shape = shape::read(&file.path, &file.language, &file.content)?;
+        let lines = if file.language == "Groovy" {
+            let ends = file.content.iter().enumerate();
+            let ends = ends.filter(|(_, &b)| b == b'\n').map(|(i, _)| i + 1);
+            std::iter::once(0).chain(ends).collect()
+        } else {
+            vec![]
+        };
+        let mut out = Outline {
+            shape,
+            of: HashMap::new(),
+            symbols: HashMap::new(),
+            types: HashMap::new(),
+            lines,
+        };
+        let mut named: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, s) in file.symbols.iter().enumerate().filter(|(_, s)| is_type(s)) {
+            named.entry(plain(&s.name)).or_default().push(i);
+            out.types.insert(s.id.clone(), i);
+        }
+        for (at, scope) in out.shape.scopes.iter().enumerate() {
+            if scope.kind != Kind::Type {
+                continue;
+            }
+            // A symbol can start after a template's or annotation's text and
+            // end before a `;`: it lies in the declaration or holds it.
+            let same = named.get(scope.name.as_str()).and_then(|all| {
+                let spans = |&&i: &&usize| {
+                    let span = out.span(&file.symbols[i]);
+                    span.start < scope.span.end && scope.span.start < span.end
+                };
+                let distance = |&&i: &&usize| {
+                    let span = out.span(&file.symbols[i]);
+                    span.start.abs_diff(scope.span.start) + span.end.abs_diff(scope.span.end)
+                };
+                // In source order; one whose start is near is enough.
+                let near = all.partition_point(|&i| {
+                    out.span(&file.symbols[i]).start < scope.span.start.saturating_sub(4096)
+                });
+                all[near..]
+                    .iter()
+                    .take_while(|&&i| out.span(&file.symbols[i]).start < scope.span.end)
+                    .take(64)
+                    .filter(spans)
+                    .min_by_key(distance)
+                    .copied()
+            });
+            if let Some(i) = same {
+                out.symbols.insert(at, i);
+                out.of
+                    .entry(file.symbols[i].id.clone())
+                    .or_default()
+                    .push(at);
+            }
+        }
+        Some(out)
+    }
+
+    fn span(&self, s: &Symbol) -> std::ops::Range<usize> {
+        if self.lines.is_empty() {
+            return s.source_start_byte..s.source_end_byte;
+        }
+        let at = |line: usize| self.lines.get(line).copied().unwrap_or(usize::MAX);
+        at(s.start_line.saturating_sub(1))..at(s.end_line)
+    }
+
+    // The innermost scope that holds `span`.
+    fn around(&self, span: &std::ops::Range<usize>) -> Option<usize> {
+        let scopes = &self.shape.scopes;
+        let mut at = scopes
+            .partition_point(|s| s.span.start <= span.start)
+            .checked_sub(1);
+        while let Some(i) = at {
+            if span.end <= scopes[i].span.end {
+                break;
+            }
+            at = scopes[i].parent;
+        }
+        at
+    }
+}
+
+// Whether a base name has the form code generators give the class they
+// write for `own`: `Hilt_Main` and `$AutoValue_Main` of `Main`, `_$Main`.
+fn generated(base: &str, own: &str) -> bool {
+    base.contains('$') || base != own && base.split('_').any(|part| part == own)
+}
+
+/// A name without the backticks that quote it.
+pub(super) fn plain(name: &str) -> &str {
+    name.trim_matches('`')
+}
+
+/// What stands around a caller and inside it.
+#[derive(Default)]
+pub(super) struct Place<'a> {
+    pub(super) types: Vec<&'a Symbol>,
+    /// The dotted names of the types the Swift extensions around it extend.
+    pub(super) extended: Vec<String>,
+    /// The bases of the anonymous classes and objects.
+    pub(super) objects: Vec<String>,
+    /// Whether the tree shows a receiver.
+    pub(super) receiver: bool,
+}
+
+impl<'a> Place<'a> {
+    fn add(&mut self, file: &'a File, outline: &Outline, at: usize) -> Option<()> {
+        let scope = &outline.shape.scopes[at];
+        match scope.kind {
+            Kind::Type => self.types.push(&file.symbols[*outline.symbols.get(&at)?]),
+            Kind::Extension => self.extended.push(scope.name.clone()),
+            Kind::Object if scope.adds => return None,
+            Kind::Object => self.objects.extend(scope.bases.clone()?),
+            Kind::Function => {}
+            Kind::Closure | Kind::Unknown => return None,
+        }
+        Some(())
     }
 }
 
@@ -339,10 +653,12 @@ pub(super) type Expanded = std::cell::RefCell<HashMap<String, Option<std::rc::Rc
 pub(super) struct Lookup<'s, 'l> {
     /// The symbol of a type id, in any indexed file.
     pub(super) find: &'l dyn Fn(&str) -> Option<&'s Symbol>,
-    /// The types of the caller's file whose span holds the caller.
+    /// The types around the caller and the local ones in it.
     pub(super) enclosing: &'l [&'s Symbol],
-    /// The types of the caller's file a type id contains.
-    pub(super) children: &'l dyn Fn(&str) -> Vec<&'s Symbol>,
+    /// The names of the types the Swift extensions around it extend.
+    pub(super) extended: &'l [String],
+    /// The companion objects of a Kotlin class.
+    pub(super) companions: &'l dyn Fn(&str) -> Vec<&'s Symbol>,
     /// The types of a qualified name in the caller's language.
     pub(super) types: &'l dyn Fn(&str) -> Vec<&'s Symbol>,
     /// The namespace-qualified path of a C# type id.
@@ -375,6 +691,7 @@ impl Reach {
             names: HashMap::new(),
             paths: HashSet::new(),
             file: String::new(),
+            external: false,
         }
     }
 
@@ -401,10 +718,10 @@ impl Reach {
             return reach;
         }
         let mut chain: Vec<&'s Symbol> = vec![];
-        let mut named: Vec<&'s str> = vec![];
+        let mut named: Vec<String> = vec![];
         if from.language == "Swift" && from.kind == "method" {
             // A Swift extension's method has no container, only its name.
-            named.extend(owner_name(from));
+            named.extend(owner_name(from).map(str::to_owned));
         }
         let mut pending_roots = roots;
         let mut at = if is_type(from) || from.kind == "module" {
@@ -415,11 +732,15 @@ impl Reach {
         // The caller's class may be declared in another file (a C++ header),
         // and so may the classes enclosing it.
         while !at.is_empty() && reach.ids.insert(at.to_owned()) {
-            pending_roots.push(at);
             let Some(s) = (lookup.find)(at) else {
+                pending_roots.push(at);
                 break;
             };
-            chain.push(s);
+            // A local function has the function around it as its container.
+            if is_type(s) {
+                pending_roots.push(at);
+                chain.push(s);
+            }
             at = &s.container_id;
         }
         // A type whose span holds the caller encloses it, also where the
@@ -432,35 +753,28 @@ impl Reach {
         }
         for s in &chain {
             match s.language.as_str() {
-                "Scala" | "Swift" => named.push(&s.qualified_name),
+                "Scala" | "Swift" => named.push(s.qualified_name.clone()),
                 "C#" => reach.paths.extend((lookup.path)(&s.id).map(str::to_owned)),
                 _ => {}
             }
         }
-        // A Kotlin companion object is part of its class, with the members
-        // it inherits.
-        if from.language == "Kotlin" {
-            for c in &chain {
-                for s in (lookup.children)(&c.id) {
-                    if s.signature.split_whitespace().any(|w| w == "companion") {
-                        reach.ids.insert(s.id.clone());
-                        pending_roots.push(&s.id);
-                    }
-                }
-            }
-        }
+        named.extend(lookup.extended.iter().cloned());
+        named.sort_unstable();
+        named.dedup();
+        let external = std::cell::Cell::new(false);
         let mut declared_elsewhere = vec![];
         for name in named {
-            let types = (lookup.types)(name);
+            let types = (lookup.types)(&name);
             let swift = from.language == "Swift";
             let cross = swift && types.len() <= 1;
-            reach.names.insert(name.to_owned(), cross);
+            reach.names.insert(name.clone(), cross);
             if swift && !types.iter().any(|t| reach.ids.contains(&t.id)) {
                 // An extension of a type no file declares still has the
                 // protocols its extensions add; one of a name that is an
                 // alias, or that several other files declare, is unknown.
-                let short = name.rsplit('.').next().unwrap_or(name);
+                let short = name.rsplit('.').next().unwrap_or(&name);
                 if types.is_empty() {
+                    external.set(true);
                     if (lookup.alias)(from, short) {
                         return Reach::unjudged();
                     }
@@ -489,8 +803,19 @@ impl Reach {
         // None, not judged.
         let resolve = |s: &'s Symbol, names: &[String], known: &[&str]| -> Option<Vec<&'s str>> {
             let mut found = vec![];
+            // For these languages the hierarchy takes any of several types
+            // of a base's name in other files.
+            let guessing = supers.is_some()
+                && matches!(s.language.as_str(), "Dart" | "C++" | "Groovy" | "Swift");
+            let guessed = |types: &[&Symbol]| {
+                guessing
+                    && types.iter().all(|t| t.file_path != s.file_path)
+                    && types.iter().filter(|t| !t.bodyless).count() > 1
+            };
             if names.len() <= known.len() {
-                return Some(found);
+                let named = |name| (lookup.named)(s, name);
+                let guess = guessing && names.iter().any(|name| guessed(&named(name)));
+                return (!guess).then_some(found);
             }
             for name in names {
                 if name.is_empty() {
@@ -498,6 +823,9 @@ impl Reach {
                 }
                 let mut types = (lookup.named)(s, name);
                 types.retain(|t| t.id != s.id);
+                if guessed(&types) {
+                    return None;
+                }
                 if types.iter().any(|t| known.contains(&t.id.as_str())) {
                     continue;
                 }
@@ -509,6 +837,12 @@ impl Reach {
                     types.retain(|t| t.file_path == s.file_path);
                 }
                 let Some((first, rest)) = types.split_first() else {
+                    // A generated base can itself extend one of the
+                    // repository.
+                    if generated(name, plain(&s.name)) {
+                        return None;
+                    }
+                    external.set(true);
                     continue;
                 };
                 // The parts of one C# `partial` class are one type.
@@ -556,7 +890,7 @@ impl Reach {
                 reach.names.insert(s.qualified_name.clone(), true);
             }
             let path = s.filter(|s| s.language == "C#");
-            let next: Vec<String> = if let Some(path) = path.and_then(|_| (lookup.path)(&id)) {
+            let mut next: Vec<String> = if let Some(path) = path.and_then(|_| (lookup.path)(&id)) {
                 // Every part of a C# class has its path, and any of them may
                 // declare the base: they are read together, once.
                 if !walked.insert(path) {
@@ -596,18 +930,35 @@ impl Reach {
                     (None, Some(_)) => return Reach::unjudged(),
                 }
             };
+            // The companion objects of a Kotlin class and of its superclasses
+            // are implicit receivers in its body.
+            if from.language == "Kotlin" {
+                let companions = (lookup.companions)(&id).into_iter();
+                next.extend(companions.map(|c| c.id.clone()));
+            }
             for id in next {
                 if reach.ids.insert(id.clone()) {
                     pending.push((id, depth + 1));
                 }
             }
         }
+        reach.external = external.get();
         reach
     }
 
     /// Adds C# classes whose static members every file can call bare.
     pub(super) fn open(&mut self, paths: &HashSet<String>) {
         self.paths.extend(paths.iter().cloned());
+    }
+
+    /// Whether a type outside the repository is in the reach: an extension of
+    /// such a type may add members to the caller.
+    pub(super) fn has_external(&self) -> bool {
+        self.external
+    }
+
+    pub(super) fn holds(&self, id: &str) -> bool {
+        self.ids.contains(id)
     }
 
     /// Whether a bare call can bind to a method of the class `owner`.
@@ -1969,6 +2320,84 @@ mod tests {
         let started = std::time::Instant::now();
         let rows = rows(&files, true);
         assert_eq!(rows.iter().filter(|r| r.kind == "CALLS").count(), 3_000);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    // Every form of a supertype, an implicit scope and an alias the grammars
+    // and specifications of the languages have (see the file for its format).
+    #[test]
+    fn the_construct_matrix_keeps_every_edge_that_can_be_real() {
+        let mut wrong = vec![];
+        let mut rows_read = 0;
+        for row in include_str!("reach_matrix.txt").split("\n### ").skip(1) {
+            let (head, sources) = row.split_once("\n--- ").unwrap();
+            let mut files: Vec<(&str, String)> = vec![];
+            for file in sources.split("\n--- ") {
+                let (path, source) = file.split_once('\n').unwrap();
+                files.push((path, format!("{source}\n")));
+            }
+            let files: Vec<_> = files.iter().map(|(p, s)| (*p, &s[..])).collect();
+            let name = |id: &str| {
+                let id = id.split("#sig").next().unwrap();
+                id.rsplit(':').next().unwrap().to_owned()
+            };
+            rows_read += 1;
+            for full in [false, true] {
+                let (rows, _) = rows_and_failures(&files, full);
+                let found: BTreeSet<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS")
+                    .map(|r| format!("{}->{}", name(&r.from_id), name(&r.to_id)))
+                    .collect();
+                let profile = if full { "full" } else { "fast" };
+                for line in head.lines().skip(1) {
+                    let mut words = line.split(' ');
+                    if words.next() != Some(profile) {
+                        continue;
+                    }
+                    let keep = words.next() == Some("keep");
+                    wrong.extend(
+                        words
+                            .filter(|edge| found.contains(*edge) != keep)
+                            .map(|edge| {
+                                format!("{}: {profile} {edge}", head.lines().next().unwrap())
+                            }),
+                    );
+                }
+            }
+        }
+        assert!(rows_read > 300, "{rows_read}");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    // The outline of a file is read once: many callers, each in a class of
+    // its own with a base and an anonymous class, beside many errors.
+    #[test]
+    fn many_classes_and_errors_stay_linear() {
+        let mut java = String::from("class Base { void hit() {} }\n");
+        let mut swift = String::from("class S { func own() {} }\n");
+        for i in 0..2_000 {
+            java.push_str(&format!(
+                "class C{i} extends Base {{ void go() {{ hit(); new Base() {{ void in() {{ hit(); }} }}; }} }}\n"
+            ));
+            swift.push_str(&format!("extension S {{ func m{i}() {{ own() }} }}\n"));
+        }
+        for i in 0..500 {
+            java.push_str(&format!("class E{i} {{ void e() {{ int = ; }} }}\n"));
+        }
+        let started = std::time::Instant::now();
+        let (rows, _) = rows_and_failures(&[("A.java", &java), ("S.swift", &swift)], true);
+        let count = |to: &str| {
+            rows.iter()
+                .filter(|r| r.kind == "CALLS" && r.to_id.ends_with(to))
+                .count()
+        };
+        assert!(count("Base.hit") >= 4_000, "{}", count("Base.hit"));
+        assert_eq!(count("S.own"), 2_000);
         assert!(
             started.elapsed() < std::time::Duration::from_secs(10),
             "{:?}",

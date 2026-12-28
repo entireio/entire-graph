@@ -4,6 +4,11 @@ use super::*;
 use regex::Regex;
 use std::sync::LazyLock;
 
+// A pattern written in this file.
+fn pattern(text: &str) -> Regex {
+    Regex::new(text).unwrap()
+}
+
 fn masked(src: &[u8]) -> Vec<u8> {
     let mut out = src.to_vec();
     let mut i = 0;
@@ -47,9 +52,136 @@ fn masked(src: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The outline of a file for the bare-call reach rule, by its braces: every
+/// block is a type or a method with a header read whole, or unknown.
+pub(super) fn outline(src: &[u8]) -> shape::Shape {
+    use shape::{Kind, Scope, Shape};
+    static KEYWORD: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r"(?:^|\s)@?(?:class|interface|trait|enum|record)\s+[\w$]"));
+    static TYPE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"^\s*@?(?:class|interface|trait|enum|record)\s+([\w$]+)\s*(?:\([^()]*\)\s*)?(?:\bextends\s+([\w$.,\s]+?)\s*)??(?:\bimplements\s+([\w$.,\s]+?)\s*)?$",
+        )
+    });
+    // The annotations and modifiers right before a declaration.
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?:@[\w.]+(?:\s*\([^()]*\))?\s*|\b(?:public|private|protected|static|final|abstract|sealed|strictfp)\s+)*$",
+        )
+    });
+    static MARK: LazyLock<Regex> = LazyLock::new(|| pattern(r"@([\w.]+)"));
+    static METHOD: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?:^|\n)[ \t]*((?:(?:@[\w.]+(?:\([^()]*\))?|[\w$.<>\[\],?]+)\s+)*)([\w$]+)\s*\([^()]*\)\s*(?:throws\s+[\w.,\s]+)?$",
+        )
+    });
+    static ADDS: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"@(?:\w+\.)*(?:Delegate|Mixin)\b|\b(?:methodMissing|invokeMethod|propertyMissing|metaClass|mixin)\b",
+        )
+    });
+    let masked = masked(src);
+    let text = String::from_utf8_lossy(&masked);
+    let mut out = Shape::default();
+    if text.len() != masked.len() {
+        out.errors.push(0..src.len());
+        return out;
+    }
+    let mut stack: Vec<usize> = vec![];
+    let mut start = 0;
+    for (at, b) in masked.iter().copied().enumerate() {
+        if !matches!(b, b'{' | b'}' | b';') {
+            continue;
+        }
+        let head = &text[start..at];
+        start = at + 1;
+        if b == b'}' {
+            let Some(id) = stack.pop() else {
+                out.errors.push(0..src.len());
+                return out;
+            };
+            let scope = &mut out.scopes[id];
+            scope.span.end = at + 1;
+            scope.adds = scope.kind == Kind::Type && ADDS.is_match(&text[scope.span.start..at]);
+        }
+        if b != b'{' {
+            continue;
+        }
+        let parent = stack.last().copied();
+        let outer = parent.map(|id: usize| out.scopes[id].kind);
+        let mut scope = Scope {
+            kind: Kind::Closure,
+            span: at..src.len(),
+            parent,
+            name: String::new(),
+            bases: None,
+            marks: vec![],
+            adds: false,
+        };
+        if matches!(outer, None | Some(Kind::Type)) {
+            let read = KEYWORD.find_iter(head).last().and_then(|m| {
+                let c = shape_generics(&head[m.start()..]);
+                let c = TYPE.captures(&c)?;
+                let names = |i: usize| c.get(i).map_or("", |m| m.as_str()).to_owned();
+                Some((m.start(), names(1), format!("{},{}", names(2), names(3))))
+            });
+            if let Some((from, name, bases)) = read {
+                let before = &head[..from + 1];
+                let first = BEFORE.find(before).map_or(before.len(), |m| m.start());
+                scope.kind = Kind::Type;
+                scope.span.start = start - 1 - head.len() + first;
+                scope.name = name;
+                scope.marks = MARK
+                    .captures_iter(&before[first..])
+                    .map(|c| c[1].rsplit('.').next().unwrap_or_default().to_owned())
+                    .collect();
+                let list = bases.split(',').map(str::trim).filter(|b| !b.is_empty());
+                scope.bases = list
+                    .map(|b| {
+                        (!b.contains(char::is_whitespace))
+                            .then(|| b.rsplit('.').next().unwrap_or(b).to_owned())
+                    })
+                    .collect();
+            } else if let Some(c) = METHOD.captures(head) {
+                let constructor = parent.is_some_and(|id| out.scopes[id].name == c[2]);
+                if !matches!(
+                    &c[2],
+                    "if" | "switch" | "while" | "catch" | "for" | "synchronized"
+                ) && (constructor || !c[1].trim().is_empty())
+                {
+                    scope.kind = Kind::Function;
+                    scope.name = c[2].to_owned();
+                }
+            }
+        }
+        stack.push(out.scopes.len());
+        out.scopes.push(scope);
+    }
+    if !stack.is_empty() {
+        out.errors.push(0..src.len());
+    }
+    out
+}
+
+// Text without its balanced angle brackets.
+fn shape_generics(text: &str) -> String {
+    let mut depth = 0usize;
+    text.chars()
+        .filter(|ch| {
+            let inside = depth > 0;
+            match ch {
+                '<' => depth += 1,
+                '>' => depth = depth.saturating_sub(1),
+                _ => return !inside,
+            }
+            false
+        })
+        .collect()
+}
+
 pub(super) fn parse(path: &str, src: &[u8]) -> Parsed {
     static TYPE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b(class|interface|record|enum|trait)\s+([\w$]+)").unwrap());
+        LazyLock::new(|| pattern(r"\b(class|interface|record|enum|trait)\s+([\w$]+)"));
     static METHOD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"([\w$]+|"[^"]+"|'[^']+')\s*\([^()]*\)(?:\s*throws\s+[\w., ]+)?$"#).unwrap()
     });
