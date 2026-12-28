@@ -286,6 +286,34 @@ func TestStatsDevinScope(t *testing.T) {
 	}
 }
 
+func TestStatsDevinThroughALinkedCheckout(t *testing.T) {
+	repo, _, db := devinStoreFixture(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Skip(err)
+	}
+	addDevinSession(t, db, "one", repo, devinCall(time.Now(), "m1", "c", "exec", devinQuery))
+	if r := runStatsJSON(t, "--repo", link, "--format", "json"); r.Sessions != 1 || r.GraphCalls != 1 {
+		t.Errorf("sessions %d, graph calls %d", r.Sessions, r.GraphCalls)
+	}
+}
+
+// Devin's stores name their sessions on their own.
+func TestStatsDevinSameSessionIDInTwoStores(t *testing.T) {
+	repo, store, db := devinStoreFixture(t)
+	desktop := newDevinStore(t, filepath.Join(filepath.Dir(filepath.Dir(store)), "cli-next", "sessions.db"))
+	for _, db := range []*sql.DB{db, desktop} {
+		addDevinSession(t, db, "one", repo, devinCall(time.Now(), "m1", "c", "exec", devinQuery))
+	}
+	if r := runStatsJSON(t, "--repo", repo, "--format", "json"); r.Sessions != 2 || r.GraphCalls != 2 {
+		t.Errorf("sessions %d, graph calls %d", r.Sessions, r.GraphCalls)
+	}
+}
+
 func TestStatsDevinUnreadableStore(t *testing.T) {
 	repo, store, db := devinStoreFixture(t)
 	addDevinSession(t, db, "one", repo, devinCall(time.Now(), "m1", "c", "exec", devinQuery),

@@ -460,7 +460,9 @@ reported tokens.
 Stats also reads the session database of Devin CLI,
 `~/.local/share/devin/cli/sessions.db` (under `$XDG_DATA_HOME` or
 `$DEVIN_SESSIONS_DIR` when set, `%APPDATA%\devin` on Windows), and
-`cli-next/sessions.db` next to it, which Devin Desktop is reported to use. Other
+`cli-next/sessions.db` next to it, which Devin Desktop is reported to use. The
+Entire CLI passes plugins no `DEVIN_*` variable, so with `DEVIN_SESSIONS_DIR` run
+`ENTIRE_PLUGIN_ENV='DEVIN_*' entire graph stats`. Other
 folders there, such as `cli-federal`, are not read. It
 never changes them, though SQLite can leave empty `-wal` and `-shm` files next
 to a database that Devin isn't using. Sessions started in the checkout or a
