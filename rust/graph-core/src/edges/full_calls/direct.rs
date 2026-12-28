@@ -493,8 +493,9 @@ impl Calls<'_> {
             .filter(eligible);
         // Flow sites can spell qualified calls bare. Imports already name
         // their targets. Only filter the unbound direct-call candidates.
-        let reaches =
-            |s: &Symbol| allow_methods || binding.is_some() || self.bare_reaches(from, name, s);
+        let reaches = |s: &Symbol| {
+            allow_methods || binding.is_some() || self.bare_reaches(from, name, s) != Some(false)
+        };
         if let Some(first) = local.next() {
             let at = from.map_or(0, |s| s.start_line);
             let mut count = 0;
@@ -506,7 +507,29 @@ impl Calls<'_> {
                 .filter(|s| reaches(s))
                 .min_by_key(|s| s.start_line.abs_diff(at))
             else {
-                return vec![];
+                // All the local methods were provably unrelated. A member
+                // on a base or another partial declaration may now be the
+                // unique reachable target. Do not change workspace ambiguity
+                // when there was no local match to replace.
+                let mut remote = self
+                    .global
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|s| s.file_path != self.source.path)
+                    .filter(eligible)
+                    .filter(|s| self.bare_reaches(from, name, s) == Some(true));
+                let (Some(to), None) = (remote.next(), remote.next()) else {
+                    return vec![];
+                };
+                return vec![build(
+                    to,
+                    if count == 1 { 0.68 } else { 0.62 },
+                    "C# call matched one reachable method outside the caller's file",
+                    "workspace",
+                    "name_only",
+                )];
             };
             if count == 1 {
                 let mut targets = vec![build(

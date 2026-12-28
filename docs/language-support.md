@@ -678,6 +678,8 @@ For a plain invocation such as `Fetch()`, the fast and full profiles check
 that a candidate method belongs to the caller’s class, an enclosing class,
 or a base of either. They consider all parts of a partial type together.
 A closer unrelated method cannot hide a reachable method in the same file.
+When every local match is unrelated, the full profile can select a method
+in another file if exactly one is known to be reachable.
 Namesakes still count toward ambiguity, so this check never raises confidence.
 
 The check needs a clean syntax tree, a recorded owner and a complete base
@@ -688,10 +690,10 @@ external base. When a base is unclear, a line comment interrupts the header, or
 Razor or XAML could supply another part, the original match stays. Static
 imports, including global directives and project-wide imports from a
 project file, `Directory.Build.props` or `Directory.Build.targets`, can also
-preserve a match. Explicit MSBuild imports and nested using metadata leave
-the caller unjudged. The engine never evaluates the build. Calls with
-receivers or explicit type arguments, constructors and attributes keep
-their previous behavior.
+preserve a match. Explicit MSBuild imports, computed aliases and nested
+using metadata leave the caller unjudged. The engine never evaluates the
+build. Calls with receivers or explicit type arguments, constructors and
+attributes keep their previous behavior.
 
 ## Astro and Svelte
 

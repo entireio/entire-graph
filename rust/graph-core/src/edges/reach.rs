@@ -101,8 +101,10 @@ struct Class<'a> {
 #[derive(Default)]
 pub(super) struct Index<'a> {
     classes: Vec<Class<'a>>,
-    owners: HashMap<&'a str, (usize, &'a Header)>,
+    owners: HashMap<&'a str, usize>,
+    partial_headers: HashMap<(usize, &'a str), Vec<&'a Header>>,
     paths: HashMap<(String, usize), usize>,
+    inherited_qualifiers: HashSet<&'a str>,
     aliases: HashSet<&'a str>,
     project_aliases: HashSet<String>,
     markup: HashSet<String>,
@@ -161,6 +163,12 @@ impl<'a> Index<'a> {
                 _ => {}
             }
         }
+        index.inherited_qualifiers = index
+            .classes
+            .iter()
+            .filter(|c| c.has_bases || c.unknown || index.has_markup(c))
+            .map(|c| c.name)
+            .collect();
         index
     }
 
@@ -248,7 +256,13 @@ impl<'a> Index<'a> {
                         || !header.is_some_and(|h| h.partial));
             class.outer = enclosing;
             if let Some(header) = header {
-                self.owners.insert(&ty.id, (id, header));
+                self.owners.insert(&ty.id, id);
+                if header.partial {
+                    self.partial_headers
+                        .entry((id, &file.path))
+                        .or_default()
+                        .push(header);
+                }
                 class.has_bases |= header.bases.as_ref().is_none_or(|bases| !bases.is_empty());
                 class.parts.push((file, header));
                 outer.push((header.end, id));
@@ -256,10 +270,19 @@ impl<'a> Index<'a> {
         }
     }
 
-    // Same-named declarations on a single line can give a method the
-    // wrong container ID. Require byte containment in that specific part.
+    // A same-line namesake can have the wrong container ID. Verify the
+    // span in the member's file, even when structural resolution anchored
+    // all partial members to a declaration in another file.
     fn owner(&self, member: &Symbol) -> Option<usize> {
-        let &(id, header) = self.owners.get(member.container_id.as_str())?;
+        let &id = self.owners.get(member.container_id.as_str())?;
+        let header = match self.classes[id].parts.as_slice() {
+            [(file, header)] if file.path == member.file_path => *header,
+            _ => {
+                let parts = self.partial_headers.get(&(id, member.file_path.as_str()))?;
+                let after = parts.partition_point(|h| h.start <= member.source_start_byte);
+                *parts.get(after.checked_sub(1)?)?
+            }
+        };
         (header.start <= member.source_start_byte && member.source_end_byte <= header.end)
             .then_some(id)
     }
@@ -309,6 +332,15 @@ impl<'a> Index<'a> {
         } else {
             spelling
         };
+        // In Parent.Nested, Parent may itself inherit Nested. An apparent
+        // path in another namespace is insufficient to rule that out.
+        if spelling.rsplit_once('.').is_some_and(|(prefix, _)| {
+            prefix
+                .split('.')
+                .any(|name| self.inherited_qualifiers.contains(name))
+        }) {
+            return None;
+        }
         // Even a dotted base may be relative. Consider enclosing types,
         // namespace prefixes and visible imports. Conflicting paths leave
         // the entire caller unjudged instead of guessing which one wins.
@@ -374,31 +406,31 @@ impl<'a> Index<'a> {
 }
 
 impl Calls<'_> {
-    pub(super) fn bare_reaches(&self, from: Option<&Symbol>, name: &str, to: &Symbol) -> bool {
+    // None preserves an existing match but cannot justify a new one.
+    pub(super) fn bare_reaches(
+        &self,
+        from: Option<&Symbol>,
+        name: &str,
+        to: &Symbol,
+    ) -> Option<bool> {
         if self.source.language != "C#"
             || to.language != "C#"
             || to.kind != "method"
             || self.reach.unread
             || self.bindings.contains_key(name)
         {
-            return true;
+            return None;
         }
-        let Some(from) = from else { return true };
-        if from.container_id == to.container_id {
-            return true;
+        let from = from?;
+        if from.container_id == to.container_id && from.file_path == to.file_path {
+            return Some(true);
         }
-        let Some(owner) = self.reach.owner(from) else {
-            return true;
-        };
-        let Some(target) = self.reach.owner(to) else {
-            return true;
-        };
-        if owner == target || self.reach.classes[target].unknown {
-            return true;
+        let owner = self.reach.owner(from)?;
+        let target = self.reach.owner(to)?;
+        if self.reach.classes[target].unknown {
+            return None;
         }
-        let Some(f) = facts(self.source) else {
-            return true;
-        };
+        let f = facts(self.source)?;
         if f.local_static
             || !f.plain(
                 &self.source.content,
@@ -407,15 +439,15 @@ impl Calls<'_> {
                 name,
             )
         {
-            return true;
+            return None;
         }
         if self.reach.statics.contains(self.reach.classes[target].name) {
-            return true;
+            return None;
         }
         self.reach.classes[owner]
             .reach
             .get_or_init(|| self.reach.compute(owner, self.type_imports))
             .as_ref()
-            .is_none_or(|set| set.contains(&target))
+            .map(|set| set.contains(&target))
     }
 }

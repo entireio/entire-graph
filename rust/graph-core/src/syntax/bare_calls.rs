@@ -81,7 +81,12 @@ impl Facts {
                 // identifiers. Never resolve against a truncated path.
                 self.escaped_types |= node
                     .field(b"name")
-                    .is_none_or(|name| name.text(src).iter().any(|b| matches!(b, b'@' | b'\\')));
+                    .and_then(|name| source.get(name.start()..name.end()))
+                    .is_none_or(|path| {
+                        !path
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                    });
                 return;
             }
             b"class_declaration"

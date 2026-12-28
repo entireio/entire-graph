@@ -17,6 +17,9 @@ fn rows_and_failures(
     let mut inv = crate::inventory::fixture_files(&files);
     inv.full = full;
     crate::populate_with_options(&mut inv, 1, false);
+    // The provider anchors partial members to one declaration before
+    // resolving calls, even when the member is in another source file.
+    crate::symbols::structural(&mut inv, &mut |_| {});
     let mut rows = Vec::new();
     crate::edges::resolve(&inv, &mut |r| rows.push(r));
     (rows, inv.failures)
@@ -203,6 +206,148 @@ fn nested_types_and_aliases_can_shadow_an_apparent_base() {
             let records = rows(&[("C.cs", src)], full);
             assert!(records.iter().any(|r| r.kind == "CALLS" && r.from_id.ends_with(":Caller.Go")
                 && r.to_id.ends_with(target) && r.resolution == "exact" && r.confidence == 0.92), "{src} full={full}");
+        }
+    }
+}
+
+#[test]
+fn a_qualified_base_can_be_inherited_by_its_qualifier() {
+    for (type_name, prefix) in [("Parent", "Parent"), ("Parent<T>", "Parent<int>")] {
+        let bases = format!(
+            "class {type_name} {{ public class Base {{}} }}
+namespace App {{ class Ancestor {{ public class Base {{ protected void Fetch() {{}} }} }} }}"
+        );
+        let caller = format!(
+            "namespace App {{ class {type_name} : Ancestor {{}}
+class Caller : {prefix}.Base {{ public void Go() {{ Fetch(); }} }} }}"
+        );
+        for full in [false, true] {
+            let same = format!("{bases}\n{caller}");
+            let records = rows(&[("A.cs", &same)], full);
+            assert!(
+                records.iter().any(|r| r.kind == "CALLS"
+                    && r.from_id.ends_with(":Caller.Go")
+                    && r.to_id.ends_with(":Base.Fetch")
+                    && r.resolution == "exact"
+                    && r.confidence == 0.92),
+                "{same}"
+            );
+        }
+        let records = rows(&[("A.cs", &caller), ("B.cs", &bases)], true);
+        assert!(
+            records.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.ends_with(":Caller.Go")
+                && r.to_id.ends_with(":Base.Fetch")
+                && r.resolution == "name_only"
+                && r.confidence == 0.68),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn namespace_trivia_cannot_split_a_partial_or_hide_a_base() {
+    for path in ["A . B", "A /*comment*/ . B", "A.\n B"] {
+        for (prefix, part) in [
+            (
+                "partial class Caller",
+                "public partial class Caller : Base {}",
+            ),
+            ("class Caller : Base", ""),
+        ] {
+            let src = format!("class Base {{}}\nnamespace {path} {{ public {prefix} {{ public void Go() {{ Fetch(); }} }} }}");
+            let other = format!(
+                "namespace A.B {{ {part} public class Base {{ protected void Fetch() {{}} }} }}"
+            );
+            let records = rows(&[("C.cs", &src), ("P.cs", &other)], true);
+            assert!(
+                records.iter().any(|r| r.kind == "CALLS"
+                    && r.from_id.ends_with(":Caller.Go")
+                    && r.to_id.ends_with(":Base.Fetch")
+                    && r.resolution == "name_only"
+                    && r.confidence == 0.68),
+                "{src}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unreachable_local_method_does_not_hide_a_proven_remote_member() {
+    let unrelated = "class Unrelated { public void Fetch() {} }";
+    let inherited = "class Caller : Parent { public void Go() { Fetch(); } }";
+    let parent = "class Parent { protected void Fetch() {} }";
+    for (caller, remote, from, target) in [
+        (inherited, parent, "Caller.Go", "Parent.Fetch"),
+        ("partial class Caller { public void Go() { Fetch(); } }",
+         "partial class Caller { private void Fetch() {} } class Other { public void Fetch() {} }",
+         "Caller.Go", "Caller.Fetch"),
+        ("partial class Caller { class Nested { public void Go() { Fetch(); } } }",
+         "partial class Caller { private static void Fetch() {} }", "Nested.Go", "Caller.Fetch"),
+    ] {
+        for (extra, confidence) in [("", 0.68), ("class Nearby { void Fetch() {} }", 0.62)] {
+            let src = format!("{unrelated}\n{extra}\n{caller}");
+            let files = [("A.cs", src.as_str()), ("B.cs", remote)];
+            assert!(callees(&rows(&files, false), from).is_empty());
+            let records = rows(&files, true);
+            assert_eq!(callees(&records, from), BTreeSet::from([target]));
+            assert!(records.iter().any(|r| r.kind == "CALLS" && r.to_id.ends_with(target)
+                && r.resolution == "name_only" && r.confidence == confidence));
+        }
+    }
+    // With no discarded local match, main's workspace ambiguity still applies.
+    assert!(callees(
+        &rows(
+            &[("A.cs", inherited), ("B.cs", parent), ("U.cs", unrelated)],
+            true
+        ),
+        "Caller.Go"
+    )
+    .is_empty());
+    // Two actual candidates do not become unique by removing a third.
+    let src = format!("{unrelated}\nclass Caller : Parent, I {{ void Go() {{ Fetch(); }} }}");
+    assert!(callees(
+        &rows(
+            &[
+                ("A.cs", &src),
+                ("B.cs", parent),
+                ("I.cs", "interface I { void Fetch() {} }")
+            ],
+            true
+        ),
+        "Caller.Go"
+    )
+    .is_empty());
+}
+
+#[test]
+fn project_aliases_can_shadow_an_imported_framework_base() {
+    let src = "using System;
+class Caller : Exception { void Go() { Fetch(); } }
+namespace Lib { public class RealBase { protected void Fetch() {} } }";
+    for alias in ["Exception", "@Exception", "$(BaseAlias)"] {
+        let project = format!(
+            r#"<Project>
+  <PropertyGroup><BaseAlias>Exception</BaseAlias></PropertyGroup>
+  <ItemGroup><Using Include="Lib.RealBase" Alias="{alias}" /></ItemGroup>
+</Project>"#
+        );
+        for path in [
+            "App.csproj",
+            "Directory.Build.props",
+            "Directory.Build.targets",
+        ] {
+            for full in [false, true] {
+                let records = rows(&[("C.cs", src), (path, &project)], full);
+                assert!(
+                    records.iter().any(|r| r.kind == "CALLS"
+                        && r.from_id.ends_with(":Caller.Go")
+                        && r.to_id.ends_with(":RealBase.Fetch")
+                        && r.resolution == "exact"
+                        && r.confidence == 0.92),
+                    "{alias} {path} full={full}"
+                );
+            }
         }
     }
 }

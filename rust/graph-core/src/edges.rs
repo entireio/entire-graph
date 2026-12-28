@@ -1944,7 +1944,7 @@ impl Calls<'_> {
                 {
                     continue;
                 }
-                if local.next().is_none() && self.bare_reaches(from, name, to) {
+                if local.next().is_none() && self.bare_reaches(from, name, to) != Some(false) {
                     add(to, 0.92, call_forms::local_reason(lang, to), "exact")
                 }
                 continue;
