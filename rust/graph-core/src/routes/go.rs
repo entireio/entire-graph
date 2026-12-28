@@ -3560,9 +3560,9 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn registration_handler(&mut self, arg: Node, handle: bool) -> Handler<'a> {
+    fn handler_operand(&self, arg: Node, handle: bool) -> Option<Node> {
         if !handle {
-            return self.handler_value(arg);
+            return Some(unparen(arg));
         }
         // Handle accepts handler objects and factories. Only a HandlerFunc
         // conversion exposes the function passed to it.
@@ -3586,12 +3586,12 @@ impl<'a> Resolver<'a> {
                 };
                 if conversion {
                     if let [inner] = call_args(call).as_slice() {
-                        return self.handler_value(*inner);
+                        return Some(unparen(*inner));
                     }
                 }
             }
         }
-        Handler::Inline
+        None
     }
 
     // Snapshot pointer fields alongside the other right-hand values, before
@@ -6322,11 +6322,22 @@ impl<'a> Resolver<'a> {
                         } else {
                             None
                         };
-                        let h = if index == 0 && args.len() == 2 {
-                            self.registration_handler(args[1], order == 1)
-                        } else {
-                            Handler::Inline
-                        };
+                        // Path masks also cover strings in ordinary calls. Claim
+                        // the actual handler tokens separately, including middleware
+                        // and HandlerFunc conversions. Never mask a closure body.
+                        let mut h = Handler::Inline;
+                        for &arg in &args[index + 1..] {
+                            let handler = self.handler_operand(arg, order == 1);
+                            let operand = handler.unwrap_or_else(|| unparen(arg));
+                            if matches!(operand.ty(), b"identifier" | b"selector_expression") {
+                                self.spans.push((operand.start(), operand.end()));
+                            }
+                            if index == 0 && args.len() == 2 {
+                                if let Some(expr) = handler {
+                                    h = self.handler_value(expr);
+                                }
+                            }
+                        }
                         let line = unsafe { ts_node_start_point(node).row } as usize + 1;
                         let chain = binding_id.and_then(|id| self.bindings[id].chain);
                         self.candidates.push(Candidate {

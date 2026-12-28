@@ -1,5 +1,5 @@
 fixture-archive v1
-file "use.go" 503
+file "use.go" 630
 package values
 
 type Options struct{ Fn func() }
@@ -19,3 +19,6 @@ func alias() { var f = target; accept(f) }
 func direct() { target() }
 func shadow(target func()) { accept(target) }
 func local() { target := func() {}; accept(target) }
+func send(ch chan func()) { ch <- target }
+func give() func() { return target }
+func pair() (int, func()) { return 1, target }

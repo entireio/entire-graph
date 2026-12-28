@@ -380,6 +380,7 @@ impl Dispatch {
                         let selectors = full && text(body).contains('.');
                         let mut values = FunctionValues {
                             route_spans: &route_spans,
+                            route_failure: route_spans.contains(&(0, f.content.len())),
                             sites: Vec::new(),
                         };
                         let p = plan(
@@ -649,6 +650,7 @@ pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sit
 
 struct FunctionValues<'a> {
     route_spans: &'a HashSet<(usize, usize)>,
+    route_failure: bool,
     sites: Vec<literals::Site>,
 }
 
@@ -661,6 +663,9 @@ fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValue
                 return;
             };
             expr = inner;
+        }
+        if out.route_spans.contains(&(expr.start(), expr.end())) {
+            return;
         }
         let (qualifier, name) = match expr.ty() {
             b"identifier" => (None, expr),
@@ -692,17 +697,15 @@ fn function_values(n: Node, src: &str, bindings: &Scope, out: &mut FunctionValue
         });
     };
     match n.ty() {
-        b"argument_list" => {
-            let args = children(n);
-            // The route pass claims the exact path operand of a registration.
-            // Its handler belongs to route dispatch. Other calls on the same
-            // line and uses inside an inline handler are still visited.
-            if let [path, _] = args.as_slice() {
-                if out.route_spans.contains(&(path.start(), path.end())) {
-                    return;
-                }
+        b"call_expression" => {
+            // A failed route walk leaves a whole-file mask, with no precise
+            // handler positions. Keep unrelated callbacks in the same file.
+            if out.route_failure && registrations::go_route_callee(n, src).is_some() {
+                return;
             }
-            args.into_iter().for_each(add);
+            if let Some(args) = n.field(b"arguments") {
+                children(args).into_iter().for_each(add);
+            }
         }
         b"literal_value" => children(n).into_iter().for_each(add),
         // In a keyed element the grammar leaves the key and value

@@ -782,3 +782,51 @@ func setup() { http.HandleFunc("/login", serve); take(serve) }
     assert!(edges[0].to_id.ends_with(":function:serve"));
     assert_eq!(sites, [[4, 54, 4, 59]]);
 }
+
+#[test]
+fn go_function_values_skip_only_claimed_handler_operands() {
+    let src = r#"package app
+import (
+    "net/http"
+    "github.com/go-chi/chi/v5"
+    "github.com/gin-gonic/gin"
+)
+func handler(w http.ResponseWriter, r *http.Request) {}
+func middleware(c *gin.Context) {}
+func endpoint(c *gin.Context) {}
+func register(name string, f http.HandlerFunc) {}
+func setup() {
+    c := chi.NewRouter()
+    c.MethodFunc("GET", "/one", handler)
+    c.Method("POST", "/two", http.HandlerFunc(handler))
+    g := gin.New()
+    g.GET("/three", middleware, endpoint)
+    http.Handle("/four", http.HandlerFunc(handler))
+    register("name", handler)
+    http.HandleFunc("/five", func(w http.ResponseWriter, r *http.Request) {
+        register("nested", handler)
+    })
+}
+"#;
+    let (edges, mut sites) = resolve_go(true, &[("route.go", src)], &["X-ENTIRE:REFERENCES"]);
+    assert_eq!(edges.len(), 1, "{edges:?}");
+    assert!(edges[0].from_id.ends_with(":function:setup"));
+    assert!(edges[0].to_id.ends_with(":function:handler"));
+    sites.sort();
+    assert_eq!(sites, [[17, 21, 17, 28], [19, 27, 19, 34]]);
+}
+
+#[test]
+fn go_function_values_keep_ordinary_callbacks_after_route_failure() {
+    let src = r#"package app
+func serve() {}
+func register(name string, f func()) {}
+func setup() { r.GET("/a", serve); register("keep", serve) }
+"#;
+    let inv = go_inventory(true, &[("route.go", src)]);
+    let mut dispatch = crate::syntax::go_dispatch::Dispatch::default();
+    dispatch.scan(&inv.files[0], &[(0, src.len())], true);
+    let sites: Vec<_> = dispatch.function_values.values().flatten().collect();
+    assert_eq!(sites.len(), 1, "{sites:?}");
+    assert_eq!(Some(sites[0].token.start), src.rfind("serve"));
+}
