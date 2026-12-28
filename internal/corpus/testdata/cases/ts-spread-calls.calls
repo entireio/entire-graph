@@ -1,0 +1,8 @@
+A call after a spread operator is an ordinary call, and a member call on an object is still not one to a function of the same name
++ TypeScript:calls.ts:function:objectSpread -> TypeScript:helper.ts:function:helper import_resolved
++ TypeScript:calls.ts:function:spacedSpread -> TypeScript:helper.ts:function:helper import_resolved
++ TypeScript:calls.ts:function:arraySpread -> TypeScript:helper.ts:function:list import_resolved
++ TypeScript:calls.ts:function:argumentSpread -> TypeScript:helper.ts:function:list import_resolved
+- TypeScript:calls.ts:function:memberCall -> TypeScript:helper.ts:function:helper
+- TypeScript:calls.ts:function:brokenMemberCall -> TypeScript:helper.ts:function:helper
+- TypeScript:calls.ts:function:spreadMemberCall -> TypeScript:helper.ts:function:helper

@@ -1,0 +1,42 @@
+fixture-archive v1
+file "calls.ts" 632
+import { helper, list } from './helper';
+
+export function objectSpread(id: string) {
+  return { ...helper(id), b: 1 };
+}
+
+export function spacedSpread(id: string) {
+  return { ... helper(id), b: 1 };
+}
+
+export function arraySpread(id: string) {
+  return [...list(id)];
+}
+
+export function argumentSpread(id: string) {
+  return Math.max(...list<number>(id));
+}
+
+export function memberCall(other: any, id: string) {
+  return other.helper(id);
+}
+
+export function brokenMemberCall(other: any, id: string) {
+  return other
+    .helper(id);
+}
+
+export function spreadMemberCall(other: any, id: string) {
+  return { ...other.helper(id) };
+}
+
+file "helper.ts" 118
+export function helper(id: string) {
+  return { a: id };
+}
+
+export function list<T>(id: string): T[] {
+  return [];
+}
+

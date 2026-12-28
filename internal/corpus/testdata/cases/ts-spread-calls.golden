@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=9 relations=20 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "calls.ts" TypeScript
+file "helper.ts" TypeScript
+symbol TypeScript:calls.ts:function:objectSpread 3-5 "function objectSpread(id: string)"
+symbol TypeScript:calls.ts:function:spacedSpread 7-9 "function spacedSpread(id: string)"
+symbol TypeScript:calls.ts:function:arraySpread 11-13 "function arraySpread(id: string)"
+symbol TypeScript:calls.ts:function:argumentSpread 15-17 "function argumentSpread(id: string)"
+symbol TypeScript:calls.ts:function:memberCall 19-21 "function memberCall(other: any, id: string)"
+symbol TypeScript:calls.ts:function:brokenMemberCall 23-26 "function brokenMemberCall(other: any, id: string)"
+symbol TypeScript:calls.ts:function:spreadMemberCall 28-30 "function spreadMemberCall(other: any, id: string)"
+symbol TypeScript:helper.ts:function:helper 1-3 "function helper(id: string)"
+symbol TypeScript:helper.ts:function:list 5-7 "function list<T>(id: string): T[]"
+CALLS TypeScript:calls.ts:function:argumentSpread -> TypeScript:helper.ts:function:list import_resolved 0.86 module/symbol
+CALLS TypeScript:calls.ts:function:arraySpread -> TypeScript:helper.ts:function:list import_resolved 0.86 module/symbol
+CALLS TypeScript:calls.ts:function:objectSpread -> TypeScript:helper.ts:function:helper import_resolved 0.86 module/symbol
+CALLS TypeScript:calls.ts:function:spacedSpread -> TypeScript:helper.ts:function:helper import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:calls.ts:function:arraySpread -> TypeScript:helper.ts:function:list import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:calls.ts:function:brokenMemberCall -> TypeScript:helper.ts:function:helper import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:calls.ts:function:memberCall -> TypeScript:helper.ts:function:helper import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:calls.ts:function:objectSpread -> TypeScript:helper.ts:function:helper import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:calls.ts:function:spacedSpread -> TypeScript:helper.ts:function:helper import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:calls.ts:function:spreadMemberCall -> TypeScript:helper.ts:function:helper import_resolved 0.7 module/symbol
+DEFINES file:calls.ts -> TypeScript:calls.ts:function:argumentSpread exact 1 file/symbol
+DEFINES file:calls.ts -> TypeScript:calls.ts:function:arraySpread exact 1 file/symbol
+DEFINES file:calls.ts -> TypeScript:calls.ts:function:brokenMemberCall exact 1 file/symbol
+DEFINES file:calls.ts -> TypeScript:calls.ts:function:memberCall exact 1 file/symbol
+DEFINES file:calls.ts -> TypeScript:calls.ts:function:objectSpread exact 1 file/symbol
+DEFINES file:calls.ts -> TypeScript:calls.ts:function:spacedSpread exact 1 file/symbol
+DEFINES file:calls.ts -> TypeScript:calls.ts:function:spreadMemberCall exact 1 file/symbol
+DEFINES file:helper.ts -> TypeScript:helper.ts:function:helper exact 1 file/symbol
+DEFINES file:helper.ts -> TypeScript:helper.ts:function:list exact 1 file/symbol
+IMPORTS file:calls.ts -> file:helper.ts import_resolved 0.95 module/file
+records sha256 84ff03f7c86bf83ad98cd1da0ba2476995d912d910c7afe639eb46d9819327d0
