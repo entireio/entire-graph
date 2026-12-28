@@ -480,6 +480,60 @@ fn php_absolute_base_bypasses_local_namespace() {
     );
 }
 
+fn check_swift_module_import(import: &str) {
+    let source = format!("{import}\nfunc use(_ p: Product) {{ p.run() }}");
+    both_orders(
+        &[
+            ("Sources/Client/Use.swift", "Swift", &source),
+            (
+                "Sources/A/Product.swift",
+                "Swift",
+                "public class Product { public func run() {} }",
+            ),
+            (
+                "Sources/B/Product.swift",
+                "Swift",
+                "public class Product { public func run() {} }",
+            ),
+        ],
+        |files| {
+            let edges = fixture(true, files);
+            targets(&edges, "Use.swift", "IMPORTS", "import:A");
+            for kind in ["USES_TYPE", "PARAM_TYPE", "CALLS"] {
+                targets(&edges, "use", kind, "Sources/A/Product.swift");
+            }
+        },
+    );
+}
+
+#[test]
+fn swift_multiline_module_import() {
+    check_swift_module_import("import\nA");
+}
+
+#[test]
+fn swift_submodule_import_keeps_root_open() {
+    check_swift_module_import("import A.Submodule");
+    let edges = fixture(
+        true,
+        &[
+            (
+                "Sources/Client/Use.swift",
+                "Swift",
+                "import A.Submodule\nfunc local(_ x: Submodule) { x.run() }",
+            ),
+            (
+                "Sources/Client/Local.swift",
+                "Swift",
+                "class Submodule { func run() {} }",
+            ),
+        ],
+    );
+    for kind in ["USES_TYPE", "CALLS"] {
+        targets(&edges, "local", kind, "Local.swift");
+    }
+}
+
 #[test]
 fn swift_receiver_scope_precedes_method_availability() {
     both_orders(

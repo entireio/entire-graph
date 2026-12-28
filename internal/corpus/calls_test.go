@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -71,15 +70,13 @@ func label(edge string) string {
 	return edge
 }
 
-// Swift parameter labels are external. The last name before the colon
-// is the receiver used in the body, as in "from p: Product".
-var swiftParameter = regexp.MustCompile(`^\s*(?:\w+\s+)?(\w+)\s*:\s*(?:inout\s+)?(\w+)[?!]?\s*$`)
-
-// Compare direct parameter calls with their signature type in every Swift
-// fixture, including those without a .calls file. A base class can own a
-// method, but a namesake of the declared type must be the same declaration.
-// A local has no signature edge. The typed-receiver fixture checks locals
-// and calls on factory results separately.
+// Across Swift fixtures, compare calls identified by the engine as typed
+// parameter calls with the caller's unambiguous USES_TYPE for that name.
+// Use emitted types, not signature syntax: labels, defaults, generics and
+// optional chaining need no special parsing when the edges are present.
+// A base class may own the method. Only namesakes must agree on identity.
+// Locals have no signature edge, and a factory's return edge belongs to
+// the factory. The typed-receiver .calls file checks those cases directly.
 func checkSwiftReceiverNamesakes(t *testing.T, snapshot sem.ProviderSnapshot) {
 	t.Helper()
 	symbols := make(map[string]*sem.SymbolRecord)
@@ -120,19 +117,7 @@ func checkSwiftReceiverNamesakes(t *testing.T, snapshot sem.ProviderSnapshot) {
 		if want == "" || want == owner.ID {
 			continue
 		}
-		_, params, _ := strings.Cut(caller.Signature, "(")
-		params, _, _ = strings.Cut(params, ")")
-		for part := range strings.SplitSeq(params, ",") {
-			p := swiftParameter.FindStringSubmatch(part)
-			if p == nil || p[2] != owner.Name {
-				continue
-			}
-			for _, site := range r.Evidence {
-				if site.Kind == "call_site" && site.Detail == p[1]+"."+method.Name {
-					t.Errorf("%s: %s calls %s but USES_TYPE names %s", caller.ID, site.Detail, method.ID, want)
-				}
-			}
-		}
+		t.Errorf("%s: parameter call targets %s but USES_TYPE names %s", caller.ID, method.ID, want)
 	}
 }
 
