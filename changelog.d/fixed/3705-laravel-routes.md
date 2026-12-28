@@ -1,7 +1,7 @@
 Laravel route discovery now follows nested groups and included route files,
 resolves qualified and unambiguous legacy string controllers, and recognizes
 nested resources with custom parameters, method lists and invokable
-controllers.
-Commented registrations no longer produce routes. Unresolved or excessive
-mounts produce a file-scoped diagnostic.
+controllers. Empty prefix segments no longer add extra slashes.
+Commented registrations no longer produce routes. Prefixes over 4,096
+bytes and unresolved or excessive mounts produce a file-scoped diagnostic.
 The PHP identity revision advances to invalidate cached route results.

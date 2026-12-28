@@ -415,13 +415,15 @@ a unique class by its complete namespace suffix. An ambiguous short name
 does not select a handler.
 
 `resource` and `apiResource` expand into controller actions, subject to
-literal `only` and `except` lists. API resources omit the create and edit
-forms. Dotted resources such as `photos.comments` use nested paths such as
-`/photos/{photo}/comments/{comment}`. Literal `parameter` and `parameters`
-overrides set the wildcard names. Otherwise they follow common English
-singular forms. Custom inflectors are not evaluated. Route IDs describe
-paths. For resources and `match`, the HTTP methods appear in the relation
-evidence.
+literal `only` and `except` lists. These filters and `parameters` may
+be supplied in the third argument or as chained methods. Unsupported or
+dynamic option maps report `E_LARAVEL_ROUTE_NOT_DERIVED`. API resources
+omit the create and edit forms. A dotted resource like `photos.comments`
+produces the nested path `/photos/{photo}/comments/{comment}`. Literal
+`parameter` and `parameters` overrides set the wildcard names. Otherwise
+they follow common English singular forms. Custom inflectors are not
+evaluated. Route IDs describe paths. For resources and `match`, the HTTP
+methods appear in the relation evidence.
 
 A file loaded by a group inherits each distinct mount. For example,
 `Route::prefix('admin')->group(base_path('routes/shared.php'))` mounts a
@@ -430,7 +432,9 @@ or `composer.json` supplies the application root. `__DIR__` refers to the
 including directory. A plain path must match exactly one file by path
 components. The engine never runs a loader. It follows up to 64 includes
 per chain and 256 distinct mounts per file, using the shortest path to
-each mount. Unresolved or excess mounts report
+each mount. Empty prefix segments are ignored. The combined prefix,
+including separators between segments, is limited to 4,096 bytes.
+Oversized prefixes and unresolved or excess mounts report
 `E_LARAVEL_ROUTE_NOT_DERIVED` and identifiable targets do not become
 standalone routes.
 

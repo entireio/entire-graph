@@ -15,7 +15,7 @@ pub(crate) struct Facts {
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub(crate) struct Group {
-    pub prefix: String,
+    pub prefix: Arc<str>,
     pub namespace: String,
     pub dynamic_namespace: bool,
     pub unresolved: bool,
@@ -94,6 +94,26 @@ fn strings(array: Node, src: &[u8]) -> Option<Vec<String>> {
         .collect()
 }
 
+fn keyed_options(array: Node, src: &[u8]) -> Option<Vec<(String, Node)>> {
+    if array.ty() != b"array_creation_expression" {
+        return None;
+    }
+    children(array)
+        .into_iter()
+        .map(|entry| match children(entry).as_slice() {
+            [key, value] => Some((literal(*key, src)?, *value)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn parameter_map(array: Node, src: &[u8]) -> Option<HashMap<String, String>> {
+    keyed_options(array, src)?
+        .into_iter()
+        .map(|(key, value)| Some((key, literal(value, src)?)))
+        .collect()
+}
+
 impl Section {
     fn controller(&self, node: Node, src: &[u8]) -> Option<Controller> {
         self.class(node, src)
@@ -110,7 +130,7 @@ impl Section {
             return None;
         };
         if !text(*constant, src).eq_ignore_ascii_case("class")
-            || !matches!(owner.ty(), b"name" | b"qualified_name")
+            || !matches!(owner.ty(), b"name" | b"qualified_name" | b"relative_name")
         {
             return None;
         }
@@ -119,6 +139,10 @@ impl Section {
             return Some(full.to_owned());
         }
         let (first, rest) = name.split_once('\\').unwrap_or((name, ""));
+        if first.eq_ignore_ascii_case("namespace") && !rest.is_empty() {
+            // PHP resolves namespace-relative names before consulting aliases.
+            return Some(namespace(&self.name, rest));
+        }
         let qualify = |prefix: &str, local: &str| {
             if local.is_empty() {
                 prefix.to_owned()
@@ -338,8 +362,8 @@ impl Facts {
                     self.unresolved |= self
                         .resource(
                             group,
-                            literal(first, src)?,
-                            names.class(*values.get(1)?, src)?,
+                            &values,
+                            names,
                             method == "apiresource",
                             &calls[i + 1..],
                             src,
@@ -411,33 +435,40 @@ impl Facts {
     fn resource(
         &mut self,
         group: Arc<Group>,
-        path: String,
-        controller: String,
+        values: &[Node],
+        names: &Section,
         api: bool,
         tail: &[(String, Node)],
         src: &[u8],
     ) -> Option<()> {
+        let [path, owner, options @ ..] = values else {
+            return None;
+        };
+        let path = literal(*path, src)?;
+        let controller = names.class(*owner, src)?;
         let mut only = None;
         let mut except = Vec::new();
         let mut parameters = HashMap::new();
+        match options {
+            [] => {}
+            [map] => {
+                for (key, value) in keyed_options(*map, src)? {
+                    match key.as_str() {
+                        "only" => only = Some(strings(value, src)?),
+                        "except" => except = strings(value, src)?,
+                        "parameters" => parameters = parameter_map(value, src)?,
+                        "as" | "names" | "middleware" | "where" | "missing" => {}
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return None,
+        }
         for (method, call) in tail {
             match method.as_str() {
                 "only" => only = Some(strings(*args(*call)?.first()?, src)?),
                 "except" => except = strings(*args(*call)?.first()?, src)?,
-                "parameters" => {
-                    let map = *args(*call)?.first()?;
-                    if map.ty() != b"array_creation_expression" {
-                        return None;
-                    }
-                    parameters.clear();
-                    for entry in children(map) {
-                        let pair = children(entry);
-                        let [key, value] = pair.as_slice() else {
-                            return None;
-                        };
-                        parameters.insert(literal(*key, src)?, literal(*value, src)?);
-                    }
-                }
+                "parameters" => parameters = parameter_map(*args(*call)?.first()?, src)?,
                 "parameter" => {
                     let values = args(*call)?;
                     let [key, value] = values.as_slice() else {
@@ -511,6 +542,8 @@ fn singular(noun: &str) -> String {
         }
         "people" => "person".into(),
         "children" => "child".into(),
+        // The -ie in movie belongs to the stem, unlike the -y in category.
+        _ if noun.ends_with("movies") => noun.trim_end_matches('s').to_owned(),
         _ if noun.ends_with("ss") || noun.ends_with("us") || noun.ends_with("is") => noun.into(),
         _ if ["sses", "ches", "shes", "xes", "zzes", "statuses", "aliases"]
             .iter()
@@ -552,26 +585,30 @@ impl Group {
         }
     }
 
-    fn add_prefix(&mut self, value: &str) {
-        if !self.prefix.is_empty() {
-            self.prefix.push('/');
+    // A single large literal could otherwise be copied into every nested
+    // group. Bound the composed prefix before allocating its joined form.
+    pub(crate) fn add_prefix(&mut self, value: &str) {
+        const MAX_PREFIX_BYTES: usize = 4096;
+        let segment = value.trim_matches('/');
+        if segment.is_empty() || self.unresolved {
+            return;
         }
-        self.prefix.push_str(value.trim_matches('/'));
+        let separator = usize::from(!self.prefix.is_empty());
+        if self.prefix.len() + separator + segment.len() > MAX_PREFIX_BYTES {
+            self.unresolved = true;
+        } else if self.prefix.is_empty() {
+            self.prefix = Arc::from(segment);
+        } else {
+            self.prefix = format!("{}/{segment}", self.prefix).into();
+        }
     }
 
     fn options(&mut self, node: Node, names: &Section, src: &[u8]) -> Option<()> {
-        if node.ty() != b"array_creation_expression" {
-            return None;
-        }
-        for element in children(node) {
-            let pair = children(element);
-            let [key, value] = pair.as_slice() else {
-                return None;
-            };
-            match literal(*key, src)?.as_str() {
-                "prefix" => self.add_prefix(&literal(*value, src)?),
-                "namespace" => self.add_namespace(*value, src),
-                "controller" => self.controller = Some(names.controller(*value, src)?),
+        for (key, value) in keyed_options(node, src)? {
+            match key.as_str() {
+                "prefix" => self.add_prefix(&literal(value, src)?),
+                "namespace" => self.add_namespace(value, src),
+                "controller" => self.controller = Some(names.controller(value, src)?),
                 _ => {}
             }
         }
