@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Facts {
+    pub unreadable: bool,
+    pub escaped_types: bool,
     pub headers: Vec<Header>,
     pub local_static: bool,
     pub global_statics: Vec<String>,
@@ -48,20 +50,42 @@ fn bases(node: Node, source: &str) -> Option<Vec<(String, usize)>> {
             if root == lexical::Rooted::ExternAlias || parts.is_empty() {
                 return None;
             }
-            Some((parts.join("."), lexical::csharp_type_arguments(ty)))
+            let mut path = parts.join(".");
+            if root == lexical::Rooted::Global {
+                path.insert_str(0, "global::");
+            }
+            Some((path, lexical::csharp_type_arguments(ty)))
         })
         .collect()
 }
 
 impl Facts {
+    pub(super) fn new(unreadable: bool) -> Self {
+        Self {
+            unreadable,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn record(&mut self, node: Node, source: &str) {
         let src = source.as_bytes();
+        // An escaped declaration may be another part of a class whose
+        // unescaped spelling appears elsewhere. Never split such a class.
+        let escaped = |n: Node| {
+            n.field(b"name")
+                .is_some_and(|name| name.text(src).contains(&b'\\'))
+        };
         let callee = match node.ty() {
+            b"namespace_declaration" | b"file_scoped_namespace_declaration" => {
+                self.escaped_types |= escaped(node);
+                return;
+            }
             b"class_declaration"
             | b"struct_declaration"
             | b"interface_declaration"
             | b"record_declaration"
             | b"record_struct_declaration" => {
+                self.escaped_types |= escaped(node);
                 self.headers.push(Header {
                     start: node.start(),
                     end: node.end(),
@@ -109,8 +133,12 @@ impl Facts {
         };
         if let Some(callee) = callee {
             let plain = node.ty() == b"invocation_expression" && callee.ty() == b"identifier";
-            let name = callee.field(b"name").unwrap_or(callee);
-            let name = name.child(b"identifier").unwrap_or(name);
+            let name = if plain {
+                callee
+            } else {
+                let name = callee.field(b"name").unwrap_or(callee);
+                name.child(b"identifier").unwrap_or(name)
+            };
             self.sites
                 .push((node.start(), name.start(), name.end(), plain));
         }

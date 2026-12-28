@@ -682,10 +682,14 @@ Namesakes still count toward ambiguity, so this check never raises confidence.
 
 The check needs a clean syntax tree, a recorded owner and a complete base
 chain. It reads the type in `class Child(int x) : Base(x)` from the syntax
-tree. When a base is unclear, a line comment interrupts the header, or
+tree. It recognizes a limited set of .NET framework bases by namespace,
+type name and arity. A missing declaration alone does not identify an
+external base. When a base is unclear, a line comment interrupts the header, or
 Razor or XAML could supply another part, the original match stays. Static
 imports, including global directives and project-wide imports from a
-`.csproj` or `Directory.Build.props`, can also preserve a match. Calls with
+project file, `Directory.Build.props` or `Directory.Build.targets`, can also
+preserve a match. Explicit MSBuild imports and nested using metadata leave
+the caller unjudged. The engine never evaluates the build. Calls with
 receivers or explicit type arguments, constructors and attributes keep
 their previous behavior.
 

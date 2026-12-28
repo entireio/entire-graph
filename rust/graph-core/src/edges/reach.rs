@@ -10,12 +10,84 @@ use std::cell::OnceCell;
 mod tests;
 
 fn facts(file: &File) -> Option<&Facts> {
-    file.facts.as_deref()?.bare_calls.as_deref()
+    file.facts
+        .as_deref()?
+        .bare_calls
+        .as_deref()
+        .filter(|f| !f.unreadable)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Base {
+    Local(usize),
+    External,
+}
+
+// Recognize common .NET bases only by resolved framework name and arity.
+// Absence from the repository alone cannot rule out a generated base. A
+// declaration in the repository takes precedence even in a System namespace.
+fn framework_base(path: &str, arity: usize) -> bool {
+    let Some((namespace, name)) = path.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        (namespace, name, arity),
+        (
+            "System",
+            "Object"
+                | "Attribute"
+                | "Exception"
+                | "IDisposable"
+                | "IAsyncDisposable"
+                | "IComparable"
+                | "ICloneable"
+                | "IFormattable",
+            0
+        ) | (
+            "System",
+            "IEquatable" | "IComparable" | "IProgress" | "IObservable" | "IObserver",
+            1
+        ) | (
+            "System.Collections",
+            "IEnumerable" | "IEnumerator" | "ICollection" | "IList" | "IDictionary",
+            0
+        ) | (
+            "System.Collections.Generic",
+            "List"
+                | "HashSet"
+                | "IEnumerable"
+                | "IEnumerator"
+                | "ICollection"
+                | "IList"
+                | "ISet"
+                | "IReadOnlyCollection"
+                | "IReadOnlyList"
+                | "IReadOnlySet"
+                | "IComparer"
+                | "IEqualityComparer",
+            1
+        ) | (
+            "System.Collections.Generic",
+            "Dictionary" | "IDictionary" | "IReadOnlyDictionary",
+            2
+        ) | (
+            "System.Collections.ObjectModel",
+            "Collection" | "ReadOnlyCollection" | "ObservableCollection",
+            1
+        ) | (
+            "System.ComponentModel",
+            "Component" | "INotifyPropertyChanged" | "INotifyPropertyChanging",
+            0
+        ) | ("System.Data", "DataSet" | "DataTable" | "DataRow", 0)
+            | ("System.IO", "Stream" | "TextReader" | "TextWriter", 0)
+            | ("System.Runtime.Serialization", "ISerializable", 0)
+    )
 }
 
 #[derive(Default)]
 struct Class<'a> {
     name: &'a str,
+    scope: &'a str,
     parts: Vec<(&'a File, &'a Header)>,
     outer: Option<usize>,
     unknown: bool,
@@ -28,24 +100,27 @@ struct Class<'a> {
 pub(super) struct Index<'a> {
     classes: Vec<Class<'a>>,
     owners: HashMap<&'a str, usize>,
-    names: HashMap<(&'a str, usize), Option<usize>>,
     paths: HashMap<(String, usize), usize>,
     aliases: HashSet<&'a str>,
     project_aliases: HashSet<String>,
     markup: HashSet<String>,
+    unread_markup: bool,
     statics: HashSet<String>,
     unread: bool,
 }
 
 impl<'a> Index<'a> {
-    pub(super) fn new(inv: &'a Inventory, imports: &type_imports::Index<'_>) -> Self {
+    pub(super) fn new(inv: &'a Inventory, imports: &'a type_imports::Index<'_>) -> Self {
         let mut index = Self::default();
         if !inv.files.iter().any(|f| f.language == "C#") {
             return index;
         }
         let failed: HashSet<_> = inv.failures.iter().map(|d| d.file_path.as_str()).collect();
         for (path, bytes) in &inv.manifests {
-            if path.rsplit('/').next() == Some("Directory.Build.props") {
+            if matches!(
+                path.rsplit('/').next(),
+                Some("Directory.Build.props" | "Directory.Build.targets")
+            ) {
                 index.project(path, bytes);
             }
         }
@@ -65,15 +140,16 @@ impl<'a> Index<'a> {
                     }
                     if file.language == "XAML" {
                         match crate::dotnet::csharp_inputs(&file.path, &file.content, true) {
-                            Some((Some(name), _, _)) => {
-                                if let Some(short) = name.rsplit('.').next() {
+                            Some(input) => {
+                                if let Some(short) = input
+                                    .class
+                                    .as_deref()
+                                    .and_then(|name| name.rsplit('.').next())
+                                {
                                     index.markup.insert(short.to_owned());
                                 }
                             }
-                            None => {
-                                index.markup.insert(String::new());
-                            }
-                            _ => {}
+                            None => index.unread_markup = true,
                         }
                     }
                 }
@@ -88,9 +164,10 @@ impl<'a> Index<'a> {
 
     fn project(&mut self, path: &str, bytes: &[u8]) {
         match crate::dotnet::csharp_inputs(path, bytes, false) {
-            Some((_, statics, aliases)) => {
-                self.project_aliases.extend(aliases);
-                for name in statics {
+            Some(input) => {
+                self.unread |= input.unknown_imports;
+                self.project_aliases.extend(input.aliases);
+                for name in input.usings {
                     self.global_static(&name);
                 }
             }
@@ -111,9 +188,10 @@ impl<'a> Index<'a> {
         }
     }
 
-    fn add_file(&mut self, file: &'a File, imports: &type_imports::Index<'_>, failed: bool) {
+    fn add_file(&mut self, file: &'a File, imports: &'a type_imports::Index<'_>, failed: bool) {
         let syntax = facts(file);
         if let Some(f) = syntax {
+            self.unread |= f.escaped_types;
             self.aliases.extend(f.aliases.iter().map(String::as_str));
             for name in &f.global_statics {
                 self.global_static(name);
@@ -138,17 +216,13 @@ impl<'a> Index<'a> {
             });
             let key = (path.replace('@', ""), header.map_or(0, |h| h.arity));
             let name = ty.name.trim_start_matches('@');
-            let short = (name, key.1);
             let id = *self.paths.entry(key).or_insert_with(|| {
                 let id = self.classes.len();
                 self.classes.push(Class {
                     name,
+                    scope: path.rsplit_once('.').map_or("", |(scope, _)| scope),
                     ..Default::default()
                 });
-                self.names
-                    .entry(short)
-                    .and_modify(|n| *n = None)
-                    .or_insert(Some(id));
                 id
             });
             self.owners.insert(&ty.id, id);
@@ -174,31 +248,52 @@ impl<'a> Index<'a> {
         }
     }
 
+    fn absolute(&self, path: &str, arity: usize) -> Option<Base> {
+        if let Some(&id) = self.paths.get(&(path.to_owned(), arity)) {
+            return Some(Base::Local(id));
+        }
+        framework_base(path, arity).then_some(Base::External)
+    }
+
     fn base(
         &self,
+        scope: &str,
         file: &File,
         at: usize,
         spelling: &str,
         arity: usize,
         imports: &type_imports::Index<'_>,
-    ) -> Option<usize> {
+    ) -> Option<Base> {
+        if let Some(path) = spelling.strip_prefix("global::") {
+            return self.absolute(path, arity);
+        }
         let root = spelling.split('.').next()?;
         if self.project_aliases.contains(root) {
             return None;
         }
-        let qualified;
-        let path = if self.aliases.contains(root) {
+        if self.aliases.contains(root) {
             let target = imports.csharp_alias(file, at, root)?;
-            qualified = format!("{target}{}", &spelling[root.len()..]);
-            qualified.as_str()
-        } else {
-            spelling
-        };
-        if path.contains('.') {
-            self.paths.get(&(path.to_owned(), arity)).copied()
-        } else {
-            self.names.get(&(path, arity)).copied().flatten()
+            return self.absolute(&format!("{target}{}", &spelling[root.len()..]), arity);
         }
+        // Even a dotted base may be relative. Consider enclosing types,
+        // namespace prefixes and visible imports. Conflicting paths leave
+        // the entire caller unjudged instead of guessing which one wins.
+        let mut found = self.absolute(spelling, arity);
+        let enclosing = std::iter::successors(Some(scope), |s| s.rsplit_once('.').map(|(p, _)| p));
+        for prefix in enclosing
+            .filter(|s| !s.is_empty())
+            .chain(imports.csharp_opened(&file.path, at))
+        {
+            let path = format!("{prefix}.{spelling}");
+            let Some(base) = self.absolute(&path, arity) else {
+                continue;
+            };
+            if found.is_some_and(|other| other != base) {
+                return None;
+            }
+            found = Some(base);
+        }
+        found
     }
 
     fn compute(&self, owner: usize, imports: &type_imports::Index<'_>) -> Option<HashSet<usize>> {
@@ -218,12 +313,15 @@ impl<'a> Index<'a> {
                 return None;
             }
             for &(file, header) in &class.parts {
-                if header.partial && (self.markup.contains("") || self.markup.contains(class.name))
-                {
+                if header.partial && (self.unread_markup || self.markup.contains(class.name)) {
                     return None;
                 }
                 for (spelling, arity) in header.bases.as_ref()? {
-                    let base = self.base(file, header.start, spelling, *arity, imports)?;
+                    let Base::Local(base) =
+                        self.base(class.scope, file, header.start, spelling, *arity, imports)?
+                    else {
+                        continue;
+                    };
                     if seen.insert(base) {
                         pending.push(base);
                     }
@@ -270,17 +368,8 @@ impl Calls<'_> {
         {
             return true;
         }
-        if !self.reach.statics.is_empty() {
-            let Some(path) = self.type_imports.type_path(&to.container_id) else {
-                return true;
-            };
-            if path
-                .rsplit('.')
-                .next()
-                .is_none_or(|name| self.reach.statics.contains(name))
-            {
-                return true;
-            }
+        if self.reach.statics.contains(self.reach.classes[target].name) {
+            return true;
         }
         self.reach.classes[owner]
             .reach

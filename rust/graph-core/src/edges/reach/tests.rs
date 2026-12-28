@@ -1,4 +1,3 @@
-
 use std::collections::BTreeSet;
 
 fn rows(files: &[(&str, &str)], full: bool) -> Vec<crate::model::Relation> {
@@ -141,6 +140,197 @@ fn a_csharp_global_static_import_reaches_every_file() {
         }],
         &[true],
     );
+}
+
+#[test]
+fn qualified_bases_respect_namespace_lookup_and_global_roots() {
+    let relative = "namespace Lib { public class Base {} }
+namespace App.Lib { public class Base { protected void Fetch() {} } }
+namespace App { public class Caller : Lib.Base { public void Go() { Fetch(); } } }";
+    let rooted = "namespace Lib { public class Base { protected void Fetch() {} } }
+namespace Other { public class Base {} }
+namespace App { using Lib = Other; public class Caller : global::Lib.Base { public void Go() { Fetch(); } } }";
+    for src in [relative, rooted] {
+        for full in [false, true] {
+            let records = rows(&[("C.cs", src)], full);
+            let edge = records
+                .iter()
+                .find(|r| {
+                    r.kind == "CALLS"
+                        && r.from_id.ends_with(":Caller.Go")
+                        && r.to_id.ends_with(":Base.Fetch")
+                })
+                .expect("the base that declares Fetch is reachable");
+            assert_eq!((edge.resolution.as_str(), edge.confidence), ("exact", 0.92));
+        }
+    }
+    for partial in [
+        "namespace App.Lib { public class Base { protected void Fetch() {} } }
+namespace App { public partial class Caller : Lib.Base {} }",
+        r"namespace App { public partial class \u0043aller : Base {} public class Base { protected void Fetch() {} } }",
+    ] {
+        let records = rows(&[
+            ("C.cs", "namespace Lib { public class Base {} }\nnamespace App { public partial class Caller { public void Go() { Fetch(); } } }"),
+            ("P.cs", partial),
+        ], true);
+        let edge = records
+            .iter()
+            .find(|r| {
+                r.kind == "CALLS"
+                    && r.from_id.ends_with(":Caller.Go")
+                    && r.to_id.ends_with(":Base.Fetch")
+            })
+            .expect("a partial declaration can supply the only base");
+        assert_eq!(
+            (edge.resolution.as_str(), edge.confidence),
+            ("name_only", 0.68)
+        );
+    }
+}
+
+#[test]
+fn generated_static_imports_and_verbatim_identifiers_keep_the_original_binding() {
+    let caller = "class Caller { void Go() { Fetch(); } }";
+    for (path, directive, name) in [
+        ("G.cs", "global using static Lib.Tools;", "@Tools"),
+        (
+            "A.csproj",
+            r#"<Project><ItemGroup><Using Include="Lib.Tools"><Static>true</Static></Using></ItemGroup></Project>"#,
+            "Tools",
+        ),
+        (
+            "Directory.Build.targets",
+            r#"<Project><ItemGroup><Using Include="Lib.Tools" Static="true"/></ItemGroup></Project>"#,
+            "Tools",
+        ),
+        (
+            "Directory.Build.props",
+            r#"<Project><Import Project="shared.props"/></Project>"#,
+            "Tools",
+        ),
+        (
+            "A.csproj",
+            r#"<Project><Import Project="other.targets"/></Project>"#,
+            "Tools",
+        ),
+    ] {
+        let target = format!(
+            "namespace Lib {{ public static class {name} {{ public static void Fetch() {{}} }} }}"
+        );
+        let same = format!("{caller}\n{target}");
+        for (files, full, resolution, confidence) in [
+            (
+                vec![("C.cs", same.as_str()), (path, directive)],
+                false,
+                "exact",
+                0.92,
+            ),
+            (
+                vec![("C.cs", same.as_str()), (path, directive)],
+                true,
+                "exact",
+                0.92,
+            ),
+            (
+                vec![
+                    ("C.cs", caller),
+                    ("T.cs", target.as_str()),
+                    (path, directive),
+                ],
+                true,
+                "name_only",
+                0.68,
+            ),
+        ] {
+            let records = rows(&files, full);
+            assert!(
+                records.iter().any(|r| r.kind == "CALLS"
+                    && r.from_id.ends_with(":Caller.Go")
+                    && r.to_id.ends_with("Tools.Fetch")
+                    && r.resolution == resolution
+                    && r.confidence == confidence),
+                "{files:?} full={full}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unresolved_csharp_bases_keep_the_whole_call() {
+    for base in [
+        "GeneratedBase",
+        "System.MissingType",
+        "Unrecorded.Widget",
+        "List<int>",
+    ] {
+        let src = format!(
+            "class Caller : {base} {{ void Go() {{ Fetch(); }} }}\nclass U {{ void Fetch() {{}} }}"
+        );
+        for full in [false, true] {
+            assert_eq!(
+                callees(&rows(&[("C.cs", &src)], full), "Caller.Go"),
+                BTreeSet::from(["U.Fetch"]),
+                "{base}"
+            );
+        }
+    }
+}
+
+#[test]
+fn framework_bases_require_an_exact_path_and_arity_or_visible_namespace() {
+    for (prefix, base) in [
+        ("", "global::System.Data.DataSet"),
+        ("using System;", "IDisposable"),
+        ("using System.Collections.Generic;", "List<int>"),
+        ("", "System.Collections.Generic.IEnumerable<string>"),
+    ] {
+        let src = format!("{prefix}\nclass Caller : {base} {{ void Go() {{ Own(); Fetch(); }} void Own() {{}} }}\nclass U {{ void Fetch() {{}} }}");
+        for full in [false, true] {
+            assert_eq!(
+                callees(&rows(&[("C.cs", &src)], full), "Caller.Go"),
+                BTreeSet::from(["Caller.Own"]),
+                "{base}"
+            );
+        }
+    }
+    for (prefix, base) in [
+        (
+            "namespace Other { using System.Collections.Generic; }",
+            "List<int>",
+        ),
+        ("using System.Collections.Generic;", "List<int,string>"),
+        (
+            "namespace System.Data { class DataSet { protected void Fetch() {} } }",
+            "global::System.Data.DataSet",
+        ),
+    ] {
+        let src = format!("{prefix}\nclass Caller : {base} {{ void Go() {{ Fetch(); }} }}");
+        let (target, src) = if prefix.starts_with("namespace System.") {
+            ("DataSet.Fetch", src)
+        } else {
+            ("U.Fetch", format!("{src}\nclass U {{ void Fetch() {{}} }}"))
+        };
+        for full in [false, true] {
+            assert_eq!(
+                callees(&rows(&[("C.cs", &src)], full), "Caller.Go"),
+                BTreeSet::from([target]),
+                "{base}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cached_csharp_parse_error_is_distinct_from_missing_facts() {
+    let files = [("Bad.cs".to_owned(), "class Bad { int x = ; }".to_owned())];
+    let mut inventory = crate::inventory::fixture_files(&files);
+    crate::populate_with_options(&mut inventory, 1, false);
+    assert!(inventory.failures.iter().any(|d| d.code == "E_PARSE_ERROR"));
+    let file = &inventory.files[0];
+    let encoded = serde_json::to_vec(file.facts.as_deref().unwrap()).unwrap();
+    let decoded: crate::model::LocalFacts = serde_json::from_slice(&encoded).unwrap();
+    assert!(decoded.bare_calls.unwrap().unreadable);
+    assert!(super::facts(file).is_none());
 }
 
 #[test]

@@ -954,10 +954,17 @@ fn parse_masked(
             | Language::Perl
             | Language::Yaml => secondary::walk(root, src, lang),
             _ => {
-                if lang == Language::CSharp && !root.has_error() {
-                    parsed.bare_calls = Some(Box::default());
+                if lang == Language::CSharp {
+                    // Cache a negative result too. A missing entry means
+                    // declarations were restored from a symbols-only cache.
+                    parsed.bare_calls = Some(Box::new(bare_calls::Facts::new(root.has_error())));
                 }
-                extra::walk(root, src, lang, parsed.bare_calls.as_deref_mut())
+                extra::walk(
+                    root,
+                    src,
+                    lang,
+                    parsed.bare_calls.as_deref_mut().filter(|f| !f.unreadable),
+                )
             }
         };
         let (lua_owners, lua_exports) = (lang == Language::Lua)

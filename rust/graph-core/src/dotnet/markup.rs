@@ -31,11 +31,12 @@ fn project_path(path: &str, reference: &str) -> Option<String> {
 }
 
 #[derive(Default)]
-pub(super) struct Markup {
+pub(crate) struct Markup {
     pub(super) root_namespace: String,
-    class: Option<String>,
-    usings: Vec<String>,
-    aliases: Vec<String>,
+    pub class: Option<String>,
+    pub usings: Vec<String>,
+    pub aliases: Vec<String>,
+    pub unknown_imports: bool,
     types: Vec<(usize, String)>,
     handlers: Vec<(usize, String)>,
     projects: Vec<(usize, String)>,
@@ -43,13 +44,8 @@ pub(super) struct Markup {
 
 /// A XAML code-behind type or project-wide static imports, read by the
 /// same literal-only scanner used for .NET declarations.
-pub(crate) fn csharp_inputs(
-    path: &str,
-    bytes: &[u8],
-    xaml: bool,
-) -> Option<(Option<String>, Vec<String>, Vec<String>)> {
-    let parsed = scan(path, std::str::from_utf8(bytes).ok()?, xaml).ok()?;
-    Some((parsed.class, parsed.usings, parsed.aliases))
+pub(crate) fn csharp_inputs(path: &str, bytes: &[u8], xaml: bool) -> Option<Markup> {
+    scan(path, std::str::from_utf8(bytes).ok()?, xaml).ok()
 }
 
 // Read literal attributes only. Do not expand DTD entities, build properties,
@@ -136,6 +132,13 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
         let mut conditional = false;
         let mut include = None;
         let mut static_using = false;
+        // Never execute MSBuild or follow a project-supplied import. A
+        // non-empty Using item may also carry child Static or Alias metadata.
+        if !xaml
+            && (name.eq_ignore_ascii_case("Import") || open && name.eq_ignore_ascii_case("Using"))
+        {
+            out.unknown_imports = true;
+        }
         for attr in element.attributes() {
             let attr = attr.map_err(|e| e.to_string())?;
             let key = attr.key.as_ref();
