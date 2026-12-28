@@ -86,14 +86,8 @@ fn declaration(n: Node, name: String, kind: &str, src: &[u8]) -> Entity {
 // The Rattle front end skips a function body before it parses the proof.
 // In that pass even braces inside AnTT comments affect the block boundary.
 // Count only the comment tokens supplied by the embedded grammar.
-fn unbalanced_comments(n: Node, src: &[u8]) -> bool {
-    let Some(text) = n.field(b"body").and_then(|b| embedded(b, src)) else {
-        return false;
-    };
-    let Some(tree) = Parser::new(unsafe { tree_sitter_antt() }).parse(text) else {
-        return false;
-    };
-    let mut stack = vec![unsafe { ts_tree_root_node(tree.0) }];
+fn unbalanced_comments(root: Node, text: &[u8]) -> bool {
+    let mut stack = vec![root];
     let mut balance = 0i64;
     while let Some(node) = stack.pop() {
         if matches!(node.ty(), b"block_comment" | b"comment") {
@@ -127,9 +121,6 @@ fn syntax_error(n: Node, src: &[u8]) -> Option<&'static str> {
         {
             Some("reserved contract keyword used as a name")
         }
-        b"prove_expression" if unbalanced_comments(n, src) => {
-            Some("unbalanced braces in an embedded proof comment")
-        }
         b"binary_expression" if comparison(n) && n.field(b"left").is_some_and(comparison) => {
             Some("chained comparison")
         }
@@ -147,10 +138,55 @@ fn syntax_error(n: Node, src: &[u8]) -> Option<&'static str> {
     }
 }
 
+// AnTT bodies are opaque to the outer parser. Check them at extraction time
+// even without an owner symbol or a later relation pass. Keep the tree alive
+// while collecting ghost imports and inspecting proof comments.
+fn inspect_antt(
+    owner: Node,
+    body: Node,
+    src: &[u8],
+    path: &str,
+    parser: &mut Option<Parser>,
+    entities: &mut Vec<Entity>,
+) -> Option<Diagnostic> {
+    let text = embedded(body, src)?;
+    let antt = parser.get_or_insert_with(|| Parser::new(unsafe { tree_sitter_antt() }));
+    let Some(tree) = antt.parse(text) else {
+        // A timed-out parser would resume this term on the next input.
+        *parser = None;
+        return Some(diagnostic(
+            path,
+            "E_PARSE_TIMEOUT",
+            "embedded AnTT term".into(),
+        ));
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if owner.ty() == b"ghost_block" {
+        for name in imports(root, text) {
+            if let Some(short) = spelling(name, text).rsplit('.').next() {
+                entities.push(declaration(owner, short.to_owned(), "ghost", src));
+            }
+        }
+    }
+    let reason = if owner.ty() == b"prove_expression" && unbalanced_comments(root, text) {
+        "unbalanced braces in an embedded proof comment"
+    } else if root.has_error() {
+        "syntax error in embedded AnTT term"
+    } else {
+        return None;
+    };
+    Some(diagnostic(
+        path,
+        "E_PARSE_ERROR",
+        format!("{reason} starting at line {}", line(body)),
+    ))
+}
+
 pub(super) fn declarations(root: Node, src: &[u8], path: &str, parsed: &mut Parsed) {
     let entities = &mut parsed.entities;
     let mut stack = vec![root];
     let before = entities.len();
+    let mut parser = None;
     while let Some(n) = stack.pop() {
         if n.ty() == b"token_tree" || n.ty() == b"token_tree_pattern" {
             continue;
@@ -166,18 +202,20 @@ pub(super) fn declarations(root: Node, src: &[u8], path: &str, parsed: &mut Pars
         }
         if let Some((kind, name)) = extra(n, src) {
             entities.push(declaration(n, spelling(name, src), kind, src));
-        } else if n.ty() == b"ghost_block" {
-            if let Some(text) = n.field(b"body").and_then(|b| embedded(b, src)) {
-                if let Some(tree) = Parser::new(unsafe { tree_sitter_antt() }).parse(text) {
-                    for name in imports(unsafe { ts_tree_root_node(tree.0) }, text) {
-                        if let Some(short) = spelling(name, text).rsplit('.').next() {
-                            entities.push(declaration(n, short.to_owned(), "ghost", src));
-                        }
-                    }
+        }
+        let children = n.children();
+        for body in children
+            .iter()
+            .copied()
+            .filter(|child| child.ty() == b"antt_text")
+        {
+            if let Some(error) = inspect_antt(n, body, src, path, &mut parser, entities) {
+                if parsed.failures.is_empty() && !root.has_error() {
+                    parsed.failures.push(error);
                 }
             }
         }
-        stack.extend(n.children().into_iter().rev());
+        stack.extend(children.into_iter().rev());
     }
     if entities.len() != before {
         entities.sort_by_key(|e| e.source_start_byte);

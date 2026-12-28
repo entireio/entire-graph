@@ -1411,6 +1411,37 @@ fn rattle_reports_invalid_syntax() {
     }
 }
 
+#[test]
+fn rattle_embedded_syntax_errors_are_reported_during_extraction() {
+    // These delimiters balance in the outer grammar. Extraction must catch
+    // the embedded error even when the caller never asks for relations.
+    for source in [
+        "fn bad() requires { ( } {}",
+        "fn bad() requires { true } ensures { ) } {}",
+        "fn bad() { prove! { ( }; }",
+        "ghost { ( };",
+        "ghost Bad: { ( } = { value };",
+        "ghost Bad: { Type } = { ( };",
+        "struct S { ghost bad: { ( } }",
+    ] {
+        let src = format!("fn kept() {{}}\n{source}");
+        let parsed = syntax::parse("bad.rt", "Rattle", src.as_bytes());
+        assert_eq!(parsed.failures.len(), 1, "{source}: {:?}", parsed.failures);
+        let error = &parsed.failures[0];
+        assert_eq!(error.code, "E_PARSE_ERROR");
+        assert_eq!(error.file_path, "bad.rt");
+        assert!(
+            error.detail.contains("embedded AnTT") && error.detail.contains("line 2"),
+            "{source}: {error:?}"
+        );
+        assert!(parsed.entities.iter().any(|e| e.name == "kept"));
+    }
+
+    let valid = "fn good() requires { (true) } ensures { true } { prove! { {- ( -} true }; }";
+    let parsed = syntax::parse("good.rt", "Rattle", valid.as_bytes());
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+}
+
 // Exercise each Rattle-only diagnostic in normal CI without an upstream
 // checkout. Require its reason so a generic recovery error cannot pass.
 #[test]
