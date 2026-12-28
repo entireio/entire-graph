@@ -417,8 +417,9 @@ Relation vocabulary:
   parameter of the same name hides the constant, and an ambiguous name is
   skipped.
 - `X-ENTIRE:REFERENCES` — in fast and full profiles, a JavaScript function, method
-  or file uses a function as a value. A bare name can refer to a top-level
-  function, an imported function or a unique global in a classic script.
+  or file uses a function as a value. A bare name can refer to a local
+  function declaration, an arrow or function expression bound to a local
+  variable, a top-level or imported function, or a unique classic-script global.
   This includes arguments, object values and shorthand properties, variable
   initializers, assignments, array elements, returns and `??` defaults.
   ES imports and destructured CommonJS requires can reach JavaScript and

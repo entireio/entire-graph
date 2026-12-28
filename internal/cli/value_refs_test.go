@@ -316,6 +316,7 @@ function shadow(fn) { register(fn); }
 function direct() { fn(); }
 function onlyValue() {}
 function table() { return {onlyValue}; }
+function outer() { const cb = () => {}; register(cb); }
 `)
 	impact := func(name string, flags ...string) impactResponse {
 		t.Helper()
@@ -325,6 +326,13 @@ function table() { return {onlyValue}; }
 			t.Fatal(err)
 		}
 		return response
+	}
+	for _, profile := range []string{"fast", "full"} {
+		cb := impact("cb", "--profile", profile)
+		if cb.Callers.Total != 0 || cb.References == nil || cb.References.Total != 1 ||
+			len(cb.References.Entries) != 1 || cb.References.Entries[0].Endpoint.Name != "outer" {
+			t.Fatalf("%s local callback impact = %+v", profile, cb)
+		}
 	}
 	r := impact("fn")
 	if r.Callers.Total != 1 || r.Callers.Entries[0].Endpoint.Name != "direct" {

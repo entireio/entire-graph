@@ -1273,6 +1273,68 @@ function custom() { register(fn); }"#,
     }
 
     #[test]
+    fn javascript_local_function_values_follow_their_bindings() {
+        use std::collections::BTreeSet;
+        let files = [(
+            "local.js",
+            r#"
+function outer() { const cb = () => {}; register(cb); }
+function expression() { const handler = function () {}; return { handler }; }
+function many() { const first = () => 1, second = () => 2; register(first, second); }
+function mutable() { let changed = () => {}; changed = other; register(changed); }
+function block() { const pick = () => {}; { const pick = 0; register(pick); } }
+function nesting() { const work = () => {}; function inner() { register(work); } }
+function mixed() { const both = () => {}; register(both); both(); }
+"#,
+        )];
+        for full in [false, true] {
+            let inv = inventory(&files, full);
+            let symbols = &inv.files[0].symbols;
+            let name = |id: &str| symbols.iter().find(|s| s.id == id).map(|s| s.name.as_str());
+            let mut refs = BTreeSet::new();
+            let mut calls = BTreeSet::new();
+            resolve(&inv, &mut |edge| {
+                let (Some(from), Some(to)) = (name(&edge.from_id), name(&edge.to_id)) else {
+                    return;
+                };
+                match edge.kind.as_str() {
+                    "X-ENTIRE:REFERENCES" => {
+                        refs.insert((from, to));
+                    }
+                    "CALLS"
+                        if matches!(
+                            to,
+                            "cb" | "handler"
+                                | "first"
+                                | "second"
+                                | "changed"
+                                | "pick"
+                                | "work"
+                                | "both"
+                        ) =>
+                    {
+                        calls.insert((from, to));
+                    }
+                    _ => {}
+                }
+            });
+            assert_eq!(
+                refs,
+                BTreeSet::from([
+                    ("outer", "cb"),
+                    ("expression", "handler"),
+                    ("many", "first"),
+                    ("many", "second"),
+                    ("inner", "work"),
+                    ("mixed", "both")
+                ]),
+                "full={full}"
+            );
+            assert_eq!(calls, BTreeSet::from([("mixed", "both")]), "full={full}");
+        }
+    }
+
+    #[test]
     fn javascript_function_values_are_not_calls() {
         use std::collections::BTreeSet;
         let files = [

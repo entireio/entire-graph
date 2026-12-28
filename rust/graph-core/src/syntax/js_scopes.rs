@@ -2324,6 +2324,27 @@ impl Scan {
                         if declarator.ty() == b"variable_declarator" {
                             let name = declarator.field(b"name");
                             bind(name, scope);
+                            // Variable-bound functions are indexed at the declarator.
+                            // Keep its exact scope so an inner binding cannot reach
+                            // a same-named function in an enclosing scope.
+                            if javascript && *scope != facts.program {
+                                if let Some(id) = name.filter(|n| n.ty() == b"identifier") {
+                                    if declarator.field(b"value").is_some_and(|v| {
+                                        matches!(
+                                            v.ty(),
+                                            b"arrow_function"
+                                                | b"function_expression"
+                                                | b"function"
+                                                | b"generator_function"
+                                        )
+                                    }) {
+                                        local_functions.insert(
+                                            (text(src, id), scope.start),
+                                            declarator.start(),
+                                        );
+                                    }
+                                }
+                            }
                             if javascript
                                 && *scope == facts.program
                                 && name.is_some_and(|n| n.ty() == b"object_pattern")
