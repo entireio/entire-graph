@@ -428,11 +428,17 @@ func TestLiteralRunAcrossAnyGap(t *testing.T) {
 // lookback windows of up to maxBinding bytes).
 func TestSourceRunScanIsLinear(t *testing.T) {
 	shapes := map[string]func(n int) string{
+		"nested assignment ranges": func(n int) string {
+			return strings.Repeat("[password] = ", n/16) + "input"
+		},
 		"blank gaps": func(n int) string {
 			return strings.Repeat(`x = "a"`+strings.Repeat(" ", 64)+"; ", n)
 		},
 		"unclosed comment": func(n int) string {
 			return strings.Repeat(`x = "a" /* `, n)
+		},
+		"adjacent comments": func(n int) string {
+			return strings.Repeat("x/*note*/=", n) + "value"
 		},
 		"line comments": func(n int) string {
 			return strings.Repeat(`x = "a" // note`+"\n", n)

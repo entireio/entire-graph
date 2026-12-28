@@ -20,49 +20,6 @@ import (
 // A shorter value is replaced by as many asterisks, so the text never grows.
 const Marker = "<redacted>"
 
-// SecretName reports whether a setting or parameter name ends in a
-// credential noun, singular or plural. Matching the end keeps names such as
-// max_tokens or secret_rotation_days, whose values are not credentials,
-// readable. Bare "tokens" counts only with a qualifier such as auth_tokens.
-func SecretName(name string) bool {
-	var folded strings.Builder
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			folded.WriteRune(r)
-		case r >= 'A' && r <= 'Z':
-			folded.WriteRune(r + 'a' - 'A')
-		}
-	}
-	word := folded.String()
-	singular := strings.TrimSuffix(word, "s")
-	for _, noun := range []string{
-		"password", "passwd", "passphrase", "secret", "secretkey", "apikey",
-		"privatekey", "accesskey", "accesskeyid", "credential", "connectionstring",
-		"creds", "authorization",
-	} {
-		if strings.HasSuffix(word, noun) || strings.HasSuffix(singular, noun) {
-			return true
-		}
-	}
-	if strings.HasSuffix(word, "token") {
-		return true
-	}
-	head, ok := strings.CutSuffix(word, "tokens")
-	if !ok {
-		return false
-	}
-	for _, qualifier := range []string{
-		"auth", "access", "api", "bearer", "refresh", "session", "oauth", "client",
-		"secret", "id", "personal", "deploy",
-	} {
-		if strings.HasSuffix(head, qualifier) {
-			return true
-		}
-	}
-	return false
-}
-
 // SecretText reports whether text holds a credential by shape: a URL whose
 // user information carries a password, a scheme-less DSN (user:pass@host) at
 // its start, after a quote or at a line start, or a token in a known
@@ -255,12 +212,16 @@ func HashComments(path string) bool {
 // (#privateField, n // 2) are told apart by shape.
 type commentSyntax struct {
 	hash, slashes, guess bool
+	// Line comments can follow a name without intervening whitespace.
+	inline bool
 	// fstrings says f"…" replacement fields may nest quotes (Python).
 	fstrings bool
 	// templates says a backtick opens a template literal with ${ … }
 	// interpolations (JavaScript, TypeScript); elsewhere (Go raw strings,
 	// shell) a backtick string ends at the next backtick.
 	templates bool
+	// A TypeScript binding can have a type between the pattern and '='.
+	typed, tsx, component bool
 }
 
 func commentSyntaxFor(path string) commentSyntax {
@@ -271,18 +232,23 @@ func commentSyntaxFor(path string) commentSyntax {
 	switch ext {
 	case "py", "pyi", "rb", "sh", "bash", "zsh", "fish", "yaml", "yml", "toml", "r", "pl", "pm",
 		"ps1", "psm1", "cfg", "conf", "env", "properties", "nim", "cr", "ex", "exs", "jl", "tcl", "mk":
-		return commentSyntax{hash: true, fstrings: ext == "py" || ext == "pyi"}
+		python := ext == "py" || ext == "pyi"
+		return commentSyntax{hash: true, inline: python, fstrings: python}
 	case "tf", "tfvars", "hcl":
-		return commentSyntax{hash: true, slashes: true}
+		return commentSyntax{hash: true, slashes: true, inline: true}
 	case "php":
 		// PHP's # also opens an attribute (#[Attr(...)]), so its # is
 		// told apart by shape and does not count as a comment for the
 		// call-site scanner, as before.
-		return commentSyntax{hash: true, slashes: true, guess: true}
-	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte":
-		return commentSyntax{slashes: true, templates: true}
-	case "go", "java", "kt",
-		"kts", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
+		return commentSyntax{hash: true, slashes: true, guess: true, inline: true}
+	case "kt", "kts":
+		return commentSyntax{slashes: true, inline: true}
+	case "vue", "svelte":
+		return commentSyntax{slashes: true, inline: true, templates: true, typed: true, component: true}
+	case "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts":
+		return commentSyntax{slashes: true, inline: true, templates: true,
+			typed: ext == "ts" || ext == "tsx" || ext == "mts" || ext == "cts", tsx: ext == "tsx" || ext == "jsx"}
+	case "go", "java", "scala", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "cs", "rs", "swift", "dart",
 		"groovy", "gradle", "proto", "sol", "zig", "fs", "fsx":
 		return commentSyntax{slashes: true}
 	}
@@ -299,9 +265,9 @@ func source(text string, comments commentSyntax) (string, bool, [][2]int) {
 
 // scan is source counting its steps in *steps: every byte a part of the scan
 // reads. Searches and loops count the bytes they cover; a helper that reads
-// back from a literal within maxBinding bytes (bindingPrefix, fallbackName,
-// readKey, authPassword, objectKey, a bracket's openerBinding) counts that
-// window, a token or literal its length; comment and regular-expression
+// back from a literal counts its window. nameWindow also counts the walk
+// to a clipped name's boundaries and the full prefix it supplies to the
+// caller. A token or literal counts its length. Comment and regular-expression
 // bodies are scanned, and counted, by scan itself. TestSourceRunScanIsLinear
 // bounds the count, so the bound holds without timing anything.
 func scan(text string, comments commentSyntax, steps *int, mask func(string) string) (string, bool, [][2]int) {
@@ -312,6 +278,7 @@ func scan(text string, comments commentSyntax, steps *int, mask func(string) str
 	var spans [][2]int
 	changed := false
 	start, lineStart := 0, 0
+	checkedThrough := 0
 	state := &scanState{text: text, unclosed: map[string]bool{}, syntax: comments, steps: steps}
 	for i := 0; i < len(text); i++ {
 		*steps++
@@ -346,6 +313,7 @@ func scan(text string, comments commentSyntax, steps *int, mask func(string) str
 					start = lineEnd
 					changed = true
 				}
+				state.noteComment(i, lineEnd)
 				i = lineEnd - 1
 				continue
 			}
@@ -371,6 +339,7 @@ func scan(text string, comments commentSyntax, steps *int, mask func(string) str
 				if newline := strings.LastIndexByte(text[body:close], '\n'); newline >= 0 {
 					lineStart = body + newline + 1
 				}
+				state.noteComment(i, close+2)
 				i = close + 1
 				continue
 			}
@@ -379,7 +348,7 @@ func scan(text string, comments commentSyntax, steps *int, mask func(string) str
 		// scanned on its own, so its quote does not pair with a later
 		// string's, while a credential inside it (/password="…"/) is still
 		// masked. A '/' misread as a regex costs only that isolation.
-		closing, end := regexLiteralEnd(text, i)
+		closing, end := regexLiteralEnd(text, i, state.beforeTrivia(i))
 		*steps += min(i, 64) + min(len(text)-i, 256) // regexLiteralEnd's window
 		if end > i {
 			if masked, bodyChanged, _ := scan(text[i+1:closing], commentSyntaxFor(""), steps, mask); bodyChanged {
@@ -390,6 +359,13 @@ func scan(text string, comments commentSyntax, steps *int, mask func(string) str
 				changed = true
 			}
 			i = end - 1
+			continue
+		}
+		// Splitting a bare token already checked the whole token for
+		// credential shapes. Still recognize comments and regexes above:
+		// in x/**/=/"/ the quote belongs to the regex, not the next string.
+		if i < checkedThrough {
+			state.track(i, i+1)
 			continue
 		}
 		// Outside a literal: a quoted window can open mid-string, and config
@@ -407,6 +383,15 @@ func scan(text string, comments commentSyntax, steps *int, mask func(string) str
 				state.track(i, to)
 				i = to - 1
 				continue
+			}
+			if comments.inline {
+				for j := i + 1; j < end; j++ {
+					*steps++
+					if comments.tokenBreak(text, j) {
+						checkedThrough, end = end, j
+						break
+					}
+				}
 			}
 			state.track(i, end)
 			i = end - 1
@@ -432,10 +417,10 @@ func scan(text string, comments commentSyntax, steps *int, mask func(string) str
 		}
 		after := strings.TrimLeft(text[next:min(len(text), next+maxBinding)], " \t\r\n")
 		closes := after != "" && (after[0] == ')' || after[0] == ']')
-		// bindingPrefix, fallbackName, authPassword, readKey and objectKey
-		// each read back within maxBinding bytes of the literal.
-		*steps += 5 * min(i, maxBinding)
-		before := bindingPrefix(text, i, closes)
+		// fallbackName, authPassword, readKey and objectKey each read
+		// back within maxBinding bytes. nameWindow counts its own work.
+		*steps += 4 * min(i, maxBinding)
+		before := bindingPrefix(state.nameWindow(state.beforeTrivia(i), maxBinding), closes)
 		// A read names its fallback: os.environ.get("DB_PASSWORD", "…"),
 		// process.env.DB_PASSWORD || "…", ?? and or. The key being read is
 		// a name: it is never masked by a name, only by its shape.
@@ -459,6 +444,9 @@ func scan(text string, comments commentSyntax, steps *int, mask func(string) str
 		// its shape only, as the Rust engine judges a pair's key.
 		key, nameKey := readKey(text, i)
 		nameKey = nameKey || state.objectKey(text, i, after)
+		if nameKey && state.syntax.templates && state.syntax.inline && i >= state.js.until && strings.Contains(text[i:next], "\\") {
+			state.loadJSWindow(i)
+		}
 		labelled := state.labelNamesAttribute(before)
 		if key || nameKey {
 			before = ""
@@ -468,7 +456,7 @@ func scan(text string, comments commentSyntax, steps *int, mask func(string) str
 			// credential name: "a" if enabled else "b", c ? "a" : "b".
 			state.startCarry(len(state.stack))
 		}
-		enclosed := !nameKey && (state.enclosingNamed() || state.carry || labelled)
+		enclosed := !nameKey && (state.enclosingNamed() || state.carry || labelled || state.js.masked(i))
 		if key && !nameKey {
 			// A key that is no name by its reader's API (settings.fetch)
 			// names its own fallback, but it is a value only under a
@@ -504,6 +492,19 @@ func scan(text string, comments commentSyntax, steps *int, mask func(string) str
 	}
 	out.WriteString(text[start:])
 	return out.String(), true, spans
+}
+
+// At a bare-token boundary the outer scanner must see inline comments
+// and compact JS regexes. Leave URL scheme separators in the token.
+func (syntax commentSyntax) tokenBreak(text string, i int) bool {
+	if text[i] != '/' || !syntax.slashes {
+		return text[i] == '#' && syntax.hash
+	}
+	if strings.HasPrefix(text[i:], "//") {
+		return text[i-1] != ':'
+	}
+	return strings.HasPrefix(text[i:], "/*") ||
+		syntax.templates && strings.IndexByte(regexPrefix, text[i-1]) >= 0
 }
 
 // tokenEnd returns the end of the bare token starting at i, or i when i
@@ -708,6 +709,11 @@ type scanState struct {
 	steps *int
 	// syntax is the file's comment and literal syntax.
 	syntax commentSyntax
+	// A contiguous run of comments and whitespace immediately before
+	// the next token. Keep offsets in the original source for window cuts.
+	commentStart, commentEnd int
+	// Both lookback sizes can cut the same long identifier.
+	nameStart, nameEnd int
 	// unclosed remembers openers that found no closing delimiter: none can
 	// close a later one either, so the scan stays linear.
 	unclosed map[string]bool
@@ -729,9 +735,37 @@ type scanState struct {
 	openers    []bracketOpener
 	stack      []int
 	overflow   int
+	// The last closed bracket and the bounded syntax window for JS defaults.
+	closed int
+	js     jsWindow
 	// markers indexes, once per text, the lines that could close a heredoc
 	// (a lone identifier) by that identifier, as ascending line offsets.
 	markers map[string][]int
+}
+
+// noteComment records only comments identified by the scanner outside
+// strings and regular expressions. Cross any number of consecutive
+// comments without searching their bodies again at each binding.
+func (state *scanState) noteComment(start, end int) {
+	if start != state.commentEnd {
+		for start > 0 && isSpace(state.text[start-1]) {
+			*state.steps++
+			start--
+		}
+		state.commentStart = start
+	}
+	for end < len(state.text) && isSpace(state.text[end]) {
+		*state.steps++
+		end++
+	}
+	state.commentEnd = end
+}
+
+func (state *scanState) beforeTrivia(pos int) int {
+	if pos == state.commentEnd {
+		return state.commentStart
+	}
+	return pos
 }
 
 // markerLine returns the offset of the first line at or after from that
@@ -773,6 +807,8 @@ func (state *scanState) track(from, to int) {
 	*state.steps += max(0, to-from)
 	for k := from; k < to && k < len(state.text); k++ {
 		switch state.text[k] {
+		case 'g', '\\':
+			state.jsNameAt(k)
 		case '(', '[', '{':
 			if len(state.stack) >= maxBracketDepth {
 				state.overflow++
@@ -788,6 +824,7 @@ func (state *scanState) track(from, to int) {
 			if state.overflow > 0 {
 				state.overflow--
 			} else if len(state.stack) > 0 {
+				state.closed = state.openers[state.stack[len(state.stack)-1]].pos
 				state.stack = state.stack[:len(state.stack)-1]
 			}
 			if len(state.stack) < state.carryDepth {
@@ -799,14 +836,14 @@ func (state *scanState) track(from, to int) {
 			// A fallback after a credential read, composite or not:
 			// process.env.DB_PASSWORD || ["…"], env["API_TOKEN"] ?? {…}.
 			if k > 0 && state.text[k-1] == state.text[k] {
-				if name, ok := readName(state.text[max(0, k-1-maxCarryName) : k-1]); ok && SecretName(name) {
+				if name, ok := readName(state.nameWindow(k-1, maxCarryName)); ok && SecretName(name) {
 					state.startCarry(len(state.stack))
 				}
 			}
 		case 'r':
 			// Python `or` after a credential read: os.environ.get(…) or […].
 			if k >= 2 && state.text[k-1] == 'o' && isSpace(state.text[k-2]) && (k+1 == len(state.text) || isSpace(state.text[k+1])) {
-				if name, ok := readName(state.text[max(0, k-2-maxCarryName) : k-2]); ok && SecretName(name) {
+				if name, ok := readName(state.nameWindow(k-2, maxCarryName)); ok && SecretName(name) {
 					state.startCarry(len(state.stack))
 				}
 			}
@@ -814,6 +851,9 @@ func (state *scanState) track(from, to int) {
 			// password = …, token: … : the rest of this expression is the
 			// value of a credential name (a ternary, a fallback, a
 			// conditional). Comparison and compound operators are no binding.
+			if state.syntax.templates && state.syntax.inline {
+				state.destructuredValues(k)
+			}
 			if state.bindsCredential(k) {
 				state.startCarry(len(state.stack))
 			}
@@ -821,8 +861,40 @@ func (state *scanState) track(from, to int) {
 	}
 }
 
-// maxCarryName bounds how far before an operator the name is looked for.
+// maxCarryName bounds the syntax examined before an operator.
 const maxCarryName = 128
+
+// Bound the context, never the name. If a window starts inside an
+// identifier, include the entire token and its opening quote, if any.
+// In particular a byte boundary can split a multibyte letter.
+func (state *scanState) nameWindow(end, limit int) string {
+	text := state.text[:end]
+	start := max(0, end-limit)
+	if start > 0 && identifierByte(text[start]) {
+		if state.nameStart <= start && start < state.nameEnd {
+			start = state.nameStart
+		} else {
+			// Nearby literals and operators may land anywhere in the
+			// same run. Remember long runs, even across shorter names.
+			cut := start
+			start -= len(trailingIdentifier(text[:cut]))
+			*state.steps += cut - start
+			if cut-start > maxBinding {
+				right := cut + 1
+				for right < end && identifierByte(text[right]) {
+					right++
+				}
+				*state.steps += right - cut
+				state.nameStart, state.nameEnd = start, right
+			}
+		}
+		if start > 0 && (text[start-1] == '"' || text[start-1] == '\'') {
+			start--
+		}
+	}
+	*state.steps += end - start
+	return text[start:]
+}
 
 // bindsCredential reports whether the '=' or ':' at k binds a
 // credential-shaped name (secretKey's rules: annotations, quoted keys, the
@@ -830,12 +902,13 @@ const maxCarryName = 128
 func (state *scanState) bindsCredential(k int) bool {
 	text := state.text
 	operator := text[k]
+	end := state.beforeTrivia(k)
 	next := byte(0)
 	if k+1 < len(text) {
 		next = text[k+1]
 	}
 	prev := byte(0)
-	if k > 0 {
+	if k > 0 && end == k {
 		prev = text[k-1]
 	}
 	if operator == '=' && (next == '=' || next == '>' || strings.IndexByte("=!<>+-*/%&|^:?", prev) >= 0) {
@@ -844,11 +917,36 @@ func (state *scanState) bindsCredential(k int) bool {
 	if operator == ':' && (next == ':' || next == '=' || prev == ':') {
 		return false
 	}
-	prefix := text[max(0, k-maxCarryName):k]
+	prefix := state.nameWindow(end, maxCarryName)
 	if line := strings.LastIndexByte(prefix, '\n'); line >= 0 {
 		prefix = prefix[line+1:]
 	}
+	if operator == ':' && state.syntax.templates {
+		prefix = propertyPrefix(prefix)
+	}
 	return secretKey(prefix + string(operator) + " ")
+}
+
+// In a JS object binding, {["password"]: local = ...} names the same
+// property as {"password": local = ...}. Leave indexed reads alone.
+func propertyPrefix(prefix string) string {
+	head, ok := strings.CutSuffix(strings.TrimSpace(prefix), "]")
+	if !ok {
+		return prefix
+	}
+	open := strings.LastIndexByte(head, '[')
+	if open < 0 {
+		return prefix
+	}
+	lead := strings.TrimSpace(head[:open])
+	key := strings.TrimSpace(head[open+1:])
+	if lead != "" && !strings.HasSuffix(lead, "{") && !strings.HasSuffix(lead, ",") {
+		return prefix
+	}
+	if len(key) >= 2 && (key[0] == '"' || key[0] == '\'') && key[0] == key[len(key)-1] {
+		return key
+	}
+	return prefix
 }
 
 // objectKey reports whether the literal at i, followed by after, is the key
@@ -933,8 +1031,8 @@ func (state *scanState) openerNamed(index int) bool {
 	}
 	for k := len(path) - 1; k >= 0; k-- {
 		o := &state.openers[path[k]]
-		*state.steps += 2 * min(o.pos, maxBinding) // openerBinding's window
-		named := openerBinding(state.text, o.pos) || (o.parent >= 0 && state.openers[o.parent].named > 0)
+		*state.steps += min(o.pos, maxBinding) // window for readerNames
+		named := state.openerBinding(o.pos) || (o.parent >= 0 && state.openers[o.parent].named > 0)
 		o.named = -1
 		if named {
 			o.named = 1
@@ -946,8 +1044,8 @@ func (state *scanState) openerNamed(index int) bool {
 // openerBinding reports whether the bracket at pos is the value of a
 // credential-named binding; a call's callee (dict, Object.assign, make) is
 // read past so the binding before it counts.
-func openerBinding(text string, pos int) bool {
-	return readerNames(text, pos) || bindingNames(text, pos)
+func (state *scanState) openerBinding(pos int) bool {
+	return readerNames(state.text, pos) || state.bindingNames(pos)
 }
 
 // readerNames reports whether the bracket at pos opens a reader call whose
@@ -967,9 +1065,9 @@ func readerNames(text string, pos int) bool {
 
 // bindingNames reports whether the bracket at pos is itself the value of a
 // credential-named binding (password = make( …).
-func bindingNames(text string, pos int) bool {
-	prefix := strings.TrimRight(text[max(0, pos-maxBinding):pos], " \t\r\n")
-	if text[pos] == '(' {
+func (state *scanState) bindingNames(pos int) bool {
+	prefix := strings.TrimRight(state.nameWindow(pos, maxBinding), " \t\r\n")
+	if state.text[pos] == '(' {
 		callee := len(prefix)
 		for callee > 0 && (isAlnum(prefix[callee-1]) || strings.IndexByte("_$.", prefix[callee-1]) >= 0) {
 			callee--
@@ -1263,7 +1361,7 @@ func (state *scanState) namedOutside() bool {
 		return false
 	}
 	o := state.openers[state.stack[len(state.stack)-1]]
-	return bindingNames(state.text, o.pos) || (o.parent >= 0 && state.openerNamed(o.parent))
+	return state.bindingNames(o.pos) || (o.parent >= 0 && state.openerNamed(o.parent))
 }
 
 // matchOpen returns the index of the bracket that opens the group ending at
@@ -1516,16 +1614,14 @@ func (state *scanState) labelNamesAttribute(before string) bool {
 	return ok && SecretName(name)
 }
 
-// maxBinding bounds how far before a literal Source looks for the name it is
-// bound to; a name, its annotation and a list opener are short.
+// maxBinding bounds the context before a literal. nameWindow can extend
+// this context to the start of an identifier crossing the boundary.
 const maxBinding = 512
 
-// bindingPrefix returns the text a literal at i is bound by: the text before
-// it, reading back over whitespace and line breaks (password =\n "…"), list
-// separators and earlier elements (passwords = ["a", "b"]), and a Python
-// string prefix (password=r"…"), within maxBinding bytes.
-func bindingPrefix(text string, i int, closes bool) string {
-	p := text[max(0, i-maxBinding):i]
+// bindingPrefix finds the binding in the window before a literal, reading
+// back over whitespace and line breaks (password =\n "…"), list separators
+// and earlier elements (passwords = ["a", "b"]), and a Python string prefix.
+func bindingPrefix(p string, closes bool) string {
 	before := p
 	// Earlier elements are crossed only on the way to a list opener: in an
 	// object or argument list the literal before a comma belongs to another
@@ -1823,7 +1919,7 @@ func secretLineValue(line string) (int, int, bool) {
 		}
 	}
 	name := 0
-	for name < len(rest) && (isAlnum(rest[name]) || strings.IndexByte("_.-", rest[name]) >= 0) {
+	for name < len(rest) && (isAlnum(rest[name]) || rest[name] >= utf8.RuneSelf || strings.IndexByte("_.-", rest[name]) >= 0) {
 		name++
 	}
 	if name == 0 || !SecretName(rest[:name]) {
@@ -1900,12 +1996,14 @@ func maskLiteral(before, content string, mask func(string) string) (string, bool
 // line's parity is counted once per line, so the scan stays linear.
 func (state *scanState) commentBody(syntax commentSyntax, i int) int {
 	text := state.text
-	if i > 0 && text[i-1] != ' ' && text[i-1] != '\t' && text[i-1] != '\n' {
+	if !syntax.inline && i > 0 && text[i-1] != ' ' && text[i-1] != '\t' && text[i-1] != '\n' {
 		return i
 	}
 	switch {
 	case syntax.hash && text[i] == '#':
-		if syntax.guess && i+1 < len(text) && (isAlnum(text[i+1]) || text[i+1] == '_' || text[i+1] == '$' || text[i+1] == '[') {
+		// PHP allows #note without whitespace, but #[ opens an attribute.
+		if syntax.guess && i+1 < len(text) && (text[i+1] == '[' ||
+			!syntax.inline && (isAlnum(text[i+1]) || text[i+1] == '_' || text[i+1] == '$')) {
 			return i
 		}
 		return i + 1
@@ -1943,6 +2041,8 @@ func (state *scanState) lineOpensTriple(i int) bool {
 	return state.parityOdd
 }
 
+const regexPrefix = "=([,:!&|?{};"
+
 // regexLiteralEnd returns the index of the closing '/' of a JavaScript-style
 // regular expression literal that opens at i and holds a quote, and the index
 // just past its flags, or i, i. A '/' opens one
@@ -1951,7 +2051,7 @@ func (state *scanState) lineOpensTriple(i int) bool {
 // unescaped '/' outside a character class on the same line, within 256 bytes;
 // a body with no quote is left to the ordinary scan, so a path such as
 // key: /usr/bin is unaffected.
-func regexLiteralEnd(text string, i int) (closing, end int) {
+func regexLiteralEnd(text string, i, prefixEnd int) (closing, end int) {
 	if text[i] != '/' || i+1 >= len(text) || text[i+1] == '/' || text[i+1] == '*' {
 		return i, i
 	}
@@ -1960,8 +2060,8 @@ func regexLiteralEnd(text string, i int) (closing, end int) {
 	if after := strings.TrimLeft(text[i+1:min(len(text), i+66)], " \t"); after == "" || after[0] == ',' || after[0] == ')' {
 		return i, i
 	}
-	before := strings.TrimRight(text[max(0, i-64):i], " \t")
-	if before != "" && !strings.HasSuffix(before, "\n") && strings.IndexByte("=([,:!&|?{};", before[len(before)-1]) < 0 {
+	before := strings.TrimRight(text[max(0, prefixEnd-64):prefixEnd], " \t")
+	if before != "" && !strings.HasSuffix(before, "\n") && strings.IndexByte(regexPrefix, before[len(before)-1]) < 0 {
 		return i, i
 	}
 	quoted, class := false, false
@@ -2269,14 +2369,17 @@ func annotatedSplit(param string, colon int, found bool) (string, bool) {
 }
 
 // trailingIdentifier returns the identifier that ends text, letters outside
-// ASCII included (passwordé, clé_password): SecretName folds them away as
-// the Rust engine's secret_name does.
+// ASCII included. SecretName normalizes the whole name before matching.
 func trailingIdentifier(text string) string {
 	i := len(text)
-	for i > 0 && (isAlnum(text[i-1]) || text[i-1] == '_' || text[i-1] == '-' || text[i-1] == '$' || text[i-1] >= utf8.RuneSelf) {
+	for i > 0 && identifierByte(text[i-1]) {
 		i--
 	}
 	return text[i:]
+}
+
+func identifierByte(c byte) bool {
+	return isAlnum(c) || c == '_' || c == '-' || c == '$' || c >= utf8.RuneSelf
 }
 
 func mask(content string) string {

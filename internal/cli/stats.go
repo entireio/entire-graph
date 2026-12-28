@@ -346,8 +346,10 @@ func runStats(ctx context.Context, opts Options, args []string) error {
 		return err
 	}
 
+	// --transcript and --sessions-dir need no repository, so a failure to
+	// discover one is tolerated with them; a failure of a chosen path is not.
 	repo, repoErr := resolveRepo(ctx, opts.Env, flags.Repo)
-	if repoErr != nil && flags.SessionsDir == "" && flags.Transcript == "" {
+	if repoErr != nil && (chosenRepo(opts.Env, flags.Repo) != "" || flags.SessionsDir == "" && flags.Transcript == "") {
 		return repoErr
 	}
 	if repo != "" {

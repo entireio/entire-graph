@@ -3,54 +3,143 @@
 //! has a credential's shape: a URL or DSN with a password, or a token in a
 //! provider's format. IDs, hashes and fingerprints keep the source as written.
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+use unicode_normalization::UnicodeNormalization;
 
 /// Shown in place of a value that looks like a credential.
 pub(crate) const REDACTED: &str = "<redacted>";
 
-/// Whether a setting or parameter name ends in a credential noun, singular or
-/// plural. Matching the end keeps names such as `max_tokens` or
-/// `secret_rotation_days`, whose values are not credentials, readable.
-/// Bare `tokens` counts only with a qualifier such as `auth_tokens`.
-pub(super) fn secret_name(name: &str) -> bool {
-    let folded: String = name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    let singular = folded.strip_suffix('s').unwrap_or(&folded);
-    let nouns = [
-        "password",
-        "passwd",
-        "passphrase",
-        "secret",
-        "secretkey",
-        "apikey",
-        "privatekey",
-        "accesskey",
-        "accesskeyid",
-        "credential",
-        "connectionstring",
-        "creds",
-        "authorization",
-    ];
-    if nouns
-        .iter()
-        .any(|word| folded.ends_with(word) || singular.ends_with(word))
-    {
-        return true;
+#[derive(serde::Deserialize)]
+struct NameRules {
+    suffixes: Vec<String>,
+    nouns: Vec<String>,
+    metadata: Vec<String>,
+    qualifiers: Vec<String>,
+}
+
+struct CredentialNames {
+    mask: HashMap<String, bool>,
+    suffixes: Vec<String>,
+    qualifiers: HashSet<String>,
+    longest: usize,
+}
+
+// The Go source redactor embeds the same vocabulary. Match compounds such
+// as mot_de_passe, motDePasse and motdepasse across whole words only.
+const NAME_RULES: &str = include_str!("../../../../internal/redact/credential-names.json");
+static CREDENTIAL_NAMES: LazyLock<Option<CredentialNames>> = LazyLock::new(|| {
+    let rules: NameRules = serde_json::from_str(NAME_RULES).ok()?;
+    if rules.nouns.is_empty() || rules.suffixes.is_empty() {
+        return None;
     }
-    if folded.ends_with("token") {
-        return true;
+    let mut mask = HashMap::new();
+    let suffixes: Vec<_> = rules.suffixes.iter().map(|s| s.replace('_', "")).collect();
+    mask.extend(suffixes.iter().cloned().map(|s| (s, true)));
+    for (terms, sensitive) in [(rules.nouns, true), (rules.metadata, false)] {
+        for term in terms {
+            mask.insert(term.replace('_', ""), sensitive);
+        }
     }
-    folded.strip_suffix("tokens").is_some_and(|head| {
-        [
-            "auth", "access", "api", "bearer", "refresh", "session", "oauth", "client", "secret",
-            "id", "personal", "deploy",
-        ]
-        .iter()
-        .any(|q| head.ends_with(q))
+    let longest = mask.keys().map(String::len).max().unwrap_or_default();
+    Some(CredentialNames {
+        mask,
+        suffixes,
+        qualifiers: rules.qualifiers.into_iter().collect(),
+        longest,
     })
+});
+
+pub(super) fn secret_name(name: &str) -> bool {
+    let Some(rules) = &*CREDENTIAL_NAMES else {
+        // A broken embedded vocabulary must never expose a credential.
+        return true;
+    };
+    let has_suffix = |name: &str| {
+        let folded: String = name
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        rules.suffixes.iter().any(|suffix| folded.ends_with(suffix))
+    };
+    // Keep the old ASCII folding as well as matching compatibility forms.
+    if has_suffix(name) {
+        return true;
+    }
+    let normalized;
+    let name = if name.is_ascii() {
+        name
+    } else {
+        normalized = name.nfkc().collect::<String>();
+        if normalized != name && has_suffix(&normalized) {
+            return true;
+        }
+        normalized.as_str()
+    };
+    let words = name_words(name);
+    let mut key = String::new();
+    for i in 0..words.len() {
+        key.clear();
+        let mut mask = false;
+        for (j, word) in words.iter().enumerate().skip(i) {
+            if key.len() + word.len() > rules.longest {
+                break;
+            }
+            key.push_str(word);
+            if let Some(&matched) = rules.mask.get(&key) {
+                // The longest phrase wins here. A later noun still counts.
+                mask = matched
+                    && !words
+                        .get(j + 1)
+                        .is_some_and(|q| rules.qualifiers.contains(q));
+            }
+        }
+        if mask {
+            return true;
+        }
+    }
+    false
+}
+
+fn name_words(name: &str) -> Vec<String> {
+    use unicode_normalization::char::is_combining_mark;
+
+    // Find camel-case and acronym boundaries before folding. An ASCII
+    // transition keeps the original passwordé protection.
+    let chars: Vec<_> = name.chars().collect();
+    let mut words = Vec::new();
+    let mut word = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        let letter = c.is_alphabetic() || is_combining_mark(c);
+        // Match unseparated kana, Han and Hangul compounds one character
+        // at a time. The longest phrase still protects metadata such as 密码长度.
+        if letter
+            && matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
+        {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            words.push(c.to_string());
+            continue;
+        }
+        if !word.is_empty() {
+            let prev = chars[i - 1];
+            let upper = c.is_uppercase()
+                && (prev.is_lowercase()
+                    || prev.is_uppercase() && chars.get(i + 1).is_some_and(|c| c.is_lowercase()));
+            if !letter || prev.is_ascii() != c.is_ascii() || upper {
+                words.push(std::mem::take(&mut word));
+            }
+        }
+        if letter {
+            word.extend(c.to_lowercase());
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
 }
 
 /// Whether the text holds a credential by shape: a URL whose user
@@ -216,8 +305,8 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
     }
     let mut signature = e.signature.clone();
     let mut cursor = 0;
-    let mut stack = vec![(node, 0)];
-    while let Some((n, depth)) = stack.pop() {
+    let mut stack = vec![(node, 0, false)];
+    while let Some((n, depth, credential_property)) = stack.pop() {
         if depth >= LIMIT {
             continue;
         }
@@ -227,7 +316,10 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
             // readable (token=os.environ["TOKEN"]); the key a reader reads
             // is a name (secret=get_secret("db-name")); an empty literal
             // stays as written.
-            let named = secret_name(&String::from_utf8_lossy(name.text(src)));
+            // Each key or position in a pattern binds a separate value.
+            // In {password, region}, region's default stays readable.
+            let pattern = matches!(name.ty(), b"object_pattern" | b"array_pattern").then_some(name);
+            let named = credential_property || (pattern.is_none() && credential_token(name, src));
             // A readable default can still hold credentials inside its value:
             // a string run under a credential-named key, keyword or pair
             // (cfg={"secret": "…"}, dict(secret="…"), [("secret", "…")]),
@@ -239,10 +331,10 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
             // A (user, password) pair under an auth keyword:
             // auth=("admin", "…"), basic_auth=["ops", "…"].
             if let Some((user, password)) = auth_pair(name.text(src), value) {
-                value_spans(user, src, named, &mut spans);
-                value_spans(password, src, true, &mut spans);
+                value_spans(user, src, named, None, &mut spans);
+                value_spans(password, src, true, None, &mut spans);
             } else {
-                value_spans(value, src, named, &mut spans);
+                value_spans(value, src, named, pattern, &mut spans);
             }
             let shown = if spans.is_empty() {
                 whole.clone()
@@ -298,12 +390,389 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
         {
             continue;
         }
-        let children = n.children();
-        stack.extend(children.into_iter().rev().map(|c| (c, depth + 1)));
+        // In {password: local = ...}, the default belongs to both the
+        // property and the local binding. Carry a key only down its value
+        // pattern, never into a sibling or a function inside an initializer.
+        let all_children =
+            credential_property && matches!(n.ty(), b"object_pattern" | b"array_pattern");
+        let binding = match n.ty() {
+            b"pair_pattern"
+                if credential_property
+                    || n.field(b"key")
+                        .is_some_and(|key| credential_token(key, src)) =>
+            {
+                n.field(b"value")
+            }
+            b"assignment_pattern" | b"object_assignment_pattern" if credential_property => {
+                n.field(b"left")
+            }
+            _ => None,
+        };
+        for child in n.children().into_iter().rev() {
+            let named = all_children || binding.is_some_and(|v| child.start() == v.start());
+            stack.push((child, depth + 1, named));
+        }
     }
     if signature != e.signature {
         e.id_signature = Some(std::mem::replace(&mut e.signature, signature).into());
     }
+}
+
+// If an initializer cannot be matched member by member (for example a
+// call), check actual bindings, not the concatenated pattern text. In
+// [token, type] the two names do not describe token_type.
+fn credential_binding(pattern: Node, src: &[u8]) -> bool {
+    let mut stack = vec![pattern];
+    while let Some(n) = stack.pop() {
+        match n.ty() {
+            b"assignment_pattern" | b"object_assignment_pattern" => stack.extend(n.field(b"left")),
+            b"pair_pattern" => {
+                stack.extend(n.field(b"key"));
+                stack.extend(n.field(b"value"));
+            }
+            b"array_pattern" | b"object_pattern" | b"rest_pattern" => stack.extend(n.children()),
+            b"comment" => {}
+            _ if credential_token(n, src) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+// Compare the represented name, keeping the token and all offsets in the
+// original spelling. Only identifiers and literal property names get here.
+fn credential_token(node: Node, src: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(node.text(src));
+    if text.contains('\\') {
+        if let Some(name) = unescape_js_name(&text) {
+            return secret_name(&name);
+        }
+    }
+    secret_name(&text)
+}
+
+// Identifiers allow Unicode escapes. Quoted keys also allow hex escapes.
+// An unsupported escape cannot establish a particular property.
+fn unescape_js_name(mut text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    while let Some((part, rest)) = text.split_once('\\') {
+        out.push_str(part);
+        let (hex, tail) = if let Some(rest) = rest.strip_prefix("u{") {
+            rest.split_once('}')?
+        } else if let Some(rest) = rest.strip_prefix('u') {
+            rest.split_at_checked(4)?
+        } else {
+            rest.strip_prefix('x')?.split_at_checked(2)?
+        };
+        out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
+        text = tail;
+    }
+    out.push_str(text);
+    Some(out)
+}
+
+// Numeric property names undergo ToPropertyKey. A string such as "01"
+// already is a property key and must never be coerced to a number.
+fn numeric_js_key(text: &str) -> Option<String> {
+    let digits = text.replace('_', "");
+    let raw = digits.strip_suffix('n').unwrap_or(&digits);
+    let integer = match raw.as_bytes() {
+        [b'0', b'x' | b'X', ..] => Some(u64::from_str_radix(&raw[2..], 16).ok()?),
+        [b'0', b'o' | b'O', ..] => Some(u64::from_str_radix(&raw[2..], 8).ok()?),
+        [b'0', b'b' | b'B', ..] => Some(u64::from_str_radix(&raw[2..], 2).ok()?),
+        [b'0', _, ..] if raw.bytes().all(|b| matches!(b, b'0'..=b'7')) => {
+            Some(u64::from_str_radix(raw, 8).ok()?)
+        }
+        _ => None,
+    };
+    if digits.ends_with('n') {
+        return Some(integer.map_or_else(|| raw.to_owned(), |n| n.to_string()));
+    }
+    let number = match integer {
+        Some(n) => n as f64,
+        None => raw.parse::<f64>().ok()?,
+    };
+    Some(if number.is_infinite() {
+        "Infinity".to_owned()
+    } else if number >= 1e21 {
+        format!("{number:e}").replace('e', "e+")
+    } else if number != 0.0 && number < 1e-6 {
+        format!("{number:e}")
+    } else {
+        number.to_string()
+    })
+}
+
+// Named children omit array holes. Count only commas between children,
+// including trailing holes in a spread literal. Never count comment text.
+fn array_slots(array: Node, src: &[u8]) -> Vec<Option<Node>> {
+    let mut slots = Vec::new();
+    let (mut at, mut index) = (array.start(), 0);
+    let commas = |text: &[u8]| text.iter().filter(|&&b| b == b',').count();
+    for item in array.children() {
+        index += commas(&src[at..item.start()]);
+        at = item.end();
+        if item.ty() != b"comment" {
+            slots.resize(index + 1, None);
+            slots[index] = Some(item);
+        }
+    }
+    let len = index + commas(&src[at..array.end()]);
+    slots.resize(slots.len().max(len), None);
+    slots
+}
+
+// A shorthand or defaulted property claims its key even when the local
+// is ordinary. Only the remaining properties belong to an object rest.
+fn pattern_member(n: Node, src: &[u8]) -> Option<(Option<String>, Node)> {
+    let (key, local) = match n.ty() {
+        b"pair" | b"pair_pattern" => (n.field(b"key")?, n.field(b"value")?),
+        // The anonymous get token distinguishes an accessor from a method
+        // named get. Reading the property executes only the accessor.
+        b"method_definition" if n.all_children().first()?.ty() == b"get" => {
+            (n.field(b"name")?, n.field(b"body")?)
+        }
+        b"object_assignment_pattern" => (n.field(b"left")?, n),
+        b"shorthand_property_identifier_pattern" => (n, n),
+        _ => return None,
+    };
+    // A computed expression can select any property. Only a literal
+    // determines a key here. Keep an empty literal distinct from unknown.
+    let key = if key.ty() == b"computed_property_name" {
+        key.children()
+            .into_iter()
+            .find(|n| n.ty() != b"comment")
+            .filter(|n| matches!(n.ty(), b"string" | b"template_string" | b"number"))
+    } else {
+        Some(key)
+    };
+    let name = key.and_then(|k| {
+        let text = k.text(src);
+        if k.child(b"template_substitution").is_some() {
+            return None;
+        }
+        if k.ty() == b"number" {
+            return numeric_js_key(std::str::from_utf8(text).ok()?);
+        }
+        let name = if matches!(k.ty(), b"string" | b"template_string") {
+            literal_content(text)
+        } else {
+            String::from_utf8_lossy(text).into_owned()
+        };
+        if name.contains('\\') {
+            unescape_js_name(&name)
+        } else {
+            Some(name)
+        }
+    });
+    Some((name, local))
+}
+
+// A getter can return through several branches. Only its own return
+// expressions supply values, not its conditions or nested functions.
+fn each_member_value(member: Node, mut visit: impl FnMut(Node)) {
+    if member.ty() != b"statement_block" {
+        visit(member);
+        return;
+    }
+    let mut stack = vec![member];
+    while let Some(n) = stack.pop() {
+        match n.ty() {
+            b"return_statement" => {
+                if let Some(value) = n.children().into_iter().find(|c| c.ty() != b"comment") {
+                    visit(value);
+                }
+            }
+            b"function_declaration"
+            | b"function_expression"
+            | b"arrow_function"
+            | b"generator_function"
+            | b"generator_function_declaration"
+            | b"method_definition" => {}
+            _ => stack.extend(n.children()),
+        }
+    }
+}
+
+// In a destructured default a local name can also make its initializer
+// sensitive: {source: password} = {source: …}, or [token, mode] = […, …].
+// Match parsed members by key or position, never by order in an object.
+// Ordinary credential keys on the right still go through value_spans.
+// A fallback expression and its left operand share the same start. Track
+// the whole span so a sensitive operand cannot mask its sibling branch.
+fn pattern_values(pattern: Node, value: Node, src: &[u8]) -> HashSet<(usize, usize)> {
+    let mut sensitive = HashSet::new();
+    let mut pending = vec![(pattern, value, 0)];
+    while let Some((binding, init, depth)) = pending.pop() {
+        if depth >= LIMIT {
+            continue;
+        }
+        match (binding.ty(), init.ty()) {
+            (b"assignment_pattern" | b"object_assignment_pattern", _) => {
+                if let Some(left) = binding.field(b"left") {
+                    pending.push((left, init, depth + 1));
+                }
+            }
+            (b"identifier" | b"shorthand_property_identifier_pattern", _)
+                if credential_token(binding, src) =>
+            {
+                sensitive.insert((init.start(), init.end()));
+            }
+            // Wrappers and fallback branches preserve which member is
+            // bound. Skip type annotations and a ternary's condition.
+            (
+                _,
+                b"parenthesized_expression"
+                | b"as_expression"
+                | b"satisfies_expression"
+                | b"non_null_expression"
+                | b"type_assertion",
+            ) => {
+                let mut children = init.children().into_iter().filter(|n| n.ty() != b"comment");
+                let inner = if init.ty() == b"type_assertion" {
+                    children.next_back()
+                } else {
+                    children.next()
+                };
+                if let Some(inner) = inner {
+                    pending.push((binding, inner, depth + 1));
+                }
+            }
+            (_, b"ternary_expression") => {
+                for branch in [init.field(b"consequence"), init.field(b"alternative")]
+                    .into_iter()
+                    .flatten()
+                {
+                    pending.push((binding, branch, depth + 1));
+                }
+            }
+            (_, b"binary_expression")
+                if init
+                    .field(b"operator")
+                    .is_some_and(|op| matches!(op.text(src), b"||" | b"??" | b"&&")) =>
+            {
+                for branch in [init.field(b"left"), init.field(b"right")]
+                    .into_iter()
+                    .flatten()
+                {
+                    pending.push((binding, branch, depth + 1));
+                }
+            }
+            (b"object_pattern", b"object") => {
+                // Several aliases can read the same property. Keep all
+                // sensitive paths, and retain ordinary keys to exclude them
+                // from a sensitive rest binding.
+                let mut claimed = HashSet::new();
+                let mut whole = HashSet::new();
+                let mut nested = HashMap::<_, Vec<Node>>::new();
+                let mut rest = false;
+                for entry in binding.children() {
+                    if entry.ty() == b"rest_pattern" {
+                        rest = credential_binding(entry, src);
+                    } else if let Some((key, local)) = pattern_member(entry, src) {
+                        claimed.insert(key.clone());
+                        if key.as_deref().is_some_and(secret_name) {
+                            whole.insert(key);
+                        } else if credential_binding(local, src) {
+                            if local.ty() == b"identifier" {
+                                whole.insert(key);
+                            } else {
+                                nested.entry(key).or_default().push(local);
+                            }
+                        }
+                    }
+                }
+                for item in init.children() {
+                    if item.ty() == b"spread_element" {
+                        if let Some(inner) =
+                            item.children().into_iter().find(|n| n.ty() != b"comment")
+                        {
+                            pending.push((binding, inner, depth + 1));
+                        }
+                    } else if let Some((key, member)) = pattern_member(item, src) {
+                        // An unknown key on either side may select any
+                        // property. Match nested paths separately to avoid
+                        // masking the other fields of a selected object.
+                        let mask = (rest && (key.is_none() || !claimed.contains(&key)))
+                            || whole.contains(&None)
+                            || whole.contains(&key)
+                            || (key.is_none() && !whole.is_empty());
+                        if !mask && nested.is_empty() {
+                            continue;
+                        }
+                        each_member_value(member, |value| {
+                            if mask {
+                                sensitive.insert((value.start(), value.end()));
+                                return;
+                            }
+                            let bind = |&alias: &Node| pending.push((alias, value, depth + 1));
+                            if key.is_none() {
+                                nested.values().flatten().for_each(bind);
+                            } else {
+                                nested
+                                    .get(&key)
+                                    .into_iter()
+                                    .chain(nested.get(&None))
+                                    .flatten()
+                                    .for_each(bind);
+                            }
+                        });
+                    }
+                }
+            }
+            (b"array_pattern", b"array") => {
+                let locals = array_slots(binding, src);
+                let rest = locals
+                    .last()
+                    .copied()
+                    .flatten()
+                    .filter(|n| n.ty() == b"rest_pattern");
+                let last_secret = locals
+                    .iter()
+                    .rposition(|slot| slot.is_some_and(|n| credential_binding(n, src)));
+                let secret_rest = rest.is_some_and(|n| credential_binding(n, src));
+                let mut items = array_slots(init, src);
+                items.reverse();
+                let (mut index, mut uncertain) = (0, false);
+                while let Some(slot) = items.pop() {
+                    let Some(item) = slot else {
+                        index += 1;
+                        continue;
+                    };
+                    // Inline spreads have known positions. An unknown spread
+                    // can be empty, so index is a lower bound thereafter.
+                    let spread = item.ty() == b"spread_element";
+                    if spread {
+                        if let Some(inner) = item.child(b"array") {
+                            items.extend(array_slots(inner, src).into_iter().rev());
+                            continue;
+                        }
+                        uncertain = true;
+                    }
+                    if uncertain {
+                        if secret_rest || last_secret.is_some_and(|last| index <= last) {
+                            sensitive.insert((item.start(), item.end()));
+                        }
+                    } else if let Some(local) = locals.get(index).copied().unwrap_or(rest) {
+                        // An elision consumes a slot. Only positions past
+                        // the pattern fall through to the rest binding.
+                        pending.push((local, item, depth + 1));
+                    }
+                    if !spread {
+                        index += 1;
+                    }
+                }
+            }
+            (_, b"identifier" | b"null" | b"undefined" | b"number") => {}
+            (b"object_pattern" | b"array_pattern" | b"rest_pattern", _)
+                if credential_binding(binding, src) =>
+            {
+                sensitive.insert((init.start(), init.end()));
+            }
+            _ => {}
+        }
+    }
+    sensitive
 }
 
 // The spans, in source order, of the string runs inside a default's value
@@ -311,9 +780,19 @@ pub(super) fn redact_defaults(node: Node, src: &[u8], e: &mut Entity) {
 // two-element pair whose name is credential-shaped (`named`), or whose joined
 // text has a credential's shape (secret_text) or holds a credential line
 // (secret_lines). Nested parameter defaults are left to the caller's walk.
-fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Range<usize>>) {
+fn value_spans(
+    node: Node,
+    src: &[u8],
+    named: bool,
+    pattern: Option<Node>,
+    spans: &mut Vec<std::ops::Range<usize>>,
+) {
+    let mut bound = pattern
+        .map(|p| pattern_values(p, node, src))
+        .unwrap_or_default();
     let mut stack = vec![(node, named, 0)];
     while let Some((n, named, depth)) = stack.pop() {
+        let named = named || bound.contains(&(n.start(), n.end()));
         if depth >= LIMIT || (depth > 0 && default_parts(n, src).is_some()) {
             continue;
         }
@@ -398,6 +877,17 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
             stack.push((object, named, depth + 1));
             continue;
         }
+        // The getter's own name binds its result even when no object
+        // pattern reads it. Conditions and nested functions stay separate.
+        if n.ty() == b"method_definition" {
+            if let Some((Some(key), body)) = pattern_member(n, src) {
+                if secret_name(&key) {
+                    each_member_value(body, |value| {
+                        bound.insert((value.start(), value.end()));
+                    });
+                }
+            }
+        }
         let children = n.children();
         let pair = match n.ty() {
             b"pair" => n.field(b"key").zip(n.field(b"value")),
@@ -434,7 +924,12 @@ fn value_spans(node: Node, src: &[u8], named: bool, spans: &mut Vec<std::ops::Ra
             }
             // Under a credential name every string run is replaced, at any
             // depth; the key itself is a name, not a value.
-            stack.push((value, named || secret_name(&name), depth + 1));
+            let sensitive = if n.ty() == b"pair" && key.text(src).contains(&b'\\') {
+                credential_token(key, src)
+            } else {
+                secret_name(&name)
+            };
+            stack.push((value, named || sensitive, depth + 1));
             // The key is a name: judged by its shape only.
             stack.push((key, false, depth + 1));
             continue;
@@ -718,7 +1213,7 @@ pub(super) fn redact_decorators(node: Node, src: &[u8], e: &mut Entity) {
     let mut signature = e.signature.clone();
     for decorator in decorators {
         let mut spans = Vec::new();
-        value_spans(decorator, src, false, &mut spans);
+        value_spans(decorator, src, false, None, &mut spans);
         if spans.is_empty() {
             continue;
         }
@@ -887,7 +1382,7 @@ pub(super) fn secret_line_value(line: &str) -> Option<std::ops::Range<usize>> {
     }
     let name_len = rest
         .bytes()
-        .take_while(|b| b.is_ascii_alphanumeric() || b"_.-".contains(b))
+        .take_while(|b| !b.is_ascii() || b.is_ascii_alphanumeric() || b"_.-".contains(b))
         .count();
     if name_len == 0 || !secret_name(&rest[..name_len]) {
         return None;
@@ -1026,6 +1521,28 @@ fn holds_default(node: Node, src: &[u8]) -> bool {
 // The name and value of a parameter default: Python `name=value` and
 // `name: T = value`, JavaScript `name = value` (also inside a destructuring
 // pattern), and TypeScript parameters with an initializer.
+fn kotlin_comment(n: Node) -> bool {
+    matches!(n.ty(), b"comment" | b"line_comment" | b"multiline_comment")
+}
+
+// Kotlin exposes the parameter and default as named siblings with an
+// anonymous '=' between them. Only skip parsed comments, on either side.
+fn kotlin_default(mut before: Node, src: &[u8]) -> Option<Node> {
+    let mut assigned = false;
+    loop {
+        let next = before.sibling(true)?;
+        match trim(&src[before.end()..next.start()]) {
+            b"=" if !assigned => assigned = true,
+            b"" => {}
+            _ => return None,
+        }
+        if !kotlin_comment(next) {
+            return assigned.then_some(next);
+        }
+        before = next;
+    }
+}
+
 fn default_parts(n: Node, src: &[u8]) -> Option<(Node, Node)> {
     let (name, value) = match n.ty() {
         // PHP: function f($password = "…"), constructor promotion.
@@ -1035,18 +1552,13 @@ fn default_parts(n: Node, src: &[u8]) -> Option<(Node, Node)> {
         // Kotlin: class Svc(val password: String = "…").
         // The default is the last child, after an `=` in the text.
         b"class_parameter" => {
-            let children: Vec<_> = n
+            let before = n
                 .children()
                 .into_iter()
-                .filter(|c| c.ty() != b"comment")
-                .collect();
-            let [.., before, value] = children[..] else {
-                return None;
-            };
-            if trim(&src[before.end()..value.start()]) != b"=" {
-                return None;
-            }
-            (n.child(b"simple_identifier")?, value)
+                .rev()
+                .filter(|&c| !kotlin_comment(c))
+                .nth(1)?;
+            (n.child(b"simple_identifier")?, kotlin_default(before, src)?)
         }
         // Kotlin: fun f(token: String = "…"): the default follows the
         // parameter in the list after an `=`.
@@ -1054,11 +1566,10 @@ fn default_parts(n: Node, src: &[u8]) -> Option<(Node, Node)> {
             if n.parent()
                 .is_some_and(|p| p.ty() == b"function_value_parameters") =>
         {
-            let value = n.sibling(true)?;
-            if trim(&src[n.end()..value.start()]) != b"=" {
-                return None;
-            }
-            (n.child(b"simple_identifier").unwrap_or(n), value)
+            (
+                n.child(b"simple_identifier").unwrap_or(n),
+                kotlin_default(n, src)?,
+            )
         }
         b"default_parameter" | b"typed_default_parameter" => {
             (n.field(b"name")?, n.field(b"value")?)
@@ -1337,6 +1848,227 @@ mod tests {
             a.id_signature.as_deref(),
             Some(format!("def f(password=\"{}\")", pw()).as_str())
         );
+    }
+
+    #[test]
+    fn renamed_credential_defaults() {
+        for (path, language) in [("test.js", "JavaScript"), ("test.ts", "TypeScript")] {
+            for property in [
+                "contraseña",
+                "пароль",
+                "password",
+                "dbpassword",
+                "ｄｂｐａｓｓｗｏｒｄ",
+                "dbpasswor\u{301}d",
+                "\"비밀번호\"",
+                "[\"密码\"]",
+            ] {
+                let source = format!(
+                    "function open({{ {property} /* alias */: local = '{p}', other: token = '{t}', \
+                     {property}: {{ field: nested = '{p}' }} = {{}}, token_type: kind = 'basic', \
+                     display: label = 'public' }}) {{}}",
+                    p = pw(),
+                    t = tok(),
+                );
+                let sigs = signatures(path, language, &source);
+                let sig = &sigs.iter().find(|(name, _)| name == "open").unwrap().1;
+                assert!(
+                    !sig.contains(&pw()) && !sig.contains(&tok()),
+                    "{path} {property}"
+                );
+                assert_eq!(sig.matches(REDACTED).count(), 3, "{path} {property}");
+                assert!(
+                    sig.contains("basic") && sig.contains("public"),
+                    "{path} {property}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn destructured_defaults_only_mask_bound_values() {
+        for (path, language) in [("test.js", "JavaScript"), ("test.ts", "TypeScript")] {
+            for (case, args) in [
+                (
+                    "missing",
+                    "{password, region} = {region: 'west'}, token = 'VALUE'",
+                ),
+                (
+                    "sibling",
+                    "{password, region} = {region: 'west', password: 'VALUE'}",
+                ),
+                (
+                    "alias",
+                    "{source: password, region} = {region: 'west', source: 'VALUE'}",
+                ),
+                (
+                    "default",
+                    "{password: local = 'VALUE', region} = {region: 'west'}",
+                ),
+                ("array", "[token, region] = ['VALUE', 'west']"),
+                (
+                    "parentheses",
+                    "[mode, password] = (/* before */ (['west', 'VALUE']))",
+                ),
+                (
+                    "wrapped",
+                    "{entry: [mode, contraseña]} = {entry: cfg ?? (['west', 'VALUE'])}",
+                ),
+                (
+                    "left",
+                    "[region, password] = enabled ? ['west', 'VALUE'] : other",
+                ),
+                (
+                    "right",
+                    "{key: пароль, region} = enabled ? {region: 'west'} : {key: 'VALUE'}",
+                ),
+                ("or", "[region, password] = cfg || ['west', 'VALUE']"),
+                (
+                    "fallback",
+                    "[region, password] = get() ?? ['west', 'VALUE']",
+                ),
+                ("opaque", "[token, type] = build('VALUE'), region = 'west'"),
+                ("call", "{password, mode} = build('VALUE'), region = 'west'"),
+                ("key", "{password: local} = build('VALUE'), region = 'west'"),
+                (
+                    "ordinary",
+                    "[password_length] = build('west'), token = 'VALUE'",
+                ),
+                (
+                    "hole",
+                    "[, /* , */ password, region] = ['first', 'VALUE', 'west']",
+                ),
+                (
+                    "nested",
+                    "{cfg: [mode, password]} = {cfg: ['west', 'VALUE']}",
+                ),
+            ] {
+                let source = format!("function open({}) {{}}", args.replace("VALUE", &pw()));
+                let sigs = signatures(path, language, &source);
+                let sig = &sigs.iter().find(|(name, _)| name == "open").unwrap().1;
+                assert!(
+                    !sig.contains(&pw())
+                        && sig.contains("west")
+                        && sig.matches(REDACTED).count() == 1,
+                    "{path} {case}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn kotlin_commented_defaults() {
+        for header in [
+            "fun openConfig(пароль: String // note\n = \"VALUE\", mode: String = \"west\") {}",
+            "fun openConfig(пароль: String = // note\n \"VALUE\", mode: String = \"west\") {}",
+            "class Config(val пароль: String /**/ = // note\n \"VALUE\", val mode: String = \"west\")",
+        ] {
+            let source = header.replace("VALUE", &pw());
+            let sigs = signatures("test.kt", "Kotlin", &source);
+            assert!(sigs.iter().any(|(_, sig)| sig.contains("west") && sig.contains(REDACTED)));
+            assert!(sigs.iter().all(|(_, sig)| !sig.contains(&pw())));
+        }
+    }
+
+    #[test]
+    fn multilingual_names() {
+        // Both engines must honor every entry of the shared vocabulary.
+        let rules: NameRules = serde_json::from_str(NAME_RULES).unwrap();
+        for qualifier in &rules.qualifiers {
+            assert!(
+                !secret_name(&format!("client_secret_{qualifier}")),
+                "{qualifier}"
+            );
+            assert!(
+                secret_name(&format!("client_secret_{qualifier}_token_dev")),
+                "{qualifier}"
+            );
+        }
+        for term in &rules.metadata {
+            assert!(!secret_name(&format!("db_{term}")), "{term}");
+        }
+        for suffix in &rules.suffixes {
+            assert!(
+                secret_name(&format!("client{}", suffix.replace('_', ""))),
+                "{suffix}"
+            );
+        }
+        for term in rules.nouns.iter().chain(&rules.suffixes) {
+            assert!(secret_name(&term.to_uppercase()), "{term}");
+            assert!(secret_name(&format!("db_{term}_prod")), "{term}");
+        }
+        #[derive(serde::Deserialize)]
+        struct Pattern {
+            case: String,
+            args: String,
+            #[serde(default)]
+            typescript: bool,
+        }
+        #[derive(serde::Deserialize)]
+        struct Cases {
+            patterns: Vec<Pattern>,
+            masked: Vec<String>,
+            raw: Vec<String>,
+            readable: Vec<String>,
+        }
+        let cases: Cases = serde_json::from_str(include_str!(
+            "../../../../internal/redact/testdata/credential-name-cases.json"
+        ))
+        .unwrap();
+        assert!(!cases.masked.is_empty() && !cases.raw.is_empty() && !cases.readable.is_empty());
+        assert!(!cases.patterns.is_empty());
+        for c in cases.patterns {
+            for (path, language) in [("case.js", "JavaScript"), ("case.ts", "TypeScript")] {
+                if c.typescript && language == "JavaScript" {
+                    continue;
+                }
+                let args = c
+                    .args
+                    .replace("VALUE", &format!("'{}'", pw()))
+                    .replace("CONTROL", "'west'");
+                let src = format!("function open({args}) {{}}");
+                let sigs = signatures(path, language, &src);
+                let sig = &sigs.iter().find(|(name, _)| name == "open").unwrap().1;
+                assert!(
+                    !sig.contains(&pw())
+                        && sig.contains("west")
+                        && sig.matches(REDACTED).count() == c.args.matches("VALUE").count(),
+                    "{path} {}",
+                    c.case
+                );
+            }
+        }
+        // Legacy ASCII folding also applies before Unicode composition.
+        for name in &cases.raw {
+            assert!(secret_name(name), "{name}");
+        }
+        for name in rules
+            .nouns
+            .iter()
+            .chain(&rules.suffixes)
+            .chain(&cases.masked)
+            .map(String::as_str)
+        {
+            for form in [
+                name.nfc().collect::<String>(),
+                name.nfd().collect(),
+                name.nfkc().collect(),
+                name.nfkd().collect(),
+            ] {
+                assert!(secret_name(&form), "{form}");
+                assert!(secret_lines(&format!("export {form}={}", pw())), "{form}");
+            }
+        }
+        for name in &cases.readable {
+            for form in [
+                name.nfc().collect::<String>(),
+                name.nfd().collect(),
+                name.nfkc().collect(),
+                name.nfkd().collect(),
+            ] {
+                assert!(!secret_name(&form), "{form}");
+            }
+        }
     }
 
     // The case table internal/redact's tests also run, so the Go and Rust

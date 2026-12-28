@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/entireio/entire-graph/internal/agentsetup"
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/membudget"
 	"github.com/entireio/entire-graph/internal/sem"
@@ -584,7 +586,10 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 
 	// Where the cache lives and how big it is: a cache is derivative state, and
 	// one entry can be many times the size of the source it was built from.
-	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, repoFlag, cacheFlag))
+	// A --repo that names no directory is reported below as repo_error and a
+	// problem; the cache is still measured where it would be without placement.
+	cacheDir, _ := cacheDirForMaintenance(ctx, opts, repoFlag, cacheFlag)
+	cache := sem.MeasureCache(cacheDir)
 	report["cache"] = cache
 	if !asJSON {
 		fmt.Fprintf(opts.Stdout, "cache_dir=%s\n", termsafe.Line(valueOrUnset(cache.Dir)))
@@ -618,8 +623,19 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			fmt.Fprintf(opts.Stdout, "repo_root=%s\n", valueOrUnset(""))
 			fmt.Fprintf(opts.Stdout, "repo_error=%s\n", err)
 		}
-		if repoFlag != "" {
-			checks.problem("--repo " + repoFlag + ": " + err.Error())
+		// Any failure of a chosen path, from either source, is a problem; a
+		// failure to discover a repository when none was chosen is not.
+		if chosen := chosenRepo(opts.Env, repoFlag); chosen != "" {
+			source := "--repo "
+			if repoFlag == "" {
+				source = "ENTIRE_REPO_ROOT "
+			}
+			if errors.Is(err, agentsetup.ErrNoSuchDirectory) {
+				// The message already names the path.
+				checks.problem(source + err.Error())
+			} else {
+				checks.problem(source + chosen + ": " + err.Error())
+			}
 		}
 		return checks.finish()
 	}
@@ -1877,11 +1893,11 @@ func requireRangeRepoRoot(ctx context.Context, repo, command string) error {
 }
 
 func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, error) {
-	if explicit != "" {
-		return explicit, nil
-	}
-	if env.RepoRoot != "" {
-		return env.RepoRoot, nil
+	if chosen := chosenRepo(env, explicit); chosen != "" {
+		if err := checkChosenRepo(chosen, sem.RepoRootRedirectsOffVolume); err != nil {
+			return "", err
+		}
+		return chosen, nil
 	}
 	if os.Getenv("GIT_CEILING_DIRECTORIES") != "" {
 		// Git canonicalizes ceiling entries before discovery. A caller-controlled
@@ -1907,6 +1923,25 @@ func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, e
 		return "", explainNotARepository("", err)
 	}
 	return root, nil
+}
+
+// chosenRepo is the repository path the caller chose, --repo before
+// ENTIRE_REPO_ROOT, or "" when the command is left to discover one.
+func chosenRepo(env EntireEnv, explicit string) string {
+	return cmp.Or(explicit, env.RepoRoot)
+}
+
+// checkChosenRepo applies the one rule for a chosen repository path: it must
+// be confirmed to be a directory. The metadata guard's same-volume resolver
+// asks first, so a path it refuses as an off-volume redirect keeps the guard's
+// refusal and is never stat'ed, which would follow the redirect.
+func checkChosenRepo(chosen string, redirectsOffVolume func(string) bool) error {
+	if redirectsOffVolume(chosen) {
+		if err := sem.EnsureGitMetadataSafeForSubprocess(chosen); err != nil {
+			return err
+		}
+	}
+	return agentsetup.RequireDirectory(chosen)
 }
 
 // discoverImplicitCheckoutRoot applies an inherited ceiling without a Git

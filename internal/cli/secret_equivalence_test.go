@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/entireio/entire-graph/internal/redact"
 	"github.com/entireio/entire-graph/internal/sem"
@@ -172,11 +173,8 @@ func encodeRow(source, encoding string) []byte {
 	switch encoding {
 	case "utf-16le":
 		out := []byte{0xFF, 0xFE}
-		for _, r := range source {
-			if r > 0xFFFF {
-				panic("encodeRow: a row outside the BMP")
-			}
-			out = append(out, byte(r), byte(r>>8))
+		for _, unit := range utf16.Encode([]rune(source)) {
+			out = append(out, byte(unit), byte(unit>>8))
 		}
 		return out
 	case "windows-1252":
@@ -185,8 +183,10 @@ func encodeRow(source, encoding string) []byte {
 			out = append(out, byte(r))
 		}
 		return out
+	case "":
+		return []byte(source)
 	}
-	return []byte(source)
+	panic("unknown encoding " + encoding)
 }
 
 // maskedRun matches what quoted source shows where a record shows

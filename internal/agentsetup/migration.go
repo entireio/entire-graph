@@ -1,6 +1,7 @@
 package agentsetup
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -165,14 +166,26 @@ func statRoot(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(abs)
-	if err != nil {
+	if err := RequireDirectory(p); err != nil {
 		return "", err
 	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("project root is not a directory: %s", abs)
-	}
 	return abs, nil
+}
+
+// ErrNoSuchDirectory marks a chosen repository path that does not name a
+// directory.
+var ErrNoSuchDirectory = errors.New("no such directory")
+
+// RequireDirectory checks a repository path the caller chose, by --repo or
+// ENTIRE_REPO_ROOT: it must be confirmed to be a directory, and need not be a
+// Git checkout. A path that cannot be, for any reason (missing, a file, a
+// symlink loop, too long, below a parent that cannot be searched), fails as
+// "<path>: no such directory", wrapping ErrNoSuchDirectory, in every command.
+func RequireDirectory(p string) error {
+	if info, err := os.Stat(p); err == nil && info.IsDir() {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", p, ErrNoSuchDirectory)
 }
 
 // isHomeFolder reports whether dir is the user's home folder, compared as files so a home reached
