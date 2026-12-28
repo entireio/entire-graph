@@ -494,6 +494,8 @@ func (b *countingBuild) snapshot(_ context.Context, _, profile string, _ bool, _
 		return nil, "", context.Canceled
 	case "invalid":
 		return []byte("invalid"), "", nil
+	case "E_PARSE_TIMEOUT", "E_ANALYSIS_BUDGET_EXCEEDED":
+		return []byte(fmt.Sprintf("{}\n"+`{"record_type":"summary","partial_failures":[{"code":%q}]}`+"\n", b.result)), "", nil
 	case "truncated":
 		return []byte("{}\n"), "", nil
 	}
@@ -584,6 +586,36 @@ func TestBaselineSnapshotFailureRecovery(t *testing.T) {
 	}
 	if source.calls.Load() != 5 {
 		t.Fatalf("got %d invocations, want 5", source.calls.Load())
+	}
+}
+
+func TestBaselineSnapshotIncompleteSummary(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("local cache requires flock")
+	}
+	for _, code := range []string{"E_PARSE_TIMEOUT", "E_ANALYSIS_BUDGET_EXCEEDED"} {
+		t.Run(code, func(t *testing.T) {
+			source := &countingBuild{result: code}
+			b := cachedBaseline{source, &baselineCache{dir: t.TempDir()}, "fixture"}
+			read := func() string {
+				t.Helper()
+				data, refusal, err := b.snapshot(context.Background(), "", "fast", true, 0)
+				if err != nil || refusal != "" {
+					t.Fatalf("snapshot: %v %s", err, refusal)
+				}
+				return string(data)
+			}
+			if !strings.Contains(read(), code) {
+				t.Fatal("lost diagnostic from incomplete run")
+			}
+			source.result = ""
+			if read() != stream("base", "fast", nil) {
+				t.Fatal("cached an incomplete baseline")
+			}
+			if read() != stream("base", "fast", nil) || source.calls.Load() != 2 {
+				t.Fatal("did not reuse the recovered baseline")
+			}
+		})
 	}
 }
 

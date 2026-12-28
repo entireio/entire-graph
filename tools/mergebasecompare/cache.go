@@ -8,9 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync/atomic"
+
+	"github.com/entireio/entire-graph/internal/gitutil"
 )
 
 // Only the local driver supplies a private directory scoped to the verified
@@ -47,19 +48,16 @@ func newBaselineCache(root string, base build) (*baselineCache, error) {
 // Git snapshots can carry commit metadata, so include the actual commit too.
 func fixtureKey(ctx context.Context, f fixture, dir string, plain bool) (string, error) {
 	h := sha256.New()
-	fmt.Fprintf(h, "snapshot-ndjson-v1 %t %q\n", plain, f.Name)
+	fmt.Fprintf(h, "snapshot-ndjson-v2 %t %q\n", plain, f.Name)
 	for _, file := range f.Files {
 		fmt.Fprintf(h, "%q %x\n", file.Path, sha256.Sum256(file.Data))
 	}
 	if !plain {
-		cmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "HEAD")
-		cmd.Dir = dir
-		cmd.Env = append(filteredEnv(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
-		id, err := cmd.Output()
+		id, err := gitutil.RevParse(ctx, dir, "HEAD")
 		if err != nil {
 			return "", err
 		}
-		h.Write(id)
+		io.WriteString(h, id)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
@@ -103,7 +101,7 @@ func (b cachedBaseline) snapshot(ctx context.Context, dir, profile string, plain
 	if _, err := parseRecords(out); err != nil {
 		return nil, "", err
 	}
-	if !endsInSummary(out) {
+	if !cacheableSummary(out) {
 		return out, "", nil
 	}
 	tmp, err := os.CreateTemp(b.cache.dir, ".snapshot-")
@@ -128,10 +126,25 @@ func (b cachedBaseline) snapshot(ctx context.Context, dir, profile string, plain
 	return out, "", nil
 }
 
-func endsInSummary(data []byte) bool {
+func cacheableSummary(data []byte) bool {
 	data = bytes.TrimSpace(data)
 	var last struct {
-		Type string `json:"record_type"`
+		Type     string `json:"record_type"`
+		Failures []struct {
+			Code string `json:"code"`
+		} `json:"partial_failures"`
 	}
-	return json.Unmarshal(data[bytes.LastIndexByte(data, '\n')+1:], &last) == nil && last.Type == "summary"
+	if json.Unmarshal(data[bytes.LastIndexByte(data, '\n')+1:], &last) != nil || last.Type != "summary" {
+		return false
+	}
+	// A successful snapshot can still be incomplete. Match the provider's
+	// run-dependent and truncated snapshot exclusions, but retain deterministic
+	// diagnostics that are part of the comparison.
+	for _, failure := range last.Failures {
+		switch failure.Code {
+		case "E_PARSE_TIMEOUT", "E_ANALYSIS_BUDGET_EXCEEDED":
+			return false
+		}
+	}
+	return true
 }

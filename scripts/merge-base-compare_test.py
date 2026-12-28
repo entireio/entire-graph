@@ -96,13 +96,16 @@ esac
         runner = self.root / "runner"
         runner.write_text("""#!/bin/sh
 set -eu
+cache=disabled
 while [ "$#" -gt 0 ]; do
+    if [ "$1" = --base-cache ]; then cache=$2; fi
     case "$1" in
         --base-core) base=$2 ;;
         --head-core) head=$2 ;;
     esac
     shift
 done
+echo "$cache" >> "$SNAPSHOTS"
 "$base"
 "$head"
 """)
@@ -114,7 +117,8 @@ done
         header = native / "api.h"
         header.write_text("original")
         hosts = self.root / "hosts"
-        env.update(NATIVE=str(native), HOSTS=str(hosts))
+        snapshots = self.root / "snapshots"
+        env.update(NATIVE=str(native), HOSTS=str(hosts), SNAPSHOTS=str(snapshots))
         env.update(CARGO_HOME=str(self.root / "cargo"), CARGO_NET_OFFLINE="true",
                    PATH=str(self.root) + os.pathsep + os.environ["PATH"], RUNNER=str(runner),
                    GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
@@ -203,6 +207,25 @@ exec "$@"
         self.assertEqual(len(hosts.read_text().splitlines()), 12)
         self.assertEqual(run(*command, "--no-cache"), ["base", expected])
         self.assertEqual(len(hosts.read_text().splitlines()), 14)
+        dirs = snapshots.read_text().splitlines()
+        self.assertEqual(dirs[-1], "disabled")
+        self.assertEqual(dirs[:7], [dirs[0]] * 7)
+        self.assertEqual(len(set(dirs[:-1])), 3)
+        for directory in set(dirs[:-1]):
+            path = Path(directory)
+            self.assertEqual(path.parent, self.cache / "v3/snapshots")
+            key, collector = path.name.split("-")
+            self.assertTrue((self.cache / "v3" / key / "manifest").is_file())
+            self.assertEqual(collector, compare.digest_file(runner))
+
+        # Changing the collector invalidates streams but keeps the baseline pair.
+        with runner.open("a") as script:
+            script.write("# changed collector\n")
+        self.assertEqual(run(*command), ["base", expected])
+        updated = Path(snapshots.read_text().splitlines()[-1])
+        self.assertEqual(updated.name.split("-"), [Path(dirs[-2]).name.split("-")[0], compare.digest_file(runner)])
+        self.assertNotEqual(str(updated), dirs[-2])
+        self.assertEqual(len(hosts.read_text().splitlines()), 15)
 
     @unittest.skipIf(os.name == "nt", "the local comparison requires Linux or macOS")
     def test_worktree_lock_and_failed_build(self):

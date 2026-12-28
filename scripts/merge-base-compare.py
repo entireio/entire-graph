@@ -81,7 +81,7 @@ def native_files(src, env):
 
 
 def build_inputs(src, env):
-    """Fingerprint the effective tools and settings, never store raw environment values."""
+    """Return the input key and a build environment stamped for native cgo dependencies."""
     def output(*args):
         return subprocess.check_output(args, cwd=src, env=env, text=True).strip()
 
@@ -117,8 +117,8 @@ def build_inputs(src, env):
                        output("cargo", "-V"), output(*shlex.split(go["CC"]), "--version"),
                        platform.platform(), native_files(src, env)])
     # Preserve a configured GOENV default when adding the native dependency stamp.
-    env["CGO_CPPFLAGS"] = (go["CGO_CPPFLAGS"] + " -DENTIRE_GRAPH_NATIVE_" + key).strip()
-    return key
+    flags = (go["CGO_CPPFLAGS"] + " -DENTIRE_GRAPH_NATIVE_" + key).strip()
+    return key, dict(env, CGO_CPPFLAGS=flags)
 
 
 def build_env(sccache):
@@ -309,17 +309,19 @@ def main():
         src = based / "src"
         archive = extract(base, src)
         env = build_env(args.sccache)
-        inputs = build_inputs(src, env)
+        inputs, baseline = build_inputs(src, env)
         key = fingerprint([base, archive, inputs, digest_file(Path(__file__))])
         if cache is None:
-            build(src, based / "bin", env=env)
+            build(src, based / "bin", env=baseline)
         else:
-            merge_base_build(cache, key, src, based / "bin", env)
-        candidate = build_env(args.sccache)
-        build_inputs(ROOT, candidate)
+            merge_base_build(cache, key, src, based / "bin", baseline)
+        _, candidate = build_inputs(ROOT, env)
         build(ROOT, head / "bin", cache=cache, env=candidate)
         tool = head / "mergebasecompare"
-        subprocess.run(["go", "build", "-o", str(tool), "./tools/mergebasecompare"], check=True, cwd=ROOT)
+        # The collector controls materialization and snapshot invocation. Keep
+        # its digest independent of checkout paths and unrelated VCS metadata.
+        subprocess.run(["go", "build", "-trimpath", "-buildvcs=false", "-o", str(tool),
+                        "./tools/mergebasecompare"], check=True, cwd=ROOT)
         dirty = " with uncommitted changes" if git("status", "--porcelain") else ""
         command = [
             str(tool), "run",
@@ -333,7 +335,7 @@ def main():
             "--jobs", str(args.jobs),
         ]
         if cache is not None:
-            command += ["--base-cache", str(cache / "snapshots" / key)]
+            command += ["--base-cache", str(cache / "snapshots" / f"{key}-{digest_file(tool)}")]
         if args.summary:
             args.summary.unlink(missing_ok=True)
             command += ["--summary", str(args.summary.resolve())]

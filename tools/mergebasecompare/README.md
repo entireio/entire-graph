@@ -96,8 +96,11 @@ platform, target, build flags, Cargo configuration and native inputs. Expect
 Both builds always run the profile probes. Only the baseline can reuse a
 successful, complete fixture stream. Keys include the verified build, hashes
 of both executables, fixture name, paths and bytes, plain or committed mode,
-Git commit where applicable, profile and NDJSON format revision. A changed
-head fixture invalidates that baseline input too. Refusals are replayed.
+Git commit where applicable, profile, NDJSON format revision and the
+collector binary digest. Changing the collector invalidates snapshots while
+preserving the baseline build. A changed head fixture invalidates that
+baseline input too. Refusals, errors, parse timeouts and truncated streams
+are never cached. The next comparison runs those snapshots again.
 The driver reports snapshot hits and misses. Candidate snapshots, scratch
 repositories, provider caches and reports remain private to the run.
 
