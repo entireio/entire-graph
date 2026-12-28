@@ -1335,6 +1335,25 @@ mod tests {
     }
 
     #[test]
+    fn cuda_launch_bounds_are_not_parameter_types() {
+        let mut inv = fixture(
+            "bounds.cu",
+            "struct Policy { static constexpr int size = 32; };\n\
+             struct Item {};\n\
+             __global__ void __launch_bounds__(Policy::size * 2) update(Item *out) {}",
+        );
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut params = Vec::new();
+        crate::resolve_base_relations(&mut inv, |r| {
+            if r.kind == "PARAM_TYPE" && r.from_id.ends_with(":update") {
+                params.push(r.to_id.clone());
+            }
+        });
+        assert_eq!(params.len(), 1, "{params:?}");
+        assert!(params[0].ends_with(":struct:Item"), "{params:?}");
+    }
+
+    #[test]
     fn kernel_entry_points_and_launches() {
         let mut inv = fixture(
             "totals.cu",

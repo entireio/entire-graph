@@ -1,2 +1,5 @@
 cases/gpu-launches syntax-only,fast symbol C++:decorated.cu:function:__launch_bounds__ # The CUDA attribute decorates the kernel bounded and declares no function.
 cases/gpu-launches syntax-only,fast relation DEFINES file:decorated.cu -> C++:decorated.cu:function:__launch_bounds__ # The file defines the kernel bounded.
+cases/gpu-launches syntax-only,fast symbol C++:expressions.cu:function:__launch_bounds__ # The launch bounds expression decorates update.
+cases/gpu-launches syntax-only,fast relation DEFINES file:expressions.cu -> C++:expressions.cu:function:__launch_bounds__ # The file defines the kernel update.
+cases/gpu-launches full relation PARAM_TYPE C++:expressions.cu:function:update -> C++:expressions.cu:struct:Policy # The only parameter is an int pointer. Policy occurs inside a launch bound.

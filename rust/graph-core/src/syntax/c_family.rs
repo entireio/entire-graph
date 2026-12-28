@@ -817,7 +817,9 @@ fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
     // CUDA launch bounds also need the C++ grammar in shallow profiles.
     // The line scanner takes the first parenthesized name as the function.
     if dialect::kernels::has_launch_bounds(&file.path, &file.content) {
-        return Some(probe(file, true));
+        let parsed = probe(file, true);
+        // Without a tree, keep the declarations available from the scanner.
+        return parsed.namespace_sites.is_some().then_some(parsed);
     }
     // Avoid the speculative grammar walk for comments, literals, identifier
     // fragments and using directives. Only the grammar can establish an owner.
@@ -1111,6 +1113,17 @@ mod tests {
             );
             assert!(parsed.namespace_sites.is_none());
         }
+
+        let cuda = File {
+            language: "C++".into(),
+            path: "launch.cu".into(),
+            content:
+                b"int preserved() { return 7; }\n\n__global__ void __launch_bounds__(64) k() {}"
+                    .to_vec(),
+            ..Default::default()
+        };
+        let parsed = namespaced(&cuda, timeout).unwrap_or_else(|| scan(&cuda));
+        assert!(parsed.entities.iter().any(|e| e.name == "preserved"));
     }
 
     #[test]

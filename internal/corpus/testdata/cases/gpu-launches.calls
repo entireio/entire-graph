@@ -10,3 +10,4 @@ CUDA launches preserve host configuration calls, template targets and kernel arg
 + C++:templated.cu:function:launch -> C++:templated.cu:function:gpu.sum
 + C++:decorated.cu:function:start -> C++:decorated.cu:function:bounded
 - C++:host.cu:function:k -> C++:host.cu:function:grid_size
++ C++:expressions.cu:function:dispatch -> C++:expressions.cu:function:update
