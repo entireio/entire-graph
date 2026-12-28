@@ -285,6 +285,12 @@ element such as `{}` in `[]Item{{}}` has no written name to resolve.
 
 ## OCaml local bindings
 
+In `type t = int`, the parameter and operand in `let f t = t + 1`
+create no type relation. In `let g (x : t) = x`, the annotation creates
+both `USES_TYPE` and `PARAM_TYPE`. A result annotation adds `RETURNS_TYPE`.
+An annotation inside a local binding or cast contributes only `USES_TYPE`
+to the enclosing function.
+
 The Rust engine resolves unqualified calls within lexical scope. Function
 and `fun` parameters, `match` patterns, local `let` patterns (including
 tuples) and `for` variables hide outer names only within their scope.

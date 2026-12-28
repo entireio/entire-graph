@@ -46,6 +46,124 @@ fn control(from: &str, param: &str, result: &str) -> Vec<String> {
 }
 
 #[test]
+fn ocaml_type_positions() {
+    let edges = type_edges(
+        "OCaml",
+        &[(
+            "types.ml",
+            r#"
+type t = int
+type user = string
+let f t = t + 1
+let local x = let user = x in user
+let labelled ~(user : string) = user
+let generic (x : 't) = x
+let scoped (type t) (x : t) = (x : t)
+let control (x : t) : user = string_of_int x
+let same (t : t) : t = t
+let cast x = (x : user)
+let variable x = let y : t = x in y
+let pair ((x : t), y) = x + y
+let labelled_type ~(value : user) = value
+"#,
+        )],
+    );
+    assert_eq!(
+        edges,
+        [
+            "cast USES_TYPE user",
+            "control PARAM_TYPE t",
+            "control RETURNS_TYPE user",
+            "control USES_TYPE t",
+            "control USES_TYPE user",
+            "labelled_type PARAM_TYPE user",
+            "labelled_type USES_TYPE user",
+            "pair PARAM_TYPE t",
+            "pair USES_TYPE t",
+            "same PARAM_TYPE t",
+            "same RETURNS_TYPE t",
+            "same USES_TYPE t",
+            "variable USES_TYPE t",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_binding_owners() {
+    let edges = type_edges(
+        "OCaml",
+        &[(
+            "a.ml",
+            r#"
+type t = int
+type user = string
+module M = struct
+  let rec left t = t + 1 and right (x : t) = left x
+end
+let outer x = let inner (u : user) = u in inner x
+let lambda = fun (x : t) -> x
+let convert : t -> user = string_of_int
+"#,
+        )],
+    );
+    assert_eq!(
+        edges,
+        [
+            "M.right PARAM_TYPE t",
+            "M.right USES_TYPE t",
+            "convert PARAM_TYPE t",
+            "convert RETURNS_TYPE user",
+            "convert USES_TYPE t",
+            "convert USES_TYPE user",
+            "lambda PARAM_TYPE t",
+            "lambda USES_TYPE t",
+            "outer USES_TYPE user",
+        ]
+    );
+}
+
+#[test]
+fn ocaml_qualified_annotations() {
+    let edges = type_edges(
+        "OCaml",
+        &[
+            (
+                "a.ml",
+                r#"
+type t = int
+module M = struct type item = int end
+let ok (x : M.item) = x
+let unknown (x : External.t) = x
+let other (x : Other.user) = x
+"#,
+            ),
+            ("other.ml", "type user = string\n"),
+        ],
+    );
+    assert_eq!(
+        edges,
+        [
+            "ok PARAM_TYPE item",
+            "ok USES_TYPE item",
+            "other PARAM_TYPE user",
+            "other USES_TYPE user"
+        ]
+    );
+}
+
+#[test]
+fn ocaml_interface_constructors() {
+    let edges = type_edges(
+        "OCaml",
+        &[(
+            "types.mli",
+            "type t = int\ntype user = string\nval control : t -> user\n",
+        )],
+    );
+    assert_eq!(edges, control("control", "t", "user"));
+}
+
+#[test]
 fn typescript_type_parameters() {
     let edges = type_edges(
         "TypeScript",

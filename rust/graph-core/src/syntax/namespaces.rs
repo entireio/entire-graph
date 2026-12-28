@@ -83,6 +83,7 @@ pub(crate) struct Sites {
     calls: Vec<Call>,
     pub variables: HashMap<String, Vec<Variable>>,
     pub signatures: HashMap<usize, Vec<(bool, String)>>,
+    pub ocaml: ocaml_modules::TypeSites,
     // Signature references can omit a primitive or strip a pointer. Such
     // a list is not evidence for matching an argument list.
     opaque_parameters: HashSet<usize>,
@@ -213,6 +214,19 @@ pub(crate) struct Using {
 pub(crate) fn sites(file: &File) -> Option<&Sites> {
     file.namespace_sites
         .get_or_init(|| {
+            if file.language == "OCaml" {
+                let ocaml = ocaml_modules::type_sites(file).ok_or_else(|| {
+                    diagnostic(
+                        &file.path,
+                        "E_PARSE_TIMEOUT",
+                        "tree-sitter timed out recovering OCaml type positions".into(),
+                    )
+                })?;
+                return Ok(Box::new(Sites {
+                    ocaml,
+                    ..Default::default()
+                }));
+            }
             let src = &file.content;
             let tree = if file.language == "PHP" {
                 Parser::new(unsafe { tree_sitter_php() }).parse(&mask::php(src))

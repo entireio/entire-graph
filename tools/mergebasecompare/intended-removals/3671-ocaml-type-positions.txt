@@ -1,0 +1,10 @@
+cases/ocaml-type-positions full relation USES_TYPE OCaml:positions.ml:function:f -> OCaml:positions.ml:type:t # t is a value parameter and operand
+cases/ocaml-type-positions full relation USES_TYPE OCaml:positions.ml:function:local -> OCaml:positions.ml:type:user # user names a local value
+cases/ocaml-type-positions full relation USES_TYPE OCaml:positions.ml:function:operand -> OCaml:positions.ml:type:t # t is an operand
+cases/ocaml-type-positions full relation USES_TYPE OCaml:positions.ml:function:labelled -> OCaml:positions.ml:type:user # user is a labelled parameter with type string
+cases/ocaml-type-positions full relation USES_TYPE OCaml:positions.ml:function:generic -> OCaml:positions.ml:type:t # the type variable 't is distinct from the declared t
+cases/ocaml-type-positions full relation USES_TYPE OCaml:positions.ml:function:abstract -> OCaml:positions.ml:type:t # the locally abstract type t shadows the file type
+cases/ocaml-type-positions full relation PARAM_TYPE OCaml:positions.ml:function:labelled -> OCaml:positions.ml:type:user # user is a labelled parameter with type string
+cases/ocaml-type-positions full relation PARAM_TYPE OCaml:positions.ml:function:cast -> OCaml:positions.ml:type:t # t annotates a body expression, not a parameter
+cases/ocaml-type-positions full relation PARAM_TYPE OCaml:positions.ml:function:generic -> OCaml:positions.ml:type:t # the type variable 't is distinct from the declared t
+cases/ocaml-type-positions full relation PARAM_TYPE OCaml:positions.ml:function:abstract -> OCaml:positions.ml:type:t # the locally abstract type t shadows the file type

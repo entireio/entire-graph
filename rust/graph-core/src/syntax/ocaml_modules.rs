@@ -5,6 +5,9 @@ use super::*;
 use std::collections::HashMap;
 use std::ops::Range;
 
+mod types;
+pub(super) use types::{type_sites, TypeSites};
+
 /// What an OCaml implementation's syntax tree says about its own modules.
 #[derive(Default)]
 pub(crate) struct Modules {
