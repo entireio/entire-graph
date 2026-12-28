@@ -1421,6 +1421,13 @@ selector that starts with it, while the qualified name picks one. The signature
 keeps the leading `+` of a class method or `-` of an instance method. A class
 method and an instance method with the same selector are separate symbols.
 
+Interfaces and protocols expose their method declarations and properties.
+For example, `- (int)value NS_SWIFT_NAME(value());` in `@interface Thing`
+declares `Thing.value`. Properties are fields. The parser recognizes annotation
+calls before an interface or protocol and after a method or property, and bare
+region markers around declarations. It uses their position and syntax without
+expanding macros. An unreadable declaration produces a partial failure.
+
 In the full profile a message send binds by its receiver and full selector. A
 send to a class name, as in `[Cache refresh]`, binds to the class method. A send
 to a parameter or variable declared as a pointer to a class, as in

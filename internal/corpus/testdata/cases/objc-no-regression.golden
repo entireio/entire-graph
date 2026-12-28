@@ -1,4 +1,4 @@
-stats files=8 parsed=8 symbols=8 relations=16 partial_failures=1 completeness=degraded
+stats files=8 parsed=8 symbols=10 relations=20 partial_failures=1 completeness=degraded
 languages Objective-C++=semantic Objective-C=semantic
 failure E_PARSE_ERROR "Sources/table.m"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"X(red)\\nX(green)\""
 file "App/main.m" Objective-C
@@ -14,6 +14,8 @@ symbol Objective-C:App/main.m:function:main 2-4 "int main(int argc, char *argv[]
 symbol Objective-C++:Sources/Bridge.mm:class:Bridge 2-2 "class Bridge"
 symbol Objective-C++:Sources/Bridge.mm:method:Bridge.go 2-2 "void go(Cache *c)" qualified "Bridge.go" in Objective-C++:Sources/Bridge.mm:class:Bridge
 symbol Objective-C:Sources/Cache.h:class:Cache 2-5 "@interface Cache : NSObject - (void)refresh; - (void)moveLayout:(int)a intoGroupType:(int)b; @end"
+symbol Objective-C:Sources/Cache.h:method:Cache.refresh 3-3 "- (void)refresh" qualified "Cache.refresh" in Objective-C:Sources/Cache.h:class:Cache
+symbol Objective-C:Sources/Cache.h:method:Cache.moveLayout:intoGroupType: 4-4 "- (void)moveLayout:(int)a intoGroupType:(int)b" qualified "Cache.moveLayout:intoGroupType:" in Objective-C:Sources/Cache.h:class:Cache
 symbol Objective-C:Sources/Cache.m:class:Cache 2-5 "@implementation Cache - (void)refresh { [self moveLayout:1 intoGroupType:2]; } - (void)moveLayout:(int)a intoGroupType:(int)b { helper(a); } @end"
 symbol Objective-C:Sources/Cache.m:method:Cache.refresh 3-3 "- (void)refresh" qualified "Cache.refresh" in Objective-C:Sources/Cache.m:class:Cache
 symbol Objective-C:Sources/Cache.m:method:Cache.moveLayout:intoGroupType: 4-4 "- (void)moveLayout:(int)a intoGroupType:(int)b" qualified "Cache.moveLayout:intoGroupType:" in Objective-C:Sources/Cache.m:class:Cache
@@ -22,16 +24,20 @@ CALLS Objective-C++:Sources/Bridge.mm:method:Bridge.go -> Objective-C:Sources/Ca
 CALLS Objective-C:Sources/Cache.m:method:Cache.moveLayout:intoGroupType: -> Objective-C:Sources/helpers.m:function:helper name_only 0.68 workspace/symbol
 CALLS Objective-C:Sources/Cache.m:method:Cache.refresh -> Objective-C:Sources/Cache.m:method:Cache.moveLayout:intoGroupType: type_inferred 0.9 file/symbol
 CONTAINS Objective-C++:Sources/Bridge.mm:class:Bridge -> Objective-C++:Sources/Bridge.mm:method:Bridge.go exact 1 file/symbol
+CONTAINS Objective-C:Sources/Cache.h:class:Cache -> Objective-C:Sources/Cache.h:method:Cache.moveLayout:intoGroupType: exact 1 file/symbol
+CONTAINS Objective-C:Sources/Cache.h:class:Cache -> Objective-C:Sources/Cache.h:method:Cache.refresh exact 1 file/symbol
 CONTAINS Objective-C:Sources/Cache.m:class:Cache -> Objective-C:Sources/Cache.m:method:Cache.moveLayout:intoGroupType: exact 1 file/symbol
 CONTAINS Objective-C:Sources/Cache.m:class:Cache -> Objective-C:Sources/Cache.m:method:Cache.refresh exact 1 file/symbol
 DEFINES file:App/main.m -> Objective-C:App/main.m:function:main exact 1 file/symbol
 DEFINES file:Sources/Bridge.mm -> Objective-C++:Sources/Bridge.mm:class:Bridge exact 1 file/symbol
 DEFINES file:Sources/Bridge.mm -> Objective-C++:Sources/Bridge.mm:method:Bridge.go exact 1 file/symbol
 DEFINES file:Sources/Cache.h -> Objective-C:Sources/Cache.h:class:Cache exact 1 file/symbol
+DEFINES file:Sources/Cache.h -> Objective-C:Sources/Cache.h:method:Cache.moveLayout:intoGroupType: exact 1 file/symbol
+DEFINES file:Sources/Cache.h -> Objective-C:Sources/Cache.h:method:Cache.refresh exact 1 file/symbol
 DEFINES file:Sources/Cache.m -> Objective-C:Sources/Cache.m:class:Cache exact 1 file/symbol
 DEFINES file:Sources/Cache.m -> Objective-C:Sources/Cache.m:method:Cache.moveLayout:intoGroupType: exact 1 file/symbol
 DEFINES file:Sources/Cache.m -> Objective-C:Sources/Cache.m:method:Cache.refresh exact 1 file/symbol
 DEFINES file:Sources/helpers.m -> Objective-C:Sources/helpers.m:function:helper exact 1 file/symbol
 EXTENDS Objective-C:Sources/Cache.h:class:Cache -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Sources/Cache.h:class:Cache -> external:type:NSObject name_only 0.8 external/external
-records sha256 b9a3c5062944a815870d0df2cd955db4ec6322253a32423278f31746bb9b2d7d
+records sha256 4508fddda184970c7a792482972848a084a0685cebb611febc7182c45ffc973e

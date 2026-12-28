@@ -16111,12 +16111,8 @@ static NSString * EscapedString(NSString *string) {
 }
 
 func TestObjectiveCHeaderSemanticExtraction(t *testing.T) {
-	// Definition lookups anchor an Objective-C class at its .h header (the
-	// @interface lives there; the .m only holds the @implementation), so a
-	// header that sniffs as Objective-C must parse with the objc grammar and
-	// emit the class from the header. Method prototypes stay skipped (the .m
-	// implementation carries the method symbols), @class / @protocol forward
-	// declarations stay unextracted, and @protocol blocks emit interfaces.
+	// The header owns the class, protocol and their declared members.
+	// Forward declarations alone do not introduce definitions.
 	repo := t.TempDir()
 	writeFile(t, repo, "Sources/Manager.h", `#import <Foundation/Foundation.h>
 
@@ -16157,10 +16153,32 @@ func TestObjectiveCHeaderSemanticExtraction(t *testing.T) {
 			t.Fatalf("forward declaration %q must not emit a symbol: %#v", forwardOnly, symbols)
 		}
 	}
-	for _, prototype := range []string{"initWithBaseURL", "Manager.initWithBaseURL", "manager", "Manager.manager", "managerDidFinish", "ManagerDelegate.managerDidFinish"} {
-		if _, ok := symbols[prototype]; ok {
-			t.Fatalf("header method prototype %q must not emit a symbol: %#v", prototype, symbols)
+	// The rollback engine still skips method prototypes.
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") == "go" {
+		for _, s := range snapshot.Symbols {
+			if s.Kind == "method" {
+				t.Fatalf("unexpected header method in rollback engine: %#v", s)
+			}
 		}
+		return
+	}
+	want := map[string]string{
+		"Manager.baseURL":                  "field",
+		"Manager.initWithBaseURL:":         "method",
+		"Manager.manager":                  "method",
+		"ManagerDelegate.managerDidFinish": "method",
+	}
+	for _, s := range snapshot.Symbols {
+		if s.Kind != "method" && s.Kind != "field" {
+			continue
+		}
+		if want[s.QualifiedName] != s.Kind || s.FilePath != "Sources/Manager.h" || s.Language != "Objective-C" {
+			t.Fatalf("unexpected or duplicate header member: %#v", s)
+		}
+		delete(want, s.QualifiedName)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing header members: %#v", want)
 	}
 }
 

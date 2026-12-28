@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=31 relations=68 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=32 relations=70 partial_failures=0 completeness=ok
 languages C++=semantic Go=semantic Julia=semantic Objective-C=semantic Swift=semantic
 file "Inh.m" Objective-C
 file "emb.go" Go
@@ -7,6 +7,7 @@ file "inh.jl" Julia
 file "inh.swift" Swift
 external external:type:NSObject type "NSObject"
 symbol Objective-C:Inh.m:interface:OcP 2-4 "@protocol OcP - (void)f; @end"
+symbol Objective-C:Inh.m:method:OcP.f 3-3 "- (void)f" qualified "OcP.f" in Objective-C:Inh.m:interface:OcP
 symbol Objective-C:Inh.m:class:OcB#sig:34bdd506fe9d7f7a 5-6 "@interface OcB : NSObject @end"
 symbol Objective-C:Inh.m:class:OcD#sig:5d919825b3ba49ea 7-8 "@interface OcD : OcB <OcP> @end"
 symbol Objective-C:Inh.m:class:OcB#sig:40b572d4b27938e8 9-10 "@implementation OcB @end"
@@ -46,6 +47,7 @@ CONTAINS Go:emb.go:type:EChild -> Go:emb.go:field:EChild.Name exact 1 file/symbo
 CONTAINS Go:emb.go:type:ERW -> Go:emb.go:method:ERW.Write exact 1 file/symbol
 CONTAINS Go:emb.go:type:ER -> Go:emb.go:method:ER.Read exact 1 file/symbol
 CONTAINS Objective-C:Inh.m:class:OcD#sig:eaae27e97523f61f -> Objective-C:Inh.m:method:OcD.f exact 1 file/symbol
+CONTAINS Objective-C:Inh.m:interface:OcP -> Objective-C:Inh.m:method:OcP.f exact 1 file/symbol
 CONTAINS Swift:inh.swift:class:SwC -> Swift:inh.swift:method:SwC.f exact 1 file/symbol
 CONTAINS Swift:inh.swift:protocol:SwP -> Swift:inh.swift:method:SwP.f exact 1 file/symbol
 CONTAINS Swift:inh.swift:struct:SwS -> Swift:inh.swift:method:SwS.f exact 1 file/symbol
@@ -55,6 +57,7 @@ DEFINES file:Inh.m -> Objective-C:Inh.m:class:OcD#sig:5d919825b3ba49ea exact 1 f
 DEFINES file:Inh.m -> Objective-C:Inh.m:class:OcD#sig:eaae27e97523f61f exact 1 file/symbol
 DEFINES file:Inh.m -> Objective-C:Inh.m:interface:OcP exact 1 file/symbol
 DEFINES file:Inh.m -> Objective-C:Inh.m:method:OcD.f exact 1 file/symbol
+DEFINES file:Inh.m -> Objective-C:Inh.m:method:OcP.f exact 1 file/symbol
 DEFINES file:emb.go -> Go:emb.go:field:EBase.ID exact 1 file/symbol
 DEFINES file:emb.go -> Go:emb.go:field:EChild.Name exact 1 file/symbol
 DEFINES file:emb.go -> Go:emb.go:function:use exact 1 file/symbol
@@ -105,4 +108,4 @@ OVERRIDES Swift:inh.swift:method:SwS.f -> Swift:inh.swift:method:SwP.f exact 0.8
 PARAM_TYPE Go:emb.go:function:use -> Go:emb.go:type:EChild exact 0.85 file/symbol
 USES_TYPE Go:emb.go:function:use -> Go:emb.go:type:EChild exact 0.85 file/symbol
 USES_TYPE Go:emb.go:method:EBase.Hello -> Go:emb.go:type:EBase exact 0.85 file/symbol
-records sha256 06f3363a0c88d4293ea56679832805f80f0f778abf808d0d70907bb0c201b9f6
+records sha256 8bf9212c67189c76b01ba9aa394a310838de96e5ec0989f01f6ff364c260a41d

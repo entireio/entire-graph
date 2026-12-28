@@ -353,7 +353,12 @@ fn declaration_name_line(node: Node, name: &str, src: &[u8]) -> usize {
     // An Objective-C keyword selector ends in a colon; its line is the
     // line of its first part.
     let short = match short.split_once(':') {
-        Some((first, _)) if node.ty() == b"method_definition" && short.ends_with(':') => first,
+        Some((first, _))
+            if matches!(node.ty(), b"method_definition" | b"method_declaration")
+                && short.ends_with(':') =>
+        {
+            first
+        }
         _ => short,
     }
     .as_bytes();
@@ -883,6 +888,7 @@ fn parse_masked(
     let dialect = dialect::Dialect::of(lang, path);
     // Whether the dialect's own grammar accepted the file.
     let mut dialect_valid = false;
+    let mut objc_suffixes = Vec::new();
     for pass in 0..=4 {
         let Some(tree) = initial.take().or_else(|| parser.parse(&masked)) else {
             parsed.failures.push(diagnostic(
@@ -913,6 +919,13 @@ fn parse_masked(
             continue;
         }
         if pass < 4 && lang == Language::Kotlin && mask::kotlin_lost(root, masked.to_mut()) {
+            continue;
+        }
+        // An annotation can also be a clean but misleading declarator.
+        if pass == 0
+            && lang == Language::ObjectiveC
+            && objc::declarations::project(root, masked.to_mut(), &mut objc_suffixes)
+        {
             continue;
         }
         if pass < 4 && lang == Language::ObjectiveC && root.has_error() {
@@ -990,6 +1003,16 @@ fn parse_masked(
                 )
             }
         };
+        if lang == Language::ObjectiveC
+            && !objc::declarations::members(&mut out, &masked)
+            && !root.has_error()
+        {
+            parsed.failures.push(diagnostic(
+                path,
+                "E_PARSE_ERROR",
+                "unreadable Objective-C member declaration".into(),
+            ));
+        }
         let (lua_owners, lua_exports) = (lang == Language::Lua)
             .then(|| extra::lua::modules(root, module_src, Some(&mut out)))
             .unzip();
@@ -1008,6 +1031,9 @@ fn parse_masked(
             })
             .collect();
         for (row, entity) in out.rows.iter().zip(&mut parsed.entities) {
+            if lang == Language::ObjectiveC {
+                objc::declarations::signature(row.node, entity, src, &masked, &objc_suffixes);
+            }
             if lang == Language::Python {
                 wrapper::extend(entity, row.node, src);
             }

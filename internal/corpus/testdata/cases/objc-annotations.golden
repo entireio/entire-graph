@@ -1,0 +1,28 @@
+stats files=2 parsed=2 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Thing.h" Objective-C
+file "Use.m" Objective-C
+symbol Objective-C:Thing.h:interface:Readable 3-5 "@protocol Readable - (int)readFrom:(int)first to:(int)last; @end"
+symbol Objective-C:Thing.h:method:Readable.readFrom:to: 4-4 "- (int)readFrom:(int)first to:(int)last" qualified "Readable.readFrom:to:" in Objective-C:Thing.h:interface:Readable
+symbol Objective-C:Thing.h:class:Thing 7-11 "@interface Thing <Readable> @property (nonatomic, readonly) int count; - (int)value; - (int)add:(int)x with:(int)y; @end"
+symbol Objective-C:Thing.h:field:Thing.count 8-8 "@property (nonatomic, readonly) int count" qualified "Thing.count" in Objective-C:Thing.h:class:Thing
+symbol Objective-C:Thing.h:method:Thing.value 9-9 "- (int)value" qualified "Thing.value" in Objective-C:Thing.h:class:Thing
+symbol Objective-C:Thing.h:method:Thing.add:with: 10-10 "- (int)add:(int)x with:(int)y" qualified "Thing.add:with:" in Objective-C:Thing.h:class:Thing
+symbol Objective-C:Use.m:function:result 2-4 "int result(Thing *thing)"
+CALLS Objective-C:Use.m:function:result -> Objective-C:Thing.h:method:Thing.add:with: type_inferred 0.83 module/symbol
+CALLS Objective-C:Use.m:function:result -> Objective-C:Thing.h:method:Thing.value type_inferred 0.83 module/symbol
+CONTAINS Objective-C:Thing.h:class:Thing -> Objective-C:Thing.h:field:Thing.count exact 1 file/symbol
+CONTAINS Objective-C:Thing.h:class:Thing -> Objective-C:Thing.h:method:Thing.add:with: exact 1 file/symbol
+CONTAINS Objective-C:Thing.h:class:Thing -> Objective-C:Thing.h:method:Thing.value exact 1 file/symbol
+CONTAINS Objective-C:Thing.h:interface:Readable -> Objective-C:Thing.h:method:Readable.readFrom:to: exact 1 file/symbol
+DEFINES file:Thing.h -> Objective-C:Thing.h:class:Thing exact 1 file/symbol
+DEFINES file:Thing.h -> Objective-C:Thing.h:field:Thing.count exact 1 file/symbol
+DEFINES file:Thing.h -> Objective-C:Thing.h:interface:Readable exact 1 file/symbol
+DEFINES file:Thing.h -> Objective-C:Thing.h:method:Readable.readFrom:to: exact 1 file/symbol
+DEFINES file:Thing.h -> Objective-C:Thing.h:method:Thing.add:with: exact 1 file/symbol
+DEFINES file:Thing.h -> Objective-C:Thing.h:method:Thing.value exact 1 file/symbol
+DEFINES file:Use.m -> Objective-C:Use.m:function:result exact 1 file/symbol
+IMPLEMENTS Objective-C:Thing.h:class:Thing -> Objective-C:Thing.h:interface:Readable exact 0.9 file/symbol
+PARAM_TYPE Objective-C:Use.m:function:result -> Objective-C:Thing.h:class:Thing name_only 0.75 module/symbol
+USES_TYPE Objective-C:Use.m:function:result -> Objective-C:Thing.h:class:Thing name_only 0.75 module/symbol
+records sha256 4ee5c5ad460f6971056b3ae8a8f0424b3fb3a28ac64ff2b277431c559380cd17
