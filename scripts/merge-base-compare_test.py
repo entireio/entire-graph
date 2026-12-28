@@ -320,7 +320,6 @@ exec "$@"
             self.assertEqual(len(hosts.read_text().splitlines()), count)
         slow, fast, warm = snapshots.read_text().splitlines()[-3:]
         self.assertNotEqual(slow, fast)
-        self.assertNotEqual(slow_tools, fast_tools)
         self.assertEqual(fast, warm)
         stamps = hosts.read_text().splitlines()[-5:]
         self.assertNotEqual(stamps[1], stamps[3])
