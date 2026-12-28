@@ -6,7 +6,7 @@ use crate::syntax::{
     laravel::{namespace, Controller, Facts, Group, Loader},
     namespaces,
 };
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Component, Path};
 
 fn relative(dir: &Path, suffix: &str) -> Option<String> {
@@ -200,12 +200,44 @@ impl<'a> Handlers<'a> {
     }
 }
 
+// Endpoint and handler determine the relation, but each source can
+// register additional HTTP methods for the same pair.
+type Registrations<'a> = BTreeMap<(String, &'a str), Registration<'a>>;
+
+struct Registration<'a> {
+    declaration: Evidence,
+    methods: BTreeSet<(&'a str, &'a str)>,
+}
+
+impl Registration<'_> {
+    fn into_relation(self, endpoint: String, handler_id: &str) -> Relation {
+        let mut evidence = vec![self.declaration];
+        evidence.extend(
+            self.methods
+                .into_iter()
+                .map(|(source, verbs)| Evidence::new("laravel_http_methods", source, 0, 0, verbs)),
+        );
+        Relation {
+            from_id: handler_id.to_owned(),
+            to_id: endpoint,
+            kind: "HANDLES_ROUTE".into(),
+            confidence: 0.82,
+            reason: "Laravel route declaration resolved to controller method".into(),
+            relation_scope: "external".into(),
+            resolution: "exact".into(),
+            target_kind: "route".into(),
+            evidence,
+            ..Default::default()
+        }
+    }
+}
+
 fn emit<'a>(
-    facts: &Facts,
+    facts: &'a Facts,
     source: &'a str,
     inherited: &Group,
-    methods: &Handlers,
-    rows: &mut Vec<Relation>,
+    methods: &Handlers<'a>,
+    rows: &mut Registrations<'a>,
     unresolved: &mut BTreeSet<&'a str>,
 ) {
     for route in &facts.routes {
@@ -221,38 +253,26 @@ fn emit<'a>(
             continue;
         };
         let path = join(&group.prefix, &route.path);
-        let short = handler
-            .qualified_name
-            .rsplit('.')
-            .nth(1)
-            .unwrap_or_default();
-        let detail = format!("{path} -> {short}.{}", route.action);
-        let mut kind = route.kind.to_owned();
-        if !group.prefix.is_empty() && group.controller.is_none() {
-            kind.push_str("_prefix_group");
-        }
-        let mut evidence = vec![Evidence::new(&kind, source, 0, 0, &detail)];
-        if !route.verbs.is_empty() {
-            evidence.push(Evidence::new(
-                "laravel_http_methods",
-                source,
-                0,
-                0,
-                &route.verbs,
-            ));
-        }
-        rows.push(Relation {
-            from_id: handler.id.clone(),
-            to_id: format!("external:route:{path}"),
-            kind: "HANDLES_ROUTE".into(),
-            confidence: 0.82,
-            reason: "Laravel route declaration resolved to controller method".into(),
-            relation_scope: "external".into(),
-            resolution: "exact".into(),
-            target_kind: "route".into(),
-            evidence,
-            ..Default::default()
+        let key = (format!("external:route:{path}"), handler.id.as_str());
+        let registration = rows.entry(key).or_insert_with(|| {
+            let short = handler
+                .qualified_name
+                .rsplit('.')
+                .nth(1)
+                .unwrap_or_default();
+            let detail = format!("{path} -> {short}.{}", route.action);
+            let mut kind = route.kind.to_owned();
+            if !group.prefix.is_empty() && group.controller.is_none() {
+                kind.push_str("_prefix_group");
+            }
+            Registration {
+                declaration: Evidence::new(&kind, source, 0, 0, &detail),
+                methods: BTreeSet::new(),
+            }
         });
+        if !route.verbs.is_empty() {
+            registration.methods.insert((source, route.verbs.as_str()));
+        }
     }
 }
 
@@ -261,7 +281,7 @@ pub(crate) fn laravel(inv: &Inventory, failures: &mut Vec<Diagnostic>) -> Vec<Re
         return Vec::new();
     }
     let files = Files::new(inv);
-    let mut declarations = std::collections::BTreeMap::new();
+    let mut declarations = BTreeMap::new();
     let mut links = HashMap::<_, Vec<_>>::new();
     let mut included = HashSet::new();
     let mut unresolved = BTreeSet::new();
@@ -300,7 +320,7 @@ pub(crate) fn laravel(inv: &Inventory, failures: &mut Vec<Diagnostic>) -> Vec<Re
         return vec![];
     }
     let methods = Handlers::new(inv);
-    let mut rows = Vec::new();
+    let mut rows = Registrations::new();
     // Cycles are not the only hazard. Two prefixes per link in an
     // acyclic chain double the number of distinct mounts at each hop.
     // Reserve mounts before enqueueing so pending work is bounded too.
@@ -345,7 +365,9 @@ pub(crate) fn laravel(inv: &Inventory, failures: &mut Vec<Diagnostic>) -> Vec<Re
     }
     unresolved.extend(included.into_iter().filter(|p| !seen.contains_key(p)));
     failures.extend(unresolved.into_iter().map(missing));
-    ordered(rows)
+    rows.into_iter()
+        .map(|((endpoint, handler), registration)| registration.into_relation(endpoint, handler))
+        .collect()
 }
 
 #[cfg(test)]
@@ -494,6 +516,65 @@ Route::match(['get', 'post'], 'search', C::class);
                 ("/search -> C.__invoke", "GET|POST")
             ])
         );
+    }
+
+    #[test]
+    fn laravel_match_merges_distinct_method_evidence_per_handler_and_path() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::match(['get'], 'search', [C::class, 'index']);
+Route::match(['post'], 'search', [C::class, 'index']);
+Route::match(['GET'], 'search', [C::class, 'index']);
+Route::match(['patch'], 'search', [C::class, 'store']);
+Route::match(['put'], 'other', [C::class, 'index']);",
+        )]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        let actual: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                let methods: Vec<_> = row
+                    .evidence
+                    .iter()
+                    .filter(|e| e.kind == "laravel_http_methods")
+                    .map(|e| e.detail.as_str())
+                    .collect();
+                (row.evidence[0].detail.as_str(), methods)
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                ("/other -> C.index", vec!["PUT"]),
+                ("/search -> C.index", vec!["GET", "POST"]),
+                ("/search -> C.store", vec!["PATCH"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn laravel_match_evidence_survives_an_earlier_plain_route() {
+        let inv = php_routes(&[
+            ("a.php", "Route::get('lookup', [C::class, 'show']);"),
+            (
+                "b.php",
+                "Route::match(['post', 'put'], 'lookup', [C::class, 'show']);",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert!(failures.is_empty());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].evidence[0].detail, "/lookup -> C.show");
+        let methods: Vec<_> = rows[0]
+            .evidence
+            .iter()
+            .filter(|e| e.kind == "laravel_http_methods")
+            .map(|e| (e.file_path.as_str(), e.detail.as_str()))
+            .collect();
+        assert_eq!(methods, [("b.php", "POST|PUT")]);
     }
 
     #[test]

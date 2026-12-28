@@ -427,7 +427,8 @@ Otherwise the engine uses common English singular forms, including a
 limited set of `-ie` stems such as `cookie`, `movie`, `pie` and `zombie`.
 Use explicit parameters for other exceptions and custom inflections.
 Route IDs describe paths. For resources and `match`, the HTTP methods
-appear in the relation evidence.
+appear in the relation evidence. Registrations sharing a path and handler
+produce one relation with each distinct method list and its source file.
 
 A file loaded by a group inherits each distinct mount. For example,
 `Route::prefix('admin')->group(base_path('routes/shared.php'))` mounts a
