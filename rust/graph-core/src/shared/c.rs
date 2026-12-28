@@ -38,6 +38,16 @@ impl Stop {
 // stripCodeLiteralsAndComments deliberately preserves newlines and skips
 // the byte immediately following a block comment, even for adjacent comments.
 pub(crate) fn strip(content: &[u8]) -> Vec<u8> {
+    strip_code(content, true)
+}
+
+// Header classification must also hide a comment or literal immediately
+// following a block comment. Keep the existing scanner's offsets elsewhere.
+pub(crate) fn header_code(content: &[u8]) -> Vec<u8> {
+    strip_code(content, false)
+}
+
+fn strip_code(content: &[u8], skip_after_comment: bool) -> Vec<u8> {
     let mut b = content.to_vec();
     let mut i = 0;
     while i < b.len() {
@@ -79,6 +89,9 @@ pub(crate) fn strip(content: &[u8]) -> Vec<u8> {
                     i += 2;
                 }
                 end = i;
+                if !skip_after_comment {
+                    i -= 1;
+                }
             }
             _ => {}
         }
