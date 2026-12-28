@@ -1007,6 +1007,40 @@ function good(x: Models.Other) { return x }
 }
 
 #[test]
+fn typescript_relative_namespace_types_use_the_nearest_owner() {
+    let got = type_edges(
+        "TypeScript",
+        &[(
+            "nested.ts",
+            r#"
+namespace Models { export interface Other {} }
+namespace Outer {
+  export namespace Models { export interface User {} }
+  export function f(x: Models.User) {}
+  export namespace Inner {
+    export function pass(x: Models.User): Models.User { return x }
+    export function hidden(x: Models.Other) {}
+  }
+}
+function root(x: Models.Other) {}
+"#,
+        )],
+    );
+    assert_eq!(
+        got,
+        [
+            "f PARAM_TYPE User",
+            "f USES_TYPE User",
+            "pass PARAM_TYPE User",
+            "pass RETURNS_TYPE User",
+            "pass USES_TYPE User",
+            "root PARAM_TYPE Other",
+            "root USES_TYPE Other",
+        ]
+    );
+}
+
+#[test]
 fn typescript_outer_annotations_distinguish_results() {
     let got = type_edges(
         "TypeScript",
@@ -1092,6 +1126,61 @@ function bad(x: import("./other").Item) {}
             "good PARAM_TYPE Item",
             "good RETURNS_TYPE Item",
             "good USES_TYPE Item"
+        ]
+    );
+}
+
+#[test]
+fn typescript_inline_imports_select_before_name_matching() {
+    let mut inv = Inventory {
+        full: true,
+        files: [
+            (
+                "types.ts",
+                "export interface Item {}\nexport interface Unique {}",
+            ),
+            ("other.ts", "export interface Item {}"),
+            (
+                "main.ts",
+                r#"
+function f(x: unknown) { return x as import("./types").Unique }
+function g(x: import("./types").Item) {}
+function h(x: unknown) { return x as import("./other").Item }
+"#,
+            ),
+        ]
+        .into_iter()
+        .map(|(path, text)| File {
+            path: path.into(),
+            language: "TypeScript".into(),
+            content: text.as_bytes().to_vec(),
+            ..Default::default()
+        })
+        .collect(),
+        ..Default::default()
+    };
+    crate::populate(&mut inv);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut got = Vec::new();
+    let symbols = || inv.files.iter().flat_map(|f| &f.symbols);
+    super::resolve(&inv, &mut |r| {
+        if matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE") {
+            let from = symbols().find(|s| s.id == r.from_id).unwrap();
+            let to = symbols().find(|s| s.id == r.to_id).unwrap();
+            got.push(format!(
+                "{} {} {} {} {}",
+                from.name, r.kind, to.file_path, to.name, r.resolution
+            ));
+        }
+    });
+    got.sort();
+    assert_eq!(
+        got,
+        [
+            "f USES_TYPE types.ts Unique import_resolved",
+            "g PARAM_TYPE types.ts Item import_resolved",
+            "g USES_TYPE types.ts Item import_resolved",
+            "h USES_TYPE other.ts Item import_resolved",
         ]
     );
 }

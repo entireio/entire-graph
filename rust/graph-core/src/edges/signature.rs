@@ -945,8 +945,8 @@ pub(crate) fn resolve_with_sites<'a>(
                     let untracked =
                         dotted && !ts && !nested && name != spelling && annotation.is_none();
                     // The parser masks inline imports to a single identifier.
-                    // They have no local binding. Check the original specifier
-                    // against the target file before accepting a candidate.
+                    // Resolve the original specifier before looking up the
+                    // member, just like a named import without a local alias.
                     let inline = if let Some(rest) = raw.strip_prefix("import(").filter(|_| ts) {
                         let Some((module, member)) = rest.rsplit_once(')') else {
                             return;
@@ -958,7 +958,7 @@ pub(crate) fn resolve_with_sites<'a>(
                         let Some((i, ..)) = modules.resolve(&f.path, spec) else {
                             return;
                         };
-                        Some(modules.path(i))
+                        Some(i)
                     } else {
                         None
                     };
@@ -1035,7 +1035,35 @@ pub(crate) fn resolve_with_sites<'a>(
                             scoped,
                         )
                     };
-                    let targets: Vec<_> = if let Some(start) = local {
+                    let targets: Vec<_> = if let Some(module) = inline {
+                        let mut binding = imports::Binding::default();
+                        let (target, _) = imports::follow_js_member(
+                            &modules,
+                            module,
+                            name,
+                            &mut binding.member,
+                            &mut binding.resolved,
+                            &mut binding.js_forwarders,
+                        );
+                        let member = binding.member.as_deref().unwrap_or(name);
+                        modules.follow(target, member, 0, &mut binding.resolved);
+                        let candidates = all
+                            .get(member)
+                            .into_iter()
+                            .flatten()
+                            .copied()
+                            .filter(|to| is_type(to) && compatible(s, to));
+                        match modules.type_imports.choose(
+                            f,
+                            Some(s),
+                            member,
+                            Some(&binding),
+                            candidates,
+                        ) {
+                            type_imports::Choice::Bound(to) => vec![(to, "import_resolved")],
+                            _ => Vec::new(),
+                        }
+                    } else if let Some(start) = local {
                         // A nested value declaration can itself be the queried
                         // class. Never fall through to a same-named outer type.
                         all.get(name)
@@ -1073,9 +1101,6 @@ pub(crate) fn resolve_with_sites<'a>(
                         pick(true).into_iter().collect()
                     };
                     for (to, res) in targets {
-                        if inline.is_some_and(|path| path != to.file_path) {
-                            continue;
-                        }
                         // A built-in constructor such as new URL() must not bind
                         // to a same-named export in an unrelated module.
                         if reason == BODY_TYPE && !matches!(res, "exact" | "import_resolved") {

@@ -1,7 +1,7 @@
 //! TypeScript references by callable. Keep source offsets so generic bindings
 //! are tested at the use, including in arrow initializers and their annotations.
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Position {
@@ -68,7 +68,7 @@ fn type_tree(file: &File, timeout_us: Option<u64>) -> Option<Tree> {
 pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> {
     let tree = type_tree(file, timeout_us)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    let owners: std::collections::HashSet<_> = file
+    let owners: HashSet<_> = file
         .symbols
         .iter()
         .filter(|s| matches!(s.kind.as_str(), "method" | "function"))
@@ -144,13 +144,33 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
                 targets.insert(format!("{path}.{}", symbol.name), symbol.source_start_byte);
             }
         }
-        for site in uses
-            .values_mut()
-            .flatten()
-            .filter(|site| site.spelling.contains('.'))
-        {
-            let key: String = site.spelling.split_whitespace().collect();
-            site.local = targets.get(&key).copied();
+        // A dotted namespace declaration also introduces each parent.
+        let mut namespaces = HashSet::new();
+        for (path, _) in &facts.namespaces {
+            namespaces.insert(path.as_str());
+            namespaces.extend(path.match_indices('.').map(|(end, _)| &path[..end]));
+        }
+        for sites in uses.values_mut() {
+            sites.retain_mut(|site| {
+                let Some((first, _)) = site.spelling.split_once('.') else {
+                    return true;
+                };
+                let first = first.trim();
+                let key: String = site.spelling.split_whitespace().collect();
+                // Resolve the first segment before looking for the member.
+                // A nearer namespace hides an outer one even if it lacks
+                // that member, so never retry the leaf against another owner.
+                let mut scope = facts.namespace_at(site.at);
+                while !scope.is_empty() {
+                    if namespaces.contains(format!("{scope}.{first}").as_str()) {
+                        site.local = targets.get(&format!("{scope}.{key}")).copied();
+                        return site.local.is_some();
+                    }
+                    scope = scope.rsplit_once('.').map_or("", |(parent, _)| parent);
+                }
+                site.local = targets.get(&key).copied();
+                true
+            });
         }
     }
     Some(uses)
@@ -159,7 +179,7 @@ pub(crate) fn collect(file: &File, timeout_us: Option<u64>) -> Option<Uses<'_>> 
 fn callable<'a>(
     node: Node,
     src: &'a [u8],
-    owners: &std::collections::HashSet<(usize, usize)>,
+    owners: &HashSet<(usize, usize)>,
     out: &mut Vec<Use<'a>>,
 ) {
     let function = node.function_value().unwrap_or(node);
