@@ -6,7 +6,11 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TypeExpr {
-    Named { path: String, args: Vec<TypeExpr> },
+    Named {
+        pkg: Option<String>,
+        path: String,
+        args: Vec<TypeExpr>,
+    },
     Scalar(String),
     SelfType,
     View(Box<TypeExpr>),
@@ -14,7 +18,10 @@ pub(crate) enum TypeExpr {
     Slice(Box<TypeExpr>),
     Array(Box<TypeExpr>),
     Tuple(Vec<TypeExpr>),
-    Fn { ret: Option<Box<TypeExpr>> },
+    Fn {
+        params: Vec<TypeExpr>,
+        ret: Option<Box<TypeExpr>>,
+    },
     Unknown,
 }
 
@@ -29,7 +36,7 @@ impl TypeExpr {
     pub(crate) fn unwrap_result_or_option(&self) -> Option<&Self> {
         let inner = self.peel_view();
         match inner {
-            Self::Named { path, args } => {
+            Self::Named { path, args, .. } => {
                 let leaf = path.rsplit('.').next().unwrap_or(path);
                 if matches!(leaf, "Option" | "Result") {
                     args.first()
@@ -44,7 +51,7 @@ impl TypeExpr {
     /// Collect named type references (skipping in-scope generic type parameters).
     pub(crate) fn collect_named(&self, out: &mut Vec<String>) {
         match self {
-            Self::Named { path, args } => {
+            Self::Named { path, args, .. } => {
                 if !path.is_empty() {
                     out.push(path.clone());
                 }
@@ -65,7 +72,10 @@ impl TypeExpr {
                     item.collect_named(out);
                 }
             }
-            Self::Fn { ret } => {
+            Self::Fn { params, ret } => {
+                for p in params {
+                    p.collect_named(out);
+                }
                 if let Some(r) = ret {
                     r.collect_named(out);
                 }
@@ -634,7 +644,11 @@ fn parse_type_expr(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) ->
                 }
             }
             let path = segs.join(".");
-            TypeExpr::Named { path, args }
+            TypeExpr::Named {
+                pkg: None,
+                path,
+                args,
+            }
         }
         b"view_type" => {
             let inner = node
@@ -681,11 +695,43 @@ fn parse_type_expr(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) ->
                 .collect();
             TypeExpr::Tuple(items)
         }
-        b"fn_type" | b"closure_type" | b"single_closure_type" | b"pipe_closure_type" => {
+        b"fn_type" => {
+            let ret_node = node.field(b"return");
+            let ret_span = ret_node.map(|r| (r.start(), r.end()));
+            let params = node
+                .children()
+                .into_iter()
+                .filter(|c| {
+                    !matches!(c.ty(), b"line_comment" | b"doc_comment")
+                        && Some((c.start(), c.end())) != ret_span
+                })
+                .map(|c| parse_type_expr(c, src, depth + 1, exceeded))
+                .collect();
+            let ret = ret_node.map(|r| Box::new(parse_type_expr(r, src, depth + 1, exceeded)));
+            TypeExpr::Fn { params, ret }
+        }
+        b"closure_type" | b"pipe_closure_type" => {
+            let params = node
+                .children()
+                .into_iter()
+                .filter(|c| c.ty() == b"closure_type_parameter")
+                .filter_map(|c| c.field(b"type"))
+                .map(|t| parse_type_expr(t, src, depth + 1, exceeded))
+                .collect();
             let ret = node
                 .field(b"return")
                 .map(|r| Box::new(parse_type_expr(r, src, depth + 1, exceeded)));
-            TypeExpr::Fn { ret }
+            TypeExpr::Fn { params, ret }
+        }
+        b"single_closure_type" => {
+            let params = node
+                .field(b"parameter")
+                .map(|p| vec![parse_type_expr(p, src, depth + 1, exceeded)])
+                .unwrap_or_default();
+            let ret = node
+                .field(b"return")
+                .map(|r| Box::new(parse_type_expr(r, src, depth + 1, exceeded)));
+            TypeExpr::Fn { params, ret }
         }
         b"primary" | b"parameter" => node
             .children()
@@ -880,6 +926,7 @@ fn expr_to_recv_hint(node: Node, src: &[u8], depth: usize, exceeded: &mut bool) 
             }
         }
         b"list_expr" => RecvHint::LitType(TypeExpr::Named {
+            pkg: None,
             path: "std.Vec".to_owned(),
             args: Vec::new(),
         }),
@@ -1219,7 +1266,7 @@ struct BodyCtx<'a> {
     owner_offset: usize,
     scope_idx: u32,
     local_head: Option<u32>,
-    ret_type: &'a Option<TypeExpr>,
+    ret_type: Option<TypeExpr>,
     fails_types: &'a [String],
     local_nodes: &'a mut Vec<LocalNode>,
     sites: &'a mut Vec<Site>,
@@ -1264,21 +1311,29 @@ impl<'a> BodyCtx<'a> {
             b"block" => {
                 let mark = self.local_head;
                 let mut block_ret = None;
-                if let Some(r) = node.field(b"return") {
+                let mut prev_ret = None;
+                let has_block_ret = if let Some(r) = node.field(b"return") {
                     let rt = parse_type_expr(r, self.src, next, self.depth_exceeded);
                     self.emit(SiteKind::TypeUse {
                         ty: rt.clone(),
                         evidence_kind: "annotation",
                         line: r.start_line(),
                     });
+                    prev_ret = Some(std::mem::replace(&mut self.ret_type, Some(rt.clone())));
                     block_ret = Some(ExpectedType::Type(rt));
-                }
+                    true
+                } else {
+                    false
+                };
                 for c in node.children() {
                     if c.ty() == b"block_params" {
                         self.bind_block_params(c, next);
                     } else if c.ty() == b"statement" {
                         self.walk_statement(c, block_ret.as_ref().or(expected), next);
                     }
+                }
+                if has_block_ret {
+                    self.ret_type = prev_ret.flatten();
                 }
                 self.local_head = mark;
             }
@@ -1414,6 +1469,7 @@ impl<'a> BodyCtx<'a> {
                                 .first()
                                 .filter(|_| self.fails_types.len() == 1)
                                 .map(|p| TypeExpr::Named {
+                                    pkg: None,
                                     path: p.clone(),
                                     args: Vec::new(),
                                 });
@@ -1434,6 +1490,7 @@ impl<'a> BodyCtx<'a> {
             b"fail_expr" => {
                 let err_exp = if self.fails_types.len() == 1 {
                     Some(ExpectedType::Type(TypeExpr::Named {
+                        pkg: None,
                         path: self.fails_types[0].clone(),
                         args: Vec::new(),
                     }))
@@ -1596,46 +1653,7 @@ impl<'a> BodyCtx<'a> {
                 }
                 self.local_head = mark;
             }
-            b"closure" => {
-                let mark = self.local_head;
-                for c in node.children() {
-                    if c.ty() == b"closure_parameter" {
-                        let ty = c
-                            .field(b"type")
-                            .map(|t| parse_type_expr(t, self.src, next, self.depth_exceeded));
-                        if let Some(ref t) = ty {
-                            self.emit(SiteKind::TypeUse {
-                                ty: t.clone(),
-                                evidence_kind: "annotation",
-                                line: c.start_line(),
-                            });
-                        }
-                        if let Some(n) = c.field(b"name") {
-                            self.push_local(LocalBinding {
-                                name: clean_ident(n, self.src),
-                                ty,
-                                init: None,
-                                from_scrutinee: None,
-                                from_field: None,
-                            });
-                        }
-                    }
-                }
-                let mut closure_ret = None;
-                if let Some(r) = node.field(b"return") {
-                    let rt = parse_type_expr(r, self.src, next, self.depth_exceeded);
-                    self.emit(SiteKind::TypeUse {
-                        ty: rt.clone(),
-                        evidence_kind: "annotation",
-                        line: r.start_line(),
-                    });
-                    closure_ret = Some(ExpectedType::Type(rt));
-                }
-                if let Some(b) = node.field(b"body") {
-                    self.walk(b, closure_ret.as_ref(), next);
-                }
-                self.local_head = mark;
-            }
+            b"closure" => self.walk_closure(node, expected, next),
             b"cast_expr" => {
                 for c in node.children() {
                     if matches!(
@@ -1665,6 +1683,54 @@ impl<'a> BodyCtx<'a> {
                 }
             }
         }
+    }
+
+    fn walk_closure(&mut self, node: Node, expected: Option<&ExpectedType>, next: usize) {
+        let mark = self.local_head;
+        let prev_ret = self.ret_type.clone();
+        for c in node.children() {
+            if c.ty() == b"closure_parameter" {
+                let ty = c
+                    .field(b"type")
+                    .map(|t| parse_type_expr(t, self.src, next, self.depth_exceeded));
+                if let Some(ref t) = ty {
+                    self.emit(SiteKind::TypeUse {
+                        ty: t.clone(),
+                        evidence_kind: "annotation",
+                        line: c.start_line(),
+                    });
+                }
+                if let Some(n) = c.field(b"name") {
+                    self.push_local(LocalBinding {
+                        name: clean_ident(n, self.src),
+                        ty,
+                        init: None,
+                        from_scrutinee: None,
+                        from_field: None,
+                    });
+                }
+            }
+        }
+        let closure_rt = if let Some(r) = node.field(b"return") {
+            let rt = parse_type_expr(r, self.src, next, self.depth_exceeded);
+            self.emit(SiteKind::TypeUse {
+                ty: rt.clone(),
+                evidence_kind: "annotation",
+                line: r.start_line(),
+            });
+            Some(rt)
+        } else if let Some(ExpectedType::Type(TypeExpr::Fn { ret: Some(r), .. })) = expected {
+            Some((**r).clone())
+        } else {
+            None
+        };
+        self.ret_type = closure_rt.clone();
+        let closure_exp = closure_rt.map(ExpectedType::Type);
+        if let Some(b) = node.field(b"body") {
+            self.walk(b, closure_exp.as_ref(), next);
+        }
+        self.ret_type = prev_ret;
+        self.local_head = mark;
     }
 
     fn walk_let_statement(&mut self, node: Node, expected: Option<&ExpectedType>, next: usize) {
@@ -2526,6 +2592,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .unwrap_or_default();
                 let ent = blood_entity(item, src, "struct", full_key.clone(), &leaf);
                 let self_ty = Some(TypeExpr::Named {
+                    pkg: None,
                     path: full_key.clone(),
                     args: Vec::new(),
                 });
@@ -2610,7 +2677,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 owner_offset: f.start(),
                                 scope_idx,
                                 local_head: None,
-                                ret_type: &None,
+                                ret_type: None,
                                 fails_types: &[],
                                 local_nodes: &mut facts.local_nodes,
                                 sites: &mut facts.sites,
@@ -2639,6 +2706,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .unwrap_or_default();
                 let ent = blood_entity(item, src, "enum", full_key.clone(), &leaf);
                 let self_ty = Some(TypeExpr::Named {
+                    pkg: None,
                     path: full_key.clone(),
                     args: Vec::new(),
                 });
@@ -2756,6 +2824,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     .unwrap_or_default();
                 let ent = blood_entity(item, src, "trait", full_key.clone(), &leaf);
                 let self_ty = Some(TypeExpr::Named {
+                    pkg: None,
                     path: full_key.clone(),
                     args: Vec::new(),
                 });
@@ -3166,7 +3235,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                     owner_offset: item.start(),
                                     scope_idx,
                                     local_head,
-                                    ret_type: &None,
+                                    ret_type: None,
                                     fails_types: &fails,
                                     local_nodes: &mut facts.local_nodes,
                                     sites: &mut facts.sites,
@@ -3200,7 +3269,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                                 owner_offset: item.start(),
                                 scope_idx,
                                 local_head,
-                                ret_type: &None,
+                                ret_type: None,
                                 fails_types: &fails,
                                 local_nodes: &mut facts.local_nodes,
                                 sites: &mut facts.sites,
@@ -3330,7 +3399,7 @@ pub(crate) fn parse(path: &str, src: &[u8]) -> Parsed {
                     owner_offset: item.start(),
                     scope_idx,
                     local_head,
-                    ret_type: &None,
+                    ret_type: None,
                     fails_types: &[],
                     local_nodes: &mut facts.local_nodes,
                     sites: &mut facts.sites,
@@ -3407,6 +3476,7 @@ fn emit_type_param_bounds(
                 local_head: None,
                 kind: SiteKind::TypeUse {
                     ty: TypeExpr::Named {
+                        pkg: None,
                         path: b.clone(),
                         args: Vec::new(),
                     },
@@ -3482,6 +3552,7 @@ fn emit_fn_item(
     ent.parameter_names = Some(params.iter().map(|(n, _)| n.clone()).collect());
     let eff_self = self_type.cloned().or_else(|| {
         owner_key.clone().map(|p| TypeExpr::Named {
+            pkg: None,
             path: p,
             args: Vec::new(),
         })
@@ -3601,7 +3672,7 @@ fn emit_fn_item(
             owner_offset: item.start(),
             scope_idx,
             local_head,
-            ret_type: &ret_type,
+            ret_type: ret_type.clone(),
             fails_types: &fails,
             local_nodes: &mut facts.local_nodes,
             sites: &mut facts.sites,
@@ -3697,7 +3768,7 @@ fn emit_const_item(
             owner_offset: item.start(),
             scope_idx,
             local_head: None,
-            ret_type: &None,
+            ret_type: None,
             fails_types: &[],
             local_nodes: &mut facts.local_nodes,
             sites: &mut facts.sites,

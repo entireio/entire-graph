@@ -1015,7 +1015,37 @@ impl<'a> BloodIndex<'a> {
         ty: &TypeExpr,
     ) -> Option<ResolvedType> {
         match ty.peel_view() {
-            TypeExpr::Named { path, .. } => {
+            TypeExpr::Named {
+                pkg: Some(target_pkg),
+                path,
+                ..
+            } => {
+                if !self.is_pkg_transitively_reachable(self.pkg_of(file_idx), target_pkg, in_test) {
+                    return None;
+                }
+                let list = self.by_pkg_full.get(&(target_pkg.clone(), path.clone()))?;
+                let mut matches = Vec::new();
+                for &r in list {
+                    let d = self.decl(r);
+                    if is_type_like_decl(d.kind)
+                        && (!d.is_priv || r.file_idx == file_idx)
+                        && !matches.contains(&r)
+                    {
+                        matches.push(r);
+                    }
+                }
+                (matches.len() == 1).then(|| {
+                    let dref = matches[0];
+                    ResolvedType::Decl {
+                        dref,
+                        pkg: target_pkg.clone(),
+                        key: self.decl(dref).full_key.clone(),
+                    }
+                })
+            }
+            TypeExpr::Named {
+                pkg: None, path, ..
+            } => {
                 if let Some(dref) =
                     self.resolve_path(file_idx, lex_ns, bind_ns, in_test, path, is_type_like_decl)
                 {
@@ -2287,7 +2317,12 @@ impl<'a> BloodIndex<'a> {
             self.infer_recv_type(file_idx, facts, local_head, scope, in_test, recv, depth + 1)?;
         let peeled = recv_ty.peel_view();
         // Generic type parameter with a single unparameterized trait bound: `T: Trait` -> `T.op()`.
-        if let TypeExpr::Named { path, args } = peeled {
+        if let TypeExpr::Named {
+            pkg: None,
+            path,
+            args,
+        } = peeled
+        {
             if args.is_empty() {
                 if let Some((_, bounds)) = scope.type_params.iter().find(|(n, _)| n == path) {
                     if bounds.len() == 1 {
@@ -2359,6 +2394,7 @@ impl<'a> BloodIndex<'a> {
                     scope.self_type.clone()?
                 } else if !head.is_empty() {
                     TypeExpr::Named {
+                        pkg: None,
                         path: head.clone(),
                         args: Vec::new(),
                     }
@@ -2489,7 +2525,12 @@ impl<'a> BloodIndex<'a> {
             .or_else(|| {
                 // Canonical type keys returned by direct-dep functions/fields may live
                 // in a transitively reachable package (receiver-home rule).
-                if let TypeExpr::Named { path, .. } = peeled {
+                // Only run this fallback for unpinned names so a package-pinned type
+                // never falls back to another package when unreachable or ambiguous.
+                if let TypeExpr::Named {
+                    pkg: None, path, ..
+                } = peeled
+                {
                     let my_pkg = self.pkg_of(file_idx);
                     let mut matches = Vec::new();
                     for pdir in self.pkgs.keys() {
@@ -2654,10 +2695,23 @@ impl<'a> BloodIndex<'a> {
         (matches.len() == 1).then(|| matches[0])
     }
 
-    fn self_type_key_for_decl(&self, dref: DeclRef, in_test: bool) -> Option<String> {
+    fn self_type_for_decl(&self, dref: DeclRef, in_test: bool) -> Option<(String, String)> {
         let d = self.decl(dref);
         if let Some(ref ok) = d.owner_key {
-            return Some(ok.clone());
+            if let Some(r) = self.resolve_path(
+                dref.file_idx,
+                &d.lex_ns,
+                &d.bind_ns,
+                in_test,
+                ok,
+                is_type_like_decl,
+            ) {
+                return Some((
+                    self.pkg_of(r.file_idx).to_owned(),
+                    self.decl(r).full_key.clone(),
+                ));
+            }
+            return Some((self.pkg_of(dref.file_idx).to_owned(), ok.clone()));
         }
         let po = d.parent_offset?;
         let facts = self.files[dref.facts_idx].2;
@@ -2665,18 +2719,21 @@ impl<'a> BloodIndex<'a> {
         let parent = &facts.decls[pdi];
         match parent.kind {
             DeclKind::Impl => parent.for_type.as_ref().and_then(|ft| {
-                self.resolve_type_target(
+                match self.resolve_type_target(
                     dref.file_idx,
                     &parent.lex_ns,
                     &parent.bind_ns,
                     in_test,
                     ft,
-                )
-                .map(|t| t.key().to_owned())
+                )? {
+                    ResolvedType::Decl { pkg, key, .. } => Some((pkg, key)),
+                    ResolvedType::ScalarNs(_) => None,
+                }
             }),
-            DeclKind::Struct | DeclKind::Enum | DeclKind::Trait | DeclKind::Service => {
-                Some(parent.full_key.clone())
-            }
+            DeclKind::Struct | DeclKind::Enum | DeclKind::Trait | DeclKind::Service => Some((
+                self.pkg_of(dref.file_idx).to_owned(),
+                parent.full_key.clone(),
+            )),
             _ => None,
         }
     }
@@ -2684,15 +2741,9 @@ impl<'a> BloodIndex<'a> {
     fn canonicalize_type_in_decl(&self, dref: DeclRef, ty: &TypeExpr) -> TypeExpr {
         let d = self.decl(dref);
         let in_test = d.is_test || self.is_in_test_file(dref.file_idx);
-        let self_key = self.self_type_key_for_decl(dref, in_test);
-        self.canonicalize_type_in_scope(
-            dref.file_idx,
-            &d.lex_ns,
-            &d.bind_ns,
-            in_test,
-            self_key.as_deref(),
-            ty,
-        )
+        let self_target = self.self_type_for_decl(dref, in_test);
+        let self_ref = self_target.as_ref().map(|(p, k)| (p.as_str(), k.as_str()));
+        self.canonicalize_type_in_scope(dref.file_idx, &d.lex_ns, &d.bind_ns, in_test, self_ref, ty)
     }
 
     fn canonicalize_type_in_scope(
@@ -2701,50 +2752,120 @@ impl<'a> BloodIndex<'a> {
         lex_ns: &str,
         bind_ns: &str,
         in_test: bool,
-        self_key: Option<&str>,
+        self_target: Option<(&str, &str)>,
         ty: &TypeExpr,
     ) -> TypeExpr {
         match ty {
-            TypeExpr::SelfType => match self_key {
-                Some(k) => TypeExpr::Named {
+            TypeExpr::SelfType => match self_target {
+                Some((pkg, k)) => TypeExpr::Named {
+                    pkg: Some(pkg.to_owned()),
                     path: k.to_owned(),
                     args: Vec::new(),
                 },
                 None => TypeExpr::SelfType,
             },
-            TypeExpr::Named { path, args } => {
-                let cpath = self
-                    .resolve_path(file_idx, lex_ns, bind_ns, in_test, path, is_type_like_decl)
-                    .map(|r| self.decl(r).full_key.clone())
-                    .unwrap_or_else(|| path.clone());
+            TypeExpr::Named { pkg, path, args } => {
+                let (cpkg, cpath) = if pkg.is_some() {
+                    (pkg.clone(), path.clone())
+                } else {
+                    match self.resolve_path(
+                        file_idx,
+                        lex_ns,
+                        bind_ns,
+                        in_test,
+                        path,
+                        is_type_like_decl,
+                    ) {
+                        Some(r) => (
+                            Some(self.pkg_of(r.file_idx).to_owned()),
+                            self.decl(r).full_key.clone(),
+                        ),
+                        None => (None, path.clone()),
+                    }
+                };
                 let cargs = args
                     .iter()
                     .map(|a| {
                         self.canonicalize_type_in_scope(
-                            file_idx, lex_ns, bind_ns, in_test, self_key, a,
+                            file_idx,
+                            lex_ns,
+                            bind_ns,
+                            in_test,
+                            self_target,
+                            a,
                         )
                     })
                     .collect();
                 TypeExpr::Named {
+                    pkg: cpkg,
                     path: cpath,
                     args: cargs,
                 }
             }
-            TypeExpr::View(inner) => {
-                TypeExpr::View(Box::new(self.canonicalize_type_in_scope(
-                    file_idx, lex_ns, bind_ns, in_test, self_key, inner,
-                )))
-            }
-            TypeExpr::Slice(inner) => {
-                TypeExpr::Slice(Box::new(self.canonicalize_type_in_scope(
-                    file_idx, lex_ns, bind_ns, in_test, self_key, inner,
-                )))
-            }
-            TypeExpr::Array(inner) => {
-                TypeExpr::Array(Box::new(self.canonicalize_type_in_scope(
-                    file_idx, lex_ns, bind_ns, in_test, self_key, inner,
-                )))
-            }
+            TypeExpr::View(inner) => TypeExpr::View(Box::new(self.canonicalize_type_in_scope(
+                file_idx,
+                lex_ns,
+                bind_ns,
+                in_test,
+                self_target,
+                inner,
+            ))),
+            TypeExpr::Slice(inner) => TypeExpr::Slice(Box::new(self.canonicalize_type_in_scope(
+                file_idx,
+                lex_ns,
+                bind_ns,
+                in_test,
+                self_target,
+                inner,
+            ))),
+            TypeExpr::Array(inner) => TypeExpr::Array(Box::new(self.canonicalize_type_in_scope(
+                file_idx,
+                lex_ns,
+                bind_ns,
+                in_test,
+                self_target,
+                inner,
+            ))),
+            TypeExpr::Tuple(items) => TypeExpr::Tuple(
+                items
+                    .iter()
+                    .map(|item| {
+                        self.canonicalize_type_in_scope(
+                            file_idx,
+                            lex_ns,
+                            bind_ns,
+                            in_test,
+                            self_target,
+                            item,
+                        )
+                    })
+                    .collect(),
+            ),
+            TypeExpr::Fn { params, ret } => TypeExpr::Fn {
+                params: params
+                    .iter()
+                    .map(|p| {
+                        self.canonicalize_type_in_scope(
+                            file_idx,
+                            lex_ns,
+                            bind_ns,
+                            in_test,
+                            self_target,
+                            p,
+                        )
+                    })
+                    .collect(),
+                ret: ret.as_ref().map(|r| {
+                    Box::new(self.canonicalize_type_in_scope(
+                        file_idx,
+                        lex_ns,
+                        bind_ns,
+                        in_test,
+                        self_target,
+                        r,
+                    ))
+                }),
+            },
             other => other.clone(),
         }
     }
@@ -2771,6 +2892,7 @@ impl<'a> BloodIndex<'a> {
                     scope.self_type.clone()
                 } else {
                     Some(TypeExpr::Named {
+                        pkg: None,
                         path: path.clone(),
                         args: Vec::new(),
                     })
@@ -2842,6 +2964,7 @@ impl<'a> BloodIndex<'a> {
                                     .map(|ct| self.canonicalize_type_in_decl(dref, ct));
                             }
                             return Some(TypeExpr::Named {
+                                pkg: Some(self.pkg_of(dref.file_idx).to_owned()),
                                 path: d.full_key.clone(),
                                 args: Vec::new(),
                             });
@@ -2875,6 +2998,7 @@ impl<'a> BloodIndex<'a> {
                 let d = self.decl(dref);
                 if d.kind == DeclKind::Struct {
                     Some(TypeExpr::Named {
+                        pkg: Some(self.pkg_of(dref.file_idx).to_owned()),
                         path: d.full_key.clone(),
                         args: Vec::new(),
                     })
@@ -2900,6 +3024,7 @@ impl<'a> BloodIndex<'a> {
                             let d = self.decl(dref);
                             if d.kind == DeclKind::Struct {
                                 return Some(TypeExpr::Named {
+                                    pkg: Some(self.pkg_of(dref.file_idx).to_owned()),
                                     path: d.full_key.clone(),
                                     args: Vec::new(),
                                 });
@@ -3017,7 +3142,8 @@ impl<'a> BloodIndex<'a> {
 fn substitute_self_type(ty: &TypeExpr, self_ty: Option<&TypeExpr>) -> TypeExpr {
     match ty {
         TypeExpr::SelfType => self_ty.cloned().unwrap_or(TypeExpr::SelfType),
-        TypeExpr::Named { path, args } => TypeExpr::Named {
+        TypeExpr::Named { pkg, path, args } => TypeExpr::Named {
+            pkg: pkg.clone(),
             path: path.clone(),
             args: args
                 .iter()
@@ -3027,6 +3153,21 @@ fn substitute_self_type(ty: &TypeExpr, self_ty: Option<&TypeExpr>) -> TypeExpr {
         TypeExpr::View(inner) => TypeExpr::View(Box::new(substitute_self_type(inner, self_ty))),
         TypeExpr::Slice(inner) => TypeExpr::Slice(Box::new(substitute_self_type(inner, self_ty))),
         TypeExpr::Array(inner) => TypeExpr::Array(Box::new(substitute_self_type(inner, self_ty))),
+        TypeExpr::Tuple(items) => TypeExpr::Tuple(
+            items
+                .iter()
+                .map(|item| substitute_self_type(item, self_ty))
+                .collect(),
+        ),
+        TypeExpr::Fn { params, ret } => TypeExpr::Fn {
+            params: params
+                .iter()
+                .map(|p| substitute_self_type(p, self_ty))
+                .collect(),
+            ret: ret
+                .as_ref()
+                .map(|r| Box::new(substitute_self_type(r, self_ty))),
+        },
         other => other.clone(),
     }
 }
@@ -3590,6 +3731,164 @@ fn caller(make: fn() -> B) -> i32 {
                 && r.from_id.contains("::app.caller:")
                 && r.to_id.contains("A.run")),
             "shadowing param make must not infer global make() -> A and call A.run: {rels:?}"
+        );
+    }
+
+    #[test]
+    fn cross_package_same_namespace_preserves_receiver_package_identity() {
+        let pkg_a = r#"Package {
+    name: "a",
+    deps: [
+        Dep { name: "b", source: .Path { path: "../b" } },
+    ],
+}"#;
+        let pkg_b = r#"Package { name: "b", deps: [] }"#;
+        let b_src = r#"
+namespace shared
+struct Token {}
+fn Token.run(self: Token) -> i32 { 1 }
+fn make() -> shared.Token { Token {} }
+fn make_opt() -> Option<shared.Token> { .None }
+"#;
+        let a_src = r#"
+namespace shared
+struct Token {}
+fn Token.run(self: Token) -> i32 { 2 }
+fn caller() -> i32 {
+    let t = make()
+    t.run()
+}
+fn caller_opt() -> i32 {
+    if make_opt() is .Some(t) {
+        t.run()
+    } else {
+        0
+    }
+}
+"#;
+        let rels = run(
+            &[
+                ("a/package.blood", pkg_a),
+                ("a/main.blood", a_src),
+                ("b/package.blood", pkg_b),
+                ("b/main.blood", b_src),
+            ],
+            true,
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.starts_with("a/main.blood::shared.caller:")
+                && r.to_id.starts_with("b/main.blood::shared.Token.run:")),
+            "expected a/main.blood caller to bind t.run() to b's Token.run, got {rels:?}"
+        );
+        assert!(
+            !rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.starts_with("a/main.blood::shared.caller:")
+                && r.to_id.starts_with("a/main.blood::shared.Token.run:")),
+            "caller must not bind b.make().run() to a's Token.run: {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.starts_with("a/main.blood::shared.caller_opt:")
+                && r.to_id.starts_with("b/main.blood::shared.Token.run:")),
+            "expected a/main.blood caller_opt to bind t.run() to b's Token.run, got {rels:?}"
+        );
+        assert!(
+            !rels.iter().any(|r| r.kind == "CALLS"
+                && r.from_id.starts_with("a/main.blood::shared.caller_opt:")
+                && r.to_id.starts_with("a/main.blood::shared.Token.run:")),
+            "caller_opt must not bind b.make_opt() unwrap to a's Token.run: {rels:?}"
+        );
+    }
+
+    #[test]
+    fn callable_type_retains_parameter_types_for_param_and_uses_edges() {
+        let src = r#"
+namespace app
+struct User {}
+struct Resp {}
+fn register(cb: fn(User) -> Resp) -> i32 { 0 }
+fn register_closure(cb: (u: User) -> Resp, cb2: User -> Resp, cb3: |User| -> Resp) -> i32 { 0 }
+struct Holder {
+    handler: fn(User) -> Resp,
+}
+type Handler = fn(User) -> Resp
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let has_rel = |kind: &str, from: &str, to: &str| {
+            rels.iter()
+                .any(|r| r.kind == kind && r.from_id.contains(from) && r.to_id.contains(to))
+        };
+        assert!(
+            has_rel("PARAM_TYPE", "::app.register:", "::app.User:"),
+            "expected fn_type param User PARAM_TYPE on register, got {rels:?}"
+        );
+        assert!(
+            has_rel("PARAM_TYPE", "::app.register:", "::app.Resp:"),
+            "expected fn_type return Resp PARAM_TYPE on register, got {rels:?}"
+        );
+        assert!(
+            has_rel("PARAM_TYPE", "::app.register_closure:", "::app.User:"),
+            "expected closure type param User PARAM_TYPE on register_closure, got {rels:?}"
+        );
+        assert!(
+            has_rel("PARAM_TYPE", "::app.register_closure:", "::app.Resp:"),
+            "expected closure type return Resp PARAM_TYPE on register_closure, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.Holder.handler:", "::app.User:"),
+            "expected Holder.handler field USES_TYPE User, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.Holder.handler:", "::app.Resp:"),
+            "expected Holder.handler field USES_TYPE Resp, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.Handler:", "::app.User:"),
+            "expected Handler alias USES_TYPE User, got {rels:?}"
+        );
+        assert!(
+            has_rel("USES_TYPE", "::app.Handler:", "::app.Resp:"),
+            "expected Handler alias USES_TYPE Resp, got {rels:?}"
+        );
+    }
+
+    #[test]
+    fn typed_closure_return_expr_and_expected_fn_type_context() {
+        let src = r#"
+namespace app
+enum State { Ready, Busy }
+enum Other { Idle }
+fn outer() -> Other {
+    let f = || -> State { .Ready }
+    let g = || -> State { return .Ready }
+    let h: fn() -> State = || { .Busy }
+    let b = { () -> State => return .Ready }
+    .Idle
+}
+"#;
+        let rels = run(&[("app/main.blood", src)], true);
+        let ready_rel = rels.iter().find(|r| {
+            r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.outer:")
+                && r.to_id.contains("State.Ready")
+        });
+        let ready_ev_count = ready_rel.map_or(0, |r| r.evidence.len());
+        assert!(
+            ready_ev_count >= 3,
+            "expected at least 3 State.Ready evidence items (closure tail, closure return, typed block return), got {ready_ev_count}: {ready_rel:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.outer:")
+                && r.to_id.contains("State.Busy")),
+            "expected expected fn() -> State closure to bind .Busy to State.Busy, got {rels:?}"
+        );
+        assert!(
+            rels.iter().any(|r| r.kind == "USES_TYPE"
+                && r.from_id.contains("::app.outer:")
+                && r.to_id.contains("Other.Idle")),
+            "expected outer tail .Idle to bind to Other.Idle, got {rels:?}"
         );
     }
 }

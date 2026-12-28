@@ -404,7 +404,7 @@ const CASES: &[Case] = &[
         base: "namespace app\n\n@derive(Eq)\nstruct Item {\n    val: i32,\n}\n\nfn compute() -> i32 {\n    1\n}\n\nfn other() -> i32 {\n    2\n}\n",
         comment: &[("    1\n", "    // note\n    1\n"), ("\nfn other", "\n// between\n\nfn other")],
         whitespace: &[("fn compute() -> i32 {", "fn compute()->i32{"), ("    2\n", "    2  \n")],
-        edit: ("    1\n", "    3\n"), edited: "compute" },
+        edit: ("    1\n", "    3\n"), edited: "app.compute" },
     Case { language: "Solidity", path: "a.sol",
         base: "pragma solidity ^0.8.0;\n\ncontract C {\n    function m() public pure returns (uint) {\n        return 1;\n    }\n\n    function f() public pure returns (uint) {\n        return 2;\n    }\n}\n",
         comment: &[("        return 1;", "        // note\n        return 1;"), ("    function f", "    /* between */\n\n    function f")],

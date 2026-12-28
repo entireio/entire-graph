@@ -227,7 +227,7 @@ func engineLanguageMatrix() []languageFixture {
 			relations: []string{"DEFINES", "CONTAINS", "IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
 		}, languageFixture{
 			dir: "blood", symbols: []string{
-				"namespace:app", "struct:Ledger", "field:total", "enum:Status", "variant:Ok", "trait:Addable", "impl:impl Addable for Ledger", "service:Store", "layer:MemStore", "bundle:Env", "method:add", "function:ledger_double", "test:ledger works",
+				"namespace:app", "struct:Ledger", "field:total", "enum:Status", "variant:Ok", "trait:Addable", "impl:app.impl Addable for Ledger", "service:Store", "layer:MemStore", "bundle:Env", "method:add", "function:ledger_double", "test:ledger works",
 			},
 			relations: []string{"DEFINES", "CONTAINS", "CALLS", "IMPLEMENTS", "OVERRIDES", "PARAM_TYPE", "RETURNS_TYPE", "RESOURCE_DEPENDS_ON", "CONFIGURES", "TESTS", "USES_TYPE", "CONSTRUCTS"},
 		})
