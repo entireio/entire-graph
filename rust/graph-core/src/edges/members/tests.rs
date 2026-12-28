@@ -313,6 +313,59 @@ fn php_type_operators_relate_the_code_that_names_them() {
 }
 
 #[test]
+fn php_enum_cases_use_the_declaring_enum() {
+    let rows = edges(
+        "PHP",
+        &[
+            (
+                "Role.php",
+                r#"<?php
+namespace App;
+enum Role: string {
+    #[Deprecated]
+    case Viewer = 'viewer';
+    case Admin = 'admin';
+    public function active() { return $this === self::Viewer; }
+    public static function first() { return static::Viewer; }
+}
+enum Other { case Viewer; }
+function otherRole() { return Other::Viewer; }
+function choose() { return Role /* owner */ :: Viewer->value; }
+function dynamic($Role, $obj) { return [$Role::Viewer, $obj->Role::Viewer]; }
+function ignored() { return [Role::Viewer(), 'Role::Admin', Missing::Viewer]; }
+"#,
+            ),
+            (
+                "Reader.php",
+                r#"<?php
+namespace Client;
+use App\Role as Permission;
+function imported() { return Permission::Viewer; }
+function qualified() { return \App\Role::Viewer; }
+"#,
+            ),
+        ],
+    );
+    let reads: Vec<_> = rows
+        .iter()
+        .filter(|r| r.contains(" READS_FIELD "))
+        .cloned()
+        .collect();
+    assert_eq!(
+        reads,
+        want(&[
+            "App.Role.active READS_FIELD App.Role.Viewer",
+            "App.Role.first READS_FIELD App.Role.Viewer",
+            "App.choose READS_FIELD App.Role.Viewer",
+            "App.otherRole READS_FIELD App.Other.Viewer",
+            "Client.imported READS_FIELD App.Role.Viewer",
+            "Client.qualified READS_FIELD App.Role.Viewer",
+        ])
+    );
+    assert!(rows.iter().any(|r| r == "App.choose USES_TYPE App.Role"));
+}
+
+#[test]
 fn csharp_type_arguments_relate_their_user() {
     let rows = edges(
         "C#",

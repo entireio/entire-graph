@@ -478,3 +478,37 @@ $b = Other::call();
 		}
 	}
 }
+
+func TestPHPEnumReadCapabilityMatchesSnapshot(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "Role.php", `<?php
+enum Role { case Viewer; case Admin; }
+function pick() { return Role::Viewer; }
+`)
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	symbols := make(map[string]SymbolRecord)
+	for _, s := range snapshot.Symbols {
+		symbols[s.QualifiedName] = s
+	}
+	role, viewer, admin, pick := symbols["Role"], symbols["Role.Viewer"], symbols["Role.Admin"], symbols["pick"]
+	if role.ID == "" || viewer.ContainerID != role.ID || admin.ContainerID != role.ID || pick.ID == "" {
+		t.Fatalf("missing PHP enum or members: %+v", symbols)
+	}
+	var reads, uses bool
+	for _, r := range snapshot.Relations {
+		if r.Type == "READS_FIELD" && r.ToID == admin.ID {
+			t.Fatalf("unexpected reader of Role.Admin: %+v", r)
+		}
+		if r.FromID == pick.ID {
+			reads = reads || r.Type == "READS_FIELD" && r.ToID == viewer.ID
+			uses = uses || r.Type == "USES_TYPE" && r.ToID == role.ID
+		}
+	}
+	advertised := Capabilities().OptionalLocalOnlyFeatures["php_enum_member_reads"]
+	if reads != advertised || RustEngineEnabled() && (!reads || !uses) {
+		t.Fatalf("PHP enum reads advertised=%t observed=%t uses enum=%t", advertised, reads, uses)
+	}
+}

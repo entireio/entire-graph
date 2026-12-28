@@ -159,6 +159,20 @@ func impactSectionHas(section impactSection, qualifiedName, direction string) bo
 	return false
 }
 
+func TestImpactPHPEnumCase(t *testing.T) {
+	t.Parallel()
+	repo := impactMembersRepo(t, "php-enum")
+	viewer := impactMembersJSON(t, repo, "Viewer")
+	if viewer.Focus.QualifiedName != "Role.Viewer" || viewer.Readers == nil ||
+		len(viewer.Readers.Entries) != 1 || !impactSectionHas(*viewer.Readers, "defaultRole", "in") {
+		t.Fatalf("expected only defaultRole to read Role.Viewer, got %+v, readers %+v", viewer.Focus, viewer.Readers)
+	}
+	admin := impactMembersJSON(t, repo, "Admin")
+	if admin.Focus.QualifiedName != "Role.Admin" || admin.Readers != nil {
+		t.Fatalf("expected unread Role.Admin, got %+v, readers %+v", admin.Focus, admin.Readers)
+	}
+}
+
 // A reader in a file that failed to parse is never confirmed evidence.
 func TestImpactReadersInAFlaggedFileArePartial(t *testing.T) {
 	t.Parallel()
