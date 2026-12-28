@@ -441,44 +441,16 @@ pub(super) fn select<'a>(
 ) -> Option<(&'a Symbol, &'static str)> {
     use crate::syntax::python_scopes::Annotation;
     let type_imports = &modules.type_imports;
-    if !test && file.language == "OCaml" {
-        if let Some((module, leaf)) = name.rsplit_once('.') {
-            // A type inside a structure has a bare symbol name. Check the
-            // actual enclosing module before considering another file.
-            let choices = all
-                .get(leaf)?
-                .iter()
-                .copied()
-                .filter(|to| accept(to) && compatible(s, to));
-            if let Some(m) = file
-                .symbols
-                .iter()
-                .find(|m| m.kind == "module" && m.qualified_name == module)
-            {
-                let local = choices.clone().find(|to| {
-                    to.file_path == file.path
-                        && m.source_start_byte <= to.source_start_byte
-                        && to.source_end_byte <= m.source_end_byte
-                });
-                return local.map(|to| (to, "exact"));
-            }
-            let mut units = choices.filter(|to| {
-                let stem = std::path::Path::new(to.file_path.as_str())
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .unwrap_or_default();
-                let mut unit = stem.to_owned();
-                if let Some(first) = unit.get_mut(..1) {
-                    first.make_ascii_uppercase();
-                }
-                unit == module && to.file_path != file.path
-            });
-            let target = units.next()?;
-            return units
-                .next()
-                .is_none()
-                .then_some((target, "import_resolved"));
-        }
+    if !test && file.language == "OCaml" && name.contains('.') {
+        let sites = crate::syntax::ocaml_modules::type_sites(file)?;
+        let at = sites.get(&s.source_start_byte)?.get(name)?.at;
+        let to = *modules.ocaml_types.get(file.path.as_str())?.get(&at)?;
+        let resolution = if to.file_path == file.path {
+            "exact"
+        } else {
+            "import_resolved"
+        };
+        return Some((to, resolution));
     }
     let lookup = if test {
         name
@@ -831,8 +803,13 @@ pub(crate) fn resolve_with_sites<'a>(
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
     let apex_types = apex::Types::new(inv);
-    let modules = modules::Modules::new(inv);
+    let mut modules = modules::Modules::new(inv);
     let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
+    // Resolve OCaml module paths once before the parallel passes. Only
+    // the immutable targets cross threads, never the mutable scope walker.
+    if files.iter().any(|file| file.language == "OCaml") {
+        modules.ocaml_types = ocaml::qualified_types(inv, &all);
+    }
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
@@ -1094,8 +1071,8 @@ pub(crate) fn resolve_with_sites<'a>(
                     // An OCaml signature may include the complete right-hand side.
                     // Only the grammar can separate patterns and expressions from
                     // the names of types, even inside a single pair of parentheses.
-                    if let Some(types) = crate::syntax::namespaces::sites(f)
-                        .and_then(|sites| sites.ocaml.get(&s.source_start_byte))
+                    if let Some(types) = crate::syntax::ocaml_modules::type_sites(f)
+                        .and_then(|sites| sites.get(&s.source_start_byte))
                     {
                         for (name, role) in types {
                             if pass == 0 {

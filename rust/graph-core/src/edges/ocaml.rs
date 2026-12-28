@@ -132,12 +132,80 @@ pub(super) fn files(files: &[File]) -> Files<'_> {
     out
 }
 
+pub(super) type QualifiedTypes<'a> = HashMap<&'a str, HashMap<usize, &'a Symbol>>;
+
+pub(super) fn qualified_types<'a>(inv: &'a Inventory, all: &ByName<'a>) -> QualifiedTypes<'a> {
+    let modules = std::cell::OnceCell::new();
+    let mut targets = QualifiedTypes::new();
+    for file in inv.files.iter().filter(|f| {
+        f.language == "OCaml"
+            && !crate::incremental::reused(f)
+            && f.symbols
+                .iter()
+                .any(|s| matches!(s.kind.as_str(), "function" | "method"))
+    }) {
+        let Some(sites) = crate::syntax::ocaml_modules::type_sites(file) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&file.content);
+        let scope = std::cell::OnceCell::new();
+        for (name, role) in sites.values().flatten() {
+            let Some((path, leaf)) = name.rsplit_once('.') else {
+                continue;
+            };
+            let Some(candidates) = all.get(leaf) else {
+                continue;
+            };
+            let scope = scope.get_or_init(|| {
+                self::scope(
+                    &file.path,
+                    &text,
+                    &file.symbols,
+                    modules.get_or_init(|| files(&inv.files)),
+                )
+            });
+            let Lookup::Found(view) = scope.resolve(role.at, path, false) else {
+                continue;
+            };
+            let Lookup::Found(mut found) =
+                scope.follow(leaf, &view, |v| scope.member_step(v, candidates, true))
+            else {
+                continue;
+            };
+            if found.iter().any(|to| to.file_path.ends_with(".ml")) {
+                found.retain(|to| !to.file_path.ends_with(".mli"));
+            }
+            if let [to] = found.as_slice() {
+                targets.entry(&file.path).or_default().insert(role.at, *to);
+            }
+        }
+    }
+    targets
+}
+
 /// The module name a file defines, `geo` for `lib/geo.ml`.
 fn root(path: &str) -> &str {
     stem(path).rsplit('/').next().unwrap_or_default()
 }
 
 impl Files<'_> {
+    // OCaml type declarations have bare symbol names and no container ID.
+    // Use the declaration's own lexical structure to identify its owner.
+    fn type_owner(&self, s: &Symbol) -> Option<Vec<&str>> {
+        if s.file_path.ends_with(".mli") {
+            return Some(Vec::new());
+        }
+        let tree = self.tree(*self.by_path.get(s.file_path.as_str())?)?;
+        let enclosing = tree.nested_declared.holding(s.source_start_byte, NESTING)?;
+        Some(
+            enclosing
+                .into_iter()
+                .rev()
+                .map(|i| tree.declared[i].name.as_str())
+                .collect(),
+        )
+    }
+
     /// An implementation's tree, read at the first request. None when the
     /// tree has an error.
     fn tree(&self, file: usize) -> Option<&Modules> {
@@ -589,11 +657,22 @@ impl<'a> Scope<'a> {
     /// declared directly in the module at that path.
     fn member<'s>(&self, view: &View, candidates: &[&'s Symbol]) -> Lookup<Vec<&'s Symbol>> {
         let name = candidates.first().map_or("", |s| s.name.as_str());
-        self.follow(name, view, |view| self.member_step(view, candidates))
+        self.follow(name, view, |view| self.member_step(view, candidates, false))
     }
 
-    fn member_step<'s>(&self, view: &View, candidates: &[&'s Symbol]) -> Step<Vec<&'s Symbol>> {
-        let callable = |s: &&Symbol| matches!(s.kind.as_str(), "function" | "method");
+    fn member_step<'s>(
+        &self,
+        view: &View,
+        candidates: &[&'s Symbol],
+        types: bool,
+    ) -> Step<Vec<&'s Symbol>> {
+        let eligible = |s: &&Symbol| {
+            if types {
+                is_type(s)
+            } else {
+                matches!(s.kind.as_str(), "function" | "method")
+            }
+        };
         match view {
             // A path nested deeper than NESTING cannot tell.
             View::File(_, path) if path.len() >= NESTING => Step::Done(Lookup::Unknown),
@@ -604,12 +683,17 @@ impl<'a> Scope<'a> {
                 let found: Vec<_> = candidates
                     .iter()
                     .copied()
-                    .filter(callable)
+                    .filter(eligible)
                     .filter(|s| {
                         s.language == "OCaml"
                             && module.eq_ignore_ascii_case(root(&s.file_path))
                             && !self.files.owners.contains(s.container_id.as_str())
-                            && (self.files.chain(&s.container_id)).is_some_and(|c| c == *path)
+                            && (if types {
+                                self.files.type_owner(s)
+                            } else {
+                                self.files.chain(&s.container_id)
+                            })
+                            .is_some_and(|c| c == *path)
                             && !self.files.is_opened_value(s)
                     })
                     .collect();
@@ -651,8 +735,19 @@ impl<'a> Scope<'a> {
                 let own = candidates
                     .iter()
                     .copied()
-                    .filter(callable)
-                    .filter(|s| s.container_id == symbol.id && !self.files.is_opened_value(s))
+                    .filter(eligible)
+                    .filter(|s| {
+                        if types {
+                            return s.file_path == symbol.file_path
+                                && self
+                                    .tree()
+                                    .and_then(|tree| {
+                                        tree.nested_declared.holding(s.source_start_byte, NESTING)
+                                    })
+                                    .is_some_and(|owners| owners.first() == Some(&i));
+                        }
+                        s.container_id == symbol.id && !self.files.is_opened_value(s)
+                    })
                     .max_by_key(|s| s.source_start_byte)
                     .map(|s| (s.source_start_byte, vec![s]));
                 self.provided(&m.includes, own)

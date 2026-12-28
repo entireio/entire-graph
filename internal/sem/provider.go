@@ -199,7 +199,7 @@ var ooRelationSupport = map[string][]string{
 	"Haskell":       {"USES_TYPE", "PARAM_TYPE"},
 	"Julia":         {"USES_TYPE", "PARAM_TYPE", "DATA_FLOWS"},
 	"Lua":           {"DATA_FLOWS"},
-	"OCaml":         {"USES_TYPE", "PARAM_TYPE"},
+	"OCaml":         {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
 	// Objective-C compiles through the same C extraction path as C and C++, so a
 	// parameter or return type that names a type the repository defines reaches
 	// the same signature-type pass they do. Only the earlier probe hid it: it

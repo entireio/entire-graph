@@ -4,6 +4,14 @@
 use crate::model::*;
 
 fn type_edges(language: &str, files: &[(&str, &str)]) -> Vec<String> {
+    type_edges_with(language, files, |to| to.name.clone())
+}
+
+fn type_edges_with(
+    language: &str,
+    files: &[(&str, &str)],
+    target: impl Fn(&Symbol) -> String,
+) -> Vec<String> {
     let mut inv = Inventory {
         full: true,
         ..Default::default()
@@ -26,7 +34,7 @@ fn type_edges(language: &str, files: &[(&str, &str)]) -> Vec<String> {
         }
         let from = symbols().find(|s| s.id == r.from_id).unwrap();
         let to = symbols().find(|s| s.id == r.to_id).unwrap();
-        edges.push(format!("{} {} {}", from.qualified_name, r.kind, to.name));
+        edges.push(format!("{} {} {}", from.qualified_name, r.kind, target(to)));
     });
     edges.sort();
     edges.dedup();
@@ -59,6 +67,12 @@ let local x = let user = x in user
 let labelled ~(user : string) = user
 let generic (x : 't) = x
 let scoped (type t) (x : t) = (x : t)
+let after (type u) (x : t) = x
+let poly : type t. t -> user = fun _ -> ""
+let coerce ?(value = (1 :> t)) () = value
+class printer = object
+  method show (x : t) : user = string_of_int x
+end
 let control (x : t) : user = string_of_int x
 let same (t : t) : t = t
 let cast x = (x : user)
@@ -71,7 +85,10 @@ let labelled_type ~(value : user) = value
     assert_eq!(
         edges,
         [
+            "after PARAM_TYPE t",
+            "after USES_TYPE t",
             "cast USES_TYPE user",
+            "coerce USES_TYPE t",
             "control PARAM_TYPE t",
             "control RETURNS_TYPE user",
             "control USES_TYPE t",
@@ -80,6 +97,12 @@ let labelled_type ~(value : user) = value
             "labelled_type USES_TYPE user",
             "pair PARAM_TYPE t",
             "pair USES_TYPE t",
+            "poly RETURNS_TYPE user",
+            "poly USES_TYPE user",
+            "printer.show PARAM_TYPE t",
+            "printer.show RETURNS_TYPE user",
+            "printer.show USES_TYPE t",
+            "printer.show USES_TYPE user",
             "same PARAM_TYPE t",
             "same RETURNS_TYPE t",
             "same USES_TYPE t",
@@ -147,6 +170,55 @@ let other (x : Other.user) = x
             "ok USES_TYPE item",
             "other PARAM_TYPE user",
             "other USES_TYPE user"
+        ]
+    );
+}
+
+#[test]
+fn ocaml_module_type_owners() {
+    let edges = type_edges_with(
+        "OCaml",
+        &[
+            (
+                "client.ml",
+                r#"module M = struct
+  module Id = struct type t = int end
+  type t = { id : Id.t }
+  let inner (x : Id.t) = x
+end
+module A = M
+module B = struct include A end
+let direct (x : M.t) = x
+let alias (x : A.t) = x
+let included (x : B.t) = x
+let nested (x : M.Id.t) = x
+let paired (x : Other.user) = x
+let hidden (x : Other.t) = x
+"#,
+            ),
+            (
+                "other.ml",
+                "type user = string\nmodule Hidden = struct type t = int end\n",
+            ),
+            ("other.mli", "type user\n"),
+        ],
+        |to| format!("{}:{}", to.file_path, to.start_line),
+    );
+    assert_eq!(
+        edges,
+        [
+            "M.inner PARAM_TYPE client.ml:2",
+            "M.inner USES_TYPE client.ml:2",
+            "alias PARAM_TYPE client.ml:3",
+            "alias USES_TYPE client.ml:3",
+            "direct PARAM_TYPE client.ml:3",
+            "direct USES_TYPE client.ml:3",
+            "included PARAM_TYPE client.ml:3",
+            "included USES_TYPE client.ml:3",
+            "nested PARAM_TYPE client.ml:2",
+            "nested USES_TYPE client.ml:2",
+            "paired PARAM_TYPE other.ml:1",
+            "paired USES_TYPE other.ml:1",
         ]
     );
 }

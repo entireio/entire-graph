@@ -1,0 +1,7 @@
+OCaml annotations follow a module alias and select the implementation when its interface declares the same type.
++ USES_TYPE OCaml:client.ml:function:by_alias -> OCaml:client.ml:type:item exact
++ PARAM_TYPE OCaml:client.ml:function:by_alias -> OCaml:client.ml:type:item exact
++ USES_TYPE OCaml:client.ml:function:by_unit -> OCaml:other.ml:type:user import_resolved
++ PARAM_TYPE OCaml:client.ml:function:by_unit -> OCaml:other.ml:type:user import_resolved
+- USES_TYPE OCaml:client.ml:function:by_unit -> OCaml:other.mli:type:user
+- PARAM_TYPE OCaml:client.ml:function:by_unit -> OCaml:other.mli:type:user

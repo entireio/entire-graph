@@ -1265,11 +1265,12 @@ pub(crate) fn resolve_masked_with_sites(
         failures.extend(index.failures());
     }
     failures.extend(inv.files.iter().filter_map(|f| {
-        f.namespace_sites
-            .get()?
-            .as_ref()
-            .err()
-            .map(|d| (**d).clone())
+        let error = if f.language == "OCaml" {
+            f.ocaml_types.get()?.as_ref().err()
+        } else {
+            f.namespace_sites.get()?.as_ref().err()
+        };
+        error.map(|d| (**d).clone())
     }));
     failures.extend(scope_failures.into_inner().into_values());
     // After the ordinary scans: an edge they already emit keeps their row,

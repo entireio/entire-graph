@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 #[derive(Default, Debug)]
 pub(crate) struct Role {
+    pub at: usize,
     pub parameter: bool,
     pub result: bool,
 }
@@ -20,7 +21,23 @@ enum Position {
     Body,
 }
 
-pub(crate) fn type_sites(file: &File) -> Option<TypeSites> {
+pub(crate) fn type_sites(file: &File) -> Option<&TypeSites> {
+    file.ocaml_types
+        .get_or_init(|| {
+            collect(file).map(Box::new).ok_or_else(|| {
+                Box::new(diagnostic(
+                    &file.path,
+                    "E_PARSE_TIMEOUT",
+                    "tree-sitter timed out recovering OCaml type positions".into(),
+                ))
+            })
+        })
+        .as_ref()
+        .ok()
+        .map(Box::as_ref)
+}
+
+fn collect(file: &File) -> Option<TypeSites> {
     // The implementation grammar accepts interface items inside a signature.
     // The declaration mask replaces `val` with a dummy `let`, losing its type.
     let interface;
@@ -46,6 +63,11 @@ pub(crate) fn type_sites(file: &File) -> Option<TypeSites> {
     let mut stack = vec![(root, None, Body)];
     while let Some((node, mut owner, mut position)) = stack.pop() {
         let at = node.start();
+        // The walk visits siblings in source order. Retire an earlier
+        // binding before a new abstract type can cover it on the stack.
+        while bound.last().is_some_and(|&(_, end)| end <= at) {
+            bound.pop();
+        }
         match node.ty() {
             b"value_definition" if owners.contains(&at) => {
                 if let Some(StructureItem::Group(members)) =
@@ -76,9 +98,6 @@ pub(crate) fn type_sites(file: &File) -> Option<TypeSites> {
                     continue;
                 };
                 let name = leaf.text(src);
-                while bound.last().is_some_and(|&(_, end)| end <= at) {
-                    bound.pop();
-                }
                 if leaf.start() == at && bound.iter().any(|&(n, _)| n == name) {
                     continue;
                 }
@@ -110,7 +129,10 @@ pub(crate) fn type_sites(file: &File) -> Option<TypeSites> {
                     .entry(start - offset)
                     .or_default()
                     .entry(path)
-                    .or_default();
+                    .or_insert_with(|| Role {
+                        at: at - offset,
+                        ..Default::default()
+                    });
                 role.parameter |= position == Parameter;
                 role.result |= matches!(position, Result | Signature);
                 continue;

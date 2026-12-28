@@ -49,6 +49,7 @@ struct PythonExports {
 
 pub struct Modules<'a> {
     pub(super) type_imports: type_imports::Index<'a>,
+    pub(super) ocaml_types: ocaml::QualifiedTypes<'a>,
     local: Arc<structure::Index>,
     declared: HashMap<(&'a str, &'a str), Option<usize>>,
     pubspecs: HashMap<&'a str, &'a str>,
@@ -387,6 +388,7 @@ impl<'a> Modules<'a> {
             declared: HashMap::new(),
             pubspecs: HashMap::new(),
             inv,
+            ocaml_types: Default::default(),
             go: go_targets(inv),
             packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),

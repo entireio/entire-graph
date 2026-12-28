@@ -118,7 +118,7 @@ var languageMatrix = []languageFixture{
 			return os.Getenv("ENTIRE_GRAPH_ENGINE") == "go"
 		},
 	},
-	{dir: "ocaml", symbols: []string{"type:ledger", "module:Ledgers", "function:add", "function:double"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "USES_TYPE"}},
+	{dir: "ocaml", symbols: []string{"type:ledger", "module:Ledgers", "function:add", "function:double", "function:identity"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"}},
 	{dir: "perl", symbols: []string{"module:Ledger", "function:new", "function:add", "function:ledger_double"}, relations: []string{"DEFINES", "CALLS"}},
 	{dir: "php", symbols: []string{"class:Ledger", "method:add", "function:ledgerDouble"}, relations: []string{"DEFINES", "CONTAINS", "CALLS", "CONSTRUCTS"}},
 	{dir: "protobuf", symbols: []string{"message:Ledger", "message:AddRequest", "service:LedgerService", "rpc:Add"}, relations: []string{"DEFINES", "CONTAINS", "HANDLES_GRPC"}},
