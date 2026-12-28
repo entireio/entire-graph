@@ -112,6 +112,24 @@ falls back to a matching complete index or a fresh build before any cached
 prefix is printed. A successful bounded capture of a fresh build replaces
 the damaged entry.
 
+### Private ignore rules
+
+Use `.git/info/graphignore` at the repository root to exclude paths without
+committing a rule. Linked worktrees share the file in Git's common directory.
+For rules across repositories, use `$XDG_CONFIG_HOME/entire/graphignore`
+or `~/.config/entire/graphignore` when `XDG_CONFIG_HOME` is unset or relative.
+Both files are optional. Use UTF-8, the same patterns as `.graphignore`,
+and paths relative to the selected repository root. For example, put
+`/scratch/` on a line to exclude that directory even if its files are tracked.
+
+These are private caller rules. They apply in both working-tree and committed
+views and are omitted from repository exclusion reports. The user file
+overrides repository rules, then the checkout file overrides the user file.
+Built-in credential exclusions still apply. All repository graph readers
+accept repeatable `--ignore-file` and `--include-file` overrides, in that
+order. Relative flag paths resolve under `--repo`. A missing explicit file
+is an error. Use an include file to reopen paths inside an excluded directory.
+
 ### What a cache entry is keyed on
 
 A search-snapshot entry is a function of: the cache format version, the
@@ -119,8 +137,9 @@ repository identity (derived from the Git remote; every remote-less
 `local/<name>` checkout shares one identity term), the provider version, the committed `HEAD` tree hash, the profile, the parse-size
 and file-count limits, any file-subset selection, the paths **and contents** of
 `--ignore-file`/`--include-file` inputs in caller order, and the contents of
-`.graphignore`. Change any of these and the next query builds a new entry;
-matching all of them is what "cache hit" means. A legacy worktree discriminator
+`.graphignore` and both private ignore files. Change any of these and the
+next query builds a new entry. A cache hit requires all of them to match.
+A legacy worktree discriminator
 remains in the envelope only to reject retired entries; it is not a current key
 term because working-tree snapshots cannot receive persistent keys.
 [ADR 0002](adr/0002-committed-tree-cache-key.md) records why the key is total
@@ -218,8 +237,8 @@ committed objects directly and skip verification.
 `entire graph index` builds and verifies one committed snapshot. Both
 `--head` and verified working-tree queries can reuse it with the same engine,
 profile, cache directory, ordered ignore/include inputs and unchanged
-`.graphignore`. The default profile is `full` for `index` and `fast` for
-`query`. The installed agent guide explicitly asks
+repository and private ignore files. The default profile is `full` for
+`index` and `fast` for `query`. The installed agent guide explicitly asks
 for `--profile full --head --format agent --max-context-bytes 4096`, so its
 queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
