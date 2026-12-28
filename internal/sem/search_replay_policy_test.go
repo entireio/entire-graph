@@ -155,7 +155,7 @@ func TestParseByteLimitSeparatesStatusAndSessionReplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		key, _, ok := HeadKeyWithoutGit(repo)
+		key, _, ok := HeadKeyWithoutGit(repo, limit)
 		if !ok || policy.Fingerprint() == "" {
 			t.Fatal("missing key")
 		}

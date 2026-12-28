@@ -287,7 +287,7 @@ func TestAnEntryThatFailedToLandLeavesNoSize(t *testing.T) {
 			repo := statuslineSizedRepo(t)
 			cacheDir := t.TempDir()
 			commit, tree := rev(t, repo, "HEAD"), rev(t, repo, "HEAD^{tree}")
-			head, _, _, err := sem.HeadIndexEntries(t.Context(), repo, "test", cacheDir, commit, tree, 0)
+			head, _, _, err := sem.HeadIndexEntries(t.Context(), repo, "test", cacheDir, commit, tree, 0, 0)
 			if err != nil || len(head) == 0 {
 				t.Fatalf("HEAD's index entries: %v (%d)", err, len(head))
 			}

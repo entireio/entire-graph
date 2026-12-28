@@ -112,20 +112,14 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	var resolution sem.IndexResolutionStats
 	var timings sem.IndexTimings
 	var store sem.IndexStoreStats
-	snapOptions := sem.ProviderSnapshotOptions{
-		MaxParseBytes:    opts.maxParseBytes,
-		Workers:          flags.Workers,
-		IndexResolution:  &resolution,
-		IndexFilesReused: &reused,
-		IndexMisses:      &misses,
-		IndexTimings:     &timings,
-		IndexStore:       &store,
-		NoNetwork:        true,
-		Profile:          profile,
-		IgnoreFiles:      flags.IgnoreFiles,
-		IncludeFiles:     flags.IncludeFiles,
-		ForceRebuild:     flags.Force,
-	}
+	snapOptions := opts.snapshotOptions(profile, false, flags.IgnoreFiles, flags.IncludeFiles)
+	snapOptions.Workers = flags.Workers
+	snapOptions.IndexResolution = &resolution
+	snapOptions.IndexFilesReused = &reused
+	snapOptions.IndexMisses = &misses
+	snapOptions.IndexTimings = &timings
+	snapOptions.IndexStore = &store
+	snapOptions.ForceRebuild = flags.Force
 	// Draw a live progress bar on stderr when it's a terminal. It only fires on a
 	// cache miss (the build emits the events); a cache hit returns instantly with
 	// nothing drawn. stdout is left untouched so piped JSON stays clean.

@@ -178,14 +178,8 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	}
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
-	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
-		MaxParseBytes: opts.maxParseBytes,
-		NoNetwork:     true,
-		Worktree:      flags.Worktree,
-		IgnoreFiles:   flags.IgnoreFile,
-		IncludeFiles:  flags.IncludeFile,
-		Profile:       profile,
-	}, cacheDir, flags.DisableCache, defLookupFocus(flags, symbols), opts.Env.TraceLoad, opts.Stderr)
+	snapshotOptions := opts.snapshotOptions(profile, flags.Worktree, flags.IgnoreFile, flags.IncludeFile)
+	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, snapshotOptions, cacheDir, flags.DisableCache, defLookupFocus(flags, symbols), opts.Env.TraceLoad, opts.Stderr)
 	if err != nil {
 		return err
 	}
@@ -237,7 +231,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		query.Symbol = symbol
 		response := buildDefResponse(snapshot, query)
 		if len(response.Declarations) == 0 {
-			response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, symbol)
+			response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, snapshotOptions, snapshot.Header.PartialFailures, symbol, "")
 		}
 		response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 		for _, warning := range response.Warnings {

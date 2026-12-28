@@ -243,11 +243,12 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	}
 	// The producer is computed once so all three scope builders bind the same binary identity.
 	producer := opts.sessionProducer()
+	snapshotOptions := opts.snapshotOptions(profile, flags.Worktree, flags.IgnoreFiles, flags.IncludeFiles)
 	replayOptions := sem.SearchOptions{
-		Worktree:      flags.Worktree,
-		IgnoreFiles:   flags.IgnoreFiles,
-		IncludeFiles:  flags.IncludeFiles,
-		MaxParseBytes: opts.maxParseBytes,
+		Worktree:      snapshotOptions.Worktree,
+		IgnoreFiles:   snapshotOptions.IgnoreFiles,
+		IncludeFiles:  snapshotOptions.IncludeFiles,
+		MaxParseBytes: snapshotOptions.MaxParseBytes,
 	}
 	var (
 		scope               searchSessionScope
@@ -360,13 +361,13 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		flags.MaxContextBytes = 0
 	}
 	response, err := sem.SearchRepository(ctx, repo, opts.Version, flags.Query, sem.SearchOptions{
-		MaxParseBytes:     opts.maxParseBytes,
+		MaxParseBytes:     snapshotOptions.MaxParseBytes,
 		In:                flags.In,
 		Ranking:           flags.Ranking,
 		RankingComponents: flags.Format == "json",
-		Worktree:          flags.Worktree,
-		IgnoreFiles:       flags.IgnoreFiles,
-		IncludeFiles:      flags.IncludeFiles,
+		Worktree:          snapshotOptions.Worktree,
+		IgnoreFiles:       snapshotOptions.IgnoreFiles,
+		IncludeFiles:      snapshotOptions.IncludeFiles,
 		Profile:           profile,
 		TopK:              flags.TopK,
 		ContextLines:      flags.ContextLines,
@@ -470,7 +471,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		// A one-word query that found nothing may name a symbol in a file the
 		// graph skips. Like the warnings, this sits outside the answer.
 		if query := strings.TrimSpace(flags.Query); len(response.Results) == 0 && query != "" && !strings.ContainsAny(query, " \t\n") {
-			mentions, total := skippedMentionsIn(ctx, repo, flags.IgnoreFiles, flags.IncludeFiles, profile, response.PartialFailures, query, flags.In)
+			mentions, total := skippedMentionsIn(ctx, repo, snapshotOptions, response.PartialFailures, query, flags.In)
 			writeSkippedMentions(opts.Stdout, query, mentions, total)
 		}
 	}

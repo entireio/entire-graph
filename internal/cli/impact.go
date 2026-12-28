@@ -221,14 +221,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
-	snapshotOptions := sem.ProviderSnapshotOptions{
-		MaxParseBytes: opts.maxParseBytes,
-		NoNetwork:     true,
-		Worktree:      flags.Worktree,
-		IgnoreFiles:   flags.IgnoreFile,
-		IncludeFiles:  flags.IncludeFile,
-		Profile:       profile,
-	}
+	snapshotOptions := opts.snapshotOptions(profile, flags.Worktree, flags.IgnoreFile, flags.IncludeFile)
 	if flags.Worktree {
 		report.update("Discovering source files", "Working tree, including uncommitted changes")
 	} else {
@@ -270,7 +263,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	}
 	finalizeImpactEvidence(&response, &snapshot.Header)
 	if response.FocusMatchesTotal == 0 {
-		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol)
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, snapshotOptions, snapshot.Header.PartialFailures, flags.Symbol, "")
 	}
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	report.update("Preparing results", "Grouping callers and tests; formatting the summary")

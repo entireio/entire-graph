@@ -124,13 +124,7 @@ func runContext(ctx context.Context, opts Options, args []string) error {
 	}
 	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	started := time.Now()
-	storeOptions := sem.ProviderSnapshotOptions{
-		MaxParseBytes: opts.maxParseBytes,
-		NoNetwork:     true,
-		IgnoreFiles:   flags.IgnoreFiles,
-		IncludeFiles:  flags.IncludeFiles,
-		Profile:       profile,
-	}
+	storeOptions := opts.snapshotOptions(profile, false, flags.IgnoreFiles, flags.IncludeFiles)
 	var result sem.SearchStoreContext
 	if flags.AllowAncestor > 0 {
 		result, err = sem.LoadSearchStoreContextAllowingAncestor(ctx, repo, opts.Version, cacheDir, flags.Task, storeOptions,

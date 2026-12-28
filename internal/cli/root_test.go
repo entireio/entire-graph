@@ -450,6 +450,7 @@ func TestProviderRecordsCacheDoesNotReplaySameTreeCommitHeader(t *testing.T) {
 }
 
 func TestGraphParseByteLimit(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "1")
 	repo, cache := t.TempDir(), t.TempDir()
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Graph Test")
@@ -468,7 +469,7 @@ func TestGraphParseByteLimit(t *testing.T) {
 		t.Helper()
 		t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", limit)
 		var out bytes.Buffer
-		opts := Options{Stdout: &out, Env: EntireEnv{RepoRoot: repo, PluginDataDir: cache}}
+		opts := Options{Version: "test", Stdout: &out, Env: EntireEnv{RepoRoot: repo, PluginDataDir: cache}}
 		if err := Run(t.Context(), opts, append([]string{command, "--repo", repo}, args...)); err != nil {
 			t.Fatalf("%s with cap %q: %v", command, limit, err)
 		}
@@ -503,12 +504,50 @@ func TestGraphParseByteLimit(t *testing.T) {
 	snapshot("64")
 	snapshot("65")
 	snapshot("64", "--worktree")
+	// Check each reader before the default index exists. Otherwise a reader
+	// ignoring the setting could still report a cache hit.
+	var capped indexResponse
+	decodeAnswer(t, string(run("64", "index", "--head", "--format", "json")), &capped)
+	if capped.IndexCacheHit || len(capped.PartialFailures) != 1 || capped.PartialFailures[0].FilePath != "over.go" {
+		t.Fatalf("unexpected first capped index: %+v", capped)
+	}
+	wantSize := statuslineCounts{Symbols: capped.Counts.Symbols, Relations: capped.Counts.Relations}
+	assertSizeAfterMark(t, statuslineLine1(t, repo, cache), wantSize)
+	t.Setenv("ENTIRE_GRAPH_MAX_PARSE_BYTES", "")
+	assertNoSizeSegment(t, statuslineLine1(t, repo, cache))
+	// A render already dispatched with a limit must keep using it even
+	// when the environment now selects the default.
+	stdin := statuslineStdin(t, statuslineTranscript(t, repo), repo, "")
+	lines, _ := renderStatusline(t.Context(), Options{Version: "test", Stdin: strings.NewReader(stdin), maxParseBytes: 64}, cache)
+	if len(lines) == 0 {
+		t.Fatal("empty status line")
+	}
+	assertSizeAfterMark(t, lines[0], wantSize)
+	var store struct {
+		Path string `json:"path"`
+	}
+	decodeAnswer(t, string(run("64", "store")), &store)
+	if store.Path == "" {
+		t.Fatal("store missed the capped index")
+	}
+	var ctx contextResponse
+	decodeAnswer(t, string(run("64", "context", "--task", "AtLimit")), &ctx)
+	if ctx.StoreUnavailable || len(ctx.Symbols) == 0 || ctx.Symbols[0].Name != "AtLimit" {
+		t.Fatalf("context missed the capped index: %+v", ctx)
+	}
+	for _, command := range []string{"query", "search"} {
+		var result sem.SearchResponse
+		decodeAnswer(t, string(run("64", command, "--head", "--profile", "full", "--query", "AtLimit", "--format", "json")), &result)
+		if !result.Stats.IndexCacheHit || len(result.Results) == 0 || len(result.PartialFailures) != 1 || result.PartialFailures[0].FilePath != "over.go" {
+			t.Fatalf("%s missed the capped index: hit=%v results=%d failures=%v", command, result.Stats.IndexCacheHit, len(result.Results), result.PartialFailures)
+		}
+	}
 	for _, tc := range []struct {
 		limit    string
 		hit      bool
 		failures int
 	}{
-		{"64", false, 1}, {"", false, 0}, {"4194304", true, 0}, {"064", true, 1},
+		{"", false, 0}, {"4194304", true, 0}, {"064", true, 1},
 	} {
 		var got indexResponse
 		if err := json.Unmarshal(run(tc.limit, "index", "--head", "--format", "json"), &got); err != nil {
