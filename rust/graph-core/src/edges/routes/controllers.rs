@@ -1,16 +1,14 @@
-// Rails and Laravel both register controller actions outside the file
-// declaring the method. Keep the two registration streams independently sorted.
+// Rails uses the controller index below. Laravel resolves PHP names in its own module.
 use super::*;
 
-struct Controllers<'a> {
+struct RailsControllers<'a> {
     methods: HashMap<(&'a str, &'a str), &'a Symbol>,
     rows: Vec<Relation>,
-    reason: &'static str,
     source: &'a str,
 }
 
-impl<'a> Controllers<'a> {
-    fn new(inv: &'a Inventory, reason: &'static str) -> Self {
+impl<'a> RailsControllers<'a> {
+    fn new(inv: &'a Inventory) -> Self {
         let mut methods = HashMap::new();
         for f in &inv.files {
             let owners = f
@@ -28,7 +26,6 @@ impl<'a> Controllers<'a> {
         }
         Self {
             methods,
-            reason,
             source: "",
             rows: vec![],
         }
@@ -51,7 +48,7 @@ impl<'a> Controllers<'a> {
             to_id: format!("external:route:{route}"),
             kind: "HANDLES_ROUTE".into(),
             confidence: 0.82,
-            reason: self.reason.into(),
+            reason: "Rails route declaration resolved to controller action".into(),
             relation_scope: "external".into(),
             resolution: "exact".into(),
             target_kind: "route".into(),
@@ -84,7 +81,7 @@ fn camelize(path: &str) -> String {
 }
 
 fn resources(
-    routes: &mut Controllers,
+    routes: &mut RailsControllers,
     prefix: &str,
     controller: &str,
     name: &str,
@@ -152,7 +149,7 @@ pub(crate) fn rails(inv: &Inventory) -> Vec<Relation> {
     if files.peek().is_none() {
         return vec![];
     }
-    let mut routes = Controllers::new(inv, "Rails route declaration resolved to controller action");
+    let mut routes = RailsControllers::new(inv);
     for f in files {
         let source = String::from_utf8_lossy(&f.content);
         if !f.path.ends_with("config/routes.rb") && !source.contains(".routes.draw") {

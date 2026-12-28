@@ -3,7 +3,7 @@
 //! prevent its candidates from being silently treated as roots.
 use super::*;
 use crate::syntax::{
-    laravel::{Facts, Group, Loader},
+    laravel::{namespace, Controller, Facts, Group, Loader},
     namespaces,
 };
 use std::path::{Component, Path};
@@ -100,7 +100,7 @@ fn missing(path: &str) -> Diagnostic {
         effect_scope: "file".into(),
         effect_on_semantic_completeness:
             "Laravel routes not derived for an unresolved group or included file".into(),
-        detail: "Route loader, mount or group attributes could not be resolved statically".into(),
+        detail: "Route loader or group could not be resolved within the traversal limits".into(),
     }
 }
 
@@ -113,6 +113,8 @@ impl Group {
         };
         Group {
             prefix,
+            namespace: namespace(&parent.namespace, &self.namespace),
+            unresolved: self.unresolved || parent.unresolved,
             controller: self
                 .controller
                 .clone()
@@ -121,28 +123,67 @@ impl Group {
     }
 }
 
-fn handlers(inv: &Inventory) -> HashMap<String, Option<&Symbol>> {
-    let mut methods = HashMap::new();
-    for method in inv
-        .files
-        .iter()
-        .filter(|f| f.language == "PHP")
-        .flat_map(|f| &f.symbols)
-        .filter(|s| s.kind == "method" && !s.container_id.is_empty())
-    {
-        methods
-            .entry(method.qualified_name.to_ascii_lowercase())
-            .and_modify(|v| *v = None)
-            .or_insert(Some(method));
+#[derive(Default)]
+struct Handlers<'a> {
+    methods: HashMap<String, Option<&'a Symbol>>,
+    // A short name is usable only if exactly one class owns it, even if
+    // only one of two competing classes declares the requested action.
+    classes: HashMap<String, Option<&'a str>>,
+}
+
+impl<'a> Handlers<'a> {
+    fn new(inv: &'a Inventory) -> Self {
+        let mut index = Self::default();
+        for symbol in inv
+            .files
+            .iter()
+            .filter(|f| f.language == "PHP")
+            .flat_map(|f| &f.symbols)
+        {
+            if symbol.kind == "class" {
+                index
+                    .classes
+                    .entry(symbol.name.to_ascii_lowercase())
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(symbol.qualified_name.as_str()));
+            } else if symbol.kind == "method" && !symbol.container_id.is_empty() {
+                index
+                    .methods
+                    .entry(symbol.qualified_name.to_ascii_lowercase())
+                    .and_modify(|v| *v = None)
+                    .or_insert(Some(symbol));
+            }
+        }
+        index
     }
-    methods
+
+    fn lookup(&self, owner: &Controller, group: &Group, action: &str) -> Option<&'a Symbol> {
+        let class = match owner {
+            Controller::Class(name) => name.clone(),
+            Controller::Legacy(name)
+                if group.namespace.is_empty() && !name.contains(['\\', '.']) =>
+            {
+                self.classes
+                    .get(&name.to_ascii_lowercase())
+                    .copied()
+                    .flatten()?
+                    .to_owned()
+            }
+            Controller::Legacy(name) => namespace(&group.namespace, name),
+        };
+        let class = class.trim_start_matches('\\').replace('\\', ".");
+        self.methods
+            .get(&format!("{class}.{action}").to_ascii_lowercase())
+            .copied()
+            .flatten()
+    }
 }
 
 fn emit(
     facts: &Facts,
     source: &str,
     inherited: &Group,
-    methods: &HashMap<String, Option<&Symbol>>,
+    methods: &Handlers,
     rows: &mut Vec<Relation>,
 ) {
     for route in &facts.routes {
@@ -150,13 +191,15 @@ fn emit(
         let Some(owner) = route.controller.as_ref().or(group.controller.as_ref()) else {
             continue;
         };
-        let owner = owner.trim_start_matches('\\').replace('\\', ".");
-        let key = format!("{owner}.{}", route.action).to_ascii_lowercase();
-        let Some(Some(handler)) = methods.get(&key) else {
+        let Some(handler) = methods.lookup(owner, &group, &route.action) else {
             continue;
         };
         let path = join(&group.prefix, &route.path);
-        let short = owner.rsplit('.').next().unwrap_or(&owner);
+        let short = handler
+            .qualified_name
+            .rsplit('.')
+            .nth(1)
+            .unwrap_or_default();
         let detail = format!("{path} -> {short}.{}", route.action);
         let mut kind = route.kind.to_owned();
         if !group.prefix.is_empty() && group.controller.is_none() {
@@ -200,11 +243,8 @@ pub(crate) fn laravel(inv: &Inventory, failures: &mut Vec<Diagnostic>) -> Vec<Re
         if file.skip || file.language != "PHP" {
             continue;
         }
-        let Some(sites) = namespaces::sites(file) else {
-            unresolved.insert(path);
-            continue;
-        };
-        let Some(facts) = sites.laravel.as_deref() else {
+        // A timeout on unrelated PHP already has its own parse diagnostic.
+        let Some(facts) = namespaces::sites(file).and_then(|s| s.laravel.as_deref()) else {
             continue;
         };
         declarations.insert(path, facts);
@@ -215,7 +255,12 @@ pub(crate) fn laravel(inv: &Inventory, failures: &mut Vec<Diagnostic>) -> Vec<Re
             if let Some(target) = files.target(path, loader, &mut included) {
                 included.insert(target);
                 let f = files.sources[target];
-                if f.skip || f.language != "PHP" || !f.failures.is_empty() {
+                if group.unresolved
+                    || f.skip
+                    || f.language != "PHP"
+                    || !f.failures.is_empty()
+                    || namespaces::sites(f).is_none()
+                {
                     unresolved.insert(target);
                 } else {
                     links.entry(path).or_default().push((target, group));
@@ -228,9 +273,14 @@ pub(crate) fn laravel(inv: &Inventory, failures: &mut Vec<Diagnostic>) -> Vec<Re
     if declarations.is_empty() && unresolved.is_empty() {
         return vec![];
     }
-    let methods = handlers(inv);
+    let methods = Handlers::new(inv);
     let mut rows = Vec::new();
-    let mut seen = HashSet::new();
+    // Cycles are not the only hazard. Two prefixes per link in an
+    // acyclic chain double the number of distinct mounts at each hop.
+    // Reserve mounts before enqueueing so pending work is bounded too.
+    const MAX_MOUNTS_PER_FILE: usize = 256;
+    const MAX_DEPTH: usize = 64;
+    let mut seen = HashMap::<&str, HashSet<Group>>::new();
     let mut pending = declarations
         .keys()
         .copied()
@@ -238,25 +288,31 @@ pub(crate) fn laravel(inv: &Inventory, failures: &mut Vec<Diagnostic>) -> Vec<Re
         .map(|p| (p, Group::default(), Vec::new()))
         .collect::<Vec<_>>();
     while let Some((path, group, mut ancestors)) = pending.pop() {
-        if ancestors.contains(&path) {
-            unresolved.insert(path);
-            continue;
-        }
-        if !seen.insert((path, group.clone())) {
-            continue;
-        }
         if let Some(facts) = declarations.get(path) {
             emit(facts, path, &group, &methods, &mut rows);
         }
         if let Some(children) = links.get(path) {
             ancestors.push(path);
             for (target, child) in children {
-                pending.push((*target, child.inherit(&group), ancestors.clone()));
+                if ancestors.len() > MAX_DEPTH || ancestors.contains(target) {
+                    unresolved.insert(*target);
+                    continue;
+                }
+                let mount = child.inherit(&group);
+                let mounts = seen.entry(*target).or_default();
+                if mounts.contains(&mount) {
+                    continue;
+                }
+                if mounts.len() >= MAX_MOUNTS_PER_FILE {
+                    unresolved.insert(*target);
+                    continue;
+                }
+                mounts.insert(mount.clone());
+                pending.push((*target, mount, ancestors.clone()));
             }
         }
     }
-    let reached = seen.iter().map(|(p, _)| *p).collect::<HashSet<_>>();
-    unresolved.extend(included.into_iter().filter(|p| !reached.contains(p)));
+    unresolved.extend(included.into_iter().filter(|p| !seen.contains_key(p)));
     failures.extend(unresolved.into_iter().map(missing));
     ordered(rows)
 }
@@ -555,5 +611,178 @@ Route::get('ok', 'C@index');
         assert!(failures
             .iter()
             .all(|f| f.code == "E_LARAVEL_ROUTE_NOT_DERIVED"));
+    }
+
+    #[test]
+    fn review_legacy_strings_and_modifiers() {
+        let inv = php_routes(&[
+            (
+                "app.php",
+                r"namespace App\Http\Controllers;
+class TaskController { function index() {} }
+class Page { function show() {} }",
+            ),
+            (
+                "admin.php",
+                r"namespace Admin; class Page { function show() {} }",
+            ),
+            (
+                "web.php",
+                r"
+Route::domain('x')->as('app.')->scopeBindings()->prefix('v')->group(function () {
+    Route::get('tasks','TaskController@index');
+    Route::controller('TaskController')->group(function () { Route::get('group','index'); });
+    Route::get('ambiguous','Page@show');
+    Route::get('missing',[TaskController::class, 'index']);
+    Route::get('absent','Wrong\TaskController@index');
+});
+Route::namespace('Admin')->group(function () {
+    Route::get('admin', 'Page@show');
+    Route::get('array', [C::class,'show']);
+});
+Route::group(['namespace'=>'App\Http\Controllers'], function () {
+    Route::get('page','Page@show');
+});
+Route::domain('api')->withoutScopedBindings()->prefix('files')->group('child.php');",
+            ),
+            (
+                "child.php",
+                "Route::get('included','TaskController@index');",
+            ),
+        ]);
+        assert_routes(
+            &inv,
+            &[
+                "/v/tasks -> TaskController.index",
+                "/v/group -> TaskController.index",
+                "/admin -> Page.show",
+                "/array -> C.show",
+                "/page -> Page.show",
+                "/files/included -> TaskController.index",
+            ],
+        );
+        let rows = laravel(&inv, &mut Vec::new());
+        assert!(rows
+            .iter()
+            .any(|r| r.to_id.ends_with("/admin") && r.from_id.ends_with(":Admin.Page.show")));
+    }
+
+    #[test]
+    fn review_nested_resources() {
+        let inv = php_routes(&[(
+            "web.php",
+            r"
+Route::prefix('api')->group(function () {
+    Route::resource('photos.comments', C::class)->only(['index','edit','show']);
+    Route::apiResource('statuses.boxes', C::class)->only(['show']);
+    Route::resource('news', C::class)->only(['show']);
+});",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/api/photos/{photo}/comments -> C.index",
+                "/api/photos/{photo}/comments/{comment} -> C.show",
+                "/api/photos/{photo}/comments/{comment}/edit -> C.edit",
+                "/api/statuses/{status}/boxes/{box} -> C.show",
+                "/api/news/{news} -> C.show",
+            ],
+        );
+    }
+
+    #[test]
+    fn review_dynamic_mount_keeps_loader_location() {
+        let inv = php_routes(&[
+            (
+                "a/web.php",
+                "Route::prefix($x)->group(__DIR__ . '/shared.php');",
+            ),
+            ("a/shared.php", "Route::get('hidden','C@index');"),
+            ("b/shared.php", "Route::get('visible','C@index');"),
+            ("direct.php", "Route::prefix($x)->get('bad','C@index');"),
+            (
+                "resource.php",
+                "Route::controller($x)->resource('photos', C::class);",
+            ),
+        ]);
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert_eq!(
+            rows.iter().map(|r| r.to_id.as_str()).collect::<Vec<_>>(),
+            ["external:route:/visible"]
+        );
+        assert_eq!(
+            failures
+                .iter()
+                .map(|f| f.file_path.as_str())
+                .collect::<Vec<_>>(),
+            ["a/shared.php", "a/web.php", "direct.php", "resource.php"]
+        );
+    }
+
+    #[test]
+    fn review_timeout_only_affects_known_route_targets() {
+        let inv = php_routes(&[
+            ("ordinary.php", ""),
+            ("child.php", ""),
+            ("web.php", "Route::group('child.php');"),
+        ]);
+        for file in &inv.files[..2] {
+            file.namespace_sites
+                .set(Err(Box::new(Diagnostic {
+                    code: "E_PARSE_TIMEOUT".into(),
+                    ..Default::default()
+                })))
+                .unwrap();
+        }
+        let mut failures = Vec::new();
+        assert!(laravel(&inv, &mut failures).is_empty());
+        assert_eq!(
+            failures
+                .iter()
+                .map(|f| f.file_path.as_str())
+                .collect::<Vec<_>>(),
+            ["child.php"]
+        );
+    }
+
+    #[test]
+    fn review_include_depth_limit() {
+        let mut inv = php_routes(&[("65.php", "Route::get('too-deep','C@index');")]);
+        for i in 0..65 {
+            let next = i + 1;
+            let source = format!(
+                "<?php Route::group(__DIR__ . '/{next}.php');
+                Route::get('ok-{i}','C@index');"
+            );
+            inv.files.push(file(&format!("{i}.php"), "PHP", &source));
+        }
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert_eq!(rows.len(), 65);
+        assert!(rows.iter().any(|r| r.to_id.ends_with("/ok-64")));
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].file_path, "65.php");
+    }
+
+    #[test]
+    fn review_branching_mounts_are_bounded() {
+        let mut inv = php_routes(&[
+            ("9.php", "Route::get('leaf','C@index');"),
+            ("plain.php", "Route::get('plain','C@show');"),
+        ]);
+        for i in 0..9 {
+            let next = i + 1;
+            let source = format!(
+                "<?php Route::prefix('a')->group(__DIR__ . '/{next}.php');
+                Route::prefix('b')->group(__DIR__ . '/{next}.php');"
+            );
+            inv.files.push(file(&format!("{i}.php"), "PHP", &source));
+        }
+        let mut failures = Vec::new();
+        let rows = laravel(&inv, &mut failures);
+        assert_eq!(rows.len(), 257);
+        assert!(rows.iter().any(|r| r.to_id.ends_with("/plain")));
+        assert!(failures.iter().any(|f| f.file_path == "9.php"));
     }
 }

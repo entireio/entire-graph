@@ -405,19 +405,25 @@ The Rust engine follows literal prefixes and controllers through nested
 `Route` groups, including attribute arrays and chains with `name` or
 `middleware`. It resolves controller arrays, `Controller@method` strings,
 group actions and invokable classes to declared methods. PHP namespaces and
-`use` aliases distinguish classes with the same short name.
+`use` aliases distinguish classes with the same short name. A group
+`namespace` qualifies legacy string handlers. Without a namespace, a
+short string resolves only when a single PHP class has that name.
 
 `resource` and `apiResource` expand into controller actions, subject to
 literal `only` and `except` lists. API resources omit the create and edit
-forms. Route IDs describe paths. For resources and `match`, the HTTP methods
-appear in the relation evidence.
+forms. Dotted resources such as `photos.comments` use nested paths such as
+`/photos/{photo}/comments/{comment}`. Parameter names follow common English
+singular forms. Custom inflectors are not evaluated. Route IDs describe
+paths. For resources and `match`, the HTTP methods appear in the relation
+evidence.
 
 A file loaded by a group inherits each distinct mount. For example,
 `Route::prefix('admin')->group(base_path('routes/shared.php'))` mounts a
 `users` route at `/admin/users`. The nearest ancestor containing `artisan`
 or `composer.json` supplies the application root. `__DIR__` refers to the
 including directory. A plain path must match exactly one file by path
-components. The engine never runs a loader. Unresolved mounts report
+components. The engine never runs a loader. It follows up to 64 includes
+per chain and 256 distinct mounts per file. Unresolved or excess mounts report
 `E_LARAVEL_ROUTE_NOT_DERIVED` and identifiable targets do not become
 standalone routes.
 

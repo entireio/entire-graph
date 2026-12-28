@@ -396,6 +396,10 @@ func mergeRustWarnings(cached, companion []ProviderWarning) []ProviderWarning {
 // with comments. Its aliases are lost for every source the config governs.
 const TSConfigParseCode = "E_TSCONFIG_PARSE"
 
+// LaravelRouteNotDerivedCode marks a file whose route registrations the
+// Rust engine could not derive from a group or an included route file.
+const LaravelRouteNotDerivedCode = "E_LARAVEL_ROUTE_NOT_DERIVED"
+
 // RubySelfClassUnboundCode is the partial failure the Rust engine reports
 // once per run when a Ruby file was not read in full while another has a
 // self.class call: no such call in the repository gets an edge. Its detail

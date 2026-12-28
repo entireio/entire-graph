@@ -8795,7 +8795,7 @@ class UserController { public function index() {} }
 				}
 				found := false
 				for _, failure := range snap.Header.PartialFailures {
-					if failure.Code == "E_LARAVEL_ROUTE_NOT_DERIVED" && failure.FilePath == "app/routes/hidden.php" {
+					if failure.Code == LaravelRouteNotDerivedCode && failure.FilePath == "app/routes/hidden.php" && failure.EffectScope == EffectScopeFile {
 						found = true
 					}
 				}

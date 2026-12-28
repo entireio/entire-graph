@@ -14,7 +14,17 @@ pub(crate) struct Facts {
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub(crate) struct Group {
     pub prefix: String,
-    pub controller: Option<String>,
+    pub namespace: String,
+    pub unresolved: bool,
+    pub controller: Option<Controller>,
+}
+
+// Only legacy strings are subject to the router's namespace and
+// implicit controller namespace. PHP class constants are already resolved.
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum Controller {
+    Class(String),
+    Legacy(String),
 }
 
 #[derive(Debug)]
@@ -22,7 +32,7 @@ pub(crate) struct Route {
     pub group: Group,
     pub path: String,
     pub action: String,
-    pub controller: Option<String>,
+    pub controller: Option<Controller>,
     pub kind: &'static str,
     pub verbs: String,
 }
@@ -82,6 +92,12 @@ fn strings(array: Node, src: &[u8]) -> Option<Vec<String>> {
 }
 
 impl Section {
+    fn controller(&self, node: Node, src: &[u8]) -> Option<Controller> {
+        self.class(node, src)
+            .map(Controller::Class)
+            .or_else(|| literal(node, src).map(Controller::Legacy))
+    }
+
     fn class(&self, n: Node, src: &[u8]) -> Option<String> {
         if n.ty() != b"class_constant_access_expression" {
             return None;
@@ -229,57 +245,74 @@ impl Facts {
         names: &Section,
         src: &[u8],
     ) -> Option<(Node, Group)> {
-        let mut known = true;
         for (i, (method, call)) in calls.iter().enumerate() {
             if matches!(
                 method.as_str(),
-                "middleware" | "name" | "withoutmiddleware" | "where"
+                "middleware"
+                    | "name"
+                    | "withoutmiddleware"
+                    | "where"
+                    | "domain"
+                    | "as"
+                    | "scopebindings"
+                    | "withoutscopedbindings"
+                    | "missing"
+                    | "trashed"
+                    | "withtrashed"
             ) {
+                continue;
+            }
+            // Retain the loader even when an earlier modifier makes the
+            // mount unknowable. Its target must still be excluded as a root.
+            if method != "group"
+                && !matches!(method.as_str(), "prefix" | "namespace" | "controller")
+                && calls.last().is_some_and(|(last, _)| last == "group")
+            {
+                group.unresolved = true;
                 continue;
             }
             let values = args(*call)?;
             let first = *values.first()?;
             match method.as_str() {
+                "namespace" => {
+                    if let Some(value) = literal(first, src) {
+                        group.namespace = namespace(&group.namespace, &value);
+                    } else {
+                        group.unresolved = true;
+                    }
+                }
                 "prefix" => {
                     if let Some(value) = literal(first, src) {
                         group.add_prefix(&value);
                     } else {
-                        known = false;
+                        group.unresolved = true;
                     }
                 }
                 "controller" => {
-                    group.controller = names.class(first, src);
-                    known &= group.controller.is_some();
+                    group.controller = names.controller(first, src);
+                    group.unresolved |= group.controller.is_none();
                 }
                 "group" => {
                     let body = match values.as_slice() {
                         [body] => *body,
                         [options, body] => {
-                            known &= group.options(*options, names, src).is_some();
+                            group.unresolved |= group.options(*options, names, src).is_none();
                             *body
                         }
                         _ => return None,
                     };
+                    self.unresolved |= group.unresolved;
                     if body.ty() == b"anonymous_function_creation_expression" {
-                        if !known {
-                            self.unresolved = true;
-                            return None;
-                        }
                         return Some((body.field(b"body")?, group));
                     }
-                    let mut target = loader(body, src);
-                    if !known {
-                        target = Loader::Unknown(match target {
-                            Loader::Relative(path) | Loader::Base(path) | Loader::Literal(path) => {
-                                Some(path)
-                            }
-                            Loader::Unknown(path) => path,
-                        });
-                    }
-                    self.includes.push((group, target));
+                    self.includes.push((group, loader(body, src)));
                     return None;
                 }
-                "resource" | "apiresource" if known => {
+                _ if group.unresolved => {
+                    self.unresolved = true;
+                    return None;
+                }
+                "resource" | "apiresource" => {
                     self.resource(
                         group,
                         literal(first, src)?,
@@ -290,9 +323,7 @@ impl Facts {
                     )?;
                     return None;
                 }
-                "get" | "post" | "put" | "patch" | "delete" | "options" | "any" | "match"
-                    if known =>
-                {
+                "get" | "post" | "put" | "patch" | "delete" | "options" | "any" | "match" => {
                     let (verbs, params) = if method == "match" {
                         let verbs = strings(first, src)?;
                         if verbs.is_empty() || verbs.iter().any(|verb| verb.is_empty()) {
@@ -315,17 +346,21 @@ impl Facts {
                             return None;
                         };
                         (
-                            Some(names.class(*class, src)?),
+                            Some(Controller::Class(names.class(*class, src)?)),
                             literal(*action, src)?,
                             "laravel_route_controller_array",
                         )
                     } else if let Some(owner) = names.class(*handler, src) {
-                        (Some(owner), "__invoke".into(), "laravel_route_invokable")
+                        (
+                            Some(Controller::Class(owner)),
+                            "__invoke".into(),
+                            "laravel_route_invokable",
+                        )
                     } else {
                         let value = literal(*handler, src)?;
                         if let Some((owner, action)) = value.split_once('@') {
                             (
-                                Some(owner.to_owned()),
+                                Some(Controller::Legacy(owner.to_owned())),
                                 action.to_owned(),
                                 "laravel_route_controller_string",
                             )
@@ -370,16 +405,10 @@ impl Facts {
                 }
             }
         }
-        let name = path.rsplit('/').next()?;
-        // Conventional resource parameters are singular, with dashes
-        // replaced by underscores. Do not apply inflection to the prefix.
-        let param = if let Some(stem) = name.strip_suffix("ies") {
-            format!("{stem}y")
-        } else {
-            name.strip_suffix('s').unwrap_or(name).to_owned()
-        }
-        .replace('-', "_");
-        let item = format!("{path}/{{{param}}}");
+        let Some((path, item)) = resource_paths(&path) else {
+            self.unresolved = true;
+            return None;
+        };
         for (action, verbs, uri) in [
             ("index", "GET", path.clone()),
             ("create", "GET", format!("{path}/create")),
@@ -401,12 +430,69 @@ impl Facts {
                 group: group.clone(),
                 path: uri,
                 action: action.into(),
-                controller: Some(controller.clone()),
+                controller: Some(Controller::Class(controller.clone())),
                 kind: "laravel_resource",
                 verbs: verbs.into(),
             });
         }
         Some(())
+    }
+}
+
+// Dot segments name nested resources. A slash prefix is a literal URI
+// prefix, so only the final component of each segment supplies a parameter.
+fn resource_paths(name: &str) -> Option<(String, String)> {
+    let mut segments = name.split('.').peekable();
+    let mut path = String::new();
+    while let Some(segment) = segments.next() {
+        let noun = segment.rsplit('/').next().filter(|s| !s.is_empty())?;
+        if !path.is_empty() {
+            path.push('/');
+        }
+        path.push_str(segment);
+        let param = singular(noun).replace('-', "_");
+        if segments.peek().is_none() {
+            let item = format!("{path}/{{{param}}}");
+            return Some((path, item));
+        }
+        path.push_str(&format!("/{{{param}}}"));
+    }
+    None
+}
+
+fn singular(noun: &str) -> String {
+    match noun {
+        "news" | "series" | "species" | "fish" | "sheep" | "equipment" | "information" => {
+            noun.into()
+        }
+        "people" => "person".into(),
+        "children" => "child".into(),
+        _ if noun.ends_with("ss") || noun.ends_with("us") || noun.ends_with("is") => noun.into(),
+        _ if ["sses", "ches", "shes", "xes", "zzes", "statuses", "aliases"]
+            .iter()
+            .any(|ending| noun.ends_with(ending)) =>
+        {
+            noun.trim_end_matches("es").to_owned()
+        }
+        _ => {
+            if let Some(stem) = noun
+                .strip_suffix("ies")
+                .filter(|s| !s.ends_with(['a', 'e', 'i', 'o', 'u']))
+            {
+                return format!("{stem}y");
+            }
+            noun.strip_suffix('s').unwrap_or(noun).to_owned()
+        }
+    }
+}
+
+pub(crate) fn namespace(outer: &str, inner: &str) -> String {
+    if inner.is_empty() {
+        outer.to_owned()
+    } else if outer.is_empty() || inner.starts_with('\\') {
+        inner.to_owned()
+    } else {
+        format!("{}\\{inner}", outer.trim_end_matches('\\'))
     }
 }
 
@@ -429,7 +515,8 @@ impl Group {
             };
             match literal(*key, src)?.as_str() {
                 "prefix" => self.add_prefix(&literal(*value, src)?),
-                "controller" => self.controller = Some(names.class(*value, src)?),
+                "namespace" => self.namespace = namespace(&self.namespace, &literal(*value, src)?),
+                "controller" => self.controller = Some(names.controller(*value, src)?),
                 _ => {}
             }
         }
