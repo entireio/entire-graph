@@ -114,6 +114,14 @@ fn parameter_map(array: Node, src: &[u8]) -> Option<HashMap<String, String>> {
         .collect()
 }
 
+fn literal_bool(node: Node, src: &[u8]) -> Option<bool> {
+    match text(node, src) {
+        value if value.eq_ignore_ascii_case("true") => Some(true),
+        value if value.eq_ignore_ascii_case("false") => Some(false),
+        _ => None,
+    }
+}
+
 impl Section {
     fn controller(&self, node: Node, src: &[u8]) -> Option<Controller> {
         self.class(node, src)
@@ -449,6 +457,7 @@ impl Facts {
         let mut only = None;
         let mut except = Vec::new();
         let mut parameters = HashMap::new();
+        let mut shallow = false;
         match options {
             [] => {}
             [map] => {
@@ -457,6 +466,7 @@ impl Facts {
                         "only" => only = Some(strings(value, src)?),
                         "except" => except = strings(value, src)?,
                         "parameters" => parameters = parameter_map(value, src)?,
+                        "shallow" => shallow = literal_bool(value, src)?,
                         "as" | "names" | "middleware" | "where" | "missing" => {}
                         _ => return None,
                     }
@@ -469,6 +479,13 @@ impl Facts {
                 "only" => only = Some(strings(*args(*call)?.first()?, src)?),
                 "except" => except = strings(*args(*call)?.first()?, src)?,
                 "parameters" => parameters = parameter_map(*args(*call)?.first()?, src)?,
+                "shallow" => {
+                    shallow = match args(*call)?.as_slice() {
+                        [] => true,
+                        [value] => literal_bool(*value, src)?,
+                        _ => return None,
+                    };
+                }
                 "parameter" => {
                     let values = args(*call)?;
                     let [key, value] = values.as_slice() else {
@@ -479,7 +496,7 @@ impl Facts {
                 _ => {}
             }
         }
-        let (path, item) = resource_paths(&path, &parameters)?;
+        let (path, item) = resource_paths(&path, &parameters, shallow)?;
         for (action, verbs, uri) in [
             ("index", "GET", path.clone()),
             ("create", "GET", format!("{path}/create")),
@@ -512,7 +529,11 @@ impl Facts {
 
 // Dot segments name nested resources. A slash prefix is a literal URI
 // prefix, so only the final component of each segment supplies a parameter.
-fn resource_paths(name: &str, parameters: &HashMap<String, String>) -> Option<(String, String)> {
+fn resource_paths(
+    name: &str,
+    parameters: &HashMap<String, String>,
+    shallow: bool,
+) -> Option<(String, String)> {
     let mut segments = name.split('.').peekable();
     let mut path = String::new();
     while let Some(segment) = segments.next() {
@@ -527,7 +548,14 @@ fn resource_paths(name: &str, parameters: &HashMap<String, String>) -> Option<(S
             .unwrap_or_else(|| singular(noun))
             .replace('-', "_");
         if segments.peek().is_none() {
-            let item = format!("{path}/{{{param}}}");
+            // Shallow members drop parent resources, keeping literal URI
+            // prefixes. Collection actions still use the full nested path.
+            let item = if shallow {
+                let prefix = &name[..name.rfind('/').map_or(0, |i| i + 1)];
+                format!("{prefix}{noun}/{{{param}}}")
+            } else {
+                format!("{path}/{{{param}}}")
+            };
             return Some((path, item));
         }
         path.push_str(&format!("/{{{param}}}"));
@@ -542,8 +570,14 @@ fn singular(noun: &str) -> String {
         }
         "people" => "person".into(),
         "children" => "child".into(),
-        // The -ie in movie belongs to the stem, unlike the -y in category.
-        _ if noun.ends_with("movies") => noun.trim_end_matches('s').to_owned(),
+        // Match whole words so "pies" becomes "pie" but "copies" becomes "copy".
+        _ if matches!(
+            noun.rsplit(['-', '_']).next(),
+            Some("brownies" | "cookies" | "movies" | "pies" | "smoothies" | "ties" | "zombies")
+        ) =>
+        {
+            noun.trim_end_matches('s').to_owned()
+        }
         _ if noun.ends_with("ss") || noun.ends_with("us") || noun.ends_with("is") => noun.into(),
         _ if ["sses", "ches", "shes", "xes", "zzes", "statuses", "aliases"]
             .iter()

@@ -419,11 +419,15 @@ literal `only` and `except` lists. These filters and `parameters` may
 be supplied in the third argument or as chained methods. Unsupported or
 dynamic option maps report `E_LARAVEL_ROUTE_NOT_DERIVED`. API resources
 omit the create and edit forms. A dotted resource like `photos.comments`
-produces the nested path `/photos/{photo}/comments/{comment}`. Literal
-`parameter` and `parameters` overrides set the wildcard names. Otherwise
-they follow common English singular forms. Custom inflectors are not
-evaluated. Route IDs describe paths. For resources and `match`, the HTTP
-methods appear in the relation evidence.
+produces the nested path `/photos/{photo}/comments/{comment}`. With
+`shallow()` or the option `'shallow' => true`, member routes use
+`/comments/{comment}` while collection routes retain the parent path.
+Literal `parameter` and `parameters` overrides set the wildcard names.
+Otherwise the engine uses common English singular forms, including a
+limited set of `-ie` stems such as `cookie`, `movie`, `pie` and `zombie`.
+Use explicit parameters for other exceptions and custom inflections.
+Route IDs describe paths. For resources and `match`, the HTTP methods
+appear in the relation evidence.
 
 A file loaded by a group inherits each distinct mount. For example,
 `Route::prefix('admin')->group(base_path('routes/shared.php'))` mounts a

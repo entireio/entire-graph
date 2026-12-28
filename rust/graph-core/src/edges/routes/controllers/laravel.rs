@@ -1100,6 +1100,77 @@ Route::apiResource('categories.movies', C::class)->only(['show']);",
     }
 
     #[test]
+    fn laravel_resource_ie_stems_and_y_plurals() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::resource('cookies', C::class)->only(['show']);
+Route::resource('pies', C::class)->only(['show']);
+Route::apiResource('zombies', C::class)->only(['show']);
+Route::resource('copies', C::class)->only(['show']);
+Route::resource('entries.apple-pies', C::class)->only(['edit']);",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/cookies/{cookie} -> C.show",
+                "/pies/{pie} -> C.show",
+                "/zombies/{zombie} -> C.show",
+                "/copies/{copy} -> C.show",
+                "/entries/{entry}/apple-pies/{apple_pie}/edit -> C.edit",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_shallow_members_keep_collection_and_group_prefixes() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::resource('photos.comments', C::class)->shallow()->only(['show']);
+Route::prefix('v1')->group(function () {
+    Route::resource('admin/accounts.photos.reviews', C::class)
+        ->parameter('reviews', 'note')->shallow();
+});
+Route::resource('users.posts', C::class)->only(['show']);",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/comments/{comment} -> C.show",
+                "/v1/admin/accounts/{account}/photos/{photo}/reviews -> C.index",
+                "/v1/admin/accounts/{account}/photos/{photo}/reviews/create -> C.create",
+                "/v1/admin/accounts/{account}/photos/{photo}/reviews -> C.store",
+                "/v1/admin/reviews/{note} -> C.show",
+                "/v1/admin/reviews/{note}/edit -> C.edit",
+                "/v1/admin/reviews/{note} -> C.update",
+                "/v1/admin/reviews/{note} -> C.destroy",
+                "/users/{user}/posts/{post} -> C.show",
+            ],
+        );
+    }
+
+    #[test]
+    fn laravel_shallow_options_and_overrides() {
+        let inv = php_routes(&[(
+            "routes.php",
+            r"
+Route::apiResource('users.notes', C::class, ['shallow'=>true])->only(['index','show','edit']);
+Route::resource('users', C::class, ['shallow'=>true])->only(['show']);
+Route::resource('posts.tags', C::class, ['shallow'=>true])->shallow(false)->only(['edit']);",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/users/{user}/notes -> C.index",
+                "/notes/{note} -> C.show",
+                "/users/{user} -> C.show",
+                "/posts/{post}/tags/{tag}/edit -> C.edit",
+            ],
+        );
+    }
+
+    #[test]
     fn laravel_resource_options_filter_before_expansion() {
         let inv = php_routes(&[(
             "routes.php",
@@ -1128,7 +1199,11 @@ Route::resource('users', C::class, ['only'=>['show','edit']])->except(['edit']);
             ),
             (
                 "unknown.php",
-                "Route::resource('users', C::class, ['shallow'=>true]);",
+                "Route::resource('users', C::class, ['unknown'=>true]);",
+            ),
+            (
+                "shallow.php",
+                "Route::resource('users.posts', C::class)->shallow($flag);",
             ),
             ("control.php", "Route::get('visible','C@index');"),
         ]);
@@ -1141,7 +1216,7 @@ Route::resource('users', C::class, ['only'=>['show','edit']])->except(['edit']);
                 .iter()
                 .map(|f| f.file_path.as_str())
                 .collect::<Vec<_>>(),
-            ["dynamic.php", "unknown.php"]
+            ["dynamic.php", "shallow.php", "unknown.php"]
         );
     }
 }
