@@ -41,20 +41,31 @@ fn call_edge(
     }
 }
 
-fn enclosing_symbol<'a>(file: &'a File, line: usize) -> Option<&'a Symbol> {
-    file.symbols
-        .iter()
-        .filter(|s| {
-            matches!(s.kind.as_str(), "function" | "method" | "variable")
-                && s.start_line <= line
-                && s.end_line >= line
-        })
-        .min_by_key(|s| s.end_line - s.start_line)
-}
-
 struct HandlerIndex<'a> {
     targets: HashMap<FnKey<'a>, Option<&'a Symbol>>,
     method_counts: HashMap<&'a str, usize>,
+}
+
+impl<'a> HandlerIndex<'a> {
+    fn caller(&self, file: &'a File, candidate: &Candidate) -> Option<&'a Symbol> {
+        // Line ranges alone cannot distinguish declarations on one line.
+        // Use the declaration we walked, then the site to disambiguate
+        // repeated init functions and package variable initializers.
+        let key = candidate.owner?;
+        let contains = |s: &Symbol| s.start_line <= candidate.line && s.end_line >= candidate.line;
+        if let Some(Some(symbol)) = self.targets.get(&key) {
+            if contains(symbol) && (symbol.file_path.is_empty() || symbol.file_path == file.path) {
+                return Some(symbol);
+            }
+        }
+        let mut possible = file.symbols.iter().filter(|s| {
+            matches!(s.kind.as_str(), "function" | "method" | "variable")
+                && s.name == key.1
+                && contains(s)
+        });
+        let first = possible.next()?;
+        possible.next().is_none().then_some(first)
+    }
 }
 
 fn package_handlers<'a>(files: &[Source<'a>]) -> HandlerIndex<'a> {
@@ -715,6 +726,7 @@ impl<'a> StripHelpers<'a> {
 
 struct Candidate<'a> {
     file: usize,
+    owner: Option<FnKey<'a>>,
     order: usize,
     offset: usize,
     line: usize,
@@ -2493,6 +2505,7 @@ impl<'a> WriteFacts<'a> {
 
 struct Resolver<'a> {
     file: usize,
+    owner: Option<FnKey<'a>>,
     base: usize,
     src: &'a str,
     imports: &'a HashMap<&'a str, &'static str>,
@@ -3111,10 +3124,10 @@ impl<'a> Resolver<'a> {
                     self.holder_inputs.insert((site, formal), actual);
                 }
             }
-            // A helper receiving a ServeMux may serve it under another
-            // prefix. A visible server on the mux still proves placement.
+            // Passing a mux to a known helper can leave placement open.
+            // Unlike an opaque escape, it still has a tracked parameter.
             if let Some(oid) = value.origin.filter(|_| value.framework == "http") {
-                self.origins[oid].escaped = true;
+                self.origins[oid].unplaced = true;
             }
             self.param_args.entry(key).or_default().push(value);
             consumed[slot] = true;
@@ -5572,7 +5585,7 @@ impl<'a> Resolver<'a> {
 
     fn walk_func(&mut self, func: Node, recv_ty: &'a str, fn_name: &'a str) -> bool {
         self.last_field_write = HashMap::new();
-        self.mounted.current = Some((recv_ty, fn_name));
+        self.owner = Some((recv_ty, fn_name));
         self.push_scope(true);
         if let Some(recv) = func.field(b"receiver") {
             for p in recv
@@ -5646,7 +5659,7 @@ impl<'a> Resolver<'a> {
             None => true,
         };
         self.pop_scope(true);
-        self.mounted.current = None;
+        self.owner = None;
         ok
     }
 
@@ -6234,6 +6247,7 @@ impl<'a> Resolver<'a> {
                         let chain = binding_id.and_then(|id| self.bindings[id].chain);
                         self.candidates.push(Candidate {
                             file: self.file,
+                            owner: self.owner,
                             order,
                             offset: node.start(),
                             line,
@@ -6811,56 +6825,58 @@ impl<'a> Resolver<'a> {
                     &crate::edges::routes::join(&full_prefix, &c.path),
                 )
             };
-            for (path, unplaced) in paths {
-                if !path.starts_with('/') {
-                    continue;
-                }
-                let detail = c
-                    .verb
+            if paths.is_empty() {
+                continue;
+            }
+            let handler = match c.handler {
+                Handler::Captured(index) => captures[index],
+                h => h,
+            };
+            let caller = index.caller(f, &c);
+            let detail = |path: &str| {
+                c.verb
                     .as_deref()
-                    .map_or_else(|| path.clone(), |v| format!("{v} {path}"));
-                let handler = match c.handler {
-                    Handler::Captured(index) => captures[index],
-                    h => h,
-                };
-                if let Handler::Named(h, key) = handler {
-                    // A receiver inferred solely from a route-shaped call
-                    // still requires a unique method name. A known router
-                    // can use the handler's declared receiver to disambiguate.
-                    let ambiguous_method = c.binding.kind == BindingKind::Untracked
-                        && !key.0.is_empty()
-                        && method_counts.get(key.1) != Some(&1);
-                    if let Some(target) = targets.get(&key).filter(|_| !ambiguous_method) {
-                        let Some(s) = target else { continue };
-                        let kind = match c.order {
-                            0 => "go_http_handle_func",
-                            1 => "go_http_handler_func",
-                            _ if c.is_chained => "go_router_group_method",
-                            _ => "go_router_method",
-                        };
+                    .map_or_else(|| path.to_owned(), |v| format!("{v} {path}"))
+            };
+            if let Handler::Named(h, key) = handler {
+                // A receiver inferred solely from a route-shaped call
+                // still requires a unique method name. A known router
+                // can use the handler's declared receiver to disambiguate.
+                let ambiguous_method = c.binding.kind == BindingKind::Untracked
+                    && !key.0.is_empty()
+                    && method_counts.get(key.1) != Some(&1);
+                if let Some(target) = targets.get(&key).filter(|_| !ambiguous_method) {
+                    let Some(s) = target else { continue };
+                    let kind = match c.order {
+                        0 => "go_http_handle_func",
+                        1 => "go_http_handler_func",
+                        _ if c.is_chained => "go_router_group_method",
+                        _ => "go_router_method",
+                    };
+                    for (path, unplaced) in paths {
                         let mut r = edge(s, &path, NAMED, unplaced);
-                        r.evidence[0] = Evidence::symbol(kind, s, &format!("{detail} -> {h}"));
+                        r.evidence[0] =
+                            Evidence::symbol(kind, s, &format!("{} -> {h}", detail(&path)));
                         result.named.push(r);
-                        if let Some(caller) = enclosing_symbol(f, c.line) {
-                            if caller.id != s.id {
-                                result
-                                    .calls
-                                    .push(call_edge(&caller.id, s, &f.path, c.line, c.end_line, h));
-                            }
-                        }
-                        continue;
                     }
-                }
-                // Receiver and path checks already excluded non-router calls
-                // and unknown paths. A router type and its handler can both
-                // live in other files. Keep the registration without guessing
-                // a handler symbol.
-                if malformed || matches!(handler, Handler::Invalid) {
+                    // Even a factory mounted at several prefixes has only
+                    // one call site for this registration.
+                    if let Some(caller) = caller.filter(|owner| owner.id != s.id) {
+                        result
+                            .calls
+                            .push(call_edge(&caller.id, s, &f.path, c.line, c.end_line, h));
+                    }
                     continue;
                 }
-                if let Some(s) = enclosing_symbol(f, c.line) {
+            }
+            // Keep the registration without guessing a handler symbol.
+            if malformed || matches!(handler, Handler::Invalid) {
+                continue;
+            }
+            if let Some(s) = caller {
+                for (path, unplaced) in paths {
                     let mut r = edge(s, &path, INLINE, unplaced);
-                    r.evidence[0].detail = detail;
+                    r.evidence[0].detail = detail(&path);
                     inline_candidates.push((c.order, c.offset, unit.slot, r));
                 }
             }
@@ -6935,6 +6951,7 @@ fn analyze<'a>(
         src: files[0].src,
         imports: &files[0].imports,
         file: 0,
+        owner: None,
         base: files[0].base,
         router_fields: HashMap::new(),
         field_bindings: HashMap::new(),
@@ -7115,9 +7132,14 @@ fn analyze<'a>(
                             {
                                 continue;
                             }
+                            r.owner = names
+                                .get(i)
+                                .filter(|&&name| name != "_")
+                                .map(|&name| ("", name));
                             if !r.run_walk(WalkTask::Expr(v)) {
                                 return None;
                             }
+                            r.owner = None;
                         }
                     }
                 }

@@ -192,7 +192,17 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Regist
         list.sort_by(|a, b| (&a.to_id, &a.from_id).cmp(&(&b.to_id, &b.from_id)));
     }
     calls.sort_by(|a, b| (&a.from_id, &a.to_id).cmp(&(&b.from_id, &b.to_id)));
-    calls.dedup_by(|a, b| a.from_id == b.from_id && a.to_id == b.to_id);
+    // One edge per caller/handler pair, preserving each registration site
+    // under the same evidence cap as ordinary call relations.
+    calls.dedup_by(|next, first| {
+        if next.from_id != first.from_id || next.to_id != first.to_id {
+            return false;
+        }
+        for site in std::mem::take(&mut next.evidence) {
+            crate::edges::append_evidence(first, site);
+        }
+        true
+    });
     for r in prefer_placed(named)
         .into_iter()
         .chain(prefer_placed(inline))

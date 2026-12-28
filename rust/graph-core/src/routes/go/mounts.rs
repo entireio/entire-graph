@@ -96,7 +96,6 @@ pub(super) struct Factories<'a> {
     functions: HashMap<FnKey<'a>, Option<Function<'a>>>,
     aliases: HashMap<OriginId, FnKey<'a>>,
     mounts: Vec<Mount<'a>>,
-    pub current: Option<FnKey<'a>>,
 }
 
 impl<'a> Resolver<'a> {
@@ -175,7 +174,7 @@ impl<'a> Resolver<'a> {
         if self.fn_depth != 1 {
             return;
         }
-        let Some(key) = self.mounted.current else {
+        let Some(key) = self.owner else {
             return;
         };
         let mut root = None;

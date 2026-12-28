@@ -74,7 +74,7 @@ mod java_header;
 mod js_calls;
 mod jsx;
 
-fn append_evidence(edge: &mut Relation, item: Evidence) {
+pub(crate) fn append_evidence(edge: &mut Relation, item: Evidence) {
     if edge.evidence.len() == 8 {
         if edge.evidence_dropped == 0 {
             edge.warning_codes.push("EVIDENCE_TRUNCATED".into())

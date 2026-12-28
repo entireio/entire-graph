@@ -79,6 +79,61 @@ func hasAnyRoute(snapshot ProviderSnapshot, route string) bool {
 // HANDLES_ROUTE and an inbound package-resolved CALLS edge with evidence kind
 // go_route_handler_call. Same-file handlers keep exact CALLS resolution.
 func TestGoRoutePackageCrossFileHandlers(t *testing.T) {
+	t.Run("same_line_declarations_and_repeated_sites", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "site.go", `package api
+import "net/http"
+func health(http.ResponseWriter,*http.Request) {}; func register(m *http.ServeMux){ m.HandleFunc("/one",health) }
+func other(m *http.ServeMux) {
+	m.HandleFunc("/two",health)
+	m.HandleFunc("/three",health)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for from, want := range map[string][]int{"register": {3}, "other": {5, 6}} {
+			call, ok := findCallsRelation(snapshot, from, "health")
+			if !ok {
+				t.Fatalf("missing %s -> health in %v", from, callsRelationKeys(snapshot))
+			}
+			var got []int
+			for _, site := range call.Evidence {
+				if site.Kind == "go_route_handler_call" {
+					got = append(got, site.StartLine)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s -> health sites %v, want %v", from, got, want)
+			}
+		}
+	})
+
+	t.Run("known_helper_receives_package_mux", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "main.go", `package api
+import "net/http"
+var mux = http.NewServeMux()
+func health(http.ResponseWriter,*http.Request) {}
+func init() { register(mux) }
+`)
+		writeFile(t, repo, "site.go", `package api
+import "net/http"
+func register(m *http.ServeMux) { m.HandleFunc("/health", health) }
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findHandlesRoute(snapshot, "health", "/health"); !ok {
+			t.Fatalf("lost forwarded mux registration: %v", routeRelationKeys(snapshot))
+		}
+		if _, ok := findCallsRelation(snapshot, "register", "health"); !ok {
+			t.Fatalf("missing registering caller: %v", callsRelationKeys(snapshot))
+		}
+	})
+
 	t.Run("receiver_type_beats_same_file_method_name", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "site.go", `package demo
