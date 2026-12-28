@@ -471,8 +471,11 @@ Relation vocabulary:
   can supply the receiver or path in another file. An undeclared name does
   not establish a root router. A static `Mount` of a chi or Fiber router
   returned by a sibling function or method composes its prefix with the
-  registrations on that returned instance. Same-file factory mounts alone
-  do not establish a prefix. Expansion limits discard the affected mount
+  registrations on that returned instance. If a factory parameter supplies
+  middleware, a stripping or unresolved argument suppresses that call's
+  expansion. Other calls of the same factory keep their own prefixes.
+  Same-file factory mounts alone do not establish a prefix.
+  Expansion limits discard the affected mount
   and report `E_GO_ROUTE_BUDGET_EXCEEDED` on the caller.
   Each file has one budget for its declaration scan and scope walk.
   If a file exceeds its budget, the resolver discards the partial walk
@@ -481,12 +484,14 @@ Relation vocabulary:
   Only propagation across files shares unused steps. If the resolver cannot
   finish safely, it masks each affected file and reports the loss.
   In `ListenAndServe(addr, wrap(mux))`, the ServeMux's routes remain
-  unplaced unless the wrapper is known to rewrite paths. For a mux installed
-  under `Handle` through one or more wrappers, only the outer registration
-  has a known path.
+  unplaced unless the wrapper is known to rewrite paths. A mux passed
+  directly to `Handle` receives the full path and keeps its own patterns.
+  When `Handle` installs a mux through one or more wrappers, only the outer
+  registration has a known path.
   A resolved named handler owns `HANDLES_ROUTE` and receives a `CALLS`
   relation from the registering function. The `go_route_handler_call`
-  evidence spans the registration in the calling file. Resolution is
+  evidence spans the registration in the calling file. Lookups use its
+  opening line even when the handler is passed by alias. Resolution is
   `exact` in the same file and `package` across files. The route cache
   fingerprints each package's paths, contents and handler symbols so a
   sibling edit invalidates the registrations in that package.

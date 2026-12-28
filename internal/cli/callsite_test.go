@@ -653,7 +653,7 @@ func TestTemplateCallSiteEvidence(t *testing.T) {
 		{"repeated tags", []sem.Evidence{tag, next}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := templateCallSite(tc.evidence, 0)
+			got := exactCallSite(tc.evidence, 0)
 			if tc.script {
 				if got != nil {
 					t.Fatalf("expected ordinary call lookup, got %+v", got)

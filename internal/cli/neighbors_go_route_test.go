@@ -32,6 +32,12 @@ import (
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
+	alias := readyHandler
+	http.HandleFunc(
+		"/ready",
+		alias,
+	)
+	http.HandleFunc("/live", alias)
 	r := gin.New()
 	r.GET("/users", listUsers)
 	api := r.Group("/api")
@@ -49,6 +55,7 @@ import (
 )
 
 func healthHandler(w http.ResponseWriter, r *http.Request) {}
+func readyHandler(w http.ResponseWriter, r *http.Request)  {}
 func listUsers(c *gin.Context)                             {}
 func createOrder(c *gin.Context)                           {}
 `
@@ -69,11 +76,18 @@ func createOrder(c *gin.Context)                           {}
 		regLine string
 	}{
 		{"healthHandler", `mux.HandleFunc("/health", healthHandler)`},
+		{"readyHandler", "http.HandleFunc("},
 		{"listUsers", `r.GET("/users", listUsers)`},
 		{"createOrder", `api.POST("/orders", createOrder)`},
 	} {
 		t.Run(tc.handler, func(t *testing.T) {
 			wantLine := lineOfSubstring(t, mainSrc, tc.regLine)
+			path := buildPathResponse(snap, pathFlags{
+				From: "main", To: tc.handler, Relations: []string{"CALLS"}, MaxDepth: 1,
+			}, newRepoLineReader(repo))
+			if len(path.Steps) != 1 || path.Steps[0].Line != wantLine {
+				t.Errorf("path to %s = %+v, want one step at main.go:%d", tc.handler, path.Steps, wantLine)
+			}
 			res := buildNeighborResponseOnDisk(snap, neighborFlags{
 				Symbol:    tc.handler,
 				Relation:  "CALLS",
@@ -102,6 +116,12 @@ func createOrder(c *gin.Context)                           {}
 			if found.CallSite.FilePath != "main.go" || found.CallSite.Line != wantLine {
 				t.Fatalf("handler %s call site = %s:%d, want main.go:%d",
 					tc.handler, found.CallSite.FilePath, found.CallSite.Line, wantLine)
+			}
+			if tc.handler == "readyHandler" {
+				also := lineOfSubstring(t, mainSrc, `http.HandleFunc("/live", alias)`)
+				if found.CallSite.AdditionalSites != 1 || len(found.CallSite.AdditionalLines) != 1 || found.CallSite.AdditionalLines[0] != also {
+					t.Fatalf("missing second alias registration at main.go:%d: %#v", also, found.CallSite)
+				}
 			}
 		})
 	}

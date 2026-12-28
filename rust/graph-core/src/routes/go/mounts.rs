@@ -80,28 +80,44 @@ struct Function<'a> {
     file: usize,
     local_type: &'a str,
     framework: Option<&'static str>,
+    last_slot: usize,
     // Exactly one return of a newly constructed local router is supported.
     returned: Option<OriginId>,
     seen_return: bool,
+}
+
+// Different calls of the same factory can install different middleware.
+// Use the same package-wide site as argument forwarding, including for
+// a result saved to a variable and mounted later.
+#[derive(Clone, Copy)]
+pub(super) struct FactoryCall<'a> {
+    key: FnKey<'a>,
+    site: usize,
 }
 
 struct Mount<'a> {
     file: usize,
     receiver: OriginId,
     prefix: String,
-    callee: FnKey<'a>,
+    callee: FactoryCall<'a>,
     alias: Option<OriginId>,
 }
+
+type Slot<'a> = (FnKey<'a>, usize);
 
 #[derive(Default)]
 pub(super) struct Factories<'a> {
     functions: HashMap<FnKey<'a>, Option<Function<'a>>>,
-    aliases: HashMap<OriginId, FnKey<'a>>,
+    has_router_result: bool,
+    aliases: HashMap<OriginId, FactoryCall<'a>>,
     mounts: Vec<Mount<'a>>,
+    middleware: HashSet<Slot<'a>>,
+    forwarded: HashMap<Slot<'a>, Vec<Slot<'a>>>,
+    uncertain: Vec<(FactoryCall<'a>, usize)>,
 }
 
 impl<'a> Resolver<'a> {
-    pub(super) fn declare_result(&mut self, key: FnKey<'a>, decl: Node) {
+    pub(super) fn declare_result(&mut self, key: FnKey<'a>, decl: Node, arity: usize) {
         let Some(mut ty) = decl.field(b"result") else {
             return;
         };
@@ -126,9 +142,11 @@ impl<'a> Resolver<'a> {
             file: self.file,
             local_type: bare_type_name(ty, self.src),
             framework,
+            last_slot: arity.saturating_sub(1),
             returned: None,
             seen_return: false,
         };
+        self.mounted.has_router_result |= framework.is_some();
         self.mounted
             .functions
             .entry(key)
@@ -136,12 +154,8 @@ impl<'a> Resolver<'a> {
             .or_insert(Some(result));
     }
 
-    fn function_result(&self, call: Node) -> Option<(FnKey<'a>, Function<'a>)> {
-        let call = unparen(call);
-        if call.ty() != b"call_expression" {
-            return None;
-        }
-        let target = self.callable(call.field(b"function")?)?;
+    fn local_function(&self, expr: Node) -> Option<(FnKey<'a>, Function<'a>)> {
+        let target = self.callable(expr)?;
         if target.receiver == Receiver::Package
             || (target.receiver != Receiver::Free && target.key.0.is_empty())
         {
@@ -153,8 +167,77 @@ impl<'a> Resolver<'a> {
         ))
     }
 
+    fn function_result(&self, call: Node) -> Option<(FactoryCall<'a>, Function<'a>)> {
+        let call = unparen(call);
+        if call.ty() != b"call_expression" {
+            return None;
+        }
+        let (key, function) = self.local_function(call.field(b"function")?)?;
+        Some((
+            FactoryCall {
+                key,
+                site: self.base + call.end(),
+            },
+            function,
+        ))
+    }
+
+    // The declaration and the call can be walked in either order. Keep
+    // uncertain arguments until we know which parameters reach Use or With.
+    pub(super) fn factory_arguments(&mut self, key: FnKey<'a>, site: usize, args: &[Node]) -> bool {
+        if args.is_empty() || !self.mounted.has_router_result {
+            return true;
+        }
+        let factory = self
+            .mounted
+            .functions
+            .get(&key)
+            .copied()
+            .flatten()
+            .filter(|f| f.framework.is_some());
+        for (slot, &arg) in args.iter().enumerate() {
+            let arg = unparen(arg);
+            // A factory may install its input through a helper. Follow
+            // formal-to-formal copies back from Use after all bodies ran.
+            if arg.ty() == b"identifier" {
+                let source = self
+                    .lookup_id(self.text(arg))
+                    .and_then(|id| self.owner.zip(self.bindings[id].factory_slot));
+                if let Some(source) = source {
+                    self.mounted
+                        .forwarded
+                        .entry((key, slot))
+                        .or_default()
+                        .push(source);
+                }
+            }
+            let Some(f) = factory else { continue };
+            if !charge(&mut self.budget, 1) {
+                return false;
+            }
+            if arg.ty() == b"func_literal" || self.local_function(arg).is_some() {
+                match self.eval_may_strip(arg) {
+                    Some(false) => continue,
+                    Some(true) => {}
+                    None => return false,
+                }
+            }
+            // Extra actuals belong to the final, variadic parameter.
+            self.mounted
+                .uncertain
+                .push((FactoryCall { key, site }, slot.min(f.last_slot)));
+        }
+        true
+    }
+
+    pub(super) fn observe_factory_input(&mut self, bid: BindingId) {
+        if let (Some(key), Some(slot)) = (self.owner, self.bindings[bid].factory_slot) {
+            self.mounted.middleware.insert((key, slot));
+        }
+    }
+
     pub(super) fn remember_result(&mut self, expr: Node, b: &mut Binding<'a>) {
-        let Some((key, result)) = self.function_result(expr) else {
+        let Some((call, result)) = self.function_result(expr) else {
             return;
         };
         if !result.local_type.is_empty() {
@@ -168,7 +251,7 @@ impl<'a> Resolver<'a> {
             // result alone does not prove a router or an absolute path.
             let id = self.new_origin(fw, true, true);
             b.origin = Some(id);
-            self.mounted.aliases.insert(id, key);
+            self.mounted.aliases.insert(id, call);
         }
     }
 
@@ -214,18 +297,18 @@ impl<'a> Resolver<'a> {
         &self,
         target: Node,
         alias: Option<OriginId>,
-    ) -> Option<FnKey<'a>> {
+    ) -> Option<FactoryCall<'a>> {
         if let Some(id) = alias {
             return self.mounted.aliases.get(&id).copied();
         }
-        self.function_result(target).map(|(key, _)| key)
+        self.function_result(target).map(|(call, _)| call)
     }
 
     pub(super) fn record_mount(
         &mut self,
         receiver: OriginId,
         prefix: String,
-        callee: FnKey<'a>,
+        callee: FactoryCall<'a>,
         alias: Option<OriginId>,
     ) {
         if matches!(self.origins[receiver].framework, "chi" | "fiber") {
@@ -300,6 +383,12 @@ impl Plan {
 }
 
 impl Factories<'_> {
+    pub(super) fn propagate_middleware(&mut self, budget: &mut usize) -> bool {
+        self.mounts.is_empty()
+            || self.uncertain.is_empty()
+            || spread(&mut self.middleware, &self.forwarded, budget)
+    }
+
     pub(super) fn is_alias(&self, id: OriginId) -> bool {
         self.aliases.contains_key(&id)
     }
@@ -324,9 +413,21 @@ impl Factories<'_> {
                 *plan.counts.entry(root).or_default() += 1;
             }
         }
+        let blocked: HashSet<_> = self
+            .uncertain
+            .iter()
+            .filter_map(|(call, slot)| {
+                self.middleware
+                    .contains(&(call.key, *slot))
+                    .then_some(call.site)
+            })
+            .collect();
         let mut starts = Vec::new();
         for mount in &self.mounts {
-            let Some(Some(f)) = self.functions.get(&mount.callee) else {
+            if blocked.contains(&mount.callee.site) {
+                continue;
+            }
+            let Some(Some(f)) = self.functions.get(&mount.callee.key) else {
                 continue;
             };
             let Some(child) = f.returned else { continue };

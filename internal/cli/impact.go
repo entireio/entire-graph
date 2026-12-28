@@ -734,7 +734,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 				}
 				// Keep the caller-body span and written call text so the call
 				// LINE can replace the definition line in the answer.
-				if site := templateCallSite(relation.Evidence, relation.EvidenceDropped); site != nil {
+				if site := exactCallSite(relation.Evidence, relation.EvidenceDropped); site != nil {
 					entry.CallSite = site
 				} else if callFile, callStart, callEnd, detail, ok := callEvidenceSpan(relation.Evidence); ok {
 					if callFile == "" {

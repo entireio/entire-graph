@@ -190,18 +190,19 @@ func relationDetail(relation sem.RelationRecord) string {
 	return ""
 }
 
-// relationCallLine is the line of a call inside its caller. A call's evidence
-// names the caller's body span and the written call, not the call's line, so
-// the line is recovered the way neighbors recovers it (resolveCallSite). 0
-// when the relation is not a call or the call cannot be found in the source.
+// relationCallLine uses the registration line for Go route handlers.
+// Ordinary call spans cover the caller's body, so recover the line from
+// source as neighbors does. Return 0 when no call site is available.
 func relationCallLine(read lineReader, relation sem.RelationRecord) int {
 	if read == nil {
 		return 0
 	}
 	for _, evidence := range relation.Evidence {
-		// call_site, its variants such as imported_call_site, and
-		// go_route_handler_call.
-		if evidence.StartLine <= 0 || (evidence.Kind != "call_site" && !strings.HasSuffix(evidence.Kind, "_call_site") && evidence.Kind != "go_route_handler_call") {
+		if evidence.Kind == "go_route_handler_call" && evidence.StartLine > 0 {
+			return evidence.StartLine
+		}
+		// call_site, and its variants such as imported_call_site.
+		if evidence.StartLine <= 0 || (evidence.Kind != "call_site" && !strings.HasSuffix(evidence.Kind, "_call_site")) {
 			continue
 		}
 		if site, found := resolveCallSite(read, evidence.FilePath, callTokenFromDetail(evidence.Detail, ""), evidence.StartLine, evidence.EndLine); found {

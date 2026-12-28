@@ -739,7 +739,7 @@ func annotateNeighborCallSites(response *neighborResponse, read lineReader) {
 			if !isCallRelation(edge.Relation) {
 				continue
 			}
-			if site := templateCallSite(edge.Evidence, edge.EvidenceDropped); site != nil {
+			if site := exactCallSite(edge.Evidence, edge.EvidenceDropped); site != nil {
 				if lines, ok := read(site.FilePath); ok && site.Line <= len(lines) {
 					site.Window, site.WindowStart, site.WindowEnd = callWindow(lines, site.Line, site.Line, site.Line)
 				}

@@ -79,6 +79,44 @@ func hasAnyRoute(snapshot ProviderSnapshot, route string) bool {
 // HANDLES_ROUTE and an inbound package-resolved CALLS edge with evidence kind
 // go_route_handler_call. Same-file handlers keep exact CALLS resolution.
 func TestGoRoutePackageCrossFileHandlers(t *testing.T) {
+	t.Run("handle_serves_unwrapped_muxes_at_their_full_paths", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "handlers.go", `package app
+import "net/http"
+type server struct{ mux *http.ServeMux }
+var shared = http.NewServeMux()
+func users(http.ResponseWriter, *http.Request) {}
+func status(http.ResponseWriter, *http.Request) {}
+func health(http.ResponseWriter, *http.Request) {}
+`)
+		writeFile(t, repo, "routes.go", `package app
+import "net/http"
+func (s *server) register() {
+	root := http.NewServeMux()
+	api := http.NewServeMux()
+	api.HandleFunc("/api/users", users)
+	s.mux.HandleFunc("/internal/status", status)
+	shared.HandleFunc("/shared/health", health)
+	root.Handle("/api/", api)
+	http.Handle("/internal/", s.mux)
+	http.Handle("/shared/", (shared))
+	http.ListenAndServe(":8080", root)
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for handler, path := range map[string]string{"users": "/api/users", "status": "/internal/status", "health": "/shared/health"} {
+			if route, ok := findHandlesRoute(snapshot, handler, path); !ok || goRouteRelationUnplaced(route) {
+				t.Errorf("want placed %s on %s, got %#v in %v", path, handler, route, routeRelationKeys(snapshot))
+			}
+			if call, ok := findCallsRelation(snapshot, "server.register", handler); !ok || !hasEvidenceKind(call, "go_route_handler_call") {
+				t.Errorf("missing registration from server.register to %s: %v", handler, callsRelationKeys(snapshot))
+			}
+		}
+	})
+
 	t.Run("handle_mounts_wrapped_muxes_consistently", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "main.go", `package app
@@ -691,6 +729,72 @@ func listItems(c *gin.Context) {}
 // the caller composes under the mount prefix; unmounted, wrapped, and same-file
 // returned routers emit no route.
 func TestGoRoutePackageMountedFactory(t *testing.T) {
+	t.Run("middleware_arguments_are_scoped_to_the_factory_call", func(t *testing.T) {
+		repo := t.TempDir()
+		writeFile(t, repo, "sub.go", `package app
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func ping(http.ResponseWriter, *http.Request) {}
+func newSub(mw func(http.Handler) http.Handler) *chi.Mux {
+	r := chi.NewRouter()
+	r.Use(mw)
+	r.Get("/ping", ping)
+	return r
+}
+type api struct{}
+func install(r *chi.Mux, mw func(http.Handler) http.Handler) { r.Use(mw) }
+func (api) sub(_ int, mw func(http.Handler) http.Handler) *chi.Mux {
+	r := chi.NewRouter()
+	alias := mw
+	install(r, alias)
+	r.Get("/ping", ping)
+	return r
+}
+func withMany(mws ...func(http.Handler) http.Handler) *chi.Mux {
+	r := chi.NewRouter()
+	r.Use(mws...)
+	r.Get("/ping", ping)
+	return r
+}
+`)
+		writeFile(t, repo, "main.go", `package app
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+func strip(next http.Handler) http.Handler { return http.StripPrefix("/v1", next) }
+func pass(next http.Handler) http.Handler { return next }
+func mount(root *chi.Mux, unknown func(http.Handler) http.Handler) {
+	root.Mount("/direct", newSub(strip))
+	mw := strip
+	sub := newSub(mw)
+	root.Mount("/alias", sub)
+	root.Mount("/unknown", newSub(unknown))
+	root.Mount("/safe", newSub(pass))
+	root.Mount("/method", api.sub(api{}, 1, strip))
+	root.Mount("/safe-method", api.sub(api{}, 1, pass))
+	root.Mount("/many", withMany(pass, strip))
+	root.Mount("/safe-many", withMany(pass, pass))
+}
+`)
+		snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/safe/ping", "/safe-method/ping", "/safe-many/ping"} {
+			if _, ok := findHandlesRoute(snapshot, "ping", path); !ok {
+				t.Errorf("lost %s with pass-through middleware: %v", path, routeRelationKeys(snapshot))
+			}
+		}
+		for _, path := range []string{"/direct/ping", "/alias/ping", "/unknown/ping", "/method/ping", "/many/ping", "/ping"} {
+			if hasAnyRoute(snapshot, path) {
+				t.Errorf("guessed %s behind middleware: %v", path, routeRelationKeys(snapshot))
+			}
+		}
+	})
+
 	t.Run("middleware_follows_forwarded_factory_instance", func(t *testing.T) {
 		repo := t.TempDir()
 		writeFile(t, repo, "sub.go", `package app

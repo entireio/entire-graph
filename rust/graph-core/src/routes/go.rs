@@ -368,6 +368,8 @@ struct Binding<'a> {
     // whereas taking the address of a router pointer can replace it.
     mux_value: bool,
     strip_mw: bool,
+    // Copied with the binding so Use(alias) keeps the formal's slot.
+    factory_slot: Option<usize>,
     factory: Option<std::rc::Rc<MiddlewareFactory>>,
     callable: Option<Callable<'a>>,
     // A copy of an uncertain or captured function still observes the
@@ -3140,6 +3142,9 @@ impl<'a> Resolver<'a> {
             // Never associate their receivers with a particular holder.
             "*"
         };
+        if owner != "*" && !self.factory_arguments(target.key, site, args) {
+            return false;
+        }
         for (slot, &arg) in args.iter().enumerate() {
             if !self.pass_holder(
                 site,
@@ -3796,10 +3801,12 @@ impl<'a> Resolver<'a> {
                     .into_iter()
                     .find(|c| c.ty() == b"identifier");
                 if let Some(bid) = inner.and_then(|i| self.lookup_id(self.text(i))) {
+                    self.observe_factory_input(bid);
                     self.mw_use_observers.entry(bid).or_default().push(oid);
                 }
             } else if arg_u.ty() == b"identifier" {
                 if let Some(bid) = self.lookup_id(self.text(arg_u)) {
+                    self.observe_factory_input(bid);
                     if self.later_writes_reach(bid) {
                         self.mw_use_observers.entry(bid).or_default().push(oid);
                     }
@@ -3809,6 +3816,7 @@ impl<'a> Resolver<'a> {
                             return false;
                         };
                         for c in ids {
+                            self.observe_factory_input(c);
                             self.mw_use_observers.entry(c).or_default().push(oid);
                         }
                     }
@@ -4520,12 +4528,16 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    // Handle installs its argument under a second router. Follow the
-    // values passed to wrappers, not references inside a callback body.
+    // Handle passes the full path to a plain mux. Only a wrapper can
+    // change that path. Follow its arguments, skipping callback bodies.
     // ListenAndServe(addr, wrap(mux)) has no outer registration and stays
     // an unplaced escape instead.
     fn observe_mux_mount(&mut self, handler: Node) -> bool {
-        let mut pending = vec![handler];
+        let handler = receiver_base(handler, self.src);
+        if handler.ty() != b"call_expression" {
+            return true;
+        }
+        let mut pending = call_args(handler);
         while let Some(value) = pending.pop() {
             if !charge(&mut self.budget, 1) {
                 return false;
@@ -4563,6 +4575,7 @@ impl<'a> Resolver<'a> {
             return false;
         };
         for bid in ids {
+            self.observe_factory_input(bid);
             self.mw_use_observers
                 .entry(bid)
                 .or_default()
@@ -5708,6 +5721,7 @@ impl<'a> Resolver<'a> {
                     Binding::unknown(true, bare, self.fn_depth)
                 };
                 b.decl_start = self.base + decl_start;
+                b.factory_slot = Some(idx);
                 if ty.ty() == b"pointer_type" {
                     b.holder = Holder::Pointer;
                 }
@@ -6093,13 +6107,13 @@ impl<'a> Resolver<'a> {
                             .filter(|(_, p)| p.len().saturating_add(seg.len()) <= MAX_PREFIX_BYTES)
                             .map(|(oid, p)| (*oid, crate::edges::routes::join(p, &seg)))
                     };
-                    if let Some(key) = self.factory_target(target, t_oid) {
+                    if let Some(call) = self.factory_target(target, t_oid) {
                         if let Some((receiver, prefix)) = self
                             .eval_string(args[0])
                             .filter(|p| p.starts_with('/'))
                             .and_then(full_prefix)
                         {
-                            self.record_mount(receiver, prefix, key, t_oid);
+                            self.record_mount(receiver, prefix, call, t_oid);
                         }
                     } else if let Some(toid) = t_oid {
                         let field = self.origins[toid].field_group;
@@ -6729,7 +6743,8 @@ impl<'a> Resolver<'a> {
             }
         }
 
-        if !self.propagate_field_writes()
+        if !self.mounted.propagate_middleware(&mut self.budget)
+            || !self.propagate_field_writes()
             || !self.link_holder_outputs()
             || !self.propagate_installations()
         {
@@ -7190,7 +7205,8 @@ fn analyze<'a>(
             };
             let fname = r.text(name_n);
             r.declares_new |= !is_method && fname == "new";
-            r.declare_result((recv_ty, fname), *fdecl);
+            let params = parameters(params, src);
+            r.declare_result((recv_ty, fname), *fdecl, params.len());
             if is_method && !recv_ty.is_empty() {
                 if !r.register_holder(
                     ((recv_ty, fname), None),
@@ -7200,7 +7216,7 @@ fn analyze<'a>(
                     return Err(Exhausted::Walk(unit.slot));
                 }
             }
-            for (slot, p) in parameters(params, src).into_iter().enumerate() {
+            for (slot, p) in params.into_iter().enumerate() {
                 let ty = p.ty;
                 let root_ty = param_root_type(ty, src, r.imports);
                 if !r.router_members.is_empty()
