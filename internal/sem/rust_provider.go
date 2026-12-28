@@ -191,6 +191,10 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 				}
 				r.symbols = nil
 			}
+			if sc.searchText != nil {
+				sc.searchText.add(sc, r)
+				r.searchContent = nil
+			}
 			r.source = ""
 			if r.file != nil || len(r.failures) > 0 {
 				p.pending = append(p.pending, r)

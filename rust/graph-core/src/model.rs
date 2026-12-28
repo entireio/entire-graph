@@ -77,6 +77,10 @@ pub struct Entity {
     pub js_block: std::ops::Range<u32>,
     #[serde(skip)]
     pub js_object_owner: u32,
+    /// Declaration end byte of the Lua table that owns this member.
+    /// Only needed until container IDs are assigned.
+    #[serde(skip)]
+    pub lua_owner: Option<usize>,
     pub name_line: usize,
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,
@@ -104,6 +108,7 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     pub(crate) namespace_sites: Option<Box<crate::syntax::namespaces::Sites>>,
     pub legacy: Option<Box<crate::legacy::References>>,
     pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
@@ -189,6 +194,8 @@ pub struct File {
     pub(crate) resolution: Option<Box<crate::incremental::Resolution>>,
     #[serde(skip)]
     pub(crate) facts: Option<Box<LocalFacts>>,
+    #[serde(skip)]
+    pub objcpp: Option<Box<crate::syntax::c_family::objcpp::Facts>>,
     #[serde(skip)]
     pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
     #[serde(skip)]

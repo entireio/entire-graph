@@ -1,0 +1,25 @@
+fixture-archive v1
+file "Mix.mm" 415
+#import "Panel.h"
+static int step(int x) { return x + 2; }
+class Dial {
+public:
+    int value() { return step(7); }
+};
+NS_ASSUME_NONNULL_BEGIN
+NS_HEADER_AUDIT_BEGIN(nullability, sendability)
+@interface Panel
+- (int)show;
+@end
+NS_HEADER_AUDIT_END(nullability, sendability)
+NS_ASSUME_NONNULL_END
+@implementation Panel
+- (int)show {
+    Dial knob;
+#if 0
+    return step(0);
+#else
+    return knob.value();
+#endif
+}
+@end

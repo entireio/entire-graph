@@ -13,22 +13,16 @@ import (
 // and the symbol enclosing each occurrence. With --in, only files under the
 // selected directory contribute to either block.
 //
-// When preselection matches every file in scope against every query term
-// (search.go, scoreFile), the per-term posting list is a by-product of work the
-// search has already done; all that is added is the line numbers, read from at most
-// searchNeedleMaxReads files. A needle is only ever looked up through a query term it CONTAINS,
-// so the posting list for that term is a superset of the needle's own occurrences and the
-// total covers the entire search scope.
+// When preselection scores file content, it records posting lists by
+// query term. Only a term contained in the needle can supply its candidate
+// list. Line numbers come from at most searchNeedleMaxReads files.
 //
-// Three sources, in order of cost, and NONE of them is a repository walk:
+// Three sources, in priority order:
 //
-//  1. posting lists from preselection — free, exact, available whenever preselection scanned the
-//     whole corpus (the common case: any worktree search, and any HEAD search without a
-//     preindexed graph).
-//  2. `git grep -l` for the needle — one subprocess, exact. Used when preselection short-circuited
-//     through Git and therefore never scanned content itself.
-//  3. the corpus file list — only when it is small enough to read inside the read budget, which
-//     is exactly the case where preselection also skipped its content pass.
+//  1. Complete posting lists from preselection.
+//  2. Fixed-string lookup in indexed text, with Git for uncovered paths,
+//     or a Git scan when no text index is available.
+//  3. The file list when the whole scope fits the read budget.
 //
 // When none of the three can answer, the answer is NOTHING. A block built on a partial view of
 // the search scope would state a total it cannot know, and a wrong total is worse than no block:
@@ -125,10 +119,11 @@ type searchNeedleIndex struct {
 	// Boundary-filtered aliases cannot bound a raw substring lookup.
 	inferredAbbreviations map[string]bool
 	corpus                []string
-	// grep, when non-nil, lists the files containing a fixed string case-sensitively. It is the
-	// Git route, and it reports ok=false when Git could not answer.
-	grep  func(pattern string) ([]string, bool)
-	reads int
+	// grep lists case-sensitive fixed-string candidates from the text
+	// index or Git. It reports ok=false if it cannot cover the scope.
+	grep     func(pattern string) ([]string, bool)
+	possible func(path, lower string) bool
+	reads    int
 }
 
 // candidatePaths returns a superset of the files that can contain the needle, or ok=false when no
@@ -222,9 +217,16 @@ func (index *searchNeedleIndex) locate(needle string, paths []string, perFile, m
 	if index == nil || needle == "" || len(paths) == 0 {
 		return scan
 	}
+	lower := strings.ToLower(needle)
 	for _, filePath := range paths {
 		if index.reads >= searchNeedleMaxReads {
 			return scan
+		}
+		if index.possible != nil && !index.possible(filePath, lower) {
+			// Preserve the same candidate budget and completeness as an
+			// exhaustive scan, without hydrating a known non-match.
+			index.reads++
+			continue
 		}
 		content, ok := index.read(filePath)
 		index.reads++

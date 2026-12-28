@@ -871,8 +871,9 @@ fn parse_masked(
         };
         // A clean first tree of unmasked bytes is the tree of `src` itself;
         // recovery and the retries below only ever change a tree with errors.
-        let clean =
-            keep.is_some() && *masked == *src && !unsafe { ts_tree_root_node(tree.0) }.has_error();
+        let clean = (keep.is_some() || lang == Language::Go)
+            && *masked == *src
+            && !unsafe { ts_tree_root_node(tree.0) }.has_error();
         // Node and Row are borrowed from this tree. Materialize all data
         // before dropping it, including on each position-preserving retry.
         let tree = reparse::recover(&mut parser, tree, &masked, lang);
@@ -919,24 +920,26 @@ fn parse_masked(
         } else {
             import_context::collect(root, src, lang)
         };
+        // Lua identifier nodes can include preceding whitespace. In Luau
+        // that span can cover an erased annotation on the previous line.
+        let module_src = if lang == Language::Lua { &*masked } else { src };
         if lang == Language::Scala {
             let (sites, declarations) = call_sites::scala::collect(root, src);
             parsed.call_exclusions = sites;
             parsed.scala = Some(declarations);
         } else if let ParseMode::Scip { cached } = mode {
-            parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
+            parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang, clean);
             if cached {
-                parsed.module_sites = module_sites::collect(root, src, lang);
+                parsed.module_sites = module_sites::collect(root, module_src, lang);
                 return parsed;
             }
         } else {
-            parsed.call_exclusions =
-                call_sites::Exclusions::Native(call_sites::collect(root, src, lang));
+            parsed.call_exclusions = call_sites::native_exclusions(root, src, lang, clean);
         }
         if mode == ParseMode::Exclusions {
             return parsed;
         }
-        let out = match lang {
+        let mut out = match lang {
             Language::Go | Language::TypeScript | Language::JavaScript => {
                 visit(root, src, lang as u32, inline, LIMIT, &AtomicU32::new(0))
             }
@@ -951,13 +954,20 @@ fn parse_masked(
             | Language::Yaml => secondary::walk(root, src, lang),
             _ => extra::walk(root, src, lang),
         };
-        parsed.module_sites = module_sites::collect(root, src, lang);
+        let (lua_owners, lua_exports) = (lang == Language::Lua)
+            .then(|| extra::lua::modules(root, module_src, Some(&mut out)))
+            .unzip();
+        parsed.module_sites =
+            module_sites::collect_with_lua_exports(root, module_src, lang, lua_exports);
         parsed.entities = out
             .rows
             .iter()
             .enumerate()
             .map(|(i, row)| {
-                let e = metadata(row, &out.names, src);
+                let mut e = metadata(row, &out.names, src);
+                if let Some(owners) = &lua_owners {
+                    e.lua_owner = owners.get(&row.node.end()).copied();
+                }
                 extra::adjust(row, src, lang, e, out.elements.get(&i).copied())
             })
             .collect();

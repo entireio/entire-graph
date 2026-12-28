@@ -1,5 +1,5 @@
-stats files=11 parsed=11 symbols=15 relations=25 partial_failures=0 completeness=ok
-languages MATLAB=semantic Objective-C++=inventory-only Objective-C=semantic
+stats files=11 parsed=11 symbols=14 relations=24 partial_failures=0 completeness=ok
+languages MATLAB=semantic Objective-C++=semantic Objective-C=semantic
 file "both/Bridge.m" Objective-C
 file "both/f.m" MATLAB
 file "both/x.mm" Objective-C++
@@ -16,7 +16,6 @@ symbol Objective-C:both/Bridge.m:class:Bridge 2-5 "@implementation Bridge - (voi
 symbol Objective-C:both/Bridge.m:method:Bridge.run 3-3 "- (void)run" qualified "Bridge.run" in Objective-C:both/Bridge.m:class:Bridge
 symbol Objective-C:both/Bridge.m:method:Bridge.stop 4-4 "- (void)stop" qualified "Bridge.stop" in Objective-C:both/Bridge.m:class:Bridge
 symbol MATLAB:both/f.m:function:f 1-3 "function y = f(x)"
-symbol Objective-C++:both/x.mm:document:x 1-2 "objective-c++ document x"
 symbol MATLAB:data/calls.m:script:calls 1-2 "calls"
 symbol MATLAB:data/fit.m:function:fit 1-3 "function p = fit(x, y)"
 symbol MATLAB:ios/Looks.m:function:looks 1-3 "function y = looks(x)"
@@ -39,7 +38,6 @@ DEFINES file:both/Bridge.m -> Objective-C:both/Bridge.m:class:Bridge exact 1 fil
 DEFINES file:both/Bridge.m -> Objective-C:both/Bridge.m:method:Bridge.run exact 1 file/symbol
 DEFINES file:both/Bridge.m -> Objective-C:both/Bridge.m:method:Bridge.stop exact 1 file/symbol
 DEFINES file:both/f.m -> MATLAB:both/f.m:function:f exact 1 file/symbol
-DEFINES file:both/x.mm -> Objective-C++:both/x.mm:document:x exact 1 file/symbol
 DEFINES file:data/calls.m -> MATLAB:data/calls.m:script:calls exact 1 file/symbol
 DEFINES file:data/fit.m -> MATLAB:data/fit.m:function:fit exact 1 file/symbol
 DEFINES file:ios/Looks.m -> MATLAB:ios/Looks.m:function:looks exact 1 file/symbol
@@ -52,4 +50,4 @@ DEFINES file:scripts/prep.m -> MATLAB:scripts/prep.m:function:offset exact 1 fil
 DEFINES file:scripts/prep.m -> MATLAB:scripts/prep.m:function:prep exact 1 file/symbol
 EXTENDS Objective-C:ios/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:ios/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
-records sha256 1163368fa010656f62626d42ef106147e7e18a592e65254d37b43856e043ef1a
+records sha256 78abfae361daa0640bc74ea5bc2383fa2659f23317c437180d283784d43ed955

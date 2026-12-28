@@ -149,6 +149,7 @@ fn scans(language: &str) -> bool {
             | "Kotlin"
             | "Lua"
             | "Objective-C"
+            | "Objective-C++"
             | "OCaml"
             | "Perl"
             | "PHP"
@@ -766,6 +767,13 @@ pub(crate) fn resolve_masked_with_sites(
                 })
             }),
         };
+        if f.language == "Objective-C++" {
+            calls.objcpp_calls(extra.as_ref(), emit);
+            if let Some((sites, sink)) = positions.zip(sink) {
+                sites.flush(sink);
+            }
+            continue;
+        }
         let mut renders = js_scans
             .get(f.path.as_str())
             .map(|scan| jsx::Renders::new(f, &scan.renders, &global, &modules, sites))
@@ -821,9 +829,11 @@ pub(crate) fn resolve_masked_with_sites(
             {
                 continue;
             }
-            // Keep initializer calls on the file for Go registrations and
-            // Python's module-scoped import bindings.
-            if matches!(f.language.as_str(), "Go" | "Python") && from.kind == "variable" {
+            // Lua table initializers also run at file scope. Scanning the
+            // module would duplicate the calls inside its function fields.
+            if matches!(f.language.as_str(), "Go" | "Python") && from.kind == "variable"
+                || f.language == "Lua" && from.kind == "module"
+            {
                 continue;
             }
             let range = if (js(&f.language)
@@ -843,6 +853,8 @@ pub(crate) fn resolve_masked_with_sites(
                         | "SQL"
                 )
                 || shared.contains(&index)
+                // A Lua member can share a line with a table initializer.
+                || f.language == "Lua" && !from.container_id.is_empty()
                 // A block symbol can share its lines with file-level code.
                 || matches!(f.language.as_str(), "Ruby" | "Zig")
                     && matches!(from.kind.as_str(), "task" | "test"))

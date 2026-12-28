@@ -679,12 +679,20 @@ type ProviderSnapshotOptions struct {
 	// Deliberately unexported: it is an internal wiring detail, not a documented
 	// option, and is not part of the cache key (it changes no snapshot content).
 	trackRepoIgnored bool
+	// Committed query preselection can retain the unfiltered Git names
+	// for negative verification probes. Never use these to admit a file.
+	searchInventory *committedSearchInventory
 	// rustSnapshotSymbols lets the accumulating sink share its final symbol
 	// array with the Rust evidence index. External streaming sinks stay nil.
 	rustSnapshotSymbols *[]SymbolRecord
 	// indexSpool is supplied by summary-only index calls and exhaustive
 	// committed queries. Public snapshot APIs always return full records.
 	indexSpool *indexSpool
+	// Complete search entries retain the permutation back to provider order.
+	// Ordinary snapshot callers only need the sorted records.
+	streamOrder *[]int
+	// Populated only while building a complete committed search entry.
+	searchText *searchTextWriter
 	// cachePolicy is an immutable, bounded capture of external ignore inputs.
 	// Cache pipelines set it once and carry it through keying and construction.
 	cachePolicy *capturedIgnorePolicy
@@ -1018,6 +1026,7 @@ func RustComponentLanguage(language string) bool {
 // additional relations when the Rust engine is selected.
 var rustSemanticSupport = func() map[string][]string {
 	support := map[string][]string{
+		"Objective-C++":     {"CALLS"},
 		"Pascal":            {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"},
 		"COBOL":             {"CALLS", "IMPORTS"},
 		"Fortran":           {"CALLS", "IMPORTS"},
@@ -1316,6 +1325,7 @@ type oversizeReader func(path string) (oversizeFile, bool)
 type sourceContext struct {
 	checkouts  []Checkout
 	extraction *indexExtraction
+	searchText *searchTextWriter
 	overlay    *bodyOverlay
 	absRepo    string
 	key        string
@@ -1445,6 +1455,10 @@ func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion
 		if err := options.indexSpool.finish(summary.Stats); err != nil {
 			return ProviderSnapshot{}, err
 		}
+	} else if options.streamOrder != nil {
+		order := initialStreamOrder(len(snapshot.Relations))
+		sort.Sort(indexedRelations{snapshot.Relations, order})
+		*options.streamOrder = order
 	} else {
 		sortSnapshotRelations(snapshot.Relations)
 	}
@@ -1760,6 +1774,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if sc.close != nil {
 		defer sc.close()
 	}
+	sc.searchText = options.searchText
 	if options.overlay != nil {
 		if !options.Worktree || !options.overlay.bind(&sc, engine) {
 			return errInvalidOverlay
@@ -1939,6 +1954,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// polled before every reduction: reducing one more result means emitting a
 	// whole file's symbol list into the caller's sink after it was cancelled.
 	reduceFile := func(result providerFileResult) error {
+		if core == nil && sc.searchText != nil {
+			sc.searchText.add(sc, result)
+		}
 		if sc.overlay != nil && !sc.overlay.accept(result) {
 			return errInvalidOverlay
 		}
@@ -2532,6 +2550,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	}
 	opened, err := openSource(ctx, absRepo, committedRevision, sourceOptions{
 		indexReaders:     indexReaders,
+		searchInventory:  options.searchInventory,
 		ignoreFiles:      options.IgnoreFiles,
 		includeFiles:     options.IncludeFiles,
 		cachePolicy:      options.cachePolicy,
@@ -14487,6 +14506,7 @@ type sourceOptions struct {
 	// trackRepoIgnored opts into building a real repoIgnoreLedger. See
 	// ProviderSnapshotOptions.trackRepoIgnored for why this defaults to off.
 	trackRepoIgnored bool
+	searchInventory  *committedSearchInventory
 }
 
 // openedSource is what openSource resolves: the file list, the per-file readers,
@@ -14556,7 +14576,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// Preserve the unfiltered tree for negative manifest probes, including
 		// excluded manifests and symlinks. The filtered paths below are mutated.
 		var listed map[string]bool
-		if options.indexReaders > 0 {
+		if options.indexReaders > 0 || options.searchInventory != nil {
 			listed = make(map[string]bool, len(paths)+len(links))
 			for _, p := range paths {
 				listed[p] = true
@@ -14590,6 +14610,9 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		treePathPrefix, err := gitutil.RepoPrefix(ctx, repo)
 		if err != nil {
 			return openedSource{}, err
+		}
+		if options.searchInventory != nil {
+			*options.searchInventory = committedSearchInventory{paths: listed, atRoot: treePathPrefix == ""}
 		}
 		batch, err := gitutil.NewBatchFileReader(ctx, repo, committedRevision)
 		if err != nil {

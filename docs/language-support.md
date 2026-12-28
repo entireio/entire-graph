@@ -14,10 +14,11 @@ Inventory-only coverage must not be counted as semantic-resolution parity in
 competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
-The default Rust engine supports 192 languages and filetypes, including
-59 semantic and 133 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project, Pascal,
-Razor, Solidity, Svelte and Visual Basic .NET move to inventory-only coverage.
+The default Rust engine supports 197 languages and filetypes, including
+60 semantic and 137 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project,
+Objective-C++, Pascal, Razor, Solidity, Svelte and Visual Basic .NET move to
+inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
 and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
 SystemVerilog, Verilog and XAML. This leaves 37 semantic and 148 inventory-only languages
@@ -59,6 +60,7 @@ for the Go engine.
 - Markdown
 - OCaml
 - Objective-C
+- Objective-C++
 - PHP
 - Pascal
 - Perl
@@ -118,6 +120,32 @@ the braces of a Luau interpolated string is a call of its enclosing function,
 while the literal text around the braces never is. A file the dialect grammar also rejects keeps
 its partial failure. So does a valid file with a construct that cannot be
 rewritten, and its detail says the file is valid ArkTS or Luau.
+
+In Lua and Luau, a file-level `local Invoice = {}` becomes a `module`
+symbol when the file returns `Invoice` or gives it a function member.
+Both `function Invoice.total(self)` and `function Invoice:total()` keep
+the qualified name `Invoice.total`. Named function literals in the table
+constructor or assigned directly to the table are members too. Use
+`entire graph def Invoice --repo .` to find the table and
+`entire graph neighbors --repo . --symbol Invoice --relation CONTAINS --direction out`
+to list its functions. Plain data tables, computed keys and returns from
+inside a function do not establish module ownership.
+File-level blocks can add members to a visible table. A block-local
+declaration hides the outer table until the block ends. A write to the
+outer name ends that binding. Even on one line, each declaration keeps
+its own members.
+
+Calls through a literal `require` follow the first return value. The
+resolver matches the complete member path on the returned binding,
+including global tables and objects with explicitly assigned methods.
+A field such as `{ send = deliver }` links the call to the original
+`deliver` function. The built-in `setmetatable` preserves the first
+argument. A conditional assignment preserves a call when every path
+leaves the same function declaration in the field. Two branches that
+each declare `function M.fast()` define distinct functions. Both remain
+members of `M`, but a caller using `require` gets no call edge to either
+one. The call also stays unresolved if a path leaves the field missing,
+file-level returns disagree or the target is unknown.
 
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and
@@ -1007,8 +1035,17 @@ It follows top-level dot-sources transitively and applies static
 `Export-ModuleMember -Function` and `FunctionsToExport` restrictions to
 module imports. Dot-sourced scripts share their caller's scope. Lookup
 walks enclosing functions before file scope and compares command names
-case-insensitively. Graph skips external cmdlets, dynamic invocations
-and ambiguous call targets. It never runs PowerShell or loads installed
+case-insensitively. The call operator `&` and dot-sourcing `.` call a
+literal command name: a bare name, or a quoted string with no variable,
+subexpression or escape, with its quotes removed before a scope modifier
+is read. A name with `/` or `\`, or one ending in `.ps1` or `.psm1`, is a
+path: `.` sources the file and `&` gives no edge. Graph skips other
+dynamic invocations (`& $cmd`, `& (Get-Command x)`, `& "$dir\tool.ps1"`),
+module-qualified names behind `&`, external cmdlets and ambiguous call
+targets. Two declarations of one name in one scope are ambiguous, except a
+`global:` declaration beside one plain declaration: a `global:` call
+reaches the first and any other call the second, unless an import or a dot-sourced script
+declares the name too. It never runs PowerShell or loads installed
 modules.
 
 ## Templates
@@ -1229,6 +1266,30 @@ Delphi and Lazarus forms (`.dfm`, `.lfm`) reference their class via
 `USES_TYPE` and name their event handlers via `CALLS`. Binary forms are
 reported as partial failures. The scanner assumes no conditional symbols
 are defined and does not expand include files or evaluate compiler expressions.
+
+## Objective-C++ source files
+
+The default Rust engine indexes `.mm` files at the semantic tier. Snapshots
+and health reports label them Objective-C++. The index includes C and C++
+functions, C++ classes and members, and Objective-C interfaces,
+implementations and methods. A syntax error adds a file-level partial
+failure. Declarations the parsers recovered remain available.
+
+The syntax-only profile emits no calls. Fast and full report direct calls
+to file-scope functions defined in the same file. Only full follows
+Objective-C messages and C++ calls with a known receiver or qualified
+owner, including static calls. Full can also link a declared function to
+a unique external definition in another `.mm` file when the parsed
+parameter types match. Ambiguous overloads and unknown receivers get no
+call edge.
+
+For a bare call or a receiver such as `meter` in `meter.read()`, lookup
+checks visible declarations and `using namespace` directives at each
+scope. A nearer binding wins. If a namespace is declared only in a header,
+the index cannot tell which names it contributes. For example, after a
+file-scope `using namespace std;` with no parsed declaration of `std`,
+the index omits the edge for `helper()` even when the file defines
+`helper`. An explicit `::helper()` can still reach that definition.
 
 ## Objective-C methods and messages
 
@@ -1596,7 +1657,6 @@ extension's language.
 - Nim
 - Nix
 - Nu
-- Objective-C++
 - OpenSCAD
 - PLSQL
 - Patch

@@ -77,8 +77,12 @@ The file view exposes content_hash as git-blob:<blob> from the indexed file reco
 or an empty string when no blob is available. It never hashes the live working
 tree, which may differ from the committed source.
 
-The search-store cache format is v10. Graph rebuilds older stores. Version 10
-leaves gaps between private rowids so insertions preserve snapshot order
+The search-store cache format is v11. Graph rebuilds older stores. Version 11
+keeps the provider's original relation order in a separate metadata value.
+Complete loads preserve it. Focused lookups can skip it. The public views
+and their ordering are unchanged.
+
+Version 10 left gaps between private rowids so insertions preserve snapshot order
 without renumbering every later row. The public relation IDs remain dense. In
 `brain_relations_v1`, filters on `from_id` and `to_id` still use the endpoint
 indexes. The `id` column now computes the logical rank from the rowid and a

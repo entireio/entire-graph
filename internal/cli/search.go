@@ -418,15 +418,29 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	if err := response.Validate(); err != nil {
 		return err
 	}
-	// The answer's own files, without the ones its diagnostics name. Kept for the session record, so
-	// a replay checks the same files a live answer does.
-	answerPaths := func() []string { return searchAnswerPaths(response) }
+	render := agentSearchRender{exactName: true, topK: sem.EffectiveSearchTopK(flags.TopK), sessionCapped: session != nil}
+	read, closeRead := openSearchSourceReader(ctx, response, flags.Worktree)
+	var fitted *agentSearchAnswer
+	if flags.Format == "agent" && !flags.Worktree && response.Tree != "" && contextBudget > 0 {
+		fitted, err = fitHeadAgentSearch(response, contextBudget, !flags.MaxContextBytesSet, render, read)
+	} else {
+		response = redactSearchResponse(redactSearchWindows(response, read))
+	}
+	closeRead()
+	if err != nil {
+		return err
+	}
+	// Replay checks the same files as the live answer. Its policy below
+	// still checks all provenance, including paths omitted by the renderer.
+	answerPaths := func() []string {
+		if fitted != nil {
+			return fitted.paths
+		}
+		return searchAnswerPaths(response)
+	}
 	if !flags.Worktree {
 		response.Warnings = withHeadDriftWarnings(ctx, response.RepoRoot, response.Tree, response.Warnings, answerPaths)
 	}
-	read, closeRead := openSearchSourceReader(ctx, response, flags.Worktree)
-	response = redactSearchResponse(redactSearchWindows(response, read))
-	closeRead()
 	// With a session active the payload is teed, so the echo replays the exact bytes this call
 	// handed the agent — the stored answer is the rendered output, not a re-render of the response.
 	out := opts.Stdout
@@ -434,11 +448,13 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	if session != nil {
 		out = io.MultiWriter(opts.Stdout, &payload)
 	}
-	render := agentSearchRender{exactName: true, topK: sem.EffectiveSearchTopK(flags.TopK), sessionCapped: session != nil}
 	// answer remembers the answer's last byte, so the run-warning line below starts a line of its own.
 	answer := &explainEchoWriter{out: out}
 	var exactAnswer bool
-	if flags.Format == "agent" && !flags.MaxContextBytesSet {
+	if fitted != nil {
+		exactAnswer = fitted.exact
+		_, err = answer.Write(fitted.payload)
+	} else if flags.Format == "agent" && !flags.MaxContextBytesSet {
 		exactAnswer, err = writeAgentSearchAdaptiveFor(answer, response, contextBudget, render)
 	} else {
 		exactAnswer, err = writeSearchResponseFor(answer, response, flags.Format, contextBudget, render)
@@ -1734,6 +1750,8 @@ func writeAgentSearchMode(out interface{ Write([]byte) (int, error) }, response 
 
 // agentSearchRender is what an agent render needs to know beyond the response and the cap.
 type agentSearchRender struct {
+	// selection, when requested, describes the blocks that survived fitting.
+	selection *agentSearchSelection
 	// exactName enables the exact-name answer (search_exact_name.go).
 	exactName bool
 	// topK is the --top-k the ranking was cut at, 0 when unknown. It lets the exact answer say
@@ -1746,6 +1764,10 @@ type agentSearchRender struct {
 
 // writeAgentSearchPayload writes the agent payload and reports whether it is the exact-name answer.
 func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, response sem.SearchResponse, budget int, render agentSearchRender) (bool, error) {
+	if render.selection != nil {
+		// Adaptive output may try several budgets before accepting one.
+		*render.selection = agentSearchSelection{}
+	}
 	exactName := render.exactName
 	// Same sink class as the text renderer, and the format agents are told to
 	// prefer — so it gets the same guard. See writeTextSearch.
@@ -1828,12 +1850,12 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 	// actually receives, not on bytes no payload ever holds.
 	quarantinedLines := agentSearchEmittedQuarantinedLines(
 		searchResponseQuarantinedLines(response.Results, response.LiteralCluster))
-	suffixes := [][]byte{
+	suffixes := agentSearchSuffixes{
 		// main quarantines the cluster's BODIES before rendering; this branch escapes every
 		// block before it is MEASURED. Both apply, in that order: quarantine decides the
 		// content, termsafe decides the bytes the fitter is allowed to count.
-		termsafe.Bytes(literalCluster),
-		termsafe.Bytes(agentSearchTypeCard(response.TypeCard)),
+		cluster: termsafe.Bytes(literalCluster),
+		card:    termsafe.Bytes(agentSearchTypeCard(response.TypeCard)),
 	}
 	// The forgery disclosure leads the payload when anything was quarantined. It is a prefix, not a
 	// suffix, for the same reason VERIFY is: a warning an agent reads after acting is not a warning.
@@ -1856,9 +1878,8 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 		} else {
 			payload = append(payload, fitAgentSearchResults(results, 0)...)
 		}
-		for _, suffix := range suffixes {
-			payload = append(payload, suffix...)
-		}
+		payload = append(payload, suffixes.cluster...)
+		payload = append(payload, suffixes.card...)
 		_, err := out.Write(payload)
 		return false, err
 	}
@@ -1959,16 +1980,16 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 	// Reuse that deterministic fit instead of repeating declaration scans. Bound
 	// retained payload bytes independently of an explicitly unbounded caller cap.
 	fitter := agentSearchFitter{results: results}
-	fitted := make(map[int][]byte)
+	fitted := make(map[int]agentSearchFit)
 	retained := 0
-	fitResults := func(width int) []byte {
+	fitResults := func(width int) agentSearchFit {
 		if block, ok := fitted[width]; ok {
 			return block
 		}
 		block := fitter.fit(width)
-		if len(block) <= (1<<20)-retained {
+		if len(block.payload) <= (1<<20)-retained {
 			fitted[width] = block
-			retained += len(block)
+			retained += len(block.payload)
 		}
 		return block
 	}
@@ -2003,6 +2024,14 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 								if remaining <= 0 {
 									continue
 								}
+								record := func(rows []sem.SearchResult, exact []exactNameAnchor, kept agentSearchSuffixes) {
+									if render.selection != nil {
+										*render.selection = agentSearchSelection{
+											rows: rows, exact: exact, suffixes: kept,
+											closedSet: len(warning) > 0, containerMap: len(containerMap) > 0,
+										}
+									}
+								}
 								prefix := func() []byte {
 									payload := append([]byte{}, forgery...)
 									payload = append(payload, header...)
@@ -2024,7 +2053,7 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 								if len(results) == 0 {
 									noResults := []byte("No search results.\n")
 									if len(noResults) <= remaining {
-										payload := fitAgentSearchSuffixes(
+										payload, kept := fitAgentSearchSuffixes(
 											append(prefix(), noResults...), agentVerifyFirstSuffixes(verify, verifyBlock, suffixes), budget-slack,
 										)
 										// A result-less plan can still carry quarantined source: the literal
@@ -2034,6 +2063,7 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 										if !searchPayloadDisclosesItsQuarantine(string(payload), quarantinedLines) {
 											continue
 										}
+										record(nil, nil, kept)
 										_, err := out.Write(payload)
 										return false, err
 									}
@@ -2051,10 +2081,12 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 									if !searchPayloadDisclosesItsQuarantine(string(payload), quarantinedLines) {
 										continue
 									}
+									record(nil, exactAnchors, agentSearchSuffixes{})
 									_, err := out.Write(payload)
 									return true, err
 								}
-								formatted := fitResults(remaining)
+								fit := fitResults(remaining)
+								formatted, rowCount := fit.payload, fit.count
 								if (pass == agentSearchProtectMinimalSourcePass || pass == agentSearchProtectHeadSourcePass) &&
 									!agentSearchBlockCarriesSource(formatted) {
 									// Replace only the first locator; retain every tail locator
@@ -2067,6 +2099,9 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 									formatted = nil
 									if len(headSource) > 0 {
 										formatted = append(headSource, tail...)
+										if len(tail) == 0 {
+											rowCount = 1
+										}
 									}
 								}
 								if protectTopHit && !agentSearchBlockCarriesSource(formatted) {
@@ -2076,7 +2111,7 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 									continue
 								}
 								if len(formatted) > 0 {
-									payload := fitAgentSearchSuffixes(
+									payload, kept := fitAgentSearchSuffixes(
 										append(prefix(), formatted...), agentVerifyFirstSuffixes(verify, verifyBlock, suffixes), budget-slack,
 									)
 									// THE NOTICE IS NOT DROPPABLE WHILE THE INDENT IT EXPLAINS SURVIVES.
@@ -2097,6 +2132,7 @@ func writeAgentSearchPayload(out interface{ Write([]byte) (int, error) }, respon
 									if !searchPayloadDisclosesItsQuarantine(string(payload), quarantinedLines) {
 										continue
 									}
+									record(results[:rowCount], nil, kept)
 									_, err := out.Write(payload)
 									return false, err
 								}
@@ -2205,6 +2241,12 @@ func searchLowConfidenceNotices(response sem.SearchResponse) ([]byte, []byte) {
 	return full, compact
 }
 
+// Keep the roles of optional blocks through fitting. Their text can contain
+// arbitrary source, so parsing the final bytes cannot identify their files.
+type agentSearchSuffixes struct {
+	verify, cluster, card []byte
+}
+
 // fitAgentSearchSuffixes appends the suffix blocks that still fit after the ranking has been fitted,
 // in the caller's priority order, and skips the ones that do not.
 //
@@ -2215,30 +2257,28 @@ func searchLowConfidenceNotices(response sem.SearchResponse) ([]byte, []byte) {
 //
 // A block that does not fit does not stop the ones after it: the blocks are independent, and a long
 // literal cluster must not suppress a two-line verify command that would have fitted.
+func fitAgentSearchSuffixes(payload []byte, suffixes agentSearchSuffixes, budget int) ([]byte, agentSearchSuffixes) {
+	for _, block := range []*[]byte{&suffixes.verify, &suffixes.cluster, &suffixes.card} {
+		if len(payload)+len(*block) > budget {
+			*block = nil
+			continue
+		}
+		payload = append(payload, *block...)
+	}
+	return payload, suffixes
+}
+
 // agentVerifyFirstSuffixes re-offers the verify block as the HIGHEST-priority suffix when it had to be
 // dropped from the prefix to fit the ranking.
 //
 // Without this the priority inverts at exactly one cap: VERIFY yields to the ranking (correctly), and
 // then the leftover bytes go to a droppable suffix that VERIFY outranks. Re-offering it first means the
 // only thing that can ever displace VERIFY is a ranked location.
-func agentVerifyFirstSuffixes(seated, verifyBlock []byte, suffixes [][]byte) [][]byte {
-	if len(seated) > 0 || len(verifyBlock) == 0 {
-		return suffixes
+func agentVerifyFirstSuffixes(seated, verifyBlock []byte, suffixes agentSearchSuffixes) agentSearchSuffixes {
+	if len(seated) == 0 {
+		suffixes.verify = verifyBlock
 	}
-	return append([][]byte{verifyBlock}, suffixes...)
-}
-
-func fitAgentSearchSuffixes(payload []byte, suffixes [][]byte, budget int) []byte {
-	if budget <= 0 {
-		return payload
-	}
-	for _, suffix := range suffixes {
-		if len(suffix) == 0 || len(payload)+len(suffix) > budget {
-			continue
-		}
-		payload = append(payload, suffix...)
-	}
-	return payload
+	return suffixes
 }
 
 // agentSearchTypeCard renders the declaration card for `--format agent`: one line per entry,
@@ -2552,7 +2592,12 @@ func agentSearchLocationToken(location []byte) bool {
 // why re-rendering smaller reaches an answer where dropping results cannot.
 func fitAgentSearchResults(results []sem.SearchResult, budget int) []byte {
 	fitter := agentSearchFitter{results: results}
-	return fitter.fit(budget)
+	return fitter.fit(budget).payload
+}
+
+type agentSearchFit struct {
+	payload []byte
+	count   int // number of leading rows in payload
 }
 
 // Each candidate header leaves a different width for the same ordered rows.
@@ -2563,10 +2608,10 @@ type agentSearchFitter struct {
 	floors, needs, declarations []int
 }
 
-func (f *agentSearchFitter) fit(budget int) []byte {
+func (f *agentSearchFitter) fit(budget int) agentSearchFit {
 	results := f.results
 	if budget <= 0 {
-		return termsafe.Bytes(renderAgentSearchResults(results, nil))
+		return agentSearchFit{termsafe.Bytes(renderAgentSearchResults(results, nil)), len(results)}
 	}
 	for count := len(results); count > 0; count-- {
 		// The separators between blocks are the caller's bytes too, so
@@ -2579,7 +2624,7 @@ func (f *agentSearchFitter) fit(budget int) []byte {
 			}
 			formatted := termsafe.Bytes(rendered)
 			if len(formatted) <= budget {
-				return formatted
+				return agentSearchFit{formatted, count}
 			}
 			// Retry at the width the OBSERVED expansion implies, scaled from
 			// what this attempt actually PRODUCED rather than from what it was
@@ -2598,7 +2643,7 @@ func (f *agentSearchFitter) fit(budget int) []byte {
 			available = next
 		}
 	}
-	return nil
+	return agentSearchFit{}
 }
 
 // fitAgentSearchHeadSource is a bounded fallback for the source-protecting pass.

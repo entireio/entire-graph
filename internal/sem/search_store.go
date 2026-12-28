@@ -51,7 +51,9 @@ import (
 // focused lookup matches names as exact resolution does; v8 stores folded raw
 // names and are rebuilt.
 // v10 preserves dense relation IDs while allowing sparse private rowids.
-const searchStoreVersion = "search-store-sqlite-v10"
+// v11 preserves provider order on a complete round trip. Selective readers
+// never need to decode the permutation.
+const searchStoreVersion = "search-store-sqlite-v11"
 
 // searchStoreEnv gates automatic sidecar writes and reads. It is ON
 // unless the operator opts out: the focused lookup reads depend on the store
@@ -177,6 +179,7 @@ type searchStoreMeta struct {
 	HasCPP          bool    `json:"has_cpp,omitempty"`
 	HasJSOwners     bool    `json:"has_js_object_owners,omitempty"`
 	HasGenerated    bool    `json:"has_generated_files,omitempty"`
+	HasStreamOrder  bool    `json:"has_stream_order,omitempty"`
 	HasTestMarkers  bool    `json:"has_test_markers,omitempty"`
 	CacheVersion    string  `json:"cache_version"`
 	ProviderVersion string  `json:"provider_version"`
@@ -241,6 +244,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		HasCPP:          len(cache.CPP) > 0,
 		HasJSOwners:     len(cache.SymbolJSObjectOwners) > 0,
 		HasGenerated:    len(cache.GeneratedFiles) > 0,
+		HasStreamOrder:  len(cache.StreamOrder) > 0,
 		HasTestMarkers:  len(cache.TestMarkerSymbolIDs) > 0,
 		CacheVersion:    cache.CacheVersion,
 		ProviderVersion: cache.ProviderVersion,
@@ -264,6 +268,9 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	if meta.HasGenerated {
 		metaValues["generated_files"] = cache.GeneratedFiles
+	}
+	if meta.HasStreamOrder {
+		metaValues["stream_order"] = cache.StreamOrder
 	}
 	if meta.HasTestMarkers {
 		metaValues["test_markers"] = cache.TestMarkerSymbolIDs
@@ -532,6 +539,11 @@ func readSearchStore(ctx context.Context, path, wantEntryDigest string, summary 
 		return cachedSearchSnapshot{}, err
 	}
 	cache.applySearchStoreMeta(meta)
+	if summary == nil && meta.HasStreamOrder {
+		if err := readSearchStoreMetaKey(ctx, db, "stream_order", &cache.StreamOrder); err != nil {
+			return cachedSearchSnapshot{}, err
+		}
+	}
 	if summary == nil && meta.HasJSOwners {
 		if err := readSearchStoreMetaKey(ctx, db, "js_object_owners", &cache.SymbolJSObjectOwners); err != nil {
 			return cachedSearchSnapshot{}, err
@@ -1114,6 +1126,9 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 	// parameter names, etc.) from the restored records under their new IDs.
 	options := ProviderSnapshotOptions{Profile: raw.Profile, MaxParseBytes: raw.MaxParseBytes}
 	projected := newCachedSearchSnapshot(raw.ProviderVersion, raw.Commit, raw.Tree, options, raw.Snapshot, ctx)
+	// Rebinding changes the ID prefix but preserves relation positions.
+	// The sorted records alone cannot recover the provider's original order.
+	projected.StreamOrder = raw.StreamOrder
 	// Rebinding restores IDs but cannot recover private parser metadata
 	// that an older entry never stored. Keep it ineligible for overlays.
 	projected.ParseMetadata = raw.ParseMetadata

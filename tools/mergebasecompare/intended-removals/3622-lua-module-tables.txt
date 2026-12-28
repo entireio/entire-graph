@@ -1,0 +1,1 @@
+cases/lua-module-tables fast,full relation CALLS file:receipt.luau -> Lua:receipt.luau:function:Receipt.total # Receipt.read calls Receipt.total inside its function body. The file only assigns the function.
