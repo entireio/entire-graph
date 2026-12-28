@@ -550,6 +550,12 @@ fn restore_cached(f: &mut File, syntax_only: bool) -> io::Result<()> {
             if f.solidity.is_none() {
                 f.failures.extend(parsed.failures);
             }
+        } else if f.language == "Blood" {
+            let parsed = crate::syntax::blood::parse(&f.path, &f.content);
+            f.blood = parsed.blood;
+            if f.blood.is_none() {
+                f.failures.extend(parsed.failures);
+            }
         }
         crate::syntax::js_scopes::check_truncation(f);
     }

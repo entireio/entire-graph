@@ -1,0 +1,44 @@
+namespace app
+
+struct Ledger {
+    total: i32,
+}
+
+enum Status {
+    Ok,
+    Err,
+}
+
+trait Addable {
+    fn add(self: Self, delta: i32) -> i32;
+}
+
+impl Addable for Ledger {
+    fn add(self: Self, delta: i32) -> i32 {
+        self.total + delta
+    }
+}
+
+service Store {
+    fn save(v: i32) -> Status;
+}
+
+layer MemStore: Store {
+    fn save(v: i32) -> Status {
+        .Ok
+    }
+}
+
+bundle Env = { MemStore }
+
+fn ledger_double(l: Ledger) -> i32 needs { Env } {
+    let x = Ledger { total: l.total }
+    x.add(l.total)
+}
+
+test "ledger works" {
+    provide { MemStore } {
+        let l = Ledger { total: 2 }
+        let _ = ledger_double(l)
+    }
+}

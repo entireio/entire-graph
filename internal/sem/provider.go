@@ -1044,6 +1044,7 @@ var rustSemanticSupport = func() map[string][]string {
 		"Verilog":           {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
 		"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS", "USES_TYPE"},
 		"Solidity":          {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+		"Blood":             {"CALLS", "CONFIGURES", "CONSTRUCTS", "IMPLEMENTS", "IMPORTS", "OVERRIDES", "PARAM_TYPE", "RESOURCE_DEPENDS_ON", "RETURNS_TYPE", "TESTS", "USES_TYPE"},
 	}
 	for _, language := range rustComponentLanguages {
 		support[language] = []string{"IMPORTS", "CALLS", "CONSTRUCTS"}
