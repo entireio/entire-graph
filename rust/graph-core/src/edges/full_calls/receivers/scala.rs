@@ -5495,6 +5495,120 @@ mod tests {
     }
 
     #[test]
+    fn scala_generic_locals_use_the_outer_type_at_the_declaration() {
+        let files = [
+            (
+                "Other.scala",
+                "package b\nclass Product[T] { def run(): Unit = () }",
+            ),
+            (
+                "Use.scala",
+                r#"
+                package a
+                object Use {
+                    def inferred() = { import b.Product; val p = new Product[Int](); p.run() }
+                    def typed() = { import b.Product; val p: Product[List[Int]] = ???; p.run() }
+                    def qualified() = { val p = new b.Product[Int](); p.run() }
+                    def before() = { val p = new Product[Int](); import b.Product; p.run() }
+                    def outside() = { val p: outside.Product[Int] = ???; p.run() }
+                }
+            "#,
+            ),
+            ("Local.scala", "package a\nclass Product[T] extends Thread"),
+        ];
+        for files in [&files[..2], &files[..]] {
+            check(files, |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.run")),
+                    [
+                        ("Use.inferred", "Product.run"),
+                        ("Use.qualified", "Product.run"),
+                        ("Use.typed", "Product.run"),
+                    ]
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn scala_companion_calls_distinguish_terms_and_types() {
+        check(
+            &[(
+                "Use.scala",
+                r#"
+            class Product { def run(): Unit = () }
+            object Product { def make() = 1 }
+            object Use {
+                def direct() = Product.make()
+                def wrong() = Product.run()
+                def typed(p: Product) = p.run()
+                def missing(p: Product) = p.make()
+                def local() = { val p = new Product(); p.run() }
+            }
+        "#,
+            )],
+            |rows| {
+                assert_eq!(
+                    call_pairs(rows, |r| r.to_id.ends_with("Product.make")
+                        || r.to_id.ends_with("Product.run")),
+                    [
+                        ("Use.direct", "Product.make"),
+                        ("Use.local", "Product.run"),
+                        ("Use.typed", "Product.run"),
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn scala_companions_follow_each_selectors_import_scope() {
+        check(
+            &[
+                (
+                    "First.scala",
+                    "package a\nclass Product\nobject Product { def make() = 1 }",
+                ),
+                (
+                    "Other.scala",
+                    "package b\nclass Product\nobject Product { def make() = 2 }",
+                ),
+                (
+                    "Use.scala",
+                    r#"
+                package a
+                object Use {
+                    def both() = {
+                        Product.make()
+                        locally { import b.Product; Product.make() }
+                    }
+                    def hidden() = { import outside.Product; Product.make() }
+                }
+            "#,
+                ),
+            ],
+            |rows| {
+                let mut targets: Vec<_> = rows
+                    .iter()
+                    .filter(|r| r.kind == "CALLS" && r.to_id.ends_with("Product.make"))
+                    .map(|r| {
+                        assert!(r.from_id.ends_with("Use.both"));
+                        r.to_id.as_str()
+                    })
+                    .collect();
+                targets.sort_unstable();
+                assert_eq!(
+                    targets,
+                    [
+                        "fixture:Scala:First.scala:method:Product.make",
+                        "fixture:Scala:Other.scala:method:Product.make"
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
     fn scala_factory_results_include_abstract_and_generic_declarations() {
         for (product, result, factory, use_site) in [
             (

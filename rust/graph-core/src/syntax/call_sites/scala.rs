@@ -76,7 +76,7 @@ impl Facts {
         {
             return;
         }
-        if let Some(ty) = n.field(b"type") {
+        if let Some(ty) = n.field(b"type").and_then(outer_type) {
             if let Some(spelling) = path(ty, src) {
                 locals.push(LocalReceiver {
                     visible: region.start()..region.end(),
@@ -307,10 +307,21 @@ pub(crate) struct Declaration {
     pub formals: Vec<String>,
 }
 
+// The receiver of pkg.Product[T] is the outer path pkg.Product. Keep its
+// source range so imports are evaluated where that type was written.
+fn outer_type(ty: Node) -> Option<Node> {
+    if ty.ty() == b"generic_type" {
+        ty.field(b"type")
+    } else {
+        Some(ty)
+    }
+}
+
 fn constructed(n: Node) -> Option<Node> {
     (n.ty() == b"instance_expression")
         .then(|| expressions(n).next())
         .flatten()
+        .and_then(outer_type)
 }
 
 fn path(n: Node, src: &[u8]) -> Option<String> {
@@ -513,11 +524,7 @@ fn parents(n: Node, src: &[u8]) -> Vec<Option<Parent>> {
             if child.has_error() {
                 return None;
             }
-            let ty = if child.ty() == b"generic_type" {
-                child.field(b"type")?
-            } else {
-                child
-            };
+            let ty = outer_type(child)?;
             let args = child
                 .field(b"type_arguments")
                 .into_iter()
@@ -935,15 +942,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
         // method. A nested template starts its own member scope.
         let in_template = region.ty() == b"template_body";
         if matches!(n.ty(), b"function_definition" | b"function_declaration") {
-            // A factory returning pkg.Product[T] has receiver type pkg.Product.
-            // Keep the path and its position in the declaring scope.
-            let result = n.field(b"return_type").and_then(|ty| {
-                if ty.ty() == b"generic_type" {
-                    ty.field(b"type")
-                } else {
-                    Some(ty)
-                }
-            });
+            let result = n.field(b"return_type").and_then(outer_type);
             if let (Some(name), Some(ty)) = (n.field(b"name").and_then(|p| path(p, src)), result) {
                 if let Some(spelling) = path(ty, src) {
                     facts.factories.entry(name).or_default().push((
@@ -967,7 +966,7 @@ pub(in crate::syntax) fn collect(root: Node, src: &[u8]) -> (Exclusions, Box<Dec
             b"val_definition" | b"var_definition" if !in_template => {
                 let ty = n
                     .field(b"type")
-                    .or_else(|| n.field(b"value").and_then(constructed));
+                    .map_or_else(|| n.field(b"value").and_then(constructed), outer_type);
                 if let (Some(name), Some(ty)) = (n.field(b"pattern").and_then(|p| path(p, src)), ty)
                 {
                     if let Some(spelling) = path(ty, src) {

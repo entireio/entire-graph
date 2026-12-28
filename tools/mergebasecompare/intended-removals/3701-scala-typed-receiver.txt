@@ -1,2 +1,4 @@
 cases/scala-typed-receiver full relation CALLS Scala:a/Use.scala:method:Use.parameter -> Scala:b/Product.scala:method:Product.run # The parameter names a.Product. Its inherited Thread.run is external.
 cases/scala-typed-receiver full relation CALLS Scala:a/Use.scala:method:Use.factory -> Scala:b/Product.scala:method:Product.run # Use.make returns a.Product. The unrelated b.Product.run is outside that hierarchy.
+cases/scala-typed-receiver full relation RETURNS_TYPE Scala:a/Use.scala:method:Factory.make -> Scala:a/Product.scala:class:Product # Factory.make declares Product under import b.Product. Both type edges follow that imported declaration.
+cases/scala-typed-receiver full relation USES_TYPE Scala:a/Use.scala:method:Factory.make -> Scala:a/Product.scala:class:Product # Factory.make declares Product under import b.Product. Both type edges follow that imported declaration.

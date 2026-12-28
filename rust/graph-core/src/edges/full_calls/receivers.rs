@@ -984,6 +984,18 @@ impl<'a> Calls<'a> {
         // Carry the method already selected for each qualified factory call.
         // The same short name can occur on several owners in this block.
         let mut scala_factories = HashMap::new();
+        let mut scala_objects = HashMap::new();
+        // Singleton-only names already use qualified dispatch. Only a name
+        // in both namespaces needs a separate term lookup.
+        let scala_companion = |name: &str| {
+            let mut types = self
+                .named(name)
+                .filter(|ty| ty.language == "Scala" && is_type(ty));
+            types
+                .clone()
+                .any(|ty| self.type_imports.scala.is_object(ty))
+                && types.any(|ty| !self.type_imports.scala.is_object(ty))
+        };
         let factory_site = |open: usize| match &self.source.call_exclusions {
             crate::syntax::call_sites::Exclusions::ScalaCalls(sites) => {
                 sites.qualified_factories.get(&(offset + open)).copied()
@@ -1184,6 +1196,28 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
+            // A simple object receiver is a term, even when a class has
+            // the same path. Resolve each site before grouping calls, since
+            // two blocks can import different objects under the same name.
+            if from.language == "Scala"
+                && !selector_prefix(&stripped[..raw.start()])
+                && !vars.methods.contains_key(receiver)
+                && scala_local(receiver, open).is_none()
+                && scala_companion(receiver)
+            {
+                match self.type_imports.scala.object_at(
+                    self.source,
+                    from,
+                    receiver,
+                    offset + raw.start(),
+                ) {
+                    type_imports::Choice::Bound(owner) => {
+                        scala_objects.insert(open, owner);
+                    }
+                    type_imports::Choice::Blocked => continue,
+                    type_imports::Choice::Unconstrained => {}
+                }
+            }
             if let Some(found) = nested {
                 csharp_static_nested.insert(open, found);
             }
@@ -1276,6 +1310,7 @@ impl<'a> Calls<'a> {
                 && (local.is_some()
                     || local_constructor(open).is_some()
                     || scala_local(receiver, open).is_some()
+                    || scala_objects.contains_key(&open)
                     || factory_site(open).is_some()
                     || required
                     || vars.shadows.contains_key(receiver)
@@ -1417,6 +1452,9 @@ impl<'a> Calls<'a> {
         // static methods whose receiver also names a type.
         for call in &mut calls {
             if commonjs(call.receiver)
+                || (from.language == "Scala"
+                    && vars.methods.contains_key(call.receiver)
+                    && scala_companion(call.receiver))
                 || call
                     .arg_open
                     .is_some_and(|open| scala_local(call.receiver, open).is_some())
@@ -1435,18 +1473,25 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let member = call.arg_open.is_some_and(|pos| zig_members.contains(&pos));
-            let (choice, mut types) =
-                self.receiver_types_in(true, self.source, from, call.receiver, member);
-            if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
-                // The typed pass below must choose the owner before looking up a method.
-                continue;
+            let object = call.arg_open.and_then(|at| scala_objects.get(&at));
+            if object.is_none() {
+                let member = call.arg_open.is_some_and(|pos| zig_members.contains(&pos));
+                let (choice, mut types) =
+                    self.receiver_types_in(true, self.source, from, call.receiver, member);
+                if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained)
+                {
+                    // The typed pass below must choose the owner before looking up a method.
+                    continue;
+                }
             }
             let qualified = call.detail();
             let candidates = self.named(call.method).filter(|s| {
                 s.kind == "method"
                     && s.id != from.id
-                    && (s.qualified_name == qualified || s.name == qualified)
+                    && object.map_or_else(
+                        || s.qualified_name == qualified || s.name == qualified,
+                        |owner| s.container_id == owner.id,
+                    )
             });
             let mut local = candidates.clone().filter(|s| s.file_path == from.file_path);
             let mut all = candidates.clone();
@@ -1564,6 +1609,22 @@ impl<'a> Calls<'a> {
                 };
                 let (score, why) = Source::Local.receiver_call();
                 (&owner.id, score, why)
+            } else if let Some(object) = call.arg_open.and_then(|at| scala_objects.get(&at)) {
+                // Only inherited members remain after the qualified pass.
+                // Never retry on the companion class or guess an overload.
+                if call.resolved
+                    || idx
+                        .methods
+                        .get(object.id.as_str())
+                        .is_some_and(|ms| ms.contains_key(call.method))
+                {
+                    continue;
+                }
+                (
+                    &object.id,
+                    0.82,
+                    "static method call resolved to the named type",
+                )
             } else if let Some((section, bindings)) = php_bindings(name) {
                 let Some(open) = call.arg_open else { continue };
                 let Some(binding) = section.reaching_write(bindings, open) else {

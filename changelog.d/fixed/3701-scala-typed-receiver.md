@@ -7,5 +7,7 @@ Calls in Scala scripts follow the package and imports visible where the
 receiver type is written. Calls on a factory result use the return type
 visible to the factory, including abstract methods and parameterized results.
 The fast profile retains local constructor calls in top-level functions.
+Generic locals keep the imports visible at their declarations. Calls on a
+companion object use its methods even when the class has the same name.
 The Scala identity revision advances to invalidate cached call, constructor
 and signature edges.
