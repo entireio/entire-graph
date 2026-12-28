@@ -81,10 +81,14 @@ fn main() {
         go = self.root / "go"
         go.write_text("""#!/bin/sh
 set -eu
-if [ "$1" = mod ]; then echo '{"Dir":"."}'; exit 0; fi
+if [ "$1" = env ]; then
+    echo '{"CC":"cc","CXX":"c++","AR":"ar","CGO_CPPFLAGS":""}'
+    exit 0
+fi
+if [ "$1" = mod ]; then printf '{"Dir":"%s"}' "$NATIVE"; exit 0; fi
 while [ "$1" != -o ]; do shift; done
 case "$2" in
-    */entire-graph) touch "$2" ;;
+    */entire-graph) echo "$CGO_CPPFLAGS" > "$2"; chmod +x "$2"; echo "$CGO_CPPFLAGS" >> "$HOSTS" ;;
     */mergebasecompare) cp "$RUNNER" "$2" ;;
     *) exit 1 ;;
 esac
@@ -105,6 +109,12 @@ done
         go.chmod(0o755)
         runner.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        native = self.root / "external"
+        native.mkdir()
+        header = native / "api.h"
+        header.write_text("original")
+        hosts = self.root / "hosts"
+        env.update(NATIVE=str(native), HOSTS=str(hosts))
         env.update(CARGO_HOME=str(self.root / "cargo"), CARGO_NET_OFFLINE="true",
                    PATH=str(self.root) + os.pathsep + os.environ["PATH"], RUNNER=str(runner),
                    GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
@@ -173,11 +183,26 @@ exec "$@"
                 self.assertEqual(run(*command), ["base", expected])
         self.assertEqual((normal.read_bytes(), normal.stat().st_mtime_ns), before)
         self.assertFalse(overrides.exists())
-        self.assertCountEqual([p.name for p in self.cache.iterdir()], [commit, "v2"])
+        self.assertCountEqual([p.name for p in self.cache.iterdir()], [commit, "v3"])
         # Only one cold dependency build per side, despite backdated edits.
         builds = compiles.read_text().splitlines()
         self.assertEqual(builds.count(str(grammar)), 1, builds)
         self.assertEqual(sum(Path(p).name == "grammar" for p in builds), 2, builds)
+        # Seven candidate invocations, one shared baseline. Backdated external
+        # headers must change both the build key and the cgo cache input.
+        before = hosts.read_text().splitlines()
+        self.assertEqual(len(before), 8)
+        header.write_text("updated")
+        os.utime(header, (946684800, 946684800))
+        self.assertEqual(run(*command), ["base", expected])
+        after = hosts.read_text().splitlines()
+        self.assertEqual(len(after), 10)
+        self.assertNotEqual(before[-1], after[-1])
+        env["RUSTFLAGS"] = "--cfg fixture"
+        self.assertEqual(run(*command), ["base", expected])
+        self.assertEqual(len(hosts.read_text().splitlines()), 12)
+        self.assertEqual(run(*command, "--no-cache"), ["base", expected])
+        self.assertEqual(len(hosts.read_text().splitlines()), 14)
 
     @unittest.skipIf(os.name == "nt", "the local comparison requires Linux or macOS")
     def test_worktree_lock_and_failed_build(self):
@@ -206,54 +231,101 @@ exec "$@"
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0][:2], ["cargo", "clean"])
 
+    @unittest.skipIf(os.name == "nt", "requires flock")
     def test_concurrent_publication_and_reuse(self):
-        # Hold both private builds halfway through, then race the real rename.
-        # Neither a real compiler nor a scheduling delay is needed here.
-        commit = "a" * 40
-        barrier = threading.Barrier(2, timeout=10)
+        cache = compare.private_cache(self.cache)
+        key = "a" * 64
+        start = threading.Barrier(2, timeout=10)
+        calls = []
 
-        def extract(revision, src):
-            src.mkdir(parents=True)
-            (src / "revision").write_text(revision)
+        def build(src, dest, *, env):
+            calls.append(src)
+            if len(calls) == 1:
+                self.assertFalse((cache / key).exists())
+            dest.mkdir()
+            for name in compare.BINARIES:
+                binary = dest / name
+                binary.write_text(src.name)
+                binary.chmod(0o700)
 
-        def run(command, *, env=None, **kwargs):
-            label = threading.current_thread().name
-            if command[0] == "go":
-                Path(command[command.index("-o") + 1]).write_text(label)
-                return
-            dest = Path(command[-1])
-            self.assertEqual(env["CARGO_TARGET_DIR"], env["CARGO_BUILD_TARGET_DIR"])
-            for key in ("CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"):
-                directory = Path(env[key])
-                self.assertIn(self.cache, directory.parents)
-                directory.mkdir(parents=True)  # fails if either builder shares a path
-            (dest / "standalone-graph").write_text(label)
-            barrier.wait()
-            self.assertFalse((self.cache / "v2" / commit).exists())
-            barrier.wait()
+        def request(name, cold=False):
+            tree = self.root / name
+            tree.mkdir()
+            if cold:
+                start.wait()
+            compare.merge_base_build(cache, key, tree, tree / "bin", {})
+            return [(tree / "bin" / n).read_bytes() for n in compare.BINARIES]
 
-        with patch.object(compare, "extract", extract), patch.object(compare.subprocess, "run", run), \
-                ThreadPoolExecutor(max_workers=2) as pool:
-            a, b = [pool.submit(compare.merge_base_build, self.cache, commit) for _ in range(2)]
-            entry = a.result()
-            self.assertEqual(entry, b.result())
-        self.assertEqual((entry / "src/revision").read_text(), commit)
-        self.assertEqual((entry / "bin/standalone-graph").read_text(), (entry / "bin/entire-graph").read_text())
-        self.assertCountEqual([p.name for p in entry.iterdir()], ["src", "bin", ".built"])
-        self.assertEqual(list(entry.parent.iterdir()), [entry])
-        with patch.object(compare, "extract", side_effect=AssertionError("rebuilt warm cache")):
-            self.assertEqual(compare.merge_base_build(self.cache, commit), entry)
+        with patch.object(compare, "build", build), ThreadPoolExecutor(max_workers=2) as pool:
+            a, b = [pool.submit(request, name, True) for name in ("one", "two")]
+            pair = a.result()
+            self.assertEqual(pair, b.result())
+            self.assertEqual(pair[0], pair[1])
+            self.assertEqual(request("warm"), pair)
+            self.assertEqual(len(calls), 1)
+            for name in compare.BINARIES:
+                self.assertFalse((self.root / "one/bin" / name).samefile(self.root / "two/bin" / name))
+            # A swapped executable or manifest must never be executed.
+            for i, name in enumerate((*compare.BINARIES, "manifest"), 2):
+                path = cache / key / name
+                path.unlink()
+                path.write_bytes(b"corrupt")
+                path.chmod(0o700)
+                result = request(f"repair{i}")
+                self.assertEqual(result, [f"repair{i}".encode()] * 2)
+                self.assertEqual(len(calls), i)
 
+    @unittest.skipIf(os.name == "nt", "requires flock")
     def test_failed_build_never_published(self):
-        def fail(src, dest):
-            dest.mkdir(parents=True)
-            (dest / "standalone-graph").touch()
-            raise RuntimeError("failed")
+        cache = compare.private_cache(self.cache)
+        key = "b" * 64
 
-        with patch.object(compare, "extract"), patch.object(compare, "build", fail):
-            with self.assertRaisesRegex(RuntimeError, "failed"):
-                compare.merge_base_build(self.cache, "b" * 40)
-        self.assertEqual(list((self.cache / "v2").iterdir()), [])
+        def fail(src, dest, *, env):
+            dest.mkdir()
+            (dest / "standalone-graph").touch()
+            raise KeyboardInterrupt
+
+        with patch.object(compare, "build", fail), self.assertRaises(KeyboardInterrupt):
+            compare.merge_base_build(cache, key, self.root, self.root / "failed", {})
+        self.assertFalse((cache / key).exists())
+        # A new process can acquire the same lock even after a hard exit.
+        code = """import fcntl, os, sys
+with open(sys.argv[1], 'a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os._exit(0)
+"""
+        subprocess.run([sys.executable, "-c", code, cache / (key + ".lock")], check=True, timeout=10)
+
+        def retry(src, dest, *, env):
+            dest.mkdir()
+            for name in compare.BINARIES:
+                (dest / name).write_bytes(b"ok")
+                (dest / name).chmod(0o700)
+
+        with patch.object(compare, "build", retry):
+            compare.merge_base_build(cache, key, self.root, self.root / "retry", {})
+        self.assertTrue((cache / key / "manifest").is_file())
+
+    def test_wrapper_fallback(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(shutil, "which") as which:
+            which.return_value = None
+            self.assertNotIn("RUSTC_WRAPPER", compare.build_env(True))
+            which.return_value = "/bin/sccache"
+            self.assertNotIn("RUSTC_WRAPPER", compare.build_env(False))
+            self.assertEqual(compare.build_env(True)["RUSTC_WRAPPER"], "/bin/sccache")
+            os.environ["RUSTC_WRAPPER"] = "custom"
+            self.assertEqual(compare.build_env(True)["RUSTC_WRAPPER"], "custom")
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_untrusted_cache(self):
+        self.cache.mkdir()
+        self.cache.chmod(0o777)
+        with self.assertRaises(SystemExit):
+            compare.private_cache(self.cache)
+        link = self.root / "link"
+        link.symlink_to(self.cache)
+        with self.assertRaises(SystemExit):
+            compare.private_cache(link)
 
 
 if __name__ == "__main__":

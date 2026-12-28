@@ -8,17 +8,21 @@ both builds in every profile, and fails when a symbol or relation the merge
 base records is absent from the working tree's output and not listed in
 a file of tools/mergebasecompare/intended-removals/. See tools/mergebasecompare/README.md.
 
-The merge-base build is kept under the cache directory, keyed by its commit,
-and reused by later runs. Each working tree has its own Cargo dependency cache.
+Verified local baseline builds and fixture snapshots can be reused across
+worktrees. Each working tree has its own Cargo dependency cache.
 
 Runs on Linux and macOS; see tools/mergebasecompare/README.md.
 """
 import argparse
 from contextlib import contextmanager
-import errno
 import hashlib
+import json
 import os
 from pathlib import Path
+import platform
+import shlex
+import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -45,9 +49,93 @@ def default_cache():
     return Path(base) / "entire-graph-merge-base-compare"
 
 
-def cargo_env(directory):
+def digest_stream(handle):
+    digest = hashlib.sha256()
+    for block in iter(lambda: handle.read(1024 * 1024), b""):
+        digest.update(block)
+    return digest.hexdigest()
+
+
+def digest_file(path):
+    with path.open("rb") as handle:
+        return digest_stream(handle)
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def native_files(src, env):
+    """cgo misses native headers and sources outside a package directory."""
+    roots = [src / "internal/sem/grammars", src / "internal/sem/zsh",
+             src / "internal/physicalcpu", src / "rust/graph-core/worker_memory.c"]
+    module = json.loads(subprocess.check_output(
+        ["go", "mod", "download", "-json", "github.com/smacker/go-tree-sitter"], cwd=src, env=env))
+    roots.append(Path(module["Dir"]))
+    files = {}
+    for i, root in enumerate(roots):
+        for path in ([root] if root.is_file() else root.rglob("*")):
+            if path.is_file():
+                files[f"{i}/{path.relative_to(root)}"] = digest_file(path)
+    return fingerprint(files)
+
+
+def build_inputs(src, env):
+    """Fingerprint the effective tools and settings, never store raw environment values."""
+    def output(*args):
+        return subprocess.check_output(args, cwd=src, env=env, text=True).strip()
+
+    go = json.loads(output("go", "env", "-json", "GOOS", "GOARCH", "GOHOSTOS", "GOHOSTARCH",
+                           "GOAMD64", "GOARM64", "GOVERSION", "GOROOT", "GOFLAGS", "GOEXPERIMENT",
+                           "CGO_ENABLED", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS",
+                           "CC", "CXX", "AR"))
+    tools = {}
+    for command in ["go", "cargo", "rustc", "git", "cc", "c++", "ar", "ld", sys.executable,
+                    go["CC"], go["CXX"], go["AR"], env.get("RUSTC"), env.get("RUSTC_WRAPPER"),
+                    env.get("RUSTC_WORKSPACE_WRAPPER")]:
+        if command:
+            path = shutil.which(shlex.split(command)[0])
+            if path:
+                tools[path] = digest_file(Path(path))
+    names = {"CC", "CXX", "AR", "LD", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CPPFLAGS", "CPATH",
+             "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "DEVELOPER_DIR", "LIBRARY_PATH",
+             "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "PKG_CONFIG_PATH", "SOURCE_DATE_EPOCH",
+             "ENTIRE_GRAPH_COMPARE_SALT"}
+    settings = {k: v for k, v in env.items() if k in names or k.startswith((
+        "RUST", "CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_", "CARGO_ENCODED_",
+        "CARGO_INCREMENTAL", "CC_", "CXX_", "CFLAGS_", "CXXFLAGS_", "AR_", "CGO_", "GO",
+        "ENTIRE_GRAPH_")) and k not in {"CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR",
+                                       "CARGO_BUILD_BUILD_DIR", "GOCACHE", "ENTIRE_GRAPH_RUST_BINARY"}}
+    configs = []
+    for directory in [Path(env.get("CARGO_HOME", Path.home() / ".cargo")),
+                      *(parent / ".cargo" for parent in (src, *src.parents))]:
+        for name in ("config", "config.toml"):
+            path = directory / name
+            if path.is_file():
+                configs.append((str(path.relative_to(src) if path.is_relative_to(src) else path), digest_file(path)))
+    key = fingerprint([go, settings, tools, configs, output(env.get("RUSTC") or "rustc", "-vV"),
+                       output("cargo", "-V"), output(*shlex.split(go["CC"]), "--version"),
+                       platform.platform(), native_files(src, env)])
+    # Preserve a configured GOENV default when adding the native dependency stamp.
+    env["CGO_CPPFLAGS"] = (go["CGO_CPPFLAGS"] + " -DENTIRE_GRAPH_NATIVE_" + key).strip()
+    return key
+
+
+def build_env(sccache):
+    # Compare each source tree using its own module graph.
+    env = dict(os.environ, GOWORK="off")
+    if sccache and "RUSTC_WRAPPER" not in env:
+        wrapper = shutil.which("sccache")
+        if wrapper:
+            env["RUSTC_WRAPPER"] = wrapper
+        else:
+            print("sccache not found, using Cargo directly", file=sys.stderr)
+    return env
+
+
+def cargo_env(directory, env):
     target = str(directory / "target")
-    return dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_TARGET_DIR=target,
+    return dict(env, CARGO_TARGET_DIR=target, CARGO_BUILD_TARGET_DIR=target,
                 CARGO_BUILD_BUILD_DIR=str(directory / "build"))
 
 
@@ -58,38 +146,35 @@ def package_inputs(src):
         crate / "Cargo.toml", crate / "Cargo.lock", crate / "build.rs",
         crate / "worker_memory.c", src / "internal/physicalcpu/physicalcpu.c",
     ]
-    for tree in (crate / "src", src / "internal/identity/revisions",
-                 src / "internal/sem/grammars", src / "internal/sem/zsh"):
+    for tree in (crate / "src", src / "internal/identity/revisions"):
         files.extend(tree.rglob("*"))
     digest = hashlib.sha256()
     for path in sorted(files):
         if path.is_file():
             digest.update(os.fsencode(path.relative_to(src)) + b"\0")
-            with path.open("rb") as handle:
-                content = hashlib.sha256()
-                for block in iter(lambda: handle.read(1024 * 1024), b""):
-                    content.update(block)
-            digest.update(content.digest())
+            digest.update(bytes.fromhex(digest_file(path)))
     return digest.digest()
 
 
 @contextmanager
-def cargo_build(src, dest, cache):
+def cargo_build(src, dest, cache, *, env=None):
     """Give baselines fresh directories and each checkout a private, locked cache."""
+    if env is None:
+        env = os.environ
     if cache is None:
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-            yield cargo_env(Path(tmp))
+            yield cargo_env(Path(tmp), env)
         return
 
     import fcntl
 
     key = hashlib.sha256(os.fsencode(src)).hexdigest()
-    cargo = cache / "v2" / "worktrees" / key
+    cargo = cache / "worktrees" / key
     cargo.mkdir(parents=True, exist_ok=True)
     with (cargo / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        env = cargo_env(cargo)
-        inputs = package_inputs(src)
+        env = cargo_env(cargo, env)
+        inputs = package_inputs(src) + env.get("CGO_CPPFLAGS", "").encode()
         # Cargo can miss backdated edits. Clean just the local package when
         # its inputs change, leaving the compiled dependencies in place.
         stamp = cargo / "inputs"
@@ -104,48 +189,96 @@ def cargo_build(src, dest, cache):
         stamp.write_bytes(inputs)
 
 
-def build(src, dest, *, cache=None):
+def build(src, dest, *, env, cache=None):
     """Build entire-graph and standalone-graph from src into dest."""
     dest.mkdir(parents=True, exist_ok=True)
-    with cargo_build(src, dest, cache) as env:
+    with cargo_build(src, dest, cache, env=env) as cargo:
         subprocess.run([sys.executable, str(src / "scripts/graph-core.py"), "build", str(dest)],
-                       check=True, env=env)
+                       check=True, env=cargo, cwd=src)
     subprocess.run(["go", "build", "-buildvcs=false", "-o", str(dest / "entire-graph"), "./cmd/entire-graph"],
-                   check=True, cwd=src)
+                   check=True, cwd=src, env=env)
 
 
 def extract(commit, dest):
     """Write the tree of commit into dest, without a repository."""
     dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile() as archive:
-        subprocess.run(["git", "archive", "--format=tar", commit], check=True, cwd=ROOT, stdout=archive)
+        subprocess.run(["git", "--no-replace-objects", "archive", "--format=tar", commit], check=True, cwd=ROOT, stdout=archive)
+        archive.seek(0)
+        digest = digest_stream(archive)
         archive.seek(0)
         with tarfile.open(fileobj=archive) as tar:
             tar.extractall(dest, filter="tar")
+        return digest
 
 
-def merge_base_build(cache, commit):
-    """Publish a complete source tree and binary pair in one rename."""
-    # Entries directly under cache may have reused another checkout's artifacts.
-    entry = cache / "v2" / commit
-    if (entry / ".built").is_file():
-        print(f"reusing the merge-base build in {entry}", file=sys.stderr)
-        return entry
+BINARIES = ("entire-graph", "standalone-graph")
 
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="base-", dir=entry.parent) as tmp:
-        staged = Path(tmp) / "entry"
-        extract(commit, staged / "src")
-        build(staged / "src", staged / "bin")
-        (staged / ".built").touch()
+
+def private_cache(root):
+    """Only execute artifacts from a local directory owned by this user."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for directory in (root, root / "v3"):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & (0o022 if directory == root else 0o077)):
+            sys.exit(f"unsafe comparison cache {directory}: choose a private --cache-dir or --no-cache")
+    return root / "v3"
+
+
+def binary_manifest(directory, key):
+    if directory.is_symlink():
+        raise ValueError("linked build entry")
+    hashes = {}
+    for name in BINARIES:
+        path = directory / name
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or not info.st_size or not info.st_mode & stat.S_IXUSR:
+            raise ValueError(f"incomplete binary: {path}")
+        hashes[name] = digest_file(path)
+    return fingerprint([key, hashes])
+
+
+def merge_base_build(cache, key, src, dest, env):
+    """Serialize producers, then verify a private copy before any execution."""
+    import fcntl
+
+    entry = cache / key
+    with (cache / (key + ".lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         try:
+            marker = entry / "manifest"
+            if entry.is_symlink() or not stat.S_ISREG(marker.lstat().st_mode):
+                raise ValueError("invalid manifest")
+            expected = marker.read_bytes()
+            dest.mkdir()
+            for name in BINARIES:
+                if not stat.S_ISREG((entry / name).lstat().st_mode):
+                    raise ValueError("invalid cached binary")
+                shutil.copy(entry / name, dest / name)
+            if binary_manifest(dest, key).encode() == expected:
+                print(f"baseline build hit {key}", file=sys.stderr)
+                return
+        except (OSError, ValueError):
+            pass
+
+        print(f"baseline build miss {key}", file=sys.stderr)
+        if dest.exists():
+            shutil.rmtree(dest)
+        build(src, dest, env=env)
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            staged = Path(tmp) / "pair"
+            shutil.copytree(dest, staged)
+            for name in BINARIES:
+                (staged / name).chmod(0o500)
+            manifest = binary_manifest(dest, key)
+            if binary_manifest(staged, key) != manifest:
+                raise ValueError("baseline changed while staging")
+            (staged / "manifest").write_text(manifest)
+            if entry.exists() or entry.is_symlink():
+                entry.rename(Path(tmp) / "invalid")
             staged.rename(entry)
-        except OSError as error:
-            # A concurrent builder may have won. Never remove its directory,
-            # which another comparison can already be reading.
-            if error.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not (entry / ".built").is_file():
-                raise
-    return entry
 
 
 def main():
@@ -154,6 +287,8 @@ def main():
     parser.add_argument("--no-fetch", action="store_true", help="do not fetch the base branch first")
     parser.add_argument("--cache-dir", type=Path, default=Path(os.environ.get("ENTIRE_GRAPH_COMPARE_CACHE", default_cache())),
                         help="where merge-base builds are kept")
+    parser.add_argument("--no-cache", action="store_true", help="use private fresh comparison builds and snapshots")
+    parser.add_argument("--sccache", action="store_true", help="use sccache for Cargo if installed")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="fixtures compared at once")
     parser.add_argument("--summary", type=Path, help="also write the Markdown summary to this file")
     args = parser.parse_args()
@@ -167,11 +302,22 @@ def main():
     base = git("merge-base", args.base_ref, "HEAD")
     print(f"merge base of {args.base_ref} and HEAD: {base}", file=sys.stderr)
 
-    cache = args.cache_dir.resolve()
-    based = merge_base_build(cache, base)
-    with tempfile.TemporaryDirectory(prefix="head-", dir=cache) as tmp:
+    cache = None if args.no_cache else private_cache(args.cache_dir.absolute())
+    with tempfile.TemporaryDirectory(prefix="compare-", dir=cache) as tmp:
         head = Path(tmp)
-        build(ROOT, head / "bin", cache=cache)
+        based = head / "base"
+        src = based / "src"
+        archive = extract(base, src)
+        env = build_env(args.sccache)
+        inputs = build_inputs(src, env)
+        key = fingerprint([base, archive, inputs, digest_file(Path(__file__))])
+        if cache is None:
+            build(src, based / "bin", env=env)
+        else:
+            merge_base_build(cache, key, src, based / "bin", env)
+        candidate = build_env(args.sccache)
+        build_inputs(ROOT, candidate)
+        build(ROOT, head / "bin", cache=cache, env=candidate)
         tool = head / "mergebasecompare"
         subprocess.run(["go", "build", "-o", str(tool), "./tools/mergebasecompare"], check=True, cwd=ROOT)
         dirty = " with uncommitted changes" if git("status", "--porcelain") else ""
@@ -186,10 +332,16 @@ def main():
             "--intended-base", str(intended(based / "src")), "--intended-head", str(ROOT / INTENDED),
             "--jobs", str(args.jobs),
         ]
+        if cache is not None:
+            command += ["--base-cache", str(cache / "snapshots" / key)]
         if args.summary:
             args.summary.unlink(missing_ok=True)
             command += ["--summary", str(args.summary.resolve())]
-        return subprocess.run(command).returncode
+        # Keep committed fixture IDs stable between local replays, including
+        # uncached checks. The collector still keys the actual Git commit.
+        replay = dict(os.environ, GIT_AUTHOR_DATE="2000-01-01T00:00:00Z",
+                      GIT_COMMITTER_DATE="2000-01-01T00:00:00Z")
+        return subprocess.run(command, env=replay).returncode
 
 
 if __name__ == "__main__":

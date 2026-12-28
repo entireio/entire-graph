@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/entireio/entire-graph/internal/corpus"
@@ -475,4 +478,136 @@ func TestProgressCallsAreSerialised(t *testing.T) {
 			t.Fatalf("progress counts %v, want 1..%d in order", seen, len(fx))
 		}
 	}
+}
+
+type countingBuild struct {
+	calls  atomic.Int64
+	result string
+}
+
+func (b *countingBuild) snapshot(_ context.Context, _, profile string, _ bool, _ int) ([]byte, string, error) {
+	b.calls.Add(1)
+	switch b.result {
+	case "refusal":
+		return nil, "refusal", nil
+	case "failure":
+		return nil, "", context.Canceled
+	case "invalid":
+		return []byte("invalid"), "", nil
+	case "truncated":
+		return []byte("{}\n"), "", nil
+	}
+	return []byte(stream("base", profile, nil)), "", nil
+}
+
+func TestBaselineSnapshotReuse(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("local cache requires flock")
+	}
+	ctx := context.Background()
+	source := &countingBuild{}
+	cache := &baselineCache{dir: t.TempDir()}
+	f := fixtures("one")[0]
+	key, err := fixtureKey(ctx, f, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := cachedBaseline{source, cache, key}
+	request := func(profile string) {
+		t.Helper()
+		data, refusal, err := b.snapshot(ctx, "", profile, true, 0)
+		if err != nil || refusal != "" || string(data) != stream("base", profile, nil) {
+			t.Errorf("%s: %s, %q, %v", profile, data, refusal, err)
+		}
+	}
+	for _, profile := range profiles {
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() { request(profile) })
+		}
+		wg.Wait()
+		request(profile)
+	}
+	if source.calls.Load() != 3 || cache.hits.Load() != 6 {
+		t.Fatalf("cold + concurrent + warm: %d calls, %d hits", source.calls.Load(), cache.hits.Load())
+	}
+	entries, err := os.ReadDir(cache.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".lock") {
+			if err := os.WriteFile(filepath.Join(cache.dir, e.Name()), []byte(strings.Repeat("x", 128)), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, profile := range profiles {
+		request(profile)
+	}
+	f.Files[0].Data = []byte("changed")
+	b.fixture, err = fixtureKey(ctx, f, "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request("fast")
+	if source.calls.Load() != 7 {
+		t.Fatalf("after corruption and fixture edit: %d calls", source.calls.Load())
+	}
+	t.Logf("%d producer calls, %d hits including all profiles", source.calls.Load(), cache.hits.Load())
+}
+
+func TestBaselineSnapshotFailureRecovery(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("local cache requires flock")
+	}
+	ctx := context.Background()
+	source := &countingBuild{}
+	b := cachedBaseline{source, &baselineCache{dir: t.TempDir()}, "fixture"}
+	for _, result := range []string{"refusal", "failure", "invalid", "truncated", "", ""} {
+		source.result = result
+		data, refusal, err := b.snapshot(ctx, "", "fast", true, 0)
+		switch result {
+		case "refusal":
+			if refusal != result {
+				t.Fatal("lost refusal")
+			}
+		case "failure", "invalid":
+			if err == nil {
+				t.Fatalf("lost %s", result)
+			}
+		case "":
+			if err != nil || string(data) != stream("base", "fast", nil) {
+				t.Fatalf("retry: %s %v", data, err)
+			}
+		}
+	}
+	if source.calls.Load() != 5 {
+		t.Fatalf("got %d invocations, want 5", source.calls.Load())
+	}
+}
+
+func TestOnlyBaselineReused(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("local cache requires flock")
+	}
+	base, head := &countingBuild{}, &countingBuild{}
+	opt := collectOptions{
+		Base: base, Head: head, BaseCache: &baselineCache{dir: t.TempDir()},
+		Fixtures: fixtures("only"), Total: 1, Shards: 1, Jobs: 1,
+	}
+	for i := range 3 {
+		opt.Work = t.TempDir()
+		if i == 2 {
+			opt.Fixtures[0].Files[1].Data = []byte("def changed(): pass\n")
+		}
+		res, err := collect(context.Background(), opt)
+		if err != nil || len(res.Changes) != 0 {
+			t.Fatalf("run %d: %v %+v", i, err, res.Changes)
+		}
+	}
+	if base.calls.Load() != 6 || head.calls.Load() != 9 || opt.BaseCache.hits.Load() != 3 {
+		t.Fatalf("base=%d head=%d hits=%d", base.calls.Load(), head.calls.Load(), opt.BaseCache.hits.Load())
+	}
+	t.Log("original, warm and edited fixture: 6 baseline calls, 9 candidate calls")
 }
