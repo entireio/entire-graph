@@ -464,6 +464,13 @@ pub(crate) fn ignored_call(name: &[u8], dart: bool) -> bool {
     }
 }
 
+// A name after a dot is a member (obj.name), and receiver scans own it. The
+// last dot of a spread (...name()) belongs to the operator, not to a receiver.
+fn member_name(s: &[u8], start: usize) -> bool {
+    let before = &s[..skip_back(s, start)];
+    before.ends_with(b".") && !before.ends_with(b"...")
+}
+
 // Equivalent to the production expression
 // \b([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>\n;{}()]*>)?\(
 // with the letter and digit classes widened by name_start and name_char to
@@ -508,8 +515,7 @@ fn bare_calls(s: &[u8], dart: bool, out: &mut Vec<Text>) {
             continue;
         }
         i = pos + 1;
-        let before = skip_back(s, start);
-        if (before > 0 && s[before - 1] == b'.') || ignored_call(&s[start..end], dart) {
+        if member_name(s, start) || ignored_call(&s[start..end], dart) {
             continue;
         }
         out.push(Text {
