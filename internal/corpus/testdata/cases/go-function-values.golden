@@ -1,0 +1,48 @@
+stats files=1 parsed=1 symbols=12 relations=32 partial_failures=0 completeness=ok
+languages Go=semantic
+file "use.go" Go
+symbol Go:use.go:type:Options 3-3 "Options struct{ Fn func() }"
+symbol Go:use.go:field:Options.Fn 3-3 "Fn func()" qualified "Options.Fn" in Go:use.go:type:Options
+symbol Go:use.go:function:target 5-5 "func target()"
+symbol Go:use.go:function:accept 6-6 "func accept(f func())"
+symbol Go:use.go:function:pass 7-7 "func pass()"
+symbol Go:use.go:function:object 8-8 "func object() Options"
+symbol Go:use.go:function:fallback 9-14 "func fallback(o Options) Options"
+symbol Go:use.go:function:table 15-15 "func table() map[string]func()"
+symbol Go:use.go:function:alias 16-16 "func alias()"
+symbol Go:use.go:function:direct 17-17 "func direct()"
+symbol Go:use.go:function:shadow 18-18 "func shadow(target func())"
+symbol Go:use.go:function:local 19-19 "func local()"
+CALLS Go:use.go:function:alias -> Go:use.go:function:accept exact 0.92 file/symbol
+CALLS Go:use.go:function:direct -> Go:use.go:function:target exact 0.92 file/symbol
+CALLS Go:use.go:function:local -> Go:use.go:function:accept exact 0.92 file/symbol
+CALLS Go:use.go:function:pass -> Go:use.go:function:accept exact 0.92 file/symbol
+CALLS Go:use.go:function:shadow -> Go:use.go:function:accept exact 0.92 file/symbol
+CONSTRUCTS Go:use.go:function:object -> Go:use.go:type:Options exact 0.92 file/symbol
+CONTAINS Go:use.go:type:Options -> Go:use.go:field:Options.Fn exact 1 file/symbol
+DATA_FLOWS Go:use.go:function:shadow -> Go:use.go:function:accept exact 0.7 file/symbol
+DEFINES file:use.go -> Go:use.go:field:Options.Fn exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:accept exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:alias exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:direct exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:fallback exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:local exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:object exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:pass exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:shadow exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:table exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:function:target exact 1 file/symbol
+DEFINES file:use.go -> Go:use.go:type:Options exact 1 file/symbol
+PARAM_TYPE Go:use.go:function:fallback -> Go:use.go:type:Options exact 0.85 file/symbol
+READS_FIELD Go:use.go:function:fallback -> Go:use.go:field:Options.Fn type_inferred 0.83 file/symbol
+RETURNS_TYPE Go:use.go:function:fallback -> Go:use.go:type:Options exact 0.85 file/symbol
+RETURNS_TYPE Go:use.go:function:object -> Go:use.go:type:Options exact 0.85 file/symbol
+USES_TYPE Go:use.go:function:fallback -> Go:use.go:type:Options exact 0.85 file/symbol
+USES_TYPE Go:use.go:function:object -> Go:use.go:type:Options exact 0.85 file/symbol
+WRITES_FIELD Go:use.go:function:fallback -> Go:use.go:field:Options.Fn type_inferred 0.83 file/symbol
+X-ENTIRE:REFERENCES Go:use.go:function:alias -> Go:use.go:function:target exact 0.9 file/symbol
+X-ENTIRE:REFERENCES Go:use.go:function:fallback -> Go:use.go:function:target exact 0.9 file/symbol
+X-ENTIRE:REFERENCES Go:use.go:function:object -> Go:use.go:function:target exact 0.9 file/symbol
+X-ENTIRE:REFERENCES Go:use.go:function:pass -> Go:use.go:function:target exact 0.9 file/symbol
+X-ENTIRE:REFERENCES Go:use.go:function:table -> Go:use.go:function:target exact 0.9 file/symbol
+records sha256 8045d1f4957256627ddd25b7d8b7c684944f4c7b838097d58c5f0c630aad400c

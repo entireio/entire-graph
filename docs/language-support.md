@@ -226,6 +226,22 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## Go function values
+
+In the full profile, the Rust engine records `X-ENTIRE:REFERENCES` from a
+function or method to a named function used as a value. This includes
+`apply(fn)`, `Options{Hook: fn}`, `fallback = fn` and `return fn`. The name
+must resolve to one visible function in the package or an imported package.
+Local bindings hide that function. A declaration such as `var g = fn`
+records the reference. Short declarations such as `g := fn` still bind
+the local name but do not record the alias. Calling `g()` does not
+establish a call to `fn`.
+
+Use `entire graph neighbors --repo . --profile full --symbol fn --direction in --relation X-ENTIRE:REFERENCES`
+to see those uses separately from callers. A direct `fn()` still produces
+`CALLS`. Recognized Go route registrations retain their own handler call
+edges and route evidence.
+
 ## C# calls through nested types
 
 In the full profile, a static call through a nested type, such as

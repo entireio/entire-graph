@@ -706,3 +706,79 @@ func CloseAll(b box.Bin) { _ = box.Bin{}; b.Close() }
         assert!(edges.is_empty(), "{edges:?}");
     }
 }
+
+#[test]
+fn go_function_values_follow_bindings_and_record_only_name_tokens() {
+    let files = [
+        ("lib/api.go", "package lib\nfunc Hook() {}\n"),
+        ("other.go", "package app\nfunc target() {}\n"),
+        ("hidden_test.go", "package app_test\nfunc hidden() {}\n"),
+        (
+            "use.go",
+            r#"package app
+import alias "parcels/lib"
+func take(f func()) {}
+func bind() {
+    take((target))
+    take(alias./* hook */Hook)
+    { target := func() {}; take(target) }
+    var target = target
+    take(target)
+}
+func named() (target func()) { take(target); return }
+func shadow(alias struct{ Hook func() }) { take(alias.Hook) }
+func loop(fs []func()) { for _, target := range fs { take(target) } }
+func hiddenUse() { take(hidden) }
+func closure() { take(func() { take(target) }) }
+func local() { var target func(); take(target) }
+func text() { _ = "take(target)" /* take(target) */ }
+"#,
+        ),
+    ];
+    let kinds = ["X-ENTIRE:REFERENCES"];
+    assert!(resolve_go(false, &files, &kinds).0.is_empty());
+    let (edges, mut sites) = resolve_go(true, &files, &kinds);
+    let mut uses = Vec::new();
+    for edge in &edges {
+        uses.push((
+            edge.from_id.rsplit(':').next(),
+            edge.to_id.rsplit(':').next(),
+            edge.resolution.as_str(),
+            edge.evidence.len(),
+        ));
+    }
+    uses.sort();
+    assert_eq!(
+        uses,
+        [
+            (Some("bind"), Some("Hook"), "import_resolved", 1),
+            (Some("bind"), Some("target"), "package", 2),
+            (Some("closure"), Some("target"), "package", 1),
+        ]
+    );
+    sites.sort();
+    assert_eq!(
+        sites,
+        [
+            [4, 10, 4, 16],
+            [5, 25, 5, 29],
+            [7, 17, 7, 23],
+            [14, 36, 14, 42]
+        ]
+    );
+}
+
+#[test]
+fn go_route_registration_and_ordinary_argument_on_one_line() {
+    let src = r#"package app
+import "net/http"
+func serve(w http.ResponseWriter, r *http.Request) {}
+func take(f http.HandlerFunc) {}
+func setup() { http.HandleFunc("/login", serve); take(serve) }
+"#;
+    let (edges, sites) = resolve_go(true, &[("route.go", src)], &["X-ENTIRE:REFERENCES"]);
+    assert_eq!(edges.len(), 1, "{edges:?}");
+    assert!(edges[0].from_id.ends_with(":function:setup"));
+    assert!(edges[0].to_id.ends_with(":function:serve"));
+    assert_eq!(sites, [[4, 54, 4, 59]]);
+}
