@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=21 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=24 partial_failures=0 completeness=ok
 languages C=semantic
 file "init.c" C
 symbol C:init.c:function:target 1-1 "static int target(void)"
@@ -10,9 +10,11 @@ symbol C:init.c:function:MARK_API 20-20 "static int MARK_API(int n)"
 symbol C:init.c:function:begin 23-23 "static int begin(void)"
 symbol C:init.c:macro:PREPARE 25-25 "#define PREPARE() \\"
 symbol C:init.c:function:run 27-27 "int run(void)"
+symbol C:init.c:function:kept 32-32 "int kept(void)"
 CALLS C:init.c:function:begin -> C:init.c:function:MARK_API exact 0.92 file/symbol
 CALLS C:init.c:function:begin -> C:init.c:function:prepare exact 0.92 file/symbol
 CALLS C:init.c:function:helper -> C:init.c:function:target exact 0.92 file/symbol
+CALLS C:init.c:function:kept -> C:init.c:function:run exact 0.92 file/symbol
 CALLS C:init.c:function:prepare -> C:init.c:function:helper exact 0.92 file/symbol
 CALLS C:init.c:function:run -> C:init.c:function:begin exact 0.92 file/symbol
 CALLS C:init.c:function:scale -> C:init.c:function:helper exact 0.92 file/symbol
@@ -20,15 +22,17 @@ CALLS C:init.c:function:start -> C:init.c:function:scale exact 0.92 file/symbol
 DATA_FLOWS C:init.c:function:MARK_API -> C:init.c:function:begin exact 0.75 file/symbol
 DATA_FLOWS C:init.c:function:begin -> C:init.c:function:run exact 0.75 file/symbol
 DATA_FLOWS C:init.c:function:helper -> C:init.c:function:prepare exact 0.75 file/symbol
+DATA_FLOWS C:init.c:function:run -> C:init.c:function:kept exact 0.75 file/symbol
 DATA_FLOWS C:init.c:function:scale -> C:init.c:function:start exact 0.75 file/symbol
 DATA_FLOWS C:init.c:function:target -> C:init.c:function:helper exact 0.75 file/symbol
 DEFINES file:init.c -> C:init.c:function:MARK_API exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:begin exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:helper exact 1 file/symbol
+DEFINES file:init.c -> C:init.c:function:kept exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:prepare exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:run exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:scale exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:start exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:function:target exact 1 file/symbol
 DEFINES file:init.c -> C:init.c:macro:PREPARE exact 1 file/symbol
-records sha256 8ef43eeef3c71e5da4afaa82917b08c3eb83a496720a9ebca00c36f869d35883
+records sha256 835a21296449a1547a12cd2c2f243487e91c9f22edc9c2365d353be4fceb8373

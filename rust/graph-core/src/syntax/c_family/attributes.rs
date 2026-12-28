@@ -154,19 +154,47 @@ pub(super) fn project(root: Node, src: &[u8]) -> Option<Vec<u8>> {
     result
 }
 
-// The line scanner skips a directive's first line, but can mistake the
-// replacement text on the next line for a function. Keep that decision
-// separate from prefix recovery and from the full parser's call sites.
-pub(super) fn scanner_source(src: &[u8]) -> Option<Vec<u8>> {
-    if !src.contains(&b'\\') {
+// The grammar mask and macro supplement both recognize directives at the
+// start of a physical line. Hide a commented-out marker from both readers,
+// leaving the comment itself and all source positions intact.
+pub(super) fn directive_source(src: &[u8]) -> Option<Vec<u8>> {
+    if !src.contains(&b'#') || !src.windows(2).any(|w| w == b"/*") {
         return None;
     }
+    let code = crate::c::strip(src);
+    let mut result = None;
+    let mut offset = 0;
+    for line in src.split(|&b| b == b'\n') {
+        let trimmed = line.trim_ascii_start();
+        if trimmed.starts_with(b"#") {
+            let marker = offset + line.len() - trimmed.len();
+            if code[marker] != b'#' {
+                result.get_or_insert_with(|| src.to_vec())[marker] = b' ';
+            }
+        }
+        offset += line.len() + 1;
+    }
+    result
+}
+
+// The line scanner already skips directive heads. Mask replacement tokens
+// on subsequent lines, keeping comment delimiters for its lexical pass.
+pub(super) fn scanner_source(src: &[u8]) -> Option<Vec<u8>> {
+    if !src.contains(&b'\\') || !src.contains(&b'#') {
+        return None;
+    }
+    let code = crate::c::strip(src);
     let mut result = None;
     let mut continued = false;
     let mut offset = 0;
-    for line in src.split(|&b| b == b'\n') {
+    for line in code.split(|&b| b == b'\n') {
         if continued {
-            result.get_or_insert_with(|| src.to_vec())[offset..offset + line.len()].fill(b' ');
+            let view = result.get_or_insert_with(|| src.to_vec());
+            for (byte, token) in view[offset..].iter_mut().zip(line) {
+                if !token.is_ascii_whitespace() {
+                    *byte = b' ';
+                }
+            }
         }
         continued = (continued || line.trim_ascii_start().starts_with(b"#"))
             && line.trim_ascii_end().ends_with(b"\\");

@@ -1033,7 +1033,8 @@ pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
         }
     };
     let mut parser = Parser::new(grammar);
-    let mut masked = mask::mask(src, cpp);
+    let directives = (!cpp).then(|| attributes::directive_source(src)).flatten();
+    let mut masked = mask::mask(directives.as_deref().unwrap_or(src), cpp);
     let mut tree = parser.parse(&masked)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     if root.has_error() {
@@ -1098,7 +1099,12 @@ fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     };
     // For files with namespaces the grammar supplies aliases in their
     // actual scope. The flat supplement is still used for legacy files.
-    supplement(src, cpp && !namespaced, &mut parsed.entities);
+    let directives = (!cpp).then(|| attributes::directive_source(src)).flatten();
+    supplement(
+        directives.as_deref().unwrap_or(src),
+        cpp && !namespaced,
+        &mut parsed.entities,
+    );
     if namespaced {
         // Reopened namespaces can share a line and a name. Their declarations
         // have to follow the block that contains their byte range.
@@ -2177,6 +2183,39 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
                 if let Some(projected) = attributes::project(root, src.as_bytes()) {
                     assert_eq!(&projected[..before.len()], before.as_bytes());
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn c_function_attribute_continuations_respect_block_comments() {
+        for before in [
+            "/*\n#define UNUSED \\\n*/",
+            "/*\r\n  #define UNUSED \\\r\n*/",
+            "#define PREPARE() \\\n do_setup() /*\nint fake(void) { return 0; }\n*/",
+            "/* comment */ #define PREPARE() \\\n do_setup()",
+        ] {
+            for full in [false, true] {
+                let mut file = File {
+                    language: "C".into(),
+                    path: "comments.c".into(),
+                    content: format!("{before}\nint kept(void) {{ return 1; }}\n\nint caller(void) {{ return kept(); }}").into_bytes(),
+                    ..Default::default()
+                };
+                let parsed = declarations(&mut file, full);
+                assert!(
+                    parsed.failures.is_empty(),
+                    "{before}: {:?}",
+                    parsed.failures
+                );
+                let names: Vec<_> = parsed
+                    .entities
+                    .iter()
+                    .filter(|e| e.kind == "function")
+                    .map(|e| e.name.as_str())
+                    .collect();
+                assert_eq!(names, ["kept", "caller"], "{before}");
+                assert!(!parsed.entities.iter().any(|e| e.name == "UNUSED"));
             }
         }
     }

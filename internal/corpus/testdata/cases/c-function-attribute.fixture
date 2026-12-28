@@ -1,5 +1,5 @@
 fixture-archive v1
-file "init.c" 465
+file "init.c" 522
 static int target(void) { return 7; }
 
 static int __init helper(void) {
@@ -27,3 +27,8 @@ static int __init begin(void) { return MARK_API(prepare()); }
 #define PREPARE() \
     do_setup()
 int run(void) { return begin(); }
+
+/*
+#define UNUSED \
+*/
+int kept(void) { return run(); }
