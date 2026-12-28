@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -624,8 +625,61 @@ func buildFixtureWithCalls(t *testing.T, files []corpus.File, plain bool, name s
 		}
 		snapshot.Header.Warnings = kept
 	}
+	checkKotlinReceivers(t, snapshot)
 	calls.check(t, name, snapshot)
 	return render(snapshot, newCleaner(dir))
+}
+
+var kotlinParameter = regexp.MustCompile(`^\s*(\w+)\s*:\s*(\w+)\??\s*$`)
+
+// Check the live corpus even during -update. USES_TYPE belongs to the whole
+// function, so match the call site's receiver to a simple parameter first.
+// Inherited calls legitimately target a different declaring class.
+func checkKotlinReceivers(t *testing.T, snapshot sem.ProviderSnapshot) {
+	t.Helper()
+	symbols := make(map[string]*sem.SymbolRecord)
+	for i := range snapshot.Symbols {
+		s := &snapshot.Symbols[i]
+		if s.Language == "Kotlin" {
+			symbols[s.ID] = s
+		}
+	}
+	if len(symbols) == 0 {
+		return
+	}
+	type key struct{ caller, name string }
+	uses := make(map[key]string)
+	for _, edge := range snapshot.Relations {
+		if ty := symbols[edge.ToID]; edge.Type == "USES_TYPE" && ty != nil {
+			uses[key{edge.FromID, ty.Name}] = ty.ID
+		}
+	}
+	for _, edge := range snapshot.Relations {
+		if edge.Type != "CALLS" || edge.Reason != "method call resolved via typed parameter receiver" {
+			continue
+		}
+		caller, method := symbols[edge.FromID], symbols[edge.ToID]
+		if caller == nil || method == nil {
+			continue
+		}
+		_, params, _ := strings.Cut(caller.Signature, "(")
+		params, _, _ = strings.Cut(params, ")")
+		for part := range strings.SplitSeq(params, ",") {
+			param := kotlinParameter.FindStringSubmatch(part)
+			if param == nil {
+				continue
+			}
+			want := uses[key{caller.ID, param[2]}]
+			if want == "" || method.ContainerID == want {
+				continue
+			}
+			for _, site := range edge.Evidence {
+				if site.Kind == "call_site" && site.Detail == param[1]+"."+method.Name {
+					t.Errorf("%s: %s calls %s but USES_TYPE names %s", caller.ID, site.Detail, method.ID, want)
+				}
+			}
+		}
+	}
 }
 
 // commitFixture commits the fixture's files as the single commit of a new

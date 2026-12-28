@@ -509,6 +509,12 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(&from.file_path)?
         };
+        // A method on a namesake cannot change a Kotlin declaration's type.
+        if source.language == "Kotlin" && !name.contains('.') {
+            if let Some(owner) = self.kotlin_scoped_type(source, from, name) {
+                return owner;
+            }
+        }
         let (choice, candidates) = self.receiver_types_in(true, source, from, name, zig_scoped);
         let owner = choice.or_else(|| {
             candidates.clone().min_by_key(|s| {

@@ -1,0 +1,3 @@
+cases/kotlin-typed-receiver full relation CALLS Kotlin:a/Use.kt:function:parameter -> Kotlin:b/Product.kt:method:Product.run # The parameter names a.Product, whose run is inherited from external Thread.
+cases/kotlin-typed-receiver full relation CALLS Kotlin:a/Use.kt:function:local -> Kotlin:b/Product.kt:method:Product.run # The local has type a.Product and inherits run from external Thread.
+cases/kotlin-typed-receiver full relation CALLS Kotlin:a/Use.kt:function:factory -> Kotlin:b/Product.kt:method:Product.run # make returns a.Product and its inherited Thread.run is outside the repository.
