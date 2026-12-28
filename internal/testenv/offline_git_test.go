@@ -153,3 +153,27 @@ func hasOfflineGitGuard(t *testing.T, dir string, files []string) bool {
 	}
 	return false
 }
+
+func TestOfflineGitIsolatesUserIgnore(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	if err := os.Mkdir(filepath.Join(config, "entire"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config, "entire", "graphignore"), []byte("*.go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, err := runOfflineGit(func() int {
+		isolated := os.Getenv("XDG_CONFIG_HOME")
+		if !filepath.IsAbs(isolated) || isolated == config {
+			t.Fatal("test process inherited user config")
+		}
+		if _, err := os.Stat(filepath.Join(isolated, "entire", "graphignore")); !os.IsNotExist(err) {
+			t.Fatalf("expected absent user policy, got %v", err)
+		}
+		return 0
+	})
+	if err != nil || code != 0 || os.Getenv("XDG_CONFIG_HOME") != config {
+		t.Fatalf("test setup failed to restore caller config: code %d, %v", code, err)
+	}
+}

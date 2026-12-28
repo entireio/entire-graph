@@ -440,10 +440,10 @@ func TestHeadIndexEntriesRefusesATreeItCannotList(t *testing.T) {
 	commit, tree := ancestorTestRev(t, repo, "HEAD"), ancestorTestRev(t, repo, "HEAD^{tree}")
 	cacheDir := t.TempDir()
 	// Control: the listed tree yields entries.
-	if head, _, _, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, commit, tree, 0); err != nil || len(head) == 0 {
+	if head, _, _, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, commit, tree, 0, 0); err != nil || len(head) == 0 {
 		t.Fatalf("control: HeadIndexEntries = %v, %v", head, err)
 	}
-	head, _, _, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, commit, missingTestTree, 0)
+	head, _, _, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, commit, missingTestTree, 0, 0)
 	if err == nil {
 		t.Fatalf("HeadIndexEntries keyed a tree it could not list: %v", head)
 	}
@@ -537,7 +537,7 @@ func TestAncestorLanguagesDeriveFromTheChildsListing(t *testing.T) {
 
 	commit, tree := ancestorTestRev(t, repo, "HEAD"), ancestorTestRev(t, repo, "HEAD^{tree}")
 	cacheDir := t.TempDir()
-	head, behind, walkErr, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, commit, tree, 3)
+	head, behind, walkErr, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, commit, tree, 3, 0)
 	if err != nil || walkErr != nil {
 		t.Fatalf("HeadIndexEntries: %v, %v", err, walkErr)
 	}
@@ -560,7 +560,7 @@ func TestAncestorLanguagesDeriveFromTheChildsListing(t *testing.T) {
 		if got, want := slices.Sorted(maps.Keys(derived.(map[string]bool))), slices.Sorted(maps.Keys(listed)); strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Fatalf("%s: derived languages %v, listing gives %v", rev, got, want)
 		}
-		entries, _, _, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, ancestorTestRev(t, repo, rev), ancestor, 0)
+		entries, _, _, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, ancestorTestRev(t, repo, rev), ancestor, 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

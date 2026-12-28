@@ -6,10 +6,11 @@ import (
 )
 
 const (
-	envWorkers       = "ENTIRE_GRAPH_WORKERS"
-	envCLIVersion    = "ENTIRE_CLI_VERSION"
-	envRepoRoot      = "ENTIRE_REPO_ROOT"
-	envPluginDataDir = "ENTIRE_PLUGIN_DATA_DIR"
+	envMemoryLimitBytes = "ENTIRE_GRAPH_MEMORY_LIMIT_BYTES"
+	envWorkers          = "ENTIRE_GRAPH_WORKERS"
+	envCLIVersion       = "ENTIRE_CLI_VERSION"
+	envRepoRoot         = "ENTIRE_REPO_ROOT"
+	envPluginDataDir    = "ENTIRE_PLUGIN_DATA_DIR"
 	// envReferenceBlocks turns the search reference blocks back on for a whole session, so an
 	// interactive user does not have to add flags to every call. Its value is a comma-separated list
 	// of `container-map`, `signature-types`, `type-card`, or `all`. See searchReferenceBlocks.
@@ -78,10 +79,11 @@ func resolveCacheDir(flagValue, pluginDataDir string) string {
 // EntireEnv captures environment variables supplied by Entire when it dispatches
 // an external plugin command.
 type EntireEnv struct {
-	Workers       string
-	CLIVersion    string
-	RepoRoot      string
-	PluginDataDir string
+	MemoryLimitBytes string
+	Workers          string
+	CLIVersion       string
+	RepoRoot         string
+	PluginDataDir    string
 	// ReferenceBlocks is the session-wide default for the off-by-default search reference blocks.
 	ReferenceBlocks string
 	// VerifyBlock is the session-wide default for whether search emits its VERIFY block ("on"/"off").
@@ -104,16 +106,17 @@ func EnvFromOS() EntireEnv {
 		presearch = os.Getenv(envPresearchAlias)
 	}
 	return EntireEnv{
-		Workers:         os.Getenv(envWorkers),
-		CLIVersion:      os.Getenv(envCLIVersion),
-		RepoRoot:        os.Getenv(envRepoRoot),
-		PluginDataDir:   os.Getenv(envPluginDataDir),
-		ReferenceBlocks: os.Getenv(envReferenceBlocks),
-		VerifyBlock:     os.Getenv(envVerifyBlock),
-		PresearchPath:   presearch,
-		SearchSession:   os.Getenv(envSearchSession),
-		MaxSearches:     os.Getenv(envMaxSearches),
-		TraceLoad:       os.Getenv(envTraceLoad) == "1",
+		MemoryLimitBytes: os.Getenv(envMemoryLimitBytes),
+		Workers:          os.Getenv(envWorkers),
+		CLIVersion:       os.Getenv(envCLIVersion),
+		RepoRoot:         os.Getenv(envRepoRoot),
+		PluginDataDir:    os.Getenv(envPluginDataDir),
+		ReferenceBlocks:  os.Getenv(envReferenceBlocks),
+		VerifyBlock:      os.Getenv(envVerifyBlock),
+		PresearchPath:    presearch,
+		SearchSession:    os.Getenv(envSearchSession),
+		MaxSearches:      os.Getenv(envMaxSearches),
+		TraceLoad:        os.Getenv(envTraceLoad) == "1",
 	}
 }
 

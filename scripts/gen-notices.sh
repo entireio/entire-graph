@@ -134,6 +134,9 @@ fi
 while IFS= read -r license_file; do
 	dir=${license_file%/LICENSE}
 	emit_license_file "$dir" "$license_file"
+	if [ -f "$dir/NOTICE" ]; then
+		cat "$dir/NOTICE" >>"$out"
+	fi
 done <"$vendored"
 
 # ---------------------------------------------------------------------------

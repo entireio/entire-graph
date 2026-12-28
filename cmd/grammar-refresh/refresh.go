@@ -43,6 +43,9 @@ type LocalBuild struct {
 	Patch         string     `json:"patch,omitempty"`
 	TreeSitterCLI string     `json:"tree_sitter_cli,omitempty"`
 	GenerateArgs  []string   `json:"generate_args,omitempty"`
+	// Rattle extends a vendored copy of the pinned Rust source grammar.
+	RustRevision      string `json:"rust_revision,omitempty"`
+	RustGrammarSHA256 string `json:"rust_grammar_sha256,omitempty"`
 }
 
 // FileCopy places a file the upstream repository keeps outside the grammar

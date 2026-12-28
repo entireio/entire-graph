@@ -1304,3 +1304,713 @@ return pick
         "{text}"
     );
 }
+
+#[test]
+fn rattle_contract_proof_and_ghost_bindings() {
+    let source = include_str!("../../../internal/sem/testdata/langmatrix/rattle/ledger.rt");
+    let mut inv = inventory(&[("Rattle", "ledger.rt", source)]);
+    assert!(failures(&inv).is_empty(), "{:?}", failures(&inv));
+    let names = symbols(&inv, "ledger.rt");
+    for want in ["ghost Budget", "ghost cap", "ghost within", "logic l"] {
+        assert!(names.iter().any(|s| s == want), "{names:?}");
+    }
+    assert!(!names
+        .iter()
+        .any(|s| s.contains("Fake") || s.contains("Fiction")));
+    let mut edges = vec![];
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind.starts_with("X-ENTIRE:") || r.kind == "CALLS" {
+            edges.push(format!(
+                "{} {} {}",
+                r.from_id.rsplit(':').next().unwrap_or_default(),
+                r.kind,
+                r.to_id.rsplit(':').next().unwrap_or_default()
+            ));
+        }
+    });
+    for want in [
+        "reserve X-ENTIRE:CONTRACT_REFERENCE accepts",
+        "check X-ENTIRE:PROOF_REFERENCE accepts",
+        "reserve X-ENTIRE:GHOST_USE within",
+        "reserve X-ENTIRE:GHOST_USE cap",
+        "reserve X-ENTIRE:GHOST_USE Budget",
+        "ordinary CALLS accepts",
+    ] {
+        assert!(
+            edges.iter().any(|e| e == want),
+            "{want} missing in {edges:?}"
+        );
+    }
+    assert!(
+        !edges.iter().any(|s| s.contains("ignored")
+            || s.starts_with("control ")
+            || s.contains(" CALLS ") && !s.starts_with("ordinary ")),
+        "{edges:?}"
+    );
+}
+
+fn rust_shape(language: &str, path: &str, src: &str) -> Vec<String> {
+    let mut inv = inventory(&[(language, path, src)]);
+    let normalize = |s: String| {
+        s.replace(":Rattle:", ":Rust:")
+            .replace("\"Rattle\"", "\"Rust\"")
+            .replace(".rt:", ".rs:")
+            .replace(".rt\"", ".rs\"")
+    };
+    let mut rows: Vec<_> = inv.files[0]
+        .symbols
+        .iter()
+        .map(|s| normalize(serde_json::to_string(s).unwrap()))
+        .collect();
+    resolve_base_relations(&mut inv, |r| {
+        rows.push(normalize(serde_json::to_string(&r).unwrap()))
+    });
+    rows.sort();
+    rows
+}
+
+#[test]
+fn rattle_rust_shape_matches_rust() {
+    let words = "mod ghost { pub fn ensures(requires:u8) -> u8 { requires } } fn sample() -> u8 { ghost::ensures(1) }";
+    assert_eq!(
+        rust_shape("Rust", "src/lib.rs", words),
+        rust_shape("Rattle", "src/lib.rt", words)
+    );
+    let source = r#"
+        mod inner { pub const N: u8 = 3; }
+        use inner::N;
+        type Count = u8;
+        enum State { Active, Closed }
+        struct Ledger { amount: Count }
+        trait Read { fn get(&self) -> Count; }
+        impl Read for Ledger { fn get(&self) -> Count { self.amount } }
+        macro_rules! amount { () => { N } }
+        fn read(x: Ledger) -> Count { x.get() }
+        fn run(x: Ledger) -> Count { read(x) }
+    "#;
+    assert_eq!(
+        rust_shape("Rust", "src/lib.rs", source),
+        rust_shape("Rattle", "src/lib.rt", source)
+    );
+}
+
+#[test]
+fn rattle_reports_invalid_syntax() {
+    for source in [
+        "fn bad() requires { x ",
+        "fn bad() { prove! { {- { -} x }; }",
+        "fn bad() { let requires = 1; }",
+        "fn bad() { x < y < z }",
+        r#"fn bad() { "\q" }"#,
+    ] {
+        let inv = inventory(&[("Rattle", "bad.rt", source)]);
+        assert!(
+            inv.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn rattle_embedded_syntax_errors_are_reported_during_extraction() {
+    // These delimiters balance in the outer grammar. Extraction must catch
+    // the embedded error even when the caller never asks for relations.
+    for source in [
+        "fn bad() requires { ( } {}",
+        "fn bad() requires { true } ensures { ) } {}",
+        "fn bad() { prove! { ( }; }",
+        "ghost { ( };",
+        "ghost Bad: { ( } = { value };",
+        "ghost Bad: { Type } = { ( };",
+        "struct S { ghost bad: { ( } }",
+    ] {
+        let src = format!("fn kept() {{}}\n{source}");
+        let parsed = syntax::parse("bad.rt", "Rattle", src.as_bytes());
+        assert_eq!(parsed.failures.len(), 1, "{source}: {:?}", parsed.failures);
+        let error = &parsed.failures[0];
+        assert_eq!(error.code, "E_PARSE_ERROR");
+        assert_eq!(error.file_path, "bad.rt");
+        assert!(
+            error.detail.contains("embedded AnTT") && error.detail.contains("line 2"),
+            "{source}: {error:?}"
+        );
+        assert!(parsed.entities.iter().any(|e| e.name == "kept"));
+    }
+
+    let valid = "fn good() requires { (true) } ensures { true } { prove! { {- ( -} true }; }";
+    let parsed = syntax::parse("good.rt", "Rattle", valid.as_bytes());
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+}
+
+// Exercise each Rattle-only diagnostic in normal CI without an upstream
+// checkout. Require its reason so a generic recovery error cannot pass.
+#[test]
+fn rattle_diagnostic_reasons_and_controls() {
+    for (source, reason) in [
+        (
+            "fn bad() { let requires = 1; }",
+            "reserved contract keyword used as a name",
+        ),
+        (
+            "fn bad() { prove! { {- { -} x }; }",
+            "unbalanced braces in an embedded proof comment",
+        ),
+        ("fn bad() {\n x < y < z\n}", "chained comparison"),
+        (r#"fn bad() { "\q" }"#, "invalid escape sequence"),
+    ] {
+        let parsed = syntax::parse("bad.rt", "Rattle", source.as_bytes());
+        assert!(
+            parsed
+                .failures
+                .iter()
+                .any(|d| d.code == "E_PARSE_ERROR" && d.detail.contains(reason)),
+            "{reason}: {:?}",
+            parsed.failures
+        );
+    }
+    let valid = r#"fn good() { let label = "\n"; (x < y) && (y < z); prove! { {- {} -} x }; }"#;
+    let parsed = syntax::parse("good.rt", "Rattle", valid.as_bytes());
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    for src in [
+        "fn run() { let ghost = 1; }",
+        "fn requires() {} fn run() { requires(); }",
+    ] {
+        assert_eq!(
+            rust_shape("Rust", "src/lib.rs", src),
+            rust_shape("Rattle", "src/lib.rt", src)
+        );
+    }
+}
+
+// Opt-in audit of an ephemeral checkout. Keep upstream source out of fixtures.
+// Syntax recovery and dialect equivalence need the actual inputs because the
+// distribution of macros and embedded terms changes across upstream revisions.
+#[test]
+#[ignore = "set RATTLE_CHECKOUT to a local checkout of anthropics/rattle"]
+fn audit_upstream_dialect() {
+    let root = std::path::PathBuf::from(std::env::var_os("RATTLE_CHECKOUT").unwrap());
+    let files = std::process::Command::new("git")
+        .current_dir(&root)
+        .args(["ls-files", "-z", "*.rt", "rattle/tests/dialect/*.rs"])
+        .output()
+        .unwrap();
+    assert!(files.status.success());
+    let mut counts = [0; 3];
+    let mut errors = vec![];
+    let mut different = vec![];
+    for path in std::str::from_utf8(&files.stdout)
+        .unwrap()
+        .split_terminator('\0')
+    {
+        let source = std::fs::read(root.join(path)).unwrap();
+        if let Some(stem) = path.strip_suffix(".rs") {
+            counts[0] += 1;
+            let source = std::str::from_utf8(&source).unwrap();
+            if rust_shape("Rust", path, source)
+                != rust_shape("Rattle", &format!("{stem}.rt"), source)
+            {
+                different.push(path);
+            }
+            continue;
+        }
+        let negative = path.starts_with("rattle/tests/errors/");
+        counts[1 + usize::from(negative)] += 1;
+        let parsed = syntax::parse(path, "Rattle", &source);
+        if !parsed.failures.is_empty() {
+            println!("diagnostic {path} {:?}", parsed.failures);
+            // This deliberately invalid mirror lies outside tests/errors.
+            // Only its upstream documented syntax error is expected.
+            let mirrored_error = path == "rattle/third_party/rust/tests/errors/bodies.rt"
+                && parsed.failures.len() == 1
+                && parsed.failures[0].code == "E_PARSE_ERROR"
+                && parsed.failures[0].detail == "chained comparison at line 7";
+            if !negative && !mirrored_error {
+                errors.push(path);
+            }
+        }
+    }
+    println!(
+        "dialect {}, ordinary {}, errors {}",
+        counts[0], counts[1], counts[2]
+    );
+    assert!(counts.iter().all(|&n| n > 0));
+    assert!(
+        different.is_empty() && errors.is_empty(),
+        "different {different:?}, errors {errors:?}"
+    );
+}
+
+#[test]
+fn rattle_extension_case_preserves_ghost_bindings_and_source_paths() {
+    let src = "ghost Budget = { ℕ }; fn run() { prove! { Budget }; }";
+    for path in ["spec.rt", "spec.RT", "spec.Rt", "spec.rT"] {
+        let mut inv = inventory(&[("Rattle", path, src)]);
+        assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+        assert!(
+            symbols(&inv, path)
+                .iter()
+                .any(|name| name == "ghost Budget"),
+            "{path}"
+        );
+        let mut kinds = Vec::new();
+        resolve_base_relations(&mut inv, |r| {
+            if r.kind.starts_with("X-ENTIRE:") {
+                assert!(
+                    r.from_id.ends_with(":run") && r.to_id.ends_with(":Budget"),
+                    "{r:?}"
+                );
+                assert!(r.evidence.iter().any(|e| e.file_path == path), "{r:?}");
+                kinds.push(r.kind);
+            }
+        });
+        kinds.sort();
+        assert_eq!(
+            kinds,
+            ["X-ENTIRE:GHOST_USE", "X-ENTIRE:PROOF_REFERENCE"],
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn rattle_case_variants_do_not_share_runtime_paths() {
+    let mut inv = inventory(&[
+        ("Rattle", "spec.rt", "fn a() {} fn first() { a(); }"),
+        ("Rattle", "spec.RT", "fn b() {} fn second() { b(); }"),
+    ]);
+    let mut sources = Vec::new();
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind == "CALLS" {
+            for e in &r.evidence {
+                assert!(r.from_id.contains(&e.file_path), "{r:?}");
+                sources.push(e.file_path.clone());
+            }
+        }
+    });
+    sources.sort();
+    assert_eq!(sources, ["spec.RT", "spec.rt"]);
+}
+
+#[test]
+fn rattle_module_paths_preserve_sources_and_prefer_rust_siblings() {
+    let root = "mod foo;\nuse crate::foo::bar;\nfn run() { bar(); }\n";
+    for (lib, module, sibling) in [
+        ("src/lib.rt", "src/foo.rt", false),
+        ("src/lib.rt", "src/foo.rt", true),
+        ("src/lib.RT", "src/foo.rT", false),
+        ("src/lib.RT", "src/foo.rT", true),
+    ] {
+        let mut files = vec![("Rattle", lib, root), ("Rattle", module, "pub fn bar() {}")];
+        if sibling {
+            files.push(("Rust", "src/foo.rs", "pub fn bar() {}"));
+        }
+        let mut inv = inventory(&files);
+        let mut edges = Vec::new();
+        resolve_base_relations(&mut inv, |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "IMPORTS") {
+                edges.push(r);
+            }
+        });
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        for (file, (language, path, src)) in inv.files.iter().zip(files) {
+            assert_eq!(file.path, path);
+            assert_eq!(file.content, src.as_bytes());
+            assert_eq!(file.language, language);
+            assert!(file.symbols.iter().all(|s| s.file_path == path));
+        }
+        let target = if sibling { "src/foo.rs" } else { module };
+        for kind in ["CALLS", "IMPORTS"] {
+            assert!(
+                edges.iter().any(|r| r.kind == kind
+                    && r.to_id.contains(target)
+                    && r.evidence.iter().any(|e| e.file_path == lib)),
+                "{kind}: {edges:?}"
+            );
+        }
+        assert!(edges
+            .iter()
+            .all(|r| r.evidence.iter().all(|e| e.file_path != "src/lib.rs")));
+    }
+}
+
+#[test]
+fn rattle_explicit_module_paths_preserve_bindings_and_sites() {
+    for (relative, target) in [
+        ("impls.rt", "src/impls.rt"),
+        ("./generated/impls.RT", "src/generated/impls.RT"),
+    ] {
+        let root = format!(
+            "#[path = \"{relative}\"]\nmod api;\nuse crate::api::target;\nfn run() {{ target(); }}"
+        );
+        let files = [
+            ("src/lib.rt", root.as_str()),
+            (target, "pub fn target() {}"),
+        ];
+        let mut inv = Inventory {
+            full: true,
+            key: "repo".into(),
+            files: files
+                .iter()
+                .map(|(path, src)| File {
+                    path: (*path).into(),
+                    id: format!("repo:file:{path}"),
+                    language: "Rattle".into(),
+                    content: src.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        populate_for_provider(&mut inv, 1, false, true);
+        let mut edges = Vec::new();
+        let sites = std::cell::RefCell::new(Vec::new());
+        resolve_with_sites(
+            &mut inv,
+            |r| {
+                if matches!(r.kind.as_str(), "IMPORTS" | "CALLS") {
+                    edges.push(r);
+                }
+            },
+            Some(&|frame| {
+                if frame.kind == "CALLS" {
+                    for range in frame.sites {
+                        sites.borrow_mut().push((
+                            frame.file_path.to_owned(),
+                            range,
+                            frame.to_id.to_owned(),
+                        ));
+                    }
+                }
+            }),
+        );
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let callee = format!("repo:Rattle:{target}:function:target");
+        assert_eq!(
+            sites.into_inner(),
+            [("src/lib.rt".to_owned(), [3, 11, 3, 17], callee.clone())]
+        );
+        for (kind, expected) in [
+            ("IMPORTS", format!("repo:file:{target}")),
+            ("CALLS", callee),
+        ] {
+            assert!(
+                edges.iter().any(|r| r.kind == kind
+                    && r.to_id == expected
+                    && r.resolution == "import_resolved"
+                    && r.evidence.iter().any(|e| e.file_path == "src/lib.rt")),
+                "{kind}: {edges:?}"
+            );
+        }
+        for (path, src) in files {
+            let file = inv.files.iter().find(|f| f.path == path).unwrap();
+            assert_eq!(file.content, src.as_bytes());
+            assert_eq!(file.language, "Rattle");
+            assert!(file.symbols.iter().all(|s| s.file_path == path));
+        }
+    }
+}
+
+#[test]
+fn rattle_explicit_module_paths_never_guess_an_alias() {
+    let root = "#[path = \"impls.rt\"]\nmod api;\nuse crate::api::target;\nfn run() { target(); }";
+    for (other, sibling, present) in [
+        ("Rust", "src/impls.rs", false),
+        ("Rust", "src/impls.rs", true),
+        ("Rattle", "src/impls.RT", true),
+    ] {
+        let mut files = vec![
+            ("Rattle", "src/lib.rt", root),
+            (other, sibling, "pub fn target() {}"),
+        ];
+        if present {
+            files.push(("Rattle", "src/impls.rt", "pub fn target() {}"));
+        }
+        let mut inv = inventory(&files);
+        resolve_base_relations(&mut inv, |r| {
+            if matches!(r.kind.as_str(), "CALLS" | "IMPORTS") {
+                assert!(!r.to_id.contains(sibling), "{r:?}");
+            }
+        });
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    }
+}
+
+#[test]
+fn rattle_pattern_shadowing_is_branch_local() {
+    let src = r#"fn accepts() {}
+fn run() {
+    for accepts in xs { prove! { accepts }; }
+    match xs {
+        Some(accepts) => { prove! { accepts }; }
+        _ => { prove! { accepts }; }
+    }
+    if let Some(accepts) = xs { prove! { accepts }; }
+    else { prove! { accepts }; }
+    while let Some(accepts) = xs { prove! { accepts }; }
+    prove! { accepts };
+}"#;
+    let mut inv = inventory(&[("Rattle", "branches.rt", src)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut lines = Vec::new();
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind == "X-ENTIRE:PROOF_REFERENCE" && r.to_id.ends_with(":accepts") {
+            lines.extend(r.evidence.iter().map(|e| e.start_line));
+        }
+    });
+    lines.sort_unstable();
+    assert_eq!(lines, [6, 9, 11]);
+}
+
+#[test]
+fn rattle_generic_shadowing_is_owner_local() {
+    let src = r#"fn n() {}
+fn f<const n: usize>() requires { n ≡ 1 } { prove! { n }; }
+fn typed<n>() requires { n } {}
+fn leveled<level n>() { prove! { n }; }
+struct Wrapper<const n: usize>;
+impl<const n: usize> Wrapper<n> {
+    fn check() requires { n } { prove! { n }; }
+}
+trait Example<const n: usize> {
+    fn method() requires { n } { prove! { n }; }
+}
+fn sibling() requires { n } { prove! { n }; }
+fn lifetime<'n>() requires { n } {}
+fn bound<T: n>() { prove! { n }; }
+trait Defaulted<T = n> { fn visible() requires { n }; }"#;
+    let mut inv = inventory(&[("Rattle", "generics.rt", src)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut lines = Vec::new();
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind.starts_with("X-ENTIRE:") && r.to_id.ends_with(":n") {
+            lines.extend(r.evidence.iter().map(|e| (e.start_line, r.kind.clone())));
+        }
+    });
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            (12, "X-ENTIRE:CONTRACT_REFERENCE".into()),
+            (12, "X-ENTIRE:PROOF_REFERENCE".into()),
+            (13, "X-ENTIRE:CONTRACT_REFERENCE".into()),
+            (14, "X-ENTIRE:PROOF_REFERENCE".into()),
+            (15, "X-ENTIRE:CONTRACT_REFERENCE".into()),
+        ]
+    );
+
+    let plain = "fn n() {} fn f<const n: usize>() -> usize { n } fn sibling() { n(); }";
+    assert_eq!(
+        rust_shape("Rust", "src/lib.rs", plain),
+        rust_shape("Rattle", "src/lib.rt", plain)
+    );
+}
+
+#[test]
+fn rattle_import_shadowing_is_block_local() {
+    let src = r#"fn accepts() {}
+fn direct() { use other::accepts; prove! { accepts }; }
+fn alias() { use other::item as accepts; prove! { accepts }; }
+fn grouped() { use other::{item, nested::{accepts}}; prove! { accepts }; }
+fn module() { use other::accepts::{self, item}; prove! { accepts }; }
+fn glob() { use other::*; prove! { accepts }; }
+fn before() { prove! { accepts }; use other::accepts; }
+fn renamed() { use other::accepts as item; prove! { accepts }; }
+fn sibling() {
+    { use other::accepts; prove! { accepts }; }
+    prove! { accepts };
+}
+fn contract() requires { accepts } { use other::accepts; prove! { accepts }; }"#;
+    let mut inv = inventory(&[("Rattle", "imports.rt", src)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut lines = Vec::new();
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind.starts_with("X-ENTIRE:") && r.to_id.ends_with(":accepts") {
+            lines.extend(r.evidence.iter().map(|e| (e.start_line, r.kind.clone())));
+        }
+    });
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            (8, "X-ENTIRE:PROOF_REFERENCE".into()),
+            (11, "X-ENTIRE:PROOF_REFERENCE".into()),
+            (13, "X-ENTIRE:CONTRACT_REFERENCE".into()),
+        ]
+    );
+}
+
+#[test]
+fn rattle_starred_contextual_clauses_reference_their_target() {
+    for keyword in ["always", "canceled", "panics_only_if", "spec", "total_if"] {
+        let src = format!("fn target() {{}} fn f() {keyword} * {{ target }} {{}}");
+        let mut inv = inventory(&[("Rattle", "star.rt", &src)]);
+        assert!(inv.failures.is_empty(), "{keyword}: {:?}", inv.failures);
+        let mut count = 0;
+        resolve_base_relations(&mut inv, |r| {
+            if r.kind == "X-ENTIRE:CONTRACT_REFERENCE" {
+                assert!(
+                    r.from_id.ends_with(":f") && r.to_id.ends_with(":target"),
+                    "{r:?}"
+                );
+                count += 1;
+            }
+        });
+        assert_eq!(count, 1, "{keyword}");
+    }
+}
+
+#[test]
+fn rattle_contract_text_is_private_to_specification_resolution() {
+    let src = r#"struct Decoy;
+struct Real;
+fn valid() {}
+fn f(x: Real) requires { valid -- Decoy
+} {}
+trait T {
+    fn g(&self, x: Real) ensures { true -- Decoy
+    };
+}"#;
+    let mut inv = inventory(&[("Rattle", "types.rt", src)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let signatures = |inv: &Inventory| {
+        inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| s.signature.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = signatures(&inv);
+    assert_eq!(before.iter().filter(|s| s.contains("-- Decoy")).count(), 2);
+    let mut real = Vec::new();
+    let mut contract = false;
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind == "X-ENTIRE:CONTRACT_REFERENCE" && r.to_id.ends_with(":valid") {
+            contract = true;
+        }
+        if matches!(r.kind.as_str(), "USES_TYPE" | "PARAM_TYPE" | "RETURNS_TYPE") {
+            assert!(!r.to_id.ends_with(":Decoy"), "{r:?}");
+            if r.kind == "USES_TYPE" && r.to_id.ends_with(":Real") {
+                real.push(r.from_id.clone());
+            }
+        }
+    });
+    assert!(contract);
+    assert_eq!(real.len(), 2, "{real:?}");
+    assert_eq!(signatures(&inv), before);
+}
+
+#[test]
+fn rattle_contextual_lookahead_uses_unicode_identifiers() {
+    let source = r#"
+fn target() {}
+fn check<level α>() logic α {}
+fn f() total_if /* explanation */ α { target } {}
+fn pins() { let pin α = 0; let pin ifα = 1; let pin if𐐀 = 2; }
+"#;
+    let mut inv = inventory(&[("Rattle", "unicode.RT", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    assert!(symbols(&inv, "unicode.RT").iter().any(|s| s == "logic α"));
+    let mut contracts = 0;
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind == "X-ENTIRE:CONTRACT_REFERENCE" {
+            assert!(r.from_id.ends_with(":f") && r.to_id.ends_with(":target"));
+            contracts += 1;
+        }
+    });
+    assert_eq!(contracts, 1);
+
+    // Combining marks continue an identifier but cannot start one.
+    let src = "fn f() { let pin if\u{301} = 0; }";
+    let parsed = syntax::parse("pin.rt", "Rattle", src.as_bytes());
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+    for invalid in ["\u{301}", "😀", "if"] {
+        let src = format!("fn f() {{ let pin {invalid} = 0; }}");
+        let parsed = syntax::parse("bad.rt", "Rattle", src.as_bytes());
+        assert!(
+            parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+            "{invalid}"
+        );
+    }
+
+    let plain = "fn pinα() {} fn f() { pinα(); }";
+    assert_eq!(
+        rust_shape("Rust", "src/lib.rs", plain),
+        rust_shape("Rattle", "src/lib.rt", plain)
+    );
+}
+
+#[test]
+fn rattle_contextual_lookahead_skips_rust_comments() {
+    for (clause, line) in [
+        ("total_if /* explanation */", 1),
+        ("always // ignore { decoy }\n", 2),
+        ("spec/* outer /* inner */ still outer */ *", 1),
+        ("canceled/**//* next */ named", 1),
+        ("panics_only_if /* first */ // second\r\n *", 2),
+    ] {
+        let src = format!("fn target() {{}} fn decoy() {{}} fn f() {clause} {{ target }} {{}}");
+        let mut inv = inventory(&[("Rattle", "comments.rt", &src)]);
+        assert!(inv.failures.is_empty(), "{clause}: {:?}", inv.failures);
+        let mut lines = Vec::new();
+        resolve_base_relations(&mut inv, |r| {
+            if r.kind == "X-ENTIRE:CONTRACT_REFERENCE" {
+                assert!(
+                    r.from_id.ends_with(":f") && r.to_id.ends_with(":target"),
+                    "{r:?}"
+                );
+                lines.extend(r.evidence.iter().map(|e| e.start_line));
+            }
+        });
+        assert_eq!(lines, [line], "{clause}");
+    }
+
+    let division =
+        b"fn divide(total_if: i32) -> i32 requires { true } { total_if /* value */ / 2 }";
+    let parsed = syntax::parse("division.rt", "Rattle", division);
+    assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+
+    for suffix in ["/ { target } {}", "/* unclosed { target } {}", "// no body"] {
+        let src = format!("fn f() total_if {suffix}");
+        let parsed = syntax::parse("bad.rt", "Rattle", src.as_bytes());
+        assert!(
+            parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+            "{suffix}"
+        );
+    }
+}
+
+#[test]
+fn rattle_multiline_antt_braces_and_comments() {
+    let src = r#"fn accepts() {}
+fn hidden() {}
+fn check()
+    requires {
+        {- hidden {- inner -} -}
+        accepts
+    }
+{
+    prove! {
+        {- hidden -}
+        accepts
+    };
+}"#;
+    let mut inv = inventory(&[("Rattle", "comments.rt", src)]);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut kinds = vec![];
+    resolve_base_relations(&mut inv, |r| {
+        if r.kind.starts_with("X-ENTIRE:") {
+            assert!(r.to_id.ends_with(":accepts"), "{r:?}");
+            kinds.push(r.kind);
+        }
+    });
+    kinds.sort();
+    assert_eq!(
+        kinds,
+        ["X-ENTIRE:CONTRACT_REFERENCE", "X-ENTIRE:PROOF_REFERENCE"]
+    );
+    for (body, valid) in [("{ nested }", true), ("{- unclosed", false)] {
+        let src = format!("fn test() requires {{\n  {body}\n}} {{}}");
+        let parsed = syntax::parse("nested.rt", "Rattle", src.as_bytes());
+        assert_eq!(parsed.failures.is_empty(), valid, "{:?}", parsed.failures);
+    }
+}

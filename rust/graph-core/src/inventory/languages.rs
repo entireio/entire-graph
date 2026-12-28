@@ -168,6 +168,7 @@ pub(super) fn for_path(path: &str) -> Option<&'static str> {
         ".rb" | ".rake" => Some("Ruby"),
         ".gemspec" => Some("RubyGems"),
         ".rs" => Some("Rust"),
+        ".rt" => Some("Rattle"),
         ".sas" => Some("SAS"),
         ".scss" => Some("SCSS"),
         ".sparql" => Some("SPARQL"),

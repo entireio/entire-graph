@@ -187,10 +187,10 @@ func TestRustCommandIsStdioOnly(t *testing.T) {
 	t.Setenv("SAMPLE_SECRET", "private")
 	for _, want := range []string{rustProviderMode, rustParseMode, rustMVerdictMode} {
 		cmd := rustCommand(t.Context(), binary, want)
-		if cmd.Path != binary || len(cmd.Args) != 2 || cmd.Args[1] != want {
-			t.Fatalf("unexpected worker command %v", cmd.Args)
+		if cmd.Raw.Path != binary || len(cmd.Raw.Args) != 2 || cmd.Raw.Args[1] != want {
+			t.Fatalf("unexpected worker command %v", cmd.Raw.Args)
 		}
-		if got := strings.Join(cmd.Env, "\n"); got != "GIT_NO_LAZY_FETCH=1\nGIT_ALLOW_PROTOCOL=\nGIT_TERMINAL_PROMPT=0" {
+		if got := strings.Join(cmd.Raw.Env, "\n"); got != "GIT_NO_LAZY_FETCH=1\nGIT_ALLOW_PROTOCOL=\nGIT_TERMINAL_PROMPT=0" {
 			t.Fatal("unexpected worker environment")
 		}
 	}

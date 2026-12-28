@@ -88,7 +88,7 @@ func TestCacheEngineIsolation(t *testing.T) {
 	ctx, opts := t.Context(), ancestorTestOptions
 	const version = "dev"
 	ancestorTestBuildStore(t, repo, cache, version, opts)
-	headKey, _, ok := HeadKeyWithoutGit(repo)
+	headKey, _, ok := HeadKeyWithoutGit(repo, 0)
 	if !ok {
 		t.Fatal("expected memoizable HEAD")
 	}
@@ -99,7 +99,7 @@ func TestCacheEngineIsolation(t *testing.T) {
 	for _, engine := range []string{"", "rust", "go"} {
 		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
 		wantHit := engine == "go"
-		key, _, ok := HeadKeyWithoutGit(repo)
+		key, _, ok := HeadKeyWithoutGit(repo, 0)
 		if !ok || (key == headKey) != wantHit {
 			t.Errorf("engine %q: wrong status line key %q (Go %q)", engine, key, headKey)
 		}

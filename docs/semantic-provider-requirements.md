@@ -77,17 +77,24 @@ reference.
 
 `--profile full|fast|syntax-only` selects indexing depth. Provider snapshot
 commands (`snapshot`, `symbols`, and `edges`) default to `full`; `query` defaults
-to `fast` unless the caller selects a profile explicitly. The snapshot header
-reports the selected `profile`, its `profile_limits` (evidence, call
-resolution), the emitted `relation_set`, and the
-`skipped_relation_families`; capabilities reports `relation_support_by_profile`.
-Skipped families are always declared (in the header and capabilities) — a
-profile never silently drops a relation family.
+to `fast` unless the caller selects a profile explicitly. The profile lists
+below and `relation_support_by_profile` in capabilities describe support
+across all inputs. The snapshot header reports the selected `profile`, its
+`profile_limits` (evidence and call resolution), and which families apply to
+the selected files.
+
+When the selection includes a Rattle file, `full` and `fast` list
+`X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE` and
+`X-ENTIRE:GHOST_USE` in `relation_set` even if the file produces no such
+edges. The `syntax-only` header lists them in `skipped_relation_families`.
+Without a selected Rattle file, both header lists omit these three families.
 
 - `full` — the complete relation graph: `DEFINES`, `CONTAINS`, `IMPORTS`,
   `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`,
   `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`,
-  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
+  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`,
+  `X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE`,
+  `X-ENTIRE:GHOST_USE`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
   `HANDLES_GRAPHQL`, `HANDLES_TRPC`, `HTTP_CALLS`, `EMITS`, `LISTENS_ON`,
   `HANDLES_TOOL`, `CONFIGURES`, `SIMILAR_TO`, `TESTS`,
   `RESOURCE_DEPENDS_ON`, `DATA_FLOWS`, and `FILE_CHANGES_WITH`, with full
@@ -97,8 +104,9 @@ profile never silently drops a relation family.
   single-target, high-precision resolutions — same-file
   `exact`, unique same-package `package`, and import-bound
   `import_resolved`; name-only and pattern fanouts stay full-only. It also emits
-  `HANDLES_ROUTE`, `HANDLES_TOOL`, and
-  `RESOURCE_DEPENDS_ON`. Evidence is omitted and the deep families
+  `HANDLES_ROUTE`, `HANDLES_TOOL`, `RESOURCE_DEPENDS_ON`,
+  `X-ENTIRE:CONTRACT_REFERENCE`, `X-ENTIRE:PROOF_REFERENCE`, and
+  `X-ENTIRE:GHOST_USE`. Evidence is omitted and the deep families
   (type/field/similarity/HTTP/channel/uses-type/override) are skipped and
   their content scans avoided. `TESTS` is limited to the Rust test-scope
   markers: a function in a `#[cfg(test)]` module keeps its `TESTS` relation,
@@ -419,6 +427,14 @@ Relation vocabulary:
   of an initializer reference is its file. The resolver requires a unique
   target and a known receiver type for methods. It supports one declared
   field in the selector and skips ambiguous bindings and indirect calls.
+- `X-ENTIRE:CONTRACT_REFERENCE` — a Rattle function names a definition in a
+  contract clause such as `requires` or `ensures`.
+- `X-ENTIRE:PROOF_REFERENCE` — a Rattle function names a definition in a
+  `prove!` expression. Neither contracts nor proofs count as runtime calls.
+- `X-ENTIRE:GHOST_USE` — a Rattle ghost declaration uses a definition, or a
+  specification uses a ghost binding. The latter can also have a contract
+  or proof reference. All three relations require a unique lexical binding
+  in the same file.
 - `USES_TYPE` — a Go file references a type in a package variable initializer,
   or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
@@ -750,9 +766,9 @@ Impact-sensitive consumers need parse-failure thresholds, so `entire-graph` shou
 report enough aggregate stats to classify downstream reports as `ok`,
 `degraded`, or `unsafe`.
 
-No facts are dropped silently. A profile that omits relation families declares
-them in the header (`skipped_relation_families`) and in capabilities; a file
-that cannot be parsed or read emits a machine-readable partial failure. The
+The header declares applicable families skipped by the selected profile in
+`skipped_relation_families` (see [Indexing profiles](#indexing-profiles)).
+A file that cannot be parsed or read emits a machine-readable partial failure. The
 provider applies a per-file parser input cap to avoid pathological generated
 files dominating large-repo runs. Files above the cap still emit file records,
 but symbol parsing is skipped and an `E_FILE_TOO_LARGE` partial failure is
