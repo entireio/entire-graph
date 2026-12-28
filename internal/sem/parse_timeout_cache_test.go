@@ -68,6 +68,31 @@ func TestEverySearchSnapshotWriterRefusesARunDependentSnapshot(t *testing.T) {
 	}
 }
 
+func TestPythonRetryTimeoutKeepsUnsafeHealthAndPreventsCaching(t *testing.T) {
+	t.Parallel()
+	cache := timedOutSearchSnapshot()
+	cache.Snapshot.Files = []FileRecord{{Path: "worker.py", Language: "Python"}}
+	// Recovery timed out after the first parse had already found before.
+	cache.Snapshot.Symbols = []SymbolRecord{{Name: "before", FilePath: "worker.py", Kind: "function"}}
+	failures := []PartialFailure{
+		{Code: "E_PARSE_ERROR", FilePath: "worker.py", Severity: "warning"},
+		{Code: "E_PARSE_TIMEOUT", FilePath: "worker.py", Severity: "warning"},
+	}
+	cache.Snapshot.Header.PartialFailures = failures
+	stats := ProviderStats{Files: 1, ParsedFiles: 1, Symbols: len(cache.Snapshot.Symbols), PartialFailures: len(failures)}
+	health := calculateGraphHealth(cache.Snapshot.Files, failures, stats)
+	if health.Status != "unsafe" || health.FlaggedFiles != 1 {
+		t.Fatalf("two diagnostics should flag a single unsafe file: %+v", health)
+	}
+	entry := truncationTestEntry(t)
+	if err := writeSearchSnapshot(entry, cache); !errors.Is(err, ErrRunDependentSnapshotNotCacheable) {
+		t.Fatalf("retry timeout with an original syntax error: %v", err)
+	}
+	if _, err := readSearchSnapshot(entry); err == nil {
+		t.Fatal("timed-out Python recovery left a readable snapshot")
+	}
+}
+
 // Control: a failure caused by the bytes themselves is the tree's answer and
 // is still cached, so the refusal is not a blanket one on partial failures.
 func TestSearchSnapshotWithByteDependentFailureStillWrites(t *testing.T) {

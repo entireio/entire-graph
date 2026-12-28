@@ -869,7 +869,7 @@ pub fn validate_protobuf(path: &str, src: &[u8], masked: &[u8], line_offset: usi
 
 #[cfg(test)]
 thread_local! {
-    // One-shot clock input for the Rust retry budget, isolated to this test thread.
+    // One-shot clock input for the declaration retry budget, isolated to this test thread.
     static FIRST_PARSE_MICROS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
@@ -896,7 +896,7 @@ fn parse_masked(
     let mut dialect_valid = false;
     let mut objc_suffixes = Vec::new();
     // A supplied tree has no measured parse cost, so do not grant it a retry.
-    let mut retry_micros = (lang == Language::Rust).then_some(0);
+    let mut retry_micros = matches!(lang, Language::Python | Language::Rust).then_some(0);
     for pass in 0..=4 {
         let Some(tree) = initial.take().or_else(|| {
             let Some(remaining) = retry_micros.as_mut() else {
@@ -999,14 +999,14 @@ fn parse_masked(
         // A single retry supplies declaration rows only. Keep using
         // the original tree for diagnostics and file-wide sites, including
         // any imports or calls inside the masked gap.
-        let mut retry = if matches!(lang, Language::Python | Language::Rust) && root.has_error() {
+        let mut retry = if let Some(micros) = retry_micros.filter(|_| root.has_error()) {
             // Preserve Rust's earlier position-preserving macro projection.
             let input = if lang == Language::Rust {
                 &*masked
             } else {
                 src
             };
-            reparse::declarations(&mut parser, root, src, input, lang, retry_micros).unwrap_or_else(
+            reparse::declarations(&mut parser, root, src, input, lang, micros).unwrap_or_else(
                 |()| {
                     parsed.failures.push(diagnostic(
                         path,
