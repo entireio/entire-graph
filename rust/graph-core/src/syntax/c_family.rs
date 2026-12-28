@@ -984,6 +984,13 @@ fn declarations_with(
 }
 
 fn namespaced(file: &File, probe: fn(&File, bool) -> Parsed) -> Option<Parsed> {
+    // CUDA launch bounds also need the C++ grammar in shallow profiles.
+    // The line scanner takes the first parenthesized name as the function.
+    if dialect::kernels::has_launch_bounds(&file.path, &file.content) {
+        let parsed = probe(file, true);
+        // Without a tree, keep the declarations available from the scanner.
+        return parsed.namespace_sites.is_some().then_some(parsed);
+    }
     // Avoid the speculative grammar walk for comments, literals, identifier
     // fragments and using directives. Only the grammar can establish an owner.
     if !file.content.windows(9).any(|b| b == b"namespace") {
@@ -1170,7 +1177,10 @@ pub(super) fn dialect_tree(src: &[u8], cpp: bool) -> Option<Tree> {
 
 fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     let path = &file.path;
-    let src = &file.content;
+    let projected = cpp
+        .then(|| dialect::kernels::project(path, &file.content))
+        .flatten();
+    let src = projected.as_deref().unwrap_or(&file.content);
     if file.language == "Objective-C" {
         return super::parse(path, &file.language, src);
     }
@@ -1201,6 +1211,8 @@ fn parse_tree(file: &File, cpp: bool, tree: Tree) -> Parsed {
             return parsed;
         }
     }
+    // The projection changes syntax, never the declaration text or offsets.
+    let src = &file.content;
     if cpp {
         parsed.namespace_sites = Some(Box::new(namespaces::cpp_sites(root, src)));
     }
@@ -1276,6 +1288,17 @@ mod tests {
             );
             assert!(parsed.namespace_sites.is_none());
         }
+
+        let cuda = File {
+            language: "C++".into(),
+            path: "launch.cu".into(),
+            content:
+                b"int preserved() { return 7; }\n\n__global__ void __launch_bounds__(64) k() {}"
+                    .to_vec(),
+            ..Default::default()
+        };
+        let parsed = namespaced(&cuda, timeout).unwrap_or_else(|| scan(&cuda));
+        assert!(parsed.entities.iter().any(|e| e.name == "preserved"));
     }
 
     #[test]

@@ -157,7 +157,12 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     if let Some(pair) = &s.signature_types {
         return (&pair.0, &pair.1);
     }
-    let Some((before, rest)) = s.signature.split_once('(') else {
+    let signature = if s.language == "C++" && s.signature.contains("__launch_bounds__") {
+        crate::syntax::dialect::kernels::declarator(&s.file_path, &s.signature)
+    } else {
+        &s.signature
+    };
+    let Some((before, rest)) = signature.split_once('(') else {
         return ("", "");
     };
     let mut depth = 1;
