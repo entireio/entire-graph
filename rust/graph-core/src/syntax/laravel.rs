@@ -3,11 +3,13 @@
 //! time as a list of top-level registrations.
 use super::namespaces::Section;
 use super::Node;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
     pub routes: Vec<Route>,
-    pub includes: Vec<(Group, Loader)>,
+    pub includes: Vec<(Arc<Group>, Loader)>,
     pub unresolved: bool,
 }
 
@@ -15,6 +17,7 @@ pub(crate) struct Facts {
 pub(crate) struct Group {
     pub prefix: String,
     pub namespace: String,
+    pub dynamic_namespace: bool,
     pub unresolved: bool,
     pub controller: Option<Controller>,
 }
@@ -29,7 +32,7 @@ pub(crate) enum Controller {
 
 #[derive(Debug)]
 pub(crate) struct Route {
-    pub group: Group,
+    pub group: Arc<Group>,
     pub path: String,
     pub action: String,
     pub controller: Option<Controller>,
@@ -139,6 +142,20 @@ impl Section {
     }
 }
 
+// Only complete path components after the final interpolation can
+// exclude candidate roots. The unknown directory never establishes a mount.
+fn interpolated_suffix(n: Node, src: &[u8]) -> Option<String> {
+    if n.ty() != b"encapsed_string" || n.has_error() {
+        return None;
+    }
+    let tail = *children(n).last()?;
+    if tail.ty() != b"string_content" || tail.end() + 1 != n.end() {
+        return None;
+    }
+    let (_, suffix) = text(tail, src).split_once('/')?;
+    (!suffix.is_empty()).then(|| suffix.to_owned())
+}
+
 fn loader(n: Node, src: &[u8]) -> Loader {
     if let Some(path) = literal(n, src) {
         return Loader::Literal(path);
@@ -157,11 +174,15 @@ fn loader(n: Node, src: &[u8]) -> Loader {
                 // establish where a user-defined loader mounts that file.
                 return Loader::Unknown(Some(path));
             }
+            return Loader::Unknown(interpolated_suffix(*arg, src));
         }
     }
     if n.ty() == b"binary_expression" && n.field(b"operator").is_some_and(|op| op.text(src) == b".")
     {
-        if let Some(path) = n.field(b"right").and_then(|v| literal(v, src)) {
+        if let Some(right) = n.field(b"right") {
+            let Some(path) = literal(right, src) else {
+                return Loader::Unknown(interpolated_suffix(right, src));
+            };
             if n.field(b"left")
                 .is_some_and(|l| l.text(src).eq_ignore_ascii_case(b"__DIR__"))
                 && path.starts_with('/')
@@ -171,7 +192,7 @@ fn loader(n: Node, src: &[u8]) -> Loader {
             return Loader::Unknown(Some(path));
         }
     }
-    Loader::Unknown(None)
+    Loader::Unknown(interpolated_suffix(n, src))
 }
 
 fn chain(mut node: Node, src: &[u8]) -> Option<Vec<(String, Node)>> {
@@ -204,7 +225,9 @@ pub(super) fn collect(root: Node, src: &[u8], sections: &[Section]) -> Option<Bo
         return None;
     }
     let mut facts = Facts::default();
-    let mut pending = vec![(root, Group::default())];
+    // Siblings and their registrations share the inherited attributes. Copy
+    // only when a chain actually changes them, even for very wide bodies.
+    let mut pending = vec![(root, Arc::new(Group::default()))];
     while let Some((node, group)) = pending.pop() {
         match node.ty() {
             b"member_call_expression" | b"scoped_call_expression" => {
@@ -241,10 +264,10 @@ impl Facts {
     fn registration(
         &mut self,
         calls: &[(String, Node)],
-        mut group: Group,
+        mut group: Arc<Group>,
         names: &Section,
         src: &[u8],
-    ) -> Option<(Node, Group)> {
+    ) -> Option<(Node, Arc<Group>)> {
         for (i, (method, call)) in calls.iter().enumerate() {
             if matches!(
                 method.as_str(),
@@ -268,27 +291,22 @@ impl Facts {
                 && !matches!(method.as_str(), "prefix" | "namespace" | "controller")
                 && calls.last().is_some_and(|(last, _)| last == "group")
             {
-                group.unresolved = true;
+                Arc::make_mut(&mut group).unresolved = true;
                 continue;
             }
             let values = args(*call)?;
             let first = *values.first()?;
             match method.as_str() {
-                "namespace" => {
-                    if let Some(value) = literal(first, src) {
-                        group.namespace = namespace(&group.namespace, &value);
-                    } else {
-                        group.unresolved = true;
-                    }
-                }
+                "namespace" => Arc::make_mut(&mut group).add_namespace(first, src),
                 "prefix" => {
                     if let Some(value) = literal(first, src) {
-                        group.add_prefix(&value);
+                        Arc::make_mut(&mut group).add_prefix(&value);
                     } else {
-                        group.unresolved = true;
+                        Arc::make_mut(&mut group).unresolved = true;
                     }
                 }
                 "controller" => {
+                    let group = Arc::make_mut(&mut group);
                     group.controller = names.controller(first, src);
                     group.unresolved |= group.controller.is_none();
                 }
@@ -296,13 +314,17 @@ impl Facts {
                     let body = match values.as_slice() {
                         [body] => *body,
                         [options, body] => {
+                            let group = Arc::make_mut(&mut group);
                             group.unresolved |= group.options(*options, names, src).is_none();
                             *body
                         }
                         _ => return None,
                     };
                     self.unresolved |= group.unresolved;
-                    if body.ty() == b"anonymous_function_creation_expression" {
+                    if matches!(
+                        body.ty(),
+                        b"anonymous_function_creation_expression" | b"arrow_function"
+                    ) {
                         return Some((body.field(b"body")?, group));
                     }
                     self.includes.push((group, loader(body, src)));
@@ -313,14 +335,16 @@ impl Facts {
                     return None;
                 }
                 "resource" | "apiresource" => {
-                    self.resource(
-                        group,
-                        literal(first, src)?,
-                        names.class(*values.get(1)?, src)?,
-                        method == "apiresource",
-                        &calls[i + 1..],
-                        src,
-                    )?;
+                    self.unresolved |= self
+                        .resource(
+                            group,
+                            literal(first, src)?,
+                            names.class(*values.get(1)?, src)?,
+                            method == "apiresource",
+                            &calls[i + 1..],
+                            src,
+                        )
+                        .is_none();
                     return None;
                 }
                 "get" | "post" | "put" | "patch" | "delete" | "options" | "any" | "match" => {
@@ -386,7 +410,7 @@ impl Facts {
 
     fn resource(
         &mut self,
-        group: Group,
+        group: Arc<Group>,
         path: String,
         controller: String,
         api: bool,
@@ -395,20 +419,36 @@ impl Facts {
     ) -> Option<()> {
         let mut only = None;
         let mut except = Vec::new();
+        let mut parameters = HashMap::new();
         for (method, call) in tail {
-            if matches!(method.as_str(), "only" | "except") {
-                let actions = strings(*args(*call)?.first()?, src)?;
-                if method == "only" {
-                    only = Some(actions);
-                } else {
-                    except = actions;
+            match method.as_str() {
+                "only" => only = Some(strings(*args(*call)?.first()?, src)?),
+                "except" => except = strings(*args(*call)?.first()?, src)?,
+                "parameters" => {
+                    let map = *args(*call)?.first()?;
+                    if map.ty() != b"array_creation_expression" {
+                        return None;
+                    }
+                    parameters.clear();
+                    for entry in children(map) {
+                        let pair = children(entry);
+                        let [key, value] = pair.as_slice() else {
+                            return None;
+                        };
+                        parameters.insert(literal(*key, src)?, literal(*value, src)?);
+                    }
                 }
+                "parameter" => {
+                    let values = args(*call)?;
+                    let [key, value] = values.as_slice() else {
+                        return None;
+                    };
+                    parameters.insert(literal(*key, src)?, literal(*value, src)?);
+                }
+                _ => {}
             }
         }
-        let Some((path, item)) = resource_paths(&path) else {
-            self.unresolved = true;
-            return None;
-        };
+        let (path, item) = resource_paths(&path, &parameters)?;
         for (action, verbs, uri) in [
             ("index", "GET", path.clone()),
             ("create", "GET", format!("{path}/create")),
@@ -441,7 +481,7 @@ impl Facts {
 
 // Dot segments name nested resources. A slash prefix is a literal URI
 // prefix, so only the final component of each segment supplies a parameter.
-fn resource_paths(name: &str) -> Option<(String, String)> {
+fn resource_paths(name: &str, parameters: &HashMap<String, String>) -> Option<(String, String)> {
     let mut segments = name.split('.').peekable();
     let mut path = String::new();
     while let Some(segment) = segments.next() {
@@ -450,7 +490,11 @@ fn resource_paths(name: &str) -> Option<(String, String)> {
             path.push('/');
         }
         path.push_str(segment);
-        let param = singular(noun).replace('-', "_");
+        let param = parameters
+            .get(noun)
+            .cloned()
+            .unwrap_or_else(|| singular(noun))
+            .replace('-', "_");
         if segments.peek().is_none() {
             let item = format!("{path}/{{{param}}}");
             return Some((path, item));
@@ -497,6 +541,17 @@ pub(crate) fn namespace(outer: &str, inner: &str) -> String {
 }
 
 impl Group {
+    // An unknown provider namespace only affects legacy controller strings.
+    // Keep the mount and resolve any known suffix against the class index.
+    fn add_namespace(&mut self, node: Node, src: &[u8]) {
+        if let Some(value) = literal(node, src) {
+            self.namespace = namespace(&self.namespace, &value);
+        } else {
+            self.namespace.clear();
+            self.dynamic_namespace = true;
+        }
+    }
+
     fn add_prefix(&mut self, value: &str) {
         if !self.prefix.is_empty() {
             self.prefix.push('/');
@@ -515,7 +570,7 @@ impl Group {
             };
             match literal(*key, src)?.as_str() {
                 "prefix" => self.add_prefix(&literal(*value, src)?),
-                "namespace" => self.namespace = namespace(&self.namespace, &literal(*value, src)?),
+                "namespace" => self.add_namespace(*value, src),
                 "controller" => self.controller = Some(names.controller(*value, src)?),
                 _ => {}
             }

@@ -6,6 +6,7 @@ use crate::syntax::{
     laravel::{namespace, Controller, Facts, Group, Loader},
     namespaces,
 };
+use std::collections::VecDeque;
 use std::path::{Component, Path};
 
 fn relative(dir: &Path, suffix: &str) -> Option<String> {
@@ -113,7 +114,12 @@ impl Group {
         };
         Group {
             prefix,
-            namespace: namespace(&parent.namespace, &self.namespace),
+            namespace: if self.dynamic_namespace {
+                self.namespace.clone()
+            } else {
+                namespace(&parent.namespace, &self.namespace)
+            },
+            dynamic_namespace: self.dynamic_namespace || parent.dynamic_namespace,
             unresolved: self.unresolved || parent.unresolved,
             controller: self
                 .controller
@@ -128,7 +134,7 @@ struct Handlers<'a> {
     methods: HashMap<String, Option<&'a Symbol>>,
     // A short name is usable only if exactly one class owns it, even if
     // only one of two competing classes declares the requested action.
-    classes: HashMap<String, Option<&'a str>>,
+    classes: HashMap<String, Vec<String>>,
 }
 
 impl<'a> Handlers<'a> {
@@ -144,8 +150,8 @@ impl<'a> Handlers<'a> {
                 index
                     .classes
                     .entry(symbol.name.to_ascii_lowercase())
-                    .and_modify(|v| *v = None)
-                    .or_insert(Some(symbol.qualified_name.as_str()));
+                    .or_default()
+                    .push(symbol.qualified_name.to_ascii_lowercase());
             } else if symbol.kind == "method" && !symbol.container_id.is_empty() {
                 index
                     .methods
@@ -157,21 +163,35 @@ impl<'a> Handlers<'a> {
         index
     }
 
+    fn legacy_class(&self, name: &str, group: &Group) -> Option<String> {
+        let qualified = namespace(&group.namespace, name);
+        let class = qualified
+            .trim_start_matches('\\')
+            .replace('\\', ".")
+            .to_ascii_lowercase();
+        if qualified.starts_with('\\') {
+            return Some(class);
+        }
+        let short = class.rsplit('.').next()?;
+        let candidates = self.classes.get(short)?;
+        // An explicit namespace takes precedence. Otherwise a provider
+        // may supply leading components, but never part of a component.
+        if !group.dynamic_namespace && class.contains('.') && candidates.contains(&class) {
+            return Some(class);
+        }
+        let mut matches = candidates.iter().filter(|full| {
+            full.strip_suffix(&class)
+                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+        });
+        let first = matches.next()?;
+        matches.next().is_none().then(|| first.clone())
+    }
+
     fn lookup(&self, owner: &Controller, group: &Group, action: &str) -> Option<&'a Symbol> {
         let class = match owner {
-            Controller::Class(name) => name.clone(),
-            Controller::Legacy(name)
-                if group.namespace.is_empty() && !name.contains(['\\', '.']) =>
-            {
-                self.classes
-                    .get(&name.to_ascii_lowercase())
-                    .copied()
-                    .flatten()?
-                    .to_owned()
-            }
-            Controller::Legacy(name) => namespace(&group.namespace, name),
+            Controller::Class(name) => name.trim_start_matches('\\').replace('\\', "."),
+            Controller::Legacy(name) => self.legacy_class(name, group)?,
         };
-        let class = class.trim_start_matches('\\').replace('\\', ".");
         self.methods
             .get(&format!("{class}.{action}").to_ascii_lowercase())
             .copied()
@@ -281,13 +301,14 @@ pub(crate) fn laravel(inv: &Inventory, failures: &mut Vec<Diagnostic>) -> Vec<Re
     const MAX_MOUNTS_PER_FILE: usize = 256;
     const MAX_DEPTH: usize = 64;
     let mut seen = HashMap::<&str, HashSet<Group>>::new();
+    // Breadth-first order gives each deduplicated mount its shortest depth.
     let mut pending = declarations
         .keys()
         .copied()
         .filter(|p| !included.contains(p))
         .map(|p| (p, Group::default(), Vec::new()))
-        .collect::<Vec<_>>();
-    while let Some((path, group, mut ancestors)) = pending.pop() {
+        .collect::<VecDeque<_>>();
+    while let Some((path, group, mut ancestors)) = pending.pop_front() {
         if let Some(facts) = declarations.get(path) {
             emit(facts, path, &group, &methods, &mut rows);
         }
@@ -308,7 +329,7 @@ pub(crate) fn laravel(inv: &Inventory, failures: &mut Vec<Diagnostic>) -> Vec<Re
                     continue;
                 }
                 mounts.insert(mount.clone());
-                pending.push((*target, mount, ancestors.clone()));
+                pending.push_back((*target, mount, ancestors.clone()));
             }
         }
     }
@@ -567,6 +588,9 @@ Route::get('root', 'C@show');"#,
 Route::prefix('a')->group('dup.php');
 Route::prefix('b')->group(base_path('missing-root.php'));
 Route::prefix('c')->group($dir . '/dynamic.php');
+Route::prefix('private')->group("{$dir}/hidden.php");
+Route::group(base_path("$dir/nested/base.php"));
+Route::group(__DIR__ . "/$dir/extra.php");
 Route::prefix($unknown)->group(__DIR__ . '/unknown.php');
 Route::prefix('d')->group('missing.php');
 Route::prefix('custom')->group(resolve_path('opaque.php'));
@@ -579,6 +603,12 @@ Route::get('ok', 'C@index');
             ("missing-root.php", "Route::get('bad', 'C@index');"),
             ("opaque.php", "Route::get('bad', 'C@index');"),
             ("dynamic.php", "Route::get('bad', 'C@index');"),
+            (
+                "routes/hidden.php",
+                "Route::get('hidden', [C::class, 'index']);",
+            ),
+            ("nested/base.php", "Route::get('bad-base', 'C@index');"),
+            ("routes/extra.php", "Route::get('bad-extra', 'C@index');"),
             ("unknown.php", "Route::get('bad', 'C@index');"),
             (
                 "loop.php",
@@ -603,7 +633,10 @@ Route::get('ok', 'C@index');
                 "dynamic.php",
                 "loop.php",
                 "missing-root.php",
+                "nested/base.php",
                 "opaque.php",
+                "routes/extra.php",
+                "routes/hidden.php",
                 "unknown.php",
                 "web.php"
             ]
@@ -784,5 +817,151 @@ Route::prefix('api')->group(function () {
         assert_eq!(rows.len(), 257);
         assert!(rows.iter().any(|r| r.to_id.ends_with("/plain")));
         assert!(failures.iter().any(|f| f.file_path == "9.php"));
+    }
+
+    #[test]
+    fn followup_resource_parameters() {
+        let inv = php_routes(&[(
+            "web.php",
+            r"
+Route::resource('photos', C::class)->parameters(['photos'=>'image'])->only(['show']);
+Route::apiResource('photos.comments', C::class)->parameters(['photos'=>'image', 'comments'=>'reply'])->only(['index','show']);
+Route::resource('posts', C::class)->parameter('posts','entry')->only(['edit']);
+Route::resource('photos', C::class)->only(['edit']);",
+        )]);
+        assert_routes(
+            &inv,
+            &[
+                "/photos/{image} -> C.show",
+                "/photos/{image}/comments -> C.index",
+                "/photos/{image}/comments/{reply} -> C.show",
+                "/posts/{entry}/edit -> C.edit",
+                "/photos/{photo}/edit -> C.edit",
+            ],
+        );
+        let inv = php_routes(&[(
+            "bad.php",
+            "Route::resource('photos', C::class)->parameters($map);",
+        )]);
+        let mut failures = Vec::new();
+        assert!(laravel(&inv, &mut failures).is_empty());
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].file_path, "bad.php");
+    }
+
+    #[test]
+    fn followup_short_mount_wins() {
+        let mut inv = php_routes(&[
+            ("z.php", "Route::group('1.php');"),
+            ("a.php", "Route::group('64.php');"),
+            ("64.php", "Route::group('leaf.php');"),
+            ("leaf.php", "Route::get('leaf','C@index');"),
+        ]);
+        for i in 1..64 {
+            let src = format!("<?php Route::group('{}.php');", i + 1);
+            inv.files.push(file(&format!("{i}.php"), "PHP", &src));
+        }
+        assert_routes(&inv, &["/leaf -> C.index"]);
+    }
+
+    #[test]
+    fn followup_share_group_storage() {
+        let inv = php_routes(&[(
+            "web.php",
+            r"
+Route::prefix('shared')->group(function () {
+    Route::get('a','C@index');
+    Route::prefix('inner')->get('b','C@index');
+    Route::get('c','C@index');
+});",
+        )]);
+        let routes = &namespaces::sites(&inv.files[0])
+            .unwrap()
+            .laravel
+            .as_ref()
+            .unwrap()
+            .routes;
+        assert_eq!(
+            routes[0].group.prefix.as_ptr(),
+            routes[2].group.prefix.as_ptr()
+        );
+        assert_routes(
+            &inv,
+            &[
+                "/shared/a -> C.index",
+                "/shared/inner/b -> C.index",
+                "/shared/c -> C.index",
+            ],
+        );
+    }
+
+    #[test]
+    fn followup_dynamic_namespace_mount() {
+        let mut inv = php_routes(&[
+            (
+                "Provider.php",
+                r"Route::middleware('web')->namespace($this->namespace)->group(base_path('routes/web.php'));
+            Route::group(['prefix'=>'api','namespace'=>$ns],function(){ Route::get('users','UserController@index'); });",
+            ),
+            (
+                "routes/web.php",
+                r"Route::get('users','UserController@index');
+            Route::get('literal',[C::class,'index']);
+            Route::get('ambiguous','Page@index');",
+            ),
+            (
+                "User.php",
+                r"namespace App\Http\Controllers; class UserController {function index(){}} class Page {function index(){}}",
+            ),
+            (
+                "Other.php",
+                r"namespace Other; class Page {function index(){}}",
+            ),
+        ]);
+        inv.manifests.insert("artisan".into(), Default::default());
+        assert_routes(
+            &inv,
+            &[
+                "/users -> UserController.index",
+                "/literal -> C.index",
+                "/api/users -> UserController.index",
+            ],
+        );
+    }
+
+    #[test]
+    fn followup_relative_legacy_namespace() {
+        let inv = php_routes(&[
+            (
+                "A.php",
+                r"namespace App\Http\Controllers\Admin; class UserController {function index(){}} class Page {function index(){}}",
+            ),
+            (
+                "B.php",
+                r"namespace Other\Admin; class Page {function show(){}}",
+            ),
+            (
+                "C2.php",
+                r"namespace Other\NotAdmin; class UserController {function index(){}}",
+            ),
+            (
+                "web.php",
+                r"
+Route::get('direct','Admin\UserController@index');
+Route::namespace('Admin')->group(fn() => Route::get('arrow','UserController@index'));
+Route::group(['namespace'=>'Admin'],function(){Route::get('array','UserController@index');});
+Route::get('ambiguous','Admin\Page@index');
+Route::get('absolute','\Admin\UserController@index');
+Route::get('constant',[Admin\UserController::class,'index']);",
+            ),
+        ]);
+        assert_routes(
+            &inv,
+            &[
+                "/direct -> UserController.index",
+                "/arrow -> UserController.index",
+                "/array -> UserController.index",
+            ],
+        );
     }
 }
