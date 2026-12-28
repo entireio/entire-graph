@@ -40,13 +40,15 @@ func TestLazySearchGraphQueries(t *testing.T) {
 	if err != nil || len(chunk) != 1 {
 		t.Fatalf("chunk size %d, err %v", len(chunk), err)
 	}
-	var normalize, audit SymbolRecord
+	var normalize, audit, testNormalize SymbolRecord
 	for _, s := range full.Symbols {
 		switch s.Name {
 		case "normalize":
 			normalize = s
 		case "Audit":
 			audit = s
+		case "TestNormalize":
+			testNormalize = s
 		}
 	}
 	if normalize.ID == "" || audit.ID == "" {
@@ -91,6 +93,21 @@ func TestLazySearchGraphQueries(t *testing.T) {
 	}
 	if got := g.incident(ids); !reflect.DeepEqual(got, expected) {
 		t.Fatalf("relation order, fields or multiplicity changed: %d vs %d (%v)", len(got), len(expected), g.err)
+	}
+	// A production name hit must not pull in all its callers. Explicit
+	// TESTS relations are available even without a test-shaped name.
+	for _, direct := range []bool{true, false} {
+		names := map[string]bool{testNormalize.ID: direct, normalize.ID: false}
+		sawCall := false
+		for _, r := range g.testNameRelations(names) {
+			if r.FromID != testNormalize.ID || r.ToID != normalize.ID || r.TargetKind != "symbol" {
+				t.Fatalf("unrelated edge returned for test names: %+v", r)
+			}
+			sawCall = sawCall || r.Type == "CALLS"
+		}
+		if g.err != nil || sawCall != direct {
+			t.Fatalf("direct=%t saw call=%t error=%v", direct, sawCall, g.err)
+		}
 	}
 	// The lazy reader must return one overflow row, in the same order
 	// as a full read. Use a small budget on this real SQLite fixture.

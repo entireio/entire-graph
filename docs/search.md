@@ -30,6 +30,18 @@ candidates. Each result carries a `signals` array naming why it ranked (for
 example `path`, `body`, `symbol-name`, `graph:callers`, `complete-symbol`), so
 a surprising hit can be audited instead of trusted.
 
+For a descriptive query, search scores a function or method together with
+its attached comments and body, even when only a short snippet fits.
+Names that cover more of the query earn more credit. Singular and plural
+forms can match in comments and code as well as names. Looking up a
+declaration by its exact name keeps the usual ranking. Syntax-only
+queries keep their lexical ranking.
+
+A function can also match words from the name of a test that covers it.
+The `test-name` signal indicates that the graph resolved the test to that
+function. See [search evaluation](../bench/search/README.md#function-recall) for the
+command that measures recall from test names and commit subjects.
+
 Generated files carry the `generated-prior` signal and are placed in the
 `docs-and-fixtures` section rather than the primary ranking, unless the query
 asks for generated code (for example `generated`, `codegen` or `bundle`).
