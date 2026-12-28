@@ -154,7 +154,7 @@ def native_inputs(env, *, report_bypass=False):
 
 
 def build_inputs(src, env, *, report_bypass=False):
-    """Return a reusable key (or None) and an environment stamped for cgo."""
+    """Return the build key, cgo environment and candidate dependency key."""
     def output(*args):
         return subprocess.check_output(args, cwd=src, env=env, text=True).strip()
 
@@ -183,15 +183,18 @@ def build_inputs(src, env, *, report_bypass=False):
             path = directory / name
             if path.is_file():
                 configs.append((str(path.relative_to(src) if path.is_relative_to(src) else path), digest_file(path)))
-    key = fingerprint([go, native, settings, tools, configs, output(env.get("RUSTC") or "rustc", "-vV"),
-                       output("cargo", "-V"), output(*shlex.split(go["CC"]), "--version"),
-                       platform.platform(), native_files(src, env)])
+    # Local native sources affect the package but need not invalidate
+    # third-party objects built by the same toolchain.
+    toolchain = fingerprint([go, native, settings, tools, configs,
+                             output(env.get("RUSTC") or "rustc", "-vV"), output("cargo", "-V"),
+                             output(*shlex.split(go["CC"]), "--version"), platform.platform()])
+    key = fingerprint([toolchain, native_files(src, env)])
     if native is None:
         # Bypass even cgo's own cache when the compiler cannot be identified.
-        key = None
+        key = toolchain = None
     # Preserve a configured GOENV default when adding the native dependency stamp.
     flags = (go["CGO_CPPFLAGS"] + " -DENTIRE_GRAPH_NATIVE_" + (key or os.urandom(32).hex())).strip()
-    return key, dict(env, CGO_CPPFLAGS=flags)
+    return key, dict(env, CGO_CPPFLAGS=flags), toolchain
 
 
 def build_env(sccache):
@@ -230,11 +233,11 @@ def package_inputs(src):
 
 
 @contextmanager
-def cargo_build(src, dest, cache, *, env=None):
+def cargo_build(src, dest, cache, *, toolchain, env=None):
     """Give baselines fresh directories and each checkout a private, locked cache."""
     if env is None:
         env = os.environ
-    if cache is None:
+    if cache is None or toolchain is None:
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
             yield cargo_env(Path(tmp), env)
         return
@@ -247,25 +250,30 @@ def cargo_build(src, dest, cache, *, env=None):
     with (cargo / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         env = cargo_env(cargo, env)
-        inputs = package_inputs(src) + hashlib.sha256(os.fsencode(env.get("CGO_CPPFLAGS", ""))).digest()
-        # Cargo can miss backdated edits. Clean just the local package when
-        # its inputs change, leaving the compiled dependencies in place.
+        identity = bytes.fromhex(toolchain)
+        flags = hashlib.sha256(os.fsencode(env.get("CGO_CPPFLAGS", ""))).digest()
+        inputs = identity + package_inputs(src) + flags
         stamp = cargo / "inputs"
-        previous = stamp.read_bytes() if stamp.is_file() else None
+        previous = stamp.read_bytes() if stamp.is_file() else b""
         stamp.unlink(missing_ok=True)
         if previous != inputs and ((cargo / "target").exists() or (cargo / "build").exists()):
-            subprocess.run(["cargo", "clean", "--release", "--locked", "--package", "standalone-graph",
-                            "--manifest-path", "rust/graph-core/Cargo.toml"], check=True, cwd=src, env=env)
+            # Cargo tracks compiler paths, not replacements at the same path.
+            # Keep dependencies only for a complete, matching toolchain stamp.
+            clean = ["cargo", "clean", "--release", "--locked"]
+            if len(previous) == len(inputs) and previous.startswith(identity):
+                clean.extend(["--package", "standalone-graph"])
+            subprocess.run([*clean, "--manifest-path", "rust/graph-core/Cargo.toml"],
+                           check=True, cwd=src, env=env)
         # Hold the lock until graph-core.py has copied the binary out. On
         # failure, leave no stamp that could validate a partial build.
         yield env
         stamp.write_bytes(inputs)
 
 
-def build(src, dest, *, env, cache=None):
+def build(src, dest, *, env, cache=None, toolchain=None):
     """Build entire-graph and standalone-graph from src into dest."""
     dest.mkdir(parents=True, exist_ok=True)
-    with cargo_build(src, dest, cache, env=env) as cargo:
+    with cargo_build(src, dest, cache, toolchain=toolchain, env=env) as cargo:
         subprocess.run([sys.executable, str(src / "scripts/graph-core.py"), "build", str(dest)],
                        check=True, env=cargo, cwd=src)
     subprocess.run(["go", "build", "-buildvcs=false", "-o", str(dest / "entire-graph"), "./cmd/entire-graph"],
@@ -382,15 +390,15 @@ def main():
         src = based / "src"
         archive = extract(base, src)
         env = build_env(args.sccache)
-        inputs, baseline = build_inputs(src, env, report_bypass=cache is not None)
+        inputs, baseline, _ = build_inputs(src, env, report_bypass=cache is not None)
         key = fingerprint([base, archive, inputs, digest_file(Path(__file__))])
         reuse_baseline = cache is not None and inputs is not None
         if not reuse_baseline:
             build(src, based / "bin", env=baseline)
         else:
             merge_base_build(cache, key, src, based / "bin", baseline)
-        candidate_inputs, candidate = build_inputs(ROOT, env)
-        build(ROOT, head / "bin", cache=cache if candidate_inputs is not None else None, env=candidate)
+        _, candidate, toolchain = build_inputs(ROOT, env)
+        build(ROOT, head / "bin", cache=cache, toolchain=toolchain, env=candidate)
         tool = head / "mergebasecompare"
         # The collector controls materialization and snapshot invocation. Keep
         # its digest independent of checkout paths and unrelated VCS metadata.

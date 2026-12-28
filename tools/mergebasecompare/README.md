@@ -114,8 +114,10 @@ The driver reports snapshot hits and misses. Candidate snapshots, scratch
 repositories, provider caches and reports remain private to the run.
 
 Each checkout keeps separate locked Cargo directories under `v4/worktrees/`.
-The task still asks Cargo to build the candidate, cleaning the local package
-on changed content or an interrupted build. This catches backdated changes.
+The task always asks Cargo to build the candidate. A local source change
+cleans only the local package, even for backdated edits. A toolchain change
+(including a compiler replaced at the same path), an older cache stamp or
+an interrupted build also clears the candidate's release dependencies.
 The [Go build cache](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching)
 remains enabled. The driver adds a digest to cgo preprocessor flags for
 native dependencies including nested grammars and the resolved Tree-sitter

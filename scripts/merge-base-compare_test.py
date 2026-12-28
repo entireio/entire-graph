@@ -36,15 +36,16 @@ class LocalBuilds(unittest.TestCase):
         # Keep compiler probes deterministic without invoking a real build.
         go = '{"CC":"cc","CXX":"c++","AR":"ar","CGO_CPPFLAGS":"-DPRIVATE=1"}'
         with patch.object(compare.subprocess, "check_output", side_effect=[go, "rustc", "cargo", "cc"]), \
-                patch.object(shutil, "which", return_value=None), \
+                patch.dict(os.environ, {"PATH": ""}), \
                 patch.object(compare, "native_files", return_value="sources"), \
                 patch.object(compare.platform, "platform", return_value="platform"):
             return compare.build_inputs(self.root, dict(env, CARGO_HOME=str(self.root)))
 
     def test_host_cflags_change_build_key(self):
-        slow, env = self.native_inputs({"HOST_CFLAGS": "-O0"})
-        fast, other = self.native_inputs({"HOST_CFLAGS": "-O3"})
+        slow, env, slow_tools = self.native_inputs({"HOST_CFLAGS": "-O0"})
+        fast, other, fast_tools = self.native_inputs({"HOST_CFLAGS": "-O3"})
         self.assertNotEqual(slow, fast)
+        self.assertNotEqual(slow_tools, fast_tools)
         self.assertNotEqual(env["CGO_CPPFLAGS"], other["CGO_CPPFLAGS"])
         self.assertEqual(self.native_inputs({"HOST_CFLAGS": "-O0"})[0], slow)
 
@@ -319,6 +320,7 @@ exec "$@"
             self.assertEqual(len(hosts.read_text().splitlines()), count)
         slow, fast, warm = snapshots.read_text().splitlines()[-3:]
         self.assertNotEqual(slow, fast)
+        self.assertNotEqual(slow_tools, fast_tools)
         self.assertEqual(fast, warm)
         stamps = hosts.read_text().splitlines()[-5:]
         self.assertNotEqual(stamps[1], stamps[3])
@@ -331,13 +333,99 @@ exec "$@"
         self.assertEqual(len(hosts.read_text().splitlines()), 22)
 
     @unittest.skipIf(os.name == "nt", "the local comparison requires Linux or macOS")
+    def test_replaced_compiler_rebuilds_candidate_dependency(self):
+        # Only linked output can catch Cargo keeping a dependency's old
+        # native archive even though the comparison key changed.
+        crate = self.root / "rust/graph-core"
+        dep = crate / "grammar"
+        (crate / "src").mkdir(parents=True)
+        (dep / "src").mkdir(parents=True)
+        (crate / "Cargo.toml").write_text(
+            '[package]\nname = "standalone-graph"\nversion = "0.1.0"\nedition = "2021"\n'
+            '[dependencies]\ngrammar = { path = "grammar" }\n')
+        (crate / "src/main.rs").write_text('fn main() { println!("{}", grammar::value()); }')
+        (dep / "Cargo.toml").write_text(
+            '[package]\nname = "grammar"\nversion = "0.1.0"\nedition = "2021"\n')
+        (dep / "src/lib.rs").write_text(
+            'extern "C" { fn probe() -> i32; } pub fn value() -> i32 { unsafe { probe() } }')
+        (dep / "probe.c").write_text("int probe(void) { return VALUE; }")
+        # Model cc's environment tracking without fetching any crates.
+        (dep / "build.rs").write_text("""
+use std::{env, process::Command};
+fn main() {
+    println!("cargo:rerun-if-env-changed=HOST_CC");
+    println!("cargo:rerun-if-changed=probe.c");
+    let out = env::var("OUT_DIR").unwrap();
+    let object = format!("{out}/probe.o");
+    let archive = format!("{out}/libprobe.a");
+    assert!(Command::new(env::var("HOST_CC").unwrap()).args(["-c", "probe.c", "-o", &object])
+        .status().unwrap().success());
+    assert!(Command::new("ar").args(["crs", &archive, &object]).status().unwrap().success());
+    println!("cargo:rustc-link-search=native={out}");
+    println!("cargo:rustc-link-lib=static=probe");
+}
+""")
+        compiler = self.root / "compiler"
+        calls = self.root / "calls"
+        env = dict(fixture_env(), HOST_CC=str(compiler), CALLS=str(calls),
+                   CARGO_HOME=str(self.root), CARGO_NET_OFFLINE="true", CARGO_PROFILE_RELEASE_STRIP="none")
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=crate, env=env, check=True)
+
+        def run(value, cache):
+            compiler.write_text(f'#!/bin/sh\necho {value} >> "$CALLS"\nexec cc -DVALUE={value} "$@"\n')
+            compiler.chmod(0o700)
+            key, stamped, toolchain = self.native_inputs(env)
+            self.assertIsNotNone(key)
+            with compare.cargo_build(self.root, self.root / "bin", cache, toolchain=toolchain, env=stamped) as cargo:
+                subprocess.run(["cargo", "build", "--release", "--locked", "--offline"],
+                               cwd=crate, env=cargo, check=True)
+                binary = Path(cargo["CARGO_TARGET_DIR"]) / "release/standalone-graph"
+                return subprocess.check_output([binary], text=True, env=cargo).strip()
+
+        self.assertEqual(run(1, self.cache), "1")
+        self.assertEqual(run(1, self.cache), "1")
+        self.assertEqual(calls.read_text().splitlines(), ["1"])
+        # An edit confined to the root crate must retain compiled dependencies.
+        with (crate / "src/main.rs").open("a") as source:
+            source.write("\n")
+        self.assertEqual(run(1, self.cache), "1")
+        self.assertEqual(calls.read_text().splitlines(), ["1"])
+        warm = run(2, self.cache)
+        fresh = run(2, None)
+        self.assertEqual(fresh, "2")
+        self.assertEqual(warm, fresh)
+
+    @unittest.skipIf(os.name == "nt", "the local comparison requires Linux or macOS")
+    def test_candidate_legacy_stamp_and_opaque_tool(self):
+        dest = self.root / "bin"
+        key = "a" * 64
+        with compare.cargo_build(self.root, dest, self.cache, toolchain=key) as env:
+            target = Path(env["CARGO_TARGET_DIR"])
+            target.mkdir()
+        # A previous two-digest stamp cannot establish toolchain identity.
+        stamp = target.parent / "inputs"
+        stamp.write_bytes(stamp.read_bytes()[:64])
+        with patch.object(compare.subprocess, "run") as clean:
+            with compare.cargo_build(self.root, dest, self.cache, toolchain=key):
+                pass
+            clean.assert_called_once()
+            self.assertNotIn("--package", clean.call_args.args[0])
+
+        build_key, opaque, toolchain = self.native_inputs({"HOST_CC": "wrapper cc"})
+        self.assertIsNone(build_key)
+        self.assertIsNone(toolchain)
+        with compare.cargo_build(self.root, dest, self.cache, toolchain=toolchain, env=opaque) as fresh:
+            self.assertNotEqual(fresh["CARGO_TARGET_DIR"], str(target))
+
+    @unittest.skipIf(os.name == "nt", "the local comparison requires Linux or macOS")
     def test_worktree_lock_and_failed_build(self):
         import fcntl
 
         src = self.root / "one"
         dest = self.root / "bin"
         private = {"CGO_CPPFLAGS": "-DPRIVATE=1"}
-        with compare.cargo_build(src, dest, self.cache, env=private) as env:
+        toolchain = "a" * 64
+        with compare.cargo_build(src, dest, self.cache, toolchain=toolchain, env=private) as env:
             target = Path(env["CARGO_TARGET_DIR"])
             target.mkdir()
             # A second open of this checkout's lock must fail without waiting.
@@ -345,19 +433,20 @@ exec "$@"
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(peer, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertNotIn(b"PRIVATE", (target.parent / "inputs").read_bytes())
-        with compare.cargo_build(self.root / "two", dest, self.cache) as other:
+        with compare.cargo_build(self.root / "two", dest, self.cache, toolchain=toolchain) as other:
             for key in ("CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"):
                 self.assertNotEqual(env[key], other[key])
 
         with patch.object(compare.subprocess, "run") as run:
             with self.assertRaisesRegex(RuntimeError, "interrupted"):
-                with compare.cargo_build(src, dest, self.cache, env=private):
+                with compare.cargo_build(src, dest, self.cache, toolchain=toolchain, env=private):
                     raise RuntimeError("interrupted")
             run.assert_not_called()
-            with compare.cargo_build(src, dest, self.cache, env=private) as retry:
+            with compare.cargo_build(src, dest, self.cache, toolchain=toolchain, env=private) as retry:
                 self.assertEqual(retry["CARGO_TARGET_DIR"], str(target))
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0][:2], ["cargo", "clean"])
+            self.assertNotIn("--package", run.call_args.args[0])
 
     @unittest.skipIf(os.name == "nt", "requires flock")
     def test_concurrent_publication_and_reuse(self):
