@@ -758,7 +758,7 @@ files dominating large-repo runs. Files above the cap still emit file records,
 but symbol parsing is skipped and an `E_FILE_TOO_LARGE` partial failure is
 reported.
 
-After a Python syntax error, the parser can recover declarations that the
+After a Python or Rust syntax error, the parser can recover declarations that the
 original tree lost. It retries at a declaration token inside an error node
 at the same or lower indentation. The retry must parse cleanly, preserve
 every original declaration and its source range, and add at least one
@@ -769,15 +769,20 @@ still counts toward graph health after a successful retry. The original
 tree also supplies imports and call sites, including those between the syntax
 error and the next declaration.
 
-This retry is enabled for Python first. Other grammars need separate
+Rust can wrap complete items in the same error as a broken initializer.
+The parser keeps that prefix and retries once within the original parse
+timeout. It recognizes item starts such as `fn`, `struct` and `impl`, including
+keywords parsed as identifier leaves. The new tree supplies method ownership.
+Strings, comments and macro token trees do not supply declaration boundaries.
+
+Other grammars need separate
 declaration and scope checks before enabling it. In samples with an unclosed
 initializer followed by a function and a type with a method, the bundled
 grammars produced these leaves:
 
-| Grammar | What survived inside the error | Why the Python rule does not apply |
+| Grammar | What survived inside the error | Why the retry needs more checks |
 | --- | --- | --- |
 | Go | `func` and `type` (an identifier) | Methods use receivers and can follow a separate type declaration. |
-| Rust | `fn` (an identifier), `struct` and `impl` | Method ownership depends on the enclosing implementation. |
 | PHP | `function` and `class` | A method can start with a visibility modifier before `function`. |
 | Java | The first `void` return type | The nested `class` was outside the error. The retry must preserve the enclosing class. |
 | C# | The first `void` predefined type | The nested `class` was outside the error. A return type alone does not establish a method boundary. |

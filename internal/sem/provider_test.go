@@ -13334,11 +13334,25 @@ func TestWriteSnapshotNDJSON(t *testing.T) {
 	}
 }
 
+func TestRustRecoveredDeclarationsKeepParseFailure(t *testing.T) {
+	const src = "fn before() {}\nconst X: [i32; 1] = [\nfn after() { before(); }\nstruct Later;\nimpl Later { fn method(&self) { after(); } }\n"
+	checkRecoveredDeclarations(t, "worker.rs", src, map[string]bool{
+		"before": false, "after": true, "Later": false, "Later.method": false,
+	})
+}
+
 func TestPythonRecoveredDeclarationsKeepParseFailure(t *testing.T) {
+	const src = "def before(): pass\nbroken = [\ndef after():\n    before()\nclass Later:\n    def method(self):\n        after()\n"
+	checkRecoveredDeclarations(t, "broken.py", src, map[string]bool{
+		"before": false, "after": true, "Later": true, "Later.method": true,
+	})
+}
+
+func checkRecoveredDeclarations(t *testing.T, path, src string, want map[string]bool) {
+	t.Helper()
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo := t.TempDir()
-	const src = "def before(): pass\nbroken = [\ndef after():\n    before()\nclass Later:\n    def method(self):\n        after()\n"
-	writeFile(t, repo, "broken.py", src)
+	writeFile(t, repo, path, src)
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 	if err != nil {
 		t.Fatal(err)
@@ -13352,10 +13366,9 @@ func TestPythonRecoveredDeclarationsKeepParseFailure(t *testing.T) {
 	if h := snapshot.Header.Completeness.Health; h.Status != "unsafe" || h.FlaggedFiles != 1 {
 		t.Fatalf("recovery hid the parse failure: %+v", h)
 	}
-	if failures := snapshot.Header.PartialFailures; len(failures) != 1 || failures[0].Code != "E_PARSE_ERROR" || failures[0].FilePath != "broken.py" {
+	if failures := snapshot.Header.PartialFailures; len(failures) != 1 || failures[0].Code != "E_PARSE_ERROR" || failures[0].FilePath != path {
 		t.Fatalf("unexpected diagnostics: %+v", failures)
 	}
-	want := map[string]bool{"before": false, "after": true, "Later": true, "Later.method": true}
 	for _, symbol := range snapshot.Symbols {
 		recovered, ok := want[symbol.QualifiedName]
 		if !ok || symbol.Recovered != recovered {

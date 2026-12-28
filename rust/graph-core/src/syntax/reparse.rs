@@ -1,5 +1,5 @@
 // Grammar-gap repairs in recover require a clean, validated replacement.
-// Python declaration recovery below keeps the original syntax diagnostic.
+// Declaration recovery below keeps the original syntax diagnostic.
 use super::*;
 use std::collections::HashSet;
 
@@ -268,7 +268,7 @@ pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u
         .is_some_and(|tree| !unsafe { ts_tree_root_node(tree.0) }.has_error())
 }
 
-pub(super) struct PythonRetry {
+pub(super) struct DeclarationRetry {
     // Own the nodes borrowed by declarations through metadata extraction.
     _tree: Tree,
     pub declarations: Declarations,
@@ -289,39 +289,100 @@ fn line_prefix(node: Node, src: &[u8]) -> &[u8] {
     &src[node.start() - column..node.start()]
 }
 
+// Rust can wrap the entire file in ERROR, including complete items before
+// the damaged one. Start at the first unparsed child so those items survive.
+fn rust_error_start(node: Node, children: &[Node]) -> Node {
+    let mut prefix = 0;
+    for (i, child) in children.iter().enumerate() {
+        if child.has_error() {
+            break;
+        }
+        match child.ty() {
+            // Outer attributes belong with the following item, even if broken.
+            b"attribute_item" | b"line_comment" | b"block_comment" => continue,
+            b"use_declaration" | b"macro_definition" => prefix = i + 1,
+            ty if ty.ends_with(b"_item") => prefix = i + 1,
+            _ => break,
+        }
+    }
+    children.get(prefix).copied().unwrap_or(node)
+}
+
+fn starter(node: Node, src: &[u8], lang: Language) -> bool {
+    let text = node.text(src);
+    match lang {
+        Language::Python => {
+            matches!(
+                node.ty(),
+                b"identifier" | b"def" | b"class" | b"async" | b"@"
+            ) && matches!(text, b"def" | b"class" | b"async" | b"@")
+        }
+        Language::Rust => {
+            (node.ty() == b"identifier" || node.ty() == text)
+                && matches!(
+                    text,
+                    b"fn"
+                        | b"struct"
+                        | b"enum"
+                        | b"trait"
+                        | b"impl"
+                        | b"pub"
+                        | b"async"
+                        | b"unsafe"
+                        | b"const"
+                        | b"extern"
+                        | b"mod"
+                        | b"#"
+                )
+        }
+        _ => false,
+    }
+}
+
 // The grammar can lex a keyword as an identifier inside ERROR. Use only
 // complete leaves, never text within a string, comment or larger identifier.
-fn python_gap(root: Node, src: &[u8]) -> Option<std::ops::Range<usize>> {
+fn declaration_gap(root: Node, src: &[u8], lang: Language) -> Option<std::ops::Range<usize>> {
     let mut pending = vec![(root, 0, None)];
     while let Some((node, depth, mut error)) = pending.pop() {
         if depth >= LIMIT || matches!(node.ty(), b"string" | b"comment" | b"concatenated_string") {
             continue;
         }
-        if error.is_none() {
-            if !node.has_error() {
-                continue;
-            }
-            if node.ty() == b"ERROR" {
-                let line = line_prefix(node, src);
-                let width = line
-                    .iter()
-                    .take_while(|&&b| matches!(b, b' ' | b'\t' | 12))
-                    .count();
-                error = Some((node.start(), indentation(&line[..width])));
-            }
+        if lang == Language::Rust
+            && matches!(
+                node.ty(),
+                b"string_literal"
+                    | b"raw_string_literal"
+                    | b"char_literal"
+                    | b"line_comment"
+                    | b"block_comment"
+                    | b"token_tree"
+                    | b"macro_definition"
+            )
+        {
+            continue;
+        }
+        if error.is_none() && !node.has_error() {
+            continue;
         }
         let children = node.all_children();
+        if error.is_none() && node.ty() == b"ERROR" {
+            let start = if lang == Language::Rust {
+                rust_error_start(node, &children)
+            } else {
+                node
+            };
+            let line = line_prefix(start, src);
+            let width = line
+                .iter()
+                .take_while(|&&b| matches!(b, b' ' | b'\t' | 12))
+                .count();
+            error = Some((start.start(), indentation(&line[..width])));
+        }
         if children.is_empty() {
             let Some((start, indent)) = error else {
                 continue;
             };
-            if node.start() <= start
-                || !matches!(
-                    node.ty(),
-                    b"identifier" | b"def" | b"class" | b"async" | b"@"
-                )
-                || !matches!(node.text(src), b"def" | b"class" | b"async" | b"@")
-            {
+            if node.start() <= start || !starter(node, src, lang) {
                 continue;
             }
             let prefix = line_prefix(node, src);
@@ -342,7 +403,7 @@ fn python_gap(root: Node, src: &[u8]) -> Option<std::ops::Range<usize>> {
     None
 }
 
-// Python declarations are emitted in source order. Match the old rows as
+// Declarations are emitted in source order. Match the old rows as
 // a subsequence, including the source position to distinguish repeated names.
 fn additions(before: &Declarations, after: &Declarations) -> Option<Vec<bool>> {
     if after.exceeded || before.exceeded || after.rows.len() <= before.rows.len() {
@@ -364,28 +425,103 @@ fn additions(before: &Declarations, after: &Declarations) -> Option<Vec<bool>> {
     (old == before.rows.len()).then_some(added)
 }
 
-pub(super) fn python(parser: &mut Parser, root: Node, src: &[u8]) -> Option<PythonRetry> {
-    let gap = python_gap(root, src)?;
-    let mut masked = src.to_vec();
+pub(super) fn declarations(
+    parser: &mut Parser,
+    root: Node,
+    src: &[u8],
+    input: &[u8],
+    lang: Language,
+    rust_started: Option<std::time::Instant>,
+) -> Result<Option<DeclarationRetry>, ()> {
+    let Some(gap) = declaration_gap(root, input, lang) else {
+        return Ok(None);
+    };
+    let mut masked = input.to_vec();
     for byte in &mut masked[gap] {
         if !matches!(*byte, b'\r' | b'\n' | b'\t' | 12) {
             *byte = b' ';
         }
     }
-    let tree = parser.parse(&masked)?;
+    // The Rust retry shares the original parse budget. A zero timeout
+    // disables tree-sitter's limit, so never pass zero to the parser.
+    if let Some(started) = rust_started {
+        let elapsed = started.elapsed().as_micros();
+        if elapsed >= TIMEOUT_MICROS as u128 {
+            return Err(());
+        }
+        unsafe { ts_parser_set_timeout_micros(parser.0, TIMEOUT_MICROS - elapsed as u64) };
+    }
+    let Some(tree) = parser.parse(&masked) else {
+        return if lang == Language::Rust {
+            Err(())
+        } else {
+            Ok(None)
+        };
+    };
     let next = unsafe { ts_tree_root_node(tree.0) };
     // A second broken declaration can look like a newly recovered symbol.
     if next.has_error() {
-        return None;
+        return Ok(None);
     }
-    let before = secondary::walk(root, src, Language::Python);
-    let declarations = secondary::walk(next, src, Language::Python);
-    let added = additions(&before, &declarations)?;
-    Some(PythonRetry {
-        _tree: tree,
-        declarations,
-        added,
-    })
+    let before = secondary::walk(root, src, lang);
+    let declarations = secondary::walk(next, src, lang);
+    Ok(
+        additions(&before, &declarations).map(|added| DeclarationRetry {
+            _tree: tree,
+            declarations,
+            added,
+        }),
+    )
+}
+
+#[cfg(test)]
+mod rust_tests {
+    use super::*;
+
+    #[test]
+    fn rust_gap_only_uses_declaration_leaves() {
+        for suffix in [
+            "// fn fake() {}\n",
+            "/*\nfn fake() {}\n*/\n",
+            "\"\nfn fake() {}\n\"\n",
+            "r#\"\nfn fake() {}\n\"#\n",
+            "    fn deeper() {}\n",
+            "notfn fake() {}\n",
+            "tokens! {\nfn fake() {}\n}\n",
+        ] {
+            let src = format!("const X: [i32; 1] = [\n{suffix}");
+            let mut parser = Parser::new(unsafe { tree_sitter_rust() });
+            let Some(tree) = parser.parse(src.as_bytes()) else {
+                panic!("timeout")
+            };
+            let root = unsafe { ts_tree_root_node(tree.0) };
+            assert!(root.has_error());
+            assert_eq!(
+                declaration_gap(root, src.as_bytes(), Language::Rust),
+                None,
+                "{suffix}"
+            );
+        }
+    }
+
+    #[test]
+    fn rust_gap_preserves_prefix_and_respects_timeout() {
+        let prefix = "fn before() {}\n";
+        let gap = "let v = [\n";
+        let src = format!("{prefix}{gap}pub fn after() {{ before(); }}\nstruct Later;\nimpl Later {{ fn method(&self) {{ after(); }} }}\n");
+        let src = src.as_bytes();
+        let mut parser = Parser::new(unsafe { tree_sitter_rust() });
+        let Some(tree) = parser.parse(src) else {
+            panic!("timeout")
+        };
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        assert_eq!(
+            declaration_gap(root, src, Language::Rust),
+            Some(prefix.len()..prefix.len() + gap.len())
+        );
+        let expired = std::time::Instant::now() - std::time::Duration::from_micros(TIMEOUT_MICROS);
+        assert!(declarations(&mut parser, root, src, src, Language::Rust, Some(expired)).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -410,13 +546,13 @@ mod python_tests {
         ] {
             with_root(src, |root| {
                 assert!(root.has_error());
-                assert_eq!(python_gap(root, src), None);
+                assert_eq!(declaration_gap(root, src, Language::Python), None);
             });
         }
         let src = b"broken = [\n# def fake():\nasync def after():\n    target()\nclass Later:\n    def method(self):\n        before()\n";
         with_root(src, |root| {
             assert_eq!(
-                python_gap(root, src),
+                declaration_gap(root, src, Language::Python),
                 Some(0..b"broken = [\n# def fake():\n".len())
             );
         });
@@ -449,9 +585,12 @@ mod python_tests {
     fn python_retry_rejects_incomplete_declarations() {
         let src = b"items = [\ndef valid():\n    send()\nclass Missing(\n    def run(self):\n        send(\n";
         with_root(src, |root| {
-            assert!(python_gap(root, src).is_some());
+            assert!(declaration_gap(root, src, Language::Python).is_some());
             let mut parser = Parser::new(unsafe { tree_sitter_python() });
-            assert!(python(&mut parser, root, src).is_none());
+            assert!(matches!(
+                declarations(&mut parser, root, src, src, Language::Python, None),
+                Ok(None)
+            ));
         });
     }
 
