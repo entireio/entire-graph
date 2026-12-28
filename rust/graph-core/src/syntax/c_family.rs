@@ -93,11 +93,15 @@ fn unguarded_linkage(src: &[u8], code: &[u8]) -> bool {
     let mut guards = Vec::new();
     let mut offset = 0;
     for line in code.split_inclusive(|&b| b == b'\n') {
+        let mut check_linkage = true;
         if let Some(directive) = line.trim_ascii_start().strip_prefix(b"#") {
             let mut words = directive
                 .split(|b| b.is_ascii_whitespace() || matches!(b, b'(' | b')'))
                 .filter(|s| !s.is_empty());
             let keyword = words.next();
+            // A macro replacement can supply linkage. Other directives
+            // (including diagnostics) are not declarations.
+            check_linkage = keyword == Some(b"define");
             match keyword {
                 Some(b"if" | b"ifdef" | b"ifndef" | b"elif") => {
                     if keyword == Some(b"elif") {
@@ -131,7 +135,9 @@ fn unguarded_linkage(src: &[u8], code: &[u8]) -> bool {
                 }
                 _ => {}
             }
-        } else if !guards.contains(&Some(true))
+        }
+        if check_linkage
+            && !guards.contains(&Some(true))
             && line.windows(6).enumerate().any(|(i, word)| {
                 word == b"extern"
                     && (i == 0 || !(line[i - 1].is_ascii_alphanumeric() || line[i - 1] == b'_'))
@@ -1514,9 +1520,14 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
             ("#if !defined(__cplusplus)\n#else", "C"),
             ("#ifdef __cplusplus\n#if OTHER\n#else\n#endif", "C"),
         ] {
-            let src = format!("{guard}\nextern \"C\" {{ int f(void); }}\n#endif\n");
-            let (file, _) = header(&src);
-            assert_eq!(file.language, expected, "{guard}");
+            for linkage in [
+                r#"extern "C" { int f(void); }"#,
+                r#"#define API extern "C""#,
+            ] {
+                let src = format!("{guard}\n{linkage}\n#endif\n");
+                let (file, _) = header(&src);
+                assert_eq!(file.language, expected, "{src}");
+            }
         }
     }
 
@@ -1545,6 +1556,9 @@ int total() { HANDLE(0, ref, decltype(price()) *); return price(); }
                 ("b.h", "C", r#"const char *s = "std::string";"#, "C"),
                 ("b.h", "C", "#ifdef __cplusplus\nextern \"C\" {\n#endif\nint f(void);\n#ifdef __cplusplus\n}\n#endif", "C"),
                 ("b.h", "C", "extern \"C\" { int f(void); }", "C++"),
+                ("b.h", "C", "#define API extern \"C\"\nvoid fetch(int n = 0);\n", "C++"),
+                ("b.h", "C", "#define API 1 // extern \"C\"\nint n;", "C"),
+                ("b.h", "C", "#error use extern \"C\"\nint n;", "C"),
                 ("b.h", "C", "void run(const S& s = S());", "C++"),
                 ("b.h", "C", "@interface Service\n@end", "Objective-C"),
                 ("b.hpp", "C++", "struct S { int n; };", "C++"),
